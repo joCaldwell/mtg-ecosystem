@@ -1428,6 +1428,7 @@ fn begin_spell_announcement(
         ),
         _ => None,
     };
+    let before = cast_from::CastFrom::capture(txn, original_object)?;
     let source = txn
         .move_object_for(
             original_object,
@@ -1540,6 +1541,7 @@ fn begin_spell_announcement(
         stack_id: id,
         original_object,
         pile_slot,
+        before,
         prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
@@ -2663,18 +2665,23 @@ fn reverse_cast(
     set_spell_rules_spent_by(txn, &spent, None);
     if cast.origin.is_spell() {
         let owner = txn.state.rules.cards[&cast.original_object.card].owner;
-        let o = txn
-            .rules_mut()
-            .objects
-            .get_mut(&cast.original_object.card)
-            .ok_or("missing reversal object")?;
-        o.id = cast.original_object;
-        o.zone = stack.cast_from;
-        // CR 734.1: the card returns as it was, face up and unrevealed.
-        o.face_down = None;
-        o.controller = owner;
-        o.default_controller = owner;
-        o.tapped = false;
+        // CR 734.1: the card returns as it was. A hand, library or command
+        // zone row holds only its identity: face up and unrevealed.
+        if let Some(before) = cast.before {
+            before.restore(txn);
+        } else {
+            let o = txn
+                .rules_mut()
+                .objects
+                .get_mut(&cast.original_object.card)
+                .ok_or("missing reversal object")?;
+            o.id = cast.original_object;
+            o.zone = stack.cast_from;
+            o.face_down = None;
+            o.controller = owner;
+            o.default_controller = owner;
+            o.tapped = false;
+        }
         // CR 734.1: the card returns to its place in the pile it left.
         if let Some(slot) = cast.pile_slot {
             let rules = txn.rules_mut();

@@ -25,13 +25,14 @@ export interface LiveFormInput {
   readonly payment: LivePayment;
   readonly respond: (response: DecisionCompletion['response']) => boolean;
   readonly onSplitAttack: (ids: readonly string[], seat: string) => void;
+  readonly onSplitPick: (ids: readonly string[]) => void;
 }
 
 /** Non-table form decisions, in-place card split steppers, and anchored table
- * overlays (`PlayManaSplit`, `PlayManaChooser`, and stack attack `CountPrompt`). */
+ * overlays (`PlayManaSplit`, `PlayManaChooser`, and `CountPrompt` for a pile's attack or pick). */
 export function useLiveForm({
   asked, labels, explanation, current, identity, pick, pairing, attacking, binding,
-  checkDraft, cardAt, opponentCards, chipNames, payment, respond, onSplitAttack,
+  checkDraft, cardAt, opponentCards, chipNames, payment, respond, onSplitAttack, onSplitPick,
 }: LiveFormInput) {
   // A decision the table cannot answer by clicking: the bar's form, from
   // core's defaults. Combat damage waits on the host's check of the split.
@@ -82,10 +83,16 @@ export function useLiveForm({
   const splitBoards = splitOn && current ? new Set([...splitOn.at.keys()].map((id) => opponentCards.get(id) ?? null)) : null;
   const splitBoard = splitBoards?.size === 1 ? [...splitBoards][0]! : undefined;
 
-  // A whole stack dropped on a seat asks how many of it attack.
-  const [splitting, setSplitting] = useState<{ ids: readonly string[]; seat: string; identity: string } | null>(null);
+  // How many of a stack: attack the seat `at` it was dropped on, or, with core's `verb`, are picked where it lies.
+  const [splitting, setSplitting] = useState<{ ids: readonly string[]; at: string; verb?: string; identity: string } | null>(null);
+  const splitVerb = splitting?.verb;
+  // Focus returns to the card whose menu asked.
+  const closeSplit = () => {
+    if (splitting && splitVerb) document.querySelector<HTMLElement>(`[data-play-card][data-play-id="${CSS.escape(splitting.at)}"]`)?.focus({ preventScroll: true });
+    setSplitting(null);
+  };
 
-  // One overlay at a time: mana split, source chooser, or attack stack count.
+  // One overlay at a time: mana split, source chooser, or a stack's count.
   const splitCounts = splitAt && formDraft ? splitAt.colors.map((_, i) => Number(draftValue(formDraft, String(i)) || '0')) : [];
   const splitAnswer = splitAt && formDraft && asked ? completeDecision(asked, labels, formDraft, explanation) : null;
   const overlay = splitAt && formDraft && current ? {
@@ -99,10 +106,11 @@ export function useLiveForm({
     overlayPlacement: 'card' as const, overlayAnchor: payment.chooser ?? payment.follow ?? payment.orderAt,
     // A cost order has nothing to take back: only the bar's Cancel gives up the action.
     onOverlayDismiss: payment.orderAt ? undefined : () => { if (payment.follow && asked?.cancel) payment.cancel(); else if (payment.follow || payment.edited?.picks) payment.stage(payment.manual); else payment.resetEdit(); },
-  } : splitting && attacking && splitting.identity === identity ? {
-    overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}
-      onSubmit={(n) => { onSplitAttack(splitting.ids.slice(-n), splitting.seat); setSplitting(null); }} onClose={() => setSplitting(null)} />,
-    overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
+  } : splitting && current && (splitVerb ? pick : attacking) && splitting.identity === identity ? {
+    overlay: <CountPrompt title={splitVerb ? `${splitVerb} ${cardAt(splitting.at)?.face.name ?? 'cards'}` : `Attack ${chipNames.get(splitting.at) ?? 'that seat'}`}
+      verb={splitVerb ?? 'Attack'} max={splitting.ids.length} onClose={closeSplit}
+      onSubmit={(n) => { const ids = splitting.ids.slice(-n); if (splitVerb) onSplitPick(ids); else onSplitAttack(ids, splitting.at); closeSplit(); }} />,
+    overlayAnchor: splitting.at, overlayPlacement: splitVerb ? 'card' as const : 'popover' as const, onOverlayDismiss: () => setSplitting(null),
   } : {};
 
   return {

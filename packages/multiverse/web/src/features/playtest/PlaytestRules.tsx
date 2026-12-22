@@ -1,15 +1,17 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { PlayManaText } from "@multiverse/game-ui";
-import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type TableObject, type TokenPrinting } from "../../api/client.ts";
+import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type RulesChoices, type TableObject, type TokenPrinting } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
 import { fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
-import { boardStart, dealtHandle, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { boardStart, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { ByOwner } from "./ByOwner.tsx";
 import { FixAllList } from "./FixAll.tsx";
 import { ownedIds, playerState, seatName } from "./playModel.ts";
+import { recalled, toRemember } from "./rulesMemory.ts";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
 import styles from "./PlaytestRules.module.css";
@@ -65,9 +67,12 @@ function Group({ title, action, children }: { title: string; action?: ReactNode;
 
 /** "Play on with rules…": what keeps this table from a rules game, one fix a
  * row, who plays the opponents, and Start. Fixes are the playtest's own edits;
- * every other choice is this panel's and goes with it. */
-export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onClose }: {
+ * every other choice is kept beside the table until its next game. */
+export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMarks, onShow, onClose }: {
   view: PlaytestView;
+  /** What was settled here before. */
+  rules: RulesChoices | undefined;
+  onRules: (rules: RulesChoices) => void;
   busy: boolean;
   act: (action: PlaytestAction) => void;
   /** Each card's own tokens, by the card (`useTokenPrintings`). */
@@ -79,7 +84,11 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
   onClose: () => void;
 }) {
   const s = view.session, f = s.frame;
-  const [held, setHeld] = useState<BoardChoices>(NO_CHOICES);
+  const [deals, setDeals] = useState<BoardChoices["deals"]>({}), held = useMemo(() => recalled(f, rules, deals), [f, rules, deals]);
+  // A deck is dealt after a wait: what it changes is the choices of that moment.
+  const latest = useRef({ f, held, rules });
+  latest.current = { f, held, rules };
+  const setHeld = (change: (choices: BoardChoices) => BoardChoices) => onRules(toRemember(latest.current.f, change(latest.current.held), latest.current.rules));
   // How many lands were played holds for the turn it was set in.
   const turn = `${f.turn}:${f.active}`, [landsSet, setLands] = useState<{ turn: string; n: number } | null>(null);
   const choices = useMemo<BoardChoices>(() => landsSet?.turn === turn ? { ...held, lands: landsSet.n } : held, [held, landsSet, turn]);
@@ -92,10 +101,13 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
     : servers.data.servers.some((x) => x.status === "update_required") ? "update_required" : servers.data.servers.length ? "server_offline" : "native_unconfigured";
   const unsettled = useMemo(() => tableRow(view), [view]);
   const facts = useBoardTokens(view, printings);
-  const board = useMemo(() => facts.tokens && !unsettled ? boardStart(s, facts.tokens, choices) : null, [f, s.cards, facts.tokens, choices, unsettled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rounds = useRef(0), [redealFailed, setRedealFailed] = useState<string | null>(null), [redeals, setRedeals] = useState(0);
+  // A bot's remembered deck is dealt again before anything is asked.
+  const undealt = liveSeats(f).slice(1).filter((seat) => seatMode(f, seat, held) === "bot" && !f.opponents[seat - 1]!.deck && !deals[seat]);
+  const board = useMemo(() => facts.tokens && !unsettled && !undealt.length ? boardStart(s, facts.tokens, choices) : null, [f, s.cards, facts.tokens, choices, unsettled, undealt.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const check = useBoardCheck(board, servers.data ? server : null, view, choices);
   const rows = unsettled ? [unsettled] : check.rows;
-  const checking = !unsettled && (check.checking || !board && !facts.failed || !servers.data && !servers.error);
+  const checking = !unsettled && (check.checking || !board && !facts.failed && !redealFailed || !servers.data && !servers.error);
 
   // Cards to fix are numbered in the list's order, those the table shows.
   const marks = useMemo(() => {
@@ -173,15 +185,39 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
   }
 
   // Opponents: the deck a seat plays here, or none.
+  const missing = undealt.join();
+  useEffect(() => {
+    setRedealFailed(null);
+    if (!missing) return;
+    let gone = false;
+    const failed: string[] = [];
+    void Promise.all(missing.split(",").map(async (n) => {
+      const seat = Number(n), { id, name } = latest.current.rules!.seats[n]!.deck!;
+      try {
+        return [seat, await deal(id, seat, ++rounds.current)] as const;
+      } catch (error) {
+        failed.push(`Couldn't deal ${name} to ${seatName(view, seat)}. ${errorWords(error)}`);
+        return null;
+      }
+    })).then((dealt) => {
+      if (gone) return;
+      setDeals((held) => ({ ...held, ...Object.fromEntries(dealt.filter((x) => x !== null)) }));
+      setRedealFailed(failed[0] ?? null);
+    });
+    return () => { gone = true; };
+  }, [missing, redeals]); // eslint-disable-line react-hooks/exhaustive-deps
   const [picking, setPicking] = useState<number | null>(null), [dealing, setDealing] = useState(false), [dealError, setDealError] = useState<string | null>(null);
-  const rounds = useRef(0);
   async function dealTo(seat: number, deckId: number) {
     setDealing(true);
     setDealError(null);
     try {
       const dealt = await deal(deckId, seat, ++rounds.current);
       if (!mounted.current) return;
-      setHeld((c) => ({ ...c, modes: { ...c.modes, [seat]: "bot" }, deals: { ...c.deals, [seat]: dealt } }));
+      // The same deck again: a new shuffle, its left-out cards still out.
+      const { f: now, held: c, rules: was } = latest.current, before = was?.seats[seat], out = before?.deck?.id === deckId ? before.out : [];
+      const next = toRemember(now, { ...c, modes: { ...c.modes, [seat]: "bot" } }, was);
+      setDeals((held) => ({ ...held, [seat]: dealt }));
+      onRules({ ...next, seats: { ...next.seats, [seat]: { mode: "bot", deck: dealt.deck, out } } });
       setPicking(null);
     } catch (error) {
       if (mounted.current) setDealError(`Couldn't deal that deck. ${errorWords(error)}`);
@@ -190,9 +226,9 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
     }
   }
   const opponent = (seat: number) => {
-    const own = f.opponents[seat - 1]!.deck, dealt = choices.deals[seat], mode = seatMode(f, seat, choices), life = playerState(view, seat).life;
+    const own = f.opponents[seat - 1]!.deck, dealt = choices.deals[seat], given = dealt?.deck ?? rules?.seats[seat]?.deck, mode = seatMode(f, seat, choices), life = playerState(view, seat).life;
     const options = [
-      ...(own ? [{ value: "own", label: own.name }] : dealt ? [{ value: "dealt", label: dealt.deck.name }] : []),
+      ...(own ? [{ value: "own", label: own.name }] : given ? [{ value: "dealt", label: given.name }] : []),
       { value: "passive", label: "Does nothing" },
       ...(own ? [] : [{ value: "choose", label: "Choose a deck…" }]),
     ];
@@ -210,8 +246,8 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
   });
   const kept = settled(view, choices);
   const unavailable = noServer ?? (check.admission?.state === "unavailable" ? check.admission.reason : null);
-  const failed = facts.failed ?? check.failed ?? (servers.error && !servers.data ? "Couldn't load your servers." : null);
-  const retry = () => { if (facts.failed) facts.retry(); else if (check.failed || unavailable) check.retry(); else servers.reload(); };
+  const failed = facts.failed ?? redealFailed ?? check.failed ?? (servers.error && !servers.data ? "Couldn't load your servers." : null);
+  const retry = () => { if (facts.failed) facts.retry(); else if (redealFailed) setRedeals((n) => n + 1); else if (check.failed || unavailable) check.retry(); else servers.reload(); };
   const ready = !checking && !busy && !rows.length && !failed && !unavailable && check.admission?.state === "supported" && check.admission.launch_ready;
   const active = f.active ? `${seatName(view, f.active)}'s` : "your", conflict = open && (blocked || !rows.length);
   // The host records an ended game a few seconds late: look again, so the panel offers Start by itself.
@@ -232,16 +268,16 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       {listed ? <Group title={fixAllLabel}>
         <FixAllList plan={plan} disabled={busy || launching || checking} onApply={applyAll} onCancel={() => { cancelled.current = true; setListing(false); }} />
       </Group> : rows.length > 0 && <Group title="Fix first" action={planned &&
-        <Button ref={fixAllButton} size="sm" disabled={busy || launching || checking} onClick={() => setListing(true)}>{fixAllLabel}</Button>}><ol className={styles.list}>
-        {rows.map((row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
-          onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)} />)}
-      </ol></Group>}
-      {kept.length > 0 && <Group title="For this game only"><ul className={styles.list}>
-        {kept.map(({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>
+        <Button ref={fixAllButton} size="sm" disabled={busy || launching || checking} onClick={() => setListing(true)}>{fixAllLabel}</Button>}><ByOwner all={rows}>
+        {(row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
+          onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)} />}
+      </ByOwner></Group>}
+      {kept.length > 0 && <Group title="For this game only"><ByOwner all={kept}>
+        {({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>
           <span className={styles.words}><b>{name}</b><span>{what}</span></span>
           <Button size="sm" aria-label={`Undo: ${name}, ${what.toLowerCase()}`} disabled={launching} onClick={() => setHeld(undo)}>Undo</Button>
-        </li>)}
-      </ul></Group>}
+        </li>}
+      </ByOwner></Group>}
       {f.opponents.length > 0 && <Group title="Opponents"><ul className={styles.list}>{liveSeats(f).slice(1).map(opponent)}</ul></Group>}
       <Group title="This turn">
         <div className={styles.seat}>
@@ -266,7 +302,7 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
         </button>
       </>}
     </footer>
-    {picking !== null && <SeatDeckDialog seatName={seatName(view, picking)} current={{ id: s.deck_id, name: s.deck_name }} chosen={choices.deals[picking]?.deck.id ?? null}
+    {picking !== null && <SeatDeckDialog seatName={seatName(view, picking)} current={{ id: s.deck_id, name: s.deck_name }} chosen={rules?.seats[picking]?.deck?.id ?? null}
       busy={dealing} error={dealError} onPlay={(deckId) => void dealTo(picking, deckId)} onClose={() => { setPicking(null); setDealError(null); }} />}
   </div>;
 }

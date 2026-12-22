@@ -144,6 +144,31 @@ test("a rules game's board is taken as one undo step, with the tokens it made; o
   assert.deepEqual(t.act({ type: "undo" }).session.frame, before);
 });
 
+test("a planeswalker enters with its printed loyalty once, and a kept copy card becomes a token copy where it stands", () => {
+  const t = table(["id-teferi"], 1), f = () => t.view.session.frame, id = Object.values(f().objects).find((o) => o.oracle_id === "id-teferi")!.id;
+  const loyalty = (one = id) => f().objects[one]!.counters.loyalty, enter = (face_down = false) => t.act({ type: "move", ids: [id], zone: "battlefield", ...(face_down ? { face_down } : {}) });
+  enter();
+  assert.equal(loyalty(), 5);
+  t.act({ type: "undo" });
+  assert.deepEqual([f().objects[id]!.counters, f().zones.battlefield], [{}, []], "one step back takes both");
+  enter(true);
+  assert.equal(loyalty(), undefined, "a face-down card shows no loyalty");
+  t.act({ type: "undo" });
+  enter();
+  t.act({ type: "counter", ids: [id], name: "loyalty", delta: -2 });
+  t.act({ type: "token", copy_id: id });
+  const { step: _, day_night: _d, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(f()), ring = frame.zones.hand.find((card) => frame.objects[card]!.oracle_id !== "id-teferi")!;
+  frame.zones.hand = frame.zones.hand.filter((card) => card !== ring);
+  frame.zones.battlefield.push(ring);
+  Object.assign(frame.objects[ring]!, { copied: "id-teferi", tapped: true, controller: 1, control: [1] });
+  t.act({ type: "board", frame, made: [] });
+  assert.deepEqual(f().zones.battlefield.map((one) => loyalty(one)), [3, 5, undefined], "a kept board brings its own counters");
+  t.act({ type: "token-copy", id: ring, oracle_id: "id-teferi" });
+  assert.partialDeepStrictEqual(f().objects[ring], { oracle_id: "id-teferi", token: true, tapped: true, controller: 1, counters: { loyalty: 5 } });
+  assert.equal(f().objects[ring]!.copied, undefined);
+  assert.equal(t.act({ type: "undo" }).session.frame.objects[ring]!.copied, "id-teferi", "undone, it is the card again");
+});
+
 test("counters stop at zero, and a mixed batch is one undo step", () => {
   const t = table();
   const [a, b] = t.view.session.frame.zones.hand;
@@ -904,6 +929,23 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   assert.equal(s.deck_revision, before.deck_revision);
   const saved = savePlaytestUi(t.db, OWNER, t.deck, { session_id: s.id, expected_version: s.version, ui: { draft: { text: "Too slow", oracle_id: null, request_id: s.ui.draft.request_id } } });
   assert.equal(saved.session.ui.draft.deck_revision, before.deck_revision);
+});
+
+test("what was settled for a rules game stays with the table until its next game, but not about a card that left", () => {
+  const t = table(["id-squadron-hawk"], 1), [hawk] = field(t, "id-squadron-hawk"), [spare, first, second] = ids(t).library as [string, string, string];
+  t.act({ type: "move", ids: [first], zone: "exile" });
+  t.act({ type: "token", oracle_id: "id-llanowar" });
+  const elf = ids(t).battlefield.at(-1)!, answer = { answer: "nothing" as const, shown: "" };
+  const rules = { game: 0, removed: [elf, spare], adventure: {}, remembered: { [elf]: answer, [hawk]: answer }, exiled_with: { [hawk]: { cards: [first], shown: "" } }, exile: [first], seats: { 1: { mode: "bot" as const, deck: { id: 9, name: "Elves" }, out: ["id-solring"] } } };
+  const { id, version } = t.view.session;
+  savePlaytestUi(t.db, OWNER, t.deck, { session_id: id, expected_version: version, ui: { rules } });
+  t.view.session.version = version + 1;
+  t.act({ type: "remove-token", ids: [elf] });
+  assert.deepEqual(reload(t).ui.rules, { ...rules, removed: [spare], remembered: { [hawk]: answer } });
+  t.act({ type: "move", ids: [second], zone: "exile" });
+  assert.deepEqual(reload(t).ui.rules!.exiled_with, {}, "one more card in exile may be anyone's");
+  t.act({ type: "new-game" });
+  assert.equal(reload(t).ui.rules, undefined);
 });
 
 test("effects are recorded by hand: this turn's end with the turn and Undo brings them back, and a gone token leaves only its name", () => {

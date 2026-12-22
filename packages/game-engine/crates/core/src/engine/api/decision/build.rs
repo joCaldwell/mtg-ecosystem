@@ -403,7 +403,7 @@ fn public_candidate_order(
         Shape::Pay {
             anchor,
             cost,
-            tap_cost,
+            any_mana,
             life,
             pool,
             step:
@@ -428,7 +428,7 @@ fn public_candidate_order(
             Shape::Pay {
                 anchor,
                 cost,
-                tap_cost,
+                any_mana,
                 life,
                 pool,
                 step: PayStep::Produce {
@@ -843,7 +843,18 @@ fn payment_decision(
 ) -> Result<Decision<Rules>, String> {
     let use_on = payments::payment_use(txn)?;
     let pool = txn.mana_payment_pool(player, use_on.clone())?;
-    let mut tap_cost = None;
+    // CR 609.4b, 118.14, 702.51a: only mana is spent as though of another
+    // kind, so taps still pay the symbols the spell owes.
+    let any_mana = match &txn.state.rules.frame {
+        Frame::Mana { cast } | Frame::SpendMana { cast } if cast.origin.is_spell() => {
+            let entry = txn.top()?;
+            let owed = txn.mana_owed(entry, cast)?;
+            txn.permission_spend(entry.play_permission.as_ref())
+                .filter(|_| owed != cost)
+                .map(|spend| AnyMana { owed, spend })
+        }
+        _ => None,
+    };
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
@@ -879,9 +890,6 @@ fn payment_decision(
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
             let entry = txn.top()?;
             let eligible = txn.tap_payment_candidates(entry)?;
-            // CR 609.4b, 702.51a: only mana is spent as though of another
-            // kind, so taps still pay the symbols the spell owes.
-            tap_cost = Some(txn.mana_owed(entry, cast)?).filter(|owed| *owed != cost);
             // Use local indices until the full-cost domains have excluded
             // impossible payers. Each staged object still gets just one row.
             for (candidate, (object, pays)) in eligible.iter().enumerate() {
@@ -901,7 +909,8 @@ fn payment_decision(
                     pay: Some(pay),
                 });
             }
-            TapPayer::retain_payable(&mut tap_payers, tap_cost.as_ref().unwrap_or(&cost), &tapped)?;
+            let owed = any_mana.as_ref().map_or(&cost, |any| &any.owed);
+            TapPayer::retain_payable(&mut tap_payers, owed, &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
             let mut candidate = |index: u32| {
@@ -947,7 +956,7 @@ fn payment_decision(
         Shape::Pay {
             anchor,
             cost,
-            tap_cost,
+            any_mana,
             life,
             pool,
             step,

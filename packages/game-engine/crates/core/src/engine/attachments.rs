@@ -348,34 +348,39 @@ fn enchant_allows(
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
     }
 }
-fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
+/// The times and rank one object row records, live or saved with a cast.
+pub(super) fn validate_row_times(txn: &RulesTxn, o: &Object) -> Result<(), String> {
     let timestamps = txn.state.rules.timestamps;
-    if timestamps.next() == 0 {
+    // CR 613.7m: an APNAP position among the game's seats.
+    if usize::from(o.keyword_rank) >= txn.state.rules.players.len() {
+        return Err("snapshot timestamp rank invariant".into());
+    }
+    let needs_timestamp = o.zone == Zone::Battlefield
+        || matches!(o.zone, Zone::Graveyard { .. })
+            && ability_layers::graveyard_grantor(txn.physical_definition(o.id.card)?);
+    if o.keyword_timestamp.is_some() != needs_timestamp
+        || (o.zone != Zone::Battlefield && o.battlefield_entry_timestamp.is_some())
+        || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))
+        || o.battlefield_entry_timestamp.is_some() != o.battlefield_entry_turn.is_some()
+        || o.battlefield_entry_timestamp
+            .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
+    {
+        return Err("snapshot battlefield timestamp invariant".into());
+    }
+    if o.attached_to.is_some() != o.attachment_timestamp.is_some()
+        || o.attachment_timestamp
+            .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
+    {
+        return Err("snapshot attachment timestamp invariant".into());
+    }
+    Ok(())
+}
+fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
+    if txn.state.rules.timestamps.next() == 0 {
         return Err("snapshot timestamp counter invariant".into());
     }
     for o in txn.state.rules.objects.values() {
-        // CR 613.7m: an APNAP position among the game's seats.
-        if usize::from(o.keyword_rank) >= txn.state.rules.players.len() {
-            return Err("snapshot timestamp rank invariant".into());
-        }
-        let needs_timestamp = o.zone == Zone::Battlefield
-            || matches!(o.zone, Zone::Graveyard { .. })
-                && ability_layers::graveyard_grantor(txn.physical_definition(o.id.card)?);
-        if o.keyword_timestamp.is_some() != needs_timestamp
-            || (o.zone != Zone::Battlefield && o.battlefield_entry_timestamp.is_some())
-            || o.keyword_timestamp.is_some_and(|t| !timestamps.contains(t))
-            || o.battlefield_entry_timestamp.is_some() != o.battlefield_entry_turn.is_some()
-            || o.battlefield_entry_timestamp
-                .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
-        {
-            return Err("snapshot battlefield timestamp invariant".into());
-        }
-        if o.attached_to.is_some() != o.attachment_timestamp.is_some()
-            || o.attachment_timestamp
-                .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
-        {
-            return Err("snapshot attachment timestamp invariant".into());
-        }
+        validate_row_times(txn, o)?;
         let Some(target) = o.attached_to else {
             continue;
         };
