@@ -160,6 +160,8 @@ export interface AdviceRead {
   /** The staged plan read, as `stagedKey` states it. */
   readonly staged: string;
   readonly advice: PaymentAdviceResponse | 'failed';
+  /** `countFallsShort` for this decision: the player may continue on a short count. */
+  readonly uncounted?: boolean;
 }
 export interface AdviceRequest {
   readonly revision: string;
@@ -167,13 +169,40 @@ export interface AdviceRequest {
   readonly staged: readonly PlannedMana[];
 }
 export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? []]));
+/** CR 106.12a, 605.1b: core lays its whole plan out, staged or as the fill, yet
+ * its count of those sources falls short, because it leaves out mana that a
+ * doubler or a "tapped for mana" trigger adds. A pick that takes a creature the
+ * plan taps breaks the plan, and so does another order once a source costs mana
+ * (CR 605.3a): there the count is right. */
+export function countFallsShort({ advice, staged }: PaymentAdviceResponse, picks: readonly PlannedMana[], { candidates, shape }: Decision): boolean {
+  const count = staged?.projected ?? staged?.paid;
+  if (advice.kind !== 'plan' || !staged || !count || count.covered || count.funding || shape.shape !== 'pay' || shape.step.step !== 'produce') return false;
+  const laid = [...picks, ...staged.fill].map(p => stagedKey([p]));
+  const plan = advice.activations.map(({ source, option, output, hybrid }) => stagedKey([{ source, option, ...(output != null && { output }), ...(hybrid && { hybrid }) }]));
+  if (shape.step.sources.some(s => s.options.some(o => o.cost || o.hybrid?.length))) return laid.join() === plan.join();
+  return plan.every(step => laid.includes(step)) && !advice.taps.some(t => { const c = candidates[t.candidate]; return c?.candidate === 'object' && picks.some(p => p.source === c.object); });
+}
+/** TEMPORARY, delete with its one call once COR-158 is in the server: core's
+ * whole plan pays the cost, so a count that falls short of it reads as covered. */
+function planCovers(response: PaymentAdviceResponse): PaymentAdviceResponse {
+  const { advice, staged } = response, count = staged?.projected ?? staged?.paid;
+  if (advice.kind !== 'plan' || !staged || !count) return response;
+  const { generic } = count.remaining;
+  const covered: PaymentProgress = { covered: true, colored: count.colored.map(() => true), remaining: { generic: '0', colored: [] },
+    generic: generic === '0' ? count.generic : [...count.generic, { color: 'C', amount: generic }] };
+  return { ...response, staged: { ...staged, taps: advice.taps, ...(staged.fill.length || advice.taps.length ? { projected: covered } : { paid: covered }) } };
+}
 /** Reads the advice for one decision and staged plan. The read is aborted
  * when either changes or the table closes, and a late answer is dropped. */
 export type Advise = (request: AdviceRequest, signal: AbortSignal) => Promise<PaymentAdviceResponse | null>;
-export function loadAdvice(advise: Advise, request: AdviceRequest, done: (read: AdviceRead) => void): () => void {
+export function loadAdvice(advise: Advise, request: AdviceRequest, decision: Decision, done: (read: AdviceRead) => void): () => void {
   const abort = new AbortController();
   const staged = stagedKey(request.staged);
-  const finish = (advice: PaymentAdviceResponse | 'failed') => { if (!abort.signal.aborted) done({ revision: request.revision, token: request.token, staged, advice }); };
+  const finish = (advice: PaymentAdviceResponse | 'failed') => {
+    if (abort.signal.aborted) return;
+    const uncounted = advice !== 'failed' && countFallsShort(advice, request.staged, decision);
+    done({ revision: request.revision, token: request.token, staged, uncounted, advice: uncounted ? planCovers(advice) : advice });
+  };
   advise(request, abort.signal).then(
     (advice) => finish(advice && advice.token === request.token && advice.revision === request.revision ? advice : 'failed'),
     () => finish('failed'),

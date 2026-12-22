@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod live;
 #[cfg(feature = "testkit")]
 pub use live::payment_advice_with_limit;
-pub use live::{ActivationAdvice, PaymentAdvice, payment_advice};
+pub use live::{ActivationAdvice, PaymentAdvice, payment_advice, surely_made};
 
 #[derive(Default)]
 struct Work {
