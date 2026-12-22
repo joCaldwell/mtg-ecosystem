@@ -262,7 +262,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const amount = play.adapter.amount?.(card.id) ?? null;
   // The parts of a cost its copies pay, and those the host suggests, over the whole stack.
   const staged = offers.flatMap((o, i) => o?.pays ? [{ id: ids[i]!, ...o, pays: o.pays }] : []);
-  const suggest = offers.flatMap((o) => o?.suggest ?? []);
+  // Generic is one numeral however many copies it takes: two side by side would read as another number.
+  const suggest = offers.flatMap((o) => o?.suggest ?? []).filter((s, i, all) => !/^\d+$/.test(s) || all.indexOf(s) === i);
   // What choosing it does, for assistive tech: the hover list is hidden from it.
   const offersId = useId();
   const offerList = candidate?.offers?.map((item) => item.label).join('; ');

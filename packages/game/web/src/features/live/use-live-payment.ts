@@ -156,7 +156,7 @@ export function useLivePayment({
   const remaining = told?.remaining ?? owed;
   const rows = paid && owed ? paidRows(paid, owed) : [];
   /** What each source still only suggested would pay. */
-  const planned = staging?.projected && owed ? paidRows(staging.projected, owed) : [];
+  const planned = staging?.projected && owed ? paidRows(staging.projected, owed) : rows;
   const hint = asked?.mana_hint?.kind;
   // CR 702.51a, 702.126a: the offered payers include the reserved ones.
   // Resend only indices so core can reassign every symbol, even after reload.
@@ -398,7 +398,7 @@ export function useLivePayment({
   const markOf = (id: string): string | null => {
     const picked = staged.find(p => p.plan.source === id)?.plan.pays, tap = tapReserved.get(id)?.pay;
     if (picked || tap) return partSymbol(picked ?? tap!.symbol, numeral);
-    const row = [...rows, ...planned].find(r => r.from.from === 'step' && r.from.source === id);
+    const row = (staged.some(p => p.plan.source === id) ? rows : planned).find(r => r.from.from === 'step' && r.from.source === id);
     if (!row) return null;
     if (row.pays === 'generic' || 'color' in row.pays) return partSymbol(row.pays, numeral);
     const { source } = row.pays, own = fill.find(p => p.plan.source === source), symbols: readonly string[] = own ? optionCostText(own.ability).match(/[^{}]+(?=})/g) ?? [] : [];
@@ -462,7 +462,7 @@ export function useLivePayment({
   /** What the bar shows of the cost: the symbols still owed, the one paid next and which can be chosen. */
   const symbols = { owed, remaining, paid: !!told?.covered, tapped: produce?.tapped ?? [],
     funding: funding && costText(funding), chosen: !!next,
-    next: running || chooser ? null : next ?? (funding ? null : ((part) => part && { part, at: 0 })(owedParts.find(part => has(payables, part)))) ?? null,
+    next: running ? null : next ?? (funding ? null : ((part) => part && { part, at: 0 })(owedParts.find(part => has(payables, part)))) ?? null,
     choose: editable && ready ? (part: CostPart, at: number) => has(payables, part) ? () => chooseSymbol(part, at) : null : () => null,
     // The reading for a screen reader, and by hand what each pick leaves.
     status: !paid ? 'checking' : told ? told.covered ? 'paid' : null : paid.covered ? 'covered by advice' : null, byHand: !!edited?.picks && !running };
