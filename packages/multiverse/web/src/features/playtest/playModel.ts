@@ -538,8 +538,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   const battlefield = lanes(side);
   const mine = (zone: Zone) => ownedIds(view, zone, side);
   const me = playerState(view, side);
-  // An opening hand is chosen large, in the middle, until a permanent needs the battlefield.
-  const choosing = !options.tableShown && openingOf(view, side)?.stage === "choosing" && battlefield.flat().every((lane) => !lane.cards.length);
+  // An opening hand is chosen large, in the middle, until a permanent needs
+  // the battlefield or your first turn starts.
+  const choosing = !options.tableShown && (side > 0 || !f.turn) && openingOf(view, side)?.stage === "choosing" && battlefield.flat().every((lane) => !lane.cards.length);
   return withPlayerAttachments({
     ...(choosing ? { handReveal: "full" as const, openingSeats: true } : {}),
     player: {

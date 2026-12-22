@@ -40,6 +40,15 @@ for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900,
   await page.getByRole('dialog', { name: 'Library', exact: true }).getByRole('button', { name: /^Look/ }).last().click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: /^Keep/ }).waitFor();
+  // A card dragged out of the hand before Keep goes to the battlefield.
+  const card = await page.locator('[data-play-hand] [data-play-id]').first().boundingBox(), chips = await page.getByRole('group', { name: 'Players' }).boundingBox();
+  await page.mouse.move(card.x + 20, card.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(w / 2, chips.y + chips.height + 15, { steps: 12 });
+  await page.mouse.up();
+  await page.getByRole('group', { name: 'Battlefield' }).locator('[data-play-id]').waitFor();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('button', { name: /^Keep/ }).waitFor();
   await rule.click();
   await page.getByRole('menuitemradio', { name: 'Practice' }).waitFor();
   assert.equal(await page.getByRole('menuitemradio', { name: 'Commander' }).getAttribute('aria-checked'), 'true');

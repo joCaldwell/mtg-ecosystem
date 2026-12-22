@@ -415,7 +415,8 @@ export interface PlayTableModel {
    * otherwise each card shows through its type line and rises on hover. */
   readonly handReveal?: 'peek' | 'full';
   /** Every player's chip stays while `handReveal` is full, as where one player
-   * plays every seat; otherwise only the viewer's own does. */
+   * plays every seat, and a card dropped around the hand goes to the
+   * battlefield; otherwise only the viewer's own chip does. */
   readonly openingSeats?: boolean;
   /** Ongoing effects the rules host reports, in its order. */
   readonly effects?: readonly PlayEffect[];

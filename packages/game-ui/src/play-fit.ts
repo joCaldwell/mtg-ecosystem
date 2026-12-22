@@ -371,6 +371,9 @@ export function fitCards(input: FitInput): FitResult {
     while (held > floor && least > board(held) + notice) held -= 1;
     hand = handLayout(input, 0, held);
   }
+  // Whatever else takes room (a reveal, a taller prompt), the hand's growth
+  // past FIT.card goes before the board's cards drop under FIT.card.
+  while (hand.hand > FIT.card && largest(rows, width, board(hand.hand), base) < FIT.card) hand = handLayout(input, 0, hand.hand - 1);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   let card = largest(rows, width, board(hand.hand), base), gaps = laneGaps(rows, width, card);
   // A row overlapped all it may that still wraps pushes the rows under it
