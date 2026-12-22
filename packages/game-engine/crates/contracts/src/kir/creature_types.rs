@@ -128,6 +128,14 @@ pub fn is_land_subtype(subtype: &str) -> bool {
     LAND_SUBTYPES.contains(&subtype) || subtype == "Urza's"
 }
 
+/// CR 205.3i: the land type a noun names, whatever its case.
+pub fn land_subtype_named(noun: &str) -> Option<&'static str> {
+    LAND_SUBTYPES
+        .iter()
+        .copied()
+        .find(|subtype| subtype.eq_ignore_ascii_case(noun))
+}
+
 /// CR 305.6: the five basic land types, in the rule's order.
 pub fn basic_land_types() -> &'static [&'static str] {
     &LAND_SUBTYPES[..5]

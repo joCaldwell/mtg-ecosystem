@@ -209,7 +209,7 @@ fn mana_symbols(symbols: &[String]) -> Result<Vec<Color>, Failure> {
     symbols.iter().map(|symbol| mana_symbol(symbol)).collect()
 }
 
-fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
+pub(crate) fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
     match symbol {
         "W" => Ok(Color::W),
         "U" => Ok(Color::U),

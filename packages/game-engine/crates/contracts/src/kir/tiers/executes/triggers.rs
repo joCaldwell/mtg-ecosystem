@@ -9,21 +9,16 @@ pub(super) fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
     if a.condition
         .event()
         .is_some_and(kir::EventPattern::taps_for_mana)
-    {
-        if a.programs().any(|p| !p.targets.is_empty()) {
-            return cell("trigger", "mana-production:targets");
-        }
-        if a.programs()
+        && a.programs()
             .flat_map(|p| &p.instructions)
             .any(|instruction| match instruction {
                 Instruction::Kernel { node, .. } => {
                     node.any_verb(&mut |verb| matches!(verb, kir::Verb::AddMana { .. }))
                 }
             })
-            && a.immediate_mana_output().is_none()
-        {
-            return cell("trigger", "mana-production:immediate-body");
-        }
+        && a.immediate_mana_output().is_none()
+    {
+        return cell("trigger", "mana-production:immediate-body");
     }
     Ok(())
 }
@@ -253,6 +248,10 @@ fn event_trigger(
 /// The program of a checked trigger, against its event or none (CR 603.8).
 fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     triggered_mana_body(a)?;
+    // CR 607.2d: the chosen color is an answer this definition asks for.
+    if a.reads_source_chosen_color() && !kir::statics::entry_choice(d, true) {
+        return cell("trigger", "mana-production:source-chosen-color");
+    }
     if let Some(modal) = &a.modal {
         modal_shape(&a.program, modal, Context::Triggered)?;
     }

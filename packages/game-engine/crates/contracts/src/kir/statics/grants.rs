@@ -272,6 +272,8 @@ pub(in crate::kir) fn held_trigger_supported(
         && !event
             .alternatives()
             .any(|event| matches!(event, super::super::EventPattern::ManaSpent { .. }))
+        // CR 607.2d: the holder made no linked color choice.
+        && !a.reads_source_chosen_color()
 }
 
 /// CR 603.7, 603.12: whether a program creates a delayed or reflexive

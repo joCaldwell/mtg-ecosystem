@@ -121,7 +121,9 @@ pub(crate) fn immediate_trigger_mana_output(
     recipient
         && (matches!(
             production,
-            ManaProduction::AnyColor | ManaProduction::EventProducedType {}
+            ManaProduction::AnyColor
+                | ManaProduction::EventProducedType {}
+                | ManaProduction::SourceChosenColor
         ) || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()))
 }
 

@@ -6167,6 +6167,7 @@ impl Visit for TriggerCranks {
 impl Visit for TriggerTapsForMana {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if let Some(symbol) = self.producing { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(symbol.as_str()))); }
         if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
         at(path, "groupSize", |path| self.group_size.visit(path, walk));
         at(path, "controller", |path| self.controller.visit(path, walk));
