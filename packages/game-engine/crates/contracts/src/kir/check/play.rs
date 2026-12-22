@@ -192,6 +192,12 @@ impl VerbDesc for Play {
                 cost: PlayCost::Printed,
                 ..
             } => unaudited("resolution cast paying its mana cost"),
+            // CR 305.1: a land is no spell, so its play can't ask for a quality.
+            Evaluated::Play {
+                action: PlayAction::Play,
+                spell,
+                ..
+            } if !spell.is_empty() => unaudited("resolution play quality"),
             Evaluated::Play { what, spell, .. } => {
                 let admitted = match what {
                     SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
