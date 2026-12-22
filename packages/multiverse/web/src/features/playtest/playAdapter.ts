@@ -1,11 +1,12 @@
 import type { PlayAdapter, PlayManaChoice, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, TokenPrinting, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
+import { playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
   COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, commanderIn, commanderTax, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, opponentsOf,
-  playerState, publicNames, seatId, seatName, seatOf, shownFaces,
+  playedFace, playerState, publicNames, seatId, seatName, seatOf, shownFaces,
   type CounterKind, type PlayerCounterKey,
 } from "./playModel.ts";
 
@@ -167,7 +168,7 @@ export function livePick(view: PlaytestView, pick: PlaytestPick | null | undefin
 
 type Session = PlaytestView["session"];
 function cardKind(s: Session, id: string): CardKind {
-  const obj = s.frame.objects[id], type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+  const obj = s.frame.objects[id], type = playedFace(s.cards, obj).type_line ?? "";
   return /\bLand\b/.test(type) ? "land" : /\b(Instant|Sorcery)\b/.test(type) ? "spell" : "permanent";
 }
 /** Where a stack object goes as it resolves (deck-builder `resolvesTo`): an
@@ -178,7 +179,7 @@ export function resolvesInto(s: Session, id: string): "graveyard" | "exile" | "b
   const obj = s.frame.objects[id];
   if (obj.ability) return "graveyard";
   return cardKind(s, id) !== "spell" ? "battlefield"
-    : /\bAdventure\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "") ? "exile" : "graveyard";
+    : /\bAdventure\b/.test(playedFace(s.cards, obj).type_line ?? "") ? "exile" : "graveyard";
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -223,7 +224,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   /** Only for the bulk shortcut. Individual marks ignore type and lane. */
   const looksCreature = (id: string) => {
     const obj = f.objects[id]!;
-    return obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "");
+    return obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(playedFace(s.cards, obj).type_line ?? "");
   };
   /** Distinguish a seat from a permanent on its board. */
   const attacksAt = (id: string, seat: number, permanent?: string) => {
@@ -300,11 +301,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const obj = f.objects[id];
     // Exile turns its face-down card up as it leaves, so that one still shows what it is.
     if (!obj || (obj.face_down && zoneOf(id) !== "exile") || obj.ability) return null;
-    const type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+    const type = playedFace(s.cards, obj).type_line ?? "";
     return /\bAura\b/.test(type) ? "aura" : /\b(Equipment|Fortification)\b/.test(type) ? "gear" : null;
   }
   /** Whether an attachment is also a creature, by the face it shows. */
-  const fights = (id: string) => /\bCreature\b/.test(faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).type_line ?? "");
+  const fights = (id: string) => /\bCreature\b/.test(playedFace(s.cards, f.objects[id]).type_line ?? "");
   /** A handle `id` could be attached to: another permanent or a seat in the
    * game, not where it is already nor one that hangs from it (a cycle). */
   function hostFor(id: string, handle: string): Target | null {
@@ -384,7 +385,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function flip(ids: readonly string[]) {
     later((lf, latest) => {
       const edits = ids.filter((id) => lf.objects[id] && !lf.objects[id].fused && !(lf.objects[id].face_down && lf.zones.battlefield.includes(id))).flatMap((id) => {
-        const obj = lf.objects[id], faces = latest.session.cards[obj.oracle_id].faces.length;
+        const obj = lf.objects[id], faces = playedCard(latest.session.cards, obj).faces.length;
         return faces > 1 ? [{ type: "edit" as const, id, face: (obj.face + 1) % faces }] : [];
       });
       return edits.length > 1 ? { type: "batch", actions: edits } : edits[0] ?? null;
@@ -406,7 +407,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   // A face-down permanent is a 2/2 creature whatever its real face (CR 708.2a).
   const primaryCounter = (id: string): CounterKind => {
     const obj = f.objects[id];
-    return !obj.face_down && isPlaneswalker(s.cards[obj.oracle_id], obj.face) ? "loyalty" : "p1p1";
+    return !obj.face_down && isPlaneswalker(playedCard(s.cards, obj), obj.face) ? "loyalty" : "p1p1";
   };
   /** +/- on cards: loyalty on each face-up planeswalker, otherwise +1/+1, as
    * one step. Removing skips cards without that counter. */
@@ -452,13 +453,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function actionsFor(ids: string[], zone: Zone | undefined): PlayMenuItem[] {
     const objs = ids.map((id) => f.objects[id]);
     const single = ids.length === 1 ? objs[0] : null;
-    const card = single ? s.cards[single.oracle_id] : null;
+    const card = single ? playedCard(s.cards, single) : null;
     const items: PlayMenuItem[] = [];
     // Relevance, not rules: a row the card's printed data makes unlikely
     // (Foretell without foretell, Ring-bearer on a noncreature, mana from a
     // nonland without a mana ability) waits under More.
     const more: PlayMenuItem[] = [];
-    const printedText = (id: string) => { const c = s.cards[f.objects[id].oracle_id]; return [c?.oracle_text, ...(c?.faces ?? []).map((x) => x.oracle_text)].join("\n"); };
+    const printedText = (id: string) => { const c = playedCard(s.cards, f.objects[id]); return [c?.oracle_text, ...(c?.faces ?? []).map((x) => x.oracle_text)].join("\n"); };
     const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1 && !single.fused && !(single.face_down && zone === "battlefield")
       ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
       : null;
@@ -515,7 +516,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           onSelect: () => act({ type: "ring-bearer", seat: bearer?.seat ?? shown, id: bearer ? null : single.id }) });
         // CR 717.2b: recorded by hand; level 1 is the printed card.
         const level = single.class_level ?? 1;
-        (level > 1 || /\bClass\b/.test(faceOf(s.cards[single.oracle_id], single.face).type_line ?? "") ? items : more).push({ id: "class-level", label: "Class level",
+        (level > 1 || /\bClass\b/.test(playedFace(s.cards, single).type_line ?? "") ? items : more).push({ id: "class-level", label: "Class level",
           detail: String(level), items: [1, 2, 3].map((n) => ({ id: `class-level-${n}`, label: `Level ${n}`, disabled: n === level,
             onSelect: () => act({ type: "class-level", id: single.id, level: n }) })) });
         const manual = single.power != null || single.toughness != null;
@@ -549,7 +550,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           return field.length ? { type: "goad", ids: field, by: seat, goaded: !field.every((id) => lf.objects[id]!.goaded?.includes(seat)) } : null;
         }) })) });
     const monstrous = objs.every((o) => o.monstrous);
-    if (onField && objs.every((o) => o.monstrous || (!o.face_down && /\b(monstrosity|monstrous)\b/i.test(faceOf(s.cards[o.oracle_id], o.face).oracle_text ?? ""))))
+    if (onField && objs.every((o) => o.monstrous || (!o.face_down && /\b(monstrosity|monstrous)\b/i.test(playedFace(s.cards, o).oracle_text ?? ""))))
       items.push({ id: "monstrous", label: monstrous ? "Clear Monstrous" : "Monstrous", onSelect: () => act({ type: "monstrous", ids, monstrous: !monstrous }) });
     const flipping = flipItem();
     if (flipping) items.push(flipping);
@@ -575,7 +576,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         return { id: `attack-${id}`, separated: i === 0 && !bare, label: bare ? name(id) : `${name(id)} (${seatName(view, seat)})`,
           detail: marked ? "Attacking" : undefined, disabled: marked, onSelect: () => attack(ids, seat, id) };
       };
-      const is = (id: string, type: RegExp) => !f.objects[id].face_down && type.test(faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).type_line ?? "");
+      const is = (id: string, type: RegExp) => !f.objects[id].face_down && type.test(playedFace(s.cards, f.objects[id]).type_line ?? "");
       const bySeat = players.flatMap(({ seat }) => permanents.filter((id) => f.objects[id].controller === seat));
       const battles = bySeat.filter((id) => is(id, /\bBattle\b/)), rest = bySeat.filter((id) => !battles.includes(id));
       const walkers = rest.filter((id) => !own(id) && is(id, /\bPlaneswalker\b/));
@@ -650,7 +651,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy([single.id]) });
     // The tokens its card makes, for the player who has it (CR 111.2): a
     // face-down permanent's are its controller's secret.
-    const made = single && !single.token && !(onField && single.face_down) ? host.tokensOf?.(single.oracle_id) ?? [] : [];
+    const made = single && !single.token && !(onField && single.face_down) ? host.tokensOf?.(single.copied ?? single.oracle_id) ?? [] : [];
     const maker = single ? (onField || zone === "stack" ? single.controller : single.owner) : 0;
     if (made.length && inGame(maker)) items.push({ id: "tokens", label: "Create token", separated: !(single && onField),
       items: made.map((t) => ({ id: `token-${t.oracle_id}`,
@@ -765,7 +766,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const adapter: PlayAdapter = {
     // A locked door's half unlocks it, as its menu item does.
     door(id, half) {
-      const obj = f.objects[id], name = obj && s.cards[obj.oracle_id]?.faces[half]?.name;
+      const obj = f.objects[id], name = obj && playedCard(s.cards, obj)?.faces[half]?.name;
       return name && onBattlefield(id) && !pick && !picking && obj.locked?.includes(half ? "right" : "left") ? `Unlock ${name}` : null;
     },
     openDoor(id, half) { act({ type: "door", id, half: half ? "right" : "left", locked: false }); },
@@ -1008,7 +1009,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function manaChoices(id: string, done: () => void, combine: (total: number, cost: string) => void): PlayManaChoice[] {
     const obj = f.objects[id];
     if (!obj) return [];
-    const printed = obj.face_down ? [] : printedMana(faceOf(s.cards[obj.oracle_id], obj.face).oracle_text);
+    const printed = obj.face_down ? [] : printedMana(playedFace(s.cards, obj).oracle_text);
     const plain = new Set(printed.flatMap((p) => p.mana.length === 1 && p.cost === "{T}" ? p.mana : []));
     return [...printed, ...MANA.filter((c) => !plain.has(c)).map((c): ReturnType<typeof printedMana>[number] => ({ mana: [c], cost: "" }))].map(({ mana, cost, combination }) => ({
       mana, label: [cost !== "{T}" && cost, combination && `Any combination · ${combination}`].filter(Boolean).join(" · "),

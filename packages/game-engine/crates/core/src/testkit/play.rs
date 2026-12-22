@@ -77,6 +77,7 @@ impl Game {
     pub fn observe_seat(&self, seat: u8) -> Observation {
         match self.observe(PlayerId(seat), Budget::unlimited()) {
             QueryResult::Complete(QueryValue::Observation(seen)) => seen,
+            QueryResult::Rejected(why) => panic!("no observation for seat {seat}: {why:?}"),
             _ => panic!("missing observation for seat {seat}"),
         }
     }

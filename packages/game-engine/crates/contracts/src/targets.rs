@@ -64,6 +64,19 @@ impl TargetDomain {
         )
     }
 
+    /// CR 601.2c: how a per-player pick limits this domain to its own
+    /// player: the cards in that player's graveyard, or the permanents they
+    /// control.
+    pub fn pick_atom(&self) -> kir::Atom {
+        let player = kir::PlayerExpr::Is {
+            who: kir::Ref::PickPlayer,
+        };
+        match self {
+            Self::GraveyardCard { .. } => kir::Atom::OwnedBy { player },
+            _ => kir::Atom::ControlledBy { player },
+        }
+    }
+
     pub fn stack_spells() -> Self {
         Self::Stack {
             classes: vec![StackTargetClass::Spell],

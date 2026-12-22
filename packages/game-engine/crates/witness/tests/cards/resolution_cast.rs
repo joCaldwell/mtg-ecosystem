@@ -185,3 +185,25 @@ fn casts_from_among_exiled_and_looked_at_cards() {
         ),
     ]);
 }
+
+/// CR 400.3, 508.5, 601.2c, 608.2g, 614.1a: only cards in the named player's graveyard are offered,
+/// and the spell goes to its owner's graveyard unless a rider exiles it.
+#[test]
+fn casts_a_target_from_a_named_players_graveyard() {
+    run_cases(&[
+        (
+            "an opponent's graveyard, no rider",
+            &[record!("36b67014-0507-4976-ad52-a2a36676197d")],
+            "any; 0H Memory Plunder; 0B Swamp*4; 0G Lightning Bolt; 1G Lightning Bolt; 1G Grizzly Bears; 2G Lightning Bolt; libs Island*4",
+            "cast 0; hyb B,B,B,B; chk offer_objs=6,8; t 6; pay 1..=4; choice; recover; restore; cast 6; t p1; settle",
+            "life 1=37; zone 6=G1; zone 0=G0",
+        ),
+        (
+            "the damaged player's graveyard, then exile",
+            &[record!("fd36cc16-d3d9-4c9d-9d28-bbe7e5459d75")],
+            "any; step=BeginCombat; 0B Wrexial, the Risen Deep; 0G Lightning Bolt; 1G Lightning Bolt; 2G Lightning Bolt; 2G Grizzly Bears; libs Island*4",
+            "atk 0->2; to_choice; chk offer_objs=3; t 3; choice; recover; restore; cast 3; t p1; settle",
+            "life 1=37; life 2=35; zone 3=E; zone 2=G1",
+        ),
+    ]);
+}
