@@ -473,6 +473,7 @@ pub(super) fn pattern(
             EventPattern::BecomesTapped {
                 object: subject(card, &t.what)?,
                 activator: None,
+                produced: None,
                 untapped: false,
                 payment: Some(mtg_contracts::kir::TapPayment {
                     keyword: mtg_contracts::ActivationKeyword::Crew,
@@ -484,9 +485,22 @@ pub(super) fn pattern(
     }
     if let T::TapsForMana(tapped) = trigger {
         let fail = |field| trigger_field("taps-for-mana", field);
-        if let Some(field) = trigger.first_unread_field(&["what", "who"]) {
+        if let Some(field) =
+            trigger.first_unread_field(&["what", "who", "producing", "producingChosenColor"])
+        {
             return Err(fail(field));
         }
+        // CR 106.12a: "for {C}", "for mana of the chosen color".
+        let produced = match (tapped.producing, &tapped.producing_chosen_color) {
+            (None, None) => None,
+            (Some(symbol), None) => Some(kir::ProducedType::Is {
+                color: crate::rules::activations::mana_symbol(symbol.as_str())?,
+            }),
+            (None, Some(chosen)) if chosen.which == ast::ObjectFilterChosenColorWhich::Chosen => {
+                Some(kir::ProducedType::SourceChosen {})
+            }
+            _ => return Err(fail("producingChosenColor")),
+        };
         let object = match tapped.what.as_ref() {
             what if crate::references::names_source(what) => Pred::source(),
             ast::ObjectRef::Variant29(host) => attached_host(card, host)?,
@@ -515,6 +529,7 @@ pub(super) fn pattern(
             EventPattern::BecomesTapped {
                 object,
                 activator: Some(activator),
+                produced,
                 payment: None,
                 untapped: false,
             },
@@ -1121,6 +1136,7 @@ pub(super) fn pattern(
                 Some(Subject::Source) => Some(EventPattern::BecomesTapped {
                     object: Pred::source(),
                     activator: None,
+                    produced: None,
                     payment: None,
                     untapped,
                 }),
@@ -1133,6 +1149,7 @@ pub(super) fn pattern(
                 Ok(Some(EventPattern::BecomesTapped {
                     object: subject(card, &change.what)?,
                     activator: None,
+                    produced: None,
                     payment: None,
                     untapped,
                 }))

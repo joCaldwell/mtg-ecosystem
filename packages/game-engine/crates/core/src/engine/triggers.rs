@@ -2067,6 +2067,23 @@ pub(super) fn holds<F: ObjectFacts>(
     })
 }
 
+/// CR 106.12a: a settled production includes the type the event names,
+/// whatever its amount.
+fn produced_type_holds(
+    required: Option<kir::ProducedType>,
+    production: &ManaProductionFacts,
+) -> bool {
+    required.is_none_or(|required| {
+        required.among(
+            production
+                .buckets
+                .iter()
+                .filter(|bucket| bucket.amount > Quantity::zero())
+                .map(|bucket| bucket.color),
+        )
+    })
+}
+
 /// CR 106.12a, 607.3: one tap can match any linked name, once. The
 /// producer's appearance is frozen, the linked cards are read at match.
 fn mana_producer_holds(

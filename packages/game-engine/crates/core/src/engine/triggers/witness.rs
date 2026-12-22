@@ -380,11 +380,11 @@ fn collect_pass(
                 .and_then(AttachmentHost::object),
             _ => None,
         };
-        // CR 607.2d: the observer's linked chosen type. With none, the
+        // CR 607.2d: the observer's linked chosen type or color. With none, the
         // unsubstituted term reads Unknown and matches nothing.
         let chosen = object
             .and_then(|object| object.entry_selection.as_ref())
-            .and_then(|selection| selection.chosen_type());
+            .and_then(|selection| selection.event_choice());
         for held in abilities {
             let (ability, definition) = (held.ability, held.definition);
             let printed = || held.key.ok_or("printed trigger without its values key");
@@ -930,9 +930,11 @@ fn pattern_holds(
         EventPattern::BecomesTapped {
             object: pred,
             activator: Some(activator),
+            produced,
             ..
         } => {
-            matches!(witness, TriggerEventWitness::ManaProduced { .. })
+            matches!(witness, TriggerEventWitness::ManaProduced { production, .. }
+                if produced_type_holds(*produced, production))
                 && player_in(
                     activator,
                     witness.player_for_role(kir::EventPlayerRole::ActivatingPlayer, None),
@@ -954,6 +956,7 @@ fn pattern_holds(
             activator: None,
             untapped,
             payment,
+            produced: _,
         } => {
             matches!(&witness, TriggerEventWitness::Tapped { object: tapped, untapped: changed,payment:paid }
             if changed == untapped && tap_payment_holds(payment.as_ref(),paid.as_deref(),|filter,source|{

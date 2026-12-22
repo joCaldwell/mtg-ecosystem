@@ -292,8 +292,12 @@ fn lower_add_mana(
                 }
                 bound_production = Some(ManaProduction::EventProducedType {});
             }
-            ast::ManaProduction::ChosenColor(_) => {
-                return Err(unsupported("mana", "verb:add-mana:unproved-entry-color"));
+            // CR 106.12a, 607.2d: "of that color" is the chosen color only
+            // when the event names it.
+            ast::ManaProduction::TriggerEventColor(mana)
+                if cx.event.source_chosen_mana() && fixed_count(&mana.amount) == Some(1) =>
+            {
+                bound_production = Some(ManaProduction::SourceChosenColor);
             }
             ast::ManaProduction::TriggerEventColor(_) => {
                 // The parent settles a bundle, not a color choice.
