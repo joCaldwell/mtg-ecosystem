@@ -1182,7 +1182,15 @@ pub(super) fn pattern(
                 }),
                 _ => None,
             };
-            tiers(attached, Err(unbound()), &none)
+            tiers(attached, Err(unbound()), &|| {
+                if status != kir::ObjectStatus::FaceUp || !only(trigger, &["what"]) {
+                    return Ok(None);
+                }
+                Ok(Some(EventPattern::BecomesStatus {
+                    object: subject(card, &change.what)?,
+                    status,
+                }))
+            })
         }
         // CR 603.2c: account for and lower each printed branch using the same
         // event rules as a standalone trigger.

@@ -621,6 +621,7 @@ impl Walk<'_, '_> {
                 | EventObjectRole::CombatCounterpart
                 | EventObjectRole::AbilitySource
                 | EventObjectRole::Damaged
+                | EventObjectRole::TurnedFaceUp
         ) && self
             .env
             .event

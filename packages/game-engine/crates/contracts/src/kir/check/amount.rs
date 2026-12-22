@@ -57,7 +57,7 @@ pub(super) fn public_event_object(role: EventObjectRole) -> bool {
     match role {
         Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
         | Attacked | CombatCounterpart | Chosen | Sacrificed | LeftBattlefield
-        | ZoneChangeSuccessor => true,
+        | ZoneChangeSuccessor | TurnedFaceUp => true,
     }
 }
 

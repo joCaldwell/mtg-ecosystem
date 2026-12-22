@@ -856,6 +856,13 @@ impl EventPattern {
             | (Self::Dies { object }, Role::Died | Role::LeftBattlefield)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
+            | (
+                Self::BecomesStatus {
+                    object,
+                    status: ObjectStatus::FaceUp,
+                },
+                Role::TurnedFaceUp,
+            )
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
             | (Self::IsDealtDamage { object, .. }, Role::Damaged)
             | (Self::Cast { spell: object, .. }, Role::CastSpell)
@@ -959,7 +966,8 @@ impl EventPattern {
                     | Role::Attacked
                     | Role::CombatCounterpart
                     | Role::ManaProducer
-                    | Role::AbilitySource,
+                    | Role::AbilitySource
+                    | Role::TurnedFaceUp,
                 ) => true,
                 _ => false,
             })
@@ -2054,8 +2062,10 @@ fn check_event_branches(
         ) {
             return Err(KirError::Unaudited("untapped mana producer".into()));
         }
-        // CR 702.37e: the collector observes only the source turning face up.
+        // CR 603.2, 708.8: any permanent can watch another turn face up; the
+        // collector observes every other status only on its source.
         if let EventPattern::BecomesStatus { status, .. } = pattern
+            && *status != ObjectStatus::FaceUp
             && (*object != Pred::source()
                 || matches!(status, ObjectStatus::ClassLevel(0 | 1))
                 || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))

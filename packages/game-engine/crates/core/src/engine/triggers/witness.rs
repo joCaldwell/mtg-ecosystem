@@ -262,7 +262,11 @@ fn collect_pass(
     // Visit the newly disclosed group as a block. Substituting its members
     // into the object table's slots would expose their former private IDs
     // through the positions of already public observers.
-    let source_status = matches!(&witness, TriggerEventWitness::BecameStatus { .. });
+    let status_change = matches!(&witness, TriggerEventWitness::BecameStatus { .. });
+    // CR 708.8: any permanent can watch another turn face up; every other
+    // status is observed by its subject alone.
+    let source_status = matches!(&witness, TriggerEventWitness::BecameStatus { status, .. }
+        if *status != kir::ObjectStatus::FaceUp);
     enum Holder<'a> {
         Card(&'a Object),
         Emblem(&'a emblems::Emblem),
@@ -271,7 +275,7 @@ fn collect_pass(
     let may_have_granted_triggers =
         summary.unresolved || summary.grant_ability || !observers.state.rules.effects.is_empty();
     let use_intrinsic_cache = !may_have_granted_triggers
-        && !source_status
+        && !status_change
         && cast_source.is_none()
         && !matches!(&witness, TriggerEventWitness::StaticApplied { .. });
     let candidate_cards: &[CardId] = if use_intrinsic_cache {
@@ -295,7 +299,7 @@ fn collect_pass(
         .rules
         .emblems
         .iter()
-        .filter(|_| !source_status)
+        .filter(|_| !status_change)
         .map(Holder::Emblem);
     // CR 707.9a: a copy can trigger even when its base face cannot.
     let no_triggers = |object: &Object| -> Result<bool, String> {
@@ -966,10 +970,10 @@ fn pattern_holds(
             object: pred,
             status: expected,
         } => {
-            matches!(&witness, TriggerEventWitness::BecameStatus { object: turned,status, .. }
-            if expected==status && observers.current(*turned).is_ok_and(|t| {
-                holds(pred, Some(&observers.object_facts(t)), players, *turned, &identity)
-            }))
+            matches!(&witness, TriggerEventWitness::BecameStatus { object: turned, status }
+                if expected == status
+                    && holds(pred, Some(&observers.frozen_event_fact(turned)), players,
+                        turned.object, &identity))
         }
         EventPattern::Attacks {
             attacker: pred,
