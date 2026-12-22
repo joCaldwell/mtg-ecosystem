@@ -1,5 +1,5 @@
 import { FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent } from "@mtg-ecosystem/deck-builder/playtest";
-import type { BoardExport, BoardStart, DropKind, NotNow, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
+import type { BoardExport, BoardStart, DropKind, NoBoard, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
 import { ADDED_WASTES, COUNTERS, dealtDeck, engineSeats, hasType, shownBy, STEPS, tokenFacts, type Frame, type Session, type Token } from "./boardStart.ts";
 
 // A rules game's board as the playtest's own, the inverse of `boardStart`.
@@ -35,12 +35,13 @@ const DROPPED: Readonly<Record<DropKind, string>> = {
   used_this_turn: "An ability used this turn counts as unused.",
 };
 /** Why the board can't be kept at this moment. */
-export const NOT_NOW: Readonly<Record<NotNow, string>> = {
+export const NOT_NOW: Readonly<Record<NoBoard, string>> = {
   not_main_phase: "Only in a main phase.",
   stack_not_empty: "Wait until the stack is empty.",
   deciding: "Finish the current decision first.",
   active_player_left: "The player whose turn it is has left. Wait for the next turn.",
   game_over: "The game is already over.",
+  nothing_kept: "There is no board from before the error to keep.",
 };
 /** One thing the playtest can't hold; `count` cards of that name share it. */
 export interface LostRow { title: string; reason: string; source: string | null; count: number }
@@ -103,7 +104,7 @@ const printedName = ({ name }: OutToken) => name?.replace(/ Token$/, "");
 const sameToken = (a: Token, b: OutToken) => a.name === printedName(b) && a.legendary === b.legendary && a.snow === b.snow &&
   sameSet(a.types, b.types) && sameSet(a.subtypes, b.subtypes) && sameSet(a.colors, b.colors);
 
-export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[] } {
+export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[]; moment: string } {
   const f = session.frame;
   const { seats: outSeats, active, battlefield, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
   nothingLeft(restOfBoard);
@@ -366,7 +367,9 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if (link) objects[id]!.exiled_with = { ...link, cards: link.cards.filter((card) => exile.includes(card)) };
   }
 
+  const phase = step === "postcombat_main" ? "second main phase" : "first main phase";
   return {
+    moment: `${whose(now.seat)} turn${round !== null || turnsKnown(started, board) ? ` ${turn}` : ""}, ${phase}`,
     rows,
     action: { type: "board", made: [...made.values()], frame: {
       objects, life, player, opponents, turn, active: now.seat,
@@ -376,6 +379,11 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       ...(lands_played ? { lands_played } : {}), ...(effects?.length ? { effects } : {}),
     } },
   };
+}
+/** Whether `turnsPlayed` can say: nobody has left, and no turn was added or skipped. */
+function turnsKnown(started: BoardStart, board: Board): boolean {
+  const live = started.seats.flatMap((_, at) => playingAt(started, at) ? [at] : []);
+  return live.every((at) => playingAt(board, at)) && live[(live.indexOf(started.active) + board.turn - started.turn) % live.length] === board.active;
 }
 /** Your turn count by the turns taken since the game began, for a log that
  * can't number its rounds. */

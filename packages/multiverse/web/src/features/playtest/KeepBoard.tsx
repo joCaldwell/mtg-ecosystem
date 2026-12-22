@@ -6,7 +6,7 @@ import styles from "./KeepBoard.module.css";
 
 type BoardAction = Extract<PlaytestAction, { type: "board" }>;
 type Ready = Extract<GameBoard, { state: "ready" }>;
-interface Plan { board: Ready; playtest: PlaytestView; action: BoardAction; rows: LostRow[] }
+interface Plan { board: Ready; playtest: PlaytestView; action: BoardAction; rows: LostRow[]; moment: string }
 /** The most makers one token read takes (`TOKEN_PRINTINGS_LIMIT`). */
 const PER_READ = 100;
 
@@ -44,10 +44,12 @@ const landed = ({ session: { frame } }: PlaytestView, kept: BoardAction["frame"]
 
 /** "Switch rules off, keep this board": what the playtest can't hold, then the
  * playtest takes the board, and only then the game ends. */
-export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
+export function KeepBoard({ gameId, deckId, round, fault, end, onDone, onClose }: {
   gameId: string; deckId: number;
   /** The round being played, as the game's log numbers it. */
   round: number | null;
+  /** A rules error stopped the game: its board is the last one before that. */
+  fault: boolean;
   end: () => Promise<void>; onDone: () => void; onClose: () => void;
 }) {
   const [shown, setShown] = useState<Plan | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
@@ -84,15 +86,16 @@ export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
       await end();
       if (mounted.current) onDone();
     } catch (error) {
-      if (mounted.current) setProblem(has ? `Your playtest has this board, but the game hasn't ended. ${errorWords(error)}` : `Your playtest couldn't take the board, so the game goes on. ${errorWords(error)}`);
+      if (mounted.current) setProblem(has ? `Your playtest has this board, but the game hasn't ended. ${errorWords(error)}` : `Your playtest couldn't take the board, so the game hasn't ended. ${errorWords(error)}`);
     } finally { if (mounted.current) setBusy(false); }
   }
   return <Dialog title="Switch the rules off and keep this board?" busy={busy} onClose={onClose} footer={<>
     <Button variant="ghost" disabled={busy} data-autofocus="" onClick={onClose}>Cancel</Button>
     {shown || saved ? <Button variant="primary" tone="cut" aria-disabled={busy || undefined} onClick={() => { if (!busy) void keep(); }}>{saved ? "End game" : "End game, keep board"}</Button>
-      : <Button variant="primary" disabled={!problem} onClick={() => void load()}>Try again</Button>}
+      : problem !== NOT_NOW.nothing_kept && <Button variant="primary" disabled={!problem} onClick={() => void load()}>Try again</Button>}
   </>}>
     {shown ? <div className={styles.body}>
+      {fault && <p>Keeps the board from {shown.moment}, before the error.</p>}
       <p>This game ends and can't be resumed. Its board opens in your playtest, where one Undo takes it back.</p>
       {shown.rows.length ? <section aria-label="What the playtest can't hold"><h3>What the playtest can't hold</h3><ul>{shown.rows.map((row) => <li key={`${row.title} ${row.reason} ${row.source}`}>
         <b>{row.count > 1 ? `${row.count} × ${row.title}` : row.title}</b><span>{row.reason}{row.source && ` From ${row.source}.`}</span></li>)}</ul></section>

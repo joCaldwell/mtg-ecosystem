@@ -206,6 +206,8 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const playtest = game && game.bots === null ? () => host.navigatePlaytest(game.deck.deck_id) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   const keepBoard = rulesOff && { notNow: () => host.keepBoard.notNow(gameId), ask: (round: number | null) => setKeeping({ round }) };
+  // The board kept is from before the error, which the log's round may be past.
+  const fault = game?.pause === "rule_fault";
   /** Ends the game whose board the playtest has taken; one already over is left as it is. */
   async function endKept() {
     if (loadFinalGame(gameId)) return;
@@ -241,6 +243,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {inactive && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
       {(game.state === "paused" || !current?.file && (endable || playtest && !final)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
+        {keepBoard && fault && <Button variant="primary" onClick={() => keepBoard.ask(null)}>Switch rules off, keep this board</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
@@ -260,7 +263,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         {denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
           : <ErrorPanel title="Couldn't open this game" onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
-    {keeping && game && playtest && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={game.deck.deck_id} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
+    {keeping && game && playtest && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={game.deck.deck_id} round={fault ? null : keeping.round} fault={fault} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
     {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it." : "It ends without a result."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}

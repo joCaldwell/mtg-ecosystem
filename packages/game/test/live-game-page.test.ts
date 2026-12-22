@@ -188,6 +188,19 @@ test("keeping the board ends the game once the playtest has it: one already over
     assert.deepEqual(went, [7]);
   } finally { r.stop(); }
 });
+test("only a playtest's game stopped by a rules error offers its last board, without the round the log had reached", async () => {
+  const r = rig(true, null, { navigatePlaytest() {}, keepBoard: { Dialog: "KeepBoard" } });
+  const button = () => elements(r.render()).find(node => node.type === "Button" && /keep this board/.test(text(node)));
+  const read = async (pause: string, bots: unknown = null) => { const { game } = r.status("paused"); r.reads.at(-1)!.resolve({ game: { ...game, pause, bots, deck: { deck_id: 7 } } }); await flush(); return !!button(); };
+  try {
+    r.grants[0]!.resolve({ bootstrap_file: "{}" });
+    assert.equal(await read("human_timeout"), false);
+    r.nextPoll(); assert.equal(await read("rule_fault", []), false);
+    r.nextPoll(); assert.equal(await read("rule_fault"), true);
+    button()!.props.onClick();
+    assert.partialDeepStrictEqual(elements(r.render()).find(node => node.type === "KeepBoard")!.props, { deckId: 7, round: null, fault: true });
+  } finally { r.stop(); }
+});
 test("a reload of a finished game shows the final table this tab kept, read-only, until the tab leaves it", async () => {
   const r = rig(true, { read: {}, metadata: null });
   r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();

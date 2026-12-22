@@ -107,6 +107,14 @@ test("a board is checked and started on the owner's server over the relay", asyn
     assert.deepEqual((await read("board")).board, { state: "ready", started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] } });
     f.local.board = async () => ({ started: {}, answer: { state: "not_now", reason: "deciding" } }) as never;
     assert.deepEqual([(await read("board")).board, await read("board/ready")], [{ state: "not_now", reason: "deciding" }, { not_now: "deciding" }]);
+    // Stopped by a rules error it answers still, with the board its server kept; another pause doesn't.
+    f.local.board = async stopped => ({ started: {}, answer: { state: "ready", export: { board: stopped.pause, dropped: [] } } }) as never;
+    f.setStatus({ rule_fault: true });
+    await until(() => f.record(game.id).state === "paused", "rules error");
+    assert.equal((await read("board")).board.export.board, "rule_fault");
+    const paused = { ...f.record(game.id), pause: "human_timeout" };
+    f.db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(paused), game.id);
+    assert.equal((await f.api(`/api/games/${game.id}/board`)).status, 503);
     await f.api(`/api/games/${game.id}/end`, { method: "POST", body: "{}" });
     assert.deepEqual(await read("board/ready"), { not_now: "game_over" });
   } finally { await f.close(); }

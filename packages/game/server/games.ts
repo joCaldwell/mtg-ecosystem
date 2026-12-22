@@ -1026,7 +1026,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (current.state !== "active" || adapterFor(current) !== native) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
     },
-    /** The owner's board game as a board, or why not now. Changes nothing. */
+    /** The owner's board game as a board, or why not now: stopped by a rules
+     * error, the last one before it. Changes nothing. */
     async board(actor: Actor, id: string): Promise<GameBoard> {
       const game = await sql(() => read(actor, id));
       if (game.bots) throw new ServiceError("This game did not start from a playtest.", 409);
@@ -1034,7 +1035,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // A server on another build may not know this request.
       if (game.server && options.servers?.status(game.server).status === "update_required") throw new ServiceError("Your server is on an older version, which can't do this. Games started after it updates can.", 503);
       const native = adapterFor(game), away = () => new ServiceError("The game isn't answering right now. Try again in a minute.", 503);
-      if (closed || game.state !== "active" || !native?.lifecycle_qualified || !sameIdentity(game.identity, native.identity)) throw away();
+      const fault = game.state === "paused" && game.pause === "rule_fault";
+      if (closed || game.state !== "active" && !fault || !native?.lifecycle_qualified) throw away();
+      if (!sameIdentity(game.identity, native.identity)) throw fault ? new ServiceError("The game server has updated since this game stopped, so its board can't be kept.", 409) : away();
       const { started, answer } = await call(signal => native.board(structuredClone(game), signal)).catch(() => { throw away(); });
       await sql(() => read(actor, id));
       return answer.state === "ready" ? { state: "ready", started, export: answer.export } : { state: "not_now", reason: answer.reason };

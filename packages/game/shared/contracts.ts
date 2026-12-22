@@ -161,8 +161,10 @@ export interface GameStatusTiming {
 }
 /** `started` is the board the game began from: a card on it that has left the
  * game's board was either left out at the start or has ceased to exist. */
-export interface NativeBoard { started: BoardStart; answer: BoardAnswer }
-export type GameBoard = { state: "ready"; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NotNow };
+export interface NativeBoard { started: BoardStart; answer: BoardAnswer | { state: "not_now"; reason: NoBoard } }
+/** `nothing_kept`: a rules error stopped the game and its host has no board from before it. */
+export type NoBoard = NotNow | "nothing_kept";
+export type GameBoard = { state: "ready"; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NoBoard };
 /** Host-private observations only: never append errors, protocol data or credentials.
  * Sinks must be bounded and nonblocking; returned promises are never awaited. */
 export type GameDiagnosticEvent =
@@ -204,7 +206,8 @@ export interface NativeGameAdapter {
   ensure(game: GameRecord, signal: AbortSignal, board?: BoardStart): Promise<void>;
   status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
   /** A board game as it stands now, hidden cards and all, read with the host's
-   * own capability. Only the coordinator may ask; never a seat. */
+   * own capability; stopped by a rules error, as its host last kept it. Only
+   * the coordinator may ask; never a seat. */
   board(game: GameRecord, signal: AbortSignal): Promise<NativeBoard>;
   /** Ensure the match is running, read its status, and optionally bundle the
    * human seat's opening reads in one host round trip. `speculative` tracks the

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -146,6 +146,19 @@ test("a lifecycle child's exit diagnostic carries its exit code and a credential
     await new Promise(resolve => setTimeout(resolve, 300));
     assert.deepEqual(events.find(event => event.source === "adapter" && event.stage === "child"), { source: "adapter", game_id: game.id, stage: "child", cause: "child_exit", exit_code: 3, stderr_tail: ['Error: "native resume(0) failed: Busy" at [redacted]'] });
   } finally { await fixture.close(); await rm(directory, { recursive: true, force: true }); }
+});
+test("a board game stopped by a rules error gives the board its host kept, with the host gone, or says there is none", async () => {
+  const fixture = await admissionFixture(""), directory = await mkdtemp(join(tmpdir(), "native-kept-"));
+  const adapter = createNativeLifecycle({ executable: fixture.executable, identity, directory, humanOrigin: "http://127.0.0.1:8787" });
+  const game = { id: "d".repeat(32), deck, bots: null, identity, state: "paused", pause: "rule_fault" } as unknown as GameRecord;
+  const root = join(directory, game.id), worker = join(root, "registry", "matches", game.id, "worker"), board = () => adapter.board(game, AbortSignal.timeout(5_000));
+  try {
+    mkdirSync(worker, { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, "binding.json"), JSON.stringify({ start: { board: { board: { turn: 3 } } } }), { mode: 0o600 });
+    assert.deepEqual((await board()).answer, { state: "not_now", reason: "nothing_kept" });
+    writeFileSync(join(worker, "kept-board.json"), JSON.stringify({ board: { turn: 9 }, dropped: [] }), { mode: 0o600 });
+    assert.deepEqual(await board(), { started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } });
+  } finally { await adapter.close(); await fixture.close(); await rm(directory, { recursive: true, force: true }); }
 });
 // ---- Opt-in real native binary lifecycle witnesses (skipped without MULTIVERSE_TEST_NATIVE_EXECUTABLE) ----
 
