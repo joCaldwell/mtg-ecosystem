@@ -5,9 +5,9 @@
 //! command path as a human seat.
 use mtg_contracts::{CardKind, Color, Quantity};
 use mtg_core::{
-    Action, Answer, Candidate, CommittedObservation, Decision, Flag, JointRule, ManaHint,
+    Action, Answer, Candidate, CommittedObservation, Decision, Declare, Flag, JointRule, ManaHint,
     ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, Reason, Shape, Slot, TurnStep,
-    Viewer, VisibleObject, Zone,
+    Viewer, VisibleObject, Zone, declare,
 };
 use std::collections::BTreeMap;
 use std::{
@@ -102,10 +102,8 @@ impl SeatPolicy for Scripted {
             (Reason::Attackers | Reason::Blockers, _) if self.finishes >= PAY_FINISHES => {
                 minimum_pick(&d.shape)
             }
-            (Reason::Attackers, Shape::Pick { slots, rules }) => {
-                Ok(attack(&table, d, slots, rules))
-            }
-            (Reason::Blockers, Shape::Pick { slots, rules }) => Ok(block(&table, d, slots, rules)),
+            (Reason::Attackers, Shape::Declare(problem)) => Ok(attack(&table, d, problem)),
+            (Reason::Blockers, Shape::Declare(problem)) => Ok(block(&table, d, problem)),
             // Targets and resolution choices: opponents first. An optional
             // target is still taken.
             (Reason::Targets { .. } | Reason::AttackDestination, Shape::Pick { slots, rules }) => {
@@ -398,10 +396,11 @@ pub fn fallback(input: &PolicyInput<'_>) -> Result<Answer, String> {
 }
 /// Decline optional choices unless a joint rule requires more.
 fn minimum_pick(shape: &Shape) -> Result<Answer, String> {
-    let Shape::Pick { slots, rules } = shape else {
-        return Err("unexpected decision shape".into());
+    let answer = match shape {
+        Shape::Pick { slots, rules } => greedy(slots, rules, |_, _| (vec![], 0)),
+        Shape::Declare(problem) => problem.default_answer(),
+        _ => return Err("unexpected decision shape".into()),
     };
-    let answer = greedy(slots, rules, |_, _| (vec![], 0));
     shape.check(&answer)?;
     Ok(answer)
 }
@@ -420,6 +419,7 @@ pub fn alternatives(shape: &Shape) -> Vec<Answer> {
             pick_answers(slots, rules, &mut picks, 0, 0, &mut budget, &mut out, LIMIT);
             out
         }
+        Shape::Declare(problem) => vec![problem.default_answer()],
         Shape::Number { min, max } => [Some(min.clone()), max.clone()]
             .into_iter()
             .flatten()
@@ -551,17 +551,17 @@ fn greedy(
 /// CR 508.1: each creature with power attacks the lowest-life opponent it
 /// may, unless an untapped creature there would kill it and survive. First,
 /// just enough of them attack each planeswalker they can remove.
-fn attack(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[JointRule]) -> Answer {
+fn attack(table: &Table<'_>, d: &Decision<Viewer>, problem: &Declare) -> Answer {
     let v = table.v();
     let defenders = |i: usize| {
-        let Some(attacker) = slots[i].subject.and_then(|s| table.candidate_object(d, s)) else {
+        let Some(attacker) = table.candidate_object(d, problem.rows[i].subject) else {
             return vec![];
         };
         let (power, toughness) = (stat(attacker, true), stat(attacker, false));
         if power < 1 {
             return vec![];
         }
-        let mut defenders = hostile_first(table, d, &slots[i].allowed);
+        let mut defenders = hostile_first(table, d, &problem.rows[i].allowed);
         defenders.retain(|&c| {
             let defender = match d.candidates.get(c as usize) {
                 Some(Candidate::Player { player }) => *player,
@@ -583,11 +583,24 @@ fn attack(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[Join
         });
         defenders
     };
-    let mut plan: Vec<_> = (0..slots.len()).map(defenders).collect();
-    for (i, walker) in planeswalker_attacks(table, d, slots, &plan) {
+    let mut plan: Vec<_> = (0..problem.rows.len()).map(defenders).collect();
+    for (i, walker) in planeswalker_attacks(table, d, problem, &plan) {
         plan[i].insert(0, walker);
     }
-    greedy(slots, rules, |i, _| (plan[i].clone(), 1))
+    declare_first(problem, &plan)
+}
+
+/// Each creature at the first candidate of its plan with room, made legal.
+fn declare_first(problem: &Declare, plan: &[Vec<u32>]) -> Answer {
+    let mut draft = vec![vec![]; plan.len()];
+    for (row, ranked) in plan.iter().enumerate() {
+        let first = (ranked.iter()).find(|c| declare::room(problem, &draft, row, **c));
+        draft[row].extend(first);
+    }
+    declare::reinforce(problem, &mut draft);
+    Answer::Pick {
+        picks: declare::repair(problem, &draft),
+    }
 }
 
 /// CR 306.8: the attacks, as slot and planeswalker, that remove opponents'
@@ -596,15 +609,17 @@ fn attack(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[Join
 fn planeswalker_attacks(
     table: &Table<'_>,
     d: &Decision<Viewer>,
-    slots: &[Slot],
+    problem: &Declare,
     defenders: &[Vec<u32>],
 ) -> Vec<(usize, u32)> {
     let power = |i: usize| {
-        let attacker = slots[i].subject.and_then(|s| table.candidate_object(d, s));
+        let attacker = table.candidate_object(d, problem.rows[i].subject);
         attacker.map_or(0, |o| stat(o, true))
     };
-    let attackers = |c: u32| (0..slots.len()).filter(move |&i| defenders[i].contains(&c));
-    let mut offered: Vec<u32> = slots.iter().flat_map(|s| s.allowed.clone()).collect();
+    let attackers = |c: u32| (0..defenders.len()).filter(move |&i| defenders[i].contains(&c));
+    let mut offered: Vec<u32> = (problem.rows.iter())
+        .flat_map(|r| r.allowed.clone())
+        .collect();
     offered.sort_unstable();
     offered.dedup();
     let ranked = hostile_first(table, d, &offered);
@@ -644,7 +659,7 @@ fn planeswalker_attacks(
 
 /// CR 509.1: block where the blocker survives (killing the attacker first);
 /// if the unblocked attackers would still be lethal, chump the biggest.
-fn block(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[JointRule]) -> Answer {
+fn block(table: &Table<'_>, d: &Decision<Viewer>, problem: &Declare) -> Answer {
     let v = table.v();
     let life = v
         .players
@@ -652,16 +667,18 @@ fn block(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[Joint
         .find(|p| p.player == v.viewer)
         .map_or(0, |p| num(&p.life));
     let power = |c: u32| table.candidate_object(d, c).map_or(0, |o| stat(o, true));
-    let mut attackers: Vec<u32> = slots.iter().flat_map(|s| s.allowed.clone()).collect();
+    let mut attackers: Vec<u32> = (problem.rows.iter())
+        .flat_map(|r| r.allowed.clone())
+        .collect();
     attackers.sort_unstable();
     attackers.dedup();
-    let mut plan: Vec<Option<u32>> = vec![None; slots.len()];
-    for (i, slot) in slots.iter().enumerate() {
-        let Some(blocker) = slot.subject.and_then(|s| table.candidate_object(d, s)) else {
+    let mut plan: Vec<Option<u32>> = vec![None; problem.rows.len()];
+    for (i, row) in problem.rows.iter().enumerate() {
+        let Some(blocker) = table.candidate_object(d, row.subject) else {
             continue;
         };
         let (bp, bt) = (stat(blocker, true), stat(blocker, false));
-        plan[i] = slot
+        plan[i] = row
             .allowed
             .iter()
             .copied()
@@ -678,12 +695,12 @@ fn block(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[Joint
             .map(|a| power(*a))
             .sum()
     };
-    for (i, slot) in slots.iter().enumerate() {
+    for (i, row) in problem.rows.iter().enumerate() {
         if unblocked(&plan) < life {
             break;
         }
         if plan[i].is_none() {
-            plan[i] = slot
+            plan[i] = row
                 .allowed
                 .iter()
                 .copied()
@@ -691,7 +708,8 @@ fn block(table: &Table<'_>, d: &Decision<Viewer>, slots: &[Slot], rules: &[Joint
                 .max_by_key(|a| power(*a));
         }
     }
-    greedy(slots, rules, |i, _| (plan[i].into_iter().collect(), 1))
+    let plan: Vec<_> = plan.into_iter().map(Vec::from_iter).collect();
+    declare_first(problem, &plan)
 }
 
 /// Opponents' players (lowest life first) and objects (most valuable first),

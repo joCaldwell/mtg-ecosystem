@@ -6,7 +6,7 @@ import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
-import { fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
+import { faceDownSaid, fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { ByOwner } from "./ByOwner.tsx";
 import { FixAllList } from "./FixAll.tsx";
@@ -244,7 +244,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
     const pool = Object.entries(playerState(view, seat).mana ?? {}).filter(([, n]) => n);
     return pool.length ? [{ seat, text: pool.map(([color, n]) => n! > 5 ? `${n} {${color}}` : `{${color}}`.repeat(n!)).join("") }] : [];
   });
-  const kept = settled(view, choices);
+  const kept = settled(view, choices), down = faceDownSaid(view, choices);
   const unavailable = noServer ?? (check.admission?.state === "unavailable" ? check.admission.reason : null);
   const failed = facts.failed ?? redealFailed ?? check.failed ?? (servers.error && !servers.data ? "Couldn't load your servers." : null);
   const retry = () => { if (facts.failed) facts.retry(); else if (redealFailed) setRedeals((n) => n + 1); else if (check.failed || unavailable) check.retry(); else servers.reload(); };
@@ -276,6 +276,13 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
         {({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>
           <span className={styles.words}><b>{name}</b><span>{what}</span></span>
           <Button size="sm" aria-label={`Undo: ${name}, ${what.toLowerCase()}`} disabled={launching} onClick={() => setHeld(undo)}>Undo</Button>
+        </li>}
+      </ByOwner></Group>}
+      {down.length > 0 && <Group title="Turned face down"><ByOwner all={down}>
+        {({ id, name, now, fixes }) => <li key={id} className={styles.seat}>
+          <span className={styles.words}><b>{name}</b></span>
+          <Select fitLabel className={styles.pick} aria-label={`${name}: how it was turned face down`} disabled={busy || launching} value={String(now)}
+            options={fixes.map((fix, i) => ({ value: String(i), label: fix.label }))} onChange={(i) => act(fixes[Number(i)]!.act!)} />
         </li>}
       </ByOwner></Group>}
       {f.opponents.length > 0 && <Group title="Opponents"><ul className={styles.list}>{liveSeats(f).slice(1).map(opponent)}</ul></Group>}

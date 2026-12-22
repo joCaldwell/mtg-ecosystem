@@ -32,12 +32,20 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
 /** A row's name from the one view it was in. */
 export const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
 
-/** The players core names on a trigger's stack row, as that row words them, so triggers about different players read apart. */
-const playersRead = (entry: StackIdentity, view: View): LogPart[] => (entry.event_reads ?? [])
-  .flatMap((read) => read.kind === 'player' ? [`\u00a0· ${read.label}: ${seatWords(view, read.player)}`] : []);
+/** The players core names on a trigger's stack row, as that row words them, so triggers about different players read apart.
+ * With `find`, the objects it names too, but its own source, which the line starts with. */
+const reads = (entry: StackIdentity, view: View, find?: (handle: string) => VisibleObject | undefined): LogPart[] => (entry.event_reads ?? []).flatMap((read): LogPart[] => {
+  if (read.kind === 'player') return [`\u00a0· ${read.label}: ${seatWords(view, read.player)}`];
+  const source = entry.triggered?.source;
+  if (read.kind !== 'object' || read.object === source?.current || read.object === source?.announced) return [];
+  const object = find?.(read.object);
+  // The card its own source became as it died has another handle (CR 400.7).
+  const itself = read.role === 'zone_change_successor' && object?.oracle_id === entry.triggered?.oracle_id;
+  return object && !itself ? [`\u00a0· ${read.label}: `, { object }] : [];
+});
 
-function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, turn?: number): void {
-  const trigger = entry.triggered?.ability, about = playersRead(entry, view);
+function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, find: (handle: string) => VisibleObject | undefined, turn?: number): void {
+  const trigger = entry.triggered?.ability, about = reads(entry, view, trigger && !entry.copy ? find : undefined);
   if (entry.handle && name) lines.called.set(entry.handle, name);
   if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
   else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`, ...about], {}, turn);
@@ -71,7 +79,7 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
       lines.at = push?.at ?? -1;
       const object = became ?? (entry.spell ? was.get(entry.spell) : undefined);
       if (became) named.add(became.handle);
-      if (!entry.spell) abilityLine(lines, view, entry, name);
+      if (!entry.spell) abilityLine(lines, view, entry, name, (h) => now.get(h) ?? was.get(h));
       else if (object && !entry.copy) cast(lines, entry, object, casting[entry.spell] ?? events.find((m): m is Moved => m.kind === 'moved' && m.successor === entry.spell)?.from.zone ?? null);
     }
     lines.at = i;
@@ -85,7 +93,7 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
     // A card's ability or copy reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
     const kind = name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
     const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
-    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to, ...playersRead(entry, view)], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
+    lines.add(entry.controller, [name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
   }
   lines.at = undefined;
   return named;
@@ -105,6 +113,6 @@ export function abilities(lines: Lines, prior: PreviousStack, view: View, was: R
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
     lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle) ?? -1;
-    abilityLine(lines, view, entry, stackName(entry, was, now), lines.latest());
+    abilityLine(lines, view, entry, stackName(entry, was, now), (h) => now.get(h) ?? was.get(h), lines.latest());
   }
 }

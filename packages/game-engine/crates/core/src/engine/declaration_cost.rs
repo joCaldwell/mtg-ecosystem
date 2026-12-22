@@ -7,6 +7,8 @@ use mtg_contracts::{ColorHybridSymbol, HybridPayment};
 
 pub type ChosenAttack = (ObjectId, PlayerId, Option<ObjectId>);
 type Block = (ObjectId, ObjectId);
+/// The player attacked and whether at a planeswalker; None for a block.
+pub(super) type Destination = Option<(PlayerId, bool)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,15 +115,15 @@ pub(super) const DECLARATION_USE: payments::ManaUse =
     payments::ManaUse::Resolution { x_cost: false };
 
 impl RulesTxn {
-    /// CR 508.1d: an attack requirement cannot force a paid edge.
+    /// CR 508.1d, 509.1c: whether declaring `creature` alone at each
+    /// destination costs mana, so that no requirement can oblige it.
     #[inline]
-    pub(super) fn attack_is_free(
+    pub(super) fn charged(
         &self,
-        attacker: ObjectId,
-        defender: PlayerId,
-        planeswalker: bool,
-    ) -> Result<bool, String> {
-        attack_is_free(self, attacker, defender, planeswalker)
+        creature: ObjectId,
+        destinations: &[Destination],
+    ) -> Result<Vec<bool>, String> {
+        charged(self, creature, destinations)
     }
 
     /// Quote the declaring seat's proposed choices without mutating the game.
@@ -235,12 +237,16 @@ fn apply_declaration_taps(txn: &mut RulesTxn, taps: &[ObjectId]) -> Result<(), S
 
 /// CR 508.1h, 509.1d: conditions, affected sets and multipliers are
 /// read from one board. Only the attack side projects declaration taps.
-fn price(
+/// None when nothing on the board prices a declaration.
+fn priced<T>(
     txn: &RulesTxn,
-    subjects: impl IntoIterator<Item = (ObjectId, Option<(PlayerId, bool)>)>,
     taps: &[ObjectId],
-) -> Result<DeclarationQuote, String> {
-    let mut total = DeclarationQuote::free();
+    read: impl FnOnce(&RulesTxn, &[(&Object, &StaticRule)]) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.declaration_rules {
+        return Ok(None);
+    }
     // A tap can turn on a condition or reveal a suppressed ability.
     if !txn.indexed_battlefield_statics(None).any(|(_, _, effect)| {
         matches!(
@@ -251,7 +257,7 @@ fn price(
             }
         )
     }) {
-        return Ok(total);
+        return Ok(None);
     }
     let mut projected;
     let state = if taps.is_empty() {
@@ -263,22 +269,50 @@ fn price(
     };
     let rules =
         state.static_declaration_rules(|r| matches!(r, StaticRule::DeclarationCost { .. }))?;
-    for (creature, destination) in subjects {
-        // CR 508.1d, 509.1c: test freeness per creature. A declaration
-        // requirement can oblige only the free choices.
-        let charge = creature_cost(state, &rules, creature, destination)?;
-        if !charge.is_free() {
-            total.add(charge.mana, &charge.hybrid_mana)?;
+    read(state, &rules).map(Some)
+}
+
+fn price(
+    txn: &RulesTxn,
+    subjects: impl IntoIterator<Item = (ObjectId, Destination)>,
+    taps: &[ObjectId],
+) -> Result<DeclarationQuote, String> {
+    let total = priced(txn, taps, |state, rules| {
+        let mut total = DeclarationQuote::free();
+        for (creature, destination) in subjects {
+            let charge = creature_cost(state, rules, creature, destination)?;
+            if !charge.is_free() {
+                total.add(charge.mana, &charge.hybrid_mana)?;
+            }
         }
-    }
-    Ok(total)
+        Ok(total)
+    })?;
+    Ok(total.unwrap_or_else(DeclarationQuote::free))
+}
+
+fn charged(
+    txn: &RulesTxn,
+    creature: ObjectId,
+    destinations: &[Destination],
+) -> Result<Vec<bool>, String> {
+    let taps = match destinations {
+        [Some(_), ..] => declaration_taps(txn, [creature])?,
+        _ => vec![],
+    };
+    let charged = priced(txn, &taps, |state, rules| {
+        destinations
+            .iter()
+            .map(|to| Ok(!creature_cost(state, rules, creature, *to)?.is_free()))
+            .collect()
+    })?;
+    Ok(charged.unwrap_or_else(|| vec![false; destinations.len()]))
 }
 
 fn creature_cost(
     state: &RulesTxn,
     rules: &[(&Object, &StaticRule)],
     creature: ObjectId,
-    destination: Option<(PlayerId, bool)>,
+    destination: Destination,
 ) -> Result<DeclarationQuote, String> {
     let mut charge = DeclarationQuote::free();
     for &(source, rule) in rules {
@@ -322,16 +356,6 @@ fn creature_cost(
     Ok(charge)
 }
 
-fn attack_is_free(
-    txn: &RulesTxn,
-    attacker: ObjectId,
-    defender: PlayerId,
-    planeswalker: bool,
-) -> Result<bool, String> {
-    let taps = declaration_taps(txn, [attacker])?;
-    Ok(price(txn, [(attacker, Some((defender, planeswalker)))], &taps)?.is_free())
-}
-
 /// CR 509.1c–d: one creature blocking several attackers incurs one cost.
 fn block_cost(txn: &RulesTxn, blocks: &[Block]) -> Result<DeclarationQuote, String> {
     let mut seen = BTreeSet::new();
@@ -348,6 +372,10 @@ fn lock(
     txn: &RulesTxn,
     input: &PendingInput,
 ) -> Result<(LockedDeclaration, DeclarationQuote), String> {
+    if txn.combat_decision_player() != Some(input.player) || !txn.is_live(input.player) {
+        return Err("invalid combat chooser".into());
+    }
+    input.decision.check(&input.answer)?;
     let pairs = input.declarations()?;
     match &txn.state.rules.frame {
         Frame::Attackers => {
@@ -361,7 +389,6 @@ fn lock(
                     _ => Err("invalid combat target".to_owned()),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            txn.validate_attacks(input.player, &attacks)?;
             let declaration_taps = declaration_taps(txn, attacks.iter().map(|a| a.0))?;
             let cost = price(
                 txn,
@@ -386,7 +413,6 @@ fn lock(
                     _ => Err("invalid combat target"),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            txn.validate_blocks(input.player, &blocks)?;
             let cost = block_cost(txn, &blocks)?;
             Ok((
                 LockedDeclaration::Block {

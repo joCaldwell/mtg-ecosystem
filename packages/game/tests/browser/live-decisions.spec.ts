@@ -37,11 +37,11 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'glow' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4]}]},candidates:[{candidate:'action',action:{action:'pass'}},
       {candidate:'action',action:{action:'activate_mana',object:hand[0]!.handle}},{candidate:'action',action:{action:'activate_mana',object:hand[1]!.handle}},
       {candidate:'action',action:{action:'activate_ability',object:hand[1]!.handle,ability:{ability:'printed',index:0}}},{candidate:'action',action:{action:'cast',card:hand[2]!.handle}}]}
-    // Combat-shaped picks over hand objects: one slot per subject, as core sends them.
+    // Declarations over hand objects: one row per creature, as core sends them.
     : mode === 'attack' ? {...base,reason:{reason:'attackers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1},{candidate:'player',player:2}],
-      shape:{shape:'pick',slots:[{role:{role:'attack_with'},subject:0,allowed:[2,3],min:0,max:1,repeat:false},{role:{role:'attack_with'},subject:1,allowed:[3],min:0,max:1,repeat:false}],rules:[]}}
+      shape:{shape:'declare',act:'attack',rows:[{subject:0,allowed:[2,3],most:1,wants:0,others:0},{subject:1,allowed:[3],most:1,wants:0,others:0}],pairs:[],ends:[],limits:[]}}
     : mode === 'block' ? {...base,reason:{reason:'blockers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'object',object:hand[2]!.handle}],
-      shape:{shape:'pick',slots:[{role:{role:'block_with'},subject:0,allowed:[1,2],min:0,max:2,repeat:false}],rules:[]}}
+      shape:{shape:'declare',act:'block',rows:[{subject:0,allowed:[1,2],most:2,wants:0,others:0}],pairs:[],ends:[],limits:[]}}
     // Up to two of six library cards; one creature type of twelve.
     : mode === 'search' ? {...base,reason:{reason:'search_library'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:0,max:2}]}}
     // Scry N: core's bottom pick over the looked-at cards, top first.
@@ -66,7 +66,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11],max:options.looked ?? 1}]}}
     // Proliferate: any number of the other players.
-    : mode === 'players' ? {...base,reason:{reason:'choose_inspected'},candidates:[1,2,3].map(player=>({candidate:'player' as const,player})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2],min:0,max:3}]}}
+    : mode === 'players' ? {...base,reason:{reason:'choose_inspected'},candidates:[1,2,3].slice(3 - (options.many ?? 3)).map(player=>({candidate:'player' as const,player})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2].slice(3 - (options.many ?? 3)).map((_, i) => i),min:0,max:3}]}}
     // 4 damage divided over two creatures and a player, at least 1 each.
     : mode === 'divide' ? {...base,reason:{reason:'divide'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1}],
       shape:{shape:'distribute',total:'4',default_amounts:['1','1','1'],buckets:[0,1,2].map(candidate=>({candidate,min:'1',max:'4'})),gates:[]}}
@@ -660,6 +660,10 @@ test('No attacks needs no draft verdict, and Space declares nothing while the dr
   const proof = await host(page, 'attack', { unchecked: true });
   await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
   await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Escape');
+  expect(proof.commands).toEqual([]);
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
 });
@@ -953,6 +957,17 @@ test('picking a seat moves no seat', async ({ page }) => {
   await seats.first().click();
   await expect(seats.first()).toHaveAttribute('aria-pressed', 'true');
   expect(await boxes()).toEqual(before);
+});
+test('Esc takes back a pick made since another board opened, then closes that board, then takes back the pick before it', async ({ page }) => {
+  await host(page, 'players', { many: 2 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const on = ['Proliferate: Seat 3', "Show Seat 2's board", 'Proliferate: Seat 4'];
+  for (const name of on) await button(name).click();
+  while (on.length) {
+    await page.keyboard.press('Escape');
+    await expect(button(on.pop()!)).toHaveAttribute('aria-pressed', 'false');
+    for (const name of on) await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+  }
 });
 test('at its max a pick dims its other choices until one is deselected', async ({ page }) => {
   await host(page, 'type', { looked: 2 });

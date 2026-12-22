@@ -84,14 +84,15 @@ impl<S: Space> Decision<S> {
                 .map(|(source, object)| (source, Candidate::Object { object })),
         )
     }
-    fn assign(&self, choices: impl Iterator<Item = (S::Object, Candidate<S>)>) -> Answer {
-        let Shape::Pick { slots, .. } = &self.shape else {
+    /// A declaration of creatures at players, planeswalkers or attackers.
+    pub fn assign(&self, choices: impl IntoIterator<Item = (S::Object, Candidate<S>)>) -> Answer {
+        let Shape::Declare(problem) = &self.shape else {
             return Answer::Pick { picks: vec![] };
         };
-        let mut picks = vec![vec![]; slots.len()];
+        let mut picks = vec![vec![]; problem.rows.len()];
         for (object, row) in choices {
             let subject = self.test_index(Candidate::Object { object });
-            let Some(slot) = slots.iter().position(|s| s.subject == Some(subject)) else {
+            let Some(slot) = problem.rows.iter().position(|r| r.subject == subject) else {
                 return Answer::Pick {
                     picks: vec![vec![u32::MAX]],
                 };
@@ -110,13 +111,13 @@ impl<S: Space> Decision<S> {
             .collect()
     }
     pub fn subjects(&self) -> Vec<S::Object> {
-        let Shape::Pick { slots, .. } = &self.shape else {
-            panic!("expected pick")
+        let Shape::Declare(problem) = &self.shape else {
+            panic!("expected a declaration")
         };
-        slots
+        problem
+            .rows
             .iter()
-            .filter_map(|s| s.subject)
-            .map(|i| match &self.candidates[i as usize] {
+            .map(|row| match &self.candidates[row.subject as usize] {
                 Candidate::Object { object } => object.clone(),
                 _ => panic!("expected object subject"),
             })
@@ -182,13 +183,18 @@ impl<S: TestRulesSpace> Decision<S> {
 
 impl<S: Space> Decision<S> {
     pub fn allowed_objects(&self) -> Vec<S::Object> {
-        let Shape::Pick { slots, .. } = &self.shape else {
-            panic!("expected pick")
+        let Shape::Declare(problem) = &self.shape else {
+            panic!("expected a declaration")
         };
         self.candidates
             .iter()
             .enumerate()
-            .filter(|(i, _)| slots.iter().any(|s| s.allowed.contains(&(*i as u32))))
+            .filter(|(i, _)| {
+                problem
+                    .rows
+                    .iter()
+                    .any(|r| r.allowed.contains(&(*i as u32)))
+            })
             .filter_map(|(_, c)| match c {
                 Candidate::Object { object } => Some(object.clone()),
                 _ => None,

@@ -134,21 +134,20 @@ fn choose(catalog: &Catalog, case: &RootCase, observation: &Observation) -> Resu
                 .map(|s| s.allowed.iter().take(1).copied().collect())
                 .collect(),
         },
-        (Reason::Discard | Reason::Attackers | Reason::Blockers, Shape::Pick { slots, .. }) => {
-            Answer::Pick {
-                picks: slots
-                    .iter()
-                    .map(|s| {
-                        s.allowed
-                            .iter()
-                            .rev()
-                            .take(s.min as usize)
-                            .copied()
-                            .collect()
-                    })
-                    .collect(),
-            }
-        }
+        (_, Shape::Declare(problem)) => problem.default_answer(),
+        (Reason::Discard, Shape::Pick { slots, .. }) => Answer::Pick {
+            picks: slots
+                .iter()
+                .map(|s| {
+                    s.allowed
+                        .iter()
+                        .rev()
+                        .take(s.min as usize)
+                        .copied()
+                        .collect()
+                })
+                .collect(),
+        },
         (Reason::CommanderReturn { .. }, _) => crate::policy::flag(d, Flag::CommandZone)?,
         (Reason::Priority, _) => d.pick_one(&Candidate::Action {
             action: basic_land(catalog, observation)
