@@ -815,10 +815,12 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         Amount::Fixed { value } => Ok(value.clone()),
         Amount::CostPayments { identity } => {
             let entry = txn.entry(frame.stack_id)?;
+            // CR 702.56a: the spell's own cast; any other source reads its own.
             if let StackKind::Triggered {
                 witness: TriggerEventWitness::SpellCast { cast },
                 ..
             } = &entry.kind
+                && entry.source == Some(cast.spell.object)
             {
                 return history_query::cast_payments(txn, cast.stack_id, identity);
             }
