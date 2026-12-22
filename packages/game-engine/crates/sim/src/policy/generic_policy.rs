@@ -1612,18 +1612,14 @@ impl Strategy<'_> {
         // card needs X of at least its printed mana value (exactly it for
         // "mana value X").
         let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
-        let wanted = p
-            .targets
-            .first()
-            .filter(|_| counted)
-            .map(|t| {
-                let opponents = if t.domain == TargetDomain::AnyDamageTarget {
-                    v.players.iter().filter(|r| r.player != v.viewer).count()
-                } else {
-                    0
-                };
-                opponents + self.desirable_objects(v, d, p, t, None).count()
-            });
+        let wanted = p.targets.first().filter(|_| counted).map(|t| {
+            let opponents = if t.domain == TargetDomain::AnyDamageTarget {
+                v.players.iter().filter(|r| r.player != v.viewer).count()
+            } else {
+                0
+            };
+            opponents + self.desirable_objects(v, d, p, t, None).count()
+        });
         let x_filtered = p
             .targets
             .first()

@@ -280,13 +280,7 @@ pub(super) fn repeat_limits(
         }
         let objects = object_payments(txn, entry.controller, entry.source_id()?, cost, true)?;
         let targets = target_payments(txn, entry, cost)?;
-        limits.extend(
-            objects
-                .into_iter()
-                .chain(targets)
-                .min()
-                .map(|n| (index, n)),
-        );
+        limits.extend(objects.into_iter().chain(targets).min().map(|n| (index, n)));
     }
     Ok(limits)
 }

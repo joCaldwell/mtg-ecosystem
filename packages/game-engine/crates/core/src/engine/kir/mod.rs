@@ -923,6 +923,13 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             }
         }
         Amount::History { query } => frame_history(txn, frame, query, None),
+        Amount::Sum { terms } => {
+            let mut sum = Quantity::zero();
+            for term in terms {
+                sum.add(&txn.kernel_amount(frame, term)?);
+            }
+            Ok(sum)
+        }
         Amount::Difference {
             minuend,
             subtrahend,

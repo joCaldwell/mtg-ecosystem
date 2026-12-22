@@ -1006,10 +1006,12 @@ fn announced_target_bounds(
     if let Some(count) = division::exact_target_count(txn, program, entry)? {
         return Ok((count, count));
     }
-    Ok(match division::computed_target_count(txn, program, entry)? {
-        Some(count) => (min, max.min(count)),
-        None => (min, max),
-    })
+    Ok(
+        match division::computed_target_count(txn, program, entry)? {
+            Some(count) => (min, max.min(count)),
+            None => (min, max),
+        },
+    )
 }
 fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;

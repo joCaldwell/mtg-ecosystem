@@ -97,9 +97,7 @@ fn fixed(amount: &ast::Amount) -> Option<u32> {
 
 /// An operand's printed target count, its "up to" and its selection
 /// identity. CR 115.4: "N targets" announces N any-target occurrences.
-fn printed_count(
-    field: &ast::ObjectRef,
-) -> Option<(&ast::Amount, Option<bool>, &Option<String>)> {
+fn printed_count(field: &ast::ObjectRef) -> Option<(&ast::Amount, Option<bool>, &Option<String>)> {
     match field {
         ast::ObjectRef::Target(target) => {
             Some((&*target.count, target.up_to, &target.selection_id))
@@ -574,9 +572,8 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
 
 /// CR 115.4: damage to a counted "any target" occurrence.
 fn any_target_damage(step: &ast::Effect) -> bool {
-    damaged(step).is_some_and(|to| {
-        matches!(to, ast::ObjectRef::AnyTarget(_)) && printed_count(to).is_some()
-    })
+    damaged(step)
+        .is_some_and(|to| matches!(to, ast::ObjectRef::AnyTarget(_)) && printed_count(to).is_some())
 }
 
 /// CR 601.2c: whether `step` is a variable batch over "up to X" targets,
@@ -603,7 +600,8 @@ fn occurrence(
     per_player: bool,
 ) -> Result<Instruction, Failure> {
     if (per_player || any_target_damage(step))
-        && let Some(instruction) = member_batch(cx, &leaf) {
+        && let Some(instruction) = member_batch(cx, &leaf)
+    {
         return Ok(instruction);
     }
     let simultaneous = verb_kind(step).ok_or_else(|| operand("target", "count"))?;
