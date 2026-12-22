@@ -250,7 +250,7 @@ export function HandView({ hand, scroll, inPlay, fitted }: { hand: PlayZone; scr
   // The held cards' middle place in that order, which the gap's outline takes.
   const gapAt = over ? order.findIndex((id) => dragging?.includes(id)) + ((dragging?.length ?? 1) - 1) / 2 : 0;
   useSlide(drop.ref, `${hand.cards.map((card) => lifted(card.id) ? `(${card.id})` : card.id).join(' ')}|${String(drop.before)}`);
-  return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} cards`}
+  return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} ${n === 1 ? 'card' : 'cards'}`}
     data-scroll={(room ? room.scroll : scroll) || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length, '--game-held': dragging?.length ?? 1, '--game-gap-i': gapAt, ...room?.vars } as CSSProperties}
     {...drop.state}>
     {hand.cards.map((card) => <Fragment key={card.id}>

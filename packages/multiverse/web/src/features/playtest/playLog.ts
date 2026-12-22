@@ -162,6 +162,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       const labels = entry.labels ?? [], side = ` ${entry.on ? "over" : "under"} ${labels.at(-1)}`;
       return entry.cards?.length ? ["Merged ", ...chipsOf(session, entry), side] : [`Merged ${labels[0]}${side}`];
     }
+    case "board": return ["Kept the board from a rules game"];
     case "split": return ["Split ", ...(entry.cards?.length ? chipsOf(session, entry) : [entry.labels?.[0] ?? "a pile"]), ` into its ${entry.value} cards`];
     case "draw": return line("Drew ", entry.position === "bottom" ? " from the bottom" : "", true);
     case "mill": return line("Milled ", "", true);

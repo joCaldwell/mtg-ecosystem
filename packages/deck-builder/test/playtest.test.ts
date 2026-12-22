@@ -121,6 +121,29 @@ test("proliferate follows CR 701.34a: each chosen permanent and player gets one 
   assert.equal(t.view.session.frame.player.monarch, false);
 });
 
+test("a rules game's board is taken as one undo step, with the tokens it made; one that does not hold together changes nothing", () => {
+  const t = table([], 1), before = structuredClone(t.view.session.frame), id = `playtest:token:${"0".repeat(36)}`;
+  const { step: _, day_night: _d, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(before);
+  const [card] = frame.zones.hand, golem = { ...frame.objects[card!]!, id: "golem", oracle_id: id, token: true, controller: 1, control: [1] };
+  const made = [{ oracle_id: id, name: "Golem", type_line: "Token Artifact Creature — Golem", faces: [], made: { colors: [], keywords: [], makers: [] } }];
+  frame.objects.golem = golem;
+  frame.turn = 7;
+  assert.throws(() => t.act({ type: "board", frame, made }), ServiceError, "a card in no zone");
+  assert.deepEqual(getPlaytest(t.db, OWNER, t.deck)!.session.frame, before);
+  frame.zones.battlefield.push("golem");
+  const { session } = t.act({ type: "board", frame, made });
+  assert.deepEqual([session.frame.turn, session.frame.objects.golem!.row, session.cards[id]!.name], [7, "creatures", "Golem"]);
+  const [a, b] = frame.zones.hand, linked = structuredClone(frame);
+  linked.zones.hand = linked.zones.hand.filter((held) => held !== a && held !== b);
+  linked.zones.exile.push(a!, b!);
+  linked.objects.golem!.exiled_with = { cards: [a!, b!], shown: "" };
+  t.act({ type: "board", frame: linked, made: [] });
+  const links = (["hand", "exile"] as const).map((zone) => t.act({ type: "move", ids: [a!], zone }).session.frame.objects.golem!.exiled_with?.cards);
+  assert.deepEqual(links, [[b], undefined], "a card that left exile is dropped; one exiled by hand may be anyone's");
+  for (let n = 0; n < 3; n++) t.act({ type: "undo" });
+  assert.deepEqual(t.act({ type: "undo" }).session.frame, before);
+});
+
 test("counters stop at zero, and a mixed batch is one undo step", () => {
   const t = table();
   const [a, b] = t.view.session.frame.zones.hand;

@@ -603,11 +603,11 @@ fn validate_trigger_witness(
             Err("snapshot state trigger witness invariant".into())
         };
     };
-    // CR 607.2d: the source's linked chosen type as it was when the event
+    // CR 607.2d: the source's linked chosen type or color as it was when the event
     // triggered the ability.
     let linked = source_facts
         .and_then(|facts| facts.entry_selection.as_ref())
-        .and_then(|selection| selection.chosen_type())
+        .and_then(|selection| selection.event_choice())
         .map(|chosen| event.with_source_choice(Some(&chosen)));
     let pattern = linked.as_ref().unwrap_or(event);
     validate_trigger_pattern(
@@ -1441,7 +1441,9 @@ fn validate_trigger_branch(
                         && evidence.tap.as_ref().is_some_and(|tap| tap < member)
                         && matches!(pattern, EventPattern::BecomesTapped {
                             object: pred, activator: Some(who), untapped: false,payment:None,
+                            produced,
                         } if player_in(who, Some(evidence.activator), players)
+                            && produced_type_holds(*produced, production)
                             && mana_producer_holds(txn, source, pred, frozen(facts), players,
                                 &identity(facts.object)))
                 })
@@ -1466,7 +1468,7 @@ fn validate_trigger_branch(
                     .original_seating
                     .contains(&object.controller)
                 && matches!(pattern, EventPattern::BecomesTapped {
-                        object: pred, activator: None, untapped: expected,payment:required,
+                        object: pred, activator: None, untapped: expected,payment:required, produced: None,
                     } if expected == untapped && tap_payment_holds(required.as_ref(),payment.as_deref(),|filter,facts|{
                             holds(filter,Some(&frozen(facts)),players,facts.object,&identity(facts.object))
                         })

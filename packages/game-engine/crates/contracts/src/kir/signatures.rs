@@ -492,6 +492,7 @@ const PLAY: VerbSignature = VerbSignature {
             OperandClass::Target,
             OperandClass::Measure,
             OperandClass::ObjectRelation,
+            OperandClass::Bound,
         ],
         quantity: None,
         absent: Absent::SkipVerb,
@@ -826,6 +827,7 @@ pub enum Evaluated<'a> {
     Play {
         what: &'a SetExpr,
         action: PlayAction,
+        spell: &'a Pred,
         cost: &'a PlayCost,
         any_number: bool,
     },
@@ -1114,6 +1116,7 @@ impl Verb {
             Self::Play {
                 what,
                 action,
+                spell,
                 cost,
                 any_number,
                 ..
@@ -1122,6 +1125,7 @@ impl Verb {
                 Evaluated::Play {
                     what,
                     action: *action,
+                    spell,
                     cost,
                     any_number: *any_number,
                 },
@@ -1690,8 +1694,9 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 ///   that can change state (CR 701.26a-b, 122.1), a damage source and a
 ///   recipient (CR 120.1).
 /// * A sacrifice (CR 701.21a): one player's, of one permanent the text
-///   names; as the whole action, offered only while that player controls
-///   it. A choice of what to sacrifice is a resolution payment
+///   names, or that the player chooses from a battlefield set; as the whole
+///   action, offered only while that player controls a candidate. A choice
+///   whose object no later text reads is a resolution payment
 ///   ([`Node::IfPays`]).
 /// * The source transforms only if it can (CR 701.27d-g).
 /// * A continuous effect on one object (the source, a target or the event's
@@ -1836,7 +1841,12 @@ pub fn optional_feasible(node: &Node) -> bool {
                     Evaluated::Sacrifice {
                         player,
                         count: Some(count),
-                        what: SetExpr::One { .. },
+                        what:
+                            SetExpr::One { .. }
+                            | SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            },
                     },
                 ) => !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)),
                 (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {

@@ -121,7 +121,9 @@ pub(crate) fn immediate_trigger_mana_output(
     recipient
         && (matches!(
             production,
-            ManaProduction::AnyColor | ManaProduction::EventProducedType {}
+            ManaProduction::AnyColor
+                | ManaProduction::EventProducedType {}
+                | ManaProduction::SourceChosenColor
         ) || matches!(production, ManaProduction::Fixed { symbols } if !symbols.is_empty()))
 }
 
@@ -283,7 +285,10 @@ pub(crate) fn immediate_mana_program(program: &SpellProgram) -> bool {
             Verb::Move { what, to } => {
                 moves_library_card |= from_library(what) || to_library(to);
             }
-            Verb::Play { what, .. } => moves_library_card |= from_library(what),
+            Verb::Play { what, .. } => {
+                moves_library_card |=
+                    from_library(what) || matches!(what, SetExpr::Revealed { .. });
+            }
             _ => {}
         });
     }

@@ -266,8 +266,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     // Another seat's card this seat controls, as recorded (CR 108.3).
     const owned = onField && obj.owner !== obj.controller;
     // Modes, X and costs, in the live client's order and words.
-    const lines = zone !== "stack" ? [] : [...(obj.ability?.copy || obj.copy ? ["Copy"] : []), ...(obj.modes ?? []).map((mode) => `Mode: ${mode}`),
-      ...(obj.x === undefined ? [] : [`X = ${obj.x}`]), ...counted(obj.costs ?? [])];
+    const chosen = zone !== "stack" ? [] : [...(obj.ability?.copy || obj.copy ? ["Copy"] : []), ...(obj.modes ?? []).map((mode) => `Mode: ${mode}`)];
+    const extra = zone !== "stack" ? [] : [...(obj.x === undefined ? [] : [`X = ${obj.x}`]), ...counted(obj.costs ?? [])];
+    const lines = [...chosen, ...extra], paid = extra.map((_, i) => chosen.length + i);
     const facts = [
       obj.fused ? "Both halves cast" : null,
       ...lines,
@@ -332,7 +333,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}),
         // A copied ability says so, as a live spell copy does (CR 707.10).
         ...(obj.ability?.copy || obj.copy ? { copy: true } : {}),
-        lines,
+        lines, ...(paid.length ? { paid } : {}),
         ...(obj.ability ? { kind: obj.ability.kind === "activated" ? "ability" as const : "trigger" as const } : {}),
         ...(obj.targets ? { targets: obj.targets.map(stackTarget) } : {}) } } : {}),
     };

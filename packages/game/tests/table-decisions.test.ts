@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbols, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
@@ -373,6 +373,9 @@ test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on 
   const hand = libraryLayout(seed, () => true, () => false, () => true, null, () => ['g1', 'g2', 'g3'])!;
   assert.ok(hand.mode === 'choose');
   assert.deepEqual([hand.ids, [...hand.off!], hand.draft(['g2'])], [['g1', 'g2', 'g3'], ['g1', 'g3'], [[1]]]);
+  // A look shows all it took in; five leave the stage for the Gallery.
+  const look = (seen: string[]) => libraryLayout(seed, () => true, () => false, () => true, null, () => [], () => seen);
+  assert.deepEqual([...(look(['g1', 'g2']) as unknown as { off: Set<string> }).off, look(['g1', 'g2', 'g3', 'g4', 'g5'])], ['g1', null]);
 });
 
 test('stop presets, yields and rules the client keeps, and what the host gets', () => {
@@ -442,6 +445,9 @@ test('the main button names the top of the stack; the hidden tab title marks a m
   assert.equal(passLabel('Impact Tremors: trigger'), 'Resolve Impact Tremors trigger');
   assert.deepEqual(passParts(passLabel('Elesh Norn, Grand Cenobite: trigger', true)), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger copy' });
   assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger' });
+  // Triggers to order are named by their cards, also once a card has left and core words it by its text, and numbered by the name shown.
+  const dies = (index: number, label: string, oracle: string, ordinal?: number) => ({ index, slot: 0, verb: '', label, handle: null, detail: 'Draw.', object: 'o', oracle, ...(ordinal ? { ordinal } : {}) });
+  assert.deepEqual([...triggerNames([dies(0, 'A', 'A'), dies(1, 'Draw. · 1', 'A', 1), dies(2, 'Draw. · 2', 'B', 2)], (option) => option.oracle!).values()].map(({ name }) => name), ['A · 1', 'A · 2', 'B']);
   assert.equal(moveTitle('Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, false), 'Game');

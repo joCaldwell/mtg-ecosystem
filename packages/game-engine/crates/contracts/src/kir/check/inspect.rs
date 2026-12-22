@@ -25,13 +25,20 @@ impl Walk<'_, '_> {
         {
             return unaudited("private inspection viewer");
         }
-        // The inspected player is the controller or an announced
-        // target, or the owner of one (CR 115.1, 608.2c).
+        // The inspected player is the controller, an announced target or
+        // the owner of one, or the trigger event's player (CR 115.1, 608.2c).
         let actor = self.action.as_ref().map(|(id, _)| *id);
+        let event_player = match source {
+            InspectSource::LibraryTop { player, .. } | InspectSource::Hand { player } => {
+                self.supplies_event_player(player)
+            }
+            _ => false,
+        };
         let inspected = |player: &PlayerExpr| {
             player.is_you()
                 || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if Some(*id) == actor)
                 || player.target_slot().is_some()
+                || event_player
                 || matches!(
                     player,
                     PlayerExpr::OwnerOf {

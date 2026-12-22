@@ -4,10 +4,10 @@ import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type
 import { useGameServers } from "../../api/useGameServers.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
-import { Button, ErrorLine, Icon, IconButton, Select } from "../../ui/index.ts";
+import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
 import { tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
-import { boardStart, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { boardStart, dealtHandle, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { playerState, seatName } from "./playModel.ts";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
@@ -23,15 +23,24 @@ async function deal(deckId: number, seat: number, round: number): Promise<Deal> 
   const { state } = await api.getDeck(deckId);
   let n = 0;
   const cards = (role: TableObject["role"]): DealtCard[] => state.cards.filter((card) => card.role === role && !card.maybe)
-    .flatMap((card) => Array.from({ length: card.quantity }, () => ({ handle: `dealt:${seat}:${round}:${n++}`, oracle_id: card.oracle_id, name: card.name })));
+    .flatMap((card) => Array.from({ length: card.quantity }, () => ({ handle: dealtHandle(seat, deckId, round, n++), oracle_id: card.oracle_id, name: card.name })));
   const library = cards("card");
   for (let i = library.length - 1; i > 0; i--) {
     const j = Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32 * (i + 1));
     [library[i], library[j]] = [library[j]!, library[i]!];
   }
-  return { deck: { id: deckId, name: state.deck.name }, commanders: cards("commander"), hand: library.splice(0, OPENING_HAND), library };
+  return { deck: { id: deckId, name: state.deck.name }, commanders: cards("commander"), companion: cards("companion")[0]?.name, hand: library.splice(0, OPENING_HAND), library };
 }
 
+/** Cards to tick; closing the list with any ticked answers the row. */
+function CardPick({ row, pick, disabled, onFix }: { row: FixRow; pick: NonNullable<FixRow["pick"]>; disabled: boolean; onFix: (fix: Fix) => void }) {
+  const [picked, setTicked] = useState<string[]>([]);
+  // The list may have changed since: another permanent's answer takes its cards off it.
+  const ticked = picked.filter((id) => pick.cards.some((card) => card.id === id));
+  return <MultiSelect compact label={`${row.title}: ${row.reason}`} placeholder={row.ask} disabled={disabled} find={pick.cards.length > LONG_LIST}
+    options={pick.cards.map(({ id, name }) => ({ value: id, label: name }))} value={ticked} onChange={setTicked}
+    actions={row.fixes.map((fix) => ({ label: fix.label, onSelect: () => onFix(fix) }))} onClose={() => { if (ticked.length) onFix(pick.choose(ticked)); }} />;
+}
 /** One thing to settle, and what settles it. */
 function Row({ row, n, disabled, onShow, onFix }: { row: FixRow; n?: number; disabled: boolean; onShow?: () => void; onFix: (fix: Fix) => void }) {
   const text = <>
@@ -41,7 +50,8 @@ function Row({ row, n, disabled, onShow, onFix }: { row: FixRow; n?: number; dis
   return <li className={styles.row}>
     {onShow ? <button type="button" className={styles.about} onClick={onShow}>{text}</button> : <div className={styles.about}>{text}</div>}
     {row.fixes.length > 0 && <div className={styles.fix}>
-      {row.ask ? <Select fitLabel find={row.fixes.length > LONG_LIST} aria-label={`${row.title}: ${row.ask}`} placeholder={row.ask} value="" disabled={disabled}
+      {row.pick ? <CardPick row={row} pick={row.pick} disabled={disabled} onFix={onFix} />
+        : row.ask ? <Select fitLabel find={row.fixes.length > LONG_LIST} aria-label={`${row.title}: ${row.ask}`} placeholder={row.ask} value="" disabled={disabled}
         options={row.fixes.map((fix, i) => ({ value: String(i), label: fix.label }))} onChange={(i) => onFix(row.fixes[Number(i)]!)} />
         : <Button size="sm" disabled={disabled} onClick={() => onFix(row.fixes[0]!)}>{row.fixes[0]!.label}</Button>}
     </div>}
@@ -174,6 +184,7 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       <Select fitLabel className={styles.pick} aria-label={`${seatName(view, seat)} plays`} disabled={launching} options={options}
         value={mode === "passive" ? "passive" : own ? "own" : "dealt"}
         onChange={(value) => value === "choose" ? setPicking(seat) : setHeld((c) => ({ ...c, modes: { ...c.modes, [seat]: value === "passive" ? "passive" : "bot" } }))} />
+      {mode === "bot" && !own && dealt?.companion && <span className={styles.note}>Plays without its companion, {dealt.companion}</span>}
     </li>;
   };
   const mana = liveSeats(f).flatMap((seat) => {

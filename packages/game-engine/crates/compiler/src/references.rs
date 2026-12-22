@@ -368,6 +368,26 @@ pub(crate) fn step_result(
     }
 }
 
+/// CR 608.2c: whether `sentence` mentions an object the account resolves to
+/// what the earlier step `step` acted on.
+pub(crate) fn names_objects_of(sentence: &ast::Sentence, step: &ast::Effect) -> bool {
+    use crate::resolution::vocabulary::StepResultRole;
+    let Some(path) = step_path(step) else {
+        return false;
+    };
+    let mut named = false;
+    sentence.visit_operands(|_, node| {
+        named |= typed_node(&node).and_then(lookup).is_some_and(|resolved| {
+            matches!(&resolved.entry, RefEntry::Ref(entry)
+                if matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
+                    if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
+                        && result.step.strip_prefix(path.as_str())
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))))
+        });
+    });
+    named
+}
+
 /// CR 201.5, 700.7: the account names this object node the ability's
 /// source, unscoped: "this <noun>" whose noun the account matched to the
 /// face (`compose/block_account.rs`, `source_nouns`), or the card's name.
@@ -782,6 +802,9 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
             return;
         };
         if let Some(path) = placed(table, step) {
+            // A step lowered again (`control::apply` counts a wrap's
+            // instructions so) is one of its own until a reader joins it.
+            table.joined.remove(&path);
             table.lowered.insert(path, instruction);
         }
     });
@@ -1182,6 +1205,17 @@ pub(crate) fn objects_step(what: &ast::ObjectRef) -> Option<String> {
 /// and those cards' owner.
 pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
     inspected_entry(what).map(|(var, owner, _)| (var, owner))
+}
+
+/// The owner of the cards the inspection bound to `var` showed.
+pub(crate) fn inspected_owner(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let mut inspected = block.as_ref()?.inspected.values();
+        inspected
+            .find(|(bound, ..)| *bound == var)
+            .map(|(_, owner, _)| owner.clone())
+    })
 }
 
 /// [`inspection`], when the step inspected a whole hand (CR 402.3).

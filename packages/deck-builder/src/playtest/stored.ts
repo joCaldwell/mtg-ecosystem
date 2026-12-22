@@ -60,7 +60,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
         : t.seat > seats || (t.seat > 0 && f.opponents[t.seat - 1]!.defeated_turn !== null)))) ||
       ((o.modes !== undefined || o.x !== undefined || o.costs !== undefined || o.fused) && !f.zones.stack.includes(id)) ||
       // Goads are by players in the game, on a permanent (CR 701.15b); so is the monstrous mark (CR 701.37b).
-      ((o.goaded !== undefined || o.monstrous) && !onField) ||
+      ((o.goaded !== undefined || o.monstrous || o.remembered !== undefined || o.exiled_with !== undefined) && !onField) ||
       o.goaded?.some((seat) => seat > seats || (seat > 0 && f.opponents[seat - 1]!.defeated_turn !== null)) ||
       // An ability is on the stack, its controller's; any seat may have one.
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||

@@ -110,6 +110,25 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
     }
 }
 
+/// CR 601.2c, 608.2b: one mode announces several targets and still affects those left legal.
+#[test]
+fn one_mode_with_several_targets() {
+    let cards = [
+        record!("2da232d8-580f-4116-b977-2c59cd21b5a4"),
+        record!("c3c25a2c-f71c-4cb7-9117-0bcda9248bfd"),
+        record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+    ];
+    let board = "any; 0H Hull Breach; 0H Prismari Charm; 0B Forest; 0B Island; 0B Mountain; 1B Ornithopter; 1B Glorious Anthem; 1H Lightning Bolt; 1B Mountain";
+    for script in [
+        "cast 0; mode 2; req; restore; t 5,6; pay 2,4; settle; chk zone 5=G1; chk zone 6=G1",
+        "cast 0; mode 2; t 5,6; pay 2,4; pass; cast 7; t 5; pay 8; pass 4; req; chk zone 5=G1; chk zone 6=B; settle; chk zone 6=G1",
+        "cast 1; mode 1; req; chk offer_slot 0=1..2; t p1; pay 3,4; settle; chk life 1=39; chk dmg 5=0",
+        "cast 1; mode 1; t p1,5; pay 3,4; settle; chk life 1=39; chk dmg 5=1; chk zone 5=B",
+    ] {
+        exec(&mut setup(&cards, board), script);
+    }
+}
+
 #[test]
 fn repeated_modes() {
     let fiery = record!("3c22e031-4804-4c31-bd3c-c3f29d456b34");

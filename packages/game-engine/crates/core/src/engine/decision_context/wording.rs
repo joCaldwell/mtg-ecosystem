@@ -642,6 +642,7 @@ pub(super) fn describe(
     let mut empty = None;
     let mut verb = None;
     let mut direction = None;
+    let mut place = None;
     let (heading, prompt) = match &d.reason {
         Priority => ("Your priority", "Act or pass priority".into()),
         OpeningHand {
@@ -823,8 +824,12 @@ pub(super) fn describe(
             }) = node.and_then(Node::verb)
             {
                 commit = Some("Set order");
-                let place = crate::engine::effects::display::from_top(*depth);
-                ("Library", format!("Put {place} · top first"))
+                // CR 401.7: a shorter library takes them at its bottom.
+                let held = txn.state.rules.libraries.get(&viewer).map_or(0, Vec::len);
+                place = Some(u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth)))
+                    .filter(|&place| place > 1);
+                let named = crate::engine::effects::display::from_top(*depth);
+                ("Library", format!("Put {named} · top first"))
             } else {
                 commit = Some("Put back");
                 ("Library", format!("Put {n} back · first ends on top"))
@@ -1263,6 +1268,7 @@ pub(super) fn describe(
     };
     debug_assert!(!ctx.prompt.is_empty() && ctx.prompt.chars().count() <= PROMPT_LIMIT);
     ctx.direction = direction;
+    ctx.depth = place;
     if d.cancel {
         let root = txn.underlying_mana_frame(frame).ok();
         ctx.cancel = Some(

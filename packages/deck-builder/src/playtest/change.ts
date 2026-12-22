@@ -5,7 +5,7 @@ import { withoutChance } from "./chance.ts";
 import { actionSchema, applyAction, checkSaveRoom, view } from "./model.ts";
 import type { NextGame, PlaytestAction, PlaytestSession, PlaytestView, SeatDeck, TableCard } from "./model.ts";
 export { expandView } from "./lean.ts";
-export { heldSinceTurnBegan } from "./model.ts";
+export { defaultRow, FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent } from "./model.ts";
 
 /** Counts a save, refused before the version would pass what a stored
  * session reads back (a safe integer). */

@@ -4,8 +4,9 @@ import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../we
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
-import { fixRow, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
-import { boardStart, NO_CHOICES, opponentModes } from "../web/src/features/playtest/boardStart.ts";
+import { fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
+import { boardStart, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
+import { keepBoard } from "../web/src/features/playtest/keepBoard.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 
@@ -664,7 +665,8 @@ test("a stack object records its printed X and costs, the player's own words, an
   menu("k").find((item) => item.id === "x")!.input!.onSubmit("");
   menu("s").find((item) => item.id === "fused")!.onSelect!();
   assert.deepEqual(sent, [{ type: "costs", id: "k", costs: ["Sacrifice a creature", "Multikicker {1}", "Multikicker {1}", "Sacrificed Clue"] }, { type: "x", id: "k", x: null }, { type: "fused", id: "s", fused: true }]);
-  assert.deepEqual(cardMaker(view, options)("k").onStack?.lines, ["X = 3", "Multikicker {1} ×2", "Sacrificed Clue"]);
+  const k = cardMaker(view, options)("k").onStack;
+  assert.deepEqual([k?.lines, k?.paid], [["X = 3", "Multikicker {1} ×2", "Sacrificed Clue"], [0, 1, 2]]);
   view.session.frame.objects.s.fused = true;
   const { face } = cardMaker(view, options)("s"), { play: fused } = recorder(view);
   assert.deepEqual([face.name, face.manaCost, face.text], ["Wear // Tear", "{1}{R} // {W}", "Wear text.\nTear text.\nFuse (Both.)"]);
@@ -744,7 +746,8 @@ test("Add mana offers printed mana first, then every colour; a {T} cost taps in 
   assert.deepEqual([closed, ...split], [2, 2, "{1}, {T}"]);
 });
 
-test("a mid-game table reaches the rules engine whole: what it recorded, what the engine can't take, and what nobody knows", () => {
+/** A mid-game table with one of everything a rules game can start from. */
+function midGame() {
   const seen = { entered: { turn: 6, seat: 0 }, timestamp: 9 }, theirs = { owner: 1, controller: 1 };
   const view = table([
     object("big", "creature", { power: "5", toughness: "5", damage: 2, counters: { p1p1: 1 }, timestamp: 1 }), object("aura", "aura", { attached_to: "big", timestamp: 2 }),
@@ -758,7 +761,12 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   Object.assign(f, { turn: 6, lands_played: 1, phase: "main2" });
   Object.assign(f.player, { temptations: 2, ring_bearer: "big", mana: { R: 1 } });
   f.effects = [{ id: "e", text: "Can't block", cards: ["gone"], seats: [] }] as never;
-  const treasure = { ...cards.treasure, oracle_text: "Sac it.", colors: [], power: null, toughness: null, keywords: [], makers: Array.from({ length: 20 }, (_, n) => `maker${n}`) };
+  return { view, f };
+}
+const treasure = { ...cards.treasure, oracle_text: "Sac it.", colors: [], power: null, toughness: null, keywords: [], makers: Array.from({ length: 20 }, (_, n) => `maker${n}`) };
+
+test("a mid-game table reaches the rules engine whole: what it recorded, what the engine can't take, and what nobody knows", () => {
+  const { view, f } = midGame();
   const choices = { ...NO_CHOICES, removed: new Set(["spare"]) }, before = structuredClone(view), board = boardStart(view.session, { treasure } as never, choices);
   const [you, bot, gone, idle] = board.seats as [any, any, any, any], on = Object.fromEntries(board.battlefield.map((x) => [x.handle, x]));
   assert.partialDeepStrictEqual(board, { active: 0, turn: 21, step: "postcombat_main", lands_played: 1, unexplained: ["note"] });
@@ -776,6 +784,46 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   assert.deepEqual(fixRow(view, choices, { at: { card: "big" }, code: "status_not_allowed" }).fixes.map((x) => x.label), ["Clear prepared", "Clear monstrous"], "the player says which mark is wrong");
   f.opponents[1]!.monarch = true;
   assert.deepEqual(tableRow(view)!.fixes.map((x) => x.label), ["You", "Opponent 1", "Opponent 3"], "a monarch who left passes it on");
+});
+
+test("a game's board goes back into the playtest: one just begun there and back is the same, and a played one keeps what it can and names the rest", () => {
+  const { view, f } = midGame(), choices = { ...NO_CHOICES, removed: new Set(["spare"]), adventure: { trip: false } };
+  Object.assign(f.objects, { heron: object("heron", "creature", { covered: ["king"], timestamp: 10 }), king: object("king", "walker", { role: "commander", cast_count: 1 }), z: object("z", "land"), y: object("y", "land") });
+  f.zones.battlefield.push("heron");
+  f.zones.hand = ["z", "spare", "y"];
+  f.objects.heron!.remembered = { answer: { chosen: "color", color: "R" }, shown: shownBy(f, "heron") };
+  const before = structuredClone(view);
+  const start = (session: typeof view.session) => JSON.parse(JSON.stringify(boardStart(session, { treasure } as never, choices), (key, value) => key === "unexplained" ? [] : value));
+  let n = 0;
+  const started = start(view.session), keep = (board: object, dropped: object[] = [], round = f.turn, session = view.session) => keepBoard({ session, started, kept: { board, dropped } as never, round, cards: {},
+    printings: { maker0: [treasure as never] }, decks: { 9: "Dealt" }, game: "game", newId: () => `new${++n}` });
+  const sorted = structuredClone(started);
+  sorted.seats[0].playing.hand.reverse();
+  const same = keep(sorted);
+  assert.deepEqual(start({ ...view.session, frame: { ...f, ...same.action.frame } as never }), started);
+  assert.deepEqual([same.action.frame.zones.hand, same.rows.map((row) => row.reason)], [["z", "spare", "y"], ["The playtest won't remember how it was turned face down."]], "the hand keeps its order, and a card left out of the game stays where it was");
+
+  const played = structuredClone(started), at = (handle: string) => played.battlefield.find((p: { handle: string }) => p.handle === handle);
+  const token = Object.assign(at("gold").kind.token, { name: "Treasure Token" }), [you, bot] = played.seats.map((seat: { playing: object }) => seat.playing);
+  played.battlefield = played.battlefield.filter((p: { handle: string }) => !["odd", "copy", "hidden"].includes(p.handle));
+  Object.assign(at("bot"), { controller: 0, merged: [{ handle: "odd", kind: at("aura").kind, owner: 0, back_face: false, face_down: null }] });
+  for (const [handle, name] of [["e1", "Treasure Token"], ["e2", "Golem Token"], ["e3", "Golem Token"]]) played.battlefield.push({ ...structuredClone(at("gold")), handle, kind: { token: { ...token, name } } });
+  you.hand = you.hand.filter((card: { handle: string }) => card.handle === "y");
+  you.hand.unshift({ handle: "drawn", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
+  you.exile.push({ handle: "copy", oracle_id: "creature", counters: [], exiled: "face_up", unexplained: [] });
+  bot.library.push({ handle: "dealt:1:9:1:0", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
+  played.seats[3] = "unused";
+  const lost = (card: string, kind: string, source: string | null = "aura") => ({ at: { card }, kind, source });
+  const { action: { frame, made }, rows } = keep(played, [lost("bot", "temporary_effect"), lost("bot", "temporary_effect"), lost("e2", "delayed_trigger"), lost("e3", "delayed_trigger"), lost("deck", "play_permission")], 8);
+  assert.deepEqual(rows.map((row) => `${row.count} ${row.title}: ${row.reason} ${row.source}`), ["1 Test Creature: An effect that would end later is lost. It stays under your control. Test Aura",
+    "2 Golem: Something due to happen later won't. Test Aura", "1 A card in Opponent 1's library: Permission to play it is lost. null"], "alike rows are one, each card counted once, and a card you can't see stays unnamed");
+  assert.partialDeepStrictEqual(frame, { turn: 8, objects: { bot: { controller: 0, control: [0], covered: ["odd"] }, copy: { token: false } } });
+  assert.deepEqual(frame.zones.battlefield.map((id) => frame.objects[id]!).filter((o) => o.token).map((o) => o.oracle_id), ["treasure", "treasure", made[0]!.oracle_id, made[0]!.oracle_id], "the catalog's token, or one made from the facts");
+  assert.deepEqual([made.length, frame.opponents.map((o) => o.defeated_turn), frame.zones.library.length, frame.zones.hand], [1, [null, 4, 8], 2, ["spare", "y", "game:drawn"]], "a player who left is out, the added lands are gone, and a drawn card comes last");
+  assert.deepEqual(keep(played, [], 8, { ...view.session, cards: { ...view.session.cards, ...Object.fromEntries(made.map((card) => [card.oracle_id, card])) }, frame: { ...f, ...frame } as never }).action, { type: "board", frame, made: [] }, "keeping it again changes nothing");
+  token.colors = ["R"];
+  assert.notEqual(keep(played).action.frame.objects.gold!.oracle_id, "treasure", "a token that became another of its name isn't the old card");
+  assert.deepEqual(view, before);
 });
 
 test("a merged pile goes to the rules engine whole, its cards are asked about under their own names, and it is left out or split as one", () => {
@@ -812,4 +860,29 @@ test("a remembered choice is picked from the engine's own answers, one card at a
     assert.deepEqual([sent(), settled(view, choices)], [[null, null], []], "a card that now asks nothing sends nothing");
     view.session.frame.objects.a = was;
   }
+});
+
+test("the cards a permanent exiled are ticked from the engine's list, sent only while they fit, and come back with the board", () => {
+  const view = table([object("ring", "land"), object("light", "land"), object("x", "creature"), object("y", "creature"), object("z", "walker"), object("down", "creature", { face_down: true })],
+    { battlefield: ["ring", "light"], exile: ["x", "y", "z"] }), f = view.session.frame, field = f.zones.battlefield;
+  const row = (card: string, ask: string[] | null, choices = NO_CHOICES) => fixRow(view, choices, { at: { card }, code: { remembers_exiled_card: { ask } } });
+  const labels = (ask: string[] | null) => row("ring", ask).fixes.map((x) => x.label), leave = "Remove from this game";
+  const first = row("ring", ["x", "y", "z"]), choices = first.pick!.choose(["x", "z"]).choose!(NO_CHOICES);
+  const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.exiled_with ?? null);
+  assert.deepEqual([first.pick!.cards.map((x) => x.name), labels([]), labels(null)], [["Test Creature (1)", "Test Creature (2)", "Test Walker"], ["Nothing", leave], [leave]]);
+  assert.equal(fixRows(view, NO_CHOICES, ["remembers_effect", { remembers_exiled_card: { ask: null } }].map((code) => ({ at: { card: "ring" }, code }) as never)).length, 1, "one row where leaving it out is all there is");
+  assert.deepEqual([sent(), row("light", ["x", "y", "z"], choices).pick!.cards.map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[["x", "z"], null], ["y"], [null, null]]);
+  assert.deepEqual(sent(first.fixes[0]!.choose!(choices)), [[], null]);
+  f.zones.exile.push("down");
+  assert.deepEqual(labels([]), [leave], "it may have exiled the face-down card, so it isn't said to have exiled nothing");
+
+  const start = (removed: string[] = []) => JSON.parse(JSON.stringify(boardStart(view.session, {}, { ...choices, removed: new Set(removed) })));
+  const keep = (dropped: object[] = [], started = start()) => keepBoard({ session: view.session, started, kept: { board: started, dropped } as never, round: 1, cards: {}, printings: {}, decks: {}, game: "game", newId: () => "new" }).action.frame;
+  assert.deepEqual([keep([{ at: { card: "down" }, kind: "linked_exile", source: "land" }]), keep([], start(["x"]))].map((frame) => frame.objects.ring!.exiled_with), [undefined, undefined], "one that also exiled a face-down card, or one left out, is asked about again");
+  Object.assign(f, keep());
+  assert.deepEqual(sent(NO_CHOICES), [["x", "z"], null], "starting again doesn't ask");
+  f.zones.exile = f.zones.exile.filter((id) => id !== "x");
+  assert.deepEqual([sent(), sent(NO_CHOICES)], [[["z"], null], [["z"], null]], "a card that left exile is dropped");
+  f.objects[field[0]!]!.face_down = true;
+  assert.deepEqual([sent(), settled(view, choices)], [[null, null], []], "a permanent that changed is asked about again");
 });

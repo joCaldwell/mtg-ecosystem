@@ -126,6 +126,27 @@ fn conditional_modes_x_commander_control_and_copies() {
     }
 }
 
+/// CR 601.2b, 603.3c, 702.33d, 707.10: a paid kicker widens a spell's mode count; a trigger
+/// reads its condition as modes are chosen, and a copy keeps the modes.
+#[test]
+fn kicked_spells_and_commander_triggers_widen_the_mode_count() {
+    let cards = [
+        record!("760e8561-4ec6-4594-ba5d-f79cb9f25fd0"),
+        record!("3e2034ee-adc5-4a24-9605-c9722bf813c1"),
+        record!("cf751552-156f-4f81-ac94-9814dce099f9"),
+    ];
+    let board = "any; 0H Inscription of Ruin; 0G Grizzly Bears; 1B Grizzly Bears; 1H Island*2; 0B Swamp*7; 0B SOLDIER Military Program; 0B Strionic Resonator; 0B! Isamaru, Hound of Konda; 1B! Isamaru, Hound of Konda";
+    let copy = "req; restore; act 13; t s0; pay 10,11; pass 4; req; chk stack=2; restore";
+    for script in [
+        "cast 0; add_cost kicker; req; chk offer_modes=8; mode -; pay 5..=11; settle; chk hand 1=2; chk zone 0=G0; chk zone 2=B",
+        "cast 0; add_cost kicker; req; restore; mode 0,1,2; t p1,1,2; pay 5..=11; restore; settle; chk hand 1=0; chk zone 1=B; chk zone 2=G1",
+        "choice; restore; chk offer_modes=3; mode 0,1; COPY; choice; pickc T0; choice; pickc T0,T1; settle; chk ctr T0:+1/+1=2; chk ctr T1:+1/+1=1",
+        "cast 0; add_cost -; req; chk offer_modes=3; mode 2; t 14; pay 5..=7; to_choice; flag cmd; req; chk zone 14=C0; choice; chk offer_modes=2; mode 0; COPY; settle; chk tok 0:Soldier Token=2",
+    ] {
+        exec(&mut setup(&cards, board), &script.replace("COPY", copy));
+    }
+}
+
 #[test]
 fn akromas_will_protection_affects_locked_set_only() {
     let mut g = setup(

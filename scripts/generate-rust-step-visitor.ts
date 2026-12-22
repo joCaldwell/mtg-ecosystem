@@ -145,6 +145,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     if (name === "ManaSpendingUsePayCostContaining") result.push(
       'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(self.symbol.as_str())));'
     );
+    // CR 106.12a: "is tapped for {C}" prints its one symbol.
+    if (name === "TriggerTapsForMana") result.push(
+      'if let Some(symbol) = self.producing { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(symbol.as_str()))); }'
+    );
     if (name === "EffectSelfReplacement") result.push('walk.fact(path, PrintedCarrier::Replacement);');
     const conditionKind = fields.find(field => field.key === "conditionKind");
     for (const { key, field, type } of fields) {

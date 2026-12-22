@@ -48,6 +48,8 @@
 .chip:hover { background: linear-gradient(var(--hover), var(--hover)), var(--raised); }
 .chip:disabled { cursor: wait; }
 
+.action { cursor: pointer; }
+
 .popover {
   width: min(var(--panel-w), calc(100vw - var(--s-8)));
 }

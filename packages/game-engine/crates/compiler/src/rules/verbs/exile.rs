@@ -184,13 +184,9 @@ fn exile_object(
         }));
     }
     if let Some((owner, count)) = library_prefix(what)? {
-        let player = if let Some(player) = mover {
-            if crate::operands::fixed_count(count).is_none() {
-                return Err(operand("exile_library", "count"));
-            }
-            player
-        } else {
-            library_owner(cx, what, owner)?
+        let player = match mover {
+            Some(player) => player,
+            None => library_owner(cx, what, owner)?,
         };
         let amount = pilot_amount(cx, count)?;
         return Ok(cx.act(Verb::ExileLibraryTop {
@@ -279,6 +275,14 @@ fn exile_object(
     if let Some(object) = referent::successor(cx, what, &Destination::Exile { counters: vec![] })? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
+            to: Destination::Exile { counters: vec![] },
+        }));
+    }
+    // CR 113.7a, 400.7: an ability's source exiles itself while it is still
+    // that permanent.
+    if cx.context != Context::Spell && crate::references::names_source(what) {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::source(),
             to: Destination::Exile { counters: vec![] },
         }));
     }
@@ -408,11 +412,26 @@ fn library_owner(
     }
 }
 
-/// CR 406.2: "the exiled cards that weren't cast this way" are the
-/// successors of this exile still there after the cast, including a declined hit.
-fn uncast_cards(what: &ast::ObjectRef) -> bool {
-    let ast::ObjectRef::Related(related) = what else {
-        return false;
+/// CR 406.2: "the exiled cards that weren't cast this way" and "all cards
+/// exiled this way that weren't cast this way" are the successors of this
+/// exile still there after the cast, including a declined hit.
+pub(super) fn uncast_cards(what: &ast::ObjectRef) -> bool {
+    use ast::ObjectRelationEventResultEvent::Exile;
+    use ast::ObjectRelationEventResultScope::ThisWay;
+    let related = match what {
+        ast::ObjectRef::Related(related) => related,
+        ast::ObjectRef::All(all) => {
+            return matches!(all.filter.relation.as_deref(),
+                Some(ast::ObjectRelation::EventResult(event))
+                    if event.event == Exile && event.scope == ThisWay
+                        && event.who.is_none() && event.period.is_none())
+                && all.filter.cls == Some(ast::ObjectFilterCls::Card)
+                && crate::operands::present_fields(&all.filter)
+                    .iter()
+                    .all(|field| matches!(*field, "cls" | "not_cast_this_way" | "relation"))
+                && all.filter.not_cast_this_way.is_some();
+        }
+        _ => return false,
     };
     crate::resolution::exile_event_result(related)
         && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
@@ -534,9 +553,10 @@ pub(super) fn cast_exiled(filter: kir::Pred) -> kir::Node {
         what: SetExpr::LiveResult {
             step: 0,
             zone: kir::ResultZone::Exile,
-            filter,
+            filter: filter.clone(),
         },
         action: kir::PlayAction::Cast,
+        spell: filter,
         cost: kir::PlayCost::Free,
         any_number: false,
         graveyard_exile: false,

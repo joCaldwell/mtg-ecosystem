@@ -2,7 +2,7 @@
 use super::*;
 use crate::compose::vars::VarIds;
 
-mod activations;
+pub(crate) mod activations;
 mod procedures;
 mod statics;
 mod triggers;

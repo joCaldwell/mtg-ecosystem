@@ -27,12 +27,13 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   card: (object: VisibleObject) => PlayCard;
 }): PlayZone {
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
+  const labelOf = (entry: View['stack'][number]) => triggerLabel(entry, view.emblems, printed);
   // A stack entry an event names, by what it is: ward's may be an ability (CR 702.21a).
   const stackRead = (handle: string) => {
     const entry = view.stack.find((e) => e.handle === handle);
     if (!entry) return null;
     if (entry.spell) return `Spell: ${byHandle.has(entry.spell) ? named(entry.spell) : 'a spell'}`;
-    const label = triggerLabel(entry) ?? sourceFace(entry, byHandle, printed, images)?.name;
+    const label = labelOf(entry) ?? sourceFace(entry, byHandle, printed, images)?.name;
     return label ? `Ability: ${label}` : 'An ability';
   };
   // A stack target as its stack card names it.
@@ -40,7 +41,7 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     const entry = view.stack.find((e) => e.handle === handle);
     if (!entry) return 'A stack entry';
     if (entry.spell) return named(entry.spell);
-    const label = triggerLabel(entry);
+    const label = labelOf(entry);
     if (label) return label;
     const source = sourceFace(entry, byHandle, printed, images);
     const kind = entry.ability ? 'ability' : 'trigger';
@@ -88,16 +89,16 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
   return {
     id: 'stack', label: 'Stack',
-    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name, stackRead)),
+    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name, stackRead, labelOf(entry))),
   };
 }
 
 /** A chosen mode, as the log words it. */
 const modeLine = (label: string) => `Mode: ${label.replace(/\.$/, '')}`;
 
-function triggerLabel(entry: View['stack'][number]) {
+function triggerLabel(entry: View['stack'][number], emblems: View['emblems'], printed: Printings): string | null {
   const ability = entry.triggered?.ability;
-  if (ability?.origin === 'emblem') return emblemName(ability.label);
+  if (ability?.origin === 'emblem') return emblemName(ability.label, emblems, printed);
   return ability?.origin === 'rule' ? ability.label : anonymousTrigger(entry.triggered);
 }
 
@@ -189,7 +190,7 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string,
-  stackRead: (stack: string) => string | null): PlayCard {
+  stackRead: (stack: string) => string | null, rule: string | null): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // CR 601.2b: announced choices, including alternative costs, in core's
@@ -211,6 +212,10 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const amount = entry.bound?.amount;
   const paidBound = entry.paid_costs?.objects?.some((row) => !row.source && row.action !== 'convoke' && row.action !== 'improvise');
   const named = (object: VisibleObject | undefined) => object ? faceOf(object, printed, images).name : null;
+  const xLine = entry.x != null ? `X = ${entry.x}` : null;
+  const did = paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null);
+  const boundText = bound && !paidBound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
+    : amount != null ? `Amount: ${amount}` : null;
   const events = eventLines(entry, (handle) => named(byHandle.get(handle)), stackRead, name);
   // Who an ability's Curse enchants, unless its event already names that player.
   const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
@@ -221,12 +226,11 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     entry.copy || object?.copied_oracle_id ? 'Copy' : null,
     // One line per chosen mode, but those with targets, which `info.modes` names.
     ...(entry.chosen_mode_labels ?? []).filter((_, mode) => !entry.mode_targets?.[mode]?.length).map(modeLine),
-    entry.x != null ? `X = ${entry.x}` : null,
-    ...paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null),
+    xLine,
+    ...did,
     // Only a paid object binds here, a copy's being the original's (CR 707.10);
     // the paid line already names it.
-    bound && !paidBound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
-      : amount != null ? `Amount: ${amount}` : null,
+    boundText,
     ...events,
     enchanted != null && !entry.event_reads?.some((read) => read.kind === 'player' && read.player === enchanted) ? `Enchanted player: ${name(enchanted)}` : null,
     ...costs,
@@ -234,6 +238,11 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     grantor ? (entry.flashback ? `Flashback (${grantor})` : `Cast with permission from ${grantor}`) : entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
   ].filter((line): line is string => line !== null);
+  // X and what a spell's extra costs took; an ability's own costs are not
+  // extra, and convoke or improvise only pays its mana.
+  const extra = entry.spell ? [...did.filter((line) => !line.startsWith(paidVerb.convoke[0]) && !line.startsWith(paidVerb.improvise[0])), boundText] : [];
+  const paid = [xLine, ...costs, ...extra].flatMap((line) => line !== null && lines.includes(line) ? [lines.indexOf(line)] : []);
+  const said = { lines, ...(paid.length ? { paid } : {}) };
   const paired = info.modes?.map((mode) => `${mode.text} → ${mode.targets.map((i) => targetNames[i]).join(', ')}`);
   const facts = [
     ...paired ?? [],
@@ -250,20 +259,20 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     // The commander tax core locked into this cast (CR 903.8); never counted here.
     const tax = entry.tax != null ? commanderTaxMark(entry.tax) : null;
     return { ...shown, id, face: { ...shown.face, art: artOf(shown.face.image) }, ...(tax ? { marks: [...shown.marks ?? [], tax] } : {}),
-      facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
+      facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, ...said, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
-  const rule = triggerLabel(entry), kind = entry.ability ? 'ability' : 'trigger';
+  const kind = entry.ability ? 'ability' : 'trigger', trigger = entry.triggered?.ability;
   const face: PlayFace = {
     name: rule ?? (source ? `${source.name}: ${kind}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
-    text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
+    text: entry.ability?.text ?? entry.triggered?.text ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
-    onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), lines, run: run(face) } };
+    onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), ...said, run: run(face) } };
 }
 
 /** An entry core has not finished announcing, in words for its kind: a

@@ -155,7 +155,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const ended = !!snapshot.read?.outcome;
   // The table reads the outcome before the host's record says so: nothing is
   // left to end then, and what is left to end keeps its question.
-  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined } : { playtest: undefined }) };
+  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined, keepBoard: undefined } : { playtest: undefined }) };
   const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
   if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
@@ -176,7 +176,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
   const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
-  const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images), [prints, images]);
+  const emblems = view?.emblems;
+  const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.
   const stackAt = useMemo(() => {
     const stacks = new WeakMap<TrailStep, readonly PlayCard[] | null>();
