@@ -91,7 +91,11 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                         && !matches!(affects, mtg_contracts::kir::Scope::Source)
                 }
                 mtg_contracts::kir::StaticEffect::Rule { rule, .. } => match rule {
-                    mtg_contracts::kir::StaticRule::Combat { affects, .. } => {
+                    mtg_contracts::kir::StaticRule::Combat { affects, rules } => {
+                        !matches!(affects, mtg_contracts::kir::Scope::Source)
+                            && rules.iter().any(|rule| rule.banned().is_some())
+                    }
+                    mtg_contracts::kir::StaticRule::Designate { affects, .. } => {
                         !matches!(affects, mtg_contracts::kir::Scope::Source)
                     }
                     mtg_contracts::kir::StaticRule::ActivationProhibition(ban) => {

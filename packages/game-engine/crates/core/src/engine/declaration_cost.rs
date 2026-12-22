@@ -2,7 +2,8 @@
 //! any declaration taps. Pay in full before they attack or block.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{AttackPlayerTest, CostDeclaration, StaticEffect, StaticRule};
+use combat::{Asked, LiveRules, RuleSource, attacked};
+use mtg_contracts::kir::{CombatAct, CombatRule, CombatSays, StaticEffect};
 use mtg_contracts::{ColorHybridSymbol, HybridPayment};
 
 pub type ChosenAttack = (ObjectId, PlayerId, Option<ObjectId>);
@@ -241,22 +242,18 @@ fn apply_declaration_taps(txn: &mut RulesTxn, taps: &[ObjectId]) -> Result<(), S
 fn priced<T>(
     txn: &RulesTxn,
     taps: &[ObjectId],
-    read: impl FnOnce(&RulesTxn, &[(&Object, &StaticRule)]) -> Result<T, String>,
+    read: impl FnOnce(&RulesTxn, &[LiveRules]) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
     let summary = txn.static_summary();
-    if !summary.unresolved && !summary.declaration_rules {
+    if !summary.unresolved && !summary.combat_rules {
         return Ok(None);
     }
     // A tap can turn on a condition or reveal a suppressed ability.
-    if !txn.indexed_battlefield_statics(None).any(|(_, _, effect)| {
-        matches!(
-            effect,
-            StaticEffect::Rule {
-                rule: StaticRule::DeclarationCost { .. },
-                ..
-            }
-        )
-    }) {
+    let prices = Asked::Price.wanted();
+    if !txn
+        .indexed_battlefield_statics(None)
+        .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if prices(rule)))
+    {
         return Ok(None);
     }
     let mut projected;
@@ -267,9 +264,8 @@ fn priced<T>(
         apply_declaration_taps(&mut projected, taps)?;
         &projected
     };
-    let rules =
-        state.static_declaration_rules(|r| matches!(r, StaticRule::DeclarationCost { .. }))?;
-    read(state, &rules).map(Some)
+    let live = state.combat_rules(None, Asked::Price)?;
+    read(state, &live).map(Some)
 }
 
 fn price(
@@ -277,10 +273,10 @@ fn price(
     subjects: impl IntoIterator<Item = (ObjectId, Destination)>,
     taps: &[ObjectId],
 ) -> Result<DeclarationQuote, String> {
-    let total = priced(txn, taps, |state, rules| {
+    let total = priced(txn, taps, |state, live| {
         let mut total = DeclarationQuote::free();
         for (creature, destination) in subjects {
-            let charge = creature_cost(state, rules, creature, destination)?;
+            let charge = creature_cost(state, live, creature, destination)?;
             if !charge.is_free() {
                 total.add(charge.mana, &charge.hybrid_mana)?;
             }
@@ -299,10 +295,10 @@ fn charged(
         [Some(_), ..] => declaration_taps(txn, [creature])?,
         _ => vec![],
     };
-    let charged = priced(txn, &taps, |state, rules| {
+    let charged = priced(txn, &taps, |state, live| {
         destinations
             .iter()
-            .map(|to| Ok(!creature_cost(state, rules, creature, *to)?.is_free()))
+            .map(|to| Ok(!creature_cost(state, live, creature, *to)?.is_free()))
             .collect()
     })?;
     Ok(charged.unwrap_or_else(|| vec![false; destinations.len()]))
@@ -310,48 +306,51 @@ fn charged(
 
 fn creature_cost(
     state: &RulesTxn,
-    rules: &[(&Object, &StaticRule)],
+    live: &[LiveRules],
     creature: ObjectId,
     destination: Destination,
 ) -> Result<DeclarationQuote, String> {
     let mut charge = DeclarationQuote::free();
-    for &(source, rule) in rules {
-        let StaticRule::DeclarationCost {
-            declaration,
-            affects,
-            mana,
-            multiplier,
-            hybrid_mana,
-        } = rule
-        else {
-            continue;
-        };
-        let applies = match (declaration, destination) {
-            (CostDeclaration::Block, None) => true,
-            (CostDeclaration::Attack { defender }, Some((player, walker))) => {
-                let who = if walker {
-                    defender.planeswalker_controller.as_ref()
-                } else if let Some(AttackPlayerTest::Player { who }) = &defender.player {
-                    Some(who)
-                } else {
-                    None
-                };
-                who.is_some_and(|who| state.static_player(who, source.controller, player))
+    let applies = |act, other: &_| match destination {
+        None => act == CombatAct::Block,
+        Some((player, walker)) => act == CombatAct::Attack && attacked(other, player, walker),
+    };
+    let asked = live.iter().filter(|live| {
+        live.rules.iter().any(
+            |rule| matches!(rule, CombatRule::Declare { act, other, .. } if applies(*act, other)),
+        )
+    });
+    for live in state.combat_rules_on(asked, creature, None)? {
+        for rule in &live.rules {
+            let CombatRule::Declare {
+                act,
+                other,
+                says:
+                    CombatSays::Price {
+                        mana,
+                        hybrid_mana,
+                        multiplier,
+                    },
+            } = rule
+            else {
+                continue;
+            };
+            if !applies(*act, other) {
+                continue;
             }
-            _ => false,
-        };
-        if !applies || !state.declaration_scope(affects, source, creature)? {
-            continue;
+            let each = if let Some(amount) = multiplier {
+                let RuleSource::Static(source) = live.source else {
+                    return Err("declaration cost multiplier without a source".into());
+                };
+                let n = state
+                    .cost_amount(state.current(source)?, amount)?
+                    .ok_or("invalid declaration cost multiplier")?;
+                mana.times(&n)?
+            } else {
+                mana.clone()
+            };
+            charge.add(each, hybrid_mana)?;
         }
-        let each = if let Some(amount) = multiplier {
-            let n = state
-                .cost_amount(source, amount)?
-                .ok_or("invalid declaration cost multiplier")?;
-            mana.times(&n)?
-        } else {
-            mana.clone()
-        };
-        charge.add(each, hybrid_mana)?;
     }
     Ok(charge)
 }

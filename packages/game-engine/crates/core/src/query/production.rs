@@ -211,6 +211,7 @@ pub(crate) fn static_interference(
             }
             StaticRule::CostContribution { .. }
             | StaticRule::Combat { .. }
+            | StaticRule::Designate { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
             | StaticRule::SpellCost { .. }
@@ -223,10 +224,6 @@ pub(crate) fn static_interference(
             | StaticRule::RevealAsDrawn
             | StaticRule::PlayPermission { .. }
             | StaticRule::CastAsThoughFlash { .. }
-            | StaticRule::Block { .. }
-            | StaticRule::AttackRestriction { .. }
-            | StaticRule::DeclarationCost { .. }
-            | StaticRule::DeclarationLimit { .. }
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::PlayerKeywords { .. }
             | StaticRule::SpellAbility(_) => false,

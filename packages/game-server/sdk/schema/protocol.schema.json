@@ -4685,7 +4685,7 @@
       "type": "object"
     },
     "Declaration": {
-      "description": "The declaration a `StaticRule::DeclarationLimit` counts.",
+      "description": "CR 508, 509: which creatures a player is declaring.",
       "enum": [
         "attack",
         "block"
@@ -5011,7 +5011,7 @@
           "type": "integer"
         },
         "reason": {
-          "description": "CR 508.1d: why an attack draft that breaks only requirements falls short.",
+          "description": "CR 508.1c-d, 509.1b-c: why an attack or block draft is refused.",
           "type": [
             "string",
             "null"
