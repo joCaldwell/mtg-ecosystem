@@ -56,11 +56,10 @@ export interface GameBrowserHost {
   navigatePlaytest(deckId: number): void;
   /** Ending a game begun from a playtest with its board as the playtest's.
    * `notNow` says why it can't be done at the moment. `Dialog` shows what the
-   * playtest can't hold, and calls `end` once the playtest has the board.
-   * `fault`: a rules error stopped the game, so the board is an earlier one. */
+   * playtest can't hold, and calls `end` once the playtest has the board. */
   keepBoard: {
     notNow(gameId: string): Promise<string | null>;
-    Dialog: ComponentType<{ gameId: string; deckId: number; round: number | null; fault: boolean; end(): Promise<void>; onDone(): void; onClose(): void }>;
+    Dialog: ComponentType<{ gameId: string; deckId: number; round: number | null; end(): Promise<void>; onDone(): void; onClose(): void }>;
   };
   useSavedGames(): SavedGamesQuery;
   ui: {

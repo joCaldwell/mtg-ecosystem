@@ -31,7 +31,9 @@ async function plan(gameId: string, deckId: number, round: number | null): Promi
     needs.decks ? api.listDecks() : [],
   ]);
   const printings: Record<string, TokenPrinting[]> = Object.assign({}, ...made.map(({ creators }) => creators));
-  const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export, round, cards: Object.fromEntries(cards), printings,
+  const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export,
+    // The log's round may be past a board from before the error.
+    round: board.before_error ? null : round, cards: Object.fromEntries(cards), printings,
     decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), game: gameId, newId: () => crypto.randomUUID() });
   return { board, playtest, ...kept };
 }
@@ -44,12 +46,10 @@ const landed = ({ session: { frame } }: PlaytestView, kept: BoardAction["frame"]
 
 /** "Switch rules off, keep this board": what the playtest can't hold, then the
  * playtest takes the board, and only then the game ends. */
-export function KeepBoard({ gameId, deckId, round, fault, end, onDone, onClose }: {
+export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
   gameId: string; deckId: number;
   /** The round being played, as the game's log numbers it. */
   round: number | null;
-  /** A rules error stopped the game: its board is the last one before that. */
-  fault: boolean;
   end: () => Promise<void>; onDone: () => void; onClose: () => void;
 }) {
   const [shown, setShown] = useState<Plan | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
@@ -95,7 +95,7 @@ export function KeepBoard({ gameId, deckId, round, fault, end, onDone, onClose }
       : problem !== NOT_NOW.nothing_kept && <Button variant="primary" disabled={!problem} onClick={() => void load()}>Try again</Button>}
   </>}>
     {shown ? <div className={styles.body}>
-      {fault && <p>Keeps the board from {shown.moment}, before the error.</p>}
+      {shown.board.before_error && <p>Keeps the board from {shown.moment}, before the error.</p>}
       <p>This game ends and can't be resumed. Its board opens in your playtest, where one Undo takes it back.</p>
       {shown.rows.length ? <section aria-label="What the playtest can't hold"><h3>What the playtest can't hold</h3><ul>{shown.rows.map((row) => <li key={`${row.title} ${row.reason} ${row.source}`}>
         <b>{row.count > 1 ? `${row.count} × ${row.title}` : row.title}</b><span>{row.reason}{row.source && ` From ${row.source}.`}</span></li>)}</ul></section>

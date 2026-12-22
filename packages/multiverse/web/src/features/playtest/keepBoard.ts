@@ -366,9 +366,11 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if (link) objects[id]!.exiled_with = { ...link, cards: link.cards.filter((card) => exile.includes(card)) };
   }
 
+  const numbered = round !== null || turnsKnown(started, board);
+  if (!numbered) rows.push({ title: "Turn number", reason: "A player left, or a turn was added or skipped, so it may be off.", source: null, count: 1 });
   const phase = step === "postcombat_main" ? "second main phase" : "first main phase";
   return {
-    moment: `${whose(now.seat)} turn${round !== null || turnsKnown(started, board) ? ` ${turn}` : ""}, ${phase}`,
+    moment: `${whose(now.seat)} turn${numbered ? ` ${turn}` : ""}, ${phase}`,
     rows,
     action: { type: "board", made: [...made.values()], frame: {
       objects, life, player, opponents, turn, active: now.seat,

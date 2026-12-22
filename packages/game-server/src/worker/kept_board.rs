@@ -24,8 +24,9 @@ impl Worker {
         let people = self.automated_seats.iter().filter(|bot| !**bot).count();
         self.profile == mtg_core::BOARD_PROFILE && people == 1
     }
-    /// Writes the held board to `FILE`. With none held, a file from before
-    /// this recovery's snapshot is still the newest. A board that can't be
+    /// Writes the held board to `FILE`. With none held since this
+    /// recovery's snapshot, a file from before it stays: a real board, though
+    /// not the newest if the worker died between a snapshot and its file. A board that can't be
     /// exported or written leaves no file: an older one would pass for it.
     pub(super) fn keep_board(&self) {
         let Some(held) = self

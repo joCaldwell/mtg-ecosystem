@@ -167,7 +167,7 @@ test("switching the rules off opens the playtest only once the game has ended; a
     // Stopped by a rules error, a playtest's game alone also offers its last board.
     for (const [bots, pause] of [[[], "rule_fault"], [null, "human_timeout"]] as const) { r.nextPoll(); await read("paused", bots, pause); assert.equal(keep(), undefined); }
     r.nextPoll(); await read("paused", null, "rule_fault"); keep()!.props.onClick();
-    assert.partialDeepStrictEqual(find("KeepBoard")!.props, { deckId: 7, round: null, fault: true });
+    assert.partialDeepStrictEqual(find("KeepBoard")!.props, { deckId: 7, round: null });
     r.nextPoll(); await read("active");
     find("GameSession")!.props.back.rulesOff();
     find("ConfirmDialog")!.props.onConfirm(); ends[0]!.reject(new Error("network")); await flush();

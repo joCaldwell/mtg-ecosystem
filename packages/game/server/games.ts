@@ -1040,7 +1040,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (!sameIdentity(game.identity, native.identity)) throw fault ? new ServiceError("The game server has updated since this game stopped, so its board can't be kept.", 409) : away();
       const { started, answer } = await call(signal => native.board(structuredClone(game), signal)).catch(() => { throw away(); });
       await sql(() => read(actor, id));
-      return answer.state === "ready" ? { state: "ready", started, export: answer.export } : { state: "not_now", reason: answer.reason };
+      return answer.state === "ready" ? { state: "ready", before_error: fault, started, export: answer.export } : { state: "not_now", reason: answer.reason };
     },
     get: (actor: Actor, id: string) => sql(() => read(actor, id)),
     list: (actor: Actor) => sql(() => { authorize(actor); return (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC LIMIT 100").all(actor.user_id) as { record_json: string }[]).map(row => JSON.parse(row.record_json) as GameRecord); }),

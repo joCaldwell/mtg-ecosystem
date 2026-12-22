@@ -164,7 +164,8 @@ export interface GameStatusTiming {
 export interface NativeBoard { started: BoardStart; answer: BoardAnswer | { state: "not_now"; reason: NoBoard } }
 /** `nothing_kept`: a rules error stopped the game and its host has no board from before it. */
 export type NoBoard = NotNow | "nothing_kept";
-export type GameBoard = { state: "ready"; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NoBoard };
+/** `before_error`: a rules error stopped the game, and this board is its last one from before that. */
+export type GameBoard = { state: "ready"; before_error: boolean; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NoBoard };
 /** Host-private observations only: never append errors, protocol data or credentials.
  * Sinks must be bounded and nonblocking; returned promises are never awaited. */
 export type GameDiagnosticEvent =
