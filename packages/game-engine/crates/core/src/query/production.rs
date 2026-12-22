@@ -4,7 +4,7 @@
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, Cond, EventChange, EventPattern, GrantedAbility,
     Measure, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr,
-    SpellCostChange, StaticRule,
+    SpellCostChange, StaticRule, ZoneExpr,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
@@ -39,13 +39,19 @@ pub(crate) enum Holder {
 
 /// Whether a static can change production during payment. The caller
 /// supplies its work budget, what the holder does and what the board reads.
+/// `may_leave`: whether the payment may remove a permanent that matches a
+/// filter, read for the static's controller; when unsure, it may.
 pub(crate) fn static_interference(
     effect: &StaticEffect,
     holder: Holder,
     board: BoardReads,
+    may_leave: impl Fn(&Pred) -> bool,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
     let reads_pt = board.reads_pt;
+    let may_change = |condition: &Option<Cond>| {
+        !(condition.as_ref()).is_none_or(|c| cond_stable(c, board.counters_move, &may_leave))
+    };
     let own = holder != Holder::Stays;
     Some(match effect {
         StaticEffect::Continuous {
@@ -321,21 +327,37 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
     })
 }
 
-/// Whether a static's condition can change its answer during a payment.
-fn may_change(condition: &Option<Cond>) -> bool {
-    !condition.as_ref().is_none_or(cond_stable)
-}
-
 /// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is, so
-/// "it's your turn" and its combinations keep their answer. Any other
+/// "it's your turn" keeps its answer. So does whether, or how many, permanents
+/// match a filter that no tap changes while none of them may leave. Any other
 /// condition may read what a mana ability or its cost changes.
-fn cond_stable(cond: &Cond) -> bool {
+fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
+    let stable = |cond: &Cond| cond_stable(cond, counters_move, may_leave);
     match cond {
         Cond::Among { player, players } => {
             *player == PlayerExpr::active() && *players == PlayerExpr::static_controller()
         }
-        Cond::Not { condition } => cond_stable(condition),
-        Cond::All { conditions } => conditions.iter().all(cond_stable),
+        Cond::Not { condition } => stable(condition),
+        Cond::All { conditions } => conditions.iter().all(stable),
+        Cond::Exists {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        }
+        | Cond::Compare {
+            left:
+                Amount::Count {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                },
+            right: Amount::Fixed { .. },
+            ..
+        } => tap_stable(filter, counters_move) && !may_leave(filter),
         Cond::Compare { .. }
         | Cond::Exists { .. }
         | Cond::Satisfies { .. }
