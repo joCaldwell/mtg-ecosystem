@@ -70,26 +70,43 @@ function targetGroups(info: PlayStackInfo | undefined): { mode?: string; targets
   return info?.modes?.map((mode) => ({ mode: mode.text, targets: mode.targets.map((i) => targets[i]!) })) ?? [{ targets }];
 }
 
-/** A stack object's one line: "Copy" ahead of all else, so a cut line still
- * says it, then its targets, each after its mode, then its other modes, X and
- * costs (their mana as symbols; a target may be a player's own name, so stays
- * text); null when it has none. */
-export function stackLine(card: PlayCard): ReactNode {
+/** A stack object's line in two parts: `paid`, "Copy" then X and the extra
+ * costs paid, or null with none paid; and `rest`, "Copy" when nothing was
+ * paid, its targets, each after its mode, then its other modes and facts.
+ * `arrow`: `rest` opens on a bare arrow. Mana shows as symbols; a target may
+ * be a player's own name, so stays text. */
+function stackParts(card: PlayCard): { paid: ReactNode; rest: ReactNode; arrow: boolean } {
   const info = card.onStack, all = info?.lines ?? [];
+  const first = info?.paid?.map((i) => all[i]!) ?? [], others = all.filter((_, i) => !info?.paid?.includes(i));
   const groups = info?.targets?.length ? targetGroups(info) : [];
-  const copy = groups.length > 0 && all[0] === 'Copy', lines = copy ? all.slice(1) : all;
-  if (!groups.length && !lines.length) return null;
-  return <>{copy && (info?.modes ? 'Copy · ' : 'Copy ')}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
-    {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></>;
+  const copy = (groups.length > 0 || first.length > 0) && others[0] === 'Copy', lines = copy ? others.slice(1) : others;
+  const paid = first.length ? <>{copy && 'Copy · '}<PlayManaText text={first.join(' · ')} /></> : null;
+  const bare = copy && !paid ? (info?.modes ? 'Copy · ' : 'Copy ') : null;
+  const rest = groups.length || lines.length ? <>{bare}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
+    {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></> : null;
+  return { paid, rest, arrow: !bare && groups.length > 0 && !info?.modes };
+}
+
+/** A stack object's one line, what was paid first so a cut line still says
+ * it (a copy says so ahead of that); `led` is what goes before it, with its
+ * dot unless an arrow follows. Null when it has none. */
+export function stackLine(card: PlayCard, led?: ReactNode): ReactNode {
+  const { paid, rest, arrow } = stackParts(card);
+  if (!paid && !rest) return null;
+  return <>{led && <>{led}{!paid && arrow ? ' ' : ' · '}</>}{paid}{paid && rest && (arrow ? ' ' : ' · ')}{rest}</>;
 }
 
 /** A row's second line: its stack line, an ability's led by its kind, as it
- * shares its source's name; else its type. */
-function subline(card: PlayCard): ReactNode {
-  const line = stackLine(card), kind = card.onStack?.kind;
-  if (!line) return card.face.typeLine ?? '';
-  const info = card.onStack, arrow = info?.targets?.length && !info.modes && info.lines?.[0] !== 'Copy';
-  return kind === 'trigger' || kind === 'ability' ? <>{kind === 'trigger' ? 'Trigger' : 'Ability'}{arrow ? ' ' : ' · '}{line}</> : line;
+ * shares its source's name; else its type. What was paid stands apart from the
+ * rest, so a stack row can keep it whole. */
+function RowSub({ card }: { card: PlayCard }) {
+  const kind = card.onStack?.kind, led = kind === 'trigger' ? 'Trigger' : kind === 'ability' ? 'Ability' : null;
+  const { paid, rest, arrow } = stackParts(card);
+  if (!paid) return <span className={styles.rowSub}>{stackLine(card, led) ?? card.face.typeLine}</span>;
+  return <span className={styles.rowSub} data-paid="">
+    <span className={styles.rowPaid}>{led && `${led} · `}{paid}</span>
+    {rest && <>{' '}<span className={styles.rowRest}>{!arrow && <span className={styles.rowDot}>· </span>}{rest}</span></>}
+  </span>;
 }
 
 /** The stack, top first, pinned at the top of the side drawer: the top
@@ -263,7 +280,7 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
       className={`${styles.thumb}${ability ? ` ${styles.round}` : ''}${art ? ` ${styles.crop}` : ''}`} />
     <span className={styles.rowText}>
       <span className={styles.rowName}>{name}</span>
-      <span className={styles.rowSub}>{subline(card)}</span>
+      <RowSub card={card} />
     </span>
   </span>;
 }
