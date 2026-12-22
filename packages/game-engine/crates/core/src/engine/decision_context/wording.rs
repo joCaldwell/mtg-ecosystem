@@ -880,12 +880,14 @@ pub(super) fn describe(
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice | SacrificeCost => {
-            let invocation = if matches!(frame, Frame::SacrificeCost { .. }) {
-                txn.top().ok().and_then(|e| txn.invocation_sacrifice(e))
-            } else {
-                None
+            let asked = match frame {
+                Frame::ChosenObjectCost { .. } => txn.asked_term().ok(),
+                _ => None,
             };
             let cost = match (frame, node) {
+                (Frame::ChosenObjectCost { .. }, _) => {
+                    asked.as_ref().and_then(CostTerm::chosen_object)
+                }
                 (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
                 (Frame::ReplacementOrder { .. }, _) => offers::entry_gift(frame),
                 (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
@@ -893,9 +895,7 @@ pub(super) fn describe(
                 }
                 _ => None,
             };
-            let (filter, another) = if let Some((filter, _, excluded)) = &invocation {
-                (Some(filter), excluded.is_some())
-            } else if let Some(cost) = cost {
+            let (filter, another) = if let Some(cost) = cost {
                 (Some(&cost.filter), cost.another)
             } else if let Some(Node::Do(Verb::Sacrifice {
                 what: SetExpr::Matching { filter, .. },

@@ -46,9 +46,9 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         }),
         _ => None,
     }));
-    if let Some((action, paid)) = txn.chosen_paid_objects(entry)? {
+    for (cost, paid) in txn.chosen_paid_objects(entry)? {
         objects.extend(paid.iter().map(|paid| VisiblePaidObject {
-            action: action.into(),
+            action: cost.action.into(),
             source: false,
             handle: handle(&paid.handles),
             name: paid.name.clone(),

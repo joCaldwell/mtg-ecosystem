@@ -78,7 +78,6 @@ macro_rules! frame_walk {
                 | Frame::AdditionalCosts { cast: _ }
                 | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost { cast: _, counter_source: _ }
                 | Frame::EntityTargets { cast: _ }
                 | Frame::Divide { cast: _ }
@@ -211,7 +210,6 @@ macro_rules! frame_parent {
             | Self::AdditionalCosts { cast }
             | Self::AnnounceX { cast } | Self::AnnounceCounterRemoval { cast }
             | Self::HybridCost { cast }
-            | Self::SacrificeCost { cast }
             | Self::ChosenObjectCost { cast, .. }
             | Self::EntityTargets { cast }
             | Self::Divide { cast }
@@ -291,7 +289,6 @@ impl Frame {
             | Frame::AnnounceX { cast }
             | Frame::AnnounceCounterRemoval { cast }
             | Frame::HybridCost { cast }
-            | Frame::SacrificeCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
             | Frame::EntityTargets { cast }
             | Frame::Divide { cast }

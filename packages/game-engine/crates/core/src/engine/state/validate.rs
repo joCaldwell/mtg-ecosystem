@@ -701,7 +701,6 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::PlayerTargets { .. }
                     | Frame::Mana { .. }
                     | Frame::SpendMana { .. }
-                    | Frame::SacrificeCost { .. }
                     | Frame::ChosenObjectCost { .. }
                     | Frame::Payment { .. }
             ) || (matches!(
@@ -749,7 +748,6 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_battlefield_entry()?;
     txn.validate_replacement_order()?;
     txn.validate_pending_batch()?;
-    txn.validate_sacrifice_state()?;
     txn.validate_nested_mana_frame(&s.rules.frame)?;
     // Paid mana damage can retain the resolving instruction even after its
     // payer departs and the activation no longer has a live mana window.
@@ -777,7 +775,6 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::PlayerTargets { cast }
         | Frame::Mana { cast }
         | Frame::SpendMana { cast }
-        | Frame::SacrificeCost { cast }
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::Payment { cast, .. } => {
             let top = txn.top()?;
@@ -805,10 +802,10 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 }
                 None => cast.pile_slot.is_none(),
             };
-            if (!cast.sacrifices.is_empty()
+            if (!cast.picks.is_empty()
                 && !matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
-                    Frame::Payment { order: Some(_), .. }
+                    Frame::ChosenObjectCost { .. }
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_pile_slot
@@ -860,9 +857,7 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
             if cast.delve.is_some() || cast.tap_payment.is_some() {
                 let valid_stage = match stage {
                     Frame::Mana { .. } => cast.delve.is_none(),
-                    Frame::SpendMana { .. }
-                    | Frame::SacrificeCost { .. }
-                    | Frame::ChosenObjectCost { .. } => true,
+                    Frame::SpendMana { .. } | Frame::ChosenObjectCost { .. } => true,
                     _ => false,
                 };
                 if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
@@ -908,7 +903,6 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::Mana { .. }
                     | Frame::SpendMana { .. }
-                    | Frame::SacrificeCost { .. }
                     | Frame::ChosenObjectCost { .. }
                     | Frame::Payment { .. }
             ) && !txn.announced_target_count_valid(txn.program()?, top)?

@@ -801,7 +801,6 @@ fn revalidate_departed_work(
             | Frame::SpecialAction { .. }
             | Frame::DeclarationPayment { .. }
             | Frame::Mana { .. }
-            | Frame::SacrificeCost { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::Payment { order: Some(_), .. }
             | Frame::SpendMana { .. }

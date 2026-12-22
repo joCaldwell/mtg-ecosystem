@@ -684,7 +684,7 @@ fn announce_ability(
     }
     let cast = Casting {
         look_tops: txn.look_tops(None)?,
-        sacrifices: vec![],
+        picks: vec![],
         origin: AnnouncementOrigin::Activated,
         spending: None,
         delve: None,
@@ -903,7 +903,6 @@ fn validate_activated_entry(
         | Frame::Divide { cast }
         | Frame::StackTargets { cast }
         | Frame::Mana { cast }
-        | Frame::SacrificeCost { cast }
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::SpendMana { cast }
         | Frame::Payment { cast, .. } => {

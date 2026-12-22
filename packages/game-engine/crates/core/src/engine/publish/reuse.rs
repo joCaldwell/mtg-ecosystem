@@ -82,7 +82,6 @@ impl Frame {
                 | Frame::AnnounceX { cast: _ }
                 | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost {
                     cast: _,
                     counter_source: _,

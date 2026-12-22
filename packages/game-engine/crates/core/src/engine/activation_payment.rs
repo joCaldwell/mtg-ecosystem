@@ -237,15 +237,17 @@ fn check_cost_term<A: LifeQuote>(
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PaymentBinding {
-    pub(super) selected: Vec<ObjectId>,
+    /// One group for each term that pays with chosen objects.
+    pub(super) selected: Vec<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) counter: Option<CounterKind>,
 }
 
 impl PaymentBinding {
+    /// Its one group of chosen objects.
     pub(super) fn objects(selected: Vec<ObjectId>) -> Self {
         Self {
-            selected,
+            selected: vec![selected],
             counter: None,
         }
     }
@@ -570,6 +572,7 @@ impl BoundPayment {
                 amount: additional_life,
             });
         }
+        let mut selected = binding.selected.into_iter();
         Self {
             player,
             cause,
@@ -583,7 +586,7 @@ impl BoundPayment {
                     selected: if term.chosen_object().is_some()
                         || term.chosen_counter_subject().is_some()
                     {
-                        std::mem::take(&mut binding.selected)
+                        selected.next().unwrap_or_default()
                     } else {
                         vec![]
                     },
@@ -927,9 +930,6 @@ fn stack_activation_payment(
     {
         return Ok(None);
     }
-    if !txn.sacrifice_payable(stack, cast) {
-        return Ok(None);
-    }
     let counter_term = terms
         .0
         .iter()
@@ -942,32 +942,19 @@ fn stack_activation_payment(
     {
         return Err("activation payment counter kind invariant".into());
     }
-    let selected = binding.selected.as_slice();
-    let subjects = match terms.chosen() {
-        Some(chosen) if chosen.action == ChosenCostAction::Sacrifice && selected.is_empty() => {
-            cast.sacrifices.as_slice()
-        }
-        Some(_) if cast.sacrifices.is_empty() => selected,
-        None if selected.is_empty() || counter_term.is_some() => selected,
-        _ => return Err("activation payment subject invariant".into()),
-    };
-    if let Some(term) = counter_term
-        && !matches!(subjects, [id] if chosen_cost::counter_term_recipient(txn, player, *id, term, binding.counter.as_ref()))
+    let choosing = txn.choosing_terms(stack)?;
+    if let ([subjects], Some(chosen)) = (binding.selected.as_slice(), terms.chosen())
+        && chosen.action == ChosenCostAction::Tap
+        && terms.taps_source()
+        && subjects.contains(&source)
     {
-        return Ok(None);
-    }
-    if let Some(chosen) = terms.chosen() {
         // Reserve the source for its symbol even if the written tap
         // would otherwise accept it before the symbol is attempted.
-        if chosen.action == ChosenCostAction::Tap
-            && terms.taps_source()
-            && subjects.contains(&source)
-        {
-            return Err("activation's source cannot pay two tap costs".into());
-        }
-        if !txn.chosen_cost_payable(player, source, chosen, terms.taps_source(), subjects)? {
-            return Ok(None);
-        }
+        return Err("activation's source cannot pay two tap costs".into());
+    }
+    let counter = binding.counter.as_ref();
+    if !chosen_cost::picks_payable(txn, stack, &choosing, &binding.selected, counter)? {
+        return Ok(None);
     }
     let spending = cast
         .spending
@@ -994,10 +981,7 @@ fn stack_activation_payment(
         },
         mana.into_iter().collect(),
         life,
-        PaymentBinding {
-            selected: subjects.to_vec(),
-            counter: binding.counter.clone(),
-        },
+        binding.clone(),
     )))
 }
 fn complete_stack_payment(
@@ -1008,27 +992,21 @@ fn complete_stack_payment(
 ) -> Result<AnnouncementPayment, String> {
     let stack = txn.top()?.clone();
     let riders = txn.cast_spending_riders(&stack, cast)?;
-    let chosen = payment
-        .terms
-        .iter()
-        .find_map(|term| term.term.chosen_object().map(|cost| (term, cost)));
+    let chosen: Vec<_> = (0_u8..)
+        .zip((payment.terms.iter()).filter_map(|term| Some((term, term.term.chosen_object()?))))
+        .collect();
     // Capture the same layered facts used to bind the cohort, before
     // a source tap can affect them. Departures retain positional facts.
-    let tap_facts = match chosen {
-        Some((term, cost))
-            if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() =>
-        {
-            term.selected
-                .iter()
-                .map(|&id| txn.object_before(id))
-                .collect::<Result<Vec<_>, _>>()?
+    let mut tap_facts = vec![];
+    let mut attacks = vec![];
+    for (_, (term, cost)) in &chosen {
+        if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() {
+            for &id in &term.selected {
+                tap_facts.push(txn.object_before(id)?);
+            }
         }
-        _ => vec![],
-    };
-    let attacks = match chosen {
-        Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
-        None => vec![],
-    };
+        attacks.extend(txn.chosen_cost_attacks(&term.selected));
+    }
     // CR 601.2h, 602.2b, 702.51c, 702.126a. Retain the battlefield
     // incarnation of each convoking or improvising permanent.
     let tapped_via = |keyword| {
@@ -1117,7 +1095,7 @@ fn complete_stack_payment(
             .ok_or("missing counter removal announcement")?
             .paid = Some(fact.clone());
     }
-    if let Some((chosen, cost)) = chosen {
+    if !chosen.is_empty() {
         let mut receipts = vec![];
         if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
             let source = stack.source_id()?;
@@ -1127,19 +1105,21 @@ fn complete_stack_payment(
                     .filter(
                         |o| matches!(o.proposed, ProposedEvent::Tap { object } if object == source),
                     )
-                    .cloned(),
+                    .map(|paid| (0, paid.clone())),
             );
         }
         // CR 601.2h, 602.2b: a source or convoke tap may name the same
         // permanent as a later sacrifice or return. Match the proposal,
         // not the destination after replacement.
-        for proposed in chosen.chosen_events(before.as_deref().unwrap_or(txn), cost.action) {
-            let proposed = proposed?;
-            let paid = occurrences
-                .iter()
-                .find(|o| o.proposed == proposed)
-                .ok_or("missing chosen-object payment occurrence")?;
-            receipts.push(paid.clone());
+        for (group, (term, cost)) in &chosen {
+            for proposed in term.chosen_events(before.as_deref().unwrap_or(txn), cost.action) {
+                let proposed = proposed?;
+                let paid = occurrences
+                    .iter()
+                    .find(|o| o.proposed == proposed)
+                    .ok_or("missing chosen-object payment occurrence")?;
+                receipts.push((*group, paid.clone()));
+            }
         }
         let pre = before.as_deref().ok_or("missing pre-payment facts")?;
         txn.record_chosen_payment(pre, receipts, tap_facts, &attacks)?;

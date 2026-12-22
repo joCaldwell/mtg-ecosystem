@@ -552,10 +552,9 @@ pub(super) fn chosen<C: PartialEq>(
     let frame = &txn.state.rules.frame;
     let spending = matches!(frame, Frame::SpendMana { .. });
     let cost = match frame {
-        Frame::ChosenObjectCost { .. } => txn
-            .top()
-            .ok()
-            .and_then(|e| txn.invocation_chosen_cost(e).ok()?),
+        Frame::ChosenObjectCost { .. } => {
+            (txn.asked_term().ok()).and_then(|term| term.chosen_object().cloned())
+        }
         Frame::ManaAbility { activation } => activation.ability.costs.chosen().cloned(),
         Frame::Kernel { .. } => match pending_node(txn) {
             Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. }) => {

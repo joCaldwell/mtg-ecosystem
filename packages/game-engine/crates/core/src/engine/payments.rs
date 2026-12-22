@@ -338,7 +338,7 @@ impl RulesTxn {
     pub(super) fn stack_spell_payment(
         &self,
         cast: &Casting,
-        selected: &[ObjectId],
+        selected: &[Vec<ObjectId>],
     ) -> Result<Option<BoundPayment>, String> {
         stack_spell_payment(self, cast, selected)
     }
@@ -758,17 +758,11 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
 }
 /// The cost stage after the mana spend is chosen.
 fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
-    Ok(
-        if txn.invocation_chosen_cost(txn.top()?)?.is_some()
-            || txn.invocation_counter_term(txn.top()?)?.is_some()
-        {
-            RulesTxn::chosen_cost_frame(cast)
-        } else if txn.invocation_sacrifice(txn.top()?).is_some() {
-            Frame::SacrificeCost { cast }
-        } else {
-            Frame::Payment { cast, order: None }
-        },
-    )
+    Ok(if !txn.choosing_terms(txn.top()?)?.is_empty() {
+        RulesTxn::chosen_cost_frame(cast)
+    } else {
+        Frame::Payment { cast, order: None }
+    })
 }
 /// CR 601.2g-h: a {0} total with no card alternatives has nothing to
 /// produce or spend, so its mana window offers no decision.
@@ -852,7 +846,7 @@ fn finish_announcement_payment(
 fn stack_spell_payment(
     txn: &RulesTxn,
     cast: &Casting,
-    selected: &[ObjectId],
+    selected: &[Vec<ObjectId>],
 ) -> Result<Option<BoundPayment>, String> {
     let stack = txn.top()?;
     txn.validate_cost_lock(stack)?;
@@ -873,26 +867,11 @@ fn stack_spell_payment(
     {
         return Ok(None);
     }
-    if !txn.sacrifice_payable(stack, cast) {
+    let choosing = txn.choosing_terms(stack)?;
+    if !chosen_cost::picks_payable(txn, stack, &choosing, selected, None)? {
         return Ok(None);
     }
     let terms = txn.spell_cost_terms(stack)?;
-    let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
-        if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
-            return Ok(None);
-        }
-        selected
-    } else if let Some((filter, ..)) = terms.iter().find_map(CostTerm::chosen_counter_placement) {
-        if !matches!(selected, [id] if txn.counter_cost_recipient(player, *id, Some(filter))) {
-            return Ok(None);
-        }
-        selected
-    } else if selected.is_empty() {
-        &cast.sacrifices
-    } else {
-        return Err("unexpected cast cost selection".into());
-    };
-
     let spending = cast
         .spending
         .clone()
@@ -932,7 +911,10 @@ fn stack_spell_payment(
         },
         fixed,
         phyrexian_life(&stack.declaration.hybrid),
-        PaymentBinding::objects(subjects.to_vec()),
+        PaymentBinding {
+            selected: selected.to_vec(),
+            counter: None,
+        },
     )))
 }
 /// CR 106.6: what the units spent on a cast spell do to it.

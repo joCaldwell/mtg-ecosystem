@@ -42,8 +42,7 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
                 && cast.spending.is_none()
                 && cast.spending_restricted.is_empty()
                 && cast.delve.is_none()
-                && cast.tap_payment.is_none()
-                && cast.sacrifices.is_empty() =>
+                && cast.tap_payment.is_none() =>
         {
             cast
         }

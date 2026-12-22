@@ -1046,7 +1046,7 @@ fn validate_resolving_children(
 fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     if (matches!(
         txn.state.rules.frame,
-        Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
+        Frame::ResolutionChoice { .. } | Frame::ChosenObjectCost { .. }
     ) || matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_library_choice() || task.has_play_choice()))
         && txn
             .state

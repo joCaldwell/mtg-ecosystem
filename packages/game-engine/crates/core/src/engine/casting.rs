@@ -713,7 +713,7 @@ fn begin_spell_announcement(
     txn.record_alternative_condition()?;
     let cast = Casting {
         look_tops,
-        sacrifices: vec![],
+        picks: vec![],
         origin: AnnouncementOrigin::Spell,
         spending: None,
         delve: None,
