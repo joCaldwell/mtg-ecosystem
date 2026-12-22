@@ -26,7 +26,7 @@ pub struct DamageEvent {
 }
 
 impl DamageEvent {
-    pub(super) fn scopes(&self) -> impl Iterator<Item = &Scope> {
+    pub(in crate::kir) fn scopes(&self) -> impl Iterator<Item = &Scope> {
         let recipients = self.to.as_ref().and_then(|to| to.permanents.as_ref());
         [self.by.as_ref(), recipients, self.involving.as_ref()]
             .into_iter()
@@ -46,6 +46,35 @@ pub struct DamageRecipients {
     pub permanents: Option<Scope>,
 }
 
+impl DamageRecipients {
+    /// CR 115.4, 120.1: the recipient announced for `slot`, whichever of a
+    /// player and a permanent its `domain` lets it be.
+    pub fn target(slot: u32, domain: &crate::TargetDomain) -> Self {
+        let who = Ref::Target { slot };
+        let player = matches!(
+            domain,
+            crate::TargetDomain::AnyDamageTarget | crate::TargetDomain::PlayerOrPlaneswalker
+        );
+        Self {
+            players: player.then_some(PlayerExpr::Is { who }),
+            permanents: Some(Scope::one(who)),
+        }
+    }
+
+    /// The slot of the one announced recipient ([`Self::target`]).
+    pub fn announced(&self) -> Option<u32> {
+        let who @ Ref::Target { slot } = *self.permanents.as_ref()?.named()?.0 else {
+            return None;
+        };
+        let same = self.permanents == Some(Scope::one(who))
+            && self
+                .players
+                .as_ref()
+                .is_none_or(|player| *player == PlayerExpr::Is { who });
+        same.then_some(slot)
+    }
+}
+
 /// CR 615.1, 615.10: how much of one damage event a prevention prevents.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -54,34 +83,6 @@ pub enum PreventionAmount {
     All,
     UpTo { amount: Quantity },
     Half { round_up: bool },
-}
-
-/// CR 614.1a: the replaced damage amount.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
-pub enum DamageModification {
-    Multiply { factor: Quantity },
-    Add { amount: Quantity },
-}
-
-/// CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
-/// ability creates. `to` names an announced recipient or a player set.
-/// `by` names the damage
-/// source; absent parts match every recipient or source. `Next` is the
-/// CR 615.7 shield for exactly one recipient.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ResolvedPrevention {
-    pub kind: DamageKindFilter,
-    pub shield: PreventionShield,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<DamageTo>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<PreventionSources>,
-    /// CR 615.5: what this prevention does after it prevents damage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<Box<Node>>,
 }
 
 /// CR 615.5, 615.12: the closed follow-up a prevention effect performs
@@ -117,28 +118,6 @@ pub fn prevention_follow_up_valid(body: &Node, you: &Ref, on: &[Ref]) -> bool {
         Node::Seq(steps) => !steps.is_empty() && steps.iter().all(step),
         node => step(node),
     }
-}
-
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "shield", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PreventionShield {
-    /// Prevent all matching damage until the effect expires.
-    All,
-    /// CR 615.7: prevent the next `amount` damage.
-    Next { amount: Quantity },
-}
-
-/// CR 609.7a, 611.2c: the sources whose damage a resolved prevention
-/// prevents. `One` is an announced object, bound at resolution; `Matching`
-/// is read from the damage source when the damage would be dealt, since
-/// prevention modifies no characteristics.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "sources", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PreventionSources {
-    One { object: Ref },
-    Matching { filter: Pred },
 }
 
 /// CR 609.7a, 120.1: a damage source's damage-time facts carry its
@@ -188,7 +167,7 @@ fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
     host_bound(scope, d) && scope.filter().is_none_or(|p| damage_source_pred_valid(&p))
 }
 
-fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
+pub(super) fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
     let recipients = event.to.as_ref().is_none_or(|to| {
         (to.players.is_some() || to.permanents.is_some())
             && to.players.as_ref().is_none_or(player_is_bound)
@@ -208,61 +187,50 @@ fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
         && (event.involving.is_none() || (event.by.is_none() && event.to.is_none()))
 }
 
-pub(super) fn validate_damage_rule(
-    rule: &StaticRule,
+/// CR 614.1a, 614.9, 615.1: what a static ability makes of matching damage.
+pub(super) fn validate_damage_replacement(
+    event: &DamageEvent,
+    change: &EventChange,
+    then: Option<&Node>,
     definition: &crate::Definition,
-    on_battlefield: bool,
 ) -> Result<bool, String> {
-    let invalid = |reason| Err(format!("cell:static:{reason}"));
-    Ok(match rule {
-        StaticRule::RedirectDamage { event, to } => {
-            if event.to.is_none() || !damage_recipient_scope_valid(event) {
-                return invalid("replacement:damage_recipient:battle");
+    // CR 120.1: a redirect names what is damaged, and a whole-event change
+    // reaches only damageable types. The per-event partial prevention
+    // shapes, including "half" to you and your permanents, keep theirs.
+    let recipient = match change {
+        EventChange::Redirect { .. } => event.to.is_some() && damage_recipient_scope_valid(event),
+        EventChange::Prevent {
+            amount: PreventionAmount::All,
+        } => damage_recipient_scope_valid(event),
+        _ => true,
+    };
+    if !recipient {
+        return Err("cell:static:replacement:damage_recipient:battle".into());
+    }
+    // CR 615.5: the permanent's controller performs the follow-up, which may
+    // put counters on the permanent.
+    let you = Ref::Controller {
+        role: ControllerRole::StaticController,
+    };
+    Ok(damage_event_valid(event, definition)
+        && match change {
+            EventChange::Redirect { to } => match to {
+                Ref::Source => true,
+                Ref::AttachedTo => host_bound(&Scope::attached(Pred(vec![])), definition),
+                _ => false,
+            },
+            EventChange::Prevent { amount } => match amount {
+                PreventionAmount::All | PreventionAmount::Half { .. } => true,
+                PreventionAmount::UpTo { amount } => *amount > Quantity::zero(),
+            },
+            EventChange::Amount { change } => {
+                !matches!(change, crate::QuantityModification::Subtract { .. })
+                    && change.validate().is_ok()
             }
-            on_battlefield
-                && damage_event_valid(event, definition)
-                && match to {
-                    Ref::Source => true,
-                    Ref::AttachedTo => host_bound(&Scope::attached(Pred(vec![])), definition),
-                    _ => false,
-                }
+            _ => false,
         }
-        StaticRule::PreventDamage {
-            event,
-            prevent,
-            after,
-        } => {
-            // Preserve the existing per-event partial prevention
-            // shapes, including "half" to you and your permanents.
-            if *prevent == PreventionAmount::All && !damage_recipient_scope_valid(event) {
-                return invalid("replacement:damage_recipient:battle");
-            }
-            // CR 615.5: the permanent's controller performs the
-            // follow-up, which may put counters on the permanent.
-            let you = Ref::Controller {
-                role: ControllerRole::StaticController,
-            };
-            on_battlefield
-                && damage_event_valid(event, definition)
-                && match prevent {
-                    PreventionAmount::All | PreventionAmount::Half { .. } => true,
-                    PreventionAmount::UpTo { amount } => *amount > Quantity::zero(),
-                }
-                && after
-                    .as_deref()
-                    .is_none_or(|body| prevention_follow_up_valid(body, &you, &[Ref::Source]))
-        }
-        StaticRule::ModifyDamage { event, change } => {
-            on_battlefield
-                && damage_event_valid(event, definition)
-                && match change {
-                    DamageModification::Multiply { factor } => *factor >= Quantity::from(2),
-                    DamageModification::Add { amount } => *amount > Quantity::zero(),
-                }
-        }
-        StaticRule::DamageCantBePrevented { event } => {
-            on_battlefield && damage_event_valid(event, definition)
-        }
-        _ => unreachable!("non-damage rule passed to validate_damage_rule"),
-    })
+        && then.is_none_or(|body| {
+            matches!(change, EventChange::Prevent { .. })
+                && prevention_follow_up_valid(body, &you, &[Ref::Source])
+        }))
 }

@@ -1,6 +1,19 @@
 //! Quantity, damage and mana replacement lowering (CR 614.1a, 614.16, 616).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use kir::{EventChange, ReplacedEvent, Replacement};
+use mtg_contracts::QuantityModification;
+
+/// A replacement a permanent's static ability states (CR 604.1, 614.1).
+pub(super) fn replacement_rule(event: ReplacedEvent, change: EventChange) -> StaticAbility {
+    rule(
+        FunctioningZone::Battlefield,
+        StaticRule::Replacement {
+            replacement: Replacement::each(event, change),
+        },
+        None,
+    )
+}
 
 /// CR 614.1a, 120.8: "If [a source] would deal damage to [recipients], it
 /// deals double/triple/that much plus N damage instead."
@@ -22,32 +35,28 @@ pub(super) fn damage_replacement(
     };
     use ast::ReplacementInstructionReplaceModifyQuantityChange as M;
     let change = match &*modify.change {
-        M::Multiply(x) if x.factor >= 2 => kir::DamageModification::Multiply {
+        M::Multiply(x) if x.factor >= 2 => QuantityModification::Multiply {
             factor: Quantity::from(x.factor),
         },
         M::Amount(x)
             if x.operation
                 == ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation::Add =>
         {
-            kir::DamageModification::Add {
+            QuantityModification::Add {
                 amount: fixed_positive_amount(&x.amount)?,
             }
         }
         _ => return Err(gap("replacement:damage:change")),
     };
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::ModifyDamage {
-            event: damage_event(
-                event.kind,
-                event.source.as_deref(),
-                event.to.as_deref(),
-                None,
-                false,
-            )?,
-            change,
-        },
-        None,
+    Ok(replacement_rule(
+        ReplacedEvent::Damage(damage_event(
+            event.kind,
+            event.source.as_deref(),
+            event.to.as_deref(),
+            None,
+            false,
+        )?),
+        EventChange::Amount { change },
     ))
 }
 
@@ -147,6 +156,7 @@ pub(super) fn quantity_replacement(
         return Err(reject("replace"));
     };
     use ast::ReplacementInstructionReplaceModifyQuantityChange as M;
+    let amount = |change| EventChange::Amount { change };
     let change = match (&*r.event, &*modify.change) {
         // "Draw two instead" replaces exactly one draw. Multiplication
         // here applies to that singleton, never the instruction count.
@@ -154,45 +164,45 @@ pub(super) fn quantity_replacement(
             if x.operation == Op::Set
                 && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 2) =>
         {
-            mtg_contracts::QuantityModification::Multiply { factor: 2.into() }
+            amount(QuantityModification::Multiply { factor: 2.into() })
         }
         (E::Variant4(_), M::Amount(x))
             if x.operation == Op::Set
                 && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 0) =>
         {
-            mtg_contracts::QuantityModification::Skip
+            EventChange::Nothing
         }
         (E::Variant4(_) | E::PutCounters(_), M::Multiply(x)) if x.factor >= 2 => {
-            mtg_contracts::QuantityModification::Multiply {
+            amount(QuantityModification::Multiply {
                 factor: Quantity::from(x.factor),
-            }
+            })
         }
         (E::Variant4(_) | E::PutCounters(_), M::Amount(x)) if x.operation == Op::Add => {
-            mtg_contracts::QuantityModification::Add {
+            amount(QuantityModification::Add {
                 amount: fixed_positive_amount(&x.amount)?,
-            }
+            })
         }
         (E::PutCounters(_), M::Amount(x)) if x.operation == Op::Subtract => {
-            mtg_contracts::QuantityModification::Subtract {
+            amount(QuantityModification::Subtract {
                 amount: fixed_positive_amount(&x.amount).map_err(|_| reject("change"))?,
-            }
+            })
         }
         _ => return Err(reject("change")),
     };
     let event = match &*r.event {
         E::Variant4(e) => {
             let player = match (&*e.who, &change) {
-                (ast::PlayerRef::APlayer(_), mtg_contracts::QuantityModification::Skip) => {
-                    PlayerExpr::EachPlayer
-                }
+                (ast::PlayerRef::APlayer(_), EventChange::Nothing) => PlayerExpr::EachPlayer,
                 (
                     ast::PlayerRef::You(_),
-                    mtg_contracts::QuantityModification::Add { .. }
-                    | mtg_contracts::QuantityModification::Multiply { .. },
+                    EventChange::Amount {
+                        change:
+                            QuantityModification::Add { .. } | QuantityModification::Multiply { .. },
+                    },
                 ) => PlayerExpr::static_controller(),
                 _ => return Err(reject("who")),
             };
-            kir::QuantityEvent::GainLife { player }
+            ReplacedEvent::GainLife { player }
         }
         E::Draw(e) => {
             if !matches!(&*e.who, ast::PlayerRef::You(_)) {
@@ -205,7 +215,7 @@ pub(super) fn quantity_replacement(
             {
                 return Err(reject("quantity"));
             }
-            kir::QuantityEvent::DrawCard {
+            ReplacedEvent::DrawCard {
                 except_first_in_draw_step: e.except.is_some(),
             }
         }
@@ -245,7 +255,7 @@ pub(super) fn quantity_replacement(
                     Some(object_counter_kind(&spec.r#type).map_err(|_| reject("counter_kind"))?)
                 }
             };
-            kir::QuantityEvent::PutCounters {
+            ReplacedEvent::PutCounters {
                 counter,
                 recipients,
                 origin: origin(&e.quantity, e.cause)?,
@@ -253,11 +263,7 @@ pub(super) fn quantity_replacement(
         }
         _ => return Err(gap("replacement")),
     };
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::ModifyQuantity { event, change },
-        None,
-    ))
+    Ok(replacement_rule(event, change))
 }
 
 /// CR 111.1, 614.1a, 614.6, 614.16: "If one or more [type] tokens would be
@@ -330,17 +336,15 @@ pub(super) fn token_replacement(
         },
         _ => return Err(reject("replace")),
     };
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::ModifyTokens {
+    Ok(replacement_rule(
+        ReplacedEvent::CreateTokens {
             origin: match e.cause {
                 ast::ReplacementEventCreateTokenCause::Effect => kir::ReplacementOrigin::Effect,
                 ast::ReplacementEventCreateTokenCause::Any => kir::ReplacementOrigin::Any,
             },
             tokens,
-            change,
         },
-        None,
+        EventChange::Tokens { change },
     ))
 }
 
@@ -403,12 +407,10 @@ pub(super) fn mana_replacement(
     {
         return Err(gap("replacement:mana-qualifier"));
     }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::ModifyQuantity {
-            event: kir::QuantityEvent::ProduceMana,
-            change: mtg_contracts::QuantityModification::Multiply { factor },
+    Ok(replacement_rule(
+        ReplacedEvent::ProduceMana,
+        EventChange::Amount {
+            change: QuantityModification::Multiply { factor },
         },
-        None,
     ))
 }

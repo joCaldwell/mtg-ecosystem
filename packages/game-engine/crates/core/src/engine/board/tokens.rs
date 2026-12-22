@@ -6,7 +6,9 @@ use super::BoardRefusalCode as Code;
 use super::inspect::Lookup;
 use super::*;
 use crate::engine::tokens::{TOKEN_ID_START, TokenIdentity, TokenTemplate, token_copy_definition};
-use mtg_contracts::kir::{Amount, Node, StaticEffect, StaticRule, TokenChange, TokenSpec, Verb};
+use mtg_contracts::kir::{
+    Amount, EventChange, Node, Replacement, StaticEffect, StaticRule, TokenChange, TokenSpec, Verb,
+};
 use mtg_contracts::{PredefinedToken, PrintedAbilities, TokenRecipe};
 use serde::de::value::{Error as NameError, StrDeserializer};
 
@@ -346,10 +348,17 @@ fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
         for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
             if let StaticEffect::Rule {
                 rule:
-                    StaticRule::ModifyTokens {
-                        change:
-                            TokenChange::Substitute { recipe } | TokenChange::Augment { recipe, .. },
-                        ..
+                    StaticRule::Replacement {
+                        replacement:
+                            Replacement {
+                                change:
+                                    EventChange::Tokens {
+                                        change:
+                                            TokenChange::Substitute { recipe }
+                                            | TokenChange::Augment { recipe, .. },
+                                    },
+                                ..
+                            },
                     },
                 ..
             } = &ability.effect

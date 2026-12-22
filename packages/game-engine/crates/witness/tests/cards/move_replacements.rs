@@ -50,10 +50,10 @@ fn rest_in_peace_exiles_replaces_departures_and_keeps_mill_private() {
     assert_eq!((mov.previous, mov.destination), (ring, Zone::Exile));
     assert!(matches!(
         mov.redirect.as_ref().unwrap().applied.as_slice(),
-        [MoveReplacementKey::Static { source, ability: 0, .. }] if *source == rip
+        [key] if key.as_static() == Some((rip, 0))
     ));
     assert_eq!(
-        dep.lineage.as_ref().unwrap().applied_moves,
+        dep.lineage.as_ref().unwrap().applied,
         mov.redirect.as_ref().unwrap().applied
     );
     g.validate_state().unwrap();
@@ -155,16 +155,12 @@ fn competing_move_replacements_order_and_forged_offer_rejection() {
             .unwrap();
         assert_eq!(dep.destination, Zone::Exile);
         let applied = &dep.redirect.as_ref().unwrap().applied;
+        let rule = |rule| ReplacementKey::Rule { rule };
         if first == Zone::Exile {
-            assert_eq!(applied, &[MoveReplacementKey::ExileOnLeave]);
+            assert_eq!(applied, &[rule(MoveRule::ExileOnLeave)]);
         } else {
-            assert_eq!(
-                applied,
-                &[
-                    MoveReplacementKey::Commander,
-                    MoveReplacementKey::ExileOnLeave
-                ]
-            );
+            let both = [MoveRule::Commander, MoveRule::ExileOnLeave].map(rule);
+            assert_eq!(applied, &both);
         }
         assert_eq!(g.zone(dep.successor), Some(Zone::Exile));
         exec(&mut g, "restore; flag cmd; settle");

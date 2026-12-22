@@ -779,23 +779,6 @@ fn apply_occurrence_leaf(
             if !_txn.is_live(*player) || *amount <= Quantity::zero() {
                 return Err("invalid draw instruction".into());
             }
-            let hand_size = _txn
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == (Zone::Hand { owner: *player }))
-                .count();
-            let application = _txn.replace_quantity(
-                replacement::QuantityMember::DrawCards {
-                    player: *player,
-                    hand_size,
-                },
-                amount,
-                false,
-            );
-            let application = _txn.defer_replacement(application)?;
-            _txn.record_quantity(application);
             EventFacts::default()
         }
         ProposedEvent::DrawAttempt { player, inherited } => {
@@ -812,7 +795,6 @@ fn apply_occurrence_leaf(
                     first_in_draw_step: rules.turn.step == TurnStep::Draw
                         && rules.active == Some(*player)
                         && !rules.history.drew_in_step(*player),
-                    empty: card.is_none(),
                     inherited,
                 },
                 &Quantity::from(1),

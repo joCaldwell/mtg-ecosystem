@@ -116,13 +116,17 @@ pub(super) fn move_replacement(
     Ok(rule(
         zone,
         StaticRule::Replacement {
-            effect: kir::ReplacementRule::Move {
-                affects,
-                from: origin,
-                to: ZoneExpr::Graveyards,
-                instead: kir::Destination::exile(),
-                cause: None,
-            },
+            replacement: kir::Replacement::each(
+                kir::ReplacedEvent::Move {
+                    object: affects,
+                    from: origin,
+                    to: ZoneExpr::Graveyards,
+                    cause: None,
+                },
+                kir::EventChange::Destination {
+                    to: kir::Destination::exile(),
+                },
+            ),
         },
         None,
     ))

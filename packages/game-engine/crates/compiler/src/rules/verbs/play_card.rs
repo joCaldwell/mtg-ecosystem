@@ -479,17 +479,17 @@ pub(super) fn lower_move_exile(
         }
     };
     let verb = Verb::InstallReplacement {
-        rule: kir::ReplacementRule::Move {
-            affects: kir::Scope::Matching {
-                filter,
-                member: None,
-                zone: kir::ZoneExpr::Battlefield,
+        replacement: kir::Replacement::each(
+            kir::ReplacedEvent::Move {
+                object: kir::Scope::matching(filter),
+                from: Some(kir::ZoneExpr::Battlefield),
+                to: kir::ZoneExpr::Graveyards,
+                cause: None,
             },
-            from: Some(kir::ZoneExpr::Battlefield),
-            to: kir::ZoneExpr::Graveyards,
-            instead: Destination::exile(),
-            cause: None,
-        },
+            kir::EventChange::Destination {
+                to: Destination::exile(),
+            },
+        ),
         until: kir::Until::EndOfTurn,
     };
     Ok(match producer {

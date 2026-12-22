@@ -23,11 +23,10 @@ pub use combat::{
 };
 use combat::{block_restriction_valid, validate_combat_rule};
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
-use damage::validate_damage_rule;
+use damage::damage_event_valid;
 pub use damage::{
-    DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, PreventionAmount,
-    PreventionShield, PreventionSources, ResolvedPrevention, damage_recipient_types_proved,
-    damage_source_pred_valid, prevention_follow_up_valid,
+    DamageEvent, DamageKindFilter, DamageRecipients, PreventionAmount,
+    damage_recipient_types_proved, damage_source_pred_valid, prevention_follow_up_valid,
 };
 pub(crate) use entry::entry_choice;
 pub(super) use entry::entry_pred;
@@ -42,10 +41,8 @@ pub use grants::{
     granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
 };
 pub(super) use grants::{held_trigger_supported, reads_linked};
-use replacement::validate_replacement_rule;
-pub use replacement::{
-    CounterRecipients, QuantityEvent, ReplacementOrigin, TokenAugmentCount, TokenChange,
-};
+use replacement::validate_replacement;
+pub use replacement::{CounterRecipients, ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
@@ -181,8 +178,10 @@ pub enum StaticRule {
         affects: Scope,
     },
     RestrictStackActions,
+    /// CR 614.1, 615.1: each instance applies once to each event (CR 614.5);
+    /// the affected player or controller orders several (CR 616.1).
     Replacement {
-        effect: ReplacementRule,
+        replacement: Replacement,
     },
     SpellCost {
         affects: Scope,
@@ -285,47 +284,6 @@ pub enum StaticRule {
         hybrid_mana: Vec<crate::ColorHybridSymbol>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multiplier: Option<Amount>,
-    },
-    /// CR 615.1, 615.10: a static prevention effect applied to each matching
-    /// damage event once, under the affected recipient's choice (CR 616.1).
-    PreventDamage {
-        event: DamageEvent,
-        prevent: PreventionAmount,
-        /// CR 615.5: what this prevention does after it prevents damage.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        after: Option<Box<Node>>,
-    },
-    /// CR 614.9: redirect the whole event to the source or its attached host.
-    RedirectDamage {
-        event: DamageEvent,
-        to: Ref,
-    },
-    /// CR 614.1a, 120.8: "deals double/that much plus N damage instead" for
-    /// each matching nonzero damage event, ordered with prevention under
-    /// CR 616.1.
-    ModifyDamage {
-        event: DamageEvent,
-        change: DamageModification,
-    },
-    /// CR 614.1a, 614.16: "If [an effect] would create one or more tokens
-    /// / put one or more counters ..., [it creates/puts] [changed] that many
-    /// instead." Each instance applies once to each event (CR 614.5); the
-    /// affected player or controller orders several (CR 616.1).
-    ModifyQuantity {
-        event: QuantityEvent,
-        change: crate::QuantityModification,
-    },
-    /// CR 111.1, 614.1a, 614.16: "If one or more [`tokens`] tokens would be
-    /// created under your control, [change] instead." `tokens` admits only
-    /// `Type`/`Subtype` atoms, read on the proposed token's copiable values;
-    /// empty matches every token. Each instance applies once to each
-    /// creation (CR 614.5); the creator orders instances that don't commute
-    /// (CR 616.1).
-    ModifyTokens {
-        origin: ReplacementOrigin,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tokens: Vec<Atom>,
-        change: TokenChange,
     },
     /// CR 615.12: matching damage can't be prevented. No admitted
     /// prevention effect has an additional effect, so none applies and no
@@ -466,6 +424,27 @@ impl Scope {
         }
     }
 
+    /// CR 400.7, 611.2c: one object or captured set an instruction names.
+    pub fn one(object: Ref) -> Self {
+        Self::matching(Pred(vec![Atom::Is { object }]))
+    }
+
+    /// The reference this scope's first atom names ([`Self::one`],
+    /// [`Self::attached`]), and the facts a member of it must also have.
+    pub fn named(&self) -> Option<(&Ref, &[Atom])> {
+        match self.predicate()?.0.split_first() {
+            Some((Atom::Is { object }, rest)) => Some((object, rest)),
+            _ => None,
+        }
+    }
+
+    fn predicate(&self) -> Option<&Pred> {
+        match self {
+            Self::Matching { filter, .. } => Some(filter),
+            Self::Source => None,
+        }
+    }
+
     /// Whether this scope is every object matching its filter: neither the
     /// source nor the object it is attached to.
     pub fn is_set(&self) -> bool {
@@ -522,15 +501,8 @@ impl StaticRule {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
-            Self::Replacement { effect } => match effect {
-                ReplacementRule::Move { affects, .. }
-                | ReplacementRule::Destroyed { affects, .. } => vec![affects],
-                ReplacementRule::Damage { .. } | ReplacementRule::Destruction { .. } => vec![],
-            },
-            Self::PreventDamage { event, .. }
-            | Self::RedirectDamage { event, .. }
-            | Self::ModifyDamage { event, .. }
-            | Self::DamageCantBePrevented { event } => event.scopes().collect(),
+            Self::Replacement { replacement } => replacement.scopes(),
+            Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
             | Self::CostContribution { .. }
             | Self::MaximumHandSize { .. }
@@ -539,8 +511,6 @@ impl StaticRule {
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
             | Self::SkipStep { .. }
-            | Self::ModifyQuantity { .. }
-            | Self::ModifyTokens { .. }
             | Self::PlayerRestriction(_)
             | Self::PlayerKeywords { .. }
             | Self::SpellAbility(_) => vec![],
@@ -580,9 +550,12 @@ impl StaticEffect {
             Self::Rule { rule, .. } => matches!(
                 rule,
                 StaticRule::Replacement {
-                    effect: ReplacementRule::Move {
-                        affects: Scope::Source,
-                        to: ZoneExpr::Battlefield,
+                    replacement: Replacement {
+                        event: ReplacedEvent::Move {
+                            object: Scope::Source,
+                            to: ZoneExpr::Battlefield,
+                            ..
+                        },
                         ..
                     }
                 }
@@ -701,13 +674,24 @@ impl StaticEffect {
             }
             Self::Continuous { .. } => Capability::ContinuousStaticsV1,
             Self::Rule {
-                rule: StaticRule::PreventDamage { .. },
+                rule: StaticRule::Replacement { replacement },
                 ..
-            } => Capability::DamagePreventionV1,
-            Self::Rule {
-                rule: StaticRule::ModifyDamage { .. } | StaticRule::RedirectDamage { .. },
-                ..
-            } => Capability::StaticDamageReplacementV1,
+            } => match (&replacement.event, &replacement.change) {
+                (ReplacedEvent::Damage(_), EventChange::Prevent { .. }) => {
+                    Capability::DamagePreventionV1
+                }
+                (ReplacedEvent::Damage(_), _) => Capability::StaticDamageReplacementV1,
+                (ReplacedEvent::Destroy { .. }, _) => Capability::StaticDestructionReplacementV1,
+                (ReplacedEvent::Move { .. }, _) => Capability::RuleStaticsV1,
+                (
+                    ReplacedEvent::DrawCard { .. }
+                    | ReplacedEvent::GainLife { .. }
+                    | ReplacedEvent::PutCounters { .. }
+                    | ReplacedEvent::ProduceMana
+                    | ReplacedEvent::CreateTokens { .. },
+                    _,
+                ) => Capability::QuantityReplacementV1,
+            },
             Self::Rule {
                 rule: StaticRule::DamageCantBePrevented { .. },
                 ..
@@ -724,17 +708,6 @@ impl StaticEffect {
                 rule: StaticRule::PlayerKeywords { .. },
                 ..
             } => Capability::PlayerKeywordsV1,
-            Self::Rule {
-                rule: StaticRule::ModifyQuantity { .. } | StaticRule::ModifyTokens { .. },
-                ..
-            } => Capability::QuantityReplacementV1,
-            Self::Rule {
-                rule:
-                    StaticRule::Replacement {
-                        effect: ReplacementRule::Destroyed { .. },
-                    },
-                ..
-            } => Capability::StaticDestructionReplacementV1,
             Self::Rule { .. } => Capability::RuleStaticsV1,
             Self::DefinePowerToughness { .. } => Capability::CharacteristicPowerToughnessV1,
         }
@@ -851,16 +824,11 @@ fn validate_rule(
         | StaticRule::UntapStep { .. } => {
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }
-        StaticRule::RedirectDamage { .. }
-        | StaticRule::PreventDamage { .. }
-        | StaticRule::ModifyDamage { .. }
-        | StaticRule::DamageCantBePrevented { .. } => {
-            validate_damage_rule(rule, definition, on_battlefield)?
+        StaticRule::DamageCantBePrevented { event } => {
+            on_battlefield && damage_event_valid(event, definition)
         }
-        StaticRule::Replacement { .. }
-        | StaticRule::ModifyQuantity { .. }
-        | StaticRule::ModifyTokens { .. } => validate_replacement_rule(
-            rule,
+        StaticRule::Replacement { replacement } => validate_replacement(
+            replacement,
             functioning_zone,
             condition,
             definition,
