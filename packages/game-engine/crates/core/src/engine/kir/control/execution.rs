@@ -233,6 +233,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             txn.validate_moves(task, progress)
         }
         (Stage::Ask(AskKind::Divide { .. }), node) => txn.validate_division(task, node),
+        (Stage::Ask(AskKind::Mana { .. }), node) => txn.validate_mana(task, node),
         (Stage::Step(StepProgress::Transfer { .. }), Node::Do(Verb::TransferCounters { .. }))
             if txn.specialist_resumes(depth) =>
         {
@@ -819,6 +820,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
         return txn.answer_division(task, &node);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Mana { .. })) {
+        return txn.answer_mana(task);
+    }
     if let Stage::Ask(AskKind::Value { chooser }) = task.stage {
         let input = txn.rules_mut().pending.take();
         if !txn.is_live(chooser) {
@@ -1091,6 +1095,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             | Stage::Ask(AskKind::Each { .. })
             | Stage::Ask(AskKind::PickPlayers { .. })
             | Stage::Ask(AskKind::Divide { .. })
+            | Stage::Ask(AskKind::Mana { .. })
             | Stage::Ask(AskKind::PickInspected { .. })
             | Stage::Ask(AskKind::ScalarPayment { .. })
             | Stage::Ask(AskKind::ObjectPayment { .. }) => {
@@ -1628,6 +1633,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             return task.give_counters(txn, player, *counter, amount, block);
         }
         Node::Do(Verb::TransferCounters { .. }) => return task.start_transfer(txn, block),
+        Node::Do(Verb::AddMana { .. }) => return txn.start_mana(task, &node),
         Node::Do(Verb::RemoveCounters {
             from,
             counter,
@@ -1635,6 +1641,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }) => {
             let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
             // CR 608.2f: one batch; only a single recipient has one actual count.
+            let mut removed = Quantity::zero();
             let actual = match counter_placement::counter_removal(
                 txn,
                 &task,
@@ -1645,10 +1652,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 None => None,
                 Some(group) => {
                     let single = matches!(group, EventGroup::Occurrence { .. });
-                    let batch = txn.commit_batch(cause, group)?;
+                    let (batch, journal) =
+                        txn.with_actual_journal(|txn| txn.commit_batch(cause, group))?;
+                    for change in journal.actuals.iter().filter_map(Actual::counters) {
+                        removed.subtract(&change.delta());
+                    }
                     single.then(|| batch.result(&[]).cloned()).flatten()
                 }
             };
+            // CR 608.2c, 609.3: a later step reads the number really removed.
+            if node
+                .verb()
+                .and_then(mtg_contracts::kir::producer_signature)
+                .is_some()
+            {
+                evaluated::record_number(txn, &task, removed)?;
+            }
             txn.kernel_results()?
                 .push(InstructionOutcome::Effect { actual });
             txn.return_kernel(task.resume)?;

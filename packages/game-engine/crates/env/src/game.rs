@@ -91,14 +91,14 @@ pub struct Config {
 
 pub(crate) fn auto_payment(
     decision: &Decision<Viewer>,
-    has_stack: bool,
+    mana_window: bool,
     counter_quote: impl FnOnce() -> Result<Option<mtg_contracts::Quantity>, String>,
 ) -> Result<bool, String> {
     if matches!(decision.reason, Reason::CounterRemovalCost { .. }) {
         return Ok(counter_quote()?.is_some());
     }
     Ok(matches!(decision.shape, Shape::Pay { .. })
-        || has_stack
+        || mana_window
             && matches!(
                 decision.reason,
                 Reason::ManaAbility { .. } | Reason::ManaColor { .. }
@@ -240,9 +240,11 @@ impl Lane {
                 }
                 let auto = (config.baseline && d.player.0 != 0)
                     || (config.auto_pay
-                        && auto_payment(d, !o.view.stack.is_empty(), || {
-                            self.game.quote_mana_counter_removal(d.player)
-                        })?);
+                        && auto_payment(
+                            d,
+                            !o.view.stack.is_empty() && !self.game.instruction_asks(),
+                            || self.game.quote_mana_counter_removal(d.player),
+                        )?);
                 let answer = if auto {
                     self.memory
                         .choose_with_game(c, Policy::Develop, &o, &self.game)?
