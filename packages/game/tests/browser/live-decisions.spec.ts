@@ -71,7 +71,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'split' ? {...base,cancel:true,reason:{reason:'mana_color',source:hand[0]!.handle,amount:'3'},candidates:(['W','U','B','R','G'] as const).map(color=>({candidate:'color' as const,color})),
       shape:{shape:'distribute',total:'3',buckets:[0,1,2,3,4].map(candidate=>({candidate,min:'0',max:'3'})),default_amounts:['3','0','0','0','0'],gates:[]}}
     : announce;
-  if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
+  // A look's library shows only what it took in: three cards, or five to split.
+  if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1, mode !== 'inspected' ? undefined : options.piles ? 6 : 4)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
   if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim' || mode === 'replace' || mode === 'players' || mode === 'triggers') {

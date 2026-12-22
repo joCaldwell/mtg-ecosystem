@@ -134,7 +134,7 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     // A look shows all it took in; past the stage's count, in the Gallery.
     const seen = reason === 'search_split_battlefield' ? [] : looked(allowed[0]!);
     if (seen.length >= STAGE_PICKS && allowed.every((id) => seen.includes(id))) return null;
-    const whole = seen.length ? seen : hand(allowed[0]!);
+    const whole = seen.length > allowed.length ? seen : hand(allowed[0]!);
     const beside = allowed.every((id) => whole.includes(id)) ? { ids: whole, off: new Set(whole.filter((id) => !allowed.includes(id))) } : { ids: allowed };
     return { mode: 'choose', label, stage: CARDS, ...beside, max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
   }
