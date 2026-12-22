@@ -254,8 +254,8 @@ export function useTableEffects({ root, model, settings, highlight }: {
 }
 
 /** Menu items that open a table panel get their action here. */
-export function withPanels(items: readonly PlayMenuItem[], counters: () => void): readonly PlayMenuItem[] {
-  return items.map((item) => item.opens === 'counters' ? { ...item, onSelect: counters, keepOpen: false }
+export function withPanels(items: readonly PlayMenuItem[], counters: (ids?: readonly string[]) => void): readonly PlayMenuItem[] {
+  return items.map((item) => item.opens === 'counters' ? { ...item, onSelect: () => counters(item.ids), keepOpen: false }
     : item.items ? { ...item, items: withPanels(item.items, counters) } : item);
 }
 

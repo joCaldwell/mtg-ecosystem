@@ -138,7 +138,10 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
     if (!open) return;
     const to = enter.current;
     enter.current = null;
-    if (to) (to === 'last' ? enabled().at(-1) : enabled()[0])?.focus({ preventScroll: true });
+    // A first row of choices is entered at the current one, so a second Space
+    // changes nothing.
+    const [first] = enabled(), current = first?.role === 'menuitemradio' ? first.parentElement?.querySelector<HTMLElement>('[aria-checked="true"]') : null;
+    if (to) (to === 'last' ? enabled().at(-1) : current ?? first)?.focus({ preventScroll: true });
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** A command from a menu off the table returns focus to the table, so a

@@ -39,7 +39,7 @@ export type { PlayRollOutcome } from './PlayRollNotice.tsx';
 export type { PlayReveal } from './PlayRevealNotice.tsx';
 export { TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus, TableKeys, TableSteps } from './TableBar.tsx';
 export type { TableBarArt, TableBarIconName, TableStep, TableStepMenu } from './TableBar.tsx';
-export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, TableActionNote, TableActions, TableActionStepper, TableChoiceRow, TableDecisionBar, useSpaceAction } from './TableActions.tsx';
+export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, TableActionNote, TableActions, TableActionStepper, TableChoiceRow, TableDecisionBar, useClickKeepsNoFocus, useSpaceAction } from './TableActions.tsx';
 export { CountPrompt } from './CountPrompt.tsx';
 export { HotkeySheet } from './HotkeySheet.tsx';
 export { TableKeep, TableMulligan, TableSetAside, TableSetAsideMark } from './TableOpening.tsx';
