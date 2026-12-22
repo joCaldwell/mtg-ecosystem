@@ -257,6 +257,8 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
         record!("3d960d33-623a-4415-ae00-f8cffbc15f5a"),
     ];
+    let manabarbs = record!("0f1afedd-c60f-454f-b84a-c8117aec0128");
+    let brass = record!("f25351e3-539b-4bbc-b92d-6480acf4d722");
     let vernal = record!("bf30b8ae-0125-4a00-bae8-ac1aa7703a08");
     let reads_power = [
         record!("1d725121-e50c-42f0-9128-56802f07c89e"),
@@ -520,7 +522,7 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
-            &[heron, record!("0f1afedd-c60f-454f-b84a-c8117aec0128")][..],
+            &[heron, manabarbs][..],
             "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Colossal Dreadmaw; 0B Island*4; 0B Forest*2; \
              0B Manabarbs; libs Forest*6",
             "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1",
@@ -663,6 +665,12 @@ fn payment_advice_pays_what_it_names() {
             "play 0 pay=4; use 3 t=0 pay=5,6,7; cast 1",
             "chk tap 0=n",
         ),
+        (
+            &[manabarbs][..],
+            "any; life 0=3; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+            "cast 0",
+            "",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -783,10 +791,27 @@ fn payment_advice_pays_what_it_names() {
         assert_eq!(advice, None, "{board}");
     }
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
-    // seat's to pick.
-    for life in [1, 2] {
-        let board = format!("any; life 0={life}; 0H Grizzly Bears; 0B Mana Confluence*2");
-        let mut g = setup(&[confluence], &board);
+    // seat's to pick, by their own ability or a trigger on the tap.
+    for (cards, board) in [
+        (
+            &[confluence][..],
+            "life 0=1; 0H Grizzly Bears; 0B Mana Confluence*2",
+        ),
+        (
+            &[confluence],
+            "life 0=2; 0H Grizzly Bears; 0B Mana Confluence*2",
+        ),
+        (
+            &[manabarbs],
+            "life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+        ),
+        (
+            &[manabarbs],
+            "life 0=2; 0H Llanowar Elves; 0B Forest; 0B Manabarbs*2",
+        ),
+        (&[brass], "life 0=1; 0H Llanowar Elves; 0B City of Brass"),
+    ] {
+        let mut g = setup(cards, &format!("any; {board}"));
         exec(&mut g, "cast 0; req");
         assert_no_advice(&g, PlayerId(0));
     }

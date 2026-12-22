@@ -133,14 +133,16 @@ fn mana_option(
 ) -> Result<ManaOption, String> {
     let slot = match identity {
         ManaAbilityIdentity::Intrinsic { color } => {
+            let outputs = vec![vec![color]];
+            let hurt = damage_effect(txn, player, txn.tap_damage(player, source, &outputs)?)?;
             return Ok(ManaOption {
-                outputs: vec![vec![color]],
+                outputs,
                 restricted: false,
                 eligible: false,
                 buckets: Default::default(),
                 cost: None,
                 hybrid: vec![],
-                effects: vec![],
+                effects: hurt.into_iter().collect(),
                 reversible: true,
             });
         }
@@ -192,18 +194,19 @@ fn mana_option(
     }) {
         effects.push(ManaEffect::Other);
     }
+    let mut hits = vec![];
     for rider in &ability.riders {
-        effects.push(match rider_effect(rider) {
-            ManaEffect::Damage {
-                amount: Some(amount),
-            } => ManaEffect::Damage {
-                amount: dealt_amount(txn, player, source, amount)?,
-            },
-            effect => effect,
-        });
+        match rider_effect(rider) {
+            ManaEffect::Damage { amount } => hits.push((source, amount)),
+            effect => effects.push(effect),
+        }
     }
-    effects.dedup();
     let outputs = txn.mana_outputs(player, source, &ability)?;
+    if costs.0.contains(&CostTerm::TapSource) {
+        hits.extend(txn.tap_damage(player, source, &outputs)?);
+    }
+    effects.extend(damage_effect(txn, player, hits)?);
+    effects.dedup();
     let eligible = spend_eligible(txn, source, &ability, use_on)?;
     Ok(ManaOption {
         buckets: match &ability.spend_restriction {
@@ -337,7 +340,28 @@ fn bucket_keys(
         .collect())
 }
 
-/// CR 614.1a, 615.1: what a rider's `amount` becomes under the live static
+/// The one effect for every hit one mana ability deals `player`, each by its
+/// own source. No amount when a hit has none.
+fn damage_effect(
+    txn: &RulesTxn,
+    player: PlayerId,
+    hits: Vec<(ObjectId, Option<Quantity>)>,
+) -> Result<Option<ManaEffect>, String> {
+    if hits.is_empty() {
+        return Ok(None);
+    }
+    let mut sum = Quantity::zero();
+    for (source, amount) in hits {
+        let dealt = amount.map(|amount| dealt_amount(txn, player, source, amount));
+        let Some(dealt) = dealt.transpose()?.flatten() else {
+            return Ok(Some(ManaEffect::Damage { amount: None }));
+        };
+        sum.add(&dealt);
+    }
+    Ok(Some(ManaEffect::Damage { amount: Some(sum) }))
+}
+
+/// CR 614.1a, 615.1: what a hit's `amount` becomes under the live static
 /// damage rules. `None` when their order matters (CR 616.1), when one may
 /// move the damage, or past `MAX_DAMAGE_ORDERS`. Installed prevention isn't
 /// counted, so the amount may be too high but never too low.
@@ -353,6 +377,8 @@ fn dealt_amount(
     }
     let kind = DamageKind::Noncombat;
     let mut hit = resolve::mana_rider_damage(txn, player, source, amount, vec![])?;
+    // CR 113.8: a trigger may be another player's.
+    hit.controller = txn.current(source)?.controller;
     let unpreventable = txn.damage_unpreventable(kind, &hit)?;
     let mut dealt = None;
     // The rules applied so far, in any order, and an amount they leave.
