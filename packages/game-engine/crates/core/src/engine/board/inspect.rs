@@ -88,9 +88,7 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
     out.unless(board.players().count() > 1, &At::Board, Code::NoOpponent);
     // CR 723.3c: a prepared permanent's copy takes a token's place too.
     let slots = board.battlefield.iter().map(|p| {
-        let tokens = p
-            .parts()
-            .filter(|part| matches!(part.kind, BoardPermanentKind::Token(_)));
+        let tokens = p.parts().filter(|part| part.kind.card().is_none());
         tokens.count() + usize::from(p.prepared)
     });
     out.unless(
@@ -311,22 +309,24 @@ fn part_definition<'a>(
     part: &Part<'_>,
     lookup: &Lookup<'a>,
 ) -> Option<Cow<'a, Definition>> {
-    match part.kind {
-        BoardPermanentKind::Card { oracle_id } => {
-            out.definition(at, oracle_id, lookup).map(Cow::Borrowed)
+    let id = match (part.kind, part.kind.token()) {
+        (BoardPermanentKind::Card { oracle_id }, _) => oracle_id,
+        (_, Some(BoardTokenIs::CopyOf(id))) => id,
+        (_, Some(BoardTokenIs::Described(token))) => {
+            return match tokens::find(token, lookup) {
+                Ok(found) => Some(Cow::Owned(found.recipe.definition(String::new()))),
+                Err(code) => {
+                    out.add(at, code);
+                    None
+                }
+            };
         }
-        BoardPermanentKind::Token(token) => match tokens::find(token, lookup) {
-            Ok(found) => Some(Cow::Owned(found.recipe.definition(String::new()))),
-            Err(code) => {
-                out.add(at, code);
-                None
-            }
-        },
-        BoardPermanentKind::Copy { .. } => {
+        (_, None) => {
             out.add(at, Code::CopyNotLoaded);
-            None
+            return None;
         }
-    }
+    };
+    out.definition(at, id, lookup).map(Cow::Borrowed)
 }
 
 /// CR 702.143a.
@@ -542,9 +542,11 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
     let down_allowed = match part.face_down {
         None | Some(BoardFaceDown::Unknown) => true,
-        // CR 701.40a, 701.58a: any card can be manifested or cloaked, and
-        // CR 111.6: a token isn't one.
-        Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => part.kind.card().is_some(),
+        // CR 111.6, 708.2a: only an effect turns a token face down, and no
+        // loader takes that yet.
+        Some(_) if part.kind.card().is_none() => false,
+        // CR 701.40a, 701.58a: any card can be manifested or cloaked.
+        Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => true,
         Some(BoardFaceDown::Morph) => matches!(
             printed_down,
             Some(FaceDownKind::Morph | FaceDownKind::Megamorph)

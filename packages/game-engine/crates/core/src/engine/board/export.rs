@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::BoardSubject as At;
 use super::*;
-use crate::engine::tokens::{IdentityForm, TokenIdentity, TokenTemplate};
+use crate::engine::tokens::{IdentityForm, TokenIdentity, TokenTemplate, token_copy_definition};
 use copiable_identity::ValuesKey;
 use mtg_contracts::kir::Until;
 use mtg_contracts::{PrintedAbilities, RememberedFact};
@@ -539,7 +539,9 @@ impl Export<'_> {
                 _ => return Err("an attachment's host is not present".into()),
             },
         };
-        let is_copy = |part: &BoardComponent| matches!(part.kind, BoardPermanentKind::Copy { .. });
+        let is_copy = |part: &BoardComponent| {
+            matches!(part.kind, BoardPermanentKind::Copy { card: Some(_), .. })
+        };
         let exiled_with = match memory.kind() {
             Some(linked_ability) if !parts.iter().any(is_copy) => {
                 Some(self.exiled_with(*id, &memory, linked_ability)?)
@@ -732,6 +734,18 @@ impl Export<'_> {
                 let changes = crate::engine::tokens::token_copy_exceptions(self.txn, card, token)?;
                 inexact |= !changes.is_empty();
             }
+        }
+        // CR 707.8a: a board's token copy has every face of the card, which
+        // a copy of a card that was itself a copy doesn't.
+        if let BoardPermanentKind::Copy {
+            of: BoardCopyOf::Card { oracle_id },
+            card: None,
+        } = kind
+        {
+            let printed = self.txn.prepared.catalog.definition_by_oracle_id(oracle_id);
+            let printed = printed.ok_or("a copied card is not in the catalog")?;
+            let own = token_copy_definition(&values.changed_definition(), part.card);
+            inexact |= own != token_copy_definition(printed, part.card);
         }
         if !inexact {
             return Ok(None);
