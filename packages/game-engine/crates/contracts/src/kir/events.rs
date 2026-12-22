@@ -949,7 +949,9 @@ impl EventPattern {
                     attacker: object, ..
                 }
                 | Self::AttacksAlone { attacker: object }
-                | Self::AttacksWithGreaterPower { attacker: object },
+                | Self::AttacksWithGreaterPower { attacker: object }
+                | Self::AttacksUnblocked { attacker: object }
+                | Self::BecomesBlocked { attacker: object },
                 Role::Attacked,
             )
             | (

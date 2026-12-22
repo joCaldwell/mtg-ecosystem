@@ -51,6 +51,9 @@ fn combat_rule_text(
                     "assigns combat damage equal to its toughness rather than its power",
                     "assign combat damage equal to their toughness rather than their power",
                 ),
+                DamageAssignment::Nothing => {
+                    number("assigns no combat damage", "assign no combat damage")
+                }
             });
         }
     };
@@ -252,6 +255,9 @@ pub(super) fn combat_mark(rules: &[LiveRule]) -> EffectMark {
         Some(CombatRule::Assign {
             damage: DamageAssignment::WithToughness,
         }) => (EffectMarkIcon::Shift, EffectMarkTone::Neutral),
+        Some(CombatRule::Assign {
+            damage: DamageAssignment::Nothing,
+        }) => (EffectMarkIcon::Ban, EffectMarkTone::Bad),
         Some(CombatRule::Declare { act, says, .. }) => match (act, says) {
             (_, Must { .. }) => (EffectMarkIcon::Attack, EffectMarkTone::Bad),
             (CombatAct::BeBlocked, Cant | Count { .. })

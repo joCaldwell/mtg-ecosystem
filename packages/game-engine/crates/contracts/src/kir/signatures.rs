@@ -31,6 +31,8 @@ pub enum EvaluatedVerb {
     TapStatus,
     /// CR 702.26b, d, g, h.
     PhaseOut,
+    /// CR 506.4.
+    RemoveFromCombat,
     Counter,
     Destroy,
     ChangeFace,
@@ -554,6 +556,11 @@ const PHASE_OUT: VerbSignature = VerbSignature {
     projections: &[],
     ..TAP_STATUS
 };
+/// CR 506.4: the selected permanents leave combat together.
+const REMOVE_FROM_COMBAT: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::RemoveFromCombat,
+    ..PHASE_OUT
+};
 /// CR 701.8a, 608.2h: the permanents the destruction moved off the
 /// battlefield and their number, read by last-known information.
 const DESTROY: VerbSignature = VerbSignature {
@@ -802,6 +809,9 @@ pub enum Evaluated<'a> {
     PhaseOut {
         what: &'a SetExpr,
     },
+    RemoveFromCombat {
+        what: &'a SetExpr,
+    },
     Destroy {
         what: &'a SetExpr,
         regeneration_forbidden: bool,
@@ -861,6 +871,7 @@ impl<'a> Evaluated<'a> {
             Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
+            | Self::RemoveFromCombat { .. }
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
@@ -904,12 +915,13 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. } | Self::PhaseOut { what } | Self::Destroy { what, .. } => {
-                OperandClass::sets(what)
-                    .into_iter()
-                    .map(|class| (slot(0), class))
-                    .collect()
-            }
+            Self::TapStatus { what, .. }
+            | Self::PhaseOut { what }
+            | Self::RemoveFromCombat { what }
+            | Self::Destroy { what, .. } => OperandClass::sets(what)
+                .into_iter()
+                .map(|class| (slot(0), class))
+                .collect(),
             Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
                 vec![(slot(0), OperandClass::set(what))]
             }
@@ -1065,6 +1077,9 @@ impl Verb {
                 },
             )),
             Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
+            Self::RemoveFromCombat { what } => {
+                Some((&REMOVE_FROM_COMBAT, Evaluated::RemoveFromCombat { what }))
+            }
             Self::Destroy {
                 what,
                 regeneration_forbidden,
@@ -1884,6 +1899,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::Move
                     | V::TapStatus
                     | V::PhaseOut
+                    | V::RemoveFromCombat
                     | V::Destroy
                     | V::Shuffle
                     | V::PartitionLibrary,

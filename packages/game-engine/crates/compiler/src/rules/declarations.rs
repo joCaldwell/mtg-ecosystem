@@ -171,6 +171,9 @@ pub(crate) fn declared<'a>(
                 damage: DamageAssignment::WithToughness,
             }
         }
+        C::AssignsNoCombatDamage(_) => CombatRule::Assign {
+            damage: DamageAssignment::Nothing,
+        },
         C::AsThough(x)
             if x.attackers.is_none()
                 && let Some(obstacle) = obstacle_to_attack(x) =>

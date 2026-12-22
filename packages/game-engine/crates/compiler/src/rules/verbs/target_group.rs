@@ -54,6 +54,7 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
         ast::Effect::Variant37(phase) if phase.effect == ast::EffectVariant37Effect::PhaseOut => {
             &mut phase.what
         }
+        ast::Effect::RemoveFromCombat(removal) => &mut removal.what,
         ast::Effect::PutCounters(counters) => &mut counters.on,
         ast::Effect::DoubleCounters(d)
             if matches!(&*d.counter, ast::EffectDoubleCountersCounter::EachKind)
@@ -554,6 +555,7 @@ fn verb_kind(step: &ast::Effect) -> Option<bool> {
             | ast::Effect::ReturnToHand(_)
             | ast::Effect::ShuffleIntoLibrary(_)
             | ast::Effect::MoveZone(_)
+            | ast::Effect::RemoveFromCombat(_)
     ) || any_target_damage(step)
         || matches!(step, ast::Effect::Variant37(phase)
         if phase.effect == ast::EffectVariant37Effect::PhaseOut);
@@ -932,6 +934,7 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
         Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
         Verb::PhaseOut { .. } => Some(Verb::PhaseOut { what: what() }),
+        Verb::RemoveFromCombat { .. } => Some(Verb::RemoveFromCombat { what: what() }),
         // CR 701.10e, 608.2f: one placement across the legal targets.
         Verb::AddExistingCounters {
             players: None,

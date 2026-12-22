@@ -218,6 +218,13 @@ pub(super) fn trigger_object_mentions(
         }
         T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
         T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
+        // The source named as the subject stays the source.
+        T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
+            &[("what", Role::Attacked)]
+        }
+        T::AttacksAndIsntBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
+            &[("what", Role::Attacked)]
+        }
         T::DealsDamage(event)
             if matches!(
                 event.to.as_deref(),
@@ -234,6 +241,14 @@ pub(super) fn trigger_object_mentions(
         .iter()
         .map(|(field, role)| (format!("{at}/{field}"), *role))
         .collect()
+}
+
+/// CR 201.5: the printed words name the ability's own source.
+fn is_source(node: &ast::ObjectRef) -> bool {
+    matches!(
+        node,
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+    )
 }
 
 /// CR 608.2h: the player a target object's description relates to it: the
@@ -283,10 +298,7 @@ pub(super) fn affected_move(ability: &ast::Ability, path: &str) -> Option<Resolv
         }
         // Only the source's own destruction has a result here.
         (ast::ReplacementEvent::Destroy(event), ast::Effect::Regenerate(regenerate))
-            if matches!(
-                &*event.what,
-                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-            ) =>
+            if is_source(&event.what) =>
         {
             (event.what.as_ref(), regenerate.what.as_ref())
         }
@@ -299,7 +311,7 @@ pub(super) fn affected_move(ability: &ast::Ability, path: &str) -> Option<Resolv
         return None;
     }
     match subject {
-        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
+        subject if is_source(subject) => Some(source()),
         ast::ObjectRef::Filter(_) => Some(bound_var("/effect/replacement/event/what")),
         _ => None,
     }

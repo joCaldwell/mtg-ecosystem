@@ -196,6 +196,8 @@ pub enum DamageAssignment {
     WithToughness,
     /// CR 609.4, 510.1b: its controller may assign it as though unblocked.
     AsThoughUnblocked,
+    /// CR 510.1a: none, as if its power were 0.
+    Nothing,
 }
 
 impl<P, O> CombatOther<P, O> {

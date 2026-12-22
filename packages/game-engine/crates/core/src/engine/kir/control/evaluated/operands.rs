@@ -2092,6 +2092,11 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
+        // CR 506.4: a permanent in combat can still leave it.
+        Evaluated::RemoveFromCombat { what } => {
+            matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
+                    objects.iter().any(|&id| combat::in_combat(txn, id)))
+        }
         // CR 701.27d-g: the source can still turn over.
         Evaluated::ChangeFace { .. } => {
             txn.source_transformable(txn.entry(txn.kernel_root()?.stack_id)?)?
@@ -2213,6 +2218,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if matches!(
         operands,
         Evaluated::PhaseOut { .. }
+            | Evaluated::RemoveFromCombat { .. }
             | Evaluated::ChangeFace { .. }
             | Evaluated::Counter { .. }
             | Evaluated::Destroy { .. }

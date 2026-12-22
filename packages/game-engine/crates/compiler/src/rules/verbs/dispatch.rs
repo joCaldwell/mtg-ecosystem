@@ -61,6 +61,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         E::Variant105(_)
         | E::Variant25(_)
         | E::Variant37(_)
+        | E::RemoveFromCombat(_)
         | E::Destroy(_)
         | E::CreateToken(_)
         | E::Goad(_)
@@ -169,7 +170,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::LoseUnspentMana(_)
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
-        | E::RemoveFromCombat(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
@@ -563,6 +563,10 @@ fn dispatch_combat_and_counters(
             }
             ast::EffectVariant37Effect::PhaseIn => Err(unlowered(s)),
         },
+        E::RemoveFromCombat(e) => {
+            reads_only(s, &["what"])?;
+            phasing::remove_from_combat(cx, &e.what)
+        }
         E::Destroy(e) => {
             reads_only(s, &["what", "optional", "regenerationForbidden"])?;
             destroy::lower(

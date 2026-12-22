@@ -1141,6 +1141,16 @@ fn apply_occurrence_leaf(
         // CR 702.26b: every selected member is a present permanent; the
         // instruction dropped any that were not.
         ProposedEvent::PhaseOut { objects } => _txn.apply_phase_out(objects)?,
+        ProposedEvent::RemoveFromCombat { object } => {
+            if !combat::in_combat(_txn, *object) {
+                return Err("invalid removal from combat".into());
+            }
+            _txn.remove_from_combat(*object);
+            EventFacts {
+                object: Some(*object),
+                ..Default::default()
+            }
+        }
         ProposedEvent::Tap { object } => {
             let o = _txn.current(*object)?;
             if !o.present_on_battlefield() || o.tapped {

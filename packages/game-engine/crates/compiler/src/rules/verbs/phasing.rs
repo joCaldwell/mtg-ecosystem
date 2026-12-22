@@ -1,15 +1,30 @@
-//! "Phases out" (CR 702.26).
+//! "Phases out" and "remove from combat" (CR 702.26, 506.4).
 use super::*;
 
 /// CR 702.26b, d, g, h: the named permanents phase out as one event, so
 /// an attachment whose host is in the same set phases out indirectly
-/// with it. The set is a board set, the source, its host, "it", or one
-/// announced permanent or group of them.
+/// with it.
 pub(super) fn phase_out(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    let what = if is_set(what) {
+    let what = permanents(cx, what)?;
+    Ok(cx.act(Verb::PhaseOut { what }))
+}
+
+/// CR 506.4: the named permanents leave combat together.
+pub(super) fn remove_from_combat(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Instruction, Failure> {
+    let what = permanents(cx, what)?;
+    Ok(cx.act(Verb::RemoveFromCombat { what }))
+}
+
+/// A board set, the source, its host, "it", or one announced permanent or
+/// group of them.
+fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    Ok(if is_set(what) {
         referent::board_set(cx, what)?
     } else if crate::references::names_source(what) && cx.context != Context::Spell {
         SetExpr::source()
@@ -25,6 +40,5 @@ pub(super) fn phase_out(
         pronoun
     } else {
         printed_set(cx, what, TargetRequirement::Permanent)?
-    };
-    Ok(cx.act(Verb::PhaseOut { what }))
+    })
 }

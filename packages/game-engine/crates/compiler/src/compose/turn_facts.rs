@@ -114,7 +114,8 @@ fn life(
 /// A number read from committed history: the life you or your opponents
 /// gained or lost this turn (CR 119.3), the mana or colours of mana spent to
 /// cast this spell (CR 105.1, 601.2h), or your spells cast this turn or
-/// your commander casts from the command zone (CR 601.2i, 903.8).
+/// your commander casts from the command zone (CR 601.2i, 903.8), or the
+/// creatures that attacked and the players you attacked (CR 508.1).
 /// `Ok(None)`: the amount does not read history. `Err` names the refusal.
 pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery>, &'static str> {
     let you = |who: &ast::AmountPlayerActionCountWho| {
@@ -201,8 +202,62 @@ pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery
             let event = counted_action(&count.action).map_err(|_| "player_action_count:action")?;
             HistoryQuery::count(HistoryWindow::Turn, event, HistoryPlayer::Controller)
         }
+        ast::Amount::AttackedPlayerCount(count) => {
+            let ast::AmountAttackedPlayerCountWhich::During(which) = count.which.as_ref() else {
+                return Err("attacked_player_count:being_attacked");
+            };
+            if !matches!(*which.by, ast::PlayerRef::You(_)) {
+                return Err("attacked_player_count:by");
+            }
+            attackers(
+                which.during,
+                HistoryPlayer::Controller,
+                match count.players {
+                    ast::AmountAttackedPlayerCountPlayers::Players => None,
+                    ast::AmountAttackedPlayerCountPlayers::Opponents => {
+                        Some(HistoryPlayer::Opponents)
+                    }
+                },
+                HistoryAggregate::DistinctDefenders {},
+            )
+        }
+        ast::Amount::CombatHistoryCount(count) => attackers(
+            count.during,
+            match count.by.as_deref() {
+                None => HistoryPlayer::Any,
+                Some(ast::PlayerRef::You(_)) => HistoryPlayer::Controller,
+                Some(_) => return Err("combat_history_count:by"),
+            },
+            None,
+            HistoryAggregate::DistinctParticipants {},
+        ),
         _ => return Ok(None),
     }))
+}
+
+/// CR 508.1a, 508.4: the attackers one player, or anyone, declared.
+fn attackers(
+    during: ast::PlayerFilterDamageHistoryWindowDuringDuring,
+    player: HistoryPlayer,
+    defender: Option<HistoryPlayer>,
+    aggregate: HistoryAggregate,
+) -> HistoryQuery {
+    use ast::PlayerFilterDamageHistoryWindowDuringDuring as During;
+    HistoryQuery {
+        window: match during {
+            During::ThisTurn => HistoryWindow::Turn,
+            During::ThisCombat => HistoryWindow::Combat,
+        },
+        player,
+        event: HistoryEvent::CombatDeclaration {
+            role: HistoryCombatRole::Attacker,
+            participant: Pred::default(),
+            defender,
+            counterpart: None,
+            candidate: false,
+        },
+        aggregate,
+    }
 }
 
 // CR 121.1, 701.7, 701.9: the ledger counts individual draws, discards

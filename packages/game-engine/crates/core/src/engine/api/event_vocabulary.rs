@@ -246,6 +246,10 @@ pub enum ProposedEvent {
     PhaseOut {
         objects: Vec<ObjectId>,
     },
+    /// CR 506.4.
+    RemoveFromCombat {
+        object: ObjectId,
+    },
     AddMana {
         player: PlayerId,
         source: ObjectId,

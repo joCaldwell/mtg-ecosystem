@@ -246,6 +246,9 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Tap { what } => objects("Tap", what),
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
+        Verb::RemoveFromCombat { what } => {
+            format!("{} from combat", objects("Remove", what))
+        }
         Verb::GiveCounters { counter, .. } => match counter {
             PlayerCounterKind::Energy => "Give energy".into(),
             _ => format!("Give {} counters", counter.name()),

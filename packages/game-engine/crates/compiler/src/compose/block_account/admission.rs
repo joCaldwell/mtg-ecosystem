@@ -198,6 +198,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::PlayerCombatRule(_)
+                | E::RemoveFromCombat(_)
                 | E::CopyStackObject(_)
                 | E::CopyCard(_)
                 | E::ChooseNewTargets(_)
@@ -545,9 +546,11 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
     matches!(
         amount,
         A::Attribute(_)
+            | A::AttackedPlayerCount(_)
             | A::AttributeExtremum(_)
             | A::AttributeSum(_)
             | A::CastCount(_)
+            | A::CombatHistoryCount(_)
             | A::Chosen(_)
             | A::CommanderColorIdentityCount(_)
             | A::Count(_)
