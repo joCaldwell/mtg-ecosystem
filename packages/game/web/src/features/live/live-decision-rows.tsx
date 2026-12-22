@@ -294,6 +294,8 @@ export function useDecisionRow({
       const says = !lay && (payment.laid || paid || payment.creatures.length > 0);
       // One source alone can be activated by itself; anything more, or one that settles the cost, is paid as the plan the table shows.
       const several = payment.laid || paid || picks.length > 1 || (picks.length > 0 && !staged);
+      // An attack or block cost is paid from the bar like a spell's: activating one source leads only where core has no plan around it.
+      const main = several || (pilot && payment.production.exit && (!staged || payment.readNow === null || !!lay || payment.payable)) ? 'auto' : 'activate';
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
         { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && picks.length > 0,
@@ -303,9 +305,9 @@ export function useDecisionRow({
         // Core's plan for the whole cost, with any land staged by hand.
         ...(pilot ? [{ id: 'auto', label: says ? payment.payLabel : 'Auto-pay', disabled: !lay && !payment.payable, onSelect: lay ?? payment.pay }] : []),
       ];
-      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: several ? 'auto' : 'activate',
+      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: main,
         ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
-        ...(several && { keyed: ['auto'], space: 'auto' }),
+        ...(main === 'auto' && { keyed: ['auto'], space: 'auto' }),
         // The longer label is measured anew.
         layout: says ? 'pay' : '',
         name: staged?.effect || words.name, about: payLine(shape),
