@@ -423,11 +423,12 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_quiet: bool,
     /// CR 111.10, 707.2: the token's copiable values match this whole
-    /// predefined recipe, including its active printed mana abilities,
-    /// costs and output. Omitted means unproved. Read the object row
-    /// for usability and the token identity for display.
+    /// predefined recipe, including its active printed mana and activated
+    /// abilities, with their costs. Omitted means unproved, or a recipe with
+    /// neither. Read the object row for usability and the token identity
+    /// for display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mana_template: Option<VisibleManaTemplate>,
+    pub predefined: Option<mtg_contracts::PredefinedToken>,
     /// The printed card whose Related Card Objects list this recipe token
     /// (Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),
     /// so a client can show that token printing. Omitted for a copy of a card
