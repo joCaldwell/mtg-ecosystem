@@ -253,12 +253,16 @@ try {
     await panel.waitFor({ state: "detached" });
     assert.deepEqual(await api("GET"), before, "closing the panel changes nothing");
     await openPanel();
-    // The board sends one fact for both keywords: the row still moves on to the second.
-    for (const button of [panel.getByRole("button", { name: "Clear hexproof" }), panel.getByRole("button", { name: "Clear shroud" }), fix]) {
+    // Fix all says what it will do, does it as one step, and shows what is left: the board sends one fact for both keywords.
+    await panel.getByRole("button", { name: "Fix all" }).click();
+    await panel.getByText(": move to graveyard").waitFor();
+    assert.deepEqual((await api("GET")).session.frame, before.session.frame, "the list changes nothing by itself");
+    for (const button of [panel.getByRole("button", { name: "Apply" }), panel.getByRole("button", { name: "Clear shroud" })]) {
       const fixed = savedAction(page);
       await button.click();
       await fixed;
     }
+    assert.equal((await api("GET")).session.past.length, before.session.past.length + 2);
     await page.evaluate(async () => {
       const read = async (path, init) => (await fetch(path, init)).json();
       const [card] = await read("/api/search?identity=off&q=" + encodeURIComponent('!"Keruga, the Macrosage"')), decks = await read("/api/decks");

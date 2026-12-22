@@ -557,13 +557,33 @@ const tokenAction = z
 const controlAction = z.object({ type: z.literal("control"), ids, seat });
 // Steps a seat's floating mana per colour, never below zero.
 const manaAction = z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() });
+const topRevealedAction = z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() });
+const dayNightAction = z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) });
+const playerCounterAction = z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() });
+const toggleKeywordAction = z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat });
+const designationAction = z.object({ type: z.literal("designation"), name: z.enum(["monarch", "citys_blessing", "initiative"]), value: z.boolean(), seat: seat.optional() });
+const lifeAction = z.object({ type: z.literal("life"), value: integer, seat: seat.optional() });
+/** A mark, optionally paired with a tap at the player's request. */
+const attackAction = z.object({ type: z.literal("attack"), ids, defender: seat.nullable(), permanent: z.string().optional(), tap: z.boolean().optional() });
+const blockAction = z.object({ type: z.literal("block"), ids, attackers: ids.nullable() });
+const damageAction = z.object({ type: z.literal("damage"), ids, delta: integer });
+const commanderDamageAction = z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer });
+const removeTokenAction = z.object({ type: z.literal("remove-token"), ids });
+const removeEffectAction = z.object({ type: z.literal("effect-remove"), ids });
+const monstrousAction = z.object({ type: z.literal("monstrous"), ids, monstrous: z.boolean() });
+/** A step by itself: a batch neither untaps nor draws. */
+const stepAction = z.object({ type: z.literal("phase"), phase: z.enum(PHASES) }).strict();
 /** Several table edits as one undo step, such as a hotkey over a mixed
- * selection, or a double-click over cards that go to different zones. */
+ * selection, a double-click over cards that go to different zones, or every
+ * fix a rules game asks for. None may draw on chance or load a card or deck. */
 const batchAction = z.object({
   type: z.literal("batch"),
   actions: z
     // A card put onto another player's board is a move, then control.
-    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction]))
+    .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction,
+      removeTokenAction, attackAction, blockAction, damageAction, monstrousAction, preparedAction, classLevelAction, phasingAction,
+      removeEffectAction, stepAction, dayNightAction, topRevealedAction, playerCounterAction, toggleKeywordAction,
+      designationAction, lifeAction, commanderDamageAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -582,14 +602,14 @@ export const actionSchema = z.discriminatedUnion("type", [
   // CR 701.20a: reveal shows the top card without moving it.
   // `ids`: cards revealed from the hand; without them, the library's top.
   z.object({ type: z.literal("reveal"), seat: seat.optional(), ids: ids.optional() }),
-  z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
+  topRevealedAction,
   arrangeAction,
   faceDownAction,
   phasingAction,
   preparedAction,
   doorAction,
   classLevelAction,
-  z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
+  dayNightAction,
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
   z.object({ type: z.literal("roll"), roll: rollSchema, seat: seat.optional() }),
   /** Untaps the new active seat's permanents unless `untap` is false. */
@@ -634,20 +654,19 @@ export const actionSchema = z.discriminatedUnion("type", [
     player: z.boolean(),
     seats: z.array(z.number().int().min(1).max(MAX_OPPONENTS)).max(MAX_OPPONENTS).refine((a) => new Set(a).size === a.length, "Choose each player once").optional(),
   }),
-  z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
+  playerCounterAction,
   manaAction,
-  z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat }),
+  toggleKeywordAction,
   z.object({ type: z.literal("ring-bearer"), seat, id: z.string().min(1).nullable() }),
   z.object({ type: z.literal("temptations"), seat, delta: integer }),
-  z.object({ type: z.literal("designation"), name: z.enum(["monarch", "citys_blessing", "initiative"]), value: z.boolean(), seat: seat.optional() }),
-  z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
+  designationAction,
+  lifeAction,
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
-  // A mark, optionally paired with a tap at the player's request.
-  z.object({ type: z.literal("attack"), ids, defender: seat.nullable(), permanent: z.string().optional(), tap: z.boolean().optional() }),
-  z.object({ type: z.literal("block"), ids, attackers: ids.nullable() }),
-  z.object({ type: z.literal("damage"), ids, delta: integer }),
+  attackAction,
+  blockAction,
+  damageAction,
   z.object({ type: z.literal("clear-damage") }),
-  z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer }),
+  commanderDamageAction,
   // Marks a seat out of the game by hand: the table enforces no losses.
   z.object({ type: z.literal("out"), seat: opponentSeat }),
   controlAction,
@@ -656,7 +675,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   mergeAction,
   z.object({ type: z.literal("split"), id: z.string().min(1) }),
   tokenAction,
-  z.object({ type: z.literal("remove-token"), ids }),
+  removeTokenAction,
   z.object({
     type: z.literal("effect-add"),
     text: z.string().trim().min(1).max(60),
@@ -667,7 +686,7 @@ export const actionSchema = z.discriminatedUnion("type", [
     tone: z.enum(["good", "bad", "neutral"]),
     seat: seat.optional(),
   }),
-  z.object({ type: z.literal("effect-remove"), ids }),
+  removeEffectAction,
   z.object({ type: z.literal("ability"), source: z.string().min(1), kind: z.enum(["activated", "triggered"]), text: z.string().trim().min(1).max(500) }),
   /** A copy of a spell on the stack, with its targets (CR 707.10). */
   z.object({ type: z.literal("copy"), id: z.string().min(1) }),
@@ -679,7 +698,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("fused"), id: z.string().min(1), fused: z.boolean() }),
   /** `by`: the player who goaded them. */
   z.object({ type: z.literal("goad"), ids, by: seat, goaded: z.boolean() }),
-  z.object({ type: z.literal("monstrous"), ids, monstrous: z.boolean() }),
+  monstrousAction,
   /** The board a rules game ended on, in place of this one. The service checks
    * it and loads the cards it names; `made` are tokens no catalog has. */
   z.object({ type: z.literal("board"), frame: z.lazy(() => boardSchema), made: z.array(z.lazy(() => cardSchema.extend({ oracle_id: z.string().regex(MADE_TOKEN) }))).max(300) }),
@@ -1616,6 +1635,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "phase": {
       f.phase = action.phase;
+      // Creatures leave combat as it ends (CR 511.3); tidyCombat drops the blocks.
+      if (f.phase === "main2" || f.phase === "end") for (const id of f.zones.battlefield) f.objects[id]!.attacking = null;
       // A seat that left during its turn keeps the turn without acting
       // (CR 800.4j), so the step moves and nothing untaps or draws.
       if (!takesTurns(f, f.active)) break;

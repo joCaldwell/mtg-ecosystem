@@ -514,6 +514,24 @@ test("each seat marks attackers and can request a tap in the same step", () => {
     { type: "move", ids: [held], zone: "battlefield" }, { type: "control", ids: [held, card], seat: 9 }] }));
   assert.deepEqual([ids(t).hand.includes(held), t.view.session.frame.objects[card].controller, t.view.session.frame.step], [true, 3, before]);
 });
+test("fixes of many kinds are one step that reads as each alone, and one undo restores the table; a refused one changes nothing", () => {
+  const t = table(["id-ball", "id-squadron-hawk"], 1), [ball, hawk] = field(t, "id-ball", "id-squadron-hawk");
+  const token = t.act({ type: "token", copy_id: hawk! }).session.frame.zones.battlefield.at(-1)!, drawn = t.view.session.frame.stats.drawn;
+  for (const action of [{ type: "attack", ids: [ball], defender: 1 }, { type: "damage", ids: [hawk], delta: 2 }, { type: "toggle-keyword", name: "hexproof", seat: 0 }, { type: "day-night", value: "night" },
+    { type: "effect-add", text: "Can't block", source: null, cards: [hawk], seats: [], ends: "turn", tone: "bad" }, { type: "phase", phase: "combat" }] as PlaytestAction[]) t.act(action);
+  const before = getPlaytest(t.db, OWNER, t.deck)!.session, effect = before.frame.effects![0]!.id;
+  const fixes = [{ type: "remove-token", ids: [token] }, { type: "attack", ids: [ball], defender: null }, { type: "damage", ids: [hawk], delta: -2 }, { type: "effect-remove", ids: [effect] },
+    { type: "toggle-keyword", name: "hexproof", seat: 0 }, { type: "day-night", value: "neither" }, { type: "phase", phase: "main" }] as Extract<PlaytestAction, { type: "batch" }>["actions"];
+  assert.throws(() => t.act({ type: "batch", actions: [...fixes.slice(0, 4), { type: "remove-token", ids: [hawk!] }, ...fixes.slice(4)] }), /Only tokens/);
+  assert.throws(() => t.act({ type: "batch", actions: [{ type: "phase", phase: "draw", draw: true } as never] }));
+  assert.deepEqual(getPlaytest(t.db, OWNER, t.deck)!.session, before);
+  const { frame: f, log, past } = t.act({ type: "batch", actions: fixes }).session;
+  assert.partialDeepStrictEqual(f, { phase: "main", day_night: "neither", stats: { drawn } });
+  assert.deepEqual([f.objects[token], f.objects[ball!]!.attacking, f.objects[hawk!]!.damage, f.effects, f.player.keywords, past.length], [undefined, null, undefined, undefined, undefined, before.past.length + 1]);
+  assert.deepEqual(log.filter((e) => e.step === f.step).map((e) => [e.kind, e.value]), [["attack", undefined], ["damage", undefined], ["effect", undefined], ["day-night", undefined]]);
+  const { step: _, ...undone } = t.act({ type: "undo" }).session.frame, { step: __, ...was } = before.frame;
+  assert.deepEqual(undone, was);
+});
 test("a seat is marked out by hand in one undoable step: its tokens go, your permanents come back, marks on it clear", () => {
   const t = table(["id-ball", "id-squadron-hawk"], 3);
   const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk");
@@ -947,7 +965,7 @@ test("an emblem for any seat saves as a table that loads again", () => {
   for (const seat of [0, 1]) t.act({ type: "token", oracle_id: "emblem", for: seat });
   assert.equal(reload(t).frame.zones.command.length, 3);
 });
-test("blocks clear when an attacker leaves and marked damage stays until cleared or its permanent leaves", () => {
+test("blocks clear when an attacker leaves, attacks end with combat, and marked damage stays until cleared or its permanent leaves", () => {
   const t = table(["id-ball", "id-squadron-hawk"], 1);
   const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
   t.act({ type: "attack", ids: [hawk], defender: 1 });
@@ -958,6 +976,10 @@ test("blocks clear when an attacker leaves and marked damage stays until cleared
   assert.deepEqual([seat(t, 1).life, objects()[ball]!.blocking, objects()[ball]!.damage, objects()[hawk]!.damage], [40, undefined, 2, undefined]);
   t.act({ type: "clear-damage" });
   assert.equal(objects()[ball]!.damage, undefined);
+  // Moving on from combat ends every attack (CR 511.3).
+  t.act({ type: "attack", ids: [ball], defender: 1 });
+  t.act({ type: "phase", phase: "main2" });
+  assert.equal(objects()[ball]!.attacking, null);
 });
 test("recorded targets save as picked, drop a target that leaves the table and clear when their object leaves the stack", () => {
   const t = table(["id-squadron-hawk"], 1);
