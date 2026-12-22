@@ -385,6 +385,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         faces: _,
         face_down: _,
         face_down_abilities: _,
+        exiled_until_it_leaves: _,
         exile_permission: _,
         phased_out: _,
         entry_selection: _,

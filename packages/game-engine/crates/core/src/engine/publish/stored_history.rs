@@ -908,6 +908,7 @@ fn sync_visible_object_in_place(
         merged,
         face_down,
         exiled_by,
+        exiled_until_it_leaves,
         exile_permission,
         phased_out,
         entry_selection,
@@ -945,6 +946,7 @@ fn sync_visible_object_in_place(
         tapped,
     } = new;
     target.face_down = *face_down;
+    target.exiled_until_it_leaves = *exiled_until_it_leaves;
     target.exile_permission = *exile_permission;
     target.phased_out = *phased_out;
     target.entered_this_turn = *entered_this_turn;

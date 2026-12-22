@@ -3266,7 +3266,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The mana this option costs now. A cast from hand or the command zone\ncarries it only when it differs from the face's printed cost (CR 601.2f,\n903.8). None can also mean the cost is not known yet: X, a hybrid\nsymbol, or a reduction that counts targets."
         },
         "objects": {
           "description": "None for no card list or if the decider cannot identify every card.\nAn empty pile is Some([]) (CR 700.3d).",
@@ -4434,6 +4435,13 @@
             "string",
             "null"
           ]
+        },
+        "among": {
+          "description": "CR 608.2g: the cards an offer to cast or play during a resolution is\nstill over, in handle order, whether or not each can be cast now. A\ncard this seat may not identify is left out.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "cancel": {
           "type": [
@@ -12196,6 +12204,21 @@
       ],
       "type": "object"
     },
+    "VisibleFaceChange": {
+      "description": "How a permanent changed face in place.",
+      "oneOf": [
+        {
+          "const": "turned_face_up",
+          "description": "CR 708.8: turned face up.",
+          "type": "string"
+        },
+        {
+          "const": "transformed",
+          "description": "CR 701.27a: shows its other printed face.",
+          "type": "string"
+        }
+      ]
+    },
     "VisibleFaces": {
       "additionalProperties": false,
       "description": "The printed parts of a double-faced, adventurer or split card. Available\nonly when the viewer can identify the card (CR 712.4-5).",
@@ -12530,11 +12553,15 @@
           ]
         },
         "exiled_by": {
-          "description": "CR 607.2a: the permanent whose linked ability exiled this face-up\ncard. Face-down and unidentified rows never carry it.",
+          "description": "CR 607.2a, 610.3: the permanent on the battlefield that exiled this\ncard, by a linked ability or until it leaves. Public for a card exiled\nface down too.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "exiled_until_it_leaves": {
+          "description": "CR 610.3: this card returns when `exiled_by` leaves the battlefield. It\nis not a card \"exiled with\" that permanent (CR 607.2a).",
+          "type": "boolean"
         },
         "face_down": {
           "type": "boolean"
@@ -14159,6 +14186,28 @@
             "object",
             "previous",
             "controller"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 708.8, 701.27a: a permanent turned face up or transformed, before\nanything put on it as it did (CR 702.37b). Handle only: the view names\nthe face it shows now.",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/VisibleFaceChange"
+            },
+            "kind": {
+              "const": "face_changed",
+              "type": "string"
+            },
+            "object": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "object",
+            "change"
           ],
           "type": "object"
         },

@@ -289,7 +289,20 @@ fn manifest_manifest_dread_and_hideaway() {
     );
     exec(
         &mut g,
-        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n; face_up_cost 6; pay 8,9; chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
+        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n",
+    );
+    let turned_up = |e: &VisibleTableEvent| {
+        let change = VisibleFaceChange::TurnedFaceUp;
+        matches!(e, VisibleTableEvent::FaceChanged { change: c, .. } if *c == change)
+    };
+    let events = g.capture_table_events(|g| exec(g, "face_up_cost 6; pay 8,9"));
+    assert_eq!(
+        events.map(|e| e.iter().filter(|e| turned_up(e)).count()),
+        [1; 4]
+    );
+    exec(
+        &mut g,
+        "chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
     );
     exec(&mut g, "play 10 t=7 pay=11..=14 prio; settle; recover");
     assert!(
@@ -331,7 +344,15 @@ fn manifest_manifest_dread_and_hideaway() {
     exec(
         &mut g,
         "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
-         to_choice; t 4; pass 4; req; chk offer_count=2; land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
+         to_choice; t 4; pass 4; req; chk offer_count=2",
+    );
+    let seen = g.observe_seat(0);
+    let hidden = seen.view.objects.iter().find(|o| o.zone == Zone::Exile);
+    let among = seen.decision_context.unwrap().among;
+    assert_eq!(among, [hidden.unwrap().handle.clone()]);
+    exec(
+        &mut g,
+        "land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
          to Main2; chk can_land 10=n",
     );
 }
