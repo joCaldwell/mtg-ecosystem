@@ -7,6 +7,8 @@ pub enum EvaluatedVerb {
     Draw,
     GainLife,
     LoseLife,
+    /// CR 119.5: a gain or loss of the difference to the stated total.
+    SetLife,
     Damage,
     PutCounters,
     /// CR 701.34a: another counter of each kind already there.
@@ -162,6 +164,8 @@ impl OperandClass {
 pub enum QuantityDomain {
     NonNegative,
     Positive,
+    /// CR 107.1b: a life total can be set to a negative number.
+    Signed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,15 +287,13 @@ const fn quantity(domain: QuantityDomain) -> OperandSlot {
     }
 }
 
-const PLAYER_AMOUNT: &[OperandSlot] = &[
-    OperandSlot {
-        field: "player",
-        accepts: PLAYER_CLASSES,
-        quantity: None,
-        absent: Absent::SkipVerb,
-    },
-    quantity(QuantityDomain::NonNegative),
-];
+const PLAYER: OperandSlot = OperandSlot {
+    field: "player",
+    accepts: PLAYER_CLASSES,
+    quantity: None,
+    absent: Absent::SkipVerb,
+};
+const PLAYER_AMOUNT: &[OperandSlot] = &[PLAYER, quantity(QuantityDomain::NonNegative)];
 
 /// CR 120.1-120.3, 608.2h: the object that deals the damage, its recipients
 /// and the amount. A source that left reads last-known information.
@@ -442,6 +444,12 @@ const GAIN: VerbSignature = VerbSignature {
 };
 const LOSS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::LoseLife,
+    ..GAIN
+};
+const SET_LIFE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::SetLife,
+    slots: &[PLAYER, quantity(QuantityDomain::Signed)],
+    projections: &[],
     ..GAIN
 };
 const DAMAGE: VerbSignature = VerbSignature {
@@ -1180,6 +1188,9 @@ impl Verb {
             Self::LoseLife { player, amount } => {
                 Some((&LOSS, Evaluated::PlayerAmount { player, amount }))
             }
+            Self::SetLife { player, amount } => {
+                Some((&SET_LIFE, Evaluated::PlayerAmount { player, amount }))
+            }
             Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
             Self::PutCounters { parts } => Some((&COUNTERS, Evaluated::Counters { parts })),
             Self::AddExistingCounters {
@@ -1329,7 +1340,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                                 && hit.to.iter().all(|to| member_recipient(var, to))
                         })
                 }
-                Verb::LoseLife { player, amount } => {
+                Verb::LoseLife { player, amount } | Verb::SetLife { player, amount } => {
                     member(player)
                         && (amount.as_fixed().is_some() || super::check::member_amount(var, amount))
                 }
@@ -1856,6 +1867,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::CopyCard
                     | V::GainLife
                     | V::LoseLife
+                    | V::SetLife
                     | V::Mill
                     | V::Discard
                     | V::Damage

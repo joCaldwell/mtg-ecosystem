@@ -23,7 +23,7 @@ pub(super) fn counts_hidden_characteristics(amount: &Amount) -> bool {
         | Amount::Total { set, .. }
         | Amount::Distinct { set, .. } => hidden(set, false),
         Amount::Greatest { of, .. } | Amount::Least { of, .. } => counts_hidden_characteristics(of),
-        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_hidden_characteristics(of),
+        Amount::Times { of, .. } | Amount::Fraction { of, .. } => counts_hidden_characteristics(of),
         Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
         Amount::Difference {
             minuend,
@@ -37,7 +37,7 @@ pub(super) fn counts_hidden_characteristics(amount: &Amount) -> bool {
 pub(super) fn counts_distinct(amount: &Amount) -> bool {
     match amount {
         Amount::Distinct { .. } => true,
-        Amount::Times { of, .. } | Amount::Half { of, .. } => counts_distinct(of),
+        Amount::Times { of, .. } | Amount::Fraction { of, .. } => counts_distinct(of),
         Amount::Sum { terms } => terms.iter().any(counts_distinct),
         Amount::Difference {
             minuend,
@@ -80,7 +80,7 @@ impl Walk<'_, '_> {
             Amount::Sum { .. }
                 | Amount::Difference { .. }
                 | Amount::Times { .. }
-                | Amount::Half { .. }
+                | Amount::Fraction { .. }
                 | Amount::Greatest { .. }
                 | Amount::Least { .. }
                 | Amount::Total { .. }
@@ -211,7 +211,13 @@ impl Walk<'_, '_> {
                 self.history_reads(query);
                 self.history_query(query, false)
             }
-            Amount::Times { of, .. } | Amount::Half { of, .. } => self.amount(of),
+            Amount::Fraction { of, divisor, .. } => {
+                if !matches!(divisor, 2 | 3) {
+                    return kind("a fraction is a half or a third");
+                }
+                self.amount(of)
+            }
+            Amount::Times { of, .. } => self.amount(of),
             Amount::Sum { terms } => terms.iter().try_for_each(|term| self.amount(term)),
             Amount::Difference {
                 minuend,

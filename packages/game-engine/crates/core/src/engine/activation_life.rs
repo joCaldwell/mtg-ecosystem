@@ -42,14 +42,17 @@ fn activation_life(
     let rules = &txn.state.rules;
     match amount {
         Amount::Fixed { value } => Ok(ActivationLife::Pay(value.clone())),
-        Amount::Half { of, round_up } if matches!(&**of, Amount::LifeOf { player } if player.is_you()) =>
-        {
+        Amount::Fraction {
+            of,
+            divisor: 2,
+            round_up,
+        } if matches!(&**of, Amount::LifeOf { player } if player.is_you()) => {
             let life = &rules
                 .players
                 .get(usize::from(player.0))
                 .ok_or("missing life payer")?
                 .life;
-            let half = life.halved(*round_up);
+            let half = life.divided(2, *round_up);
             Ok(ActivationLife::Pay(half.max(Quantity::zero())))
         }
         Amount::CommanderIdentityColors { player: whose } if whose.is_you() => Ok(

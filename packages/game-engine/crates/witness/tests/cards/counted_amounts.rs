@@ -61,10 +61,6 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
         "act 0; pay 2; req; chk reason=0:SacrificeCost; chk offer_objs=1; pickc 1; settle_order; chk zone 1=G0; chk tok 0:Zombie Token=6",
     );
 
-    let ranks = mtg_witness::lower(ENDLESS_RANKS);
-    let dbg = format!("{:?}", ranks.triggered);
-    assert!(dbg.contains("Half") && !dbg.contains("round_up: true") && eval_tokens(&ranks));
-
     // CR 608.2h, 701.9a: Chemister binds the discarded card and its mana value.
     let mut g = setup(
         &[
@@ -96,6 +92,16 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
     );
 
     run_cases(&[
+        (
+            "Endless Ranks makes half as many Zombies, rounded down",
+            &[
+                ENDLESS_RANKS,
+                record!("c26887e1-27f4-4550-921b-53460e43c079"),
+            ], // Undead Augur
+            "1B Endless Ranks of the Dead; 1B Undead Augur*3; libs Forest*4",
+            "next_turn; settle",
+            "tok 1=1",
+        ),
         (
             "Door counts its charge counters for friendly Bears",
             &[record!("9b6d3dcf-aa5a-4516-bd48-a0723e86bfd1")],

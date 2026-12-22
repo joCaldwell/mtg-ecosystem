@@ -1,4 +1,5 @@
-//! "Gain life" and "lose life" (CR 119).
+//! "Gain life", "lose life", "life total becomes" and exchanges of a life
+//! total with a creature's power or toughness (CR 119, 701.12).
 use super::*;
 
 /// CR 107.1b, 119.3, 608.2h: read the quantity and apply simultaneous life changes.
@@ -45,6 +46,74 @@ pub(super) fn lower(
         (None, amount) => pilot_amount_relative(cx, amount, Some(&player))?,
     };
     Ok(wrap(cx, action(gain, player, amount), optional.is_some()))
+}
+
+/// CR 119.5: a life total becomes a number.
+pub(super) fn lower_set(
+    cx: &mut StepCx<'_>,
+    name: &str,
+    set: &ast::EffectSetLifeTotal,
+) -> Result<Instruction, Failure> {
+    let ast::EffectSetLifeTotal {
+        optional,
+        decided_by,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        who,
+        amount,
+    } = set
+    else {
+        return Err(step(name, "qualified"));
+    };
+    check_optional_chooser(name, optional.is_some(), who, decided_by.as_deref())?;
+    let player = pilot_player(cx, who)?;
+    let amount = pilot_amount_relative(cx, amount, Some(&player))?;
+    Ok(wrap(
+        cx,
+        Verb::SetLife { player, amount },
+        optional.is_some(),
+    ))
+}
+
+/// CR 701.12g: a life total is exchanged with one power or toughness.
+pub(super) fn lower_exchange(
+    cx: &mut StepCx<'_>,
+    name: &str,
+    exchange: &ast::EffectExchangeValues,
+) -> Result<Instruction, Failure> {
+    use ast::ConditionStrictAttributeExtremumAttribute as Attribute;
+    let ast::EffectExchangeValues {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        a,
+        b,
+    } = exchange
+    else {
+        return Err(step(name, "qualified"));
+    };
+    let (ast::ExchangeValue::LifeTotal(life), ast::ExchangeValue::Variant1(stat)) =
+        (a.as_ref(), b.as_ref())
+    else {
+        return Err(step(name, "values"));
+    };
+    let player = pilot_player(cx, &life.of)?;
+    let object = pilot_object(cx, &stat.of)?;
+    Ok(cx.act(Verb::ExchangeLife {
+        player,
+        object,
+        stat: match stat.value {
+            Attribute::Power => kir::Stat::Power,
+            Attribute::Toughness => kir::Stat::Toughness,
+        },
+    }))
 }
 
 fn action(gain: bool, player: PlayerExpr, amount: Amount) -> Verb {

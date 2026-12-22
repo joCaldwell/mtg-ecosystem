@@ -80,28 +80,29 @@ impl Quantity {
         self.apply(other, i64::checked_sub, |left, right| *left -= right);
     }
 
-    /// Exact half, rounded toward positive infinity when `round_up` and
-    /// toward negative infinity otherwise (CR 107.1a).
-    pub fn halved(&self, round_up: bool) -> Self {
+    /// The exact quotient by a positive `divisor`, rounded toward positive
+    /// infinity when `round_up` and toward negative infinity otherwise
+    /// (CR 107.1a).
+    pub fn divided(&self, divisor: u8, round_up: bool) -> Self {
         match &self.0 {
             Small(value) => {
-                let value = i128::from(*value);
-                let half = if round_up {
-                    -((-value).div_euclid(2))
+                let (value, divisor) = (i128::from(*value), i128::from(divisor));
+                let quotient = if round_up {
+                    -((-value).div_euclid(divisor))
                 } else {
-                    value.div_euclid(2)
+                    value.div_euclid(divisor)
                 };
-                Self::from_big(BigInt::from(half))
+                Self::from_big(BigInt::from(quotient))
             }
             Big(value) => {
-                let two = BigInt::from(2);
-                let (mut half, rest) = (value.as_ref() / &two, value.as_ref() % &two);
+                let divisor = BigInt::from(divisor);
+                let (mut quotient, rest) = (value.as_ref() / &divisor, value.as_ref() % &divisor);
                 if round_up && rest.sign() == Sign::Plus {
-                    half += 1;
+                    quotient += 1;
                 } else if !round_up && rest.sign() == Sign::Minus {
-                    half -= 1;
+                    quotient -= 1;
                 }
-                Self::from_big(half)
+                Self::from_big(quotient)
             }
         }
     }
