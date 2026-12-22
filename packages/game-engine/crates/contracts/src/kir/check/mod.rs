@@ -238,6 +238,8 @@ struct Walk<'a, 'e> {
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
+    /// Scan only: a body read [`Cond::DeclaredAttackers`].
+    reads_declaration: bool,
     /// CR 110.2a: the member variable of the enclosing owner return.
     returned_member: Option<u32>,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
@@ -504,6 +506,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             capture: false,
             reads_capture: false,
             reads_links: false,
+            reads_declaration: false,
             returned_member: None,
             captured_facts: None,
             nested_trigger: false,

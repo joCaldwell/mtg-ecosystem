@@ -434,7 +434,7 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         } => players_read_pt(players) || cond_reads_pt(condition),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
         Cond::Designated { players, .. } => players_read_pt(players),
-        Cond::Decision { .. } => false,
+        Cond::Decision { .. } | Cond::DeclaredAttackers { .. } => false,
     }
 }
 
