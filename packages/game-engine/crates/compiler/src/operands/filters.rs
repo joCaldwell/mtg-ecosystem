@@ -115,6 +115,9 @@ pub(crate) struct FilterSite {
     pub(super) announced: bool,
     /// CR 607.2d: "the chosen type" is the source's linked choice.
     pub(super) source_choice: bool,
+    /// CR 608.2h: a bound can read the source's own power, toughness or
+    /// mana value as the filter is applied.
+    pub(super) source_stat: bool,
 }
 
 impl FilterSite {
@@ -123,6 +126,7 @@ impl FilterSite {
             you,
             announced: false,
             source_choice: false,
+            source_stat: false,
         }
     }
 
@@ -304,7 +308,14 @@ pub(crate) fn lower_filter_for(
         }
     }
     for property in listed(&filter.properties, "properties")? {
-        atoms.push(filter_property(property, announced_bound)?);
+        let measured = site
+            .source_stat
+            .then(|| super::amounts::source_stat(&property.comparison.value))
+            .flatten();
+        atoms.push(match measured {
+            Some(value) => measured_property(property, value)?,
+            None => filter_property(property, announced_bound)?,
+        });
     }
     // CR 108.3, 110.2: ownership is independent of current control.
     match filter.own {

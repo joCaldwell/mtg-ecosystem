@@ -816,7 +816,7 @@ fn finish_announcement_payment(
         AnnouncementPayment::Completed(completed) if resume.is_some() => {
             return txn.resume_resolution_cast(
                 resume.ok_or("missing resolution cast owner")?,
-                Some(completed.stack_id),
+                casting::ResolutionCastEnd::Cast(completed.stack_id),
             );
         }
         AnnouncementPayment::Completed(completed) => {
