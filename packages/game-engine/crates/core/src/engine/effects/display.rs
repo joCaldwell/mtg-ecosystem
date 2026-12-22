@@ -1699,7 +1699,11 @@ where
             let copied_oid = txn.copied_name(viewer, *target, values)?;
             let copied = copied_oid
                 .as_deref()
-                .and_then(|oid| oracle_display_name(txn, oid));
+                .and_then(|oid| oracle_display_name(txn, oid))
+                .or_else(|| {
+                    let token = txn.copied_token_name(viewer, *target, values)?;
+                    Some(token.to_owned())
+                });
             text = match copied {
                 Some(name) => format!("Copy of {name}"),
                 None => fallback("Copy", &source_name),

@@ -60,6 +60,18 @@ impl RulesTxn {
         copied_name(self, viewer, target, values)
     }
 
+    /// CR 111.4: the name of the token those values came from, which has no
+    /// printed card, on the same terms.
+    #[inline]
+    pub(in crate::engine) fn copied_token_name(
+        &self,
+        viewer: PlayerId,
+        target: ObjectId,
+        values: &CopiedValues,
+    ) -> Option<&str> {
+        copied_token_name(self, viewer, target, values)
+    }
+
     #[inline]
     pub(crate) fn visible_effect(
         &self,
@@ -354,10 +366,30 @@ fn copied_name(
     target: ObjectId,
     values: &CopiedValues,
 ) -> Result<Option<String>, String> {
-    match txn.current(target) {
-        Ok(object) if !txn.object_identity_visible(viewer, object) => Ok(None),
-        _ => values.oracle_id(txn),
+    if !copy_identified(txn, viewer, target) {
+        return Ok(None);
     }
+    values.oracle_id(txn)
+}
+
+fn copied_token_name<'txn>(
+    txn: &'txn RulesTxn,
+    viewer: PlayerId,
+    target: ObjectId,
+    values: &CopiedValues,
+) -> Option<&'txn str> {
+    let card = values
+        .top_card()
+        .filter(|_| copy_identified(txn, viewer, target))?;
+    let token = txn.state.rules.tokens.get(&card)?;
+    let name = token.generated_definition().ok()?.name.as_str();
+    (!name.is_empty()).then_some(name)
+}
+
+/// CR 708.5: whether `viewer` can tell what `target`, now a copy, is.
+fn copy_identified(txn: &RulesTxn, viewer: PlayerId, target: ObjectId) -> bool {
+    txn.current(target)
+        .map_or(true, |object| txn.object_identity_visible(viewer, object))
 }
 
 fn visible_effect(

@@ -164,14 +164,18 @@ export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
 }
 
 /** Each permanent an effect made a copy (CR 707.2), at its event, by the
- * card it was before: its own when it already showed another's. */
+ * card it was before: its own when it already showed another's. A copied token
+ * has no printed card: the name the view shows for its only copy says it,
+ * unless that is the name it had, as when the copy has ended. */
 export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     const object = e.kind === 'became_copy' ? was.get(e.object) ?? now.get(e.object) : undefined;
     if (e.kind !== 'became_copy' || !object) continue;
     lines.at = i;
     const subject: Card = object.copied_oracle_id && object.oracle_id && !object.face_down ? { oracle_id: object.oracle_id } : object;
-    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : 'another permanent'], subject: true, what: 'copied' });
+    const shown = now.get(e.object), once = events.filter((x) => x.kind === 'became_copy' && x.object === e.object).length === 1;
+    const name = once && shown && !shown.face_down && shown.names?.[0] !== was.get(e.object)?.names?.[0] ? shown.names?.[0] : undefined;
+    lines.group(object.controller, ' became a copy of ', subject, { after: [e.copied_oracle_id ? { oracle_id: e.copied_oracle_id } : name ?? 'another permanent'], subject: true, what: 'copied' });
   }
 }
 
