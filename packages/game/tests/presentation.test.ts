@@ -6,7 +6,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
-import { facesOf } from '../web/src/presentation/live-faces.ts';
+import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource } from '../web/src/presentation/live-printings.ts';
 import { stackAliases } from '../web/src/presentation/live-stack.ts';
@@ -367,10 +367,16 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     [['Right', '{W}', ['Left locked {1}{R}', 'Right open']], ['Locked Room', null, ['Left locked {1}{R}', 'Right locked {W}']], ['Left // Right', '{1}{R} // {W}', undefined]]);
   assert.equal(new Set(roomCards.map((c) => c.stackKey)).size, 3);
   // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
-  Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, copy_exceptions: { added_subtypes: ['Soldier'] },
+  Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, names: ['Right'], copy_exceptions: { added_subtypes: ['Soldier'] },
     faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });
   const turned = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!.battlefield.flat().flatMap(l => l.cards).find(c => c.id === inHand.handle)!;
   assert.deepEqual([turned.face.name, turned.otherFace?.name, turned.facts?.includes(turned.imageFact!), turned.imageFact, turned.face.typeLine], ['Right', 'Left', true, 'Now: creature — Gargoyle Soldier', 'Creature — Gargoyle Soldier']);
+  // CR 707.2: a two-faced card that became a copy still sends its own faces, and is named as what it copies.
+  const { token: _, copy_exceptions: __, ...plain } = inHand;
+  const became = (copied: string, name: string) => faceOf({ ...plain, faces: { ...plain.faces!, active_face: 'front' }, oracle_id: halves.oracle_id, copied_oracle_id: copied, names: [name] },
+    printedCards({ ...metadata, cards: [...metadata.cards, halves] }), route).name;
+  // Another card, and the same card's other face.
+  assert.deepEqual([became(imaged.oracle_id, imaged.faces[0]!.name), became(halves.oracle_id, 'Right')], [imaged.faces[0]!.name, 'Right']);
   const privatePrint = printed.get(imaged.oracle_id)!.image!;
   assert.match(privatePrint, /^\/api\/card-images\/private\/grid\//);
   assert.deepEqual([splitCard.face.image, spModel.stack?.cards[0]?.face.image, spModel.effects?.[0]?.source.image], [privatePrint, privatePrint, privatePrint]);
