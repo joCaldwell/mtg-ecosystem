@@ -185,6 +185,22 @@ fn from_graveyard(node: Option<&Node>) -> bool {
     }
 }
 
+/// The owner of the one graveyard every offered card is in.
+pub(super) fn one_graveyard(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<PlayerId> {
+    let mut owners = d.candidates.iter().map(|row| {
+        let Candidate::Object { object } = row else {
+            return None;
+        };
+        let id = txn.resolve_handle(d.player, object).ok()?;
+        match txn.current(id).ok()?.zone {
+            Zone::Graveyard { owner } => Some(owner),
+            _ => None,
+        }
+    });
+    let first = owners.next()??;
+    owners.all(|owner| owner == Some(first)).then_some(first)
+}
+
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
@@ -586,6 +602,7 @@ pub(super) fn merging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option
     };
     let host = merge::merging(txn, frame).ok().flatten();
     let name = host
+        .filter(|(_, host)| identified_candidate_object(txn, viewer, *host).is_some())
         .and_then(|(_, host)| txn.handle_for(viewer, host).ok())
         .map(|host| object_candidate_text(txn, viewer, &host, false));
     let asked = name.and_then(|name| {
@@ -612,7 +629,14 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
             },
             "Choose",
         ),
-        Some(Arrange { .. }) => ("Order them, top card first", "Set order"),
+        // CR 731.3b: elsewhere the order is one of timestamps, with no top.
+        Some(Arrange { zone, .. }) => (
+            match zone {
+                Zone::Library { .. } | Zone::Graveyard { .. } => "Order them, top card first",
+                _ => "Order them",
+            },
+            "Set order",
+        ),
         Some(EntryCopy { .. }) => ("Choose what to copy", "Copy"),
         // CR 616.1: regeneration or a shield counter replaces the destroy.
         Some(Destroy { .. }) => ("Which effect replaces the destroy?", "Apply"),
@@ -831,8 +855,24 @@ fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
     } else {
         "card"
     };
-    let noun = object_noun(&cost.filter, base).unwrap_or_else(|| Noun::plain(&item));
-    format!("{verb} {}", noun.counted(count, cost.another))
+    let words = |filter: &Pred, item: &str| {
+        let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
+        format!("{verb} {}", noun.counted(count, cost.another))
+    };
+    let bare = words(&cost.filter, &item);
+    if cost.action != ChosenCostAction::Tap {
+        return bare;
+    }
+    // CR 107.5, 701.26a: only an untapped permanent its payer controls.
+    let mut filter = cost.filter.clone();
+    filter.0.insert(0, Atom::Untapped);
+    let untapped = words(&filter, &format!("untapped {item}"));
+    let full = format!("{untapped} you control");
+    [&full, &untapped, &bare]
+        .into_iter()
+        .find(|words| words.chars().count() <= PROMPT_LIMIT)
+        .unwrap_or(&full)
+        .clone()
 }
 
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
