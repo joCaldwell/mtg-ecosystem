@@ -202,10 +202,14 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// rule spends first. CR 601.2h: a plan leaves the other costs payable and
 /// the seat's to choose, and delve, which changes the mana due, gets none.
 /// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
+/// CR 106.12a-b, 702.140e: extra mana is counted only when it is sure, and an
+/// opponent's doubler or a merged creature stops no plan.
 #[test]
 fn payment_advice_pays_what_it_names() {
     let signet = record!("2fda4fe7-8b0c-489c-a000-6d358e614e34");
     let vivid = &[record!("20b32052-f66f-4eb8-b56e-00d531907f19")][..];
+    let flare = record!("97159138-c34b-416e-b079-5c952383a243");
+    let heron = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
     for (cards, board, steps, after) in [
         (
             &[
@@ -374,6 +378,48 @@ fn payment_advice_pays_what_it_names() {
             "any; 0B The Underworld Cookbook; 0H Grizzly Bears; 0B Island*2; 0B Lotus Petal",
             "act 0; pickc 1; settle; act T0", // CR 111.10b
             "chk tap 2=y; chk tap 3=y; chk zone 4=B; chk tok 0=0",
+        ),
+        (
+            &[
+                record!("a3a8a044-283d-443e-bc40-c2f826d70c22"),
+                record!("dbf0ad03-ab31-49d2-89b1-05b45948a61f"),
+                heron,
+            ][..],
+            "any; 0H Grizzly Bears; 0B Forest*2; 1H Dreamtail Heron; 1B Colossal Dreadmaw; 1B Island*4; \
+             1B Mana Reflection; 1B Vorinclex, Voice of Hunger; libs Forest*6",
+            "to_main 1; cast 3; add_cost mutate; t 4; pay 5..=8; choice; inst 0; settle_order; to_main 0; cast 0",
+            "",
+        ),
+        (
+            // One Forest makes {G}, then {G} from each trigger.
+            &[
+                flare,
+                record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+                record!("666af637-9282-4121-962a-048e528f9221"),
+            ][..],
+            "any; 0H Wild Growth; 0H Steel Leaf Champion; 0B Forest; 0B Mana Flare; libs Forest*6",
+            "cast 0; t 2; pay 2; settle; to_main 1; to_main 0; cast 1",
+            "",
+        ),
+        (
+            &[record!("a3a8a044-283d-443e-bc40-c2f826d70c22")][..],
+            "any; 0H Grizzly Bears; 0B Forest; 0B Mana Reflection",
+            "cast 0",
+            "",
+        ),
+        (
+            &[heron, record!("0f1afedd-c60f-454f-b84a-c8117aec0128")][..],
+            "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Colossal Dreadmaw; 0B Island*4; 0B Forest*2; \
+             0B Manabarbs; libs Forest*6",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; order 0,1,2,3; choice; inst 0; settle_order; cast 1",
+            "",
+        ),
+        (
+            // Mana Flare would ask which of the Chamber's two colors to add.
+            &[flare, record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a")][..],
+            "any; 0H Grizzly Bears; 0B Simic Growth Chamber; 0B Forest*2; 1B Mana Flare",
+            "cast 0",
+            "chk tap 1=n",
         ),
     ] {
         let mut g = setup(cards, board);
