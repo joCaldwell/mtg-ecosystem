@@ -138,6 +138,16 @@ fn assert_pool_hidden(cards: &[&str], pools: [(String, u32); 2], ask: &str, decl
     assert_eq!(one, other, "the question leaked the pool");
 }
 
+/// The cards seat 0's open offer to cast is over, as its view shows them; no
+/// other seat is told of the offer.
+fn offered_among(g: &mtg_core::testkit::Game) -> Vec<mtg_core::testkit::VisibleObject> {
+    assert!((1..4).all(|seat| g.observe_seat(seat).decision_context.is_none()));
+    let seen = g.observe_seat(0);
+    let row = |h| seen.view.objects.iter().find(|o| o.handle == h).unwrap();
+    let among = seen.decision_context.unwrap().among;
+    among.into_iter().map(|h| row(h).clone()).collect()
+}
+
 fn checked_decision_labels(
     game: &mtg_core::testkit::Game,
     choice: &mtg_core::testkit::Decision<mtg_core::testkit::Rules>,

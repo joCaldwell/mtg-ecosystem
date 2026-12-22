@@ -15,17 +15,39 @@ const SAGE_OF_THE_BEYOND: &str = record!("fc74f6a6-9064-4e1b-8dc1-446192bbc448")
 const MOROPHON: &str = record!("bf418a2f-e639-4e52-9cad-5a0713a1829b");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 
-fn quote(g: &Game, card: u32) -> ManaCost {
+fn hand_card(g: &Game, card: u32) -> ObjectHandle {
     let oid = &g.state.rules.cards[&CardId(card)].oracle_id;
     let obs = g.observe_seat(0);
-    let handle = &obs
+    let row = obs
         .view
         .objects
         .iter()
         .find(|o| o.zone == Zone::Hand { owner: PlayerId(0) } && &o.oracle_id == oid)
+        .unwrap();
+    row.handle.clone()
+}
+
+fn quote(g: &Game, card: u32) -> ManaCost {
+    g.quote_cast_cost(PlayerId(0), &hand_card(g, card), None)
         .unwrap()
-        .handle;
-    g.quote_cast_cost(PlayerId(0), handle, None).unwrap()
+}
+
+/// The cost the offer to cast a card in hand carries.
+fn offered_cost(g: &Game, card: u32) -> Option<ManaCost> {
+    let mut asked = g.fork();
+    asked.req();
+    let card = hand_card(&asked, card);
+    let action = Action::Cast { card };
+    let seen = asked.observe_seat(0);
+    let offers = seen.decision.unwrap().candidates;
+    let at = (offers.iter()).position(|c| {
+        *c == Candidate::Action {
+            action: action.clone(),
+        }
+    });
+    seen.decision_context.unwrap().candidates[at.unwrap()]
+        .mana
+        .clone()
 }
 
 /// CR 208.2a, 601.2f, 611.3a: cost reductions (power + CDA, dual-subtype deduplication, chosen
@@ -47,6 +69,8 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
     assert_eq!(quote(&g, 1), cost(2, &[G, G]));
     assert_eq!(quote(&g, 2), cost(1, &[G]));
     assert_eq!(quote(&g, 3), cost(0, &[G]));
+    assert_eq!(offered_cost(&g, 1), Some(cost(2, &[G, G])));
+    assert_eq!(offered_cost(&g, 2), None);
     g.checked_recoverable();
 
     // Bosk Banneret reduces Treefolk Shaman once, Shaman once, Dinosaur zero.

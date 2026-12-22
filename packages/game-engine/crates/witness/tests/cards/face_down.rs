@@ -272,7 +272,27 @@ fn manifest_manifest_dread_and_hideaway() {
     );
     exec(
         &mut g,
-        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n; face_up_cost 6; pay 8,9; chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
+        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n",
+    );
+    let events = g.capture_table_events(|g| exec(g, "face_up_cost 6; pay 8,9"));
+    for (seat, events) in events.into_iter().enumerate() {
+        let view = g.observe_seat(seat as u8).view;
+        let ainok = view
+            .objects
+            .iter()
+            .find(|o| o.names == Some(vec!["Ainok Survivalist".into()]));
+        let turned: Vec<_> = (events.into_iter())
+            .filter(|e| matches!(e, VisibleTableEvent::FaceChanged { .. }))
+            .collect();
+        let (object, change) = (
+            ainok.unwrap().handle.clone(),
+            VisibleFaceChange::TurnedFaceUp,
+        );
+        assert_eq!(turned, [VisibleTableEvent::FaceChanged { object, change }]);
+    }
+    exec(
+        &mut g,
+        "chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
     );
     exec(&mut g, "play 10 t=7 pay=11..=14 prio; settle; recover");
     assert!(
@@ -314,7 +334,13 @@ fn manifest_manifest_dread_and_hideaway() {
     exec(
         &mut g,
         "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
-         to_choice; t 4; pass 4; req; chk offer_count=2; land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
+         to_choice; t 4; pass 4; req; chk offer_count=2",
+    );
+    let among = crate::offered_among(&g);
+    assert!(matches!(among.as_slice(), [hidden] if hidden.face_down && hidden.zone == Zone::Exile));
+    exec(
+        &mut g,
+        "land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
          to Main2; chk can_land 10=n",
     );
 }
