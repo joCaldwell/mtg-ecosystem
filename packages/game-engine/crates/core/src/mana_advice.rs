@@ -7,9 +7,9 @@ use mtg_contracts::kir::{
 use mtg_contracts::mana_spend::spend;
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
-    CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout, FunctioningZone,
-    ManaAbility, ManaCost, ManaLandController, ManaProduction, ManaReplacementCondition,
-    ObjectCost, Quantity, StaticEffect, basic_land_color,
+    ActivatedAbility, CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout,
+    FunctioningZone, ManaAbility, ManaCost, ManaLandController, ManaProduction,
+    ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
     GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, TapPick,
@@ -1159,6 +1159,14 @@ impl<'a> ObjectRows<'a> {
             Self::Both(..) => None,
         }
     }
+
+    fn activated(self) -> Option<&'a [ActivatedAbility]> {
+        match self {
+            Self::Template(t) => Some(&t.activated),
+            Self::Active(d) => Some(&d.activated),
+            Self::Both(..) => None,
+        }
+    }
 }
 
 fn printed_mana<'a>(
@@ -1340,10 +1348,8 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
         return None;
     }
     if let Some(token) = &object.token {
-        if let Some(template) = token.mana_template {
-            return Some(ObjectRows::Template(
-                template.to_predefined().printed_abilities(),
-            ));
+        if let Some(token) = token.predefined {
+            return Some(ObjectRows::Template(token.printed_abilities()));
         }
         object.copied_oracle_id.as_ref()?;
     }

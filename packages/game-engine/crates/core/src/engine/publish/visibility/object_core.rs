@@ -341,12 +341,11 @@ fn object_core(
                     .triggered
                     .iter()
                     .all(|ability| triggers_on_mana_tap(ability, |_| Some(())) == Some(false)),
-            mana_template: if recipe
-                && !definition.mana_abilities.is_empty()
+            predefined: if recipe
+                && !(definition.mana_abilities.is_empty() && definition.activated.is_empty())
                 && copy_exceptions.is_empty()
             {
                 mtg_contracts::PredefinedToken::of_definition(definition)
-                    .and_then(mtg_view::VisibleManaTemplate::from_predefined)
             } else {
                 None
             },

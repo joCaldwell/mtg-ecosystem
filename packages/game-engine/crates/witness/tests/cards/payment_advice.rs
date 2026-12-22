@@ -351,6 +351,30 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "",
         ),
+        (
+            &[
+                record!(witness_only "9aace0d3-89e6-4254-b96f-ee3a878f2f91"),
+                record!("c749f23c-40c0-4159-b84c-a70cbb062c14"),
+            ][..],
+            "any; 0B Conqueror's Flail; 0B Grand Abolisher; 0H Grizzly Bears; 0B Forest*4",
+            "use 0 t=1 pay=3,4; chk attach 0=1; cast 2", // CR 101.2, 500.1
+            "",
+        ),
+        (
+            &[record!("7a5dae5f-29ab-4996-b236-c754de8769bc")][..],
+            "any; 0H Ainok Survivalist; 0B Mountain*3",
+            "cast_down 0", // CR 702.37c: {3}, not the hidden card's cost.
+            "",
+        ),
+        (
+            &[
+                record!("37d5c720-d090-44bc-91df-0a7bab79a03e"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0B The Underworld Cookbook; 0H Grizzly Bears; 0B Island*2; 0B Lotus Petal",
+            "act 0; pickc 1; settle; act T0", // CR 111.10b
+            "chk tap 2=y; chk tap 3=y; chk zone 4=B; chk tok 0=0",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -395,6 +419,12 @@ fn payment_advice_pays_what_it_names() {
         "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
     );
     exec(&mut g, "cast 0; req");
+    assert_no_advice(&g, PlayerId(0));
+    // CR 611.3a: haste while you control a Mountain reads the board.
+    let anger = &[record!("eaabd151-2160-4bff-82c0-3fa88659be98")];
+    let board = "any; 0G Anger; 0H Llanowar Elves; 0H Grizzly Bears; 0B Forest; 0B Mountain";
+    let mut g = setup(anger, board);
+    exec(&mut g, "play 1 pay=3; cast 2; req");
     assert_no_advice(&g, PlayerId(0));
 }
 
