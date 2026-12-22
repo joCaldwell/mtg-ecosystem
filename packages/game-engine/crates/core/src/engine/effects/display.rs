@@ -1489,7 +1489,12 @@ where
             bound,
             remaining,
         } => match (&replacement.event, &replacement.change) {
-            (ReplacedEvent::Destroy { .. }, EventChange::Regenerate) => {
+            (
+                ReplacedEvent::Destroy { .. },
+                EventChange::Survive {
+                    regeneration: true, ..
+                },
+            ) => {
                 mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Accent);
                 text = "Regeneration shield".into();
                 if let EffectObjects::One(target) = bound.objects() {

@@ -683,13 +683,26 @@ impl StaticAbility {
     pub fn umbra_armor() -> Self {
         Self::destruction_replacement(
             kir::Scope::attached(kir::Pred(vec![])),
-            kir::EventChange::DestroySource,
+            kir::EventChange::Survive {
+                tap: false,
+                leave_combat: false,
+                destroy: Some(kir::Ref::Source),
+                regeneration: false,
+            },
         )
     }
 
     /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
     pub fn static_regeneration() -> Self {
-        Self::destruction_replacement(kir::Scope::Source, kir::EventChange::Regenerate)
+        Self::destruction_replacement(
+            kir::Scope::Source,
+            kir::EventChange::Survive {
+                tap: true,
+                leave_combat: true,
+                destroy: None,
+                regeneration: true,
+            },
+        )
     }
 
     fn destruction_replacement(object: kir::Scope, change: kir::EventChange) -> Self {

@@ -33,7 +33,6 @@
  {"variant": "EventChange::Tokens", "item": "CAP-242"},
  {"variant": "EventChange::Nothing", "item": "CAP-130"},
  {"variant": "EventChange::Redirect", "item": "AMB-1"},
- {"variant": "EventChange::DestroySource", "item": "AMB-1"},
  {"variant": "ReplacedEvent::DrawCard", "item": "AMB-1"},
  {"variant": "ReplacedEvent::GainLife", "item": "AMB-1"},
  {"variant": "ReplacedEvent::PutCounters", "item": "AMB-1"},

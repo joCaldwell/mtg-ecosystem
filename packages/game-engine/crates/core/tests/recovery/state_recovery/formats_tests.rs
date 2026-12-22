@@ -538,7 +538,7 @@ fn suspended_cast_order() -> Game {
 
 fn stack_target_and_shields() -> Game {
     let mut cat = W.get().clone();
-    let i0 = r#"[{"node":{"do":{"replacement":{"change":{"instead":"regenerate"},"event":{"event":"destroy","object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"}},"uses":{"uses":"next"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#;
+    let i0 = r#"[{"node":{"do":{"replacement":{"change":{"instead":"survive","leave_combat":true,"regeneration":true,"tap":true},"event":{"event":"destroy","object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"}},"uses":{"uses":"next"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#;
     let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
     let sp = [
         ("Unsummon", TargetDomain::BattlefieldPermanent, i0),

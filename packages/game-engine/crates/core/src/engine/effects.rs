@@ -80,7 +80,8 @@ use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
     Cond, EventChange, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
-    Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
+    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until,
+    Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
 
@@ -280,7 +281,7 @@ impl ResolvedEffectKind {
     pub(super) fn footprint_objects(&self) -> EffectObjects<'_> {
         match self {
             Self::Continuous { targets, .. } => EffectObjects::Each(targets),
-            Self::Replacement { .. } => match self.regenerates() {
+            Self::Replacement { .. } => match self.shields() {
                 Some(target) => EffectObjects::One(target),
                 None => EffectObjects::None,
             },
@@ -304,15 +305,17 @@ impl ResolvedEffectKind {
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
     }
-    /// CR 701.19a: the permanent a regeneration shield protects.
-    pub(super) fn regenerates(&self) -> Option<ObjectId> {
+    /// CR 701.19a: the one permanent whose destruction this replaces.
+    pub(super) fn shields(&self) -> Option<ObjectId> {
         match self {
             Self::Replacement {
                 replacement, bound, ..
-            } if replacement.change == EventChange::Regenerate => match bound.objects() {
-                EffectObjects::One(object) => Some(object),
-                _ => None,
-            },
+            } if matches!(replacement.event, ReplacedEvent::Destroy { .. }) => {
+                match bound.objects() {
+                    EffectObjects::One(object) => Some(object),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -320,7 +323,7 @@ impl ResolvedEffectKind {
     /// as that incarnation moves (`regeneration.rs`).
     pub(super) fn ends_with_incarnation(&self) -> Option<ObjectId> {
         match self {
-            Self::Replacement { .. } => self.regenerates(),
+            Self::Replacement { .. } => self.shields(),
             Self::UntapSkip { target, .. } | Self::Copy { target, .. } => Some(*target),
             Self::Continuous { .. }
             | Self::CombatProhibition { .. }

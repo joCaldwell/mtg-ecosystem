@@ -24,7 +24,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
             event: kir::ReplacedEvent::Destroy {
                 object: kir::Scope::one(object),
             },
-            change: kir::EventChange::Regenerate,
+            change: kir::EventChange::Survive {
+                tap: true,
+                leave_combat: true,
+                destroy: None,
+                regeneration: true,
+            },
             then: None,
             uses: kir::ReplacementUses::Next,
         },

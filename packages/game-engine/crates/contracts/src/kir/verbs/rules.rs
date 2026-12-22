@@ -135,10 +135,23 @@ pub enum EventChange {
     Destination { to: Destination },
     /// CR 614.16: other or more tokens are created.
     Tokens { change: TokenChange },
-    /// CR 701.19: tap it, remove its damage and remove it from combat.
-    Regenerate,
-    /// CR 702.89a: remove all damage marked on it and destroy this Aura.
-    DestroySource,
+    /// CR 701.19a-b, 702.89a: the permanent isn't destroyed. Remove all
+    /// damage marked on it, then do each part listed here.
+    Survive {
+        /// Its controller taps it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        tap: bool,
+        /// Remove it from combat.
+        #[serde(default, skip_serializing_if = "is_false")]
+        leave_combat: bool,
+        /// Destroy this permanent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destroy: Option<Ref>,
+        /// CR 701.19c: the effect is a regeneration, which "can't be
+        /// regenerated" stops. It never says what happens to the permanent.
+        #[serde(default, skip_serializing_if = "is_false")]
+        regeneration: bool,
+    },
 }
 
 /// How often, or for how much, a [`Replacement`] applies.
@@ -158,6 +171,21 @@ pub enum ReplacementUses {
 impl ReplacementUses {
     fn is_each(&self) -> bool {
         *self == Self::Each
+    }
+}
+
+impl EventChange {
+    /// CR 701.19a-b: exactly what regenerating a permanent does.
+    pub(crate) fn regenerates(&self) -> bool {
+        matches!(
+            self,
+            Self::Survive {
+                tap: true,
+                leave_combat: true,
+                destroy: None,
+                regeneration: true,
+            }
+        )
     }
 }
 
@@ -215,12 +243,16 @@ impl Replacement {
             return false;
         };
         match self.change {
-            EventChange::Regenerate => *object == Scope::Source,
-            EventChange::DestroySource => {
+            EventChange::Survive {
+                tap: false,
+                leave_combat: false,
+                destroy: Some(Ref::Source),
+                regeneration: false,
+            } => {
                 object.attachment().is_some_and(<[Atom]>::is_empty)
                     && subtypes.iter().any(|subtype| subtype == "Aura")
             }
-            _ => false,
+            _ => self.change.regenerates() && *object == Scope::Source,
         }
     }
 

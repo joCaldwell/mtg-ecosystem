@@ -531,8 +531,8 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         match (&replacement.event, &replacement.change, &replacement.uses) {
             (ReplacedEvent::Move { .. }, ..) => self.audit_resolved_move(replacement, until),
-            (ReplacedEvent::Destroy { object }, EventChange::Regenerate, ReplacementUses::Next)
-                if replacement.then.is_none() =>
+            (ReplacedEvent::Destroy { object }, change, ReplacementUses::Next)
+                if change.regenerates() && replacement.then.is_none() =>
             {
                 if *until != Until::EndOfTurn {
                     return unaudited("destruction replacement duration");
