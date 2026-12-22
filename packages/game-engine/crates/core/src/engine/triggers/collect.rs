@@ -30,15 +30,15 @@ impl RulesTxn {
         tap_witness(self, object, untapped)
     }
 
-    // CR 701.37, 702.37e, 708.8: observe the source after its change,
+    // CR 701.37, 702.37e, 708.8: observe the permanent after its change,
     // with the abilities it now has. Entry abilities do not trigger.
     #[inline]
-    pub(super) fn source_status_witness(
+    pub(super) fn status_witness(
         &self,
         status: mtg_contracts::kir::ObjectStatus,
         object: ObjectId,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        source_status_witness(self, status, object)
+        status_witness(self, status, object)
     }
 
     /// The witness a creation, entry or movement member offers matching:
@@ -146,56 +146,55 @@ fn tap_witness(
     }))
 }
 
-/// Whether a permanent or graveyard card has a tap or untap trigger that
-/// isn't a mana tap, so unobserved taps record no witness.
-fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
+/// Whether a permanent or graveyard card has a trigger, printed or granted,
+/// on an event `watches` accepts, so unobserved events record no witness.
+fn observed(txn: &RulesTxn, watches: impl Fn(&EventPattern) -> bool) -> Result<bool, String> {
     for object in txn.state.rules.objects.values() {
-        if !object.present_on_battlefield() && !matches!(object.zone, Zone::Graveyard { .. }) {
-            continue;
-        }
-        for held in txn.object_triggered_abilities(object.id)? {
-            if held
-                .definition
-                .condition
-                .event_alternatives()
-                .any(|pattern| {
-                    matches!(
-                        pattern,
-                        EventPattern::BecomesTapped {
-                            activator: None,
-                            ..
-                        }
-                    )
-                })
-            {
-                return Ok(true);
-            }
+        if (object.present_on_battlefield() || matches!(object.zone, Zone::Graveyard { .. }))
+            && observes(txn, object.id, &watches)?
+        {
+            return Ok(true);
         }
     }
     Ok(false)
 }
 
-fn source_status_witness(
+fn observes(
+    txn: &RulesTxn,
+    object: ObjectId,
+    watches: impl Fn(&EventPattern) -> bool,
+) -> Result<bool, String> {
+    Ok(txn
+        .object_triggered_abilities(object)?
+        .into_iter()
+        .any(|held| held.definition.condition.event_alternatives().any(&watches)))
+}
+
+fn status_witness(
     txn: &RulesTxn,
     status: mtg_contracts::kir::ObjectStatus,
     object: ObjectId,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let current = txn.current(object)?;
-    Ok((current.present_on_battlefield()
-        && (status!=mtg_contracts::kir::ObjectStatus::FaceUp || current.face_down.is_none())
-        && txn
-            .object_triggered_abilities(object)?
-            .into_iter()
-            .any(|held| {
-                held.definition
-                    .condition
-                    .event_alternatives()
-                    .any(|pattern| matches!(pattern, EventPattern::BecomesStatus {status:expected,..} if *expected==status))
-            }))
-    .then_some(TriggerEventWitness::BecameStatus {status,
-        object,
-        controller: current.controller,
-    }))
+    if !current.present_on_battlefield() {
+        return Ok(None);
+    }
+    let watches = |pattern: &EventPattern| matches!(pattern, EventPattern::BecomesStatus { status: expected, .. } if *expected == status);
+    // CR 708.8: any permanent can watch another turn face up; every other
+    // status is watched by its subject alone.
+    let watched = if status == kir::ObjectStatus::FaceUp {
+        current.face_down.is_none() && observed(txn, watches)?
+    } else {
+        observes(txn, object, watches)?
+    };
+    Ok(if watched {
+        Some(TriggerEventWitness::BecameStatus {
+            status,
+            object: Box::new(txn.object_before(object)?),
+        })
+    } else {
+        None
+    })
 }
 
 fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
@@ -358,7 +357,16 @@ fn collect_triggers(
                 _ => None,
             })
             .peekable();
-        let tap_observed = taps.peek().is_some() && tap_observed(txn)?;
+        let tap_observed = taps.peek().is_some()
+            && observed(txn, |pattern| {
+                matches!(
+                    pattern,
+                    EventPattern::BecomesTapped {
+                        activator: None,
+                        ..
+                    }
+                )
+            })?;
         let mut witnesses = match &occurrence.proposed {
             // CR 508.1f-m/508.2a-b/508.3a/508.4, 603.2c/g: only
             // the completed, validated declaration is an attack event.
@@ -472,17 +480,17 @@ fn collect_triggers(
                 object,
                 change: mtg_contracts::kir::FaceChange::RevealFront,
             } => txn
-                .source_status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
+                .status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
                 .into_iter()
                 .collect(),
             // CR 702.140d: every component's ability triggers.
             ProposedEvent::Mutate { object, .. } => txn
-                .source_status_witness(mtg_contracts::kir::ObjectStatus::Mutated, *object)?
+                .status_witness(mtg_contracts::kir::ObjectStatus::Mutated, *object)?
                 .into_iter()
                 .collect(),
             // CR 603.10: read the grant after the new level takes effect.
             ProposedEvent::SetClassLevel { object, level } => txn
-                .source_status_witness(
+                .status_witness(
                     mtg_contracts::kir::ObjectStatus::ClassLevel(*level),
                     *object,
                 )?
@@ -493,7 +501,7 @@ fn collect_triggers(
                 designation,
                 ..
             } => txn
-                .source_status_witness(
+                .status_witness(
                     mtg_contracts::kir::ObjectStatus::Designated(*designation),
                     *object,
                 )?
@@ -610,7 +618,7 @@ fn collect_triggers(
                 && let Ok(entrant) = txn.current(change.successor)
             {
                 for &half in &entrant.designations.unlocked {
-                    witnesses.extend(txn.source_status_witness(
+                    witnesses.extend(txn.status_witness(
                         mtg_contracts::kir::ObjectStatus::Designated(
                             mtg_contracts::kir::ObjectDesignation::Unlocked { half: half.into() },
                         ),

@@ -208,6 +208,9 @@ pub(super) fn trigger_object_mentions(
             &[("with", Role::Attacked)]
         }
         T::IsDealtDamage(_) => &[("what", Role::Damaged)],
+        T::Variant33(turn) if turn.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
+            &[("what", Role::TurnedFaceUp)]
+        }
         T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
         T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
         T::DealsDamage(event)
