@@ -93,8 +93,8 @@ fn load_player(
     let rules = txn.rules_mut();
     let player = &mut rules.players[usize::from(seat.0)];
     player.life = facts.life.clone();
-    player.poison_counters = facts.poison.clone();
-    player.energy_counters = facts.energy.clone();
+    player.counters = facts.counters.clone();
+    player.counters.retain(|_, amount| some(amount));
     player.temptations = facts.ring_temptations.clone();
     player.upkeeps = PAST_UPKEEPS;
     player.mana = facts.mana.clone();

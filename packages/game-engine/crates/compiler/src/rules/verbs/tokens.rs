@@ -229,21 +229,23 @@ fn amount(
         }
         return board_for_each(cx, for_each, count);
     }
+    // A player's counters go to the shared evaluator below.
+    let on_object = |amount: &ast::Amount| {
+        matches!(amount, ast::Amount::CounterCount(count)
+            if matches!(*count.on, ast::AmountCounterCountOn::ObjectRef(_)))
+    };
     match count {
         ast::Amount::Count(counted) if counted.of.controlled_by.is_some() => {
             named_board_count(cx, &counted.of)
         }
         ast::Amount::Count(counted) => lower_count(counted, cx.context),
-        ast::Amount::CounterCount(_) => source_counter_amount(count),
+        ast::Amount::CounterCount(_) if on_object(count) => {
+            source_counter_amount(count, &PlayerExpr::you(cx.context))
+        }
         // CR 122.1: "N for each counter on this" keeps the source's counter
         // read; any other product goes to the shared evaluator below.
-        ast::Amount::Product(product)
-            if product
-                .factors
-                .iter()
-                .any(|factor| matches!(factor, ast::Amount::CounterCount(_))) =>
-        {
-            source_counter_amount(count)
+        ast::Amount::Product(product) if product.factors.iter().any(on_object) => {
+            source_counter_amount(count, &PlayerExpr::you(cx.context))
         }
         ast::Amount::Fixed(_) => Ok(Amount::Fixed {
             value: fixed_positive_amount(count)?,

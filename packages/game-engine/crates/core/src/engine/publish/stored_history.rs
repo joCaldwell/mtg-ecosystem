@@ -841,8 +841,7 @@ fn sync_visible_player_in_place(
         exile,
         graveyard,
         library_shuffles,
-        poison_counters,
-        energy_counters,
+        counters,
         player,
         status,
         life,
@@ -865,11 +864,8 @@ fn sync_visible_player_in_place(
     if old.temptations != *temptations {
         target.temptations.clone_from(temptations);
     }
-    if old.poison_counters != *poison_counters {
-        target.poison_counters.clone_from(poison_counters);
-    }
-    if old.energy_counters != *energy_counters {
-        target.energy_counters.clone_from(energy_counters);
+    if old.counters != *counters {
+        target.counters.clone_from(counters);
     }
     if old.life != *life {
         target.life.clone_from(life);

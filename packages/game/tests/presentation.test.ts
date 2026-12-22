@@ -40,7 +40,7 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   card.zone = { zone: 'graveyard', owner: 0 };
   changed.state.observation.view.players[0]!.graveyard = [card.handle];
   changed.state.observation.view.players[0]!.life = '9007199254740993';
-  changed.state.observation.view.players[1]!.poison_counters = '9007199254740993';
+  changed.state.observation.view.players[1]!.counters = { poison: '9007199254740993' };
   changed.state.observation.view.players[0]!.mana = { G: '9007199254740993' };
   changed.state.observation.view.players[1]!.restricted_mana = [{ key: 'R:0', color: 'R', amount: '2', label: 'Spend only to cast creature spells', short_label: 'creature spells' }];
   changed.lifecycle = { status: 'resource_paused' };

@@ -10,7 +10,8 @@ impl VerbDesc for Counters {
         match verb {
             Verb::SetClassLevel { .. } => Ok(()),
             Verb::DesignateObjects { on, .. } => walk.set(on),
-            Verb::GiveCounters { player, amount, .. } => {
+            Verb::GiveCounters { player, amount, .. }
+            | Verb::RemovePlayerCounters { player, amount, .. } => {
                 walk.player(player)?;
                 walk.amount(amount)
             }
@@ -269,6 +270,7 @@ impl VerbDesc for Counters {
                 walk.audit_quantity(amount)?;
                 Ok(Tiers::EXECUTES)
             }
+            (Verb::RemovePlayerCounters { .. }, _) => unaudited("player counter removal"),
             // CR 122.5: the recipient is an announced permanent, or the
             // permanent the trigger event names (CR 603.2, 608.2c).
             (
@@ -389,6 +391,7 @@ impl VerbDesc for Counters {
             Verb::SetClassLevel { .. }
             | Verb::DesignateObjects { .. }
             | Verb::GiveCounters { .. }
+            | Verb::RemovePlayerCounters { .. }
             | Verb::TransferCounters { .. }
             | Verb::RemoveCounters { .. } => Ok(()),
             _ => nested_default(verb),
@@ -397,7 +400,7 @@ impl VerbDesc for Counters {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::GiveCounters { .. } => {
+            Verb::GiveCounters { .. } | Verb::RemovePlayerCounters { .. } => {
                 out.insert(Capability::PlayerCountersV1);
             }
             // CR 701.34a.

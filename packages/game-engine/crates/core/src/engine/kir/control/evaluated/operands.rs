@@ -1930,7 +1930,14 @@ fn evaluated_amount(
                 .map_or(&player.life, |last| &last.life)
                 .clone()
         }
-        // CR 122.1: the counters a player has; one who has left has none.
+        // CR 122.1: the counters a player has, or a group's added together;
+        // one who has left has none.
+        Amount::PlayerCounters { player, counter } if player.is_group() => {
+            match txn.evaluated_players(task, player)? {
+                Resolved::Present(players) => txn.player_counter_sum(&players, *counter),
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            }
+        }
         Amount::PlayerCounters { player, counter } => match txn.measured_player(task, player)? {
             Resolved::Present(player) => txn.player_counter_total(player, *counter),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
