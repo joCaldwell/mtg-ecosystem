@@ -48,6 +48,9 @@ export interface FitInput {
    * under one host on any of them: they bound how far the hand grows
    * (grownHand). Absent, as `rows`. */
   readonly table?: { readonly rows: number; readonly tucked: number };
+  /** The front row is attackers come onto the player's board: however wide,
+   * it takes no growth from the hand. */
+  readonly attacked?: boolean;
   /** Choosing an opening hand: large cards in the middle, no battlefield. */
   readonly opening: boolean;
   /** Every player's chip, side by side above the battlefield. */
@@ -351,7 +354,9 @@ export function fitCards(input: FitInput): FitResult {
   const setting = input.rowSetting ?? 'auto';
   const free = unprompted - nominal * RATIO - band;
   const plain = Math.floor((rowShare(free, input.rows.length) - FIT.laneBlock) / RATIO);
-  const rows = setting === 2 || (setting === 'auto' && plain < FIT.readable) ? joinRows(input.rows, 2) : joinRows(input.rows, input.rows.length);
+  const two = setting === 2 || (setting === 'auto' && plain < FIT.readable);
+  const joined = (list: FitInput['rows']) => joinRows(list, two ? 2 : list.length);
+  const rows = joined(input.rows);
   // The shown board and a prompt that comes and goes never resize the hand:
   // every board's rows and a tall prompt bound it.
   const table = input.table ?? { rows: input.rows.length, tucked: Math.max(0, ...input.rows.flat().map((lane) => lane.tucked)) };
@@ -374,8 +379,9 @@ export function fitCards(input: FitInput): FitResult {
   }
   // Whatever else takes room (a reveal, a taller prompt), the hand's growth
   // past FIT.card goes before the board's cards drop under FIT.card, or under
-  // the size a row's width holds them to: a smaller hand gives them no width.
-  const wanted = Math.min(FIT.card, largest(rows, width, Infinity, base));
+  // the size the attackers' row's width alone holds them to.
+  const widest = (list: FitInput['rows']) => largest(joined(list), width, Infinity, base);
+  const wanted = input.attacked && widest(input.rows.slice(1)) >= FIT.card ? Math.min(FIT.card, widest(input.rows)) : FIT.card;
   while (hand.hand > FIT.card && largest(rows, width, board(hand.hand), base) < wanted) hand = handLayout(input, 0, hand.hand - 1);
   const result = { hand: hand.hand, handStep: hand.step, handScroll: hand.scroll };
   let card = largest(rows, width, board(hand.hand), base), gaps = laneGaps(rows, width, card);

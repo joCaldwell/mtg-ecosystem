@@ -407,8 +407,8 @@ export interface PlayTableModel {
   /** Battlefield rows, front (toward the middle) first; lanes in a row sit side by side. */
   readonly battlefield: readonly (readonly PlayLane[])[];
   /** Rows a grown hand leaves room for though `battlefield` may show fewer,
-   * such as an attackers' row that can come any moment: the hand keeps its
-   * size when it does. */
+   * because an attackers' row can come in front any moment: the hand keeps
+   * its size when it does. */
   readonly rowsAhead?: number;
   readonly hand: PlayZone;
   readonly piles: readonly PlayPile[];
