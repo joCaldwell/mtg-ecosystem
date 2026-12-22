@@ -709,7 +709,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                                                     keyword: *keyword,
                                                 }
                                         })
-                                        // CR 702.84a, 702.109a: haste granted at entry.
+                                        // CR 702.109a: haste granted at entry.
                                         || (*keyword == KeywordAbility::Haste && d.source.entry_haste))))
                     });
         if !keywords_valid {

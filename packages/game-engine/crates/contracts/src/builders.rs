@@ -789,20 +789,52 @@ impl ActivatedAbility {
             unreachable!();
         };
         *capture_from = Some(0);
+        let returned = kir::Scope::one(kir::Ref::StepResult {
+            step: 0,
+            role: kir::StepRole::Objects,
+        });
         let program = SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
-            Instruction::act(
-                kir::Verb::Move {
-                    what: kir::SetExpr::One {
-                        object: kir::Ref::Source,
-                    },
-                    to: kir::Destination::BattlefieldWithEffects {
-                        changes: vec![],
-                        haste: true,
-                        exile_on_leave: true,
-                    },
-                },
-                block,
-            ),
+            Instruction::Kernel {
+                source_block: block,
+                node: kir::Node::Seq(vec![
+                    kir::Node::Do(kir::Verb::Move {
+                        what: kir::SetExpr::source(),
+                        to: kir::Destination::Battlefield {
+                            controller: kir::PlayerExpr::you(Context::Activated),
+                            tapped: false,
+                            counters: vec![],
+                            attacking: None,
+                            face_down: None,
+                        },
+                    }),
+                    kir::Node::Do(kir::Verb::Continuous {
+                        what: kir::SetExpr::LiveResult {
+                            step: 0,
+                            zone: kir::ResultZone::Battlefield,
+                            filter: kir::Pred::default(),
+                        },
+                        changes: vec![kir::Change::AddKeywords {
+                            keywords: vec![KeywordAbility::Haste],
+                        }],
+                        until: kir::Until::Indefinite,
+                    }),
+                    kir::Node::Do(kir::Verb::InstallReplacement {
+                        replacement: kir::Replacement::each(
+                            kir::ReplacedEvent::Move {
+                                object: returned,
+                                from: Some(kir::ZoneExpr::Battlefield),
+                                to: None,
+                                cause: None,
+                            },
+                            kir::EventChange::Destination {
+                                to: kir::Destination::exile(),
+                                reveal: false,
+                            },
+                        ),
+                        until: kir::Until::Indefinite,
+                    }),
+                ]),
+            },
             Instruction::Kernel {
                 source_block: block,
                 node: delayed,
@@ -824,8 +856,8 @@ impl ActivatedAbility {
 
     /// CR 113.6m, 400.7: a graveyard or hand ability whose
     /// effect moves this card out of that zone, optionally ("you may"), and
-    /// reads nothing of it afterward but the delayed exile of the object it
-    /// became (CR 702.84a's unearth). From a graveyard, its cost may also be
+    /// reads nothing of it afterward but the object it became, in lasting
+    /// effects and a delayed exile (CR 702.84a's unearth). From a graveyard, its cost may also be
     /// energy, or permanents its owner chooses beside any mana (CR 601.2h).
     /// The card stays in its zone until the ability resolves.
     pub fn moves_own_zone_card(&self) -> bool {
@@ -841,7 +873,7 @@ impl ActivatedAbility {
             && match self.program.instructions.as_slice() {
                 [Instruction::Kernel { node, .. }] => moves_own_card(node),
                 [
-                    Instruction::Kernel { node: first, .. },
+                    first @ Instruction::Kernel { node, source_block },
                     Instruction::Kernel {
                         node:
                             kir::Node::Delayed {
@@ -850,7 +882,17 @@ impl ActivatedAbility {
                             },
                         ..
                     },
-                ] => moves_source(first),
+                ] => {
+                    let start = match node {
+                        kir::Node::Seq(steps) => steps.first(),
+                        _ => Some(node),
+                    };
+                    start.is_some_and(moves_source)
+                        && Instruction::captures_battlefield_move(
+                            std::slice::from_ref(first),
+                            *source_block,
+                        )
+                }
                 _ => false,
             }
     }

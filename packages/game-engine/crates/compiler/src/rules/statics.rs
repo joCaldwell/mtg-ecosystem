@@ -53,11 +53,11 @@ use permissions::{
 };
 use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
-pub(super) use replacement::{Stated, stated_replacement};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{additional_triggers, game_prohibition, player_keywords, player_rule};
 use protection::granted_keywords;
 use replacement::*;
+pub(super) use replacement::{Stated, stated_replacement};
 use scope::{
     and, class_alternatives, graveyard_zone, host_filter_fold, matching, player,
     qualified_condition, scope, static_filter, zoned_scope,

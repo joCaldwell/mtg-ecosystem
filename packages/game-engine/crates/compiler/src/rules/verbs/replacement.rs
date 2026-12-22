@@ -216,9 +216,7 @@ fn lower_move(
                 role: kir::StepRole::Objects,
             },
             Some(_) => return Err(reject("move_subject:result")),
-            None => {
-                referent::permanent(cx, what).map_err(|_| reject("move_subject:ambiguous"))?
-            }
+            None => referent::permanent(cx, what).map_err(|_| reject("move_subject:ambiguous"))?,
         }),
     };
     let from = match event.from.as_deref() {
@@ -271,10 +269,7 @@ impl Stated for StepCx<'_> {
         prevention::objects(self, what, &|detail| step("create-replacement", detail))
     }
 
-    fn recipients(
-        &mut self,
-        to: &[ast::AmountCounterCountOn],
-    ) -> Result<EventRecipients, Failure> {
+    fn recipients(&mut self, to: &[ast::AmountCounterCountOn]) -> Result<EventRecipients, Failure> {
         prevention::recipients(self, to, &|detail| step("create-replacement", detail))
     }
 

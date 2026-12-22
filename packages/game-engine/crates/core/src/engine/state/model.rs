@@ -272,10 +272,6 @@ pub struct Object {
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
-    /// CR 702.84a: this incarnation returned by its unearth ability; it has
-    /// haste and is exiled instead of leaving the battlefield.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::engine) exile_on_leave: bool,
     /// CR 702.109a, 608.3: haste granted to this incarnation by the resolving spell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::engine) entry_haste: bool,

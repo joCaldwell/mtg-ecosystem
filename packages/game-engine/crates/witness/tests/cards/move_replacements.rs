@@ -152,13 +152,13 @@ fn competing_move_replacements_order_and_forged_offer_rejection() {
             .unwrap();
         assert_eq!(dep.destination, Zone::Exile);
         let applied = &dep.redirect.as_ref().unwrap().applied;
-        let rule = |rule| ReplacementKey::Rule { rule };
-        if first == Zone::Exile {
-            assert_eq!(applied, &[rule(MoveRule::ExileOnLeave)]);
-        } else {
-            let both = [MoveRule::Commander, MoveRule::ExileOnLeave].map(rule);
-            assert_eq!(applied, &both);
-        }
+        let (exiled, before) = applied.split_last().unwrap();
+        assert!(matches!(exiled, ReplacementKey::Effect { .. }));
+        let commander = ReplacementKey::Rule {
+            rule: MoveRule::Commander,
+        };
+        let declined = if first == Zone::Exile { 0 } else { 1 };
+        assert_eq!(before, &[commander][..declined]);
         assert_eq!(g.zone(dep.successor), Some(Zone::Exile));
         exec(&mut g, "restore; flag cmd; settle");
         check(&g, "zone 0=C0");

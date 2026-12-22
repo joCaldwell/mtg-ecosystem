@@ -1518,9 +1518,8 @@ fn ability_rows<'a>(
             ));
         }
     }
-    // CR 702.84a, 611.2c: the granted haste applies for as
-    // long as it remains that object, from the moment it entered.
-    // CR 702.109a: a spell can also grant haste on completion.
+    // CR 611.2c, 702.109a: haste a spell grants on completion applies for
+    // as long as it remains that object, from the moment it entered.
     if let Some(o) = current
         && o.id == object
         && o.zone == Zone::Battlefield

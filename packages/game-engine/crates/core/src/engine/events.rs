@@ -352,9 +352,6 @@ pub struct ObjectBefore {
     /// CR 702.30a: `Object::control_upkeeps` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_upkeeps: Option<u64>,
-    /// CR 702.84a: `Object::exile_on_leave` as last known.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub exile_on_leave: bool,
     /// CR 702.109a: `Object::entry_haste` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entry_haste: bool,
@@ -456,7 +453,6 @@ impl ObjectBefore {
             battlefield_entry_turn,
             battlefield_entry_timestamp,
             control_upkeeps,
-            exile_on_leave,
             entry_haste,
             // Derived from the definition and layers, not stored on `Object`.
             keywords: _,
@@ -506,7 +502,6 @@ impl ObjectBefore {
             merged,
             marked_damage,
             deathtouch_damage,
-            exile_on_leave,
             entry_haste,
             attack_ready,
             id: object,
@@ -781,7 +776,8 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
-        entry_effects: Option<(ObjectId, battlefield_entry::EntryEffects)>,
+        /// Source block of a checked CR 611.2e Move on the current task.
+        entry_effect: Option<(ObjectId, u32)>,
     },
 }
 impl<'a> BatchAuthority<'a> {
@@ -795,13 +791,13 @@ impl<'a> BatchAuthority<'a> {
         }
     }
 
-    fn entry_effects(self, entrant: ObjectId) -> battlefield_entry::EntryEffects {
+    fn entry_effect(self, entrant: ObjectId) -> Option<u32> {
         match self {
             Self::BattlefieldEntry {
-                entry_effects: Some((source, effects)),
+                entry_effect: Some((source, block)),
                 ..
-            } if source == entrant => effects,
-            _ => Default::default(),
+            } if source == entrant => Some(block),
+            _ => None,
         }
     }
 

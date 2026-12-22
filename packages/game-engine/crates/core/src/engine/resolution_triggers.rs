@@ -667,25 +667,6 @@ impl RulesTxn {
         register_spell_departure(self, creator, controller, source_facts, movement)
     }
 
-    /// CR 400.7, 608.2h: resolve the move on the bound graveyard source.
-    /// The settled successor, if it entered, is available to later instructions.
-    #[inline]
-    pub(super) fn move_graveyard_source_to_battlefield(
-        &mut self,
-        frame: Resolving,
-        block: u32,
-    ) -> Result<(), String> {
-        move_graveyard_source_to_battlefield(self, frame, block)
-    }
-
-    #[inline]
-    pub(super) fn entry_move_outcome<'a>(
-        entry: &StackInstance,
-        outcome: &'a InstructionOutcome,
-    ) -> Result<Option<&'a MoveOutcome>, String> {
-        entry_move_outcome(entry, outcome)
-    }
-
     #[inline]
     pub(super) fn execute_delayed_trigger(
         &mut self,
@@ -1077,65 +1058,10 @@ fn stamp_opening_hand_turn_owner(txn: &mut RulesTxn, owner: PlayerId) {
         }
     }
 }
-fn move_graveyard_source_to_battlefield(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    block: u32,
-) -> Result<(), String> {
-    let entry = txn.entry(frame.stack_id)?;
-    let source = entry.source_id()?;
-    let actual = if txn.current(source).is_ok_and(|object| {
-        object.zone
-            == (Zone::Graveyard {
-                owner: entry.controller,
-            })
-    }) && !txn.state.rules.tokens.contains_key(&source.card)
-    {
-        let movement = txn.move_object_for(
-            source,
-            Zone::Battlefield,
-            txn.instruction_cause(&frame, block)?,
-        )?;
-        Some(EventFacts {
-            movement: Some(movement),
-            ..Default::default()
-        })
-    } else {
-        None
-    };
-    txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
-}
 fn front_successor(movement: &MoveOutcome) -> bool {
     movement.successor.card == movement.previous.card
         && movement.successor.face.is_front()
         && movement.previous.incarnation.checked_add(1) == Some(movement.successor.incarnation)
-}
-
-fn entry_move_outcome<'a>(
-    entry: &StackInstance,
-    outcome: &'a InstructionOutcome,
-) -> Result<Option<&'a MoveOutcome>, String> {
-    match outcome {
-        InstructionOutcome::Effect { actual: None } => Ok(None),
-        InstructionOutcome::Effect {
-            actual:
-                Some(EventFacts {
-                    movement: Some(movement),
-                    ..
-                }),
-        } if movement.previous == entry.source_id()?
-            && movement.from
-                == (Zone::Graveyard {
-                    owner: entry.controller,
-                })
-            && movement.destination == Zone::Battlefield
-            && movement.redirect.is_none()
-            && front_successor(movement) =>
-        {
-            Ok(Some(movement))
-        }
-        _ => Err("invalid battlefield-entry movement outcome".into()),
-    }
 }
 
 /// CR 400.7j, 603.7c: only the initial move can provide the object.
@@ -1269,12 +1195,7 @@ fn execute_delayed_trigger(
             }
             Some(Capture::Exiled { exiled })
         } else {
-            let landed = if instruction.is_entry_effect_move() {
-                RulesTxn::entry_move_outcome(entry, outcome)?
-            } else {
-                captured_entry(outcome)?
-            };
-            landed.map(|actual| Capture::Moved {
+            captured_entry(outcome)?.map(|actual| Capture::Moved {
                 target: actual.previous,
                 actual: actual.clone(),
             })
@@ -2212,16 +2133,6 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     } else {
                         movement.redirect.is_none()
                             && match producer {
-                                Some((i, _)) if i.is_entry_effect_move() => {
-                                    capture_target == row.card_source()?
-                                        && movement.from
-                                            == (Zone::Graveyard {
-                                                owner: row.controller,
-                                            })
-                                        && row
-                                            .facts()
-                                            .is_some_and(|facts| facts.owner == row.controller)
-                                }
                                 Some((i, _)) => Instruction::captures_battlefield_move(
                                     std::slice::from_ref(i),
                                     i.source_block(),

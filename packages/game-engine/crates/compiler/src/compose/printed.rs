@@ -468,18 +468,20 @@ impl Carriers {
             // A fronted "may" applies to the whole group of permissions for
             // one player from one zone. Keep all other clauses.
             let (at, group): (_, Vec<_>) = match node {
-                ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) => {
-                    ("effects", (group.effects.iter()).map(static_permission).collect())
-                }
-                ast::AbilityNode::Effect(ast::Effect::Simultaneous(group)) => {
-                    ("steps", (group.steps.iter()).map(granted_permission).collect())
-                }
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) => (
+                    "effects",
+                    (group.effects.iter()).map(static_permission).collect(),
+                ),
+                ast::AbilityNode::Effect(ast::Effect::Simultaneous(group)) => (
+                    "steps",
+                    (group.steps.iter()).map(granted_permission).collect(),
+                ),
                 _ => ("", vec![]),
             };
             if let [Some(first), rest @ ..] = group.as_slice()
-                && rest.iter().all(|x| {
-                    x.is_some_and(|x| x.who == first.who && x.from == first.from)
-                })
+                && rest
+                    .iter()
+                    .all(|x| x.is_some_and(|x| x.who == first.who && x.from == first.from))
             {
                 let repeated: Vec<_> = (1..group.len())
                     .map(|i| format!("{path}/{at}/{i}/permission"))

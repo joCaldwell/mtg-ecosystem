@@ -116,8 +116,6 @@ pub enum Destination {
         /// CR 611.2e: fixed changes applied with entry to this incarnation.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<Change>,
-        haste: bool,
-        exile_on_leave: bool,
     },
 }
 

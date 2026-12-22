@@ -24,14 +24,13 @@ pub struct VisibleMoveReplacement {
     pub by: Vec<VisibleMoveReason>,
 }
 
-/// CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other
+/// CR 122.1h finality, 903.9b commander; any other
 /// effect names its source only when this viewer can see it.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleMoveReason {
     Finality,
-    ExileOnLeave,
     Commander,
     Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]

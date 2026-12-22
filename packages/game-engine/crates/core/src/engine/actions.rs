@@ -1010,9 +1010,6 @@ fn validate_resolving_children(
         program.instructions.iter().zip(&frame.outcomes).enumerate()
     {
         txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
-        if instruction.is_entry_effect_move() {
-            RulesTxn::entry_move_outcome(entry, outcome)?;
-        }
     }
     if txn.state.rules.stack.iter().any(|item| item.id == entry.id) {
         let position = txn

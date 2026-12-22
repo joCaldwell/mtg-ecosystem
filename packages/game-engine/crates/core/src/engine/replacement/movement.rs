@@ -89,9 +89,6 @@ impl MoveOffer {
 pub(super) const COMMANDER: ReplacementKey = ReplacementKey::Rule {
     rule: MoveRule::Commander,
 };
-const EXILE_ON_LEAVE: ReplacementKey = ReplacementKey::Rule {
-    rule: MoveRule::ExileOnLeave,
-};
 const FINALITY: ReplacementKey = ReplacementKey::Rule {
     rule: MoveRule::Finality,
 };
@@ -476,14 +473,6 @@ fn move_candidates(
             }
         }
     }
-    if subject.zone == Zone::Battlefield
-        && subject.exile_on_leave
-        && !matches!(destination, Zone::Battlefield | Zone::Exile)
-    {
-        // CR 702.84a, 616.2: a proposal redirected to command still
-        // counts as leaving for a destination other than exile.
-        add(MoveRule::ExileOnLeave, Zone::Exile);
-    }
     // CR 122.1h: one or more finality counters create a single effect.
     if subject.zone == Zone::Battlefield
         && to_graveyard
@@ -789,10 +778,7 @@ pub(in crate::engine) fn paid_move_destination(
             _ => return Ok(false),
         }
     }
-    // CR 702.84a, 616.2: unearth still replaces a departure redirected
-    // anywhere but exile.
-    let complete = before.zone != Zone::Battlefield || !before.exile_on_leave || at == Zone::Exile;
-    Ok(complete && at != proposed && at == redirect.destination)
+    Ok(at != proposed && at == redirect.destination)
 }
 
 /// Where `key`, one of the effects that changed a paid move, puts an object
@@ -815,7 +801,6 @@ fn paid_step(
                     && [Zone::Hand { owner }, Zone::Library { owner }].contains(&at))
                 .then_some(Zone::Command { owner }));
             }
-            &EXILE_ON_LEAVE => return Ok((left && before.exile_on_leave).then_some(Zone::Exile)),
             &FINALITY => {
                 let finality = before.counters.iter().any(|stack| {
                     stack.kind == CounterKind::Finality && stack.count > Quantity::zero()

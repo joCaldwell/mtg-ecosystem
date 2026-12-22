@@ -223,7 +223,10 @@ fn created_replacements_last_as_long_as_stated() {
         ),
         (
             "CR 614.11, 615.8: only the next draw is replaced",
-            &[record!("f1fad5ab-d087-4912-b1b9-42733fa34707"), record!("36cd2364-d113-47d1-b2c4-b088d9eb88dd")],
+            &[
+                record!("f1fad5ab-d087-4912-b1b9-42733fa34707"),
+                record!("36cd2364-d113-47d1-b2c4-b088d9eb88dd"),
+            ],
             "any; 0B Words of Worship; 0B Plains; 0B Island; 0H Brainstorm; libs Island*9",
             "use 0 pay=1; settle; cast 3; pay 2; choice",
             "life 0=45; hand 0=2",

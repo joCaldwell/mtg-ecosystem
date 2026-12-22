@@ -1017,7 +1017,7 @@ impl<'a> Evaluated<'a> {
 
 impl Verb {
     /// CR 611.2e: the targeted move creates these fixed changes on its
-    /// actual entrant. The source move has separate unearth obligations.
+    /// actual entrant.
     pub fn entry_changes(&self) -> Option<&[Change]> {
         match self {
             Self::Move {
@@ -1025,7 +1025,7 @@ impl Verb {
                     SetExpr::One {
                         object: Ref::Target { .. },
                     },
-                to: Destination::BattlefieldWithEffects { changes, .. },
+                to: Destination::BattlefieldWithEffects { changes },
             } if !changes.is_empty() => Some(changes),
             _ => None,
         }
@@ -1184,12 +1184,6 @@ impl Verb {
             )),
             // CR 608.2n: spell_departure handles the resolving spell
             // before evaluation. An ability moves its source normally.
-            Self::Move {
-                what: SetExpr::One {
-                    object: Ref::Source,
-                },
-                to: Destination::BattlefieldWithEffects { .. },
-            } => None,
             Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
             Self::Discard {
                 player,

@@ -1043,7 +1043,7 @@ impl Beat {
     }
 }
 
-/// CR 122.1h, 702.84a, 903.9b name their rule. An effect's source goes
+/// CR 122.1h, 903.9b name their rule. An effect's source goes
 /// through the decision wording's mapping and the viewer's handles.
 fn move_reason(
     before: &RulesTxn,
@@ -1054,7 +1054,6 @@ fn move_reason(
     let effect = match *key {
         ReplacementKey::Rule { rule } => match rule {
             MoveRule::Finality => return VisibleMoveReason::Finality,
-            MoveRule::ExileOnLeave => return VisibleMoveReason::ExileOnLeave,
             MoveRule::Commander => return VisibleMoveReason::Commander,
             MoveRule::StackDeparture { .. }
             | MoveRule::Buyback { .. }

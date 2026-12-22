@@ -204,7 +204,15 @@ fn push_step_instruction(
         // either order: the trigger stays an instruction of its own.
         let ends = match instruction.verb() {
             Some(kir::Verb::InstallReplacement { .. }) => (program.instructions.iter())
-                .rposition(|i| !matches!(i, Instruction::Kernel { node: kir::Node::Delayed { .. }, .. }))
+                .rposition(|i| {
+                    !matches!(
+                        i,
+                        Instruction::Kernel {
+                            node: kir::Node::Delayed { .. },
+                            ..
+                        }
+                    )
+                })
                 .map_or(from, |last| last.max(from) + 1),
             _ => program.instructions.len(),
         };

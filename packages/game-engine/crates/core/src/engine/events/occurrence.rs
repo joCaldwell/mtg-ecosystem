@@ -663,7 +663,7 @@ fn apply_occurrence_leaf(
             else {
                 return Err("library movement invariant".into());
             };
-            // CR 614.1a: a replacement (unearth's exile) can divert the
+            // CR 614.1a: a replacement (an installed exile) can divert the
             // move. CR 731.3a, 903.9c: a merged permanent's cards that
             // reached the library go there together, in their owner's order.
             if movement.destination == (Zone::Library { owner }) {
@@ -1339,7 +1339,6 @@ fn apply_occurrence_leaf(
                     accepted: entry.accepted,
                     attached_to: entry.attached_to,
                     resolving_spell: authority.resolving_spell(*object),
-                    effects: authority.entry_effects(*object),
                     attacking: entry.attacking,
                     face_down: entry.face_down,
                     exiled_face_down: entry.exiled_face_down,
@@ -1390,8 +1389,7 @@ fn apply_occurrence_leaf(
             // CR 611.2e: ETB observers see the effect and the successful
             // entry together. A redirect has no battlefield recipient.
             let effect = authority
-                .entry_effects(*object)
-                .characteristic_block
+                .entry_effect(*object)
                 .filter(|_| movement.destination == Zone::Battlefield)
                 .map(|block| effects::entry_effect(_txn, movement.successor, block))
                 .transpose()?;

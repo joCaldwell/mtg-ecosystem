@@ -305,7 +305,6 @@ pub enum MoveRule {
     Rebound {
         stack: StackId,
     },
-    ExileOnLeave,
     /// CR 122.1h: a finality counter exiles it instead.
     Finality,
     Commander,

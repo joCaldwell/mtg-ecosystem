@@ -287,7 +287,7 @@ fn facts(
     let entries = authority.entry_overrides();
     let entry_effect = events.iter().any(|event| {
         matches!(event, ProposedEvent::Move { object, .. }
-        if authority.entry_effects(*object).characteristic_block.is_some())
+        if authority.entry_effect(*object).is_some())
     });
     let mut damage_sources = vec![];
     let effects_event = entry_effect
@@ -870,14 +870,15 @@ fn commit_ordered_payment_batch(
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
 }
 
-/// CR 400.7, 608.2b, 611.2e: only the Move for this exact card can
-/// affect its successor. An immediate step still has its Resolve frame.
+/// CR 400.7, 608.2b, 611.2e: the card a Move changes as it enters, and the
+/// Move's source block. Only the Move for this exact card can affect its
+/// successor. An immediate step still has its Resolve frame.
 /// A saved entry choice resumes at the same instruction via Kernel.
-fn entry_effects(
+fn entry_effect(
     txn: &RulesTxn,
     cause: &BatchCause,
     events: &[&ProposedEvent],
-) -> Result<Option<(ObjectId, battlefield_entry::EntryEffects)>, String> {
+) -> Result<Option<(ObjectId, u32)>, String> {
     use mtg_contracts::kir::{Destination, Ref, SetExpr};
     let Some(ProposedEvent::Move {
         object,
@@ -894,8 +895,8 @@ fn entry_effects(
     let entry = txn.entry(frame.stack_id)?;
     let Some(
         kernel!(Move {
-        what: SetExpr::One { object: subject },
-        to: Destination::BattlefieldWithEffects { haste, exile_on_leave, changes },
+        what: SetExpr::One { object: Ref::Target { slot } },
+        to: Destination::BattlefieldWithEffects { .. },
     } @ block),
     ) = txn
         .program_for(entry)?
@@ -908,28 +909,13 @@ fn entry_effects(
         return Err("unbound entry effects".into());
     }
     let from = txn.current(*object)?.zone;
-    match subject {
-        Ref::Source
-            if events.len() == 1
-                && entry.source_id()? == *object
-                && from
-                    == (Zone::Graveyard {
-                        owner: entry.controller,
-                    }) => {}
-        Ref::Target { slot }
-            if txn.bound_object_target(entry, *slot as usize) == Some(object)
-                && frame.legal_targets.get(*slot as usize) == Some(&true)
-                && matches!(from, Zone::Graveyard { .. }) => {}
-        _ => return Err("entry effects require the resolving move's card".into()),
+    if txn.bound_object_target(entry, *slot as usize) != Some(object)
+        || frame.legal_targets.get(*slot as usize) != Some(&true)
+        || !matches!(from, Zone::Graveyard { .. })
+    {
+        return Err("entry effects require the resolving move's card".into());
     }
-    Ok(Some((
-        *object,
-        battlefield_entry::EntryEffects {
-            haste: *haste,
-            exile_on_leave: *exile_on_leave,
-            characteristic_block: (!changes.is_empty()).then_some(*block),
-        },
-    )))
+    Ok(Some((*object, *block)))
 }
 
 fn commit_batch_inner(
@@ -1039,7 +1025,7 @@ fn commit_batch_inner(
         }
         _ => None,
     };
-    let entry_effects = entry_effects(txn, &cause, &events)?;
+    let entry_effect = entry_effect(txn, &cause, &events)?;
     if payment
         .iter()
         .flatten()
@@ -1102,13 +1088,13 @@ fn commit_batch_inner(
         } else if !entry_override.is_empty()
             || land.is_some()
             || resolving_spell.is_some()
-            || entry_effects.is_some()
+            || entry_effect.is_some()
         {
             BatchAuthority::BattlefieldEntry {
                 entries: entry_override,
                 land,
                 resolving_spell,
-                entry_effects,
+                entry_effect,
             }
         } else if rooms::unlock_batch(&cause, &events) {
             BatchAuthority::Unlock

@@ -406,7 +406,6 @@ impl Export<'_> {
             battlefield_entry_turn,
             transforms,
             marked_damage,
-            exile_on_leave,
             entry_haste,
             attack_ready,
             id,
@@ -536,7 +535,7 @@ impl Export<'_> {
         if entry_selection.is_some() && remembered.is_none() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        if *exile_on_leave || *entry_haste {
+        if *entry_haste {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
         // CR 800.4m: it lasts until that player's turn would have begun.

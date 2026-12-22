@@ -63,21 +63,12 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) accepted: Option<bool>,
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
-    pub(super) effects: EntryEffects,
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
     /// CR 708.3: apply face-down values before entry.
     pub(super) face_down: Option<FaceDown>,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct EntryEffects {
-    /// Source block of a checked CR 611.2e Move on the current task.
-    pub(super) characteristic_block: Option<u32>,
-    pub(super) haste: bool,
-    pub(super) exile_on_leave: bool,
 }
 
 /// CR 707.9e: the last copy rule's added counters and whether it enters
@@ -388,8 +379,7 @@ fn new_zone_object(
         marked_damage: Quantity::zero(),
         attack_ready: false,
         deathtouch_damage: false,
-        exile_on_leave: modifiers.effects.exile_on_leave,
-        entry_haste: modifiers.effects.haste,
+        entry_haste: false,
     }
 }
 fn prospective_entry(

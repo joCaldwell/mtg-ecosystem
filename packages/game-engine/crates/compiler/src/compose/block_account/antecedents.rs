@@ -670,11 +670,7 @@ impl Walker<'_> {
             return Some(bound_var(&subject));
         }
         self.out.iter().find_map(|entry| match entry {
-            RefEntry::Ref(row)
-                if row.path == subject =>
-            {
-                Some(row.r#ref.as_ref().clone())
-            }
+            RefEntry::Ref(row) if row.path == subject => Some(row.r#ref.as_ref().clone()),
             _ => None,
         })
     }

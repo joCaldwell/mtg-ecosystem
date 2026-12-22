@@ -17,19 +17,6 @@ pub enum Instruction {
 }
 
 impl Instruction {
-    /// CR 702.84a: the source form of a move with entry effects.
-    pub fn is_entry_effect_move(&self) -> bool {
-        matches!(
-            self.verb(),
-            Some(kir::Verb::Move {
-                what: kir::SetExpr::One {
-                    object: kir::Ref::Source
-                },
-                to: kir::Destination::BattlefieldWithEffects { .. },
-            })
-        )
-    }
-
     /// CR 400.7j, 603.7c: the delayed body follows one battlefield
     /// move and any effects created on the way, joined or separate.
     pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {

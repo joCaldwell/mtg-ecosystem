@@ -201,7 +201,6 @@ impl RulesTxn {
                         merged: Vec::new(),
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
-                        exile_on_leave: false,
                         entry_haste: false,
                         attack_ready: c.zone == Zone::Battlefield,
                         id: ObjectId {

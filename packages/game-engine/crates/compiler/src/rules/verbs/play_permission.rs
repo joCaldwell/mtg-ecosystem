@@ -214,9 +214,7 @@ fn from_graveyard(
         }
         (Some(_), ast::ObjectRef::Each(group))
             if match action {
-                kir::PlayAction::Cast => {
-                    group.filter.cls == Some(ast::ObjectFilterCls::Spell)
-                }
+                kir::PlayAction::Cast => group.filter.cls == Some(ast::ObjectFilterCls::Spell),
                 // CR 305.1: "play lands".
                 kir::PlayAction::Play => {
                     crate::operands::present_fields(&group.filter) == ["types"]

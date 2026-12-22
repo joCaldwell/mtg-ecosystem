@@ -233,7 +233,6 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,
-        exile_on_leave: o.exile_on_leave,
         entry_haste: o.entry_haste,
         keyword_timestamp: o.keyword_timestamp,
         keyword_rank: o.keyword_rank,

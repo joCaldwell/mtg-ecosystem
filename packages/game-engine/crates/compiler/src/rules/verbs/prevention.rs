@@ -21,7 +21,9 @@ fn this_turn(duration: &ast::Duration) -> Result<kir::Until, Failure> {
     }
 }
 
-pub(super) fn each_or_next(occurrence: ast::EffectCreateDelayedTriggerOccurrence) -> ReplacementUses {
+pub(super) fn each_or_next(
+    occurrence: ast::EffectCreateDelayedTriggerOccurrence,
+) -> ReplacementUses {
     match occurrence {
         ast::EffectCreateDelayedTriggerOccurrence::Each => ReplacementUses::Each,
         ast::EffectCreateDelayedTriggerOccurrence::Next => ReplacementUses::Next,
