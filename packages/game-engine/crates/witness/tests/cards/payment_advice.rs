@@ -256,6 +256,7 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
         record!("3d960d33-623a-4415-ae00-f8cffbc15f5a"),
     ];
+    let vernal = record!("bf30b8ae-0125-4a00-bae8-ac1aa7703a08");
     let reads_power = [
         record!("1d725121-e50c-42f0-9128-56802f07c89e"),
         record!("75564721-e4e9-463a-b49e-f0c7cd6f53a7"),
@@ -594,6 +595,23 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "chk tap 3=n",
         ),
+        (
+            // CR 111.3, 611.3a: the Elemental's power counts creatures.
+            &[vernal][..],
+            "any; 0H Vernal Sovereign; 0H Grizzly Bears; 0B Forest*4; 0B Plains*4",
+            "play 0 pay=2,3,4,6,7,8; chk tok 0=1; cast 1",
+            "",
+        ),
+        (
+            // CR 613.1f: text that a Soldier lost, or never had, moves nothing.
+            &[
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0"),
+            ][..],
+            "any; 0H Raise the Alarm; 0H Grizzly Bears; 0B Plains*2; 0B Forest*2; 1B Humility",
+            "play 0 pay=2,3; cast 1",
+            "",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -686,6 +704,29 @@ fn payment_advice_pays_what_it_names() {
     let mut g = setup(&doubled, board);
     exec(&mut g, "cast 0; req");
     assert_no_advice(&g, PlayerId(0));
+    // CR 605.3b, 611.3a: power that may move, a token's or a card's, leaves
+    // out the creature whose mana reads it. The Caves' damage shrinks the Soul.
+    for (cards, board, steps) in [
+        (
+            &[vernal, record!("5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0")][..],
+            "any; 0H Vernal Sovereign; 0H Grizzly Bears; 0B Forest*4; 0B Plains*3; 0B Ilysian Caryatid",
+            "play 0 pay=2,3,4,6,7,8; chk tok 0=1; cast 1; req",
+        ),
+        (
+            &[
+                record!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b"),
+                record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
+                record!("5be6f245-31cf-4294-ace0-ca6ce3463fed"),
+                record!(witness_only "4d211447-9f18-4d23-8f19-cdf6ad3c68ba"),
+            ][..],
+            "any; life 0=4; 0H Palace Guard; 0B Caves of Koilos; 0B Raucous Audience; 0B Soul of Eternity",
+            "cast 0; req",
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, steps);
+        assert_no_advice(&g, PlayerId(0));
+    }
     let mut g = setup(
         &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
         "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
