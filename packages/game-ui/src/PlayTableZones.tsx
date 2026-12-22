@@ -298,10 +298,12 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   // The top card is the pointer's card, as any card on the table is: again
   // when another takes its place under a resting pointer, and after a drop
   // once the pointer moves on (a drop brings no enter here).
-  const button = useRef<HTMLButtonElement>(null), heard = useRef<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  // Set while a mouse or pen is over the pile: a tap leaves `:hover` behind.
+  const pointer = useRef<{ heard?: string } | null>(null);
   const enter = (element: HTMLElement) => {
-    if (!top || dragQuiet(element)) return;
-    heard.current = top.id;
+    if (!top || !pointer.current || dragQuiet(element)) return;
+    pointer.current.heard = top.id;
     play.hover(top, element);
   };
   useLayoutEffect(() => { if (button.current?.matches(':hover')) enter(button.current); }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -332,9 +334,9 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         const box = e.currentTarget.getBoundingClientRect();
         if (openMenu(e.currentTarget, box.left + box.width / 2, box.top + box.height / 2)) e.preventDefault();
       }}
-      onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
-      onPointerMove={(e) => { if (e.pointerType !== 'touch' && heard.current !== top?.id) enter(e.currentTarget); }}
-      onPointerLeave={() => { heard.current = null; if (top) play.hover(null, null); }}>
+      onPointerEnter={(e) => { if (e.pointerType !== 'touch') { pointer.current = {}; enter(e.currentTarget); } }}
+      onPointerMove={(e) => { if (e.pointerType !== 'touch' && (pointer.current ??= {}).heard !== top?.id) enter(e.currentTarget); }}
+      onPointerLeave={() => { pointer.current = null; if (top) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>
           <PlayFaceView face={top.face} textOnly={text} />

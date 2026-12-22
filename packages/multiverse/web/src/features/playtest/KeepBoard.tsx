@@ -20,7 +20,8 @@ export async function notNow(gameId: string): Promise<string | null> {
 
 /** The game's board as the playtest would take it now, or why it can't. */
 async function plan(gameId: string, deckId: number, round: () => number | null): Promise<Plan | string> {
-  const [{ board }, held] = await Promise.all([api.gameBoard(gameId), api.getPlaytest(deckId)]);
+  // The round as the board arrives: the game goes on while the rest is read.
+  const [{ board, at }, held] = await Promise.all([api.gameBoard(gameId).then(({ board }) => ({ board, at: round() })), api.getPlaytest(deckId)]);
   if (board.state === "not_now") return NOT_NOW[board.reason];
   const playtest = "playtest" in held ? held.playtest : null;
   if (!playtest) return "This deck's playtest is gone, so there is nowhere to keep the board.";
@@ -33,7 +34,7 @@ async function plan(gameId: string, deckId: number, round: () => number | null):
   const printings: Record<string, TokenPrinting[]> = Object.assign({}, ...made.map(({ creators }) => creators));
   const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export,
     // The log's round may be past a board from before the error.
-    round: board.before_error ? null : round(), cards: Object.fromEntries(cards), printings,
+    round: board.before_error ? null : at, cards: Object.fromEntries(cards), printings,
     decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), game: gameId, newId: () => crypto.randomUUID() });
   return { board, playtest, ...kept };
 }
