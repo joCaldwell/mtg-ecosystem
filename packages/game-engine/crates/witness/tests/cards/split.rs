@@ -48,6 +48,9 @@ fn rooms() {
     let cards = [
         record!("4122720b-cad9-4ebb-b458-be71411c21e3"),
         record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
+        record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5"),
+        record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b"),
+        record!("a9b08567-398a-46ba-b0e8-ade65fec83c6"),
     ];
     let mut g = setup(
         &cards,
@@ -88,52 +91,32 @@ fn rooms() {
         ),
     ]);
 
-    // CR 707.2, 709.5, 731.2a: an animated Room has its open doors' names on top
-    // of a mutated card, and only the other card's name as a copy or under one.
+    // CR 707.2, 709.5, 731.2a: copied or merged over, a Room loses its doors' names.
     let mut g = setup(
-        &[
-            cards[0],
-            record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5"),
-            record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b"),
-            record!("a9b08567-398a-46ba-b0e8-ade65fec83c6"),
-        ],
-        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Mountain*5; 0B Swamp*9; 0B Island*6",
+        &cards,
+        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Swamp*9; 0B Island*6; 0B Mountain*8",
     );
+    let merge = |c, t, pay, i| {
+        format!("cast {c}; add_cost mutate; t {t}; pay {pay}; choice; inst {i}; settle_order")
+    };
+    let copy = "act_grant 3; t 8; pay 18..=20; settle".into();
+    let open = "cast_back 3; pay 24..=28; settle; unlock_left 3; pay 29..=31; settle";
+    exec(&mut g, open);
     for (script, room, names) in [
-        (
-            "cast 4; add_cost mutate; t 2; pay 14..=16; choice; inst 1; settle_order",
-            2,
-            vec![],
-        ),
-        (
-            "cast_back 3; pay 9..=13; settle; cast 5; add_cost mutate; t 3; pay 17..=19; choice; inst 1; settle_order",
-            3,
-            vec!["Shattered Yard"],
-        ),
-        (
-            "act_grant 3; t 8; pay 23..=25; settle",
-            3,
-            vec!["Grizzly Bears"],
-        ),
-        (
-            "cast 6; add_cost mutate; t 3; pay 20..=22; choice; inst 0; settle_order",
-            3,
-            vec!["Insatiable Hemophage"],
-        ),
+        (merge(4, 2, "9..=11", 1), 2, ""),
+        (merge(5, 3, "12..=14", 1), 3, "Glassworks, Shattered Yard"),
+        (copy, 3, "Grizzly Bears"),
+        (merge(6, 3, "15..=17", 0), 3, "Insatiable Hemophage"),
     ] {
-        exec(&mut g, script);
+        exec(&mut g, &script);
         let handle = g.handle_for(PlayerId(0), g.obj(room)).unwrap();
         let objects = g.observe_seat(0).view.objects;
-        let room = objects.into_iter().find(|o| o.handle == handle).unwrap();
-        assert_eq!(room.names.unwrap(), names);
+        let room = objects.iter().find(|o| o.handle == handle).unwrap();
+        assert_eq!(room.names.as_ref().unwrap().join(", "), names);
     }
     exec(&mut g, "act_grant 3; req");
     let labels = g.observe_seat(0).decision_context.unwrap().candidates;
-    assert!(
-        labels
-            .iter()
-            .any(|c| c.text == "Glassworks // Shattered Yard")
-    );
+    assert!((labels.iter()).any(|c| c.text == "Glassworks // Shattered Yard"));
 }
 
 /// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
