@@ -18,14 +18,26 @@ pub enum ReplacementOrigin {
 pub enum TokenChange {
     /// "twice/three times that many of those tokens"
     Multiply { factor: Quantity },
-    /// "that many [recipe] are created instead": each matching token becomes
-    /// one of the recipe, entering as the replaced one would (CR 614.6).
-    Substitute { recipe: Box<crate::TokenRecipe> },
+    /// "that many [recipe] are created instead", "instead create one of
+    /// each": each matching token becomes one of every recipe, entering as
+    /// the replaced one would (CR 614.6).
+    Substitute { recipes: Vec<crate::TokenRecipe> },
     /// "those tokens plus [count] [recipe] are created instead".
     Augment {
         recipe: Box<crate::TokenRecipe>,
         count: TokenAugmentCount,
     },
+}
+
+impl TokenChange {
+    /// The recipes it creates tokens from.
+    pub fn recipes(&self) -> &[crate::TokenRecipe] {
+        match self {
+            Self::Multiply { .. } => &[],
+            Self::Substitute { recipes } => recipes,
+            Self::Augment { recipe, .. } => std::slice::from_ref(recipe),
+        }
+    }
 }
 
 /// The number of tokens a [`TokenChange::Augment`] adds.
@@ -56,6 +68,20 @@ pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
 /// only cards; a token's entry is its creation.
 pub(in crate::kir) fn uncast_entrant(filter: &Pred) -> bool {
     filter.0.contains(&Atom::NotToken) && move_subject(filter)
+}
+
+/// CR 111.3-111.4: a proposed token is read by its recipe's types only.
+fn created_kind(atom: &Atom) -> bool {
+    match atom {
+        Atom::Type { .. } | Atom::Subtype { .. } => true,
+        Atom::AnyOf { alternatives } => {
+            !alternatives.is_empty()
+                && alternatives
+                    .iter()
+                    .all(|kind| !kind.0.is_empty() && kind.0.iter().all(created_kind))
+        }
+        _ => false,
+    }
 }
 
 /// The replacements a static ability may state.
@@ -189,9 +215,7 @@ pub(in crate::kir) fn counted_change(
         }
         (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
             validate_token_change(change)?;
-            tokens
-                .iter()
-                .all(|atom| matches!(atom, Atom::Type { .. } | Atom::Subtype { .. }))
+            tokens.iter().all(created_kind)
         }
         (event, EventChange::Amount { change }) => {
             change.validate().is_ok()
@@ -320,31 +344,33 @@ fn move_functions(
 /// one is checked as a created token's abilities.
 fn validate_token_change(change: &TokenChange) -> Result<(), String> {
     let invalid = |reason| Err(format!("cell:static:replacement:tokens:{reason}"));
-    let recipe = match change {
+    match change {
         TokenChange::Multiply { factor } if *factor < Quantity::from(2) => {
             return invalid("factor");
         }
-        TokenChange::Multiply { .. } => return Ok(()),
         TokenChange::Augment {
             count: TokenAugmentCount::Fixed { amount },
             ..
         } if *amount < Quantity::from(1) || amount.to_u32().is_none() => {
             return invalid("count");
         }
-        TokenChange::Substitute { recipe } | TokenChange::Augment { recipe, .. } => recipe,
-    };
-    recipe.validate().map_err(|e| format!("cell:static:{e}"))?;
-    if !recipe.evaluated() {
-        return invalid("recipe");
+        TokenChange::Substitute { recipes } if recipes.is_empty() => return invalid("recipe"),
+        _ => {}
     }
-    let abilities = &recipe.abilities;
-    if !(abilities.mana_abilities.is_empty()
-        && abilities.activated.is_empty()
-        && abilities.triggered.is_empty()
-        && abilities.static_abilities.is_empty())
-    {
-        super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))
-            .map_err(|e| format!("cell:static:{e:?}"))?;
+    for recipe in change.recipes() {
+        recipe.validate().map_err(|e| format!("cell:static:{e}"))?;
+        if !recipe.evaluated() {
+            return invalid("recipe");
+        }
+        let abilities = &recipe.abilities;
+        if !(abilities.mana_abilities.is_empty()
+            && abilities.activated.is_empty()
+            && abilities.triggered.is_empty()
+            && abilities.static_abilities.is_empty())
+        {
+            super::super::tiers::token_ability_tiers(&recipe.definition(String::new()))
+                .map_err(|e| format!("cell:static:{e:?}"))?;
+        }
     }
     Ok(())
 }

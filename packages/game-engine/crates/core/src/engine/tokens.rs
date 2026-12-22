@@ -1332,7 +1332,7 @@ fn replacement_made(
     key: copiable_identity::ValuesKey,
     created: &TokenRecipe,
 ) -> Result<bool, String> {
-    use mtg_contracts::kir::{EventChange, Replacement, StaticEffect, StaticRule, TokenChange};
+    use mtg_contracts::kir::{EventChange, Replacement, StaticEffect, StaticRule};
     Ok(txn
         .face_definition(key)?
         .static_abilities
@@ -1343,17 +1343,12 @@ fn replacement_made(
                     StaticRule::Replacement {
                         replacement:
                             Replacement {
-                                change:
-                                    EventChange::Tokens {
-                                        change:
-                                            TokenChange::Substitute { recipe }
-                                            | TokenChange::Augment { recipe, .. },
-                                    },
+                                change: EventChange::Tokens { change },
                                 ..
                             },
                     },
                 ..
-            } => recipe.made(created),
+            } => change.recipes().iter().any(|recipe| recipe.made(created)),
             _ => false,
         }))
 }

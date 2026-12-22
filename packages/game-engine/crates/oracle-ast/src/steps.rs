@@ -1708,6 +1708,7 @@ rewrite! { CopyModificationAbilities, |this, path, f| { at(path, "abilities", |p
 rewrite! { TokenSpecCopyOf, |this, path, f| { at(path, "copyOf", |path| this.copy_of.rewrite(path, f))?; at(path, "modifications", |path| this.modifications.rewrite(path, f))?; at(path, "attackingDefender", |path| this.attacking_defender.rewrite(path, f))?; at(path, "blocking", |path| this.blocking.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceAugmentTokens, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "token", |path| this.token.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceReplaceTokenSpec, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "token", |path| this.token.rewrite(path, f))?; Ok(()) } }
+rewrite! { ReplacementInstructionReplaceReplaceTokenSpecs, |this, path, f| { at(path, "tokens", |path| this.tokens.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceReduceLifeTo, |this, path, f| { at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceRollAndIgnoreChange, |this, path, f| { at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
 rewrite! { ReplacementInstructionReplaceRollAndIgnoreIgnoreChosen, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
@@ -2203,7 +2204,7 @@ rewrite! { ReplacementInstructionReplaceRollAndIgnoreIgnore, |this, path, f| mat
 rewrite! { ManaProduction, |this, path, f| match this { ManaProduction::TriggerEventColor(member) => member.rewrite(path, f), ManaProduction::Choice(member) => member.rewrite(path, f), ManaProduction::ChosenColor(member) => member.rewrite(path, f), ManaProduction::AnyColor(member) => member.rewrite(path, f), ManaProduction::DifferentColors(member) => member.rewrite(path, f), ManaProduction::ColorAmong(member) => member.rewrite(path, f), ManaProduction::EachColorAmong(member) => member.rewrite(path, f), ManaProduction::AnyType(member) => member.rewrite(path, f), ManaProduction::AnyOneColor(member) => member.rewrite(path, f), ManaProduction::CommanderColor(member) => member.rewrite(path, f), ManaProduction::Combination(member) => member.rewrite(path, f), ManaProduction::ScaledSymbol(member) => member.rewrite(path, f), ManaProduction::What(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ReplacementInstructionReplaceManaTypeType, |this, path, f| match this { ReplacementInstructionReplaceManaTypeType::Choice(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { BattlefieldEntryModifiersAttacking, |this, path, f| match this { BattlefieldEntryModifiersAttacking::Defender(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::ModifyQuantity(member) => member.rewrite(path, f), ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite(path, f), ReplacementInstructionReplace::ReduceLifeTo(member) => member.rewrite(path, f), ReplacementInstructionReplace::RollAndIgnore(member) => member.rewrite(path, f), ReplacementInstructionReplace::Mana(member) => member.rewrite(path, f), ReplacementInstructionReplace::ManaType(member) => member.rewrite(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite(path, f), ReplacementInstructionReplace::EntryModifiers(member) => member.rewrite(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::ModifyQuantity(member) => member.rewrite(path, f), ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite(path, f), ReplacementInstructionReplace::ReplaceTokenSpecs(member) => member.rewrite(path, f), ReplacementInstructionReplace::ReduceLifeTo(member) => member.rewrite(path, f), ReplacementInstructionReplace::RollAndIgnore(member) => member.rewrite(path, f), ReplacementInstructionReplace::Mana(member) => member.rewrite(path, f), ReplacementInstructionReplace::ManaType(member) => member.rewrite(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite(path, f), ReplacementInstructionReplace::EntryModifiers(member) => member.rewrite(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { EffectSelfReplacementOriginal, |this, path, f| match this { EffectSelfReplacementOriginal::Effect(member) => member.rewrite(path, f), EffectSelfReplacementOriginal::InstructionSequence(member) => member.rewrite(path, f), } }
 rewrite! { EffectSelfReplacementInstead, |this, path, f| match this { EffectSelfReplacementInstead::Array(member) => member.rewrite(path, f), EffectSelfReplacementInstead::InstructionSequence(member) => member.rewrite(path, f), } }
 rewrite! { EffectRepeatProcessTimes, |this, path, f| match this { EffectRepeatProcessTimes::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2319,6 +2320,7 @@ rewrite_lists! { CopyModificationAbilities, |this, path, f| { at(path, "abilitie
 rewrite_lists! { TokenSpecCopyOf, |this, path, f| { at(path, "modifications", |path| this.modifications.rewrite_lists(path, f)); } }
 rewrite_lists! { ReplacementInstructionReplaceAugmentTokens, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
 rewrite_lists! { ReplacementInstructionReplaceReplaceTokenSpec, |this, path, f| { at(path, "token", |path| this.token.rewrite_lists(path, f)); } }
+rewrite_lists! { ReplacementInstructionReplaceReplaceTokenSpecs, |this, path, f| { at(path, "tokens", |path| this.tokens.rewrite_lists(path, f)); } }
 rewrite_lists! { ReplacementInstructionReplaceSkip, |this, path, f| { if let Some(list) = &mut this.after { at(path, "after", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } } }
 rewrite_lists! { ReplacementInstructionReplaceEffects, |this, path, f| { let list = &mut this.effects; at(path, "effects", |path| { list.rewrite_lists(path, f); f(path, StepList::Sentences(list)) }); } }
 rewrite_lists! { ReplacementInstruction, |this, path, f| { at(path, "replace", |path| this.replace.rewrite_lists(path, f)); } }
@@ -2412,7 +2414,7 @@ rewrite_lists! { GainedAbility, |this, path, f| if let GainedAbility::Quoted(mem
 rewrite_lists! { CopyCharacteristicChange, |this, path, f| if let CopyCharacteristicChange::Abilities(member) = this { member.rewrite_lists(path, f) } }
 rewrite_lists! { CopyModification, |this, path, f| match this { CopyModification::Characteristics(member) => member.rewrite_lists(path, f), CopyModification::Abilities(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { TokenSpec, |this, path, f| match this { TokenSpec::SpecifiedTokenSpec(member) => member.rewrite_lists(path, f), TokenSpec::CopyOf(member) => member.rewrite_lists(path, f), _ => {} } }
-rewrite_lists! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite_lists(path, f), _ => {} } }
+rewrite_lists! { ReplacementInstructionReplace, |this, path, f| match this { ReplacementInstructionReplace::AugmentTokens(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpec(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::ReplaceTokenSpecs(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Skip(member) => member.rewrite_lists(path, f), ReplacementInstructionReplace::Effects(member) => member.rewrite_lists(path, f), _ => {} } }
 rewrite_lists! { EffectSelfReplacementOriginal, |this, path, f| match this { EffectSelfReplacementOriginal::Effect(member) => member.rewrite_lists(path, f), EffectSelfReplacementOriginal::InstructionSequence(member) => member.rewrite_lists(path, f), } }
 rewrite_lists! { EffectSelfReplacementInstead, |this, path, f| match this { EffectSelfReplacementInstead::Array(member) => member.rewrite_lists(path, f), EffectSelfReplacementInstead::InstructionSequence(member) => member.rewrite_lists(path, f), } }
 rewrite_lists! { PermissionRider, |this, path, f| match this { PermissionRider::CastOffSorceryTiming(member) => member.rewrite_lists(path, f), PermissionRider::GainAbilities(member) => member.rewrite_lists(path, f), PermissionRider::UseTrigger(member) => member.rewrite_lists(path, f), _ => {} } }
@@ -8086,6 +8088,12 @@ impl Visit for ReplacementInstructionReplaceReplaceTokenSpec {
         walk.member(path, "token", PrintedCarrier::Field);
         at(path, "count", |path| self.count.visit(path, walk));
         at(path, "token", |path| self.token.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceReplaceTokenSpecs {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "tokens", |path| self.tokens.visit(path, walk));
     }
 }
 
@@ -15112,6 +15120,7 @@ impl Visit for ReplacementInstructionReplace {
             Self::AugmentTokens(_) => { at(path, "replacement", |path| walk.scalar(path, "augment-tokens")); }
             Self::AddSpellCopy(_) => { at(path, "replacement", |path| walk.scalar(path, "add-spell-copy")); }
             Self::ReplaceTokenSpec(_) => { at(path, "replacement", |path| walk.scalar(path, "replace-token-spec")); }
+            Self::ReplaceTokenSpecs(_) => { at(path, "replacement", |path| walk.scalar(path, "replace-token-specs")); }
             Self::ReduceLifeTo(_) => { at(path, "replacement", |path| walk.scalar(path, "reduce-life-to")); }
             Self::RollAndIgnore(_) => { at(path, "replacement", |path| walk.scalar(path, "roll-and-ignore")); }
             Self::Mana(_) => { at(path, "replacement", |path| walk.scalar(path, "mana")); }
@@ -15125,6 +15134,7 @@ impl Visit for ReplacementInstructionReplace {
             Self::ModifyQuantity(member) => member.visit(path, walk),
             Self::AugmentTokens(member) => member.visit(path, walk),
             Self::ReplaceTokenSpec(member) => member.visit(path, walk),
+            Self::ReplaceTokenSpecs(member) => member.visit(path, walk),
             Self::ReduceLifeTo(member) => member.visit(path, walk),
             Self::RollAndIgnore(member) => member.visit(path, walk),
             Self::Mana(member) => member.visit(path, walk),

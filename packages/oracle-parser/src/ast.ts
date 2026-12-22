@@ -2722,6 +2722,9 @@ export interface ReplacementInstruction {
      * exile. With an each-token event, count applies to EACH matching token.
      * Fisher's Talent: https://magic.wizards.com/en/news/feature/bloomburrow-release-notes */
     | { replacement: "replace-token-spec"; count: Amount; token: TokenSpec }
+    /** "Instead create one of each", "instead create a Food token and a
+     * Treasure token": EACH matching token becomes one of every listed token. */
+    | { replacement: "replace-token-specs"; tokens: TokenSpec[] }
     /** The watched damage reduces the player's life total to this value. */
     | { replacement: "reduce-life-to"; amount: Amount }
     /** CR 705, 706.6: the player rolls (flips) the watched number of dice

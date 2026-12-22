@@ -1,9 +1,10 @@
 //! CR 111.1, 614.1a, 614.5, 614.6, 616.1: token-creation replacements settle
 //! the rows of one simultaneous creation before any identity is allocated.
 //! Each row is a creator, source, token spec, count and entry state. A
-//! multiplier scales the matching rows, a substitute gives them its recipe
-//! (keeping their count and entry state, CR 614.6), and an augment appends
-//! one row of its recipe, entering untapped and not attacking. Each instance
+//! multiplier scales the matching rows, a substitute gives them its first
+//! recipe and appends a like row for each other one (keeping their count and
+//! entry state, CR 614.6), and an augment appends one row of its recipe,
+//! entering untapped and not attacking. Each instance
 //! applies once (CR 614.5) and eligibility is recomputed after each (CR
 //! 616.1f). The creator orders instances whose results differ by order
 //! (CR 616.1).
@@ -28,6 +29,7 @@ struct TokenRule<'a> {
     change: &'a TokenChange,
 }
 
+#[derive(Clone)]
 struct Row {
     proposal: Option<usize>,
     controller: PlayerId,
@@ -100,34 +102,44 @@ fn spec_matches(txn: &RulesTxn, spec: &TokenCreationSpec, tokens: &[Atom]) -> Re
         .all(|atom| crate::query::matches_atom(&facts, PlayerId(0).into(), atom).is_yes()))
 }
 
+fn recipe_spec(recipe: &TokenRecipe) -> TokenCreationSpec {
+    TokenCreationSpec::Recipe {
+        token: Box::new(recipe.clone()),
+    }
+}
+
 /// CR 616.1: whether applying `a` then `b` gives what `b` then `a` gives.
 /// Multipliers commute; a multiplier and a substitute commute when the
-/// multiplier matches each substituted row's new recipe as it matched the
-/// row. Any other pair is ordered by the creator.
+/// multiplier matches each of a substituted row's new recipes as it matched
+/// the row; two instances of one replacement commute, being alike. Any other
+/// pair is ordered by the creator.
 fn commute(
     txn: &RulesTxn,
     rows: &[&Row],
     a: &TokenRule<'_>,
     b: &TokenRule<'_>,
 ) -> Result<bool, String> {
-    let (multiplier, recipe, substituted) = match (a.change, b.change) {
+    if a.change == b.change && a.tokens == b.tokens {
+        return Ok(true);
+    }
+    let (multiplier, recipes, substituted) = match (a.change, b.change) {
         (TokenChange::Multiply { .. }, TokenChange::Multiply { .. }) => return Ok(true),
-        (TokenChange::Multiply { .. }, TokenChange::Substitute { recipe }) => (a, recipe, b),
-        (TokenChange::Substitute { recipe }, TokenChange::Multiply { .. }) => (b, recipe, a),
+        (TokenChange::Multiply { .. }, TokenChange::Substitute { recipes }) => (a, recipes, b),
+        (TokenChange::Substitute { recipes }, TokenChange::Multiply { .. }) => (b, recipes, a),
         _ => return Ok(false),
     };
     if multiplier.tokens.is_empty() {
         return Ok(true);
     }
-    let new = TokenCreationSpec::Recipe {
-        token: recipe.clone(),
-    };
-    let after = spec_matches(txn, &new, multiplier.tokens)?;
     for row in rows {
-        if spec_matches(txn, &row.spec, substituted.tokens)?
-            && spec_matches(txn, &row.spec, multiplier.tokens)? != after
-        {
-            return Ok(false);
+        if !spec_matches(txn, &row.spec, substituted.tokens)? {
+            continue;
+        }
+        let before = spec_matches(txn, &row.spec, multiplier.tokens)?;
+        for recipe in recipes {
+            if spec_matches(txn, &recipe_spec(recipe), multiplier.tokens)? != before {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
@@ -288,13 +300,19 @@ fn settle_creator(
                     rows[index].count.multiply(factor);
                 }
             }
-            TokenChange::Substitute { recipe } => {
+            TokenChange::Substitute { recipes } => {
                 let replaced_by = printed()?;
+                let (first, others) = recipes.split_first().ok_or("no substitute recipe")?;
                 for &index in &matching {
-                    rows[index].spec = TokenCreationSpec::Recipe {
-                        token: recipe.clone(),
-                    };
+                    rows[index].spec = recipe_spec(first);
                     rows[index].replaced_by = replaced_by;
+                    for recipe in others {
+                        rows.push(Row {
+                            proposal: None,
+                            spec: recipe_spec(recipe),
+                            ..rows[index].clone()
+                        });
+                    }
                 }
             }
             TokenChange::Augment { recipe, count } => {
@@ -316,9 +334,7 @@ fn settle_creator(
                     proposal: None,
                     controller: creator,
                     source: rows[first].source,
-                    spec: TokenCreationSpec::Recipe {
-                        token: recipe.clone(),
-                    },
+                    spec: recipe_spec(recipe),
                     original: count.clone(),
                     count,
                     tapped: false,

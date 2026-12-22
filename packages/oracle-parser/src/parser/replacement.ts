@@ -4,7 +4,7 @@
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type {
   Amount, Comparison, CounterSpec, Duration, Effect, ObjectFilter, ObjectRef,
-  PlayerRef, ReplacementEvent, ReplacementInstruction, Sentence, StaticEffect,
+  PlayerRef, ReplacementEvent, ReplacementInstruction, Sentence, StaticEffect, TokenSpec,
 } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { COLORS } from "../vocab.ts";
@@ -13,9 +13,14 @@ import type { EffectContext } from "./effects.ts";
 import { parseActionEvent, parseActionReplacement } from "./replacement-actions.ts";
 import { parseAmount, parseCondition, parseCount, parseCounterSpec, parseDuration,
   parseFilter, parseObjectRef, parsePlayerRef, parseZoneRef } from "./refs.ts";
+import { predefinedToken } from "./token-spec.ts";
 
 export type ReplacementBodyParser = (c: Cursor, ctx: EffectContext) => Sentence[] | null;
-export interface ReplacementOptions { leadingDuration?: Duration }
+export interface ReplacementOptions {
+  leadingDuration?: Duration;
+  /** The replacement is a whole static paragraph. */
+  paragraph?: boolean;
+}
 export interface StaticReplacementOptions {
   /** The static replacement completes the cast permission printed before it. */
   afterCastPermission?: boolean;
@@ -539,6 +544,21 @@ function parseRepeatedRecipients(c: Cursor, watched: (ObjectRef | PlayerRef)[] |
     || watched.some(ref => same(ref, object))));
 }
 
+/** The predefined tokens "one of each" names: every alternative of the
+ * watched token ("a Clue, Food, or Treasure token"), CR 111.10. */
+function watchedAlternatives(event: Extract<ReplacementEvent, { event: "create-token" }>): TokenSpec[] | null {
+  const { cls, allOf, ...rest } = event.tokens ?? {};
+  const alternatives = allOf?.length === 1 && !Object.keys(rest).length && cls === "token" ? allOf[0].anyOf : undefined;
+  if (event.match !== "each-token" || !alternatives || Object.keys(allOf![0]).length !== 1) return null;
+  const named: TokenSpec[] = [];
+  for (const { subtypes, ...other } of alternatives) {
+    const token = subtypes?.length === 1 && !Object.keys(other).length ? predefinedToken(subtypes[0]) : undefined;
+    if (!token) return null;
+    named.push({ predefined: token });
+  }
+  return named;
+}
+
 function parseTokenReplacement(tokens: Token[], event: ReplacementEvent, ctx: EffectContext, parseBody: ReplacementBodyParser): ReplacementInstruction["replace"] | null {
   if (event.event !== "create-token") return null;
   const c = new Cursor(tokens);
@@ -546,6 +566,10 @@ function parseTokenReplacement(tokens: Token[], event: ReplacementEvent, ctx: Ef
   let active = c.word("create", "creates") !== null;
   if (active && !(actor ? isEventPlayer(actor, event) : event.under?.player === "you")) return null;
   if (actor && !active) return null;
+  if (active && c.words("one", "of", "each")) {
+    const named = c.done() ? watchedAlternatives(event) : null;
+    return named && { replacement: "replace-token-specs", tokens: named };
+  }
   const augment = c.words("those", "tokens", "plus");
   let payload = tokens.slice(c.pos);
   if (!active) {
@@ -557,7 +581,19 @@ function parseTokenReplacement(tokens: Token[], event: ReplacementEvent, ctx: Ef
   const create: Token = { kind: "word", value: "create", raw: "create", possessive: false };
   const body = new Cursor([create, ...payload]);
   const parsed = parseBody(body, { modalOptions: ctx.modalOptions });
-  if (!body.done() || parsed?.length !== 1 || parsed[0].condition || parsed[0].steps.length !== 1) return null;
+  if (!body.done() || parsed?.length !== 1 || parsed[0].condition) return null;
+  // One matching token becomes one of each named token.
+  const [together] = parsed[0].steps;
+  if (!augment && parsed[0].steps.length === 1 && together.effect === "simultaneous" && !together.optional && event.match === "each-token") {
+    const each: TokenSpec[] = [];
+    for (const step of together.steps) {
+      if (step.effect !== "create-token" || step.optional || step.duration || step.forEach || step.who || "copyOf" in step.token
+        || step.count.amount !== "fixed" || step.count.value !== 1) return null;
+      each.push(step.token);
+    }
+    return { replacement: "replace-token-specs", tokens: each };
+  }
+  if (parsed[0].steps.length !== 1) return null;
   const step = parsed[0].steps[0];
   if (step.effect !== "create-token" || step.optional || step.duration || step.forEach || "copyOf" in step.token) return null;
   // The total event quantity is used only for the additional/replacement
@@ -728,7 +764,7 @@ function parseCore(c: Cursor, ctx: EffectContext, parseBody: ReplacementBodyPars
       if (!header) continue;
       // A comma inside a list ("an Army, Goblin, or Orc you control") also
       // ends a shorter event; that reading has no body.
-      const parsed = c.attempt(c => { c.pos = comma + 1; return parseAfterHeader(c, ctx, parseBody, header, occurrence, duration); });
+      const parsed = c.attempt(c => { c.pos = comma + 1; return parseAfterHeader(c, ctx, parseBody, header, occurrence, duration, options); });
       if (parsed) return parsed;
     }
     return null;
@@ -736,7 +772,7 @@ function parseCore(c: Cursor, ctx: EffectContext, parseBody: ReplacementBodyPars
 }
 
 function parseAfterHeader(c: Cursor, ctx: EffectContext, parseBody: ReplacementBodyParser, header: ParsedHeader,
-  occurrence: ReplacementInstruction["occurrence"], leading: Duration | undefined): { replacement: ReplacementInstruction; duration?: Duration } | null {
+  occurrence: ReplacementInstruction["occurrence"], leading: Duration | undefined, options: ReplacementOptions): { replacement: ReplacementInstruction; duration?: Duration } | null {
   {
     let duration = leading;
     if (duration && header.duration) return null;
@@ -809,9 +845,14 @@ function parseAfterHeader(c: Cursor, ctx: EffectContext, parseBody: ReplacementB
       const nested = new Cursor(tokens);
       const sentences = parseBody(nested, { modalOptions: ctx.modalOptions });
       const effects = sentences && nested.done() ? bindBody(sentences, header.event) : null;
-      if (!effects) return null;
-      replace = { replacement: "effects", effects };
+      if (effects) replace = { replacement: "effects", effects };
     }
+    const following = c.tokens[end + 1];
+    if (options.paragraph && (!replace || replace.replacement === "effects" && following)) {
+      const body = parseDrawBody(tokens, c.tokens.slice(end), header.event, ctx, parseBody);
+      if (body) { replace = { replacement: "effects", effects: body }; end = c.tokens.length - 1; }
+    }
+    if (!replace) return null;
     let instructionChoice = optional;
     const outcome = parseEntryOutcome(c.tokens, end + 1, header.event, replace, optional?.who);
     if (outcome) { replace = outcome.replace; end = outcome.end; instructionChoice = null; }
@@ -835,6 +876,20 @@ function parseAfterHeader(c: Cursor, ctx: EffectContext, parseBody: ReplacementB
   }
 }
 
+/** CR 614.11: what a player does instead of drawing, through the end of the
+ * paragraph ("look at the top three cards of your library instead. Put one of
+ * those cards into your hand …"). No card is drawn, so an object these
+ * sentences refer back to is one they introduced: the first instruction
+ * refers to nothing earlier. */
+function parseDrawBody(first: Token[], rest: Token[], event: ReplacementEvent, ctx: EffectContext, parseBody: ReplacementBodyParser): Sentence[] | null {
+  if (event.event !== "draw" || event.who.player !== "you") return null;
+  const c = new Cursor([...first, ...rest]);
+  const sentences = parseBody(c, { modalOptions: ctx.modalOptions });
+  if (!sentences?.length || !c.done() || sentences[0].condition) return null;
+  const [opening] = sentences[0].steps;
+  return containsAnaphor("steps" in opening ? opening.steps[0] : opening) ? null : sentences;
+}
+
 /** CR 614.10: "that player skips that turn", "you may skip that step",
  * "skips that draw". Skipping a draw and doing something else is replacing
  * the draw with that something else ("instead that player skips that draw
@@ -844,7 +899,7 @@ function parseSkip(tokens: Token[], event: ReplacementEvent, optional: boolean, 
   const c = new Cursor(tokens);
   const who = parsePlayerRef(c);
   if (who ? !isEventPlayer(who, event) || c.word(optional && who.player === "you" ? "skip" : "skips") === null
-    : !optional || event.who.player !== "you" || c.word("skip") === null) return null;
+    : event.who.player !== "you" || c.word("skip") === null) return null;
   if (c.word("that") === null) return null;
   const noun = event.event === "draw" ? "draw" : event.what.kind === "step" ? "step" : "turn";
   if (c.word(noun) === null) return null;
@@ -1054,7 +1109,7 @@ export function parseStaticReplacement(c: Cursor, parseBody: ReplacementBodyPars
   return c.attempt(c => {
     const doubled = options.afterCastPermission ? null : parseDoubledDamage(c);
     if (doubled) return c.done() ? { static: "replacement", replacement: doubled } : null;
-    const parsed = parseCore(c, { modalOptions: [] }, parseBody, {});
+    const parsed = parseCore(c, { modalOptions: [] }, parseBody, { paragraph: true });
     if (!parsed || !c.done() || parsed.replacement.occurrence === "next") return null;
     if (watchesCastThisWay(parsed.replacement.event) !== Boolean(options.afterCastPermission)) return null;
     const effect: StaticEffect = { static: "replacement", replacement: parsed.replacement };

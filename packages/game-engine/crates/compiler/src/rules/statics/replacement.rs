@@ -363,7 +363,8 @@ fn quantity_replacement(
 /// CR 111.1, 614.1a, 614.6, 614.16: "If one or more [type] tokens would be
 /// created under your control, [twice that many of those tokens / that many
 /// [recipe] / those tokens plus [N or that many] [recipe]] are created
-/// instead." The tokens filter names only card types and subtypes.
+/// instead", or "if you would create a [token], instead create one of each
+/// [recipe]". The tokens filter names only card types and subtypes.
 fn token_replacement(
     r: &ast::ReplacementInstruction,
     e: &ast::ReplacementEventCreateToken,
@@ -374,31 +375,52 @@ fn token_replacement(
     let (Some(uses), None) = (by.uses(r.occurrence), &r.optional) else {
         return Err(reject("qualifier"));
     };
-    if e.quantity.op != ast::ComparisonOp::Ge || !one(&e.quantity.value) {
+    // "a [token]" is each one created; its replacement says what that one
+    // becomes. "One or more" is the whole creation.
+    let each = matches!(&*r.replace, R::ReplaceTokenSpecs(_));
+    let (op, matching) = if each {
+        (
+            ast::ComparisonOp::Eq,
+            ast::ReplacementEventCreateTokenMatch::EachToken,
+        )
+    } else {
+        (
+            ast::ComparisonOp::Ge,
+            ast::ReplacementEventCreateTokenMatch::CreationEvent,
+        )
+    };
+    if e.quantity.op != op || !one(&e.quantity.value) {
         return Err(reject("quantity"));
     }
     let filter = e.tokens.as_deref().ok_or_else(|| reject("event"))?;
-    if e.r#match != ast::ReplacementEventCreateTokenMatch::CreationEvent
+    if e.r#match != matching
         || !matches!(e.under.as_deref(), Some(ast::PlayerRef::You(_)))
         || filter.cls != Some(ast::ObjectFilterCls::Token)
         || present_fields(filter)
             .iter()
-            .any(|field| !matches!(*field, "cls" | "types" | "subtypes"))
+            .any(|field| !matches!(*field, "cls" | "types" | "subtypes" | "all_of"))
     {
         return Err(reject("event"));
     }
-    let mut tokens = vec![];
-    for kind in filter.types.iter().flatten() {
-        tokens.push(kir::Atom::Type {
-            kind: card_kind(kind, "token replacement").map_err(|_| reject("event"))?,
-        });
-    }
-    for subtype in filter.subtypes.iter().flatten() {
-        if subtype.is_empty() {
-            return Err(reject("event"));
-        }
-        tokens.push(kir::Atom::Subtype {
-            subtype: subtype.clone(),
+    let mut tokens = printed_kinds(filter).ok_or_else(|| reject("event"))?;
+    // "a Clue, Food, or Treasure token".
+    for part in filter.all_of.iter().flatten() {
+        let alternatives = part
+            .any_of
+            .as_deref()
+            .filter(|_| present_fields(part) == ["any_of"])
+            .ok_or_else(|| reject("event"))?;
+        tokens.push(kir::Atom::AnyOf {
+            alternatives: alternatives
+                .iter()
+                .map(|kind| {
+                    let plain = present_fields(kind)
+                        .iter()
+                        .all(|field| matches!(*field, "types" | "subtypes"));
+                    printed_kinds(kind).filter(|_| plain).map(kir::Pred)
+                })
+                .collect::<Option<_>>()
+                .ok_or_else(|| reject("event"))?,
         });
     }
     let that_many = |count: &ast::Amount| matches!(count, ast::Amount::ReplacementEventQuantity(_));
@@ -414,7 +436,14 @@ fn token_replacement(
             _ => return Err(reject("change")),
         },
         R::ReplaceTokenSpec(x) if that_many(&x.count) => kir::TokenChange::Substitute {
-            recipe: Box::new(replacing_recipe(&x.token).map_err(|_| reject("recipe"))?),
+            recipes: vec![replacing_recipe(&x.token).map_err(|_| reject("recipe"))?],
+        },
+        R::ReplaceTokenSpecs(x) => kir::TokenChange::Substitute {
+            recipes: x
+                .tokens
+                .iter()
+                .map(|token| replacing_recipe(token).map_err(|_| reject("recipe")))
+                .collect::<Result<_, _>>()?,
         },
         R::AugmentTokens(x) => kir::TokenChange::Augment {
             recipe: Box::new(replacing_recipe(&x.token).map_err(|_| reject("recipe"))?),
@@ -439,6 +468,21 @@ fn token_replacement(
         uses,
         ..Replacement::each(event, EventChange::Tokens { change })
     })
+}
+
+/// The card types and subtypes a filter names.
+fn printed_kinds(filter: &ast::ObjectFilter) -> Option<Vec<kir::Atom>> {
+    let types = filter.types.iter().flatten().map(|kind| {
+        Some(kir::Atom::Type {
+            kind: card_kind(kind, "token replacement").ok()?,
+        })
+    });
+    let subtypes = filter.subtypes.iter().flatten().map(|subtype| {
+        (!subtype.is_empty()).then(|| kir::Atom::Subtype {
+            subtype: subtype.clone(),
+        })
+    });
+    types.chain(subtypes).collect()
 }
 
 /// CR 111.3-111.4, 111.10: a replacing token's values, fixed as printed, or
