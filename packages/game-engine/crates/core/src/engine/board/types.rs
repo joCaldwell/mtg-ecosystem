@@ -135,6 +135,10 @@ pub struct BoardPermanent {
     /// ability that reads the choice does nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nothing_chosen: bool,
+    /// CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it
+    /// exiled none. `None`: the sender does not know, or it exiles none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exiled_with: Option<Vec<BoardHandle>>,
     /// CR 731.2: the cards and tokens under this one, topmost first. This
     /// row is the top one, with everything the one permanent has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -328,7 +332,11 @@ pub enum BoardRefusalCode {
         ask: Option<ChoiceAsk>,
     },
     RemembersPaidCost,
-    RemembersExiledCard,
+    /// CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is
+    /// every card it could name, or `None` when no answer can load.
+    RemembersExiledCard {
+        ask: Option<Vec<BoardHandle>>,
+    },
     RemembersX,
     RemembersNamedCard,
     RemembersEffect,

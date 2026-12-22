@@ -50,7 +50,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         | ("during" | "owner" | "whose", "each-opponent") => {
             Relation::Derived(PlayerRelation::Opponents)
         }
-        ("control", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
+        ("control" | "own", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
         ("owner", "their") => Relation::Their,
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this

@@ -49,7 +49,7 @@ impl VerbDesc for MoveZone {
                 {
                     return scope("move has no zone-change event successor");
                 }
-                walk.move_destination(to, true)
+                walk.move_destination(to, true, false)
             }
             Verb::Move {
                 what:
@@ -158,10 +158,23 @@ impl VerbDesc for MoveZone {
 
 impl Walk<'_, '_> {
     pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
-        self.move_destination(to, false)
+        self.move_destination(to, false, false)
     }
 
-    fn move_destination(&mut self, to: &Destination, successor: bool) -> Result<(), KirError> {
+    /// CR 701.40a: a card a player chooses from their hand may enter face
+    /// down. Several would arrive in an order read from their hidden faces
+    /// (CR 708.5), so only one may.
+    pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
+        let one = search.maximum.as_fixed().and_then(Quantity::to_u32) == Some(1);
+        self.move_destination(&search.to, false, one && search.from == SelectionZone::Hand)
+    }
+
+    fn move_destination(
+        &mut self,
+        to: &Destination,
+        successor: bool,
+        hand: bool,
+    ) -> Result<(), KirError> {
         match to {
             Destination::Battlefield {
                 controller,
@@ -171,14 +184,15 @@ impl Walk<'_, '_> {
                 face_down,
             } => {
                 // CR 708.2a: only a successor move supplies a listing.
-                // Manifest's audited member uses the default (CR 701.40a).
+                // Manifest's audited member, or a card chosen from a hand,
+                // uses the default (CR 701.40a).
                 if let Some(entry) = face_down {
                     if *tapped || !counters.is_empty() || attacking.is_some() {
                         return unaudited("face-down entry modifiers");
                     }
                     match entry.listing.as_deref() {
                         Some(listing) if successor && !entry.ward => listing.check()?,
-                        None if !self.manifested.is_empty() => {}
+                        None if hand || !self.manifested.is_empty() => {}
                         _ => return unaudited("face-down entry"),
                     }
                 }
