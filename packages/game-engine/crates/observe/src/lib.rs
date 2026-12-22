@@ -538,8 +538,11 @@ pub fn encode(
                 }
                 ManaAbilityIdentity::Intrinsic { color: c } => (5, -1, -1, 0, color(*c) as i32),
             },
-            Candidate::AdditionalCost { mana, .. } => {
-                (6, -1, -1, int(&mana.generic), mana.colored.len() as i32)
+            Candidate::CastOption { mana, .. } => {
+                let (generic, colored) = (mana.as_ref()).map_or((0, 0), |mana| {
+                    (int(&mana.generic), mana.colored.len() as i32)
+                });
+                (6, -1, -1, generic, colored)
             }
             // Colored pips as base-8 counts by color; generic and life packed.
             Candidate::CostOutcome { cost, life } => (

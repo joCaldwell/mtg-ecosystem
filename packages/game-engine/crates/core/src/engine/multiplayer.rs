@@ -781,14 +781,8 @@ fn revalidate_departed_work(
         // mana/payment stages (601.2f-h). A prohibition that appears
         // during those later stages cannot undo the legal proposal.
         // CR 800.4a: a departure can change who a rule's players are.
-        let cast_prohibited = proposing
-            && txn.top()?.kind.is_spell()
-            && (txn.validate_cast_permission(txn.top()?.controller).is_err()
-                || txn.cast_prohibited(
-                    txn.top()?.controller,
-                    // CR 611.3a: the spell's values on the stack.
-                    &*txn.color_layer(txn.top()?.source_id()?)?,
-                )?);
+        let cast_prohibited =
+            proposing && txn.top()?.kind.is_spell() && !proposals::still_castable(txn, txn.top()?)?;
         if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
             txn.reverse_departure_cast(cast)?;
         }

@@ -766,7 +766,8 @@ impl GameTestkit for Game {
         RulesTxn::announce_ability(self, player, decision_id, object, ability)
     }
     fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String> {
-        RulesTxn::announce_priority_spell(self, player, card, CardFace::Front)
+        let action = crate::engine::proposals::CastAction::ordinary(card, CardFace::Front);
+        self.announce_cast(player, action)
     }
 
     fn announced_target_legality(&self, entry: &StackInstance) -> Vec<bool> {

@@ -116,6 +116,21 @@ pub(super) struct CounterRemoval {
 }
 
 impl Declaration {
+    /// CR 601.2b: `options`, one entry for each payment, with an X and the
+    /// symbols' payments, before anything else is announced.
+    pub fn announcing(
+        options: impl IntoIterator<Item = CastOptionKey>,
+        x: Option<&Quantity>,
+        hybrid: &[HybridPayment],
+    ) -> Self {
+        Self {
+            options: Some(ChosenOption::rows(options)),
+            x: x.cloned(),
+            hybrid: hybrid.to_vec(),
+            ..Self::default()
+        }
+    }
+
     /// The options announced so far.
     pub fn chosen(&self) -> &[ChosenOption] {
         self.options.as_deref().unwrap_or_default()
@@ -214,7 +229,11 @@ impl BasePrice {
 
     /// CR 107.3b, 118.9: whether it is the mana cost or repeats it, with its
     /// X and hybrid symbols.
-    fn is_mana_cost(&self, txn: &RulesTxn, permission: Option<&casting::PlayPermissionId>) -> bool {
+    pub(super) fn is_mana_cost(
+        &self,
+        txn: &RulesTxn,
+        permission: Option<&casting::PlayPermissionId>,
+    ) -> bool {
         match self {
             Self::Printed => true,
             Self::Permission => permission

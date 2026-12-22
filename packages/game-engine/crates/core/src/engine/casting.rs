@@ -3,6 +3,7 @@ use mtg_contracts::kir::{
     PermissionCost, PermissionMana, PlayAction, PlayZone, Pred, Scope, SetExpr, StaticRule,
     TurnUseLimit,
 };
+use proposals::Prices;
 
 /// CR 716.3d, 702.143a: a rule's permission to play an exiled card, stored
 /// on that exact exile object, so leaving exile ends it (CR 400.7). What it
@@ -100,31 +101,41 @@ struct PlayPermission<'a> {
     after_turn: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum GrantChoice {
-    Printed,
-    Unlimited,
-    Limited(ObjectId),
-}
-
+/// The words of a cast offer.
 pub(super) struct CastOfferRoute<'a> {
     /// The word for the option, or the grant, that opens the zone.
     pub keyword: Option<CastKeyword>,
     /// CR 702.127a.
     pub aftermath: bool,
-    pub quote: Result<ManaCost, String>,
     pub terms: std::borrow::Cow<'a, [CostTerm]>,
-    pub permission: Option<PlayPermissionId>,
 }
 
+/// A permission that opens a card's zone, with the object a player names when
+/// more than one does.
+pub(super) struct GrantRoute {
+    pub source: Option<ObjectId>,
+    pub id: PlayPermissionId,
+}
+
+#[derive(Clone)]
 pub(super) struct SpellAnnouncement {
-    player: PlayerId,
-    original_object: ObjectId,
-    cast_from: Zone,
-    face: CardFace,
+    pub player: PlayerId,
+    pub original_object: ObjectId,
+    pub cast_from: Zone,
+    pub face: CardFace,
     /// CR 702.37c: cast face down using its morph ability.
-    face_down: bool,
-    pub(super) play_permission: Option<PlayPermissionId>,
+    pub face_down: bool,
+    pub play_permission: Option<PlayPermissionId>,
+}
+
+impl SpellAnnouncement {
+    /// The card with the face it is cast as.
+    pub(super) fn source(&self) -> ObjectId {
+        ObjectId {
+            face: self.face,
+            ..self.original_object
+        }
+    }
 }
 
 /// How an announcement made during a resolution ended (CR 608.2g).
@@ -164,201 +175,6 @@ impl RulesTxn {
         announcement_mana_frame(self, cast)
     }
 
-    #[inline]
-    pub(super) fn priority_spell_announcement(
-        &self,
-        player: PlayerId,
-        card: CardId,
-        face: CardFace,
-        face_down: bool,
-    ) -> Result<SpellAnnouncement, RuleError> {
-        priority_spell_announcement(self, player, card, face, face_down)
-    }
-
-    #[inline]
-    fn priority_spell_with_grant(
-        &self,
-        player: PlayerId,
-        card: CardId,
-        face: CardFace,
-        face_down: bool,
-        grant: GrantChoice,
-    ) -> Result<SpellAnnouncement, RuleError> {
-        priority_spell_with_grant(self, player, card, face, face_down, grant)
-    }
-
-    /// CR 702.37a-d, 708.4: a card with morph may be cast face down from any
-    /// permitted zone. Evaluate permission, timing and prohibitions on
-    /// the face-down 2/2 creature spell.
-    #[inline]
-    fn face_down_announcement(
-        &self,
-        player: PlayerId,
-        object: &Object,
-    ) -> Result<SpellAnnouncement, RuleError> {
-        face_down_announcement(self, player, object)
-    }
-
-    // Priority and resolution permissions differ on timing and origin. Once
-    // those are established, target and mandatory sacrifice availability are
-    // properties of the same proposed spell.
-    #[inline]
-    pub(super) fn spell_proposal_obstacle(
-        &self,
-        definition: &Definition,
-        program: &SpellProgram,
-        player: PlayerId,
-        source: &Characteristics,
-        spell: ObjectId,
-    ) -> Result<Option<&'static str>, String> {
-        spell_proposal_obstacle(self, definition, program, player, source, spell)
-    }
-
-    /// Quote an ordinary front-face cast for its priority holder using the
-    /// same cost construction that will lock at CR 601.2f, including the
-    /// mana cost on the announced graveyard route (CR 702.34a, 702.81a,
-    /// 702.133a, 702.138a). Optional and hybrid costs are left to their
-    /// respective announcement choices.
-    #[inline]
-    pub fn quote_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-        x: Option<&Quantity>,
-    ) -> Result<ManaCost, String> {
-        quote_cast_cost(self, viewer, card, x)
-    }
-
-    /// CR 709.3a: quote a permitted half at its own locked spell cost.
-    #[inline]
-    pub fn quote_face_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-        face: CardFace,
-        x: Option<&Quantity>,
-    ) -> Result<ManaCost, String> {
-        quote_face_cast_cost(self, viewer, card, face, x)
-    }
-
-    #[inline]
-    fn validate_ordinary_cast_quote(
-        &self,
-        source: ObjectId,
-        definition: &Definition,
-        viewer: PlayerId,
-    ) -> Result<(), String> {
-        validate_ordinary_cast_quote(self, source, definition, viewer)
-    }
-
-    /// CR 601.2b/f, 702.33c: quote a cast with its declared optional
-    /// additional costs, including repeated selections. Hybrid choices and
-    /// printed alternative costs use their respective quote methods.
-    #[inline]
-    pub fn quote_optional_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-        face: CardFace,
-        x: Option<&Quantity>,
-        selected: &[CastOptionKey],
-    ) -> Result<ManaCost, String> {
-        quote_optional_cast_cost(self, viewer, card, face, x, selected)
-    }
-
-    /// CR 107.4e-f, 601.2f: the same quote with one announced alternative
-    /// per hybrid symbol, which the lock adds before increases and
-    /// reductions apply.
-    #[inline]
-    pub fn quote_hybrid_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-        x: Option<&Quantity>,
-        hybrid: &[HybridPayment],
-    ) -> Result<ManaCost, String> {
-        quote_hybrid_cast_cost(self, viewer, card, x, hybrid)
-    }
-
-    /// CR 709.3a: quote the complete announcement for a specified half.
-    #[inline]
-    pub fn quote_hybrid_face_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-        face: CardFace,
-        x: Option<&Quantity>,
-        hybrid: &[HybridPayment],
-    ) -> Result<ManaCost, String> {
-        quote_hybrid_face_cast_cost(self, viewer, card, face, x, hybrid)
-    }
-
-    /// CR 118.9, 601.2f: quote the printed alternative cost of the
-    /// front-face proposal, with the commander tax, increases and
-    /// reductions that would lock with it. Graveyard routes (flashback,
-    /// retrace, escape) are the proposal's own cost: see `quote_cast_cost`.
-    #[inline]
-    pub fn quote_alternative_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-    ) -> Result<Option<(CastOptionKey, ManaCost)>, String> {
-        quote_alternative_cast_cost(self, viewer, card)
-    }
-
-    /// CR 709.3a: quote the alternative cost of the permitted face.
-    #[inline]
-    pub fn quote_face_alternative_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-        face: CardFace,
-    ) -> Result<Option<(CastOptionKey, ManaCost)>, String> {
-        quote_face_alternative_cast_cost(self, viewer, card, face)
-    }
-
-    /// CR 702.37c, 708.4, 601.2f: quote a face-down cast of `card`: {3} as
-    /// the alternative cost of the face-down creature spell, with the
-    /// commander tax, increases and reductions that would lock with it.
-    #[inline]
-    pub fn quote_face_down_cast_cost(
-        &self,
-        viewer: PlayerId,
-        card: &ObjectHandle,
-    ) -> Result<ManaCost, String> {
-        quote_face_down_cast_cost(self, viewer, card)
-    }
-
-    #[inline]
-    pub(super) fn can_propose_priority_spell(
-        &self,
-        player: PlayerId,
-        card: CardId,
-        face: CardFace,
-        face_down: bool,
-    ) -> Result<bool, RuleError> {
-        can_propose_priority_spell(self, player, card, face, face_down)
-    }
-
-    #[inline]
-    pub(crate) fn announce_face_down_spell(
-        &mut self,
-        player: PlayerId,
-        card: CardId,
-    ) -> Result<(), String> {
-        announce_face_down_spell(self, player, card)
-    }
-
-    #[inline]
-    pub(crate) fn announce_priority_spell(
-        &mut self,
-        player: PlayerId,
-        card: CardId,
-        face: CardFace,
-    ) -> Result<(), String> {
-        announce_priority_spell(self, player, card, face)
-    }
-
     /// CR 608.2g, 601.2a: whether the instruction resolving as `owner` may
     /// have `player` cast this exact card now, one of the cards it named
     /// (`scope`). The instruction is the permission, so timing does not
@@ -392,7 +208,7 @@ impl RulesTxn {
     // CR 601.2a-i: one proposal constructor owns the move, fresh stack identity
     // and unfinished payment marker. No cast occurrence is emitted here.
     #[inline]
-    fn begin_spell_announcement(
+    pub(super) fn begin_spell_announcement(
         &mut self,
         announcement: SpellAnnouncement,
         resolution: Option<ResolutionCast>,
@@ -445,7 +261,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn play_permissions(
+    pub(super) fn play_permissions(
         &self,
         player: PlayerId,
         object: &Object,
@@ -528,39 +344,6 @@ impl RulesTxn {
         valid_stack_play_permission(self, entry)
     }
 
-    #[inline]
-    pub(super) fn granted_cast_choices(
-        &self,
-        player: PlayerId,
-        object: &Object,
-        face: CardFace,
-    ) -> Result<Vec<Option<ObjectId>>, String> {
-        granted_cast_choices(self, player, object, face)
-    }
-
-    #[inline]
-    pub(super) fn announce_granted_spell(
-        &mut self,
-        player: PlayerId,
-        card: CardId,
-        face: CardFace,
-        source: Option<ObjectId>,
-    ) -> Result<(), String> {
-        announce_granted_spell(self, player, card, face, source)
-    }
-
-    /// Quote exactly the graveyard authority named by a priority action.
-    #[inline]
-    pub fn quote_granted_cast_cost(
-        &self,
-        player: PlayerId,
-        card: &ObjectHandle,
-        face: CardFace,
-        source: Option<&ObjectHandle>,
-    ) -> Result<ManaCost, String> {
-        quote_granted_cast_cost(self, player, card, face, source)
-    }
-
     /// CR 716.3b: the spell is on the stack as an Adventure.
     /// A copy is never a card and is not exiled (CR 707.10, 716.3c-d).
     #[inline]
@@ -622,40 +405,20 @@ fn announcement_mana_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, S
     txn.lock_spell_cost()?;
     Ok(Frame::Mana { cast })
 }
-fn priority_spell_announcement(
-    txn: &RulesTxn,
-    player: PlayerId,
-    card: CardId,
-    face: CardFace,
-    face_down: bool,
-) -> Result<SpellAnnouncement, RuleError> {
-    let proposal =
-        txn.priority_spell_with_grant(player, card, face, face_down, GrantChoice::Printed);
-    match proposal {
-        Err(RuleError::Illegal(_)) if !face_down => txn
-            .priority_spell_with_grant(player, card, face, false, GrantChoice::Unlimited)
-            .or(proposal),
-        _ => proposal,
-    }
-}
 /// CR 601.3, 702.62c: permission to start casting precedes the
 /// proposal's targets, mode choices and payment (CR 601.2b-h).
+/// `at_priority` asks for the time a player may cast it themselves.
 pub(super) fn begin_cast_values<'a>(
     txn: &RulesTxn,
     player: PlayerId,
     object: &Object,
-    face: CardFace,
+    (face, face_down): (CardFace, bool),
     definition: &'a Definition,
+    at_priority: bool,
 ) -> Result<std::borrow::Cow<'a, Characteristics>, RuleError> {
     let program = definition.spell.as_ref().ok_or("missing cast program")?;
-    let values = proposal_values(
-        txn,
-        object,
-        face,
-        false,
-        player,
-        &definition.characteristics,
-    )?;
+    let printed = &definition.characteristics;
+    let values = proposal_values(txn, object, face, face_down, player, printed)?;
     if txn.cast_prohibited(player, &values)? {
         return Err(RuleError::illegal(
             "a rule says this player can't cast this spell",
@@ -664,9 +427,10 @@ pub(super) fn begin_cast_values<'a>(
     // CR 601.2/702.8a: only the permission authority supplies timing/zone
     // access. Global prohibitions still apply to every eventual authority.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    if program.timing == SpellTiming::MainPhase
+    if at_priority
+        && program.timing == SpellTiming::MainPhase
         && !txn.main_phase_action(player)
-        && !txn.has_flash_permission(object, face, false, player)?
+        && !txn.has_flash_permission(object, face, face_down, player)?
     {
         return Err(RuleError::illegal(
             "main-phase spell casting requires active-player main-phase priority and empty stack",
@@ -686,154 +450,6 @@ pub(super) fn allows_cast_origin(face: CardFace, definition: &Definition, from: 
     fused_origin && (!definition.only_from_graveyard || matches!(from, Zone::Graveyard { .. }))
 }
 
-fn priority_spell_with_grant(
-    txn: &RulesTxn,
-    player: PlayerId,
-    card: CardId,
-    face: CardFace,
-    face_down: bool,
-    grant: GrantChoice,
-) -> Result<SpellAnnouncement, RuleError> {
-    if !matches!(txn.state.rules.frame, Frame::Priority) || txn.state.rules.priority != player {
-        return Err(RuleError::illegal(
-            "spell proposal requires its ordinary priority owner",
-        ));
-    }
-    txn.validate_cast_permission(player)
-        .map_err(RuleError::illegal)?;
-    let object = txn.state.rules.objects.get(&card).ok_or("invalid cast")?;
-    if face_down {
-        return txn.face_down_announcement(player, object);
-    }
-    let root = txn.card_definition(card)?;
-    let offered = match face {
-        CardFace::Front => true,
-        CardFace::Back => root.faces().any(|candidate| candidate == face),
-        CardFace::Fused => root.fused.is_some(),
-    };
-    if !offered {
-        return Err(RuleError::illegal("card cannot be cast as that face"));
-    }
-    let play_permission = match grant {
-        // CR 601.2b, 609.4b: the ordinary cast pays the printed cost where a
-        // permission allows it (`granted_cast_choices` offers the others),
-        // under the one whose mana spending is widest; the first of equals.
-        GrantChoice::Printed if object.zone == Zone::Exile => txn
-            .play_permissions(player, object, face, false)?
-            .into_iter()
-            .rev()
-            .filter_map(|(id, limit)| limit.is_none().then_some(id))
-            .max_by_key(|id| {
-                (
-                    txn.permission_cost(id).is_none(),
-                    txn.permission_spend(Some(id)),
-                )
-            }),
-        GrantChoice::Printed => None,
-        GrantChoice::Unlimited | GrantChoice::Limited(_) => {
-            let wanted = match grant {
-                GrantChoice::Limited(source) => Some(source),
-                _ => None,
-            };
-            Some(
-                grant_routes(txn, player, object, face)?
-                    .into_iter()
-                    .find_map(|(source, id)| (source == wanted).then_some(id))
-                    .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
-            )
-        }
-    };
-    let ordinary_graveyard =
-        matches!(object.zone, Zone::Graveyard { .. }) && play_permission.is_some();
-    let transformed_cast = face == CardFace::Back && root.transformed_cast().is_some();
-    let definition = root.face(face).ok_or("missing cast face")?;
-    // CR 702.34a, 702.81a, 702.133a, 702.138a: a printed graveyard
-    // route permits the owner to cast the card from their graveyard.
-    // CR 716.3d, 611.2a-b: an exiled card may be cast with an
-    // Adventure's (not as an Adventure) or a resolved effect's permission.
-    let printed_graveyard_route =
-        object.zone == (Zone::Graveyard { owner: player }) && !ordinary_graveyard;
-    if !allows_cast_origin(face, definition, object.zone)
-        || (transformed_cast && !printed_graveyard_route)
-        || !(object.zone == (Zone::Hand { owner: player })
-            || (object.zone == (Zone::Command { owner: player })
-                && txn.state.rules.commanders.history(card).is_some())
-            || (object.zone == (Zone::Graveyard { owner: player })
-                && (ordinary_graveyard
-                    || definition.can_cast_from_graveyard()
-                    || transformed_cast))
-            || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
-                && play_permission.is_some()))
-        // CR 108.3, 601.3: every other cast here is of the player's own.
-        || (txn.state.rules.cards[&card].owner != player
-            && play_permission != Some(PlayPermissionId::Prepare)
-            && !(object.zone == Zone::Exile
-                && (play_permission.as_ref())
-                    .is_some_and(PlayPermissionId::names_exiled_cards)))
-        || definition.spell.is_none()
-        || !permission_mana_payable(txn, play_permission.as_ref(), definition)
-    {
-        return Err(RuleError::illegal("invalid or unsupported cast"));
-    }
-    let program = definition.spell.as_ref().ok_or("missing cast program")?;
-    let values = begin_cast_values(txn, player, object, face, definition)?;
-    if let Some(reason) =
-        txn.spell_proposal_obstacle(definition, program, player, &values, object.id)?
-    {
-        match definition
-            .alternative()
-            .and_then(|(_, option)| option.program())
-        {
-            Some(alternate)
-                if txn
-                    .alternative_cost_offer(
-                        definition,
-                        object.zone,
-                        player,
-                        play_permission.as_ref(),
-                    )?
-                    .is_some()
-                    && txn
-                        .spell_proposal_obstacle(definition, alternate, player, &values, object.id)?
-                        .is_none() => {}
-            _ => return Err(RuleError::illegal(reason)),
-        }
-    }
-    // CR 601.2b, 601.2h: the route's chosen objects, all of which it pays.
-    if object.zone == (Zone::Graveyard { owner: player }) {
-        for cost in txn
-            .graveyard_route_terms(definition, play_permission.as_ref())
-            .iter()
-            .filter_map(CostTerm::chosen_object)
-        {
-            let eligible = txn.eligible_cost_objects(player, object.id, cost, false, true)?;
-            if eligible.len() < cost.least_count() {
-                return Err(RuleError::illegal(match cost.action {
-                    ChosenCostAction::Discard => "graveyard cast requires a card to discard",
-                    ChosenCostAction::Sacrifice => {
-                        "graveyard cast requires permanents to sacrifice"
-                    }
-                    _ => "graveyard cast requires other graveyard cards to exile",
-                }));
-            }
-        }
-    }
-    if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[], None)?
-    {
-        return Err(RuleError::illegal(
-            "no legal mode selection for this proposal",
-        ));
-    }
-    Ok(SpellAnnouncement {
-        player,
-        original_object: object.id,
-        cast_from: object.zone,
-        face,
-        face_down: false,
-        play_permission,
-    })
-}
 /// CR 601.2f, 601.3e: `object` cast by `player` as `face`, read with the
 /// values it would have on the stack, which a cast prohibition and the
 /// proposal checks see.
@@ -856,164 +472,14 @@ pub(super) fn proposal_values<'a>(
     txn.proposal_characteristics(&spell, printed)
 }
 
-fn face_down_announcement(
-    txn: &RulesTxn,
-    player: PlayerId,
-    object: &Object,
-) -> Result<SpellAnnouncement, RuleError> {
-    let card = object.id.card;
-    let printed = txn.card_definition(card)?;
-    if printed.face_down.is_none()
-        || txn.state.rules.tokens.contains_key(&card)
-        || txn.state.rules.cards[&card].owner != player
-        || !(object.zone == (Zone::Hand { owner: player })
-            || object.zone == (Zone::Library { owner: player })
-            || (object.zone == (Zone::Command { owner: player })
-                && txn.state.rules.commanders.history(card).is_some()))
-    {
-        return Err(RuleError::illegal("invalid or unsupported face-down cast"));
-    }
-    // CR 708.5, 903.10a: commander combat damage is tracked publicly by
-    // physical card, so a commander cast face down from a hidden zone would be
-    // identified by its tally. From the command zone it is already
-    // public which card left.
-    if object.zone != (Zone::Command { owner: player })
-        && txn.state.rules.commanders.history(card).is_some()
-    {
-        return Err(RuleError::illegal(
-            "unsupported face-down cast of a commander from a hidden zone",
-        ));
-    }
-    let play_permission = if matches!(object.zone, Zone::Library { .. }) {
-        let proposal = Object {
-            face_down: FaceDown::cast(txn, card, true)?,
-            ..object.clone()
-        };
-        Some(
-            txn.play_permissions(player, &proposal, CardFace::Front, false)?
-                .into_iter()
-                .find_map(|(id, limit)| limit.is_none().then_some(id))
-                .ok_or_else(|| RuleError::illegal("missing face-down play permission"))?,
-        )
-    } else {
-        None
-    };
-    let face_down = txn.proposal_definition(object.id, true)?;
-    let program = face_down
-        .spell
-        .as_ref()
-        .ok_or("missing face-down program")?;
-    // CR 708.4: a face-down spell has only its face-down characteristics.
-    let values = proposal_values(
-        txn,
-        object,
-        CardFace::Front,
-        true,
-        player,
-        &face_down.characteristics,
-    )?;
-    if txn.cast_prohibited(player, &values)? {
-        return Err(RuleError::illegal(
-            "a rule says this player can't cast this spell",
-        ));
-    }
-    if program.timing == SpellTiming::MainPhase
-        && !txn.main_phase_action(player)
-        && !txn.has_flash_permission(object, CardFace::Front, true, player)?
-    {
-        return Err(RuleError::illegal(
-            "main-phase spell casting requires active-player main-phase priority and empty stack",
-        ));
-    }
-    if let Some(reason) =
-        txn.spell_proposal_obstacle(face_down, program, player, &values, object.id)?
-    {
-        return Err(RuleError::illegal(reason));
-    }
-    Ok(SpellAnnouncement {
-        player,
-        original_object: object.id,
-        cast_from: object.zone,
-        face: CardFace::Front,
-        face_down: true,
-        play_permission,
-    })
-}
-fn spell_proposal_obstacle(
-    txn: &RulesTxn,
-    definition: &Definition,
-    program: &SpellProgram,
-    player: PlayerId,
-    source: &Characteristics,
-    spell: ObjectId,
-) -> Result<Option<&'static str>, String> {
-    if definition
-        .printed_cost_object()
-        .is_some_and(|cost| !txn.spell_cost_payable(player, cost))
-    {
-        return Ok(Some("no payable additional cost"));
-    }
-    // A spell names no battlefield source, so no target excludes one; only
-    // a merge reads its own spell (CR 702.140a).
-    let spell = (program.resolution == SpellResolution::Merge).then_some(spell);
-    if !txn.has_target_domain(program, player, source, spell, None)? {
-        return Ok(Some("no legal target for this proposal"));
-    }
-    Ok(None)
-}
-fn quote_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-    x: Option<&Quantity>,
-) -> Result<ManaCost, String> {
-    txn.quote_face_cast_cost(viewer, card, CardFace::Front, x)
-}
-fn quote_face_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-    face: CardFace,
-    x: Option<&Quantity>,
-) -> Result<ManaCost, String> {
-    let card = txn.resolve_handle(viewer, card)?.card;
-    cast_offer_route(txn, viewer, card, face, GrantChoice::Printed, x)?.quote
-}
-
-/// CR 601.2b, f: derive the terms and the quote from the same proposal.
-/// The route remains known even when a price needs further choices.
+/// CR 601.2b: what a cast offer calls the route it takes.
 pub(super) fn cast_offer_route<'a>(
     txn: &'a RulesTxn,
-    viewer: PlayerId,
-    card: CardId,
-    face: CardFace,
-    grant: GrantChoice,
-    x: Option<&Quantity>,
+    cast: &SpellAnnouncement,
 ) -> Result<CastOfferRoute<'a>, String> {
-    let proposal = match grant {
-        GrantChoice::Printed => txn.priority_spell_announcement(viewer, card, face, false)?,
-        _ => txn.priority_spell_with_grant(viewer, card, face, false, grant)?,
-    };
-    let source = ObjectId {
-        face: proposal.face,
-        ..proposal.original_object
-    };
-    let definition = txn.proposal_definition(source, proposal.face_down)?;
-    let permission = proposal.play_permission.as_ref();
-    let from = proposal.cast_from;
-    let declared = cast::Declaration {
-        x: x.cloned(),
-        ..Default::default()
-    };
-    let base = costs::base_price(txn, source, from, permission, &PlayCost::Printed, &[])?;
-    let facts = cast::CastFacts::new(from, proposal.play_permission.clone(), base);
-    costs::base_mana(txn, source, definition, &facts, &declared)?;
-    let price = || -> Result<ManaCost, String> {
-        txn.validate_ordinary_cast_quote(source, definition, viewer)?;
-        graveyard_life_payable(txn, viewer, &proposal, definition)?;
-        let lock = txn.cost_lock_inputs(source, viewer, from, 0, &[], x)?;
-        txn.construct_spell_cost(source, &facts, &declared, &lock)
-    };
+    let (source, from) = (cast.source(), cast.cast_from);
+    let definition = txn.proposal_definition(source, cast.face_down)?;
+    let permission = cast.play_permission.as_ref();
     let in_graveyard = matches!(from, Zone::Graveyard { .. });
     let permission_cost = permission.and_then(|id| txn.permission_cost(id));
     let granted = permission_cost.is_some() || in_graveyard && permission.is_some();
@@ -1033,220 +499,12 @@ pub(super) fn cast_offer_route<'a>(
     Ok(CastOfferRoute {
         keyword,
         aftermath,
-        quote: price(),
         terms: if in_graveyard {
             txn.graveyard_route_terms(definition, permission)
         } else {
             std::borrow::Cow::Borrowed(&[])
         },
-        permission: proposal.play_permission,
     })
-}
-fn validate_ordinary_cast_quote(
-    txn: &RulesTxn,
-    source: ObjectId,
-    definition: &Definition,
-    viewer: PlayerId,
-) -> Result<(), String> {
-    if optional_costs::has_other_program(definition)
-        && let Some(base) = &definition.spell
-        && let Some(reason) = txn.spell_proposal_obstacle(
-            definition,
-            base,
-            viewer,
-            &definition.characteristics,
-            source,
-        )?
-    {
-        return Err(reason.into());
-    }
-    Ok(())
-}
-fn price_proposal(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    source: ObjectId,
-    proposal: &SpellAnnouncement,
-    declared: &cast::Declaration,
-) -> Result<ManaCost, String> {
-    let permission = proposal.play_permission.as_ref();
-    let from = proposal.cast_from;
-    Ok(costs::price_cast(
-        txn,
-        source,
-        viewer,
-        from,
-        permission,
-        &PlayCost::Printed,
-        declared,
-    )?
-    .1)
-}
-fn quote_optional_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-    face: CardFace,
-    x: Option<&Quantity>,
-    selected: &[CastOptionKey],
-) -> Result<ManaCost, String> {
-    let object = txn.resolve_handle(viewer, card)?;
-    let proposal = txn.priority_spell_announcement(viewer, object.card, face, false)?;
-    let source = ObjectId {
-        face: proposal.face,
-        ..proposal.original_object
-    };
-    let definition = txn.proposal_definition(source, proposal.face_down)?;
-    txn.validate_ordinary_cast_quote(source, definition, viewer)?;
-    if !definition.characteristics.hybrid_mana.is_empty()
-        || x.is_some() != definition.cost_announces_x()
-        || x.is_some_and(Quantity::is_negative)
-    {
-        return Err("optional cost quote requires a complete nonhybrid announcement".into());
-    }
-    let selected = ChosenOption::rows(selected.iter().copied());
-    optional_costs::validate_cost_selections(
-        definition
-            .keyed_cast_options()
-            .filter(|(_, option)| option.optional()),
-        &selected,
-    )?;
-    let declared = cast::Declaration {
-        options: Some(selected),
-        x: x.cloned(),
-        ..Default::default()
-    };
-    price_proposal(txn, viewer, source, &proposal, &declared)
-}
-fn quote_hybrid_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-    x: Option<&Quantity>,
-    hybrid: &[HybridPayment],
-) -> Result<ManaCost, String> {
-    txn.quote_hybrid_face_cast_cost(viewer, card, CardFace::Front, x, hybrid)
-}
-fn quote_hybrid_face_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-    face: CardFace,
-    x: Option<&Quantity>,
-    hybrid: &[HybridPayment],
-) -> Result<ManaCost, String> {
-    let object = txn.resolve_handle(viewer, card)?;
-    let proposal = txn.priority_spell_announcement(viewer, object.card, face, false)?;
-    let source = ObjectId {
-        face: proposal.face,
-        ..proposal.original_object
-    };
-    // CR 601.2b: the quote prices one complete announcement, one
-    // alternative per printed symbol.
-    let symbols = &txn
-        .proposal_definition(source, proposal.face_down)?
-        .characteristics
-        .hybrid_mana;
-    if symbols.is_empty() != hybrid.is_empty() {
-        return Err("hybrid quote requires one choice per printed symbol".into());
-    }
-    let declared = cast::Declaration {
-        x: x.cloned(),
-        hybrid: hybrid.to_vec(),
-        ..Default::default()
-    };
-    price_proposal(txn, viewer, source, &proposal, &declared)
-}
-fn quote_alternative_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-) -> Result<Option<(CastOptionKey, ManaCost)>, String> {
-    txn.quote_face_alternative_cast_cost(viewer, card, CardFace::Front)
-}
-fn quote_face_alternative_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-    face: CardFace,
-) -> Result<Option<(CastOptionKey, ManaCost)>, String> {
-    let object = txn.resolve_handle(viewer, card)?;
-    let proposal = txn.priority_spell_announcement(viewer, object.card, face, false)?;
-    let source = ObjectId {
-        face: proposal.face,
-        ..proposal.original_object
-    };
-    let definition = txn.proposal_definition(source, proposal.face_down)?;
-    let Some((key, alternative)) = txn.alternative_cost_offer(
-        definition,
-        proposal.cast_from,
-        viewer,
-        proposal.play_permission.as_ref(),
-    )?
-    else {
-        return Ok(None);
-    };
-    if !optional_costs::payable_in_full(txn, viewer, source, alternative, true)? {
-        return Ok(None);
-    }
-    let declared = cast::Declaration {
-        options: Some(vec![ChosenOption::printed(key)]),
-        ..Default::default()
-    };
-    let cost = price_proposal(txn, viewer, source, &proposal, &declared)?;
-    Ok(Some((key, cost)))
-}
-fn quote_face_down_cast_cost(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    card: &ObjectHandle,
-) -> Result<ManaCost, String> {
-    let object = txn.resolve_handle(viewer, card)?;
-    let proposal = txn.priority_spell_announcement(viewer, object.card, CardFace::Front, true)?;
-    // Price the face-down characteristics the spell will have, on a fork.
-    let mut fork = txn.fork();
-    fork.rules_mut()
-        .objects
-        .get_mut(&object.card)
-        .ok_or("missing face-down quote card")?
-        .face_down = FaceDown::cast(txn, object.card, true)?;
-    price_proposal(
-        &fork,
-        viewer,
-        proposal.original_object,
-        &proposal,
-        &Default::default(),
-    )
-}
-fn can_propose_priority_spell(
-    txn: &RulesTxn,
-    player: PlayerId,
-    card: CardId,
-    face: CardFace,
-    face_down: bool,
-) -> Result<bool, RuleError> {
-    match txn.priority_spell_announcement(player, card, face, face_down) {
-        Ok(_) => Ok(true),
-        Err(RuleError::Illegal(_)) => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-fn announce_face_down_spell(
-    txn: &mut RulesTxn,
-    player: PlayerId,
-    card: CardId,
-) -> Result<(), String> {
-    let announcement = txn.priority_spell_announcement(player, card, CardFace::Front, true)?;
-    txn.begin_spell_announcement(announcement, None)
-}
-fn announce_priority_spell(
-    txn: &mut RulesTxn,
-    player: PlayerId,
-    card: CardId,
-    face: CardFace,
-) -> Result<(), String> {
-    let announcement = txn.priority_spell_announcement(player, card, face, false)?;
-    txn.begin_spell_announcement(announcement, None)
 }
 fn resolution_spell_announcement(
     txn: &RulesTxn,
@@ -1295,39 +553,26 @@ fn resolution_spell_announcement(
     if !allows_cast_origin(face, definition, current.zone) {
         return Ok(None);
     }
-    let Some(program) = definition.spell.as_ref() else {
-        return Ok(None);
-    };
-    // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
-    // one a rule can prohibit; the card stays where it is.
-    let values = proposal_values(
-        txn,
-        current,
-        face,
-        false,
-        player,
-        &definition.characteristics,
-    )?;
-    if txn.cast_prohibited(player, &values)?
-        || txn
-            .spell_proposal_obstacle(definition, program, player, &values, current.id)?
-            .is_some()
-    {
+    if definition.spell.is_none() {
         return Ok(None);
     }
-    if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[], None)?
-    {
-        return Ok(None);
-    }
-    Ok(Some(SpellAnnouncement {
+    let cast = SpellAnnouncement {
         player,
         original_object: current.id,
         cast_from: current.zone,
         face,
         face_down: false,
         play_permission: Some(permission.id),
-    }))
+    };
+    // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
+    // one a rule can prohibit; the card stays where it is.
+    let legal = begin_cast_values(txn, player, current, (face, false), definition, false)
+        .and_then(|values| proposals::legal_prices(txn, &cast, definition, &values, Prices::Own));
+    match legal {
+        Ok(_) => Ok(Some(cast)),
+        Err(RuleError::Illegal(_)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 fn announce_resolution_spell(
     txn: &mut RulesTxn,
@@ -1516,7 +761,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         let selected = match public.as_slice() {
             [] => vec![],
             [(key, _)]
-                if txn.required_alternative_cost(stack)? == Some(*key)
+                if txn.required_option(stack)? == Some(*key)
                     && txn.offered_optional_costs(stack)? == public =>
             {
                 let selected = vec![ChosenOption::printed(*key)];
@@ -1934,7 +1179,7 @@ fn graveyard_route_terms<'d>(
 }
 /// CR 118.6, 202.1b, 712.6d: "equal to that card's mana cost" pays nothing
 /// payable for a face without a mana cost of its own.
-fn permission_mana_payable(
+pub(super) fn permission_mana_payable(
     txn: &RulesTxn,
     permission: Option<&PlayPermissionId>,
     definition: &Definition,
@@ -1947,22 +1192,18 @@ fn permission_mana_payable(
         })
 }
 /// CR 119.4, 601.2f-h: a graveyard cast's life payment needs that much life.
-fn graveyard_life_payable(
+pub(super) fn graveyard_life_payable(
     txn: &RulesTxn,
-    player: PlayerId,
-    proposal: &SpellAnnouncement,
-    definition: &Definition,
-) -> Result<(), String> {
-    if matches!(proposal.cast_from, Zone::Graveyard { .. })
-        && let Some(amount) = txn
-            .graveyard_route_terms(definition, proposal.play_permission.as_ref())
-            .iter()
-            .find_map(CostTerm::life)
-        && !txn.can_pay_life(player, amount)?
-    {
-        return Err("insufficient life for graveyard cast".into());
+    cast: &SpellAnnouncement,
+) -> Result<bool, String> {
+    if !matches!(cast.cast_from, Zone::Graveyard { .. }) {
+        return Ok(true);
     }
-    Ok(())
+    let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
+    (txn.graveyard_route_terms(definition, cast.play_permission.as_ref())
+        .iter())
+    .find_map(CostTerm::life)
+    .map_or(Ok(true), |amount| txn.can_pay_life(cast.player, amount))
 }
 fn play_permission_limit(txn: &RulesTxn, permission: &PlayPermissionId) -> Option<TurnUseLimit> {
     static_permissions(txn, permission).find_map(|grant| grant.use_limit)
@@ -2208,12 +1449,12 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
 // When they differ, name static grants by their source. A resolved rules
 // change stays unnamed; the recipient itself has the granted ability
 // (CR 113.7), even if the spell that granted it has left the stack.
-fn grant_routes(
+pub(super) fn grant_routes(
     txn: &RulesTxn,
     player: PlayerId,
     object: &Object,
     face: CardFace,
-) -> Result<Vec<(Option<ObjectId>, PlayPermissionId)>, String> {
+) -> Result<Vec<GrantRoute>, String> {
     let grants = txn.play_permissions(player, object, face, false)?;
     let mut costs = grants
         .iter()
@@ -2226,7 +1467,7 @@ fn grant_routes(
         && grants.iter().any(|(id, _)| {
             !matches!(id, PlayPermissionId::Static { .. }) && txn.permission_cost(id).is_none()
         });
-    let mut routes: Vec<(Option<ObjectId>, PlayPermissionId)> = Vec::new();
+    let mut routes: Vec<GrantRoute> = Vec::new();
     for (id, limit) in grants {
         let source = match &id {
             PlayPermissionId::Static { source, .. } if limit.is_some() || mixed => Some(*source),
@@ -2238,90 +1479,17 @@ fn grant_routes(
             _ => None,
         };
         // CR 609.4b: of two at one cost, the wider spending serves.
-        match routes.iter_mut().find(|(key, _)| *key == source) {
-            None => routes.push((source, id)),
-            Some((_, kept))
-                if txn.permission_spend(Some(&id)) > txn.permission_spend(Some(kept)) =>
+        match routes.iter_mut().find(|route| route.source == source) {
+            None => routes.push(GrantRoute { source, id }),
+            Some(kept)
+                if txn.permission_spend(Some(&id)) > txn.permission_spend(Some(&kept.id)) =>
             {
-                *kept = id;
+                kept.id = id;
             }
             Some(_) => {}
         }
     }
     Ok(routes)
-}
-
-fn granted_cast_choices(
-    txn: &RulesTxn,
-    player: PlayerId,
-    object: &Object,
-    face: CardFace,
-) -> Result<Vec<Option<ObjectId>>, String> {
-    let mut choices = Vec::new();
-    let mut routes = grant_routes(txn, player, object, face)?;
-    // The ordinary cast from exile already takes a permission to pay the
-    // printed cost, or else the only one there is.
-    if object.zone == Zone::Exile {
-        let costed = |(_, id): &(_, PlayPermissionId)| txn.permission_cost(id).is_some();
-        if routes.iter().all(costed) {
-            return Ok(choices);
-        }
-        routes.retain(costed);
-    }
-    for (source, _) in routes {
-        // Without a printed cast, the ordinary cast action already offers
-        // the unnamed grant.
-        if source.is_none()
-            && txn
-                .priority_spell_with_grant(
-                    player,
-                    object.id.card,
-                    face,
-                    false,
-                    GrantChoice::Printed,
-                )
-                .is_err()
-        {
-            continue;
-        }
-        let grant = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
-        if txn
-            .priority_spell_with_grant(player, object.id.card, face, false, grant)
-            .is_ok()
-        {
-            choices.push(source);
-        }
-    }
-    Ok(choices)
-}
-fn announce_granted_spell(
-    txn: &mut RulesTxn,
-    player: PlayerId,
-    card: CardId,
-    face: CardFace,
-    source: Option<ObjectId>,
-) -> Result<(), String> {
-    // CR 702.102a: a fused split spell only by the ordinary cast from hand.
-    if face == CardFace::Fused {
-        return Err("a granted cast cannot be fused".into());
-    }
-    let choice = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
-    let proposal = txn.priority_spell_with_grant(player, card, face, false, choice)?;
-    txn.begin_spell_announcement(proposal, None)
-}
-fn quote_granted_cast_cost(
-    txn: &RulesTxn,
-    player: PlayerId,
-    card: &ObjectHandle,
-    face: CardFace,
-    source: Option<&ObjectHandle>,
-) -> Result<ManaCost, String> {
-    let card = txn.resolve_handle(player, card)?.card;
-    let source = source
-        .map(|id| txn.resolve_handle(player, id))
-        .transpose()?;
-    let choice = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
-    cast_offer_route(txn, player, card, face, choice, None)?.quote
 }
 
 /// CR 601.2a, g, 708.2: the cast fixes the permission's values before

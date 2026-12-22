@@ -55,7 +55,7 @@ fn storm_disturb_extort_spectacle_and_dualcaster_scenarios() {
             "changing loyalty's replicated copy becomes an Aura token",
             &[record!("cdfa9de4-7d7d-4638-8ac4-793ece6372dd")],
             "0H Changing Loyalty; 0B Swamp*4; 1B Grizzly Bears*2",
-            "cast 0; add_cost replicate; t 5; pay 1..=4; choice; pickc 6; settle",
+            "cast 0; chk offer_slot 0=0..1; add_cost replicate; t 5; pay 1..=4; choice; pickc 6; settle",
             "attach 0=5; tok 0:Changing Loyalty=1; attach T0=6",
         ),
         (

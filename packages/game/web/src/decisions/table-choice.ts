@@ -78,7 +78,7 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
   if (c.candidate === 'player') return seatHandle(c.player);
   if (c.candidate === 'stack') return c.stack;
   const own = candidateObject(c);
-  if (own || c.candidate === 'action' || c.candidate === 'additional_cost' || index === undefined) return own;
+  if (own || c.candidate === 'action' || c.candidate === 'cast_option' || index === undefined) return own;
   // Several hits may come from one source. Each pair keeps its own button.
   const label = context?.candidates?.[index];
   return label?.hit ? null : label?.source?.object ?? null;

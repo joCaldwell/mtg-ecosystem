@@ -8,8 +8,8 @@ use mtg_contracts::{
 mod wording;
 #[cfg(feature = "testkit")]
 pub use wording::PickRoute;
-pub(in crate::engine) use wording::answer_words;
 pub use wording::refusal_reason;
+pub(in crate::engine) use wording::{answer_words, cost_name};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -979,62 +979,33 @@ fn stack_candidate_label(
     }
 }
 
-fn cost_label((key, option): optional_costs::KeyedOption<'_>) -> Option<VisibleChosenCost> {
-    Some(VisibleChosenCost {
-        id: option.wire_name(key),
-        text: wording::cost_name(option)?,
-        mana: option.mana.clone(),
-    })
-}
-
-/// CR 601.2b, 707.10: retain announcement order and repetitions, including on copies.
-pub(super) fn announced_costs(
+/// CR 601.2b, 707.10: what the spell announced, in order, on a copy too.
+pub(super) fn declared_options(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<Vec<VisibleChosenCost>>, String> {
+) -> Result<Option<Vec<DeclaredOption>>, String> {
     let Some(selected) = &entry.declaration.options else {
         return Ok(None);
     };
     if txn.is_face_down(entry.source_id()?) {
         return Ok(None);
     }
-    if selected.is_empty() {
-        return Ok(Some(vec![]));
-    }
-    let declarations = txn.optional_cost_declarations(entry)?;
+    let definition = txn.stack_definition(entry)?;
     selected
         .iter()
-        .flat_map(|row| std::iter::repeat_n(row, row.times as usize))
         .map(|row| {
-            declarations
-                .iter()
-                .copied()
-                .find(|(key, _)| row.option.is(*key))
-                .and_then(cost_label)
-                .ok_or_else(|| "missing announced cost label".to_string())
+            let option = row.option.resolve(definition);
+            let option = option.ok_or("missing announced option")?;
+            Ok(DeclaredOption {
+                label: cost_name(option).ok_or("missing announced option label")?,
+                times: row.times,
+                mana: option.mana.clone(),
+                instead: option.alternative(),
+                becomes: option.program().is_some(),
+            })
         })
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<Result<_, _>>()
         .map(Some)
-}
-
-fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<CandidateLabel> {
-    let Frame::AdditionalCosts { cast } = &txn.state.rules.frame else {
-        return None;
-    };
-    let entry = txn.entry(cast.stack_id).ok()?;
-    let object = entry.source?;
-    identified_candidate_object(txn, viewer, object)?;
-    let cost = txn
-        .optional_cost_declarations(entry)
-        .ok()?
-        .into_iter()
-        .find(|(key, option)| option.wire_name(*key) == id)?;
-    let label = cost_label(cost)?;
-    Some(CandidateLabel {
-        text: label.text,
-        mana: label.mana,
-        ..Default::default()
-    })
 }
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
@@ -1052,28 +1023,25 @@ fn zone_cast_offer(
     viewer: PlayerId,
     action: &Action<Viewer>,
 ) -> Option<ZoneCastOffer> {
-    use casting::GrantChoice;
-    let (card, face, grant) = match action {
-        Action::Cast { card } => (card, CardFace::Front, GrantChoice::Printed),
-        Action::CastBackFace { card } => (card, CardFace::Back, GrantChoice::Printed),
-        Action::CastFused { card } => (card, CardFace::Fused, GrantChoice::Printed),
-        Action::CastGranted { card, face, source } => (
-            card,
-            CardFace::from(*face),
-            match source {
-                Some(handle) => GrantChoice::Limited(txn.resolve_handle(viewer, handle).ok()?),
-                None => GrantChoice::Unlimited,
-            },
-        ),
-        _ => return None,
-    };
-    let id = txn.resolve_handle(viewer, card).ok()?;
+    let action = proposals::CastAction::of(action, |handle| txn.resolve_handle(viewer, handle));
+    let action = action.ok()?.filter(|cast| !cast.face_down)?;
+    let (cast, prices) = proposals::propose(txn, viewer, action, proposals::Prices::First).ok()?;
+    let (id, face) = (cast.original_object, cast.face);
     let object = identified_candidate_object(txn, viewer, id)?;
+    let card = &txn.handle_for(viewer, id).ok()?;
     let printed_route = matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. });
-    let offer = casting::cast_offer_route(txn, viewer, id.card, face, grant, None).ok()?;
+    let offer = casting::cast_offer_route(txn, &cast).ok()?;
+    let quote = || {
+        // An alternative that alone has targets shows its price in its own
+        // question.
+        (prices.first() == Some(&None)).then_some(())?;
+        let way = proposals::ways_of(txn, (cast.clone(), vec![None]));
+        txn.quote(way.ok()?.first()?, &cast::Declaration::default())
+            .ok()
+    };
     // No selected X or hybrid payments are available at priority. The
     // ordinary quote may still return a total with these parts left out.
-    let mana = offer.quote.as_ref().ok().cloned().filter(|cost| {
+    let mana = quote().filter(|cost| {
         txn.proposal_definition(ObjectId { face, ..id }, false)
             .is_ok_and(|d| {
                 !d.cost_announces_x()
@@ -1099,7 +1067,11 @@ fn zone_cast_offer(
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
         mana,
         terms: wording::offered_terms(&offer),
-        permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
+        permission_oracle_id: casting::permission_oracle_id(
+            txn,
+            cast.play_permission.as_ref(),
+            None,
+        ),
     })
 }
 
@@ -1604,11 +1576,12 @@ fn candidate_label(
                 }
             }
         },
-        Candidate::AdditionalCost { id, .. } => {
-            return additional_cost_label(txn, viewer, id).unwrap_or_else(|| CandidateLabel {
-                text: "Cast cost".into(),
+        Candidate::CastOption { label, mana, .. } => {
+            return CandidateLabel {
+                text: label.clone(),
+                mana: mana.clone(),
                 ..Default::default()
-            });
+            };
         }
         Candidate::Modes { chosen_modes } => return wording::mode(txn, chosen_modes),
         Candidate::CostOutcome { cost, life } => {

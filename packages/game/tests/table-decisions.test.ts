@@ -217,7 +217,7 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   const spellSrc = { kind: 'spell' as const, oracle_id: 'synthetic', object: 'spell-1', text: 'Synthetic spell text' };
   const costReq: Decision = {
     reason: { reason: 'additional_costs' }, player: 0, token: 't-costs',
-    candidates: [{ candidate: 'additional_cost', id: 'cost-1', mana: { generic: '1', colored: [] } }, { candidate: 'additional_cost', id: 'cost-2', mana: { generic: '2', colored: [] } }] as unknown as Decision['candidates'],
+    candidates: [{ candidate: 'cast_option', option: 0, label: 'Cost 1', mana: { generic: '1', colored: [] } }, { candidate: 'cast_option', option: 1, label: 'Cost 2', mana: { generic: '2', colored: [] } }] as unknown as Decision['candidates'],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 0, max: 2, repeat: false }], rules: [] },
   };
   const costPick = onTableHandles(tablePick(costReq, [...labels, { handle: 'spell-1', name: 'Card A' }], { name: 'Test', prompt: 'Choose', candidates: [{ text: 'Cost 1', source: spellSrc }, { text: 'Cost 2', source: spellSrc }] })!, new Map([['spell-1', 'entry-1']]));

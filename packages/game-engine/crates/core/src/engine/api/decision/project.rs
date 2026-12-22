@@ -283,7 +283,17 @@ fn viewer_candidate(
                 },
             },
         },
-        Candidate::AdditionalCost { id, mana } => Candidate::AdditionalCost { id, mana },
+        Candidate::CastOption {
+            option,
+            label,
+            mana,
+            instead,
+        } => Candidate::CastOption {
+            option,
+            label,
+            mana,
+            instead,
+        },
         Candidate::CostOutcome { cost, life } => Candidate::CostOutcome { cost, life },
         Candidate::Modes { chosen_modes } => Candidate::Modes { chosen_modes },
         Candidate::Flag { flag } => Candidate::Flag { flag },

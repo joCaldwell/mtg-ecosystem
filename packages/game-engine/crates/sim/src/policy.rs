@@ -203,7 +203,7 @@ pub struct PolicyMemory {
     planned_x: Option<Quantity>,
     hybrid_choices: Vec<mtg_contracts::HybridPayment>,
     /// CR 601.2b: the optional cost the planned cast announces.
-    selected_cast_cost: Option<String>,
+    selected_cast_cost: Option<u32>,
     /// The activations the pending priority decision offers, when one is
     /// published; Develop never selects an activation outside them.
     offered_activations: Option<Vec<Action<Viewer>>>,
@@ -771,7 +771,7 @@ impl Strategy<'_> {
                         .take()
                         .or_else(|| {
                             self.top_program(v)
-                                .and_then(|(d, p)| self.choose_x(v, d, p, None))
+                                .and_then(|(d, p)| self.choose_x(v, d, p, None, None))
                         })
                         .unwrap_or_default(),
                 };
@@ -1416,7 +1416,7 @@ impl Strategy<'_> {
                                 .copied()
                                 .filter(|i| {
                                     matches!(&d.candidates[*i as usize],
-                                        Candidate::AdditionalCost { id, .. } if planned.as_ref() == Some(id))
+                                        Candidate::CastOption { option, .. } if planned == Some(*option))
                                 })
                                 .take(1)
                                 .collect()

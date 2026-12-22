@@ -49,19 +49,6 @@ pub(super) fn validate_cost_selections<'a>(
 }
 
 impl RulesTxn {
-    /// CR 601.2b: the alternative cost a proposed cast from `zone` could
-    /// announce now, its printed condition read live (legality and quotes).
-    #[inline]
-    pub(super) fn alternative_cost_offer<'a>(
-        &self,
-        definition: &'a Definition,
-        zone: Zone,
-        player: PlayerId,
-        permission: Option<&casting::PlayPermissionId>,
-    ) -> Result<Option<KeyedOption<'a>>, String> {
-        alternative_cost_offer(self, definition, zone, player, permission)
-    }
-
     /// CR 601.2b: an original cast reads its alternative cost's printed
     /// condition once, when it is put on the stack, before it announces.
     #[inline]
@@ -80,30 +67,27 @@ impl RulesTxn {
         validate_alternative_condition(self, entry)
     }
 
-    /// CR 118.9, 601.2b: the printed alternative cost an original cast may
-    /// announce under its zone permission. A graveyard cast already uses
-    /// its casting route (CR 118.9a). A copy retains the original's
-    /// announcement (CR 707.10).
+    /// CR 118.9, 601.2b: the alternative costs the spell may announce.
     #[inline]
-    pub(super) fn offered_alternative_cost(
-        &self,
-        entry: &StackInstance,
-    ) -> Result<Option<KeyedOption<'_>>, String> {
-        offered_alternative_cost(self, entry)
+    pub(super) fn offers_alternative(&self, entry: &StackInstance) -> Result<bool, String> {
+        offers_alternative(self, entry)
     }
 
-    /// CR 601.2b–c: a targetless alternative can be the only legal way to
-    /// announce this spell. Offer its cost in a required slot in that case.
+    /// CR 601.2b-c: the option this spell can't be announced without: an
+    /// alternative whose program is the only one with legal targets, or the
+    /// extra that lets the spell choose the only number of modes it can.
     #[inline]
-    pub(super) fn required_alternative_cost(
+    pub(super) fn required_option(
         &self,
         entry: &StackInstance,
     ) -> Result<Option<CastOptionKey>, String> {
-        required_alternative_cost(self, entry)
+        required_option(self, entry)
     }
 
-    /// CR 601.2b: every optional cost this invocation announces at once:
-    /// its additional costs, then any offered alternative cost.
+    /// CR 118.9, 601.2b: every option this invocation announces at once, as
+    /// its zone, permission and recorded condition allow. An option's place
+    /// here is its name in the question. A copy keeps its original's choices
+    /// (CR 707.10).
     #[inline]
     pub(super) fn optional_cost_declarations<'a>(
         &'a self,
@@ -262,8 +246,8 @@ fn target_payments(
     Ok(members.saturating_sub(count.base).checked_div(count.each))
 }
 
-/// CR 702.157a: the most payments of each repeatable declaration the caster
-/// may announce now, by its index in `offered`.
+/// CR 601.2h, 702.157a: the most payments of each repeatable declaration the
+/// caster may announce now, by its index in `offered`.
 pub(super) fn repeat_limits(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -276,28 +260,13 @@ pub(super) fn repeat_limits(
         }
         let objects = object_payments(txn, entry.controller, entry.source_id()?, cost, true)?;
         let targets = target_payments(txn, entry, (key, cost))?;
-        limits.extend(objects.into_iter().chain(targets).min().map(|n| (index, n)));
+        let mana = api::most_payments(txn, entry, key);
+        let least = objects.into_iter().chain(targets).chain(mana).min();
+        limits.extend(least.map(|n| (index, n)));
     }
     Ok(limits)
 }
 
-fn alternative_cost_offer<'a>(
-    txn: &RulesTxn,
-    definition: &'a Definition,
-    zone: Zone,
-    player: PlayerId,
-    permission: Option<&casting::PlayPermissionId>,
-) -> Result<Option<KeyedOption<'a>>, String> {
-    let Some((key, cost)) = alternative_cost_in_zone(txn, definition, zone, permission) else {
-        return Ok(None);
-    };
-    Ok(match &cost.when {
-        Some(condition) => txn
-            .evaluate_condition(&modal::announcement_context(player), condition)?
-            .then_some((key, cost)),
-        None => Some((key, cost)),
-    })
-}
 /// The printed condition an original cast reads as it announces.
 fn announced_condition<'t>(
     txn: &'t RulesTxn,
@@ -360,60 +329,48 @@ fn validate_alternative_condition(txn: &RulesTxn, entry: &StackInstance) -> Resu
     }
     Ok(())
 }
-fn offered_alternative_cost<'txn>(
-    txn: &'txn RulesTxn,
-    entry: &StackInstance,
-) -> Result<Option<KeyedOption<'txn>>, String> {
-    if !entry.kind.is_spell() {
-        return Ok(None);
-    }
-    let definition = txn.stack_definition(entry)?;
-    // CR 707.10: a copy repeats the choice made for its original.
-    let Some(cast) = &entry.cast else {
-        return Ok(definition.alternative());
-    };
-    Ok(if matches!(cast.base, cast::BasePrice::Effect(_)) {
-        // CR 118.9a: the resolving effect's cost is already this
-        // spell's one alternative cost.
-        None
-    } else {
-        let Some((key, cost)) =
-            alternative_cost_in_zone(txn, definition, cast.from, cast.permission.as_ref())
-        else {
-            return Ok(None);
-        };
-        // CR 601.2b: the condition was read once, as the cast announced.
-        match (&cost.when, &cast.option_condition) {
-            (None, None) => Some((key, cost)),
-            (Some(_), Some(evidence)) => evidence.passed.then_some((key, cost)),
-            _ => return Err("alternative condition receipt presence invariant".into()),
-        }
-    })
+fn offers_alternative(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
+    let options = txn.optional_cost_declarations(entry)?;
+    Ok(options.iter().any(|(_, option)| option.alternative()))
 }
-fn required_alternative_cost(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-) -> Result<Option<CastOptionKey>, String> {
+fn required_option(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<CastOptionKey>, String> {
     let definition = txn.stack_definition(entry)?;
-    if !has_other_program(definition) {
-        return Ok(None);
+    let (player, source) = (entry.controller, entry.source_id()?);
+    if has_other_program(definition) {
+        let base = definition.spell.as_ref().ok_or("missing spell program")?;
+        let printed = &definition.characteristics;
+        let options = txn.optional_cost_declarations(entry)?;
+        if let Some((key, _)) = options.iter().find(|(_, option)| option.alternative())
+            && (txn.spell_proposal_obstacle(definition, base, player, printed, source)?).is_some()
+        {
+            return Ok(Some(*key));
+        }
     }
-    let base = definition.spell.as_ref().ok_or("missing spell program")?;
-    let alternative = txn.offered_alternative_cost(entry)?;
-    if let Some((key, _)) = alternative
-        && txn
-            .spell_proposal_obstacle(
-                definition,
-                base,
-                entry.controller,
-                &definition.characteristics,
-                entry.source_id()?,
-            )?
-            .is_some()
+    if let Some(modal) = &definition.modal_spell
+        && let Some(key) = mode_count_option(modal)
+        && entry.declaration.options.is_none()
     {
-        return Ok(Some(key));
+        let values = txn.targeting_characteristics(entry)?;
+        let selection = |chosen: &[ChosenOption]| {
+            txn.modal_has_selection(modal, player, &values, Some(source), chosen, Some(entry))
+        };
+        if !selection(&[])? && selection(&[ChosenOption::printed(key)])? {
+            return Ok(Some(key));
+        }
     }
     Ok(None)
+}
+/// CR 700.2, 702.33d: the one option that changes how many modes are chosen.
+pub(super) fn mode_count_option(modal: &mtg_contracts::ModalSpell) -> Option<CastOptionKey> {
+    match &modal.conditional_count.as_ref()?.condition {
+        mtg_contracts::ModalCountCondition::ChosenOption { chosen_options } => {
+            match chosen_options[..] {
+                [key] => Some(key),
+                _ => None,
+            }
+        }
+        mtg_contracts::ModalCountCondition::Board(_) => None,
+    }
 }
 /// CR 612, 702.96a: the alternative cost gives the spell another program,
 /// which can have targets when the printed one has none.
@@ -427,12 +384,26 @@ fn optional_cost_declarations<'a>(
     if !entry.kind.is_spell() {
         return Ok(vec![]);
     }
-    let options = txn.stack_definition(entry)?.keyed_cast_options();
-    let mut declarations = options
-        .filter(|(_, option)| option.optional())
-        .collect::<Vec<_>>();
-    declarations.extend(txn.offered_alternative_cost(entry)?);
-    Ok(declarations)
+    let definition = txn.stack_definition(entry)?;
+    let Some(cast) = &entry.cast else {
+        return Ok((definition.keyed_cast_options())
+            .filter(|(_, option)| option.optional() || option.alternative())
+            .collect());
+    };
+    if matches!(cast.base, cast::BasePrice::Effect(_)) {
+        // CR 118.9a: the resolving effect's cost is already this
+        // spell's one alternative cost.
+        return Ok((definition.keyed_cast_options())
+            .filter(|(_, option)| option.optional())
+            .collect());
+    }
+    // CR 601.2b: the condition was read once, as the cast announced.
+    let holds = |_: &_| {
+        let read = cast.option_condition.as_ref();
+        read.map(|evidence| evidence.passed)
+            .ok_or_else(|| "alternative condition receipt presence invariant".into())
+    };
+    proposals::options_for(txn, definition, cast.from, cast.permission.as_ref(), holds)
 }
 fn validate_additional_cost_selection(
     txn: &RulesTxn,
@@ -449,10 +420,10 @@ fn validate_additional_cost_selection(
         return Err("stale optional cost selection".into());
     }
     if txn
-        .required_alternative_cost(top)?
+        .required_option(top)?
         .is_some_and(|key| !selected.iter().any(|row| row.option.is(key)))
     {
-        return Err("a legal announcement requires the alternative cost".into());
+        return Err("a legal announcement requires another option".into());
     }
     let offered = txn.offered_optional_costs(top)?;
     for (index, limit) in repeat_limits(txn, top, &offered)? {
@@ -471,11 +442,9 @@ fn bind_additional_costs(txn: &mut RulesTxn, cast: Casting) -> Result<(), String
         .ok_or("missing optional cost input")?;
     // The answer names each option as the offer did.
     let declarations = txn.optional_cost_declarations(txn.top()?)?;
-    let selected = (input.additional_costs()?.iter())
-        .map(|name| {
-            (declarations.iter())
-                .find(|(key, option)| option.wire_name(*key) == *name)
-                .map(|(key, _)| *key)
+    let selected = (input.cast_options()?.into_iter())
+        .map(|id| {
+            (declarations.get(id as usize).map(|(key, _)| *key))
                 .ok_or("foreign optional cost selection")
         })
         .collect::<Result<Vec<_>, _>>()?;

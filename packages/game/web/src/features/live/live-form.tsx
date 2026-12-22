@@ -96,7 +96,7 @@ export function splitAmounts(request: DecisionRequest, control: Quantities, draf
   return { value, steps, room: rooms.length ? rooms.reduce((n, room) => n + (room > 0n ? room : 0n), 0n) : null };
 }
 
-export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, disabled, inPlace }: {
+export function liveForm({ request, labels, context, control, draft, onDraft, onSend, media, owner, cost, highest, disabled, inPlace }: {
   readonly request: DecisionRequest;
   readonly labels: readonly Label[];
   readonly context: DecisionContext | null | undefined;
@@ -110,6 +110,8 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   readonly owner?: (option: Option) => string | null;
   /** What X pays, beside it (`xCost`). */
   readonly cost?: string | null | undefined;
+  /** The highest X the player can pay for, as core counts it. */
+  readonly highest?: string | null | undefined;
   readonly disabled: boolean;
   /** A split's amounts the table steps on their cards; the bar leaves them out. */
   readonly inPlace?: ReadonlySet<string> | undefined;
@@ -128,6 +130,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
         <TableActionStepper label={control.title} value={draft.quantity || min} min={min} max={max} disabled={disabled}
           onChange={(quantity) => onDraft({ ...draft, quantity })}>{name ?? undefined}</TableActionStepper>
         {cost && <TableActionNote>Costs <PlayManaText text={cost} /></TableActionNote>}
+        {highest && <TableActionNote>You can pay for up to {highest}</TableActionNote>}
       </>, false, max === null ? null : `up to ${max}`);
     }
     case 'quantities': {

@@ -138,20 +138,14 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::ActivateMana { object } => {
                     txn.begin_payment_mana(&input, object, Frame::Priority)?;
                 }
-                Action::Cast { card } => {
-                    txn.announce_priority_spell(input.player, card.card, CardFace::Front)?;
-                }
-                Action::CastBackFace { card } => {
-                    txn.announce_priority_spell(input.player, card.card, CardFace::Back)?;
-                }
-                Action::CastFused { card } => {
-                    txn.announce_priority_spell(input.player, card.card, CardFace::Fused)?;
-                }
-                Action::CastGranted { card, face, source } => {
-                    txn.announce_granted_spell(input.player, card.card, face.into(), source)?
-                }
-                Action::CastFaceDown { card } => {
-                    txn.announce_face_down_spell(input.player, card.card)?;
+                action @ (Action::Cast { .. }
+                | Action::CastBackFace { .. }
+                | Action::CastFused { .. }
+                | Action::CastGranted { .. }
+                | Action::CastFaceDown { .. }) => {
+                    let cast = proposals::CastAction::of(&action, |object| Ok(*object))?
+                        .ok_or("not a cast action")?;
+                    txn.announce_cast(input.player, cast)?;
                 }
                 Action::TurnFaceUp { object, route } => {
                     txn.begin_special_action(

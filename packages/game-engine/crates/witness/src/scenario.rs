@@ -35,6 +35,7 @@
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
+use crate::names;
 use mtg_contracts::kir::{CounterKind, PlayerCounterKind};
 use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity};
 use mtg_core::testkit::*;
@@ -921,7 +922,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     d.candidates
                         .iter()
                         .position(
-                            |c| matches!(c, Candidate::AdditionalCost { id, .. } if id == want),
+                            |c| matches!(c, Candidate::CastOption { label, .. } if names(label, want)),
                         )
                         .unwrap_or_else(|| panic!("additional cost {want:?} not in {d:?}"))
                         as u32
@@ -1503,9 +1504,9 @@ fn check_one(g: &Game, raw: &str) {
                 let by = entry.permission_oracle_id.as_deref();
                 assert_eq!(by, permission(name), "{raw}");
             } else {
-                let chosen = entry.selected_additional_costs.as_deref().unwrap();
+                let chosen = entry.declared.as_deref().unwrap();
                 assert_eq!(
-                    chosen.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+                    chosen.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
                     rhs.split('|').collect::<Vec<_>>(),
                     "{raw}"
                 );
@@ -1527,8 +1528,8 @@ fn check_one(g: &Game, raw: &str) {
             let seen = next.observe_seat(d.player.0);
             let offered = seen.decision.unwrap().candidates;
             assert!(
-                matches!(offered.as_slice(), [Candidate::AdditionalCost { id, mana }]
-                if id == want_id && want_mana.as_ref().is_none_or(|w| mana == w)),
+                matches!(offered.as_slice(), [Candidate::CastOption { label, mana, .. }]
+                if names(label, want_id) && (want_mana.is_none() || *mana == want_mana)),
                 "{raw}: got {offered:?}"
             );
             let label = &seen.decision_context.unwrap().candidates[0];

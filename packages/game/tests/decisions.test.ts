@@ -109,7 +109,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
 
   // Mana abilities, additional costs, modes, cost order, back-face priority
   const costs: DecisionRequest = { ...base, reason: { reason: 'additional_costs' } as unknown as DecisionRequest['reason'],
-    candidates: [{ candidate: 'additional_cost', id: 'cost-1', mana: { generic: '0', colored: [] } }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }] as unknown as DecisionRequest['candidates'],
+    candidates: [{ candidate: 'cast_option', option: 0, label: 'Synthetic cost text', mana: { generic: '0', colored: [] } }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }] as unknown as DecisionRequest['candidates'],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
   const costSurface = decisionSurface(costs, labels, { ...words, candidates: [
     { text: 'Synthetic cost text', source: { kind: 'spell' as const, oracle_id: 'o', object: 'copy-a', text: 'Synthetic cost text' } },

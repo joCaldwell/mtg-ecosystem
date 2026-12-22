@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::*;
+use proposals::CastAction;
 
 impl RulesTxn {
     #[inline]
@@ -667,7 +668,7 @@ fn beginning_candidates(
                     actions.extend(Action::play_land(id, face));
                 }
                 if face_def.is_some_and(|f| f.spell.is_some())
-                    && txn.can_propose_priority_spell(player, id.card, face, false)?
+                    && txn.can_propose(player, CastAction::ordinary(id.card, face))?
                 {
                     actions.push(Action::cast(id, face));
                 }
@@ -684,14 +685,14 @@ fn beginning_candidates(
             // CR 702.102a: a split card with fuse, also fused from hand.
             if hand
                 && root.fused.is_some()
-                && txn.can_propose_priority_spell(player, id.card, CardFace::Fused, false)?
+                && txn.can_propose(player, CastAction::ordinary(id.card, CardFace::Fused))?
             {
                 actions.push(Action::cast(id, CardFace::Fused));
             }
             // CR 702.37a: a card with morph may also be cast face down.
             if (hand || command || library_top)
                 && root.face_down.is_some()
-                && txn.can_propose_priority_spell(player, id.card, CardFace::Front, true)?
+                && txn.can_propose(player, CastAction::face_down(id.card))?
             {
                 actions.push(Action::CastFaceDown { card: id });
             }

@@ -613,7 +613,12 @@ fn project_stack_entry<
         chosen_modes,
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         mode_targets,
-        selected_additional_costs: decision_context::announced_costs(txn, instance)?,
+        declared: decision_context::declared_options(txn, instance)?,
+        terms: (instance.kind.is_spell()
+            && instance.payment.lock.is_some()
+            && !txn.stack_entry_complete(instance))
+        .then(|| txn.spell_cost_terms(instance))
+        .transpose()?,
         x: instance.declaration.x.clone(),
         divided: instance.declaration.divided.clone(),
         hybrid_colors: instance.declaration.hybrid.clone(),

@@ -18,8 +18,8 @@ use mtg_contracts::kir::{
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
-    CounterPlacementSubject, Definition, FunctioningZone, ManaCost, ManaProduction, ObjectCost,
-    Quantity, QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
+    CounterPlacementSubject, FunctioningZone, ManaCost, ManaProduction, ObjectCost, Quantity,
+    QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
 };
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
@@ -1103,7 +1103,29 @@ fn entry_limit(
     } else {
         active_face(catalog, spell)?
     };
-    cast_limit(catalog, view, definition, entry, counters, taps, work)
+    work.charge(entry.hybrid_colors.len())?;
+    if entry
+        .hybrid_colors
+        .iter()
+        .any(|choice| choice.color().is_none())
+    {
+        return None;
+    }
+    let limit = cost_limit(entry.terms.as_deref()?, counters, taps, work)?;
+    // CR 702.66a: the seat chooses what to exile after the mana window, which
+    // changes the mana due. A sacrificed source would be a card to exile.
+    if !definition.delve {
+        return Some(limit);
+    }
+    work.charge(view.objects.len())?;
+    let graveyard = Zone::Graveyard { owner: view.viewer };
+    Some(
+        limit.max(if view.objects.iter().any(|o| o.zone == graveyard) {
+            Limit::Refuse
+        } else {
+            Limit::Plain
+        }),
+    )
 }
 
 /// CR 602.2b: a printed ability with no hybrid or mode left to read; any
@@ -1139,78 +1161,6 @@ fn activation_limit(
         return None;
     }
     cost_limit(&activated.cost.0, counters, taps, work)
-}
-
-/// The view doesn't say from which zone the spell was cast, so every
-/// printed route counts (CR 601.2b).
-fn cast_limit(
-    catalog: &Catalog,
-    view: &PermittedView,
-    definition: &Definition,
-    entry: &VisibleStackEntry,
-    counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
-    work: &mut Work,
-) -> Option<Limit> {
-    let hybrid = &definition.characteristics.hybrid_mana;
-    work.charge(hybrid.len() + entry.hybrid_colors.len())?;
-    if entry.hybrid_colors.len() != hybrid.len()
-        || entry
-            .hybrid_colors
-            .iter()
-            .zip(hybrid)
-            .any(|(choice, symbol)| choice.color().is_none() || !symbol.colors.contains(choice))
-    {
-        return None;
-    }
-    let mut limit = Limit::Free;
-    // CR 702.66a: the seat chooses what to exile after the mana window, which
-    // changes the mana due. A sacrificed source would be a card to exile.
-    if definition.delve {
-        work.charge(view.objects.len())?;
-        let graveyard = Zone::Graveyard { owner: view.viewer };
-        limit = limit.max(if view.objects.iter().any(|o| o.zone == graveyard) {
-            Limit::Refuse
-        } else {
-            Limit::Plain
-        });
-    }
-    // CR 118.9, 601.2f-h: the spell's own permission, or another card's.
-    let permission = match &entry.permission_oracle_id {
-        Some(id) => std::slice::from_ref(catalog.definition_by_oracle_id(id)?),
-        None => &[],
-    };
-    for face in std::iter::once(definition).chain(definition_faces(permission)) {
-        if let Some(cost) = face.play_permission_cost() {
-            limit = limit.max(cost_limit(&cost.terms, counters, taps, work)?);
-        }
-    }
-    // The quote already includes announced X and the mana component.
-    if let Some(modal) = &definition.modal_spell {
-        let terms = modal.selected_cost_terms(entry.mode_mask?, entry.copy);
-        limit = limit.max(cost_limit(&terms.ok()?, counters, taps, work)?);
-    }
-    let selected = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
-    // CR 118.9: an announced option's life or objects, with those every cast
-    // or a route from another zone takes.
-    for (key, option) in definition.keyed_cast_options() {
-        work.charge(1 + selected.len())?;
-        if !(option.optional() || option.alternative()) {
-            limit = limit.max(cost_limit(&option.terms, counters, taps, work)?);
-            continue;
-        }
-        let name = option.wire_name(key);
-        let times = u32::try_from(selected.iter().filter(|row| row.id == name).count()).ok()?;
-        if times > 0 {
-            // CR 601.2f, 702.157a: each announced payment is owed in full.
-            let terms = (option.terms.iter())
-                .filter_map(|term| term.locked(entry.x.as_ref()).transpose())
-                .map(|term| term.ok()?.times(times))
-                .collect::<Option<Vec<_>>>()?;
-            limit = limit.max(cost_limit(&terms, counters, taps, work)?);
-        }
-    }
-    Some(limit)
 }
 
 /// CR 605.3a: each output of the source's offered options that the plan

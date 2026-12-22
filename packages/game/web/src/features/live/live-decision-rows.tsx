@@ -69,6 +69,8 @@ export interface RowAction {
   readonly heading?: string;
   /** A cast short on mana: quieter, still clickable, as its card is. */
   readonly short?: boolean;
+  /** The mana cost this cast option replaces, struck out beside its own. */
+  readonly was?: string | undefined;
   readonly onSelect: () => void;
 }
 export interface RowGroup {
@@ -327,7 +329,8 @@ export function useDecisionRow({
     if (form.splitAt) return { ...words, options: [], commits: [], busy: !current };
     const built = form.control && form.formDraft && asked ? liveForm({ request: asked, labels, context: explanation, control: form.control, draft: form.formDraft,
       onDraft: form.setFormDraft, onSend: respond, media, owner: holder, disabled: !current, inPlace: form.splitOn?.inPlace,
-      cost: asked.reason.reason === 'announce_x' ? xCost(explanation?.source, cardAt(explanation?.source?.object ?? '')?.face.manaCost) : null }) : null;
+      cost: asked.reason.reason === 'announce_x' ? xCost(explanation?.source, cardAt(explanation?.source?.object ?? '')?.face.manaCost) : null,
+      highest: asked.mana_hint?.kind === 'highest_x' ? asked.mana_hint.x : null }) : null;
     if (!built || !form.control) return { ...words, options: [], commits: [], busy: !current };
     const combat = asked?.reason.reason === 'combat_damage';
     const done = !!built.answer && (!combat || (form.damageCheck.result?.admissible === true && !form.damageCheck.pending));
@@ -386,6 +389,12 @@ export function useDecisionRow({
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
     const quiet = shortCasts(asked);
+    // CR 118.9: an alternative cost stands in place of the printed one.
+    const printedCost = asked.reason.reason === 'additional_costs' ? cardAt(explanation.source?.object ?? '')?.face.manaCost : null;
+    const replaced = ({ index }: TableOption) => {
+      const c = asked.candidates[index];
+      return printedCost && c?.candidate === 'cast_option' && c.instead ? printedCost : undefined;
+    };
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
@@ -395,7 +404,7 @@ export function useDecisionRow({
       const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
         ...(quiet.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
-        ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
+        ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}), was: replaced(option),
         ...(option.object && view.objects.some((o) => o.handle === option.object && o.zone.zone === 'battlefield') ? { lights: option.object } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option], true) };
     };
@@ -478,9 +487,10 @@ export function useDecisionRow({
         const slot = asked.shape.shape === 'pick' ? asked.shape.slots[option.slot] : undefined;
         const said = explanation.candidates?.[option.index];
         const held = state.picks[option.slot]?.filter((index) => index === option.index).length ?? 0;
-        const cost = said?.mana ? <PlayManaText text={costText(said.mana)} /> : null;
+        const was = replaced(option), short = quiet.includes(option.index);
+        const cost = said?.mana || was ? <>{was && <s aria-hidden="true"><PlayManaText text={was} /></s>}{said?.mana && <PlayManaText text={costText(said.mana)} />}</> : null;
         const text = said?.text ?? option.label;
-        return <TableChoiceRow key={option.index} label={text} cost={cost} disabled={!current}
+        return <TableChoiceRow key={option.index} label={short ? `${text}: not enough mana` : text} cost={cost} short={short} disabled={!current}
           {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
             : slot && takenSlot(asked, slot) ? { locked: true }

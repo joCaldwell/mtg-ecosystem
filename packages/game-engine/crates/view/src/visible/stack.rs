@@ -397,14 +397,36 @@ impl<O> VisiblePaidCosts<O> {
     }
 }
 
-/// CR 601.2b: one announced choice, with the same label and mana as the offer.
+/// The schema of a value only the server's payment advice reads; its real type
+/// would add every cost filter to the client's schema.
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "names a schema only")]
+enum PlainJson {
+    Null,
+    Bool(bool),
+    Integer(u32),
+    Text(String),
+    List(Vec<PlainJson>),
+    Object(std::collections::BTreeMap<String, PlainJson>),
+}
+
+/// CR 601.2b: one option the spell was announced with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct VisibleChosenCost {
-    pub id: String,
-    pub text: String,
+pub struct DeclaredOption {
+    pub label: String,
+    /// CR 702.33c: how many times it is paid.
+    pub times: u32,
+    /// The mana of one payment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
+    /// CR 118.9: it stands in place of the mana cost.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub instead: bool,
+    /// CR 612: the spell has this option's text, not its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub becomes: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -491,7 +513,11 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mode_targets: Vec<Vec<StackTargetRef>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_additional_costs: Option<Vec<VisibleChosenCost>>,
+    pub declared: Option<Vec<DeclaredOption>>,
+    /// CR 601.2f-h: what a spell being paid for owes beside its mana.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<PlainJson>>")]
+    pub terms: Option<Vec<mtg_contracts::CostTerm>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<Quantity>,
     /// CR 601.2d: the announced share of each target, in target order.
@@ -563,7 +589,8 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             chosen_modes: self.chosen_modes,
             chosen_mode_labels: self.chosen_mode_labels,
             mode_targets: self.mode_targets,
-            selected_additional_costs: self.selected_additional_costs,
+            declared: self.declared,
+            terms: self.terms,
             x: self.x,
             divided: self.divided,
             hybrid_colors: self.hybrid_colors,

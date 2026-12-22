@@ -838,7 +838,7 @@ pub(in crate::engine::decision_context) fn offered_terms(
 }
 
 /// CR 601.2b: the mana shows beside the label, so name what else it takes.
-pub(in crate::engine::decision_context) fn cost_name(option: &CastOption) -> Option<String> {
+pub(in crate::engine) fn cost_name(option: &CastOption) -> Option<String> {
     let mut words = term_words(&option.fixed_terms())?;
     if !option.label.is_empty() {
         return Some(if words.is_empty() {

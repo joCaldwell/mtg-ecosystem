@@ -40,6 +40,14 @@ impl Game {
     pub fn obj(&self, card: u32) -> ObjectId {
         Driver::object(self, card)
     }
+    /// CR 601.2f: what player 0 pays to cast this card for its own cost.
+    pub fn own_price(&self, card: u32) -> Option<ManaCost> {
+        let player = PlayerId(0);
+        let card = self.handle_for(player, self.obj(card)).ok()?;
+        let ways = self.proposals(player, &Action::Cast { card }).ok()?;
+        let own = ways.iter().find(|way| way.instead.is_none())?;
+        self.quote(own, &Declaration::default()).ok()
+    }
     /// Current zone of `CardId(card)`.
     pub fn card_zone(&self, card: u32) -> Option<Zone> {
         self.zone(self.obj(card))

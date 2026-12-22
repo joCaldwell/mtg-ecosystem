@@ -81,8 +81,8 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
   const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
   const colored = total.colored.length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
-  // Core lists a chosen alternative cost (evoke) as a chosen cost too: it is the route itself unless the mana differs.
-  const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic - tax === BigInt(route.generic) && colored === route.colored.length);
+  // A chosen alternative cost (evoke) is the route itself.
+  const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
   const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
   const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
   const parts: { part: CostPart; at: number; symbol: string }[] = [...left.generic === '0' && left.colored.length ? [] : [{ part: 'generic' as const, at: 0, symbol: left.generic }],

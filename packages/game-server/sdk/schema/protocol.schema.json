@@ -3150,22 +3150,41 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2b, 601.2f: one way to change how a spell is cast.",
           "properties": {
             "candidate": {
-              "const": "additional_cost",
+              "const": "cast_option",
               "type": "string"
             },
-            "id": {
+            "instead": {
+              "description": "CR 118.9: it stands in place of the mana cost.",
+              "type": "boolean"
+            },
+            "label": {
               "type": "string"
             },
             "mana": {
-              "$ref": "#/$defs/ManaCost"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ManaCost"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "option": {
+              "description": "Its name, unique within this question.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "candidate",
-            "id",
-            "mana"
+            "option",
+            "label"
           ],
           "type": "object"
         },
@@ -4991,6 +5010,46 @@
       ],
       "type": "string"
     },
+    "DeclaredOption": {
+      "additionalProperties": false,
+      "description": "CR 601.2b: one option the spell was announced with.",
+      "properties": {
+        "becomes": {
+          "description": "CR 612: the spell has this option's text, not its own.",
+          "type": "boolean"
+        },
+        "instead": {
+          "description": "CR 118.9: it stands in place of the mana cost.",
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "mana": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mana of one payment."
+        },
+        "times": {
+          "description": "CR 702.33c: how many times it is paid.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "times"
+      ],
+      "type": "object"
+    },
     "Draft": {
       "oneOf": [
         {
@@ -6128,7 +6187,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its alternative cost.",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its options.",
           "properties": {
             "candidates": {
               "items": {
@@ -6180,6 +6239,24 @@
           "required": [
             "kind",
             "short"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The greatest X this player could pay for.",
+          "properties": {
+            "kind": {
+              "const": "highest_x",
+              "type": "string"
+            },
+            "x": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "required": [
+            "kind",
+            "x"
           ],
           "type": "object"
         },
@@ -8083,6 +8160,38 @@
           "type": "object"
         }
       ]
+    },
+    "PlainJson": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/PlainJson"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlainJson"
+          },
+          "type": "object"
+        }
+      ],
+      "description": "The schema of a value only the server's payment advice reads; its real type\nwould add every cost filter to the client's schema."
     },
     "PlannedMana": {
       "additionalProperties": false,
@@ -12132,33 +12241,6 @@
       ],
       "type": "object"
     },
-    "VisibleChosenCost": {
-      "additionalProperties": false,
-      "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "mana": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ManaCost"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "text"
-      ],
-      "type": "object"
-    },
     "VisibleCommander": {
       "additionalProperties": false,
       "properties": {
@@ -13992,6 +14074,15 @@
           },
           "type": "array"
         },
+        "declared": {
+          "items": {
+            "$ref": "#/$defs/DeclaredOption"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "divided": {
           "description": "CR 601.2d: the announced share of each target, in target order.",
           "items": {
@@ -14084,15 +14175,6 @@
           },
           "type": "array"
         },
-        "selected_additional_costs": {
-          "items": {
-            "$ref": "#/$defs/VisibleChosenCost"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "spell": {
           "type": [
             "string",
@@ -14121,6 +14203,16 @@
             }
           ],
           "description": "CR 903.8: commander tax included in the locked cost before reductions."
+        },
+        "terms": {
+          "description": "CR 601.2f-h: what a spell being paid for owes beside its mana.",
+          "items": {
+            "$ref": "#/$defs/PlainJson"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "triggered": {
           "anyOf": [

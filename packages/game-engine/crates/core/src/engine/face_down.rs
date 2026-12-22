@@ -557,7 +557,8 @@ fn special_action_cost(
                     HandExileTiming::OwnersTurn => {}
                     HandExileTiming::CouldBeginToCast => {
                         txn.validate_cast_permission(player)?;
-                        casting::begin_cast_values(txn, player, o, CardFace::Front, definition)
+                        let face = (CardFace::Front, false);
+                        casting::begin_cast_values(txn, player, o, face, definition, true)
                             .map_err(|error| error.to_string())?;
                     }
                 }

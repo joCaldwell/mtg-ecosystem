@@ -10,7 +10,7 @@ use mtg_contracts::{
     source_object, target_object, target_player,
 };
 use mtg_core::query::{self, Tri};
-use mtg_core::{ActivatedAbilityIdentity, VisibleTriggerAbility};
+use mtg_core::{ActivatedAbilityIdentity, Declaration, Proposal, VisibleTriggerAbility};
 use std::collections::BTreeSet;
 
 /// CR 613.4c: the kernel set and negative toughness of an end-of-turn set
@@ -19,6 +19,13 @@ fn set_shrink(i: &I) -> Option<(&SetExpr, &Quantity)> {
     let (what, _, toughness, _) = i.pumped()?;
     (matches!(what, SetExpr::Matching { .. }) && toughness.is_negative())
         .then_some((what, toughness))
+}
+
+/// CR 601.2f: what this cast costs for its own price, with nothing announced.
+fn own_price(game: &mtg_core::Game, viewer: PlayerId, action: &Action<Viewer>) -> Option<ManaCost> {
+    let ways = game.proposals(viewer, action).ok()?;
+    let way = ways.iter().find(|way| way.instead.is_none())?;
+    game.quote(way, &Declaration::default()).ok()
 }
 
 struct SetDamage<'a> {
@@ -1450,7 +1457,7 @@ impl Strategy<'_> {
             }
         })
     }
-    /// `quote` is the engine's cast quote (game, card, face, X); with it, each
+    /// `quote` is the engine's way to cast it (game, proposal, X); with it, each
     /// hybrid announcement is quoted in the lock order (CR 601.2f).
     fn casting_mana_plan(
         &self,
@@ -1458,7 +1465,7 @@ impl Strategy<'_> {
         definition: &Definition,
         card: Option<&ObjectHandle>,
         cost: ManaCost,
-        quote: Option<(&mtg_core::Game, &ObjectHandle, CardFace, Option<&Quantity>)>,
+        quote: Option<(&mtg_core::Game, &Proposal, Option<&Quantity>)>,
     ) -> Option<(
         Vec<mtg_contracts::HybridPayment>,
         std::collections::VecDeque<mana_policy::PlannedMana>,
@@ -1477,8 +1484,8 @@ impl Strategy<'_> {
         // improvise may pay part of that total.
         mana_policy::first_funded_announcement(view, symbols, |choices, allow_sacrifice| {
             let total = match quote {
-                Some((game, quoted_card, face, x)) => game
-                    .quote_hybrid_face_cast_cost(view.viewer, quoted_card, face, x, choices)
+                Some((game, way, x)) => game
+                    .quote(way, &Declaration::announcing([], x, choices))
                     .ok()?,
                 None => {
                     let mut total = cost.clone();
@@ -1605,7 +1612,8 @@ impl Strategy<'_> {
         v: &PermittedView,
         d: &Definition,
         p: &SpellProgram,
-        quote: Option<(&mtg_core::Game, &ObjectHandle, CardFace)>,
+        card: Option<&ObjectHandle>,
+        quote: Option<(&mtg_core::Game, &Proposal)>,
     ) -> Option<Quantity> {
         let mana_upper = self.mana_upper(v);
         // CR 107.3a, 119.4, 704.5a: an X paid in life is bounded by life,
@@ -1659,8 +1667,8 @@ impl Strategy<'_> {
             }
             let x = Quantity::from(n as i64);
             let cost = match quote {
-                Some((game, card, face)) => game
-                    .quote_face_cast_cost(v.viewer, card, face, Some(&x))
+                Some((game, way)) => game
+                    .quote(way, &Declaration::announcing([], Some(&x), &[]))
                     .ok()?,
                 None => {
                     let mut cost = d.characteristics.mana_cost.clone();
@@ -1675,9 +1683,9 @@ impl Strategy<'_> {
                 .casting_mana_plan(
                     v,
                     d,
-                    quote.map(|(_, card, _)| card),
+                    card,
                     cost,
-                    quote.map(|(game, card, face)| (game, card, face, Some(&x))),
+                    quote.map(|(game, way)| (game, way, Some(&x))),
                 )
                 .is_none()
             {
@@ -1764,7 +1772,7 @@ impl Strategy<'_> {
         let x = if let Some(x) = x {
             x.clone()
         } else if p.instructions.iter().any(announced_x) {
-            let Some(x) = self.choose_x(v, d, p, None) else {
+            let Some(x) = self.choose_x(v, d, p, None, None) else {
                 return false;
             };
             x
@@ -1863,14 +1871,20 @@ impl Strategy<'_> {
         let route_mana = route
             .filter(|option| option.role == CastRole::Instead)
             .map(CastOption::mana_paid);
-        let quote = game.map(|game| (game, &o.handle, face));
+        // CR 601.2a-b: the ways the engine lets it be cast now.
+        let ways = game.map(|game| {
+            let action = Action::cast(o.handle.clone(), face);
+            game.proposals(v.viewer, &action).unwrap_or_default()
+        });
+        let own = (ways.iter().flatten()).find(|way| way.instead.is_none());
+        let quote = game.zip(own);
         // CR 601.2c, 601.2f: when a reduction counts the targets still to be
         // announced, this quote is only the highest the total can lock at;
         // it never withholds the cast. Target choice prices the real total.
         // Read only when no plan is found.
         let bounded = || {
-            quote.is_some_and(|(game, card, face)| {
-                game.cast_cost_reduced_by_targets(v.viewer, card, face)
+            game.is_some_and(|game| {
+                game.cast_cost_reduced_by_targets(v.viewer, &o.handle, face)
                     .unwrap_or(false)
             })
         };
@@ -1878,7 +1892,11 @@ impl Strategy<'_> {
             && route_mana.is_none()
             && d.announces_x()
         {
-            match self.choose_x(v, d, p, quote) {
+            let castable = game.is_none() || own.is_some();
+            match castable
+                .then(|| self.choose_x(v, d, p, Some(&o.handle), quote))
+                .flatten()
+            {
                 Some(x) => Some(x),
                 // CR 107.3: zero is the least X; the lock prices the rest.
                 None if bounded() => Some(Quantity::zero()),
@@ -1887,10 +1905,11 @@ impl Strategy<'_> {
         } else {
             None
         };
-        let ordinary_cost = match quote {
-            Some((game, card, face)) => game
-                .quote_face_cast_cost(v.viewer, card, face, x.as_ref())
-                .ok(),
+        let ordinary_cost = match game {
+            Some(game) => own.and_then(|way| {
+                game.quote(way, &Declaration::announcing([], x.as_ref(), &[]))
+                    .ok()
+            }),
             // CR 601.2f: use an engine quote for a graveyard cast with
             // nonmana payments, which the engine checks along with the mana.
             None if route.is_some_and(|option| !option.terms.is_empty()) => return None,
@@ -1934,7 +1953,7 @@ impl Strategy<'_> {
                 d,
                 Some(&o.handle),
                 cost.clone(),
-                quote.map(|(game, card, face)| (game, card, face, x.as_ref())),
+                quote.map(|(game, way)| (game, way, x.as_ref())),
             )?;
             Some((cost, choices, plan))
         }) {
@@ -1948,20 +1967,17 @@ impl Strategy<'_> {
             // CR 118.9: try the printed alternative if the ordinary cast
             // has no legal, funded plan.
             None => {
-                let (_, printed) = d
-                    .alternative()
-                    .filter(|_| d.characteristics.hybrid_mana.is_empty() && x.is_none())?;
+                if !d.characteristics.hybrid_mana.is_empty() || x.is_some() {
+                    return None;
+                }
                 // Only the engine quote includes the tax, increases and
                 // reductions that lock with the alternative (CR 601.2f); an
                 // observation alone never plans one.
-                let (game, card, face) = quote?;
-                let (key, alt) = game
-                    .quote_face_alternative_cast_cost(v.viewer, card, face)
-                    .ok()
-                    .flatten()?;
+                let way = (ways.iter().flatten()).find(|way| way.instead.is_some())?;
+                let alt = game?.quote(way, &Declaration::default()).ok()?;
                 let (choices, plan) =
                     self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
-                selected_cost = Some(printed.wire_name(key));
+                selected_cost = way.option_id(way.instead?);
                 (alt, choices, plan)
             }
         };
@@ -1970,18 +1986,18 @@ impl Strategy<'_> {
         // prices no chosen object, so a payment that takes one is never free.
         if selected_cost.is_none()
             && unchanged_cost
-            && let Some((game, card, face)) = quote
-            && let Some((key, additional)) = d
+            && let Some((game, way)) = quote
+            && let Some((key, _)) = d
                 .keyed_cast_options()
                 .find(|(_, option)| option.repeats() && option.chosen_object().is_none())
             && let Ok(with_additional) =
-                game.quote_optional_cast_cost(v.viewer, card, face, x.as_ref(), &[key])
+                game.quote(way, &Declaration::announcing([key], x.as_ref(), &[]))
             && let Some((_, funded)) =
-                self.casting_mana_plan(v, d, Some(card), with_additional.clone(), None)
+                self.casting_mana_plan(v, d, Some(&o.handle), with_additional.clone(), None)
         {
             cost = with_additional;
             plan = funded;
-            selected_cost = Some(additional.wire_name(key));
+            selected_cost = way.option_id(key);
         }
         self.memory.payment.announced_cost = unchanged_cost.then_some(cost);
         self.memory.hybrid_choices = choices;
@@ -2001,7 +2017,7 @@ impl Strategy<'_> {
         let root = self.def(object.values_oracle_id()).ok()?;
         for candidate in &observation.decision.as_ref()?.candidates {
             let Candidate::Action {
-                action: action @ Action::CastGranted { card, face, source },
+                action: action @ Action::CastGranted { card, face, .. },
             } = candidate
             else {
                 continue;
@@ -2019,8 +2035,7 @@ impl Strategy<'_> {
             {
                 continue;
             }
-            let Ok(cost) = game.quote_granted_cast_cost(view.viewer, card, face, source.as_ref())
-            else {
+            let Some(cost) = own_price(game, view.viewer, action) else {
                 continue;
             };
             let Some((choices, plan)) = self
@@ -2133,9 +2148,7 @@ impl Strategy<'_> {
             {
                 continue;
             }
-            let Some(cost) =
-                game.and_then(|g| g.quote_face_down_cast_cost(v.viewer, &o.handle).ok())
-            else {
+            let Some(cost) = game.and_then(|game| own_price(game, v.viewer, &action)) else {
                 continue;
             };
             let Some(plan) = mana_policy::plan_for(self.catalog, v, &cost, None) else {

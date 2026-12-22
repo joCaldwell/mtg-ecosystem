@@ -13,11 +13,10 @@ mod nouns;
 mod offers;
 use declaration::declaration_labels;
 pub use declaration::refusal_reason;
-pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
-    activation, anchor_word, arranged_card, cast_route, cost_name, mode, offered_terms,
-    payment_order,
+    activation, anchor_word, arranged_card, cast_route, mode, offered_terms, payment_order,
 };
+pub(in crate::engine) use offers::{answer_words, cost_name};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's
@@ -1097,8 +1096,7 @@ pub(super) fn describe(
             let alternate = txn
                 .top()
                 .ok()
-                .and_then(|e| txn.offered_alternative_cost(e).ok()?)
-                .is_some();
+                .is_some_and(|entry| txn.offers_alternative(entry) == Ok(true));
             commit = Some("Set costs");
             empty = Some(if alternate {
                 "Cast normally"

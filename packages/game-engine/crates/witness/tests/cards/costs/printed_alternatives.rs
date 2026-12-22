@@ -11,15 +11,12 @@ const GUSH: &str = record!("16d8ee99-8ec8-429f-9ba7-818a74b6f910");
 
 #[test]
 fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
-    let key = "printed";
     run_cases(&[
         (
             "fierce guardianship is free with controlled commander and still pays thorn tax",
             &[FIERCE, THORN],
             "any; seed=59; 0H Fierce Guardianship; 0H Lightning Bolt; 0B Mountain*2; 0B Island; 0B! Isamaru, Hound of Konda; 1B Thorn of Amethyst; libs Island*3",
-            &format!(
-                "play 1 t=p1 pay=2,3 prio; cast 0; add_cost {key}; t s0; pay 4; restore; settle"
-            ),
+            "play 1 t=p1 pay=2,3 prio; cast 0; add_cost 0; t s0; pay 4; restore; settle",
             "life 1=40",
         ),
         (
@@ -33,35 +30,35 @@ fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
             "snuff out pays 4 life instead of mana",
             &[SNUFF_OUT],
             "any; seed=59; 0H Snuff Out; 1B Grizzly Bears; 0B Swamp; libs Island*3",
-            &format!("cast 0; add_cost {key}; t 1; restore; settle"),
+            "cast 0; add_cost 0; t 1; restore; settle",
             "zone 1=G1; life 0=36",
         ),
         (
             "flare of cultivation sacrifices a green creature",
             &[FLARE],
             "any; seed=59; 0H Flare of Cultivation; 0B Grizzly Bears; libs Island*3",
-            &format!("cast 0; add_cost {key}; pickc 1; req; choice; pick -; settle"),
+            "cast 0; add_cost 0; pickc 1; req; choice; pick -; settle",
             "zone 1=G0",
         ),
         (
             "abolish discards a Plains",
             &[ABOLISH],
             "any; seed=59; 0H Abolish; 1B Sol Ring; 0H Plains; libs Island*3",
-            &format!("cast 0; add_cost {key}; t 1; pickc 2; settle"),
+            "cast 0; add_cost 0; t 1; pickc 2; settle",
             "zone 1=G1; zone 2=G0",
         ),
         (
             "force of will pays 1 life and exiles a blue card from hand",
             &[FORCE],
             "any; seed=59; 0H Force of Will; 0H Lightning Bolt; 0B Mountain; 0H Unsummon; libs Island*3",
-            &format!("play 1 t=p1 pay=2 prio; cast 0; add_cost {key}; t s0; req; pickc 3; settle"),
+            "play 1 t=p1 pay=2 prio; cast 0; add_cost 0; t s0; req; pickc 3; settle",
             "life 0=39; life 1=40; zone 3=E",
         ),
         (
             "gush returns two Islands to hand",
             &[GUSH],
             "any; seed=59; 0H Gush; 0B Island*2; libs Island*3",
-            &format!("cast 0; add_cost {key}; pickc 1,2; settle"),
+            "cast 0; add_cost 0; pickc 1,2; settle",
             "zone 1=H0; zone 2=H0",
         ),
     ]);

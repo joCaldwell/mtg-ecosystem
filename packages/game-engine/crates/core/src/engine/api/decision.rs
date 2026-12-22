@@ -2,6 +2,7 @@
 mod build;
 mod hints;
 pub(in crate::engine) use build::candidate_index;
+pub(in crate::engine) use hints::most_payments;
 #[cfg(any(test, feature = "testkit"))]
 mod intent;
 mod project;
@@ -126,16 +127,23 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
             let entry = txn.top()?;
+            let all = txn.optional_cost_declarations(entry)?;
             let declarations = txn.offered_optional_costs(entry)?;
             let candidates: Vec<_> = declarations
                 .iter()
-                .map(|(key, option)| Candidate::AdditionalCost {
-                    id: option.wire_name(*key),
-                    mana: option.mana_paid(),
+                .map(|(key, option)| Candidate::CastOption {
+                    option: (0..)
+                        .zip(&all)
+                        .find_map(|(id, (own, _))| (own == key).then_some(id))
+                        .unwrap_or_default(),
+                    label: decision_context::cost_name(option)
+                        .unwrap_or_else(|| "Cast cost".into()),
+                    mana: option.mana.clone(),
+                    instead: option.alternative(),
                 })
                 .collect();
             let max = candidates.len() as u32;
-            let required = txn.required_alternative_cost(entry)?.and_then(|required| {
+            let required = txn.required_option(entry)?.and_then(|required| {
                 declarations
                     .iter()
                     .position(|(key, _)| *key == required)

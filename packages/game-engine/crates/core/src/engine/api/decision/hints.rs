@@ -5,38 +5,166 @@ use chosen_cost::{Bound, bound_short};
 use face_down::SpecialActionKind;
 use mtg_contracts::mana_spend::payable;
 
-// An upper bound: each source counts once toward every set of colours
-// that holds one it offers. Overlap (a creature that both convokes and
-// makes mana) can only hide a hint.
-fn short(
-    txn: &RulesTxn,
-    player: PlayerId,
-    def: &Definition,
-    keywords: payments::TapKeywords,
-    cost: &ManaCost,
-    mut available: Bound,
-) -> Option<bool> {
-    let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
-    for (_, pays) in &taps {
-        let colors: Vec<_> = (pays.iter())
-            .filter_map(|pay| match pay.symbol {
-                CostPart::Color(color) => Some(color),
-                CostPart::Generic => None,
-            })
-            .collect();
-        available.add(Bound::tap(&colors))?;
+/// What a player could pay one total with. It is an upper bound: each source
+/// counts once toward every set of colours that holds one it offers. Overlap
+/// (a creature that both convokes and makes mana) can only hide a hint.
+struct Purse {
+    mana: Bound,
+    /// CR 702.66a: cards delve could exile.
+    grave: usize,
+    spend: Option<mtg_contracts::kir::SpendAs>,
+}
+
+impl Purse {
+    fn new(
+        txn: &RulesTxn,
+        player: PlayerId,
+        (def, keywords): (&Definition, payments::TapKeywords),
+        permission: Option<&casting::PlayPermissionId>,
+        mut mana: Bound,
+    ) -> Option<Self> {
+        let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
+        for (_, pays) in &taps {
+            let colors: Vec<_> = (pays.iter())
+                .filter_map(|pay| match pay.symbol {
+                    CostPart::Color(color) => Some(color),
+                    CostPart::Generic => None,
+                })
+                .collect();
+            mana.add(Bound::tap(&colors))?;
+        }
+        let grave = if def.delve {
+            txn.graveyard(player).len()
+        } else {
+            0
+        };
+        Some(Self {
+            mana,
+            grave,
+            spend: txn.permission_spend(permission),
+        })
     }
-    let grave = if def.delve {
-        txn.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.zone == (Zone::Graveyard { owner: player }))
-            .count()
-    } else {
-        0
+
+    /// The bound for the spell or ability being announced.
+    fn announced(txn: &RulesTxn, entry: &StackInstance) -> Option<Self> {
+        let ceiling = chosen_cost::mana_ceiling(txn, entry.controller)?;
+        let supply = ceiling.for_use(|| txn.announced_mana_use(entry));
+        let taps_source =
+            !entry.kind.is_spell() && txn.entry_activated(entry).ok()?.cost.taps_source();
+        Self::new(
+            txn,
+            entry.controller,
+            (
+                txn.stack_definition(entry).ok()?,
+                payments::spell_tap_keywords(txn, entry).ok()?,
+            ),
+            entry.permission(),
+            if taps_source {
+                supply.reserving(entry.source_id().ok()?)
+            } else {
+                supply.all
+            },
+        )
+    }
+
+    /// Whether `total` provably can't be paid.
+    fn short(&self, total: &ManaCost) -> Option<bool> {
+        bound_short(&payable(total, self.spend), self.mana, self.grave)
+    }
+}
+
+/// The greatest number up to the search's end that isn't provably `short`,
+/// where a greater one costs no less; none when `least` already is short or
+/// nothing ends the search.
+fn greatest(least: u32, short: impl Fn(u32) -> Option<bool>) -> Option<u32> {
+    let mut open = least;
+    let mut step = 1u32;
+    if short(open)? {
+        return None;
+    }
+    while !short(open + step)? {
+        open += step;
+        step *= 2;
+        if step > 1 << 16 {
+            return None;
+        }
+    }
+    while step > 1 {
+        step /= 2;
+        if !short(open + step)? {
+            open += step;
+        }
+    }
+    Some(open)
+}
+
+/// CR 601.2h, 702.33c: the most times the mana could pay for repeating this
+/// option, and at least one: a first payment is offered, and marked, like any
+/// other option. None when another choice could still lower the total.
+pub(in crate::engine) fn most_payments(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    key: CastOptionKey,
+) -> Option<u32> {
+    if txn.offers_alternative(entry).ok()? {
+        return None;
+    }
+    let purse = Purse::announced(txn, entry)?;
+    let short = |times| {
+        let row = ChosenOption {
+            times,
+            ..ChosenOption::printed(key)
+        };
+        let (total, reducible) = txn
+            .quote_declared(entry, |declared| declared.options = Some(vec![row]))
+            .ok()?;
+        (!reducible).then(|| purse.short(&total))?
     };
-    bound_short(cost, available, grave)
+    if short(1)? {
+        Some(1)
+    } else {
+        greatest(1, short)
+    }
+}
+
+/// CR 107.3a, 601.2f: the greatest X the mana could pay for, where X is in
+/// the cost and no later choice lowers the total.
+fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
+    let Shape::Number { min, .. } = &d.shape else {
+        return None;
+    };
+    let entry = txn.top().ok()?;
+    if !entry.kind.is_spell() && entry.payment.lock.is_none() {
+        let ability = txn.entry_activated(entry).ok()?;
+        let source = entry.source_id().ok()?;
+        let change = txn.activation_cost_lock(source, entry.controller, Some(ability), &[]);
+        if !matches!(change, Ok((None, false))) {
+            return None;
+        }
+    }
+    let purse = Purse::announced(txn, entry)?;
+    let hybrid = txn.entry_hybrid_symbols(entry).ok()?;
+    let outcomes = mtg_contracts::hybrid_outcomes(hybrid).ok()?;
+    let highest = greatest(u32::try_from(min.to_usize()?).ok()?, |x| {
+        for outcome in &outcomes {
+            if !txn.can_pay_life(entry.controller, &outcome.life).ok()? {
+                continue;
+            }
+            let (total, reducible) = txn
+                .quote_declared(entry, |declared| {
+                    declared.x = Some(i64::from(x).into());
+                    declared.hybrid.clone_from(&outcome.payments);
+                })
+                .ok()?;
+            if reducible || !purse.short(&total)? {
+                return (!reducible).then_some(false);
+            }
+        }
+        Some(true)
+    })?;
+    Some(ManaHint::HighestX {
+        x: i64::from(highest).into(),
+    })
 }
 
 pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
@@ -60,7 +188,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             let entry = txn.top().ok()?;
             let def = txn.stack_definition(entry).ok()?;
             let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
-            short(txn, player, def, keywords, cost, mana)?
+            Purse::new(txn, player, (def, keywords), entry.permission(), mana)?.short(cost)?
         } else {
             bound_short(cost, mana, 0)?
         };
@@ -71,8 +199,9 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             return cost_outcomes(txn, d, cast);
         }
         (Reason::AdditionalCosts, Frame::AdditionalCosts { .. }) => {
-            return alternative_short(txn, d);
+            return options_short(txn);
         }
+        (Reason::AnnounceX, Frame::AnnounceX { .. }) => return highest_x(txn, d),
         (Reason::Priority, _) => {}
         _ => return None,
     }
@@ -115,175 +244,84 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let supply = ceiling.for_use(|| face_down::special_action_use(txn, kind, object));
                 return bound_short(&cost, supply.all, 0)?.then_some(i as u32);
             }
-            let (card, face, face_down) = match *action {
-                Action::Cast { card } => (card, CardFace::Front, false),
-                Action::CastBackFace { card } => (card, CardFace::Back, false),
-                Action::CastFused { card } => (card, CardFace::Fused, false),
-                Action::CastFaceDown { card } => (card, CardFace::Front, true),
-                _ => return None,
-            };
-            cast_short(txn, player, &ceiling, card, face, face_down)?.then_some(i as u32)
+            let action = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
+            cast_short(txn, player, &ceiling, action)?.then_some(i as u32)
         })
         .collect();
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
 }
 
-/// The mana a player could pay for one spell, against its totals.
-struct CastBound<'a> {
-    player: PlayerId,
-    def: &'a Definition,
-    keywords: payments::TapKeywords,
-    spend: Option<mtg_contracts::kir::SpendAs>,
-    mana: Bound,
-}
-
-impl<'a> CastBound<'a> {
-    /// The bound for `source` cast from `from`, or `None` when a total
-    /// quoted before its targets, or what may pay it, is unknown.
-    fn new(
-        txn: &RulesTxn,
-        (player, source, from): (PlayerId, ObjectId, Zone),
-        permission: Option<&casting::PlayPermissionId>,
-        (def, face_down): (&'a Definition, bool),
-        keywords: payments::TapKeywords,
-        mana: Bound,
-    ) -> Option<Self> {
-        match from {
-            // CR 903.8: a commander is offered from its owner's command zone,
-            // and its quote already holds the tax.
-            Zone::Hand { owner } | Zone::Command { owner } if owner == player => {}
-            // CR 609.4b, 611.2a: a resolved permission says how mana pays.
-            Zone::Exile if matches!(permission?, casting::PlayPermissionId::Resolved(_)) => {}
-            _ => return None,
-        }
-        // CR 601.2c, 601.2f: targets are announced before the total, so a
-        // reduction that counts them can still drop this bound; leave the cast
-        // unmarked, as `activation_quote` does for abilities. A face-down spell
-        // has no targets (CR 708.4).
-        if !def.characteristics.hybrid_mana.is_empty()
-            || (!face_down && txn.cost_reduced_by_targets(source, player, from).ok()?)
-        {
-            return None;
-        }
-        Some(Self {
-            player,
-            def,
-            keywords,
-            spend: txn.permission_spend(permission),
-            mana,
-        })
-    }
-
-    fn short(&self, txn: &RulesTxn, total: &ManaCost) -> Option<bool> {
-        let total = payable(total, self.spend);
-        short(txn, self.player, self.def, self.keywords, &total, self.mana)
-    }
-}
-
-/// CR 601.2b, 601.2f, 118.9: marks a spell's alternative cost when the bound
-/// proves its total can't be paid even with nothing else announced.
-fn alternative_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
-    let player = d.player;
+/// CR 601.2b, 601.2f, 118.9: marks each option whose total, with nothing else
+/// announced, provably can't be paid: every alternative, and the extras when
+/// no alternative could stand in for the mana cost beside them.
+fn options_short(txn: &RulesTxn) -> Option<ManaHint> {
     let entry = txn.top().ok()?;
-    let def = txn.stack_definition(entry).ok()?;
-    let (key, alternative) = txn.offered_alternative_cost(entry).ok()??;
-    let name = alternative.wire_name(key);
-    let index = d
-        .candidates
-        .iter()
-        .position(|c| matches!(c, Candidate::AdditionalCost { id, .. } if *id == name))?;
-    alternative.mana.as_ref()?;
-    let mana = chosen_cost::mana_ceiling(txn, player)?
-        .for_use(|| txn.announced_mana_use(entry))
-        .all;
-    CastBound::new(
-        txn,
-        (player, entry.source_id().ok()?, entry.cast_zone()?),
-        entry.permission(),
-        (def, false),
-        payments::spell_tap_keywords(txn, entry).ok()?,
-        mana,
-    )?
-    .short(txn, &txn.alternative_cost_quote(entry, key).ok()?)?
-    .then(|| ManaHint::ShortCasts {
-        candidates: vec![index as u32],
-    })
+    let purse = Purse::announced(txn, entry)?;
+    let alternatives = txn.offers_alternative(entry).ok()?;
+    let mut candidates = vec![];
+    for (i, (key, option)) in (0..).zip(txn.offered_optional_costs(entry).ok()?) {
+        if !option.alternative() && alternatives || option.mana.is_none() {
+            continue;
+        }
+        let (total, reducible) = txn
+            .quote_declared(entry, |declared| {
+                declared.options = Some(vec![ChosenOption::printed(key)]);
+            })
+            .ok()?;
+        if !reducible && purse.short(&total)? {
+            candidates.push(i);
+        }
+    }
+    (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
 }
 
 /// CR 601.2b, 601.2f, 118.9: whether every way to pay for this offered cast
-/// is short: its mana cost and, when offered, its alternative cost.
+/// is short.
 fn cast_short(
     txn: &RulesTxn,
     player: PlayerId,
     ceiling: &chosen_cost::ManaCeiling,
-    card: ObjectId,
-    face: CardFace,
-    face_down: bool,
+    action: proposals::CastAction,
 ) -> Option<bool> {
-    let object = txn.current(card).ok()?;
-    let permission = match object.zone {
-        Zone::Exile => {
-            txn.priority_spell_announcement(player, card.card, face, face_down)
-                .ok()?
-                .play_permission
-        }
-        _ => None,
-    };
-    let source = ObjectId { face, ..card };
-    let def = txn.proposal_definition(source, face_down).ok()?;
-    let printed = &def.characteristics;
-    let values = || casting::proposal_values(txn, object, face, face_down, player, printed);
-    let mana = ceiling
-        .for_use(|| {
-            Ok(payments::ManaUse::Spell {
-                spell: values()?.into_owned(),
-                x_cost: def.announces_x(),
-            })
+    let ways = proposals::propose(txn, player, action, proposals::Prices::All).ok()?;
+    let cast = ways.0.clone();
+    if !casting::graveyard_life_payable(txn, &cast).ok()? {
+        return Some(true);
+    }
+    let source = cast.source();
+    // CR 601.2c, 601.2f: targets are announced before the total, so a
+    // reduction that counts them can still drop this bound; leave the cast
+    // unmarked, as `activation_quote` does for abilities. A face-down spell
+    // has no targets (CR 708.4).
+    if !cast.face_down && (txn.cost_reduced_by_targets(source, player, cast.cast_from)).ok()? {
+        return None;
+    }
+    let def = txn.proposal_definition(source, cast.face_down).ok()?;
+    let supply = ceiling.for_use(|| {
+        let object = txn.current(cast.original_object)?;
+        let printed = &def.characteristics;
+        let face = (cast.face, cast.face_down);
+        Ok(payments::ManaUse::Spell {
+            spell: casting::proposal_values(txn, object, face.0, face.1, player, printed)?
+                .into_owned(),
+            x_cost: def.announces_x(),
         })
-        .all;
-    let bound = CastBound::new(
-        txn,
-        (player, source, object.zone),
-        permission.as_ref(),
-        (def, face_down),
-        // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
-        payments::proposed_tap_keywords(txn, player, card, def).ok()?,
-        mana,
-    )?;
-    let handle = txn.handle_for(player, card).ok()?;
-    let blocked = |program: &SpellProgram| {
-        txn.spell_proposal_obstacle(def, program, player, &*values().ok()?, card)
-            .ok()
-            .map(|obstacle| obstacle.is_some())
-    };
-    let mut costs = vec![];
-    if face_down {
-        costs.push(txn.quote_face_down_cast_cost(player, &handle).ok()?);
-    } else {
-        // CR 601.2c: with no target for the ordinary spell, only its
-        // alternative (such as overload) can be cast.
-        if !optional_costs::has_other_program(def) || !blocked(def.spell.as_ref()?)? {
-            costs.push(txn.quote_face_cast_cost(player, &handle, face, None).ok()?);
-        }
-        if let Some((_, alternative)) = def.alternative()
-            && let Some((_, cost)) = txn
-                .quote_face_alternative_cast_cost(player, &handle, face)
-                .ok()?
-            && !match alternative.program() {
-                Some(program) => blocked(program)?,
-                None => false,
+    });
+    // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
+    let keywords = payments::proposed_tap_keywords(txn, player, cast.original_object, def).ok()?;
+    let permission = cast.play_permission.as_ref();
+    let purse = Purse::new(txn, player, (def, keywords), permission, supply.all)?;
+    for way in proposals::ways_of(txn, ways).ok()? {
+        for outcome in proposals::symbol_ways(txn, &way).ok()? {
+            let declared = Declaration::announcing([], None, &outcome.payments);
+            if txn.can_pay_life(player, &outcome.life).ok()?
+                && !purse.short(&txn.quote(&way, &declared).ok()?)?
+            {
+                return Some(false);
             }
-        {
-            alternative.mana.as_ref()?;
-            costs.push(cost);
         }
     }
-    for cost in &costs {
-        if !bound.short(txn, cost)? {
-            return Some(false);
-        }
-    }
-    Some(!costs.is_empty())
+    Some(true)
 }
 
 /// CR 601.2b, 601.2f, 119.4: the announced outcomes the bound proves this
@@ -292,13 +330,8 @@ fn cast_short(
 fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<ManaHint> {
     let player = d.player;
     let entry = txn.top().ok()?;
-    let def = txn.stack_definition(entry).ok()?;
-    let keywords = payments::spell_tap_keywords(txn, entry).ok()?;
-    let mana = chosen_cost::mana_ceiling(txn, player)?
-        .for_use(|| txn.announced_mana_use(entry))
-        .all;
+    let purse = Purse::announced(txn, entry)?;
     let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
-    let spend = txn.permission_spend(entry.permission());
     let mut unpayable = vec![];
     let mut open = vec![];
     for (i, candidate) in d.candidates.iter().enumerate() {
@@ -308,13 +341,15 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         let outcome = outcomes
             .iter()
             .find(|o| &o.cost == cost && &o.life == life)?;
-        let (mut total, reducible) = txn.hybrid_quote(entry, &outcome.payments).ok()?;
+        let (mut total, reducible) = txn
+            .quote_declared(entry, |declared| {
+                declared.hybrid.clone_from(&outcome.payments)
+            })
+            .ok()?;
         if reducible {
             total.generic = Quantity::zero();
         }
-        let total = payable(&total, spend);
-        if !txn.can_pay_life(player, life).ok()? || short(txn, player, def, keywords, &total, mana)?
-        {
+        if !txn.can_pay_life(player, life).ok()? || purse.short(&total)? {
             unpayable.push(i as u32);
         } else {
             open.push((i as u32, life));

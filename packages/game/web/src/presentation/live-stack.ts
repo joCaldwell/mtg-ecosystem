@@ -193,15 +193,9 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   stackRead: (stack: string) => string | null, rule: string | null): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
-  // CR 601.2b: announced choices, including alternative costs, in core's
-  // order and words; a cost announced again in a row shows once, "×2".
-  const runs: { line: string; n: number }[] = [];
-  for (const cost of entry.selected_additional_costs ?? []) {
-    const line = cost.mana ? `${cost.text} ${manaText(cost.mana)}` : cost.text, last = runs.at(-1);
-    if (last?.line === line) last.n++;
-    else runs.push({ line, n: 1 });
-  }
-  const costs = runs.map(({ line, n }) => n > 1 ? `${line} ×${n}` : line);
+  // CR 601.2b: announced options, including alternative costs, in core's order and words.
+  const costs = (entry.declared ?? []).map(({ label, mana, times }) =>
+    `${label}${mana ? ` ${manaText(mana)}` : ''}${times > 1 ? ` ×${times}` : ''}`);
   // Life paid for a Phyrexian symbol is in the paid life line already.
   const payments = entry.hybrid_colors?.filter((choice) => choice !== 'pay_two_life' || entry.paid_costs?.life == null)
     .map((choice) => choice === 'pay_two_life' ? '2 life' : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);

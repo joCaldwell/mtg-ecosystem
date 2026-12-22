@@ -375,26 +375,16 @@ impl RulesTxn {
         construct_spell_cost(self, source, cast, declared, lock)
     }
 
-    /// CR 601.2b, 601.2f: the total `entry` would lock at with `hybrid`
-    /// announced and no targets yet, and whether its targets could lower it.
+    /// CR 601.2b, 601.2f: the total `entry` would lock at, had it also
+    /// announced what `declare` writes and no targets yet, and whether its
+    /// targets could lower it.
     #[inline]
-    pub(in crate::engine) fn hybrid_quote(
+    pub(in crate::engine) fn quote_declared(
         &self,
         entry: &StackInstance,
-        hybrid: &[HybridPayment],
+        declare: impl FnOnce(&mut cast::Declaration),
     ) -> Result<(ManaCost, bool), String> {
-        hybrid_quote(self, entry, hybrid)
-    }
-
-    /// CR 118.9, 601.2b, 601.2f: the total `entry` would lock with just
-    /// this alternative cost announced, before its targets.
-    #[inline]
-    pub(in crate::engine) fn alternative_cost_quote(
-        &self,
-        entry: &StackInstance,
-        key: CastOptionKey,
-    ) -> Result<ManaCost, String> {
-        alternative_cost_quote(self, entry, key)
+        quote_declared_impl(self, entry, declare)
     }
 
     #[inline]
@@ -406,6 +396,17 @@ impl RulesTxn {
     pub(crate) fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String> {
         validate_cost_lock(self, entry)
     }
+}
+
+#[inline]
+fn quote_declared_impl(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    declare: impl FnOnce(&mut cast::Declaration),
+) -> Result<(ManaCost, bool), String> {
+    let mut quoted = entry.clone();
+    declare(&mut quoted.declaration);
+    quote_declared(txn, quoted)
 }
 
 #[inline]
@@ -822,39 +823,21 @@ fn construct_spell_cost(
 ) -> Result<ManaCost, String> {
     spell_price(txn, source, cast, declared)?.total(Some(lock))
 }
-fn hybrid_quote(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    hybrid: &[HybridPayment],
-) -> Result<(ManaCost, bool), String> {
-    if !entry.kind.is_spell() {
+fn quote_declared(txn: &RulesTxn, mut quoted: StackInstance) -> Result<(ManaCost, bool), String> {
+    if !quoted.kind.is_spell() {
+        let declared = &quoted.declaration;
         let cost = txn
-            .entry_activated(entry)?
-            .announced_cost(hybrid, entry.declaration.x.as_ref());
-        return Ok((
-            locked_activation_total(cost, entry.payment.lock.as_ref())?,
-            false,
-        ));
+            .entry_activated(&quoted)?
+            .announced_cost(&declared.hybrid, declared.x.as_ref());
+        let lock = quoted.payment.lock.as_ref();
+        return Ok((locked_activation_total(cost, lock)?, false));
     }
-    let mut quoted = entry.clone();
-    quoted.declaration.hybrid = hybrid.to_vec();
-    let reducible = txn.cost_reduced_by_targets(
-        entry.source_id()?,
-        entry.controller,
-        entry.cast_facts()?.from,
-    )?;
+    let base = optional_costs::announced_base(txn, &quoted)?;
+    let cast = quoted.cast.as_mut().ok_or("missing quoted cast")?;
+    cast.base = base;
+    let from = cast.from;
+    let reducible = txn.cost_reduced_by_targets(quoted.source_id()?, quoted.controller, from)?;
     Ok((spell_lock_at(txn, &quoted, 0)?.1, reducible))
-}
-fn alternative_cost_quote(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    key: CastOptionKey,
-) -> Result<ManaCost, String> {
-    let mut quoted = entry.clone();
-    quoted.declaration.options = Some(vec![cast::ChosenOption::printed(key)]);
-    (quoted.cast.as_mut().ok_or("missing quoted cast")?).base =
-        optional_costs::announced_base(txn, &quoted)?;
-    Ok(spell_lock_at(txn, &quoted, 0)?.1)
 }
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;

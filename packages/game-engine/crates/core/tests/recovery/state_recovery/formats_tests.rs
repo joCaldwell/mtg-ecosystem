@@ -1180,7 +1180,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     // Repeatable kicker + targetless overload + dash permanent completion
     let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{"repeat":true}},"mana":{"generic":"1","colored":[]}}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(kick)));
-    let mut g = g4(cat, "Grizzly Bears", "", "Forest");
+    let forests = "0:Forest;0:Forest;0:Forest;0:Forest";
+    let mut g = g4(cat, "Grizzly Bears", forests, "Forest");
     Driver::cast(&mut g, CardId(0));
     let d = g.req();
     out.push(g.fork());
