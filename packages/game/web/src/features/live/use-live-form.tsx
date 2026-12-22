@@ -86,6 +86,11 @@ export function useLiveForm({
   // How many of a stack: attack the seat `at` it was dropped on, or, with core's `verb`, are picked where it lies.
   const [splitting, setSplitting] = useState<{ ids: readonly string[]; at: string; verb?: string; identity: string } | null>(null);
   const splitVerb = splitting?.verb;
+  // Focus returns to the card whose menu asked.
+  const closeSplit = () => {
+    if (splitting && splitVerb) document.querySelector<HTMLElement>(`[data-play-card][data-play-id="${CSS.escape(splitting.at)}"]`)?.focus({ preventScroll: true });
+    setSplitting(null);
+  };
 
   // One overlay at a time: mana split, source chooser, or a stack's count.
   const splitCounts = splitAt && formDraft ? splitAt.colors.map((_, i) => Number(draftValue(formDraft, String(i)) || '0')) : [];
@@ -103,8 +108,8 @@ export function useLiveForm({
     onOverlayDismiss: payment.orderAt ? undefined : () => { if (payment.follow && asked?.cancel) payment.cancel(); else if (payment.follow || payment.edited?.picks) payment.stage(payment.manual); else payment.resetEdit(); },
   } : splitting && current && (splitVerb ? pick : attacking) && splitting.identity === identity ? {
     overlay: <CountPrompt title={splitVerb ? `${splitVerb} ${cardAt(splitting.at)?.face.name ?? 'cards'}` : `Attack ${chipNames.get(splitting.at) ?? 'that seat'}`}
-      verb={splitVerb ?? 'Attack'} max={splitting.ids.length} onClose={() => setSplitting(null)}
-      onSubmit={(n) => { const ids = splitting.ids.slice(-n); if (splitVerb) onSplitPick(ids); else onSplitAttack(ids, splitting.at); setSplitting(null); }} />,
+      verb={splitVerb ?? 'Attack'} max={splitting.ids.length} onClose={closeSplit}
+      onSubmit={(n) => { const ids = splitting.ids.slice(-n); if (splitVerb) onSplitPick(ids); else onSplitAttack(ids, splitting.at); closeSplit(); }} />,
     overlayAnchor: splitting.at, overlayPlacement: splitVerb ? 'card' as const : 'popover' as const, onOverlayDismiss: () => setSplitting(null),
   } : {};
 
