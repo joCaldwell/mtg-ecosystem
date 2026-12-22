@@ -37,7 +37,8 @@ export interface ConditionGrammar {
   /** Set for conditions of resolving instructions only: a "this way" outcome
    * test looks back at an earlier instruction of the same sequence. */
   outcomes?: true;
-  /** The immediately enclosing trigger carries a group of declared attackers. */
+  /** The immediately enclosing trigger's event is a player's whole
+   * declaration of attackers, which names no attacked player. */
   declaredAttackers?: true;
   parseAmount(c: Cursor): Amount | null;
   parseComparison(c: Cursor): Comparison | null;
@@ -292,56 +293,30 @@ function parseCountWithCounters(c: Cursor, g: ConditionGrammar): Condition | nul
   });
 }
 
-/** CR 508.1b, 603.4, 608.2h: check each member of the referenced
- * declaration, including its last known defender if it has left.
+/** CR 508.1b, 508.6, 603.4: how many creatures of the enclosing trigger's
+ * declaration "are attacking" or "attacked" the listed defenders. "They
+ * attacked" is at least one of them. The past tense prints no period, so a
+ * clause that adds one ("during their last turn") is another condition.
  * https://magic.wizards.com/en/news/feature/core-set-2021-and-jumpstart-release-notes-2020-06-20 */
-function parseDeclaredAttackersCount(c: Cursor, g: ConditionGrammar): Condition | null {
-  return c.attempt(c => {
-    const comparison = parseComparison(c, g);
-    if (!comparison || comparison.op !== "ge" || comparison.value.amount !== "fixed" ||
-        comparison.value.value < 2 || !c.word("of")) return null;
-    const fromAmong = g.parseObjectRef(c);
-    if (fromAmong?.ref !== "that" || !fromAmong.plural || !fromAmong.filter ||
-        fromAmong.filter.types?.length !== 1 || fromAmong.filter.types[0] !== "creature" ||
-        Object.keys(fromAmong.filter).length !== 1 ||
-        !c.words("are", "attacking", "you", "and") || !c.punct("/") || !c.words("or", "planeswalkers", "you", "control")) return null;
-    return { condition: "count", comparison, of: {
-      fromAmong,
-      attackingLookup: "current-or-last-known",
-      attacking: [
-        { defender: "player", who: { player: "you" } },
-        { defender: "object", what: { ref: "each", filter: { types: ["planeswalker"], control: "you" } } },
-      ],
-    } };
-  });
-}
-
-/** "If they attacked you and/or a planeswalker you control": in the
- * enclosing trigger's declaration, an attacker is attacking a listed
- * defender. Without a declaration context the past tense has no period. */
-function parseDeclarationAttacked(c: Cursor, g: ConditionGrammar): Condition | null {
+function parseDeclaredAttackers(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt((c): Condition | null => {
-    const who = g.parsePlayerRef(c);
-    if (!who || c.word("attacked") === null) return null;
-    const defender = (c: Cursor): CombatDefender | null => c.attempt(c => {
-      const player = g.parsePlayerRef(c);
-      if (player) return { defender: "player" as const, who: player };
-      const what = g.parseObjectRef(c);
-      return what && { defender: "object" as const, what };
-    });
-    const first = defender(c);
-    if (!first) return null;
-    const defenders = [first];
-    const join = c.attempt(c => {
-      if (c.word("or") !== null) return true;
-      return c.word("and") !== null && c.punct("/") && c.word("or") !== null ? true : null;
-    });
-    if (join) {
-      const second = defender(c);
-      if (!second) return null;
-      defenders.push(second);
+    let comparison: Comparison | null = { op: "ge", value: one };
+    if (c.word("they") === null) {
+      comparison = c.word("none") !== null ? { op: "eq", value: zero } : parseComparison(c, g);
+      if (!comparison || comparison.value.amount !== "fixed" || !c.words("of", "those", "creatures")) return null;
     }
-    return c.isPunct(",") ? { condition: "declaration-attacked", who, defenders } : null;
+    const read = c.word("attacked") !== null ? "declared" as const : c.words("are", "attacking") ? "current" as const : null;
+    if (!read) return null;
+    const defenders: CombatDefender[] = [];
+    do {
+      const who = g.parsePlayerRef(c);
+      const what = who ? null : g.parseObjectRef(c);
+      if (who) defenders.push({ defender: "player", who });
+      else if (what) defenders.push({ defender: "object", what });
+      else return null;
+    } while (defenders.length === 1 && c.attempt(c =>
+      c.word("or") !== null || (c.word("and") !== null && c.punct("/") && c.word("or") !== null) || null));
+    return c.isPunct(",") || c.isPunct(".") || c.done() ? { condition: "declared-attackers", read, defenders, comparison } : null;
   });
 }
 
@@ -1055,7 +1030,7 @@ function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
   if (dice) return dice;
   const aggregate = parseAggregateCondition(c, g) ?? parsePlayerCounters(c, g);
   if (aggregate) return aggregate;
-  return parseCountWithCounters(c, g) ?? (g.declaredAttackers ? parseDeclaredAttackersCount(c, g) ?? parseDeclarationAttacked(c, g) : null) ?? parseSingleTargetCondition(c)
+  return parseCountWithCounters(c, g) ?? (g.declaredAttackers ? parseDeclaredAttackers(c, g) : null) ?? parseSingleTargetCondition(c)
     ?? parseCoordinatedEntryHistory(c, g) ?? parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseAttributeComparison(c, g) ?? parseGraveyardPosition(c, g) ?? parseCharacteristicRelationCondition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseControllerState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseCopularZoneCount(c, g) ?? parseQualifiedCount(c, g)
     ?? parseHasKeyword(c, g) ?? parseManaSpent(c, g) ?? parseDamageHistory(c, g)
     ?? parseCombatHistory(c, g) ?? parseCastObjectHistory(c, g) ?? parseZoneHistory(c, g)

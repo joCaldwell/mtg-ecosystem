@@ -1038,10 +1038,35 @@
         {
           "enum": [
             "face_up",
-            "on_adventure",
             "face_down"
           ],
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 716.3d.",
+          "properties": {
+            "on_adventure": {
+              "additionalProperties": false,
+              "properties": {
+                "by": {
+                  "description": "Who cast the Adventure and may play the card; `None`: its owner.",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "on_adventure"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
@@ -1198,6 +1223,10 @@
             "null"
           ]
         },
+        "nothing_chosen": {
+          "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",
+          "type": "boolean"
+        },
         "owner": {
           "format": "uint8",
           "maximum": 255,
@@ -1205,6 +1234,7 @@
           "type": "integer"
         },
         "phased_out": {
+          "description": "CR 702.26g: what is attached to it phases out with it, marked or not.",
           "type": "boolean"
         },
         "prepared": {
@@ -8410,6 +8440,17 @@
             },
             "step": {
               "$ref": "#/$defs/PayStep"
+            },
+            "tap_cost": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ManaCost"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 609.4b: the symbols `tap_payers` still pay, when mana may be\nspent as though of another kind and `cost` counts them as generic.\nEach tap then takes one generic off `cost`."
             }
           },
           "required": [

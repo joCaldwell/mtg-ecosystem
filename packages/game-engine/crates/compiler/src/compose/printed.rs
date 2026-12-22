@@ -264,7 +264,11 @@ fn printed(text: &str, statics: bool) -> Counts {
         })
         .sum::<usize>();
     Counts {
-        may: words("may"),
+        // CR 609.4b: "mana of any type can be spent" permits the same as "you
+        // may spend mana as though it were mana of any type".
+        may: words("may")
+            + phrases(&["mana", "of", "any", "type", "can", "be", "spent"])
+            + phrases(&["mana", "of", "any", "color", "can", "be", "spent"]),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
         condition: (words("if") + static_conditions
             // CR 702.138c: "escapes with" means "if this permanent escaped".
@@ -407,6 +411,20 @@ impl Carriers {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
                 clauses.push((format!("{path}/effects"), PrintedClause::Condition));
             }
+            // CR 609.4b: the permission's mana spending prints its own "may".
+            let permission = match node {
+                ast::AbilityNode::Effect(ast::Effect::GrantPlayPermission(x)) => {
+                    Some(&x.permission)
+                }
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermission(x)) => {
+                    Some(&x.permission)
+                }
+                _ => None,
+            };
+            if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
+                let payment = format!("{path}/permission/manaPayment");
+                clauses.push((payment, PrintedClause::May));
+            }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
             // window on each prohibition of the group. It is printed once,
@@ -517,6 +535,20 @@ impl Carriers {
                             format!("{path}/outcomes/{k}/effects/0"),
                             PrintedClause::Condition,
                         ));
+                    }
+                }
+                // CR 611.2b: "[they] can't attack you for as long as [...]"
+                // with no other duration: the archive folds its bound into
+                // the rule's condition.
+                ast::AbilityNode::Effect(ast::Effect::CombatRule(step))
+                    if step.duration.is_none()
+                        && matches!(&*step.rule, ast::CombatRule::AttackRestriction(_)) =>
+                {
+                    let bound = format!("{path}/rule/conditionKind");
+                    for (at, clause) in &mut clauses {
+                        if *at == bound && matches!(clause, PrintedClause::Condition) {
+                            *clause = PrintedClause::Duration;
+                        }
                     }
                 }
                 // CR 608.2d: "you may [Y] instead" is the alternative's

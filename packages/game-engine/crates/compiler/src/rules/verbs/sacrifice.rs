@@ -171,7 +171,7 @@ fn kept_rest(
         ast::ObjectRefRest {
             of: None,
             exclude: None,
-        } => crate::operands::picked_rest(what),
+        } => crate::operands::picked_rest(what, true),
         ast::ObjectRefRest {
             of: Some(of),
             exclude: Some(_),

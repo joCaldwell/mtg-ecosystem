@@ -810,6 +810,7 @@ pub enum Evaluated<'a> {
         what: &'a SetExpr,
         action: PlayAction,
         cost: Option<&'a PermissionCost>,
+        spend: Option<SpendAs>,
         until: &'a Until,
     },
     Play {
@@ -1122,6 +1123,7 @@ impl Verb {
                 what,
                 action,
                 cost,
+                spend,
                 until,
             } => Some((
                 &GRANT_PLAY,
@@ -1129,6 +1131,7 @@ impl Verb {
                     what,
                     action: *action,
                     cost: cost.as_ref(),
+                    spend: *spend,
                     until,
                 },
             )),
@@ -1532,7 +1535,7 @@ pub fn mass_return(verb: &Verb) -> bool {
 /// Eligibility to read that successor is checked separately.
 pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
     match to {
-        Destination::Exile { .. } => Some(ResultZone::Exile),
+        Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => Some(ResultZone::Exile),
         Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
         _ => None,
     }

@@ -10,7 +10,10 @@
   inline-size: var(--game-w);
   block-size: var(--game-h);
   margin-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem));
-  /* Attachments sit up and to the right, so the slot makes room after it. */
+  /* Merged cards stick out before the card, attachments up and to the right: the slot makes room for both. */
+  --game-sliver: .625rem; /* FIT.sliver */
+  --game-sliver-room: calc(var(--game-slivers, 0) * var(--game-sliver));
+  margin-inline-start: var(--game-sliver-room);
   margin-inline-end: calc(var(--game-tucked, 0) * 1.375rem);
   transition: inline-size var(--game-fast) ease-out;
 }
@@ -417,7 +420,33 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 /* Only the innermost slot: a host's button stays hidden while its attachment is pointed at. */
 .slot:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)):not(:has(.slot:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)))) > .corner, .slot:focus-within:not(:has(.slot:focus-within)) > .corner,
 .corner[aria-expanded='true'] { display: inline-flex; }
-/* How many cards are attached. */
+/* A card merged under this one: its left edge, level with the card, on the
+   left when tapped too. The print is drawn larger than the card, so its own
+   border does not fill the sliver. */
+.under {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--game-under) * -1);
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--game-raised);
+  box-shadow: 0 .25rem .75rem rgb(0 0 0 / .5);
+  transform: translateX(calc(var(--game-under) * var(--game-sliver) * -1));
+  filter: brightness(calc(1.2 - var(--game-under) * .1));
+  transition: transform 160ms cubic-bezier(.2, .7, .3, 1);
+  --game-face-edge: transparent;
+}
+.slot[data-tapped] > .card > .under { transform: translateY(calc(var(--game-under) * var(--game-sliver))); }
+.under .image { inset: -3% -4%; inline-size: 108%; block-size: 106%; object-fit: fill; }
+.slot[data-tapped] > .card > .under .image { inset-block: -6.5%; block-size: 113%; }
+.under > .back { border: 0; background: repeating-linear-gradient(45deg, #4a3722 0 5px, #3b2b19 5px 10px); }
+/* The card's own shadow lies under its slivers: its face casts one on them. */
+.card:has(> .under) > .face { box-shadow: 0 .25rem .75rem rgb(0 0 0 / .5); }
+/* A covered card's keyboard stop is not drawn: the card wears its focus ring and the preview shows it. */
+.reach { position: absolute; display: none; inline-size: 1px; block-size: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.slot:focus-within > .reach { display: block; }
+.slot:has(> .reach:focus-visible) > .card { --game-ring: var(--game-text); outline-offset: 2px; }
+/* How many cards are attached, or merged. */
 .chain {
   display: inline-flex;
   align-items: center;
@@ -450,6 +479,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 .badge[data-tone='bad'] { border-color: var(--game-bad); }
 .badge[data-tone='bad'] .badgeShort, .badge[data-tone='bad'] .badgeIcon { color: var(--game-bad); }
 .badge[data-tone='loyalty'] { background: #e9e4d8; color: #111; border-color: #fff; }
+.badge[data-tone='alert'] { background: var(--game-bad); }
+.badge[data-tone='alert'] .badgeShort { color: #111; font-weight: 700; }
 .badge[data-tone='accent'] { border-color: var(--game-accent); }
 .badge[data-tone='accent'] .badgeIcon { color: var(--game-accent); }
 .badge[data-seat] { border-color: var(--game-seat); }

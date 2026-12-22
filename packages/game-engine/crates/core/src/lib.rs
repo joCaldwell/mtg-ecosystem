@@ -91,10 +91,11 @@ pub use engine::{
     ManaProductionFacts, StackChange, TokenCreation, TurnChange,
 };
 pub use engine::{
-    BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardExile,
-    BoardFaceDown, BoardHandle, BoardHost, BoardPermanent, BoardPermanentKind, BoardPlayer,
-    BoardRefusal, BoardRefusalCode, BoardSeat, BoardStart, BoardSubject, BoardToken, ChoiceAsk,
-    EntrySelection, UnexplainedFact, board_catalog, inspect_board,
+    BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardDrop,
+    BoardExile, BoardExport, BoardFaceDown, BoardHandle, BoardHost, BoardPermanent,
+    BoardPermanentKind, BoardPlayer, BoardRefusal, BoardRefusalCode, BoardSeat, BoardStart,
+    BoardSubject, BoardToken, ChoiceAsk, DropKind, EntrySelection, NotNow, UnexplainedFact,
+    board_catalog, export_board, inspect_board,
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,

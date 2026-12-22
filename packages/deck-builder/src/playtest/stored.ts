@@ -13,6 +13,9 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
     if (!Array.isArray(f.zones[z])) throw Error();
     return f.zones[z];
   });
+  // The cards under a pile are in no zone: only its top card is the permanent.
+  const covered = new Set(f.zones.battlefield.flatMap((id) => f.objects[id]?.covered ?? []));
+  all.push(...covered);
   if (new Set(all).size !== all.length || all.length !== Object.keys(f.objects).length) throw Error();
   const seats = f.opponents.length;
   for (const id of all) {
@@ -22,6 +25,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       !o ||
       o.id !== id ||
       !s.cards[o.oracle_id] ||
+      (o.covered && !onField) ||
       (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
       // A player it is attached to is a live seat, never with a host.
       (o.attached_player !== undefined && (!onField || o.attached_to !== null || o.attached_player > seats ||
@@ -38,7 +42,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.face_down && onField && o.row !== "creatures") ||
       // Only the battlefield and exile hold a card face down; only a card
       // face down in exile is foretold (CR 702.143a).
-      (o.face_down && !onField && !f.zones.exile.includes(id)) ||
+      (o.face_down && !onField && !covered.has(id) && !f.zones.exile.includes(id)) ||
       (o.foretold !== undefined && (!o.face_down || !f.zones.exile.includes(id))) ||
       // Only a card face up in exile is on an adventure (CR 716.3d).
       (o.on_adventure && (o.face_down || !f.zones.exile.includes(id))) ||
@@ -60,7 +64,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       o.goaded?.some((seat) => seat > seats || (seat > 0 && f.opponents[seat - 1]!.defeated_turn !== null)) ||
       // An ability is on the stack, its controller's; any seat may have one.
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
-      (o.owner !== 0 && !o.ability && (o.token ? !onField && !(o.copy && f.zones.stack.includes(id)) && !(s.cards[o.oracle_id]!.emblem && f.zones.command.includes(id)) : !f.opponents[o.owner - 1]!.deck)) ||
+      (o.owner !== 0 && !o.ability && (o.token ? !onField && !covered.has(id) && !(o.copy && f.zones.stack.includes(id)) && !(s.cards[o.oracle_id]!.emblem && f.zones.command.includes(id)) : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
       (o.attacking_permanent !== undefined && (o.attacking === null ||
         (o.attacking_permanent.id !== undefined && !f.zones.battlefield.includes(o.attacking_permanent.id)))) ||

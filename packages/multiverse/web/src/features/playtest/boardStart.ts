@@ -1,0 +1,236 @@
+import { heldSinceTurnBegan } from "@mtg-ecosystem/deck-builder/playtest";
+import type { BoardStart, KnownToken, Opponents, PlaytestView, TableCard, TableObject, Zone } from "../../api/client.ts";
+import { faceOf } from "../../domain/table.ts";
+
+// The playtest's table as the board a rules game starts from (the engine's
+// `BoardStart`). Every field is what the playtest recorded; a fact with no
+// field goes in `unexplained`, and one the table doesn't know is sent as
+// unknown, so the engine refuses it and the player settles it.
+type Session = Pick<PlaytestView["session"], "frame" | "cards">;
+type Frame = Session["frame"];
+type Playing = Exclude<BoardStart["seats"][number], string>["playing"];
+type Card = Playing["hand"][number];
+type Permanent = BoardStart["battlefield"][number];
+type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
+type Fact = BoardStart["unexplained"][number];
+export type FaceDownKind = Exclude<NonNullable<Permanent["face_down"]>, "unknown">;
+/** What a card remembers being chosen as it entered, or that nothing was; the engine never asks for a player. */
+export type Remembered = Exclude<NonNullable<Permanent["remembered"]>, { chosen: "player" }> | "nothing";
+
+/** A deck dealt to a seat in the panel: its cards, the library shuffled. */
+export interface Deal {
+  deck: { id: number; name: string };
+  commanders: DealtCard[];
+  hand: DealtCard[];
+  library: DealtCard[];
+}
+export interface DealtCard { handle: string; oracle_id: string; name: string }
+/** What the player settled in the panel. None of it changes the playtest. */
+export interface BoardChoices {
+  /** Cards left out of this game, by object id or handle. */
+  removed: ReadonlySet<string>;
+  /** Copies sent as the card they copy. */
+  printed: ReadonlySet<string>;
+  faceDown: Readonly<Record<string, FaceDownKind>>;
+  /** Whether an Adventure card in exile is on an adventure. */
+  adventure: Readonly<Record<string, boolean>>;
+  /** What a permanent remembers, and the face the engine asked about. */
+  remembered: Readonly<Record<string, { answer: Remembered; face: number }>>;
+  lands?: number;
+  modes: Readonly<Record<number, Opponents[number]>>;
+  deals: Readonly<Record<number, Deal>>;
+}
+export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), faceDown: {}, adventure: {}, remembered: {}, modes: {}, deals: {} };
+
+/** Wastes (Scryfall oracle id): a basic land with no colour identity, so any
+ * deck may hold it. */
+const WASTES = "05d24b0c-904a-46b6-b42a-96a4d91a0dd4";
+/** Handles of the Wastes added to a seat with no library; the board carries
+ * the mark, so the game's end can take them out again. */
+export const ADDED_WASTES = "added-wastes:";
+/** The engine's most makers, and keywords, a token may send. */
+const TOKEN_LIST = 16;
+/** The engine's most cards one player owns (`OWNED_LIMIT`). */
+const OWNED_LIMIT = 100;
+
+const STEPS: Record<Frame["phase"], BoardStart["step"]> = {
+  untap: "untap", upkeep: "upkeep", draw: "draw", main: "precombat_main", combat: "beginning_combat", main2: "postcombat_main", end: "end",
+};
+/** The engine's counter names (`CounterKind::printed`) for the table's keys. */
+const COUNTERS: Record<string, string> = { p1p1: "+1/+1", m1m1: "-1/-1" };
+export const engineCounter = (key: string) => Object.hasOwn(COUNTERS, key) ? COUNTERS[key]! : key;
+const TYPES: readonly string[] = ["land", "creature", "instant", "sorcery", "enchantment", "artifact", "planeswalker", "kindred"] satisfies Token["types"];
+
+/** The playtest seats still in the game, you first. */
+export const liveSeats = (f: Frame): number[] => [0, ...f.opponents.flatMap((o, i) => o.defeated_turn === null ? [i + 1] : [])];
+/** The playtest seat in each of the engine's four, null where nobody plays.
+ * With three opponents or fewer every seat keeps its place. */
+export function engineSeats(f: Frame): (number | null)[] {
+  const live = liveSeats(f);
+  return [0, 1, 2, 3].map((at) => f.opponents.length <= 3 ? (live.includes(at) ? at : null) : live[at] ?? null);
+}
+/** The engine's turn number for a playtest turn ("your" count) at an engine
+ * seat. The engine counts every seat's turn, and the live game shows a round
+ * per four, unused seats and players who left included, so a game opens on the
+ * round the playtest called its turn. */
+export const engineTurn = (turn: number, seat: number) => (Math.max(1, turn) - 1) * 4 + seat + 1;
+export const seatMode = (f: Frame, seat: number, choices: BoardChoices): Opponents[number] =>
+  choices.modes[seat] ?? (f.opponents[seat - 1]?.deck ? "bot" : "passive");
+/** How seats 1-3 play; an unused seat's mode says nothing. */
+export const opponentModes = (f: Frame, choices: BoardChoices): Opponents =>
+  engineSeats(f).slice(1).map((seat) => seat === null ? "passive" : seatMode(f, seat, choices)) as Opponents;
+const dealFor = (f: Frame, seat: number, choices: BoardChoices) =>
+  seatMode(f, seat, choices) === "bot" && !f.opponents[seat - 1]?.deck ? choices.deals[seat] : undefined;
+
+const amount = (n: number | undefined) => String(n ?? 0);
+const counters = (obj: TableObject): Card["counters"] =>
+  Object.entries(obj.counters).map(([key, n]) => [engineCounter(key), amount(n)]);
+export const hasType = (card: TableCard, type: string) => [card, ...card.faces].some((face) => new RegExp(`\\b${type}\\b`).test(face.type_line ?? ""));
+
+/** A catalog token's facts. `keywords` are absent for a two-faced token, whose
+ * front they can't vouch for; the engine then reads the text, which is always
+ * known and so never null. */
+function tokenFacts(token: KnownToken): Token {
+  const front = (text: string) => text.split(" // ")[0]!;
+  const [types = "", subtypes = ""] = front(token.type_line).split(" — ");
+  const words = types.split(" "), twoFaced = token.oracle_text.includes("\n//\n");
+  const size = (value: string | null) => value !== null && /^-?\d+$/.test(value) ? value : null;
+  return {
+    name: front(token.name), legendary: words.includes("Legendary"), snow: words.includes("Snow"),
+    types: words.map((word) => word.toLowerCase()).filter((word) => TYPES.includes(word)) as Token["types"],
+    // CR 205.3m: the one creature type of two words.
+    subtypes: subtypes.match(/Time Lord|\S+/g) ?? [],
+    colors: [...token.colors] as Token["colors"], power: size(token.power), toughness: size(token.toughness),
+    keywords: token.keywords && token.keywords.length <= TOKEN_LIST ? token.keywords : null,
+    // The catalog joins two faces as each one's name, then its text.
+    text: twoFaced ? token.oracle_text.split("\n//\n")[0]!.split("\n").slice(1).join("\n") : token.oracle_text,
+    makers: token.makers.slice(0, TOKEN_LIST),
+  };
+}
+/** A copy of a face-down permanent: a nameless 2/2 (CR 707.2, 708.2a). */
+const NAMELESS: Token = { name: "", legendary: false, snow: false, types: ["creature"], subtypes: [], colors: [], power: "2", toughness: "2", keywords: [], text: "", makers: [] };
+const FACE_DOWN_COPY = "playtest:face-down-copy";
+/** An effect no permanent or player in this game carries: it named none, or
+ * those it named left. One on cards left out of this game goes with them. */
+export function looseEffect(f: Frame, choices: BoardChoices, { cards, seats }: NonNullable<Frame["effects"]>[number]): boolean {
+  if (seats.some((seat) => liveSeats(f).includes(seat)) || cards.some((id) => f.zones.battlefield.includes(id) && !choices.removed.has(id))) return false;
+  return !cards.length || !cards.every((id) => choices.removed.has(id));
+}
+/** The answer picked for a permanent, while it still fits: the engine refuses
+ * one on a card that asks nothing, as a face-down or turned one may not. */
+export function rememberedBy(f: Frame, { remembered }: BoardChoices, id: string): Remembered | null {
+  const obj = f.objects[id], pick = remembered[id];
+  return obj && pick && f.zones.battlefield.includes(id) && !obj.face_down && obj.face === pick.face ? pick.answer : null;
+}
+/** The tokens whose facts a board needs: any it does not name is a copy. */
+export const tokenIds = (f: Frame): string[] =>
+  [...new Set(f.zones.battlefield.flatMap((id) => f.objects[id]!.token && f.objects[id]!.oracle_id !== FACE_DOWN_COPY ? [f.objects[id]!.oracle_id] : []))].sort();
+
+/** `tokens`: the catalog's facts for `tokenIds`, their best makers first. */
+export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
+  const seats = engineSeats(f);
+  const at = (seat: number) => seats.indexOf(seat);
+  // A pile holds cards nobody left out, so it splits before one of them can be.
+  const held = (zone: Zone) => f.zones[zone].filter((id) => !choices.removed.has(id) || f.objects[id]!.covered);
+  const stateOf = (seat: number) => seat ? f.opponents[seat - 1]! : f.player;
+  const bearers = new Set(liveSeats(f).map((seat) => stateOf(seat).ring_bearer));
+  const thisTurn = (mark: { turn: number; seat: number } | undefined) => mark?.turn === f.turn && mark.seat === f.active;
+  const noted = (names: (effect: NonNullable<Frame["effects"]>[number]) => boolean): Fact[] => f.effects?.some(names) ? ["note"] : [];
+  const sizeSet = (obj: TableObject): Fact[] => obj.power !== null || obj.toughness !== null ? ["power_toughness_set"] : [];
+
+  function card(id: string, zone: Zone): Card {
+    const obj = f.objects[id]!;
+    const exiled = (): Card["exiled"] => obj.foretold ? { foretold: { this_turn: thisTurn(obj.foretold) } }
+      : obj.face_down ? "face_down"
+      : obj.on_adventure || choices.adventure[id] ? { on_adventure: {} }
+      : hasType(cards[obj.oracle_id]!, "Adventure") && choices.adventure[id] === undefined ? null : "face_up";
+    return { handle: id, oracle_id: obj.oracle_id, counters: counters(obj), exiled: zone === "exile" ? exiled() : null, unexplained: sizeSet(obj) };
+  }
+  /** The permanent that is a dealt deck's commander, already on its seat's
+   * board as a token copy: a seat without a deck can own nothing else. */
+  const commanderOut = (seat: number, oracleId: string) => held("battlefield").find((id) => {
+    const obj = f.objects[id]!;
+    return obj.token && obj.owner === seat && obj.oracle_id === oracleId;
+  });
+  const dealtOut = new Set(liveSeats(f).flatMap((seat) => dealFor(f, seat, choices)?.commanders.map((c) => commanderOut(seat, c.oracle_id)) ?? []));
+
+  function kind(obj: TableObject): Permanent["kind"] {
+    const { oracle_id } = obj;
+    if (!obj.token || choices.printed.has(obj.id) || dealtOut.has(obj.id)) return { card: { oracle_id } };
+    if (oracle_id === FACE_DOWN_COPY) return { token: NAMELESS };
+    const known = Object.hasOwn(tokens, oracle_id) ? tokens[oracle_id]! : null;
+    return known ? { token: tokenFacts(known) }
+      : { copy: { of: { card: { oracle_id } }, card: null } };
+  }
+  function permanent(id: string): Permanent {
+    const obj = f.objects[id]!, printed = cards[obj.oracle_id]!, answer = rememberedBy(f, choices, id);
+    const host = obj.attached_to && !choices.removed.has(obj.attached_to) ? { permanent: obj.attached_to } : null;
+    return {
+      handle: id, kind: kind(obj), owner: at(obj.owner), controller: at(obj.controller),
+      entered_this_turn: thisTurn(obj.entered), ready: heldSinceTurnBegan(f, id), tapped: obj.tapped, damage: amount(obj.damage), counters: counters(obj),
+      attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
+      class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
+      unlocked: !obj.face_down && hasType(printed, "Room") ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
+      back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null,
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }),
+      unexplained: [...(obj.covered?.length ? ["merged_cards" as const] : []), ...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
+        ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],
+    };
+  }
+  function player(seat: number): Playing {
+    const state = stateOf(seat), opponent = seat ? f.opponents[seat - 1]! : null, deal = dealFor(f, seat, choices);
+    const own = (zone: Zone) => held(zone).filter((id) => f.objects[id]!.owner === seat);
+    const emblems = own("command").filter((id) => cards[f.objects[id]!.oracle_id]!.emblem);
+    // The Ring's emblem says its owner was tempted at least once (CR 701.54c).
+    const ring = emblems.filter((id) => /^The Ring\b/.test(cards[f.objects[id]!.oracle_id]!.name));
+    const list = (zone: Zone) => own(zone).filter((id) => !emblems.includes(id)).map((id) => card(id, zone));
+    const dealt = (cards: readonly DealtCard[]): Card[] => cards.filter((c) => !choices.removed.has(c.handle))
+      .map(({ handle, oracle_id }) => ({ handle, oracle_id, counters: [], exiled: null, unexplained: [] }));
+    const took = (id: string) => Object.fromEntries(seats.flatMap((other, i) => {
+      const damage = other === null ? 0 : stateOf(other).commander_damage[id];
+      return damage ? [[i, amount(damage)]] : [];
+    }));
+    // One on the stack or under a merged pile is in no list a commander could be found in.
+    const commanders: Playing["commanders"] = Object.values(f.objects)
+      .filter((obj) => obj.role === "commander" && obj.owner === seat && (["battlefield", "hand", "library", "graveyard", "exile", "command"] as const).some((zone) => held(zone).includes(obj.id)))
+      .map((obj) => ({ card: obj.id, casts: amount(obj.cast_count), damage: took(obj.id) }));
+    const inCommand = (deal?.commanders ?? []).filter((c) => !choices.removed.has(c.handle) && !commanderOut(seat, c.oracle_id));
+    for (const c of deal?.commanders ?? []) {
+      const out = commanderOut(seat, c.oracle_id);
+      if (out || inCommand.includes(c)) commanders.push({ card: out ?? c.handle, casts: "0", damage: {} });
+    }
+    const zones = { hand: [...list("hand"), ...dealt(deal?.hand ?? [])], library: [...list("library"), ...dealt(deal?.library ?? [])],
+      graveyard: list("graveyard"), exile: list("exile"), command: [...list("command"), ...dealt(inCommand)] };
+    if (seat && !zones.library.length && seatMode(f, seat, choices) === "passive") {
+      // A player who can't draw loses (CR 104.3c), so a seat that does nothing gets lands to draw.
+      const owned = Object.values(zones).flat().length + held("battlefield").filter((id) => f.objects[id]!.owner === seat && "card" in kind(f.objects[id]!)).length;
+      zones.library = Array.from({ length: Math.max(0, OWNED_LIMIT - owned) }, (_, n) => ({ handle: `${ADDED_WASTES}${seat}:${n}`, oracle_id: WASTES, counters: [], exiled: null, unexplained: [] }));
+    }
+    const unexplained: Fact[] = [...noted((effect) => effect.seats.includes(seat))];
+    const say = (when: unknown, fact: Fact) => { if (when) unexplained.push(fact); };
+    say(state.keywords?.length, "keyword_given");
+    say(state.top_revealed, "top_card_revealed");
+    say((opponent ? opponent.opening : f.opening)?.stage === "choosing", "opening_hand");
+    say(emblems.length > ring.length, "emblem");
+    say(own("companion").length, "companion");
+    say(state.initiative, "initiative");
+    say(state.counters.experience, "experience");
+    say(state.counters.rad, "rad");
+    return {
+      life: amount(opponent ? opponent.life : f.life), starting_life: "40", poison: amount(state.counters.poison), energy: amount(state.counters.energy),
+      mana: Object.fromEntries(Object.entries(state.mana ?? {}).map(([color, n]) => [color, amount(n)])),
+      citys_blessing: !!state.citys_blessing, ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
+      commanders, ...zones, unexplained,
+    };
+  }
+  const monarch = seats.findIndex((seat) => seat !== null && stateOf(seat).monarch);
+  return {
+    seats: seats.map((seat) => seat === null ? "unused" : { playing: player(seat) }) as BoardStart["seats"],
+    active: at(f.active), turn: engineTurn(f.turn, at(f.active)), step: STEPS[f.phase], lands_played: choices.lands ?? f.lands_played ?? 0,
+    monarch: monarch < 0 ? null : monarch,
+    // Timestamp order (CR 613.7); a permanent without one is older than any with.
+    battlefield: held("battlefield").sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0)).map(permanent),
+    unexplained: [...noted((effect) => looseEffect(f, choices, effect)),
+      ...(f.zones.stack.length ? ["on_stack" as const] : []), ...(f.day_night !== "neither" ? ["day_night" as const] : [])],
+  };
+}

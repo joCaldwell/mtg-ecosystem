@@ -140,6 +140,7 @@ mod copy_retarget;
 mod discourse;
 mod groups;
 mod nested;
+mod object_choice;
 mod object_evidence;
 mod object_refs;
 mod player_refs;
@@ -150,7 +151,7 @@ mod tree;
 mod trigger_players;
 mod walker;
 
-use admission::{kept_choice_of, unadmitted};
+use admission::unadmitted;
 use antecedents::{
     affected_move, decisions_linked, prior_sentence, target_relation, trigger_object_mentions,
 };

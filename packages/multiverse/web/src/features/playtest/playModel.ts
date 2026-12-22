@@ -1,5 +1,5 @@
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, fusedHalves, goadedBadge, MONSTROUS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
-import type { PlayBadge, PlayCard, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
+import { EXILED_FACE_DOWN, attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, fusedHalves, goadedBadge, MONSTROUS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import type { PlayBadge, PlayCard, PlayCovered, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -221,6 +221,14 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const pile = obj.owner === (options.side ?? 0) ? zone : `${zone}:${seatId(obj.owner)}`;
     return { label: nameOf(t.id), card: t.id, seat: seatId(zone === "battlefield" ? obj.controller : obj.owner), ...(piled ? { pile } : {}) };
   }
+  /** A card merged under a permanent (CR 731.2): what everyone sees of it, and
+   * its real face if face down. A face-down permanent has no text (CR 708.2). */
+  function covered(id: string, bare: boolean): PlayCovered {
+    const o = f.objects[id]!, face = playFace(s.cards[o.oracle_id]!, o.face);
+    const tag = o.role === "commander" ? { tag: "Commander" } : {};
+    return o.face_down ? { face: EXILED_FACE_DOWN, faceDown: true, hiddenFace: face, ...tag }
+      : { face, ...tag, ...(bare || !face.text ? {} : { rules: face.text.split("\n") }) };
+  }
   function card(id: string): PlayCard {
     const obj = f.objects[id], tc = s.cards[obj.oracle_id], zone = zoneOf.get(id)!;
     const onField = zone === "battlefield";
@@ -242,7 +250,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const goaded = onField && obj.goaded ? goadedBadge(obj.goaded.map((seat) => seatName(view, seat))) : null;
     if (goaded) marks.push(goaded);
     // Last, so it folds first.
-    const tax = obj.role === "commander" ? commanderTaxMark(commanderTax(obj)) : null;
+    const commander = commanderIn(f, obj);
+    const tax = commander ? commanderTaxMark(commanderTax(commander)) : null;
     if (tax) marks.push(tax);
     const down = onField && obj.face_down;
     const faces = down ? null : shownFaces(tc, obj);
@@ -271,7 +280,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       host ? `Attached to ${nameOf(host)}` : null,
       enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
-      obj.role === "commander" ? `Cast ${obj.cast_count} ${obj.cast_count === 1 ? "time" : "times"} from the command zone` : null,
+      commander ? `Cast ${commander.cast_count} ${commander.cast_count === 1 ? "time" : "times"} from the command zone` : null,
       obj.role === "companion" ? "Companion" : null,
       zone !== "battlefield" && zone !== "hand" ? ZONE_LABELS[zone] : null,
     ].filter((x): x is string => !!x);
@@ -313,11 +322,12 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
-      stackKey: onField && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
+      stackKey: onField && !obj.covered && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
           obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
+      ...(onField && obj.covered ? { covered: obj.covered.map((under) => covered(under, down)) } : {}),
       // On the stack it wears its controller's colour; you are seat 0.
       ...(zone === "stack" ? { onStack: { tone: obj.controller, controller: seatName(view, obj.controller), ...(obj.ability ? { ability: true } : {}),
         // A copied ability says so, as a live spell copy does (CR 707.10).
@@ -363,6 +373,9 @@ export function seatOf(id: string): number | null {
   const match = /^opponent:([1-9]\d*)$/.exec(id);
   return match ? Number(match[1]) : null;
 }
+/** The commander a permanent is, its top card or one merged under it (CR 903.3c). */
+export const commanderIn = (f: PlaytestView["session"]["frame"], obj: TableObject): TableObject | undefined =>
+  [obj, ...(obj.covered ?? []).map((id) => f.objects[id]!)].find((o) => o.role === "commander");
 /** Every player's commanders, by object id: the sources of commander damage (CR 903.10a). */
 export function commandersOf(view: PlaytestView): string[] {
   const f = view.session.frame;

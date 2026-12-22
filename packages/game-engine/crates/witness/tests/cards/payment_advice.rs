@@ -285,6 +285,18 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 609.4b, 702.51a: {1}{W} takes one green creature, then red mana pays the {W}.
+            &[
+                record!("6807167a-e290-4259-940e-3cbbfa75d0a1"),
+                record!("e938ee4c-d5df-4d93-bd61-9e518fb1dc30"),
+                record!("c1aba8c7-d940-4d5d-a176-68cc226906de"),
+            ][..],
+            "any; step=Untap; 0B Stolen Strategy; 0B Savvy Trader*2; 0B Mountain; 1B Sol Ring; \
+             1L Conclave Tribunal; libs Island*6",
+            "to Main; cast 5",
+            "chk tap 3=y",
+        ),
+        (
             &[
                 record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
                 record!(witness_only "dba4fd31-8931-42dd-bd86-45479c2abf74"),
@@ -292,6 +304,28 @@ fn payment_advice_pays_what_it_names() {
                 record!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b"),
             ][..],
             "any; 0H Palace Guard; 0B Lotus Petal; 0B Tolarian Academy; 0B Nettlecyst",
+            "cast 0",
+            "",
+        ),
+        (
+            &[record!("05e6b243-48a6-4a42-bc5f-413441de9c33")][..],
+            "any; 0B Elspeth, Sun's Champion; 0H Grizzly Bears; 0B Forest*2",
+            "use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.2; cast 1",
+            "",
+        ),
+        (
+            &[record!("2837be10-23ad-49d2-943e-b1e00edbbbd9")][..],
+            "any; 0B Sam, Loyal Attendant; 0H Grizzly Bears; 0B Forest*2",
+            "cast 1",
+            "",
+        ),
+        (
+            &[
+                record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
+                record!(witness_only "7eadffcb-1e15-44c1-b1db-78c71b8ec1ce"),
+                record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
+            ][..],
+            "any; 0H Coiling Oracle; 0B Rupture Spire; 0B Rakdos Signet; 0B Forest",
             "cast 0",
             "",
         ),
@@ -305,7 +339,14 @@ fn payment_advice_pays_what_it_names() {
         // Following the advice completes the payment it names.
         while let Some(next) = advice(&g, &view) {
             match next {
-                PaymentAdvice::Plan { activations, .. } => {
+                PaymentAdvice::Plan {
+                    activations, taps, ..
+                } => {
+                    if !taps.is_empty() {
+                        let pay = PayAnswer::Tap { picks: taps };
+                        answer(&mut g, &view, Answer::Pay { pay });
+                        view = read(&mut g, 0);
+                    }
                     for step in activations {
                         view = activate(&mut g, &view, &step);
                     }
@@ -387,7 +428,15 @@ fn mana_hints_match_the_payment_that_follows() {
         record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3"),
         record!(witness_only "dc36f81e-d1b0-44a4-bf82-4cd276bc0812"),
         record!(witness_only "dba4fd31-8931-42dd-bd86-45479c2abf74"),
+        record!("6807167a-e290-4259-940e-3cbbfa75d0a1"),
+        record!("2837be10-23ad-49d2-943e-b1e00edbbbd9"),
+        record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
+        record!(witness_only "7eadffcb-1e15-44c1-b1db-78c71b8ec1ce"),
+        record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
+        record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
+        crate::ring::ESCAPE,
     ];
+    let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
     let suns = format!("0H Sweltering Suns; {haven}; 0B Forest*2");
     let regent = format!("0H Thunderbreak Regent; {haven}; 0B Forest*2");
@@ -423,6 +472,33 @@ fn mana_hints_match_the_payment_that_follows() {
             true,
         ),
         (zealot, "", "cast 0", true),
+        // CR 609.4b: any color pays for an opponent's exiled card.
+        (stolen, "to Main", "cast 0", true),
+        (&format!("{stolen}*2"), "to Main", "cast 0", false),
+        (
+            "0H Sweltering Suns; 0B Sam, Loyal Attendant; 0B Mountain*2",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Birthday Escape*2; 0B Island; libs Forest*8",
+            "cast 1; pay 2; settle_stack",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Coiling Oracle; 0B Rupture Spire; 0B Rakdos Signet; 0B Reliquary Tower",
+            "",
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Coiling Oracle; 0B Rupture Spire; 0B Rakdos Signet; 0B Forest",
+            "",
+            "cast 0",
+            false,
+        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);

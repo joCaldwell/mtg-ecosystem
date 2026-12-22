@@ -1,6 +1,8 @@
 //! CR 406.3, 611.2a-b: "you may play/cast [the exiled card(s)] this turn"
-//! after exiling the top of your own library, or a permission on cards
-//! in your graveyard. A grant on an object ends when it changes zones
+//! after an instruction exiled them face up, whoever owns them (CR 108.3),
+//! or a permission on cards in your graveyard. Mana may be spent as though
+//! of any color or type on exiled cards (CR 609.4b, 118.14).
+//! A grant on an object ends when it changes zones
 //! (CR 400.7), so "for as long as it remains exiled" is an indefinite
 //! permission on that object.
 //! Playing a land this way is still a land play and casting still follows
@@ -32,7 +34,6 @@ pub(super) fn lower(
         ("for_each", for_each.is_some()),
         ("for_each_beyond", for_each_beyond.is_some()),
         ("for_each_vote", for_each_vote.is_some()),
-        ("duration_scope", duration_scope.is_some()),
     ] {
         if present {
             return Err(operand("play_permission", field));
@@ -59,7 +60,6 @@ pub(super) fn lower(
         riders,
     } = &**permission;
     for (field, present) in [
-        ("from_among", from_among.is_some()),
         ("alternative_cost", alternative_cost.is_some()),
         (
             "optional_alternative_cost",
@@ -74,7 +74,6 @@ pub(super) fn lower(
         ("occurrence", occurrence.is_some()),
         ("condition", condition.is_some()),
         ("use_limit", use_limit.is_some()),
-        ("mana_payment", mana_payment.is_some()),
         ("riders", riders.is_some()),
     ] {
         if present {
@@ -85,34 +84,53 @@ pub(super) fn lower(
         return Err(operand("play_permission_holder", variant(&**who)));
     };
     let until = until(cx, duration)?;
+    // "For as long as each of them remains exiled" is one permission per
+    // card, which an incarnation-bound grant already is (CR 400.7).
+    if duration_scope.is_some() && until != kir::Until::Indefinite {
+        return Err(operand("play_permission", "duration_scope"));
+    }
+    let spend = mana_payment.map(|payment| match payment {
+        ast::CardPlayInstructionManaPayment::AnyColor => kir::SpendAs::AnyColor,
+        ast::CardPlayInstructionManaPayment::AnyType => kir::SpendAs::AnyType,
+    });
     let action = match action {
         ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
         ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
     };
-    if let Some(from) = from {
-        return from_graveyard(cx, what, Some(from), action, until);
-    }
-    let Some((set, _)) = card_result::step_result(cx, what)? else {
-        return from_graveyard(cx, what, None, action, until);
-    };
-    // CR 108.3, 406.3: only cards the permission holder owns, exiled from
-    // their own library, can be played this way here.
-    let you = PlayerExpr::you(cx.context);
-    let own_library = cx.result_from.is_some_and(|index| {
-        match cx.program.instructions[index].verb() {
-            Some(Verb::ExileLibraryTop { player, .. }) => *player == you,
-            // A pick is only ever from your own library (`selection`).
-            Some(Verb::Move {
-                what: SetExpr::Revealed { var, .. },
-                to: Destination::Exile { .. },
-            }) => crate::references::prefix_picks()
-                .iter()
-                .any(|pick| pick.chosen == Some(*var)),
-            _ => false,
+    // CR 601.3: "spells from among those exiled cards" is every one of them,
+    // since a land card can't be cast (CR 305.9).
+    let subject = match from_among {
+        Some(cards) if action == kir::PlayAction::Cast && from.is_none() && any_spell(what) => {
+            &**cards
         }
+        Some(_) => return Err(operand("play_permission", "from_among")),
+        None => &**what,
+    };
+    let result = match from {
+        Some(_) => None,
+        None => card_result::step_result(cx, subject)?,
+    };
+    let Some((set, _)) = result else {
+        if from_among.is_some() || spend.is_some() {
+            return Err(operand("play_permission_subject", variant(subject)));
+        }
+        return from_graveyard(cx, what, from.as_deref(), action, until);
+    };
+    // CR 406.3: each of these exiles face up.
+    let face_up = cx.result_from.is_some_and(|index| {
+        matches!(
+            cx.program.instructions[index].verb(),
+            Some(
+                Verb::ExileLibraryTop { .. }
+                    | Verb::Move {
+                        to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
+                        ..
+                    }
+            )
+        )
     });
-    if !own_library {
-        return Err(operand("play_permission_subject", "not_own_library"));
+    if !face_up {
+        return Err(operand("play_permission_subject", "not_exiled_face_up"));
     }
     if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
         && let ast::Condition::Remains(remains) = &*bound.condition
@@ -124,8 +142,16 @@ pub(super) fn lower(
         what: set,
         action,
         cost: None,
+        spend,
         until,
     }))
+}
+
+/// "Spells", with nothing else said about them.
+fn any_spell(what: &ast::ObjectRef) -> bool {
+    matches!(what, ast::ObjectRef::Each(each)
+        if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
+            && crate::operands::present_fields(&each.filter) == ["cls"])
 }
 
 fn from_graveyard(
@@ -196,6 +222,7 @@ fn from_graveyard(
         what,
         action,
         cost: None,
+        spend: None,
         until,
     }))
 }

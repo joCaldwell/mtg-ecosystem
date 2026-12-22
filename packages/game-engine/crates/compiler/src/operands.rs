@@ -29,13 +29,13 @@ pub(crate) use amounts::{
 };
 pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
-    FilterSite, attacked_planeswalker, board_filter, lower_board_set, lower_counter_comparison,
-    lower_filter, lower_filter_for, lower_fixed_property, lower_object_filter, measured_property,
-    one_filter, present_fields, type_alternatives,
+    FilterSite, attacked_planeswalker, attacked_player, board_filter, lower_board_set,
+    lower_counter_comparison, lower_filter, lower_filter_for, lower_fixed_property,
+    lower_object_filter, measured_property, one_filter, present_fields, type_alternatives,
 };
 use filters::{
-    attacked_player, filter_property, lower_color_cardinality, lower_control,
-    lower_counter_constraints, name_atoms, only_field,
+    filter_property, lower_color_cardinality, lower_control, lower_counter_constraints, name_atoms,
+    only_field,
 };
 pub(crate) use players::{
     filtered_players, lower_player_count, lower_player_ref, player_filter_fields, selector,
@@ -44,13 +44,14 @@ use printed::excludes_this;
 pub(crate) use printed::{
     lower_card_filter, lower_cast_filter, lower_cost_permanent_filter, lower_declaration_filter,
     lower_event_filter, lower_linked_card_filter, lower_linked_event_filter,
-    lower_permanent_filter, lower_search_filter, lower_stack_control, lower_stack_spell_filter,
-    lower_static_filter,
+    lower_permanent_filter, lower_picked_card_filter, lower_search_filter, lower_stack_control,
+    lower_stack_spell_filter, lower_static_filter,
 };
 use scope::chosen_type_atom;
 pub(crate) use scope::{
-    Chosen, EventRoles, Floor, Scope, bind_chosen, chosen_value_bound, is_set, kept_rest,
-    picked_rest, read_chosen_color, read_chosen_value, read_die_result, read_vote_count,
+    Chosen, ChosenObjects, EventRoles, Floor, Scope, bind_chosen, chosen_objects,
+    chosen_value_bound, counters_put_set, each_of, is_set, kept_rest, names_chosen, picked_rest,
+    read_chosen_color, read_chosen_value, read_die_result, read_vote_count, reads_chosen,
 };
 pub(crate) use subjects::{
     Shape, Subject, attached_host, cast_object, is_other_creature, lower_attack_subject,

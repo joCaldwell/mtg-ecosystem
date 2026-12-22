@@ -4,7 +4,7 @@
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, Cond, EventPattern, GrantedAbility, Measure,
     PlayerAction, PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, ReplacementRule, Scope,
-    SetExpr, StaticRule,
+    SetExpr, SpellCostChange, StaticRule,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
@@ -26,16 +26,27 @@ pub(crate) struct BoardReads {
     pub haste_matters: bool,
 }
 
+/// What the holder of a static does during the payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// An emblem (CR 114.4), or a permanent the payment doesn't use.
+    Stays,
+    /// A source a plan may use. `leaves`: some offered option sacrifices it.
+    Source { leaves: bool },
+    /// Any permanent, for an upper bound that names no sources.
+    Bound,
+}
+
 /// Whether a static can change production during payment. The caller
-/// supplies its work budget, whether the source itself can produce and
-/// what the board reads.
+/// supplies its work budget, what the holder does and what the board reads.
 pub(crate) fn static_interference(
     effect: &StaticEffect,
-    own: bool,
+    holder: Holder,
     board: BoardReads,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
     let reads_pt = board.reads_pt;
+    let own = holder != Holder::Stays;
     Some(match effect {
         StaticEffect::Continuous {
             affects,
@@ -154,9 +165,36 @@ pub(crate) fn static_interference(
                         _ => false,
                     }
             }
-            // CR 605.1a: a change to what mana abilities cost reaches the
-            // sources' prices, which this plan reads as printed.
-            StaticRule::ActivationCost { abilities, .. } => abilities.covers(true),
+            // CR 602.2b, 605.1a: both readers already use the price each mana
+            // ability is locked at now, so this rule matters only when it
+            // can start, stop or vary during the payment. One that names a
+            // keyword never covers a mana ability.
+            StaticRule::ActivationCost {
+                affects,
+                abilities,
+                change,
+                keyword,
+                ..
+            } => {
+                let changes_recipients = match affects {
+                    Scope::Source => false,
+                    Scope::Matching { filter, .. } => {
+                        charge(filter.0.len())?;
+                        !tap_stable(filter, board.counters_move)
+                    }
+                };
+                keyword.is_none()
+                    && abilities.covers(true)
+                    && (condition.is_some()
+                        || changes_recipients
+                        || match holder {
+                            Holder::Stays => false,
+                            Holder::Source { leaves } => leaves,
+                            // Losing a reduction only raises prices, which an
+                            // upper bound may ignore.
+                            Holder::Bound => matches!(change, SpellCostChange::Increase { .. }),
+                        })
+            }
             StaticRule::CostContribution { .. }
             | StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
@@ -396,7 +434,7 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         } => players_read_pt(players) || cond_reads_pt(condition),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
         Cond::Designated { players, .. } => players_read_pt(players),
-        Cond::Decision { .. } => false,
+        Cond::Decision { .. } | Cond::DeclaredAttackers { .. } => false,
     }
 }
 

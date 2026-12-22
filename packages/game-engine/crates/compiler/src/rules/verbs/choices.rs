@@ -1,11 +1,13 @@
 use super::*;
 
-type ResolutionChoice = (
-    &'static str,
-    kir::ChoiceBy,
-    kir::ChoiceDomain,
-    crate::operands::Chosen,
-);
+struct ResolutionChoice {
+    verb: &'static str,
+    chooser: kir::ChoiceBy,
+    domain: kir::ChoiceDomain,
+    chosen: crate::operands::Chosen,
+    /// The counters the choosing instruction itself puts on what it chose.
+    places: Option<counters::Placed>,
+}
 
 /// CR 608.2c-d, 706.2: a resolution choice ("choose a <type>", a roll without
 /// a table, a random pick, a kept set) and the one step that reads what it
@@ -66,56 +68,87 @@ fn match_resolution_choice(
         if !matches!(**who, ast::PlayerRef::You(_)) {
             return Err(step(verb, "unlowered"));
         }
-        return Ok(Some((
+        return Ok(Some(ResolutionChoice {
             verb,
-            kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain,
             chosen,
-        )));
+            places: None,
+        }));
     }
     match s {
         ast::Effect::RollDice(_) => {
             let (player, sides) = random::die(cx, s, false)?;
-            Ok(Some((
-                "roll-dice",
-                kir::ChoiceBy::Random { player },
-                kir::ChoiceDomain::Value {
+            Ok(Some(ResolutionChoice {
+                verb: "roll-dice",
+                chooser: kir::ChoiceBy::Random { player },
+                domain: kir::ChoiceDomain::Value {
                     kind: kir::ValueDomain::Die {
                         sides,
                         modifier: None,
                     },
                 },
-                crate::operands::Chosen::Die,
-            )))
+                chosen: crate::operands::Chosen::Die,
+                places: None,
+            }))
         }
         ast::Effect::ChooseRandom(_) => {
             let (player, domain, pool) = random::pick(cx, s)?;
-            Ok(Some((
-                "choose-random",
-                kir::ChoiceBy::Random { player },
+            Ok(Some(ResolutionChoice {
+                verb: "choose-random",
+                chooser: kir::ChoiceBy::Random { player },
                 domain,
-                crate::operands::Chosen::Pool(pool),
-            )))
-        }
-        // CR 101.4: a kept set chosen for each player, read by
-        // "sacrifice the rest".
-        ast::Effect::ChooseObject(_) => {
-            Ok(choose_object::keep(cx, s)?.map(|(chooser, domain, pool)| {
-                (
-                    "choose-object",
-                    chooser,
-                    domain,
-                    crate::operands::Chosen::Pool(pool),
-                )
+                chosen: crate::operands::Chosen::Objects(crate::operands::ChosenObjects {
+                    rest: Some(pool),
+                    ..Default::default()
+                }),
+                places: None,
             }))
         }
+        // CR 101.4: objects chosen for each player, or once by you, read by
+        // "those creatures" and "the rest".
+        ast::Effect::ChooseObject(_) | ast::Effect::ForEach(_) => Ok(choose_object::keep(cx, s)?
+            .map(|(chooser, domain, chosen)| ResolutionChoice {
+                verb: "choose-object",
+                chooser,
+                domain,
+                chosen: crate::operands::Chosen::Objects(chosen),
+                places: None,
+            })),
+        // CR 101.4, 122.6: "each player puts a counter on a creature they
+        // control" is the same choice, whose own step places the counters.
+        ast::Effect::PutCounters(put) => Ok(counters::member_choice(cx, s, put)?.map(
+            |(chooser, domain, chosen, places)| ResolutionChoice {
+                verb: "put-counters",
+                chooser,
+                domain,
+                chosen: crate::operands::Chosen::Objects(chosen),
+                places: Some(places),
+            },
+        )),
         _ => Ok(None),
     }
 }
 
-/// Lowers a resolution choice paired with its reading step(s).
-/// Returns `Ok(true)` when `s` was consumed as a choice (advancing the step
-/// cursor by 2 and optionally consuming the next sentence).
+/// The object a step acts on, when a choice of objects may bind it.
+pub(crate) fn acted_operand(step: &ast::Effect) -> Option<&ast::ObjectRef> {
+    match step {
+        ast::Effect::CombatRule(e) => Some(&e.what),
+        ast::Effect::Destroy(e) => Some(&e.what),
+        ast::Effect::Goad(e) => Some(&e.what),
+        ast::Effect::MoveZone(e) => Some(&e.what),
+        ast::Effect::PutCounters(e) => Some(&e.on),
+        ast::Effect::ReturnToHand(e) => Some(&e.what),
+        ast::Effect::Sacrifice(e) => Some(&e.what),
+        _ => None,
+    }
+}
+
+/// Lowers a resolution choice with the steps that read what it binds: the
+/// next step, or every step of the next sentence, and after a choice of
+/// objects each further step that names them. Returns how many of the
+/// sentence's steps it took (none when `s` is no such choice), having
+/// consumed the later sentences it read.
 pub(super) fn try_lower_resolution_choice<'a>(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
@@ -123,45 +156,94 @@ pub(super) fn try_lower_resolution_choice<'a>(
     at: usize,
     sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
     reads_pair: bool,
-) -> Result<bool, Failure> {
-    let Some((verb, chooser, domain, chosen)) = match_resolution_choice(cx, s)? else {
-        return Ok(false);
+) -> Result<usize, Failure> {
+    // CR 608.2c: "this way" counts every earlier placement of the block, so
+    // a choice's own is the whole set only when nothing came before it.
+    let first = cx.program.instructions.len() == cx.floor.instructions;
+    let Some(ResolutionChoice {
+        verb,
+        chooser,
+        domain,
+        mut chosen,
+        places,
+    }) = match_resolution_choice(cx, s)?
+    else {
+        return Ok(0);
     };
-    // A peeled "may" encloses the choice and its "if you do" reader,
-    // which arrives here as the choice's next step.
-    // A choice ending its sentence reads into every step of the
-    // next one ("get +1/+0 and gain indestructible").
-    let following = if at + 1 == sentence.steps.len() {
-        sentences.peek().copied().filter(|next| {
-            next.condition.is_none()
-                && next.condition_kind.is_none()
-                && next.bindings.as_ref().is_none_or(Vec::is_empty)
-                && !next.steps.is_empty()
-        })
-    } else {
-        None
-    };
-    let readers = match sentence.steps.get(at + 1) {
-        Some(next) => std::slice::from_ref(next),
-        None => match following {
-            Some(next) => next.steps.as_slice(),
-            None => return Err(step(verb, "unlowered")),
-        },
-    };
-    if reads_pair {
-        return Err(step(verb, "unlowered"));
+    if let crate::operands::Chosen::Objects(objects) = &mut chosen {
+        objects.placed = objects.placed.filter(|_| first);
     }
+    let objects = matches!(chosen, crate::operands::Chosen::Objects(_));
+    // CR 122.6: what the choosers' own step puts on their permanents is
+    // theirs, so a placement of yours on them is no part of their choice.
+    let choosers_place = matches!(
+        (&chooser, &domain),
+        (
+            kir::ChoiceBy::Each { decider: None, .. },
+            kir::ChoiceDomain::Objects { .. } | kir::ChoiceDomain::PerType { .. }
+        )
+    );
     // CR 608.2c-d: what the choice binds is in scope while the
     // steps that read it are lowered.
     let bound = cx.vars.bind();
     let var = bound.id();
     let scope = crate::operands::bind_chosen(var, chosen);
-    let mut body = Vec::with_capacity(readers.len());
-    for next in readers {
+    let mut body: Vec<kir::Node> = places
+        .into_iter()
+        .map(|(counter, amount)| {
+            let on = SetExpr::Pool {
+                pool: Ref::BoundVar { id: var },
+            };
+            kir::Node::Do(Verb::put_counters(on, counter, amount))
+        })
+        .collect();
+    let placed = !body.is_empty();
+    let mut read = |cx: &mut StepCx<'_>, next: &ast::Effect| {
+        if choosers_place
+            && matches!(next, ast::Effect::PutCounters(put) if crate::operands::names_chosen(&put.on))
+        {
+            return Err(step("put-counters", "chooser"));
+        }
         let Instruction::Kernel { node, .. } = lower_step(cx, next)?;
         body.push(node);
+        Ok(())
+    };
+    let names = |next: &ast::Effect| {
+        objects && acted_operand(next).is_some_and(crate::operands::reads_chosen)
+    };
+    // A peeled "may" encloses the choice and its "if you do" reader,
+    // which arrives here as the choice's next step.
+    let mut taken = 1;
+    while let Some(next) = sentence
+        .steps
+        .get(at + taken)
+        .filter(|next| (taken == 1 && !placed) || names(next))
+    {
+        read(cx, next)?;
+        taken += 1;
     }
-    if !scope.read() || cx.result_from.is_some() {
+    // A choice ending its sentence reads into every step of the
+    // next one ("get +1/+0 and gain indestructible").
+    if at + taken == sentence.steps.len() {
+        let mut first = taken == 1 && !placed;
+        while let Some(next) = sentences.peek().copied().filter(|next| {
+            next.condition.is_none()
+                && next.condition_kind.is_none()
+                && next.bindings.as_ref().is_none_or(Vec::is_empty)
+                && !next.steps.is_empty()
+                && (first || next.steps.iter().all(&names))
+        }) {
+            for step in &next.steps {
+                read(cx, step)?;
+            }
+            sentences.next();
+            first = false;
+        }
+        if first {
+            return Err(step(verb, "unlowered"));
+        }
+    }
+    if reads_pair || (!placed && !scope.read()) || cx.result_from.is_some() {
         return Err(step(verb, "unlowered"));
     }
     drop(scope);
@@ -179,10 +261,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         },
         source_block,
     });
-    if following.is_some() {
-        sentences.next();
-    }
-    Ok(true)
+    Ok(taken)
 }
 
 /// CR 608.2d: "tap or untap target permanent". The controller chooses one

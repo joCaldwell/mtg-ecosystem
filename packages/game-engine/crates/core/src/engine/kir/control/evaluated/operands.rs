@@ -164,7 +164,7 @@ impl RulesTxn {
     /// CR 608.2h, 109.5: the members of a set as the step is performed. A
     /// controller term may name any one player the step denotes.
     #[inline]
-    pub(in crate::engine::kir::control) fn evaluated_objects(
+    pub(in crate::engine::kir) fn evaluated_objects(
         &self,
         task: &Task,
         set: &SetExpr,
@@ -176,13 +176,10 @@ impl RulesTxn {
     pub(super) fn grant_play(
         &mut self,
         task: Task,
-        what: &SetExpr,
-        action: PlayAction,
-        cost: Option<&kir::PermissionCost>,
-        until: &Until,
+        operands: Evaluated<'_>,
         block: u32,
     ) -> Result<(), String> {
-        grant_play(self, task, what, action, cost, until, block)
+        grant_play(self, task, operands, block)
     }
 
     /// CR 611.2a-c, 613.1, 400.7: the continuous effect a step inside an
@@ -1151,13 +1148,20 @@ fn evaluated_objects(
 fn grant_play(
     txn: &mut RulesTxn,
     task: Task,
-    what: &SetExpr,
-    action: PlayAction,
-    cost: Option<&kir::PermissionCost>,
-    until: &Until,
+    operands: Evaluated<'_>,
     block: u32,
 ) -> Result<(), String> {
     use mtg_contracts::kir::PlayZone;
+    let Evaluated::GrantPlay {
+        what,
+        action,
+        cost,
+        spend,
+        until,
+    } = operands
+    else {
+        return Err("expected a play permission".into());
+    };
     let zone = match what {
         SetExpr::LiveResult {
             zone: ResultZone::Exile,
@@ -1177,6 +1181,9 @@ fn grant_play(
             None,
         ),
     };
+    // CR 111.7: a token that left the battlefield ceases to exist, so no
+    // permission ever names one.
+    objects.retain(|object| !txn.state.rules.tokens.contains_key(&object.card));
     objects.sort();
     objects.dedup();
     if objects.is_empty() && filter.is_none() {
@@ -1190,6 +1197,7 @@ fn grant_play(
             objects,
             filter,
             cost: cost.cloned(),
+            spend,
             action,
         },
         until,
@@ -2125,14 +2133,8 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::Play { what, .. } = operands {
         return txn.begin_plays(task, what);
     }
-    if let Evaluated::GrantPlay {
-        what,
-        action,
-        cost,
-        until,
-    } = operands
-    {
-        return txn.grant_play(task, what, action, cost, until, block);
+    if matches!(operands, Evaluated::GrantPlay { .. }) {
+        return txn.grant_play(task, operands, block);
     }
     if let Evaluated::TapStatus { what, tap } = operands {
         let objects = match txn.evaluated_objects(&task, what)? {

@@ -657,7 +657,19 @@ fn attack_defender_permitted(
             return Ok(false);
         }
     }
-    Ok(true)
+    // CR 508.1c, 611.2b: a resolved effect's restriction on this attacker.
+    let forbids = |rule: &CombatRequirement<PlayerId>| {
+        matches!(rule, CombatRequirement::CantAttackPlayer { player, planeswalkers }
+            if *player == defender && (!planeswalker || *planeswalkers))
+    };
+    let stored = txn.state.rules.effects.iter().any(|effect| {
+        matches!(&effect.kind, ResolvedEffectKind::CombatProhibition { restriction, .. }
+            if forbids(restriction))
+    });
+    Ok(!stored
+        || !txn
+            .combat_requirements(attacker, None)?
+            .any(|(_, rule)| forbids(&rule)))
 }
 fn is_battlefield_planeswalker(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.current(object)

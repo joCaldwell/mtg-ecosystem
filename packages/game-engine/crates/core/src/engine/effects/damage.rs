@@ -806,7 +806,7 @@ fn apply_effect_event(
                         && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(GrantPlay { what, action, cost, until } @ source_block),
+                    kernel!(GrantPlay { what, action, cost, spend, until } @ source_block),
                     ResolvedEffectKind::PlayPermission {
                         action: granted, ..
                     },
@@ -820,6 +820,7 @@ fn apply_effect_event(
                             effect.origin.controller,
                             &effect.kind,
                             cost.as_ref(),
+                            *spend,
                             true,
                         )
                 }

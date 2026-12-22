@@ -4,6 +4,8 @@ import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../we
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
+import { fixRow, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
+import { boardStart, NO_CHOICES, opponentModes } from "../web/src/features/playtest/boardStart.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 
@@ -15,6 +17,7 @@ const cards: Record<string, TableCard> = {
   twoFaced: { oracle_id: "twoFaced", name: "Front // Back", faces: [{ name: "Front", type_line: "Creature" }, { name: "Back", type_line: "Creature" }] },
   instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
   sorcery: { oracle_id: "sorcery", name: "Test Sorcery", type_line: "Sorcery", faces: [] },
+  treasure: { oracle_id: "treasure", name: "Treasure", type_line: "Token Artifact — Treasure", faces: [] },
   land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
   dual: { oracle_id: "dual", name: "Test Dual", type_line: "Land", oracle_text: "({T}: Add {U} or {B}.)", faces: [] },
   rock: { oracle_id: "rock", name: "Test Rock", type_line: "Artifact", oracle_text: "{T}: Add {C}{C}.", faces: [] },
@@ -707,6 +710,22 @@ test("Attach to… picks any other permanent or a seat on the table, and one cli
   assert.deepEqual([sent, picks], [[{ type: "attach", id: "aura", host: null, player: 1 }], [null]]);
 });
 
+test("Merge with… picks a permanent and asks over or under; the pile is one card that names what is under it, a face-down card only to you", () => {
+  const view = table([object("beast", "walker", { covered: ["bear", "down"] }), object("bear", "creature", { role: "commander", cast_count: 1 }), object("down", "twoFaced", { face_down: true }), object("aura", "aura")],
+    { battlefield: ["beast", "aura"] }, [opponent(1)]);
+  const asked: unknown[] = [];
+  const { play } = recorder(view, 0, 0, { picking: { kind: "merge", id: "aura" }, askMerge: (...pair) => asked.push(pair) });
+  assert.deepEqual(["beast", "aura", "bear", "opponent:1"].map((id) => play.adapter.candidate?.(id)?.label ?? null), ["Merge", null, null, null]);
+  play.adapter.choose?.("beast");
+  assert.deepEqual(asked, [["aura", "beast"]]);
+  const pile = cardMaker(view, options)("beast");
+  assert.deepEqual(pile.covered?.map((c) => [c.face.name, c.hiddenFace?.name, c.tag]), [["Test Creature", undefined, "Commander"], ["Face-down card", "Front", undefined]]);
+  const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { turn: 1, ...entry } as LogEntry));
+  assert.equal(line({ kind: "merge", cards: ["creature"], labels: ["Test Walker"], on: false, count: 1 }), "Merged Test Creature under Test Walker");
+  assert.equal(line({ kind: "merge", cards: ["creature"], labels: ["Face-down 1", "Test Walker"], on: true, count: 1, private: true }), "Merged Face-down 1 over Test Walker");
+  assert.equal(line({ kind: "split", cards: ["walker"], count: 1, value: 3 }), "Split Test Walker into its 3 cards");
+});
+
 test("Add mana offers printed mana first, then every colour; a {T} cost taps in the same step; a combination opens its split", () => {
   const view = table([object("r", "rock", { controller: 1 }), object("d", "dual"), object("s", "sage")], { battlefield: ["r", "d", "s"] }, [opponent(1)]);
   const { play, sent } = recorder(view);
@@ -723,4 +742,60 @@ test("Add mana offers printed mana first, then every colour; a {T} cost taps in 
   assert.deepEqual(sent, [{ type: "batch", actions: [{ type: "mana", delta: { C: 2 }, seat: 1 }, { type: "tap", ids: ["r"], tapped: true }] },
     { type: "mana", delta: { W: 1 } }, { type: "batch", actions: [{ type: "mana", delta: { G: 1, U: 1 } }, { type: "tap", ids: ["s"], tapped: true }] }]);
   assert.deepEqual([closed, ...split], [2, 2, "{1}, {T}"]);
+});
+
+test("a mid-game table reaches the rules engine whole: what it recorded, what the engine can't take, and what nobody knows", () => {
+  const seen = { entered: { turn: 6, seat: 0 }, timestamp: 9 }, theirs = { owner: 1, controller: 1 };
+  const view = table([
+    object("big", "creature", { power: "5", toughness: "5", damage: 2, counters: { p1p1: 1 }, timestamp: 1 }), object("aura", "aura", { attached_to: "big", timestamp: 2 }),
+    object("boss", "walker", { role: "commander", cast_count: 2, controller: 3, tapped: true, ...seen }), object("odd", "sorcery", { timestamp: 3 }),
+    object("gold", "treasure", { token: true, timestamp: 4 }), object("copy", "creature", { token: true, timestamp: 5 }), object("hidden", "creature", { face_down: true, timestamp: 6 }),
+    object("trip", "adventurer"), object("spare", "land"), object("bot", "creature", { ...theirs, timestamp: 7 }), object("deck", "land", theirs),
+  ], { battlefield: ["boss", "big", "aura", "odd", "gold", "copy", "hidden", "bot"], exile: ["trip"], hand: ["spare"], library: ["deck"] }, [
+    opponent(1, { deck: { id: 2, name: "Bot" } as never, commander_damage: { boss: 7 } }), opponent(2, { defeated_turn: 4 }), opponent(3, { life: 12 }),
+  ]);
+  const f = view.session.frame;
+  Object.assign(f, { turn: 6, lands_played: 1, phase: "main2" });
+  Object.assign(f.player, { temptations: 2, ring_bearer: "big", mana: { R: 1 } });
+  f.effects = [{ id: "e", text: "Can't block", cards: ["gone"], seats: [] }] as never;
+  const treasure = { ...cards.treasure, oracle_text: "Sac it.", colors: [], power: null, toughness: null, keywords: [], makers: Array.from({ length: 20 }, (_, n) => `maker${n}`) };
+  const choices = { ...NO_CHOICES, removed: new Set(["spare"]) }, before = structuredClone(view), board = boardStart(view.session, { treasure } as never, choices);
+  const [you, bot, gone, idle] = board.seats as [any, any, any, any], on = Object.fromEntries(board.battlefield.map((x) => [x.handle, x]));
+  assert.partialDeepStrictEqual(board, { active: 0, turn: 21, step: "postcombat_main", lands_played: 1, unexplained: ["note"] });
+  assert.deepEqual(Object.keys(on), ["big", "aura", "odd", "gold", "copy", "hidden", "bot", "boss"], "in timestamp order");
+  assert.partialDeepStrictEqual(on, {
+    big: { damage: "2", counters: [["+1/+1", "1"]], ring_bearer: true, unexplained: ["power_toughness_set"], ready: true }, aura: { attached_to: { permanent: "big" } },
+    boss: { owner: 0, controller: 3, tapped: true, entered_this_turn: true, ready: false }, bot: { owner: 1, controller: 1 }, hidden: { face_down: "unknown" },
+    gold: { kind: { token: { name: "Treasure", types: ["artifact"], subtypes: ["Treasure"], makers: treasure.makers.slice(0, 16) } } }, copy: { kind: { copy: { card: null } } },
+  });
+  assert.partialDeepStrictEqual(you.playing, { ring_temptations: "2", mana: { R: "1" }, commanders: [{ card: "boss", casts: "2", damage: { 1: "7" } }], hand: [], exile: [{ handle: "trip", exiled: null }] });
+  assert.deepEqual([bot.playing.library.length, gone, idle.playing.life, idle.playing.library.length], [1, "unused", "12", 100], "a seat that does nothing gets lands to draw");
+  assert.deepEqual(opponentModes(f, choices), ["bot", "passive", "passive"]);
+  assert.deepEqual(view, before);
+  Object.assign(f.objects.big!, { prepared: true, monstrous: true });
+  assert.deepEqual(fixRow(view, choices, { at: { card: "big" }, code: "status_not_allowed" }).fixes.map((x) => x.label), ["Clear prepared", "Clear monstrous"], "the player says which mark is wrong");
+  Object.assign(f.objects.big!, { covered: ["boss"] });
+  f.zones.battlefield = f.zones.battlefield.filter((id) => id !== "boss");
+  const merged = boardStart(view.session, {}, choices);
+  assert.deepEqual([merged.battlefield.find((x) => x.handle === "big")!.unexplained.includes("merged_cards"), (merged.seats[0] as any).playing.commanders, fixRow(view, choices, { at: { card: "big" }, code: { unexplained: { fact: "merged_cards" } } }).fixes],
+    [true, [], [{ label: "Split pile", act: { type: "split", id: "big" } }]], "a merged pile splits first");
+  f.opponents[1]!.monarch = true;
+  assert.deepEqual(tableRow(view)!.fixes.map((x) => x.label), ["You", "Opponent 1", "Opponent 3"], "a monarch who left passes it on");
+});
+
+test("a remembered choice is picked from the engine's own answers, one card at a time, and sent only while it fits", () => {
+  const view = table([object("a", "land"), object("b", "land")], { battlefield: ["a", "b"] }), at = { card: "a" };
+  const row = (ask: object | null, choices = NO_CHOICES) => fixRow(view, choices, { at, code: { remembers_choice: { ask } } } as never);
+  const labels = (ask: object | null) => row(ask).fixes.map((x) => x.label), none = "Nothing was chosen", leave = "Remove from this game";
+  assert.deepEqual([labels({ choose: "word", options: ["Khans", "Dragons"] }), labels({ choose: "creature_type", options: ["Goblin"] }), labels(null)], [["Khans", "Dragons", none, leave], ["Goblin", none, leave], [none, leave]]);
+  const color = row({ choose: "color", options: ["U", "R"] }), choices = color.fixes.find((x) => x.label === "Red")!.choose!(NO_CHOICES);
+  const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.nothing_chosen ? none : x.remembered);
+  assert.deepEqual([sent(), settled(view, choices).map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[{ chosen: "color", color: "R" }, null], ["a"], [null, null]]);
+  assert.deepEqual(sent(color.fixes.find((x) => x.label === none)!.choose!(choices)), [none, null]);
+  for (const change of [{ face: 1 }, { face_down: true }]) {
+    const was = structuredClone(view.session.frame.objects.a!);
+    Object.assign(view.session.frame.objects.a!, change);
+    assert.deepEqual([sent(), settled(view, choices)], [[null, null], []], "a card that now asks nothing sends nothing");
+    view.session.frame.objects.a = was;
+  }
 });

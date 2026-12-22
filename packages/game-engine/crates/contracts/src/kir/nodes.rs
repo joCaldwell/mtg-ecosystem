@@ -59,6 +59,14 @@ pub enum Cond {
         step: u32,
         is: StepDecision,
     },
+    /// CR 508.3d, 508.6, 603.4: how many creatures of the triggering
+    /// declaration match `defender` as `read` says.
+    DeclaredAttackers {
+        defender: super::AttackDefenderTest,
+        read: AttackRead,
+        cmp: Cmp,
+        count: u32,
+    },
     Not {
         condition: Box<Cond>,
     },
@@ -86,7 +94,8 @@ impl Cond {
             | Self::Satisfies { .. }
             | Self::Designated { .. }
             | Self::Measured { .. }
-            | Self::Decision { .. } => Ok(()),
+            | Self::Decision { .. }
+            | Self::DeclaredAttackers { .. } => Ok(()),
         }
     }
 
@@ -96,6 +105,20 @@ impl Cond {
         self.try_walk(&mut |c| if wanted(c) { Err(()) } else { Ok(()) })
             .is_err()
     }
+}
+
+/// Which attack a [`Cond::DeclaredAttackers`] reads of each creature.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AttackRead {
+    /// CR 508.6: whom it was declared attacking ("attacked").
+    Declared,
+    /// CR 506.4, 608.2h: what it is attacking now, or was as it left the
+    /// battlefield ("are attacking"). Removed from combat, it attacks
+    /// nothing.
+    Current,
 }
 
 /// CR 118.3, 118.12: the decision a resolving optional action or cost
@@ -204,7 +227,9 @@ pub enum ChoiceBy {
     /// order). While a member's choice is made, `BoundVar { id: member }` is
     /// that player; it is decided by `decider`, or else by that player, who sees
     /// every earlier member's choice. The choices are bound together as
-    /// `var` (CR 101.4: the actions after them happen simultaneously). With
+    /// `var` (CR 101.4: the actions after them happen simultaneously), and
+    /// with no `decider` each member is the one who puts the counters `body`
+    /// puts on the objects they chose (CR 122.6). With
     /// one `decider` for every member the order is still APNAP: each member's
     /// choice is independent and known to the one chooser, so no order a
     /// chooser could take (CR 101.4c) reaches another outcome.
@@ -521,12 +546,13 @@ pub struct RevealUntil {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InspectSource {
-    /// A library prefix. With `until`, the prefix runs through the
-    /// `count`th card matching its filter, or is the whole library when
-    /// fewer match.
+    /// A library prefix of `count` cards, counted once as the inspection
+    /// begins (CR 608.2h); zero or less shows nothing. With `until`, the
+    /// prefix runs through the `count`th card matching its filter, or is
+    /// the whole library when fewer match.
     LibraryTop {
         player: PlayerExpr,
-        count: u32,
+        count: Amount,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<RevealUntil>,
     },
@@ -789,6 +815,23 @@ impl Node {
                 Some(verb) => verb.sole_counter_part().is_some_and(|part| part.on == pool),
                 None => false,
             })
+    }
+
+    /// CR 608.2c: whether a choice's instruction acts on what was not chosen
+    /// ("the rest"), so that what was chosen is kept.
+    pub fn keeps_chosen(&self) -> bool {
+        let Self::Choose { var, body, .. } = self else {
+            return false;
+        };
+        let unchosen = Atom::IsNot {
+            object: Ref::BoundVar { id: *var },
+        };
+        body.any_verb(&mut |verb| {
+            matches!(verb, Verb::Destroy { what: SetExpr::Matching { filter, .. }, .. }
+                | Verb::Sacrifice { what: SetExpr::Matching { filter, .. }, .. }
+                | Verb::Move { what: SetExpr::Matching { filter, .. }, .. }
+                if filter.0.contains(&unchosen))
+        })
     }
 
     /// CR 705.2: a called flip with no branches produces a numeric win indicator.

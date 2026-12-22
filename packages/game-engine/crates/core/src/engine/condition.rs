@@ -35,8 +35,8 @@ use crate::query::{self, ObjectFacts, Tri};
 use history_query::HistoryContext;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
-    Amount, Atom, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery, HistoryWindow,
-    Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat, ZoneExpr,
+    Amount, Atom, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery,
+    HistoryWindow, Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat, ZoneExpr,
 };
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the
@@ -133,6 +133,10 @@ impl<'a> CondCtx<'a> {
     pub(super) fn duration(effect: &'a ResolvedEffect) -> Self {
         let recipients = match &effect.kind {
             ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
+            ResolvedEffectKind::CombatProhibition {
+                affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
+                ..
+            } => std::slice::from_ref(target),
             _ => &[],
         };
         Self::Effect {
@@ -340,6 +344,45 @@ impl Walk<'_, '_, '_> {
                 self.departure_value(&Bound::Flag, held.map(flag))?;
                 held
             }
+            // CR 508.6, 603.4: the declaration itself decides whom each
+            // creature attacked, and at the trigger whom each is attacking.
+            // Restore can verify those reads exactly.
+            Cond::DeclaredAttackers {
+                defender,
+                read,
+                cmp,
+                count,
+            } => {
+                let you = self.ctx.you(self.txn)?;
+                let declared = *read == AttackRead::Declared
+                    || matches!(self.ctx, CondCtx::Trigger(read) if read.stage == TriggerStage::Match);
+                let held = |walk: &Self| {
+                    let attacks = walk
+                        .declaration()?
+                        .iter()
+                        .filter(|row| {
+                            let attacked = if declared {
+                                row.defender.attacked()
+                            } else {
+                                last_known::attacked_now(walk.txn, row)
+                            };
+                            attacked.passes(defender, you)
+                        })
+                        .count();
+                    Ok(Some(flag(match cmp {
+                        Cmp::AtLeast => attacks >= *count as usize,
+                        Cmp::AtMost => attacks <= *count as usize,
+                        Cmp::Exactly => attacks == *count as usize,
+                    })))
+                };
+                if declared {
+                    let held = held(self)?;
+                    self.departure_value(&Bound::Flag, held)?
+                } else {
+                    self.value(&Bound::Flag, held)?
+                }
+                .map(|value| value != Quantity::zero())
+            }
             Cond::Exists { .. }
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
@@ -348,6 +391,23 @@ impl Walk<'_, '_, '_> {
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
+    }
+
+    /// CR 508.1m: the creatures of the declaration that triggered the
+    /// ability, each with its destination.
+    fn declaration(&self) -> Result<&[triggers::DeclaredAttacker], String> {
+        let witness = match self.ctx {
+            CondCtx::Trigger(read) => Some(read.witness),
+            CondCtx::Resolution { .. } => self
+                .txn
+                .entry(self.txn.kernel_root()?.stack_id)?
+                .trigger_witness(),
+            _ => None,
+        };
+        match witness {
+            Some(TriggerEventWitness::AttackDeclared { attackers, .. }) => Ok(attackers),
+            _ => Err("no attack declaration at this site".into()),
+        }
     }
 
     fn holds_for_member(
@@ -767,6 +827,9 @@ impl Walk<'_, '_, '_> {
             // CR 118.12: an earlier sibling's does / doesn't / can't.
             (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
                 Some(txn.read_decision(task, *step)? == Some(*is))
+            }
+            (_, Cond::DeclaredAttackers { .. }) => {
+                return Err("declared attackers are read with their witness".into());
             }
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {

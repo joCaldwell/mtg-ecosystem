@@ -238,6 +238,8 @@ struct Walk<'a, 'e> {
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
+    /// Scan only: a body read [`Cond::DeclaredAttackers`].
+    reads_declaration: bool,
     /// CR 110.2a: the member variable of the enclosing owner return.
     returned_member: Option<u32>,
     /// CR 603.7, 603.12: a delayed or reflexive program, whose stack entry
@@ -315,9 +317,10 @@ struct Walk<'a, 'e> {
     /// Inside a repeat's body (CR 608.2c): every pass performs the same
     /// nodes, so only a fixed token recipe there has one durable address.
     repeated: bool,
-    /// Whether the node is inside a coin flip's or die roll's body, which
-    /// is performed once (`Node::performed_once_at`) but may read the bound
-    /// number; a token recipe there is fixed, an effect may not be.
+    /// Whether the node is inside the body of a coin flip, die roll, vote or
+    /// choice for each player, which is performed once
+    /// (`Node::performed_once_at`) but may read what it bound; a token
+    /// recipe there is fixed, an effect may not be.
     random_value: bool,
     /// The variable of the innermost decided value choice whose body is
     /// being checked. That body is performed once (CR 608.2d,
@@ -344,6 +347,8 @@ struct StepProducer {
     /// CR 701.17c: the player a mill step's cards belong to, the only one
     /// who may pick among them.
     miller: Option<PlayerExpr>,
+    /// CR 122.6: what a step that puts counters puts them on.
+    placed_on: Option<SetExpr>,
     singleton_move: bool,
     /// A later read of the step finds at most one object, in a public zone
     /// (CR 400.7j, [`signatures::object_result`]).
@@ -370,6 +375,7 @@ impl StepProducer {
                 },
                 result_zone: None,
                 miller: None,
+                placed_on: None,
                 singleton_move: false,
                 single_object: false,
                 settled_group_movement: false,
@@ -392,6 +398,7 @@ impl StepProducer {
                 Verb::Mill { player, .. } => Some(player.clone()),
                 _ => None,
             },
+            placed_on: verb.sole_counter_part().map(|part| part.on.clone()),
             singleton_move,
             single_object: signatures::object_result(verb) == Some(signatures::ObjectResult::One),
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
@@ -499,6 +506,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             capture: false,
             reads_capture: false,
             reads_links: false,
+            reads_declaration: false,
             returned_member: None,
             captured_facts: None,
             nested_trigger: false,

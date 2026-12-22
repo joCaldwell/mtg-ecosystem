@@ -213,8 +213,8 @@ function EmblemView({ emblem, zone }: { emblem: NonNullable<PlayZone['emblems']>
   const { id, name, text } = emblem;
   const actions = actable(id) ? adapter.menu({ id, ids: [id], group: [id], zone }) : [];
   return <details className={styles.emblem}>
-    <summary>Emblem <strong>{name}</strong></summary>
-    <div>{text}</div>
+    <summary>Emblem <strong data-emblem-words="">{name}</strong></summary>
+    <div data-emblem-words="">{text}</div>
     {actions.map((action) => <button key={action.id} type="button" disabled={action.disabled} onClick={() => action.onSelect?.()}>{action.label}</button>)}
   </details>;
 }

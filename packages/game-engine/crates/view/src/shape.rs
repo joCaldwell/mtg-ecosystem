@@ -49,6 +49,11 @@ pub enum Shape<S: Space = Viewer> {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<PaymentAnchor<S>>,
         cost: ManaCost,
+        /// CR 609.4b: the symbols `tap_payers` still pay, when mana may be
+        /// spent as though of another kind and `cost` counts them as generic.
+        /// Each tap then takes one generic off `cost`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tap_cost: Option<ManaCost>,
         /// Life still due when this payment completes (CR 119.4, 601.2h).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         life: Option<Quantity>,
@@ -112,12 +117,14 @@ impl<S: Space> Shape<S> {
             Self::Pay {
                 anchor,
                 cost,
+                tap_cost,
                 life,
                 pool,
                 step,
             } => Shape::Pay {
                 anchor: anchor.map(f).transpose()?,
                 cost,
+                tap_cost,
                 life,
                 pool,
                 step,
