@@ -112,7 +112,7 @@ export function useLiveAdapter({
         if (payment.running) return [];
         if (payment.sources) return current && !payment.insufficient && !payment.dark(id) ? [
           ...payment.available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => payment.chooseSource(id, true) }] : [],
-          ...payment.tapPayers.has(id) ? [{ id: 'tap', label: payment.tapReserved.has(id) ? `Undo ${payment.tapVerb(id)}` : payment.tapVerb(id), onSelect: () => payment.tapFor(id) }] : [],
+          ...payment.tappable(id) ? [{ id: 'tap', label: payment.tapReserved.has(id) ? `Undo ${payment.tapVerb(id)}` : payment.tapVerb(id), onSelect: () => payment.tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
           ...((held) => held && !payment.tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${payment.alternative ?? 'tap'}`, onSelect: () => payment.tapFor(held) }] : [])(group.find((g) => payment.tapReserved.has(g))),
         ] : [];
@@ -195,7 +195,7 @@ export function useLiveAdapter({
         if (payment.dark(id)) return { label: `Can't pay ${paysWords(payment.symbols.next!.part === 'generic' ? '0' : payment.symbols.next!.part.color)}`, grouped: true, dark: true };
         if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapReserved.has(id)
           ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
-          : { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) };
+          : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;
         if (payment.insufficient || !payment.available.has(id)) return null;
         const committed = payment.staged.find(p => p.plan.source === id);
         if (committed) return { label: `Undo ${payment.nameOf(id)}${says}`, grouped: true, quiet: true, pays, locked: !!committed.effect };
