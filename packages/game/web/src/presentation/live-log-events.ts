@@ -143,7 +143,7 @@ export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     lines.at = i;
     for (const object of e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? [])) {
       const words = [e.kind === 'phased_out' ? ' phased out' : ' phased in'];
-      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : lines.earlier);
+      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : undefined);
     }
   }
 }
@@ -374,7 +374,7 @@ function shuffles(lines: Lines, before: View, view: View, events: readonly Visib
   for (const { at, players: shuffled } of groups.values()) {
     lines.at = at;
     if (shuffled.length === 1) { lines.add(shuffled[0]!, ['Shuffled the library'], SHUFFLED); continue; }
-    const place = apnap(lines.earlier !== lines.now ? before : view), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
+    const place = apnap(lines.turn() === lines.now ? view : before), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
     const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
     const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
     const said = all ? 'each player shuffled their library' : `${who} shuffled their libraries`;

@@ -179,6 +179,13 @@ test('core\'s phasing reads where it happened: out before the spell resolves, in
   assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in', 'You: [Alpha] triggered']);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4]);
 });
+test('a trigger passed in the update that crosses a turn files under the new one once its draw came first', () => {
+  const triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
+  const passed = (handle: string): Event[] => [{ kind: 'pushed', handle, controller: 0, triggered }, ended(handle)];
+  const [a, b] = steps(view({ step: 'end' }), view({ turn: 4, turn_owner: 1, active: 1 }));
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), by('turn'), { kind: 'drawn', player: 1, count: '1' }, ...passed('new')] }]);
+  assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
+});
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });
   const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });
@@ -455,6 +462,16 @@ test('attacks, blocks, life and dice', () => {
   assert.deepEqual(lines(observeLog(null, 'match', [s0!, { ...s1!, events: [{ kind: 'attackers_declared', attacks: [{ attacker: 'x', defender: 1 }, { attacker: 'y', defender: 1 }] }, { kind: 'pushed', handle: 'tr', controller: 0 }] },
     { ...s2!, events: [{ kind: 'blockers_declared', blocks: [{ blocker: 'z', attacker: 'x' }] }] }])), [
     'You: Attacked Seat 2 with [Alpha], [Bravo]', 'You: [Alpha] triggered', 'Seat 2: Blocked [Alpha] with [Bear]', 'Seat 2: Lost 3 life (37)', 'Seat 2: Rolled a d20: 14',
+  ]);
+});
+
+test('triggers about different players read apart, each naming its player, going on the stack and resolving', () => {
+  const about = (handle: string, player: number) => spell('', 0, { spell: null, handle, triggered: { ability: { origin: 'intrinsic', index: 0 }, handle, oracle_id: 'alpha', source: { announced: 'gone', current: null } },
+    event_reads: [{ kind: 'player', label: 'Defending player', player, role: 'defending' }] });
+  const [a, b, c] = steps(view(), view({ stack: [about('t1', 1), about('t2', 0)] }), view());
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, b!, { ...c!, events: [ended('t2'), ended('t1')] }])), [
+    'You: [Alpha] triggered\u00a0· Defending player: Seat 2', 'You: [Alpha] triggered\u00a0· Defending player: you',
+    'You: [Alpha] trigger resolved\u00a0· Defending player: you', 'You: [Alpha] trigger resolved\u00a0· Defending player: Seat 2',
   ]);
 });
 

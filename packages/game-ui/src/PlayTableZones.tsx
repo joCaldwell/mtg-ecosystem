@@ -7,6 +7,7 @@ import { FaceDownMark, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import { FIT, RATIO } from './play-fit.ts';
+import type { FitResult } from './play-fit.ts';
 import { FIELD_SLOTS, useSlide } from './play-table-motion.ts';
 import styles from './PlayTable.module.css';
 
@@ -226,19 +227,35 @@ const FAN_FLAT = 12;
 /** Reordering the hand reads like the battlefield: while a card is held
  * over the hand it leaves its place and the cards beside the pointer slide
  * apart to open a card-wide gap (no slide under reduced motion). */
-export function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boolean; inPlay: boolean }) {
-  const { dragging } = usePlay();
-  const drop = useDrop({ zone: hand.id }, true);
+export function HandView({ hand, scroll, inPlay, fitted }: { hand: PlayZone; scroll: boolean; inPlay: boolean;
+  /** How the table will size a hand of `count` cards. */
+  fitted?: ((count: number) => Pick<FitResult, 'hand' | 'handStep' | 'handScroll'>) | undefined }) {
+  const { adapter, dragging } = usePlay();
   const n = hand.cards.length;
+  // Cards held over the hand from elsewhere are counted in as they arrive, so
+  // the hand makes its room then and the drop moves none of its cards.
+  const joining = (ids: readonly string[]) => adapter.intoHand?.(ids) ?? ids;
+  const grown = (ids: readonly string[]) => {
+    const more = joining(ids).filter((id) => !hand.cards.some((card) => card.id === id)).length;
+    const next = more ? fitted?.(n + more) : undefined;
+    return next && { scroll: next.handScroll, vars: { '--game-hand-w': `${next.hand}px`, '--game-hand-step': `${next.handStep}px` } };
+  };
+  const drop = useDrop({ zone: hand.id }, true, false, true, (ids) => grown(ids)?.vars);
   // A hand card held over the hand gives up its place to the gap.
   const over = drop.before !== undefined;
   const lifted = (id: string) => over && Boolean(dragging?.includes(id));
   // The fan turns each card for the order the drop will leave, so none turns again as it lands.
-  const order = over ? previewOrder(hand.cards.map((card) => card.id), dragging ?? [], drop.before ?? null) : hand.cards.map((card) => card.id);
+  const taken = over ? joining(dragging ?? []) : [];
+  // A drag the hand takes nothing of still shows one place.
+  const held = taken.length ? taken : dragging?.slice(0, 1) ?? [];
+  const order = over ? previewOrder(hand.cards.map((card) => card.id), held, drop.before ?? null) : hand.cards.map((card) => card.id);
   const fan = inPlay && order.length < FAN_FLAT;
+  const room = over ? grown(dragging ?? []) : undefined;
+  // The held cards' middle place in that order, which the gap's outline takes.
+  const gapAt = over ? order.findIndex((id) => held.includes(id)) + (held.length - 1) / 2 : 0;
   useSlide(drop.ref, `${hand.cards.map((card) => lifted(card.id) ? `(${card.id})` : card.id).join(' ')}|${String(drop.before)}`);
   return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} ${n === 1 ? 'card' : 'cards'}`}
-    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length, '--game-held': dragging?.length ?? 1 } as CSSProperties}
+    data-scroll={(room ? room.scroll : scroll) || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length, '--game-held': held.length || 1, '--game-gap-i': gapAt, ...room?.vars } as CSSProperties}
     {...drop.state}>
     {hand.cards.map((card) => <Fragment key={card.id}>
       {drop.before === card.id && drop.gap}

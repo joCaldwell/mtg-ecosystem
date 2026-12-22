@@ -243,6 +243,18 @@ test("phasing by hand: battlefield only, saved until phased in or moved off, log
   assert.equal(t.view.session.frame.objects[a].phased_out, undefined);
   assert.deepEqual(shown(t).filter((e) => e.kind.startsWith("phase")).map((e) => e.kind), ["phase-out", "phase-in", "phase-out"]);
 });
+test("how a card was turned face down stays on it, under a pile too, until it turns up or leaves", () => {
+  const t = table(), [a, b] = ids(t).hand, kinds = () => [a, b].map((id) => t.view.session.frame.objects[id].face_down_kind);
+  t.act({ type: "move", ids: [a, b], zone: "battlefield" });
+  t.act({ type: "face-down", ids: [a, b], face_down: true });
+  t.act({ type: "merge", id: a, into: b, over: false });
+  for (const [id, kind] of [[a, "morph"], [b, "cloak"]] as const) t.act({ type: "face-down", ids: [id], face_down: true, kind });
+  assert.deepEqual(kinds(), ["morph", "cloak"]);
+  t.act({ type: "split", id: b });
+  t.act({ type: "face-down", ids: [a], face_down: false });
+  t.act({ type: "move", ids: [b], zone: "graveyard" });
+  assert.deepEqual(kinds(), [undefined, undefined]);
+});
 test("face-down permanents: battlefield only, a 2/2 in the creature row, revealed as they leave", () => {
   const t = table();
   const [a, b] = ids(t).hand;
