@@ -272,6 +272,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::RestrictCombat { restriction, .. } => match restriction {
             CombatRequirement::CantAttack => "Can't attack",
+            CombatRequirement::CantAttackPlayer { .. } => "Can't attack you",
             CombatRequirement::CantBlock => "Can't block",
             CombatRequirement::CantAttackOrBlock => "Can't attack or block",
             CombatRequirement::CantBeBlocked => "Can't be blocked",
