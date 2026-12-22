@@ -462,6 +462,11 @@ export function faceDownSaid(view: PlaytestView, choices: BoardChoices): { id: s
     return now < 0 || leftOut(f, choices, id) ? [] : [{ id, name: name(id), ...ownerOf(view, choices, id), now, fixes: turnedDown(id) }];
   });
 }
+/** Whether your deck had a commander and none of them comes along: the rules game then finds no commander's colors. */
+export function commanderless({ session: { frame: f } }: PlaytestView, choices: BoardChoices): boolean {
+  const own = Object.values(f.objects).filter((obj) => obj.role === "commander" && obj.owner === 0);
+  return own.length > 0 && own.every((obj) => leftOut(f, choices, obj.id));
+}
 /** What the player settled for this game alone, each with its way back. */
 export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; from?: Owner; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
   const f = view.session.frame, { objects } = f, name = nameIn(view);

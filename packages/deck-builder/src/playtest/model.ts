@@ -413,7 +413,7 @@ export type PlaytestRoll =
   | { kind: "dice"; dice: { sides: number; value: number }[] }
   | { kind: "number"; min: number; max: number; value: number };
 /** An entry is the acting seat's: you (0) unless it names another. */
-type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat"> & { seat?: number };
+type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat"> & { seat?: number; turn?: number };
 /** The longest log a session keeps; the oldest entries go first. */
 const LOG_LIMIT = 10000;
 export interface PlaytestSession {
@@ -1278,8 +1278,8 @@ export function applyAction(
   const before = structuredClone(session.frame);
   const entries: LogDraft[] = [];
   if (action.type === "batch")
-    for (const one of action.actions) perform(session, one, undefined, entries);
-  else perform(session, action, tokenCard, entries, deck, next);
+    for (const one of action.actions) performKept(session, one, undefined, entries);
+  else performKept(session, action, tokenCard, entries, deck, next);
   tidyCombat(session.frame);
   tidyTargets(session.frame);
   stampNew(session.frame);
@@ -1474,6 +1474,30 @@ function faceDownLabels(f: Frame, ids: readonly string[]): string[] | undefined 
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
 /** Actions on one player's library, hand or opening, for `seat` or you. */
 const SEATED: ReadonlySet<string> = new Set(["roll", "draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
+/** The seats an action shows to have kept their opening hand: one that draws,
+ * plays a card or passes its turn (CR 103.5: play starts once hands are kept). */
+function keepers(f: Frame, action: SingleAction): number[] {
+  const seats = action.type === "draw" ? [action.seat ?? 0]
+    : action.type === "next-turn" || (action.type === "phase" && action.draw && !f.fired.draw && takesTurns(f, f.active)) ? [f.active]
+    : action.type === "move" && (action.zone === "battlefield" || action.zone === "stack" || action.intent === "foretell")
+      ? action.ids.filter((id) => f.zones.hand.includes(id) || f.zones.command.includes(id)).map((id) => object(f, id).owner)
+    : [];
+  return [...new Set(seats)].filter((seat) => openingOf(f, seat)?.stage === "choosing");
+}
+/** Performs one action, keeping first each opening hand it plays from. */
+function performKept(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[], deck?: SeatDeck, next?: NextGame): void {
+  const f = session.frame, keep = () => { for (const seat of seats) perform(session, { type: "keep", seat }, undefined, log); };
+  const seats = keepers(f, action), passing = action.type === "next-turn";
+  // A card played was not put on the bottom after all.
+  if (action.type === "move") for (const seat of seats) openingOf(f, seat)!.bottom = openingOf(f, seat)!.bottom.filter((id) => !action.ids.includes(id));
+  if (!passing) keep();
+  const from = log.length;
+  perform(session, action, tokenCard, log, deck, next);
+  // Played from a hand just kept, it is already the first turn's.
+  if (seats.length && !passing) for (const entry of log.slice(from)) entry.turn = f.turn;
+  // The turn passed first, so the turn count goes up once.
+  if (passing) keep();
+}
 /** What a new game takes from the account, as a fresh start does: the
  * player's chosen opponent count and the saved deck's revision. */
 export interface NextGame { opponents: number; deck_revision: number }
@@ -2248,13 +2272,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       move(f, opening.bottom, "library");
       opening.bottom = [];
       opening.stage = "playing";
-      if (!seat && f.turn === 0) {
-        f.turn = 1;
-        // Kept during another seat's first turn, the marks other seats' turns
-        // have left move to turn 1 with the count.
-        if (f.active) for (const { entered, control_changed, foretold } of Object.values(f.objects))
-          for (const mark of [entered, control_changed, foretold]) if (mark?.seat) mark.turn = 1;
-      }
+      if (!seat && f.turn === 0) f.turn = 1;
       break;
     }
     case "mode":

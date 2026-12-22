@@ -3,7 +3,7 @@ import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useRef, useState } from "react";
 import styles from "./GameLaunch.module.css";
 
-import { openGame } from "../../../shared/open-game.ts";
+import { opened, openGame } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage } from "./admission.ts";
 
 const ADMISSION_DEBOUNCE_MS = 250;
@@ -86,7 +86,7 @@ export function GameLaunch({ seats, server, host, onLaunching, onConflict }: {
       setLaunching(false);
       if (result.game) {
         setGame(result.game);
-        if (result.admission.state === "supported" && result.admission.launch_ready && result.game.state === "active") host.navigateGame(result.game.id, result.opening, result.game);
+        if (opened(result)) host.navigateGame(result.game.id, result.opening, result.game);
         else onConflict?.();
       } else {
         requestId.current = null;
