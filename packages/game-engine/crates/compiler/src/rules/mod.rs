@@ -13,7 +13,7 @@ pub(crate) use procedures::*;
 pub(crate) use statics::*;
 pub(crate) use triggers::*;
 pub(crate) use verbs::{
-    MoveExile, ObjectChoice, StepCx, acted_operand, append_spell_effects, attach_to_result,
+    MoveExile, ObjectChoice, StepCx, acted_operand, append_spell_effects, attach_to_result, creates_replacement,
     card_result, cast_keyword_name, cast_keyword_operands, each_other_player, exile_until_cast,
     gained_keyword, listed_player_group, member_placement, move_exile, object_choice,
     plain_distribution, reveal, tap_x, unqualified_distribution,

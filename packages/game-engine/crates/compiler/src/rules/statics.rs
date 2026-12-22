@@ -53,6 +53,7 @@ use permissions::{
 };
 use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
+pub(super) use replacement::{Stated, stated_replacement};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{additional_triggers, game_prohibition, player_keywords, player_rule};
 use protection::granted_keywords;
@@ -368,11 +369,6 @@ pub(crate) fn lower_static(
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
         S::Replacement(x) => match &*x.replacement.event {
-            ast::ReplacementEvent::CreateToken(event) => token_replacement(&x.replacement, event)?,
-            ast::ReplacementEvent::PutCounters(_)
-            | ast::ReplacementEvent::Draw(_)
-            | ast::ReplacementEvent::Variant4(_)
-            | ast::ReplacementEvent::Variant9(_) => quantity_replacement(&x.replacement, site)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::MoveZone(event) => {
                 move_replacement(&x.replacement, event, site)?
@@ -380,7 +376,16 @@ pub(crate) fn lower_static(
             ast::ReplacementEvent::Destroy(event) => {
                 destruction_replacement(&x.replacement, event)?
             }
-            _ => damage_replacement(&x.replacement)?,
+            _ => {
+                let mut by = site;
+                let replacement = stated_replacement(&x.replacement, &mut by)?;
+                let condition = x.replacement.condition.as_deref().map(condition);
+                rule(
+                    Battlefield,
+                    StaticRule::Replacement { replacement },
+                    condition.transpose()?,
+                )
+            }
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
         S::AsEnters(x) => as_enters(x)?,

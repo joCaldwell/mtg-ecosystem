@@ -794,7 +794,7 @@ fn apply_effect_event(
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(InstallReplacement { replacement: rule, until: Until::EndOfTurn } @ source_block),
+                    kernel!(InstallReplacement { replacement: rule, .. } @ source_block),
                     kind @ ResolvedEffectKind::Replacement { .. },
                 ) => {
                     *source_block == effect.origin.source_block
@@ -916,13 +916,11 @@ fn apply_effect_event(
                 .rules
                 .effects
                 .iter()
-                .filter(|e| !e.survives_cleanup(owner, turn))
+                .filter(|e| !e.survives_cleanup(owner, turn) || spent(txn, e))
                 .map(|e| e.id)
                 .collect();
             if !expired.is_empty() {
-                txn.rules_mut()
-                    .effects
-                    .retain(|e| e.survives_cleanup(owner, turn));
+                txn.rules_mut().effects.retain(|e| !expired.contains(&e.id));
             }
             // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
             // turn" ends; the copy it covered is in effect again.
@@ -968,6 +966,21 @@ fn apply_effect_event(
         }
         _ => Err("not an effects event".into()),
     }
+}
+
+/// CR 400.7: whether the effect replaces only how named permanents leave the
+/// battlefield, and each has left.
+fn spent(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
+    let ResolvedEffectKind::Replacement {
+        replacement, bound, ..
+    } = &effect.kind
+    else {
+        return false;
+    };
+    let objects = bound.objects();
+    matches!(replacement.event, ReplacedEvent::Move { .. })
+        && !objects.is_empty()
+        && !objects.iter().any(|id| txn.is_battlefield_object(*id))
 }
 
 #[derive(Default)]

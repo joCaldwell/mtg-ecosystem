@@ -220,7 +220,7 @@ fn installed_rule_kinds(
                 .collect());
         }
         InstallableRule::CantBeReplaced { event } => {
-            let bound = crate::engine::replacement::bind(txn, frame, task, event.named(), false)?;
+            let bound = crate::engine::replacement::bind(txn, frame, task, event.named(), event)?;
             bound.map(|bound| ResolvedEffectKind::CantBeReplaced {
                 event: event.clone(),
                 bound,

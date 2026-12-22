@@ -15,6 +15,81 @@ pub(super) fn replacement_rule(event: ReplacedEvent, change: EventChange) -> Sta
     )
 }
 
+/// Who states a replacement: a static ability (CR 604.1), or an instruction
+/// that creates the effect (CR 611.2). Each reads players and objects its
+/// own way.
+pub(in crate::rules) trait Stated {
+    fn uses(
+        &self,
+        occurrence: ast::EffectCreateDelayedTriggerOccurrence,
+    ) -> Option<kir::ReplacementUses>;
+    /// The players whose event it watches.
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
+    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure>;
+    fn recipients(
+        &mut self,
+        to: &[ast::AmountCounterCountOn],
+    ) -> Result<kir::EventRecipients, Failure>;
+    fn body(
+        &self,
+        replacement: Replacement,
+        sentences: &[ast::Sentence],
+    ) -> Result<Replacement, Failure>;
+}
+
+impl Stated for &StaticSite<'_> {
+    fn uses(
+        &self,
+        occurrence: ast::EffectCreateDelayedTriggerOccurrence,
+    ) -> Option<kir::ReplacementUses> {
+        (occurrence == ast::EffectCreateDelayedTriggerOccurrence::Each)
+            .then_some(kir::ReplacementUses::Each)
+    }
+
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        match who {
+            ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
+            ast::PlayerRef::AnOpponent(_) => {
+                Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
+            }
+            ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
+            other => Err(gap(&format!("replacement:who:{}", variant(other)))),
+        }
+    }
+
+    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        damage_source_scope(what)
+    }
+
+    fn recipients(
+        &mut self,
+        to: &[ast::AmountCounterCountOn],
+    ) -> Result<kir::EventRecipients, Failure> {
+        event_recipients(to)
+    }
+
+    fn body(
+        &self,
+        replacement: Replacement,
+        sentences: &[ast::Sentence],
+    ) -> Result<Replacement, Failure> {
+        with_body(replacement, sentences, self.block, self.vars, false)
+    }
+}
+
+/// The replacement of damage or a counted event `r` states, without its
+/// condition.
+pub(in crate::rules) fn stated_replacement(
+    r: &ast::ReplacementInstruction,
+    by: &mut dyn Stated,
+) -> Result<Replacement, Failure> {
+    match &*r.event {
+        ast::ReplacementEvent::CreateToken(event) => token_replacement(r, event, by),
+        ast::ReplacementEvent::Damage(event) => damage_replacement(r, event, by),
+        _ => quantity_replacement(r, by),
+    }
+}
+
 /// CR 107.1a: "half that much, rounded up/down".
 fn half(x: &ast::ReplacementInstructionReplaceModifyQuantityChangeHalf) -> QuantityModification {
     QuantityModification::Half {
@@ -24,19 +99,15 @@ fn half(x: &ast::ReplacementInstructionReplaceModifyQuantityChangeHalf) -> Quant
 
 /// CR 614.1a, 120.8: "If [a source] would deal damage to [recipients], it
 /// deals double/triple/that much plus N damage instead."
-pub(super) fn damage_replacement(
+fn damage_replacement(
     r: &ast::ReplacementInstruction,
-) -> Result<StaticAbility, Failure> {
-    let ast::ReplacementEvent::Damage(event) = &*r.event else {
-        return Err(gap("replacement"));
-    };
-    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-        || r.condition.is_some()
-        || r.optional.is_some()
-        || event.quantity.is_some()
-    {
+    event: &ast::ReplacementEventDamage,
+    by: &mut dyn Stated,
+) -> Result<Replacement, Failure> {
+    let uses = by.uses(r.occurrence);
+    let (Some(uses), None, None) = (uses, &r.optional, &event.quantity) else {
         return Err(gap("replacement:damage:qualifier"));
-    }
+    };
     let ast::ReplacementInstructionReplace::ModifyQuantity(modify) = &*r.replace else {
         return Err(gap("replacement:damage:replace"));
     };
@@ -56,15 +127,21 @@ pub(super) fn damage_replacement(
         }
         _ => return Err(gap("replacement:damage:change")),
     };
-    Ok(replacement_rule(
-        ReplacedEvent::Damage(damage_event(
-            event.kind,
-            event.source.as_deref(),
-            event.to.as_deref(),
-            None,
-        )?),
-        EventChange::Amount { change },
-    ))
+    let event = kir::DamageEvent {
+        by: (event.source.as_deref())
+            .map(|what| by.source(what))
+            .transpose()?
+            // "A source" says nothing about it.
+            .filter(|by| *by != Scope::matching(Pred::default())),
+        to: (event.to.as_deref())
+            .map(|to| by.recipients(to))
+            .transpose()?,
+        ..kir::DamageEvent::new(super::verbs::damage_kind(event.kind))
+    };
+    Ok(Replacement {
+        uses,
+        ..Replacement::each(ReplacedEvent::Damage(event), EventChange::Amount { change })
+    })
 }
 
 /// CR 614.1a, 701.19b: "If this creature would be destroyed, regenerate it."
@@ -131,10 +208,10 @@ pub(super) fn destruction_replacement(
 /// CR 119.10, 121.6, 614.1a, 614.16: one source's gain, a loss, an
 /// individual draw, a mill, or one nonzero group of counters.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-pub(super) fn quantity_replacement(
+fn quantity_replacement(
     r: &ast::ReplacementInstruction,
-    site: &StaticSite<'_>,
-) -> Result<StaticAbility, Failure> {
+    by: &mut dyn Stated,
+) -> Result<Replacement, Failure> {
     use ast::ReplacementEvent as E;
     use ast::ReplacementEventCreateTokenCause as Cause;
     use ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation as Op;
@@ -146,9 +223,7 @@ pub(super) fn quantity_replacement(
         _ => return Err(gap("replacement")),
     };
     let reject = |what: &str| gap(&format!("replacement:{verb}:{what}"));
-    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each {
-        return Err(reject("qualifier"));
-    }
+    let uses = by.uses(r.occurrence).ok_or_else(|| reject("qualifier"))?;
     // CR 616.1: "you may" is the affected player's, so only on your own event.
     let optional = match r.optional.as_deref() {
         None => false,
@@ -217,18 +292,9 @@ pub(super) fn quantity_replacement(
         }
         _ => return Err(reject("replace")),
     };
-    // The players whose event this watches.
-    let watched = |who: &ast::PlayerRef| match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
-        ast::PlayerRef::AnOpponent(_) => {
-            Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
-        }
-        ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-        _ => Err(reject("who")),
-    };
     let event = match &*r.event {
         E::Variant4(e) => {
-            let player = watched(&e.who)?;
+            let player = by.player(&e.who)?;
             match e.event {
                 ast::ReplacementEventVariant4Event::GainLife => ReplacedEvent::GainLife { player },
                 ast::ReplacementEventVariant4Event::LoseLife => ReplacedEvent::LoseLife { player },
@@ -242,7 +308,7 @@ pub(super) fn quantity_replacement(
                 return Err(reject("quantity"));
             }
             ReplacedEvent::Mill {
-                player: watched(&e.who)?,
+                player: by.player(&e.who)?,
             }
         }
         E::Draw(e) => {
@@ -254,14 +320,14 @@ pub(super) fn quantity_replacement(
                 return Err(reject("quantity"));
             }
             ReplacedEvent::DrawCard {
-                player: watched(&e.who)?,
+                player: by.player(&e.who)?,
                 except_first_in_draw_step: e.except.is_some(),
             }
         }
         E::PutCounters(e) => {
-            let by = e.by.as_deref().map(watched).transpose();
-            let by = by.map_err(|_: Failure| reject("by"))?;
-            let on = event_recipients(&e.on).map_err(|_| reject("on"))?;
+            let placer = e.by.as_deref().map(|who| by.player(who)).transpose();
+            let placer = placer.map_err(|_| reject("by"))?;
+            let on = by.recipients(&e.on).map_err(|_| reject("on"))?;
             // CR 614.12: a rule about its own source would also see that
             // source enter, which no entry reads.
             if matches!(&on.permanents, Some(scope) if scope.filter().is_none()) {
@@ -275,44 +341,39 @@ pub(super) fn quantity_replacement(
             };
             ReplacedEvent::PutCounters {
                 counter,
-                by,
+                by: placer,
                 on,
                 origin: origin(&e.quantity, e.cause)?,
             }
         }
         _ => return Err(gap("replacement")),
     };
-    let mut replacement = Replacement {
+    let replacement = Replacement {
         optional,
+        uses,
         ..Replacement::each(event, change)
     };
-    if let Some(sentences) = body {
-        plain_steps(sentences).ok_or_else(|| reject("replace"))?;
-        replacement = with_body(replacement, sentences, site.block, site.vars, false)?;
-    }
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::Replacement { replacement },
-        r.condition.as_deref().map(condition).transpose()?,
-    ))
+    let Some(sentences) = body else {
+        return Ok(replacement);
+    };
+    plain_steps(sentences).ok_or_else(|| reject("replace"))?;
+    by.body(replacement, sentences)
 }
 
 /// CR 111.1, 614.1a, 614.6, 614.16: "If one or more [type] tokens would be
 /// created under your control, [twice that many of those tokens / that many
 /// [recipe] / those tokens plus [N or that many] [recipe]] are created
 /// instead." The tokens filter names only card types and subtypes.
-pub(super) fn token_replacement(
+fn token_replacement(
     r: &ast::ReplacementInstruction,
     e: &ast::ReplacementEventCreateToken,
-) -> Result<StaticAbility, Failure> {
+    by: &mut dyn Stated,
+) -> Result<Replacement, Failure> {
     use ast::ReplacementInstructionReplace as R;
     let reject = |what: &str| gap(&format!("replacement:create-token:{what}"));
-    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-        || r.condition.is_some()
-        || r.optional.is_some()
-    {
+    let (Some(uses), None) = (by.uses(r.occurrence), &r.optional) else {
         return Err(reject("qualifier"));
-    }
+    };
     if e.quantity.op != ast::ComparisonOp::Ge || !one(&e.quantity.value) {
         return Err(reject("quantity"));
     }
@@ -367,16 +428,17 @@ pub(super) fn token_replacement(
         },
         _ => return Err(reject("replace")),
     };
-    Ok(replacement_rule(
-        ReplacedEvent::CreateTokens {
-            origin: match e.cause {
-                ast::ReplacementEventCreateTokenCause::Effect => kir::ReplacementOrigin::Effect,
-                ast::ReplacementEventCreateTokenCause::Any => kir::ReplacementOrigin::Any,
-            },
-            tokens,
+    let event = ReplacedEvent::CreateTokens {
+        origin: match e.cause {
+            ast::ReplacementEventCreateTokenCause::Effect => kir::ReplacementOrigin::Effect,
+            ast::ReplacementEventCreateTokenCause::Any => kir::ReplacementOrigin::Any,
         },
-        EventChange::Tokens { change },
-    ))
+        tokens,
+    };
+    Ok(Replacement {
+        uses,
+        ..Replacement::each(event, EventChange::Tokens { change })
+    })
 }
 
 /// CR 111.3-111.4, 111.10: a replacing token's values, fixed as printed, or

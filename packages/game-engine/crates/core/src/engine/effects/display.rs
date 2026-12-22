@@ -6,8 +6,8 @@ use mtg_contracts::kir::{
     ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
     CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
     Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, Node,
-    PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent, Scope, SetExpr,
-    SpendAs, SubtypeFamily, Verb, ZoneExpr,
+    PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent, ReplacementUses,
+    Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -596,9 +596,9 @@ fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: PlayerId) -> S
     }
 }
 
-fn move_event(from: Option<&ZoneExpr>, to: &ZoneExpr) -> Option<&'static str> {
+fn move_event(from: Option<&ZoneExpr>, to: Option<&ZoneExpr>) -> Option<&'static str> {
     let anywhere = ZoneExpr::Anywhere;
-    let from = from.unwrap_or(&anywhere);
+    let (from, to) = (from.unwrap_or(&anywhere), to.unwrap_or(&anywhere));
     let graveyard = matches!(
         to,
         ZoneExpr::Graveyards
@@ -616,6 +616,62 @@ fn move_event(from: Option<&ZoneExpr>, to: &ZoneExpr) -> Option<&'static str> {
         return Some("be put into a graveyard");
     }
     None
+}
+
+/// What an amount becomes: "×2", "+1".
+fn changed_amount(change: &QuantityModification) -> String {
+    match change {
+        QuantityModification::Add { amount } => format!("+{amount}"),
+        QuantityModification::Subtract { amount } => format!("\u{2212}{amount}"),
+        QuantityModification::Multiply { factor } => format!("\u{d7}{factor}"),
+        QuantityModification::Half { .. } => "halved".into(),
+    }
+}
+
+/// What replaces a counted event: "Tokens created ×2", "The next card draw
+/// is replaced".
+fn counted_event(
+    event: &ReplacedEvent,
+    change: &EventChange,
+    uses: &ReplacementUses,
+) -> Option<String> {
+    let (counted, once) = match event {
+        ReplacedEvent::DrawCard { .. } => ("Cards drawn", "card draw"),
+        ReplacedEvent::GainLife { .. } => ("Life gained", "life gain"),
+        ReplacedEvent::LoseLife { .. } => ("Life lost", "life loss"),
+        ReplacedEvent::Mill { .. } => ("Cards milled", "mill"),
+        ReplacedEvent::PutCounters { .. } => ("Counters put", "counter placement"),
+        ReplacedEvent::CreateTokens { .. } => ("Tokens created", "token creation"),
+        _ => return None,
+    };
+    Some(match change {
+        EventChange::Amount { change } => format!("{counted} {}", changed_amount(change)),
+        EventChange::Tokens {
+            change: TokenChange::Multiply { factor },
+        } => format!("{counted} \u{d7}{factor}"),
+        EventChange::Nothing if *uses == ReplacementUses::Next => {
+            format!("The next {once} is replaced")
+        }
+        EventChange::Nothing => format!("Each {once} is replaced"),
+        _ => return None,
+    })
+}
+
+/// The players an installed replacement of `controller`'s means by `who`.
+pub(in crate::engine) fn affected_players(
+    txn: &RulesTxn,
+    controller: PlayerId,
+    bound: &replacement::Bindings,
+    who: &PlayerExpr,
+) -> Vec<PlayerId> {
+    let reader = replacement::Reader::Installed {
+        you: controller,
+        bound,
+    };
+    let mut players = txn.live_players();
+    players.retain(|player| reader.player_in(txn, who, *player));
+    players.sort_unstable();
+    players
 }
 
 /// CR 401.7: a card's place counted from the top of a library.
@@ -1574,7 +1630,7 @@ where
                 EventChange::Destination { to: instead, .. },
             ) => {
                 mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
-                text = move_event(from.as_ref(), to)
+                text = move_event(from.as_ref(), to.as_ref())
                     .zip(destination_text(instead, &source_name))
                     .map(|(when, dest)| format!("If it would {when}, {dest} instead"))
                     .unwrap_or_else(|| fallback("Replacement", &source_name));
@@ -1608,7 +1664,9 @@ where
             }
             (
                 ReplacedEvent::Damage(event),
-                change @ (EventChange::Prevent { .. } | EventChange::Redirect { .. }),
+                change @ (EventChange::Prevent { .. }
+                | EventChange::Redirect { .. }
+                | EventChange::Amount { .. }),
             ) => {
                 // The one object `scope` names, or the noun for what it describes.
                 let described = |scope: &Scope, base: NounBase| match scope.named() {
@@ -1622,10 +1680,14 @@ where
                         _ => Ok((vec![], None)),
                     },
                     None => {
-                        let filter = scope.filter();
-                        let noun =
-                            filter.and_then(|f| noun_phrase(&f, base, Some(viewer), controller));
-                        Ok((vec![], noun))
+                        let noun = scope.filter().and_then(|filter| {
+                            let filter = filter.without_named_controllers();
+                            noun_phrase(&filter, base, Some(viewer), controller)
+                        });
+                        let of = (scope.controllers().next()).and_then(|who| bound.player(who));
+                        let of =
+                            of.map_or(String::new(), |of| format!(" {}", controls(viewer, of)));
+                        Ok((vec![], noun.map(|noun| noun + &of)))
                     }
                 };
                 let by = match &event.by {
@@ -1640,11 +1702,7 @@ where
                         if let Some(who) = &to.players
                             && !(to.announced().is_some() && bound.recipient(who).is_none())
                         {
-                            players = match bound.recipient(who) {
-                                Some(player) => vec![player],
-                                None => txn.live_players(),
-                            };
-                            players.sort_unstable();
+                            players = affected_players(txn, controller, bound, who);
                             on.push(player_list(viewer, &players));
                         }
                         if let Some(scope) = &to.permanents {
@@ -1669,7 +1727,13 @@ where
                 if event.involving.is_some() {
                     of += " dealt to and dealt by it";
                 }
-                if let EventChange::Redirect { to } = change {
+                if let EventChange::Amount { change } = change {
+                    mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
+                    text = by.map_or_else(
+                        || fallback("Replacement", &source_name),
+                        |by| capital(&format!("{of}{by} {}", changed_amount(change))),
+                    );
+                } else if let EventChange::Redirect { to } = change {
                     mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
                     let to = match damage_rules::bound_destination(to, bound) {
                         Some(DamageRecipient::Player { player }) => {
@@ -1699,9 +1763,18 @@ where
                     );
                 }
             }
-            _ => {
+            (event, change) => {
                 mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
-                text = fallback("Replacement", &source_name);
+                text = counted_event(event, change, &replacement.uses)
+                    .unwrap_or_else(|| fallback("Replacement", &source_name));
+                if let Some(who) = event.players().next() {
+                    players = affected_players(txn, controller, bound, who);
+                    affects = Some(player_list(viewer, &players));
+                }
+                if let Some(filter) = event.scopes().first().and_then(|scope| scope.filter()) {
+                    affects = noun_phrase(&filter, NounBase::Permanents, Some(viewer), controller);
+                    table = true;
+                }
             }
         },
         ResolvedEffectKind::ActivationProhibition { target, abilities } => {

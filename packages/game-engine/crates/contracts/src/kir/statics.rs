@@ -42,6 +42,7 @@ pub use grants::{
 pub(super) use grants::{held_trigger_supported, reads_linked};
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
+pub(in crate::kir) use replacement::{counted_change, move_subject};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
@@ -409,6 +410,13 @@ impl Scope {
         }
     }
 
+    /// CR 608.2h: whose permanents the scope reads, other than those of the
+    /// effect's own controller: "permanents that player controls".
+    pub fn controllers(&self) -> impl Iterator<Item = &Ref> {
+        let atoms = self.predicate().map_or(&[][..], |filter| &filter.0);
+        atoms.iter().filter_map(Atom::named_controller)
+    }
+
     fn predicate(&self) -> Option<&Pred> {
         match self {
             Self::Matching { filter, .. } => Some(filter),
@@ -521,7 +529,7 @@ impl StaticEffect {
                     replacement: Replacement {
                         event: ReplacedEvent::Move {
                             object: Scope::Source,
-                            to: ZoneExpr::Battlefield,
+                            to: Some(ZoneExpr::Battlefield),
                             ..
                         },
                         ..

@@ -139,7 +139,7 @@ impl<'a> Paths<'a> {
         };
         matches!(
             crate::rules::move_exile(replacement),
-            Ok(crate::rules::MoveExile::BattlefieldTarget(_)
+            Ok(crate::rules::MoveExile::Named(_)
                 | crate::rules::MoveExile::Matching(_)
                 | crate::rules::MoveExile::DealtThisWay(_))
         )

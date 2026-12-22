@@ -721,7 +721,7 @@ impl StaticAbility {
                         kir::ReplacedEvent::Move {
                             object: kir::Scope::Source,
                             from: None,
-                            to: kir::ZoneExpr::Graveyards,
+                            to: Some(kir::ZoneExpr::Graveyards),
                             cause: Some(kir::MoveCause::Discard),
                         },
                         kir::EventChange::Destination {

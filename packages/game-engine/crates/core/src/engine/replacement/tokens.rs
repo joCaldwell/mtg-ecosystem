@@ -23,7 +23,7 @@ pub(in crate::engine) struct TokenRow {
 }
 
 struct TokenRule<'a> {
-    live: LiveReplacement<'a>,
+    live: ActiveReplacement<'a>,
     tokens: &'a [Atom],
     change: &'a TokenChange,
 }
@@ -41,7 +41,7 @@ struct Row {
 }
 
 fn live_token_rules(txn: &RulesTxn) -> Result<Vec<TokenRule<'_>>, String> {
-    live_replacements(txn, &[ReplacedKind::CreateTokens])?
+    active_replacements(txn, &[ReplacedKind::CreateTokens])?
         .into_iter()
         .map(
             |live| match (&live.replacement.event, &live.replacement.change) {
@@ -218,7 +218,7 @@ fn settle_creator(
         let mut eligible = vec![];
         for rule in rules {
             let key = &rule.live.key;
-            if rule.live.controller != creator || applied.contains(key) || lineage.contains(key) {
+            if rule.live.reader.you() != creator || applied.contains(key) || lineage.contains(key) {
                 continue;
             }
             for row in rows.iter().filter(|row| row.controller == creator) {
@@ -275,12 +275,13 @@ fn settle_creator(
                 matching.push(index);
             }
         }
-        let LiveReplacement {
-            key,
-            source,
-            ability,
-            ..
-        } = chosen.live;
+        let key = chosen.live.key;
+        // CR 614.6: whose instructions the new tokens' recipe comes from.
+        let printed = || match (applied_replacement(txn, &key)?, key.as_static()) {
+            (_, Some((source, ability))) => Ok(Some(txn.static_origin(source, ability)?.0)),
+            (Some(applied), None) => Ok(applied.values),
+            (None, None) => Err(String::from("a token replacement is an effect")),
+        };
         match chosen.change {
             TokenChange::Multiply { factor } => {
                 for &index in &matching {
@@ -288,7 +289,7 @@ fn settle_creator(
                 }
             }
             TokenChange::Substitute { recipe } => {
-                let replaced_by = Some(txn.static_origin(source, ability)?.0);
+                let replaced_by = printed()?;
                 for &index in &matching {
                     rows[index].spec = TokenCreationSpec::Recipe {
                         token: recipe.clone(),
@@ -322,7 +323,7 @@ fn settle_creator(
                     count,
                     tapped: false,
                     attacking: None,
-                    replaced_by: Some(txn.static_origin(source, ability)?.0),
+                    replaced_by: printed()?,
                 });
             }
         }

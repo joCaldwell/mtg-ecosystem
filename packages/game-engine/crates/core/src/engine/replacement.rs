@@ -23,7 +23,7 @@ use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
     CounterKind, EntryChoiceSpec, EventChange, EventPlayerRole, ReplacedEvent, ReplacedKind,
-    ReplacementOrigin,
+    ReplacementOrigin, ReplacementUses,
 };
 pub mod body;
 mod bound;
@@ -34,8 +34,9 @@ mod tokens;
 pub use bound::{Bindings, Bound};
 pub(super) use bound::{bind, installed};
 pub(super) use matching::{
-    LiveReplacement, LiveRule, applied_replacement, binds_permanent, installed_replacements,
-    live_replacements, live_rule, live_rules, watches_permanent,
+    ActiveReplacement, LiveRule, Reader, active_replacements, applied_replacement, binds_permanent,
+    installed_replacements, live_replacements, live_rule, live_rules, unnamed_rest,
+    watches_permanent,
 };
 pub(super) use merged::settle_merged;
 pub use movement::MoveOffer;
@@ -308,7 +309,7 @@ pub(super) struct QuantitySettlement {
 }
 
 /// How a counted event changes: by an amount, or to nothing.
-fn quantity_change<'a>(rule: &LiveReplacement<'a>) -> Option<Option<&'a QuantityModification>> {
+fn quantity_change<'a>(rule: &ActiveReplacement<'a>) -> Option<Option<&'a QuantityModification>> {
     match &rule.replacement.change {
         EventChange::Amount { change } => Some(Some(change)),
         EventChange::Nothing => Some(None),
@@ -318,11 +319,11 @@ fn quantity_change<'a>(rule: &LiveReplacement<'a>) -> Option<Option<&'a Quantity
 
 fn applies(
     txn: &RulesTxn,
-    rule: &LiveReplacement<'_>,
+    rule: &ActiveReplacement<'_>,
     member: &QuantityMember<'_>,
     produced_by_effect: bool,
 ) -> Result<bool, String> {
-    let player_is = |who, player| txn.static_player(who, rule.controller, player);
+    let player_is = |who, player| rule.reader.player_in(txn, who, player);
     Ok(match (&rule.replacement.event, member) {
         (ReplacedEvent::GainLife { player: who }, QuantityMember::GainLife { player, .. })
         | (ReplacedEvent::LoseLife { player: who }, QuantityMember::LoseLife { player })
@@ -341,7 +342,7 @@ fn applies(
             },
         ) => player_is(who, *player) && !(*except_first_in_draw_step && *first_in_draw_step),
         (ReplacedEvent::ProduceMana, QuantityMember::Mana { activator, .. }) => {
-            *activator == rule.controller
+            *activator == rule.reader.you()
         }
         (
             ReplacedEvent::PutCounters {
@@ -370,8 +371,9 @@ fn applies(
                         on.players.as_ref().is_some_and(|who| player_is(who, player))
                     }
                     TargetEntity::Object { object } => match &on.permanents {
-                        Some(scope) if controller.is_some() => (seen.unwrap_or(txn))
-                            .declaration_scope(scope, rule.holder, object)?,
+                        Some(scope) if controller.is_some() => {
+                            (rule.reader).permanent_now(seen.unwrap_or(txn), scope, object)?
+                        }
                         _ => false,
                     },
                 }
@@ -384,7 +386,7 @@ impl RulesTxn {
     /// The functioning quantity replacements on the battlefield, in instance
     /// order (CR 604.1, 611.3a).
     #[inline]
-    fn live_quantity_rules(&self) -> Result<Vec<LiveReplacement<'_>>, String> {
+    fn live_quantity_rules(&self) -> Result<Vec<ActiveReplacement<'_>>, String> {
         live_quantity_rules(self)
     }
 
@@ -581,8 +583,8 @@ impl RulesTxn {
     }
 }
 
-fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<LiveReplacement<'_>>, String> {
-    live_replacements(
+fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<ActiveReplacement<'_>>, String> {
+    active_replacements(
         txn,
         &[
             ReplacedKind::GainLife,
@@ -601,7 +603,7 @@ fn live_order_keys(txn: &RulesTxn) -> Result<Vec<ReplacementKey>, String> {
     Ok(keys)
 }
 fn has_counter_rules(txn: &RulesTxn) -> Result<bool, String> {
-    Ok(!live_replacements(txn, &[ReplacedKind::PutCounters])?.is_empty())
+    Ok(!active_replacements(txn, &[ReplacedKind::PutCounters])?.is_empty())
 }
 pub(super) fn replace_quantity(
     txn: &RulesTxn,
@@ -619,20 +621,20 @@ pub(super) fn replace_quantity(
 
 /// CR 614.6, 616.1: whether every order of `eligible` has one outcome that
 /// nobody declines, and which applies then.
-fn free_choice(member: &QuantityMember<'_>, eligible: &[&LiveReplacement<'_>]) -> Option<usize> {
+fn free_choice(member: &QuantityMember<'_>, eligible: &[&ActiveReplacement<'_>]) -> Option<usize> {
     if (eligible.iter()).any(|rule| rule.replacement.then.is_some() || rule.replacement.optional) {
         return (eligible.len() == 1 && !eligible[0].replacement.optional).then_some(0);
     }
     // CR 119.10: a gain replaced by nothing cannot be increased. Every order
     // with a skip ends at zero.
-    let skip = |rule: &&LiveReplacement<'_>| rule.replacement.change == EventChange::Nothing;
+    let skip = |rule: &&ActiveReplacement<'_>| rule.replacement.change == EventChange::Nothing;
     if matches!(member, QuantityMember::GainLife { .. })
         && let Some(skip) = eligible.iter().position(skip)
     {
         return Some(skip);
     }
     let first = quantity_change(eligible[0]);
-    let commute = |rule: &&LiveReplacement<'_>| match (quantity_change(rule), first) {
+    let commute = |rule: &&ActiveReplacement<'_>| match (quantity_change(rule), first) {
         (Some(Some(a)), Some(Some(b))) => a.commutes_with(b),
         (a, b) => a == b,
     };
@@ -644,7 +646,7 @@ fn order_request(
     member: &QuantityMember<'_>,
     amount: &Quantity,
     applied: Vec<ReplacementKey>,
-    eligible: &[&LiveReplacement<'_>],
+    eligible: &[&ActiveReplacement<'_>],
 ) -> Result<OrderRequest, String> {
     let (chooser, holder, shown, detail) = match *member {
         QuantityMember::Counters {
@@ -748,9 +750,12 @@ fn settle_quantity(
             let effect = produced_by_effect || !applied.is_empty();
             // CR 614.5: what already changed this event or the one it is part of.
             let spent = || (body::lineage(txn).iter()).chain(inherited).chain(&applied);
-            let mut eligible = vec![];
+            let mut eligible: Vec<&ActiveReplacement<'_>> = vec![];
             for rule in &rules {
-                if spent().all(|key| *key != rule.key) && applies(txn, rule, &member, effect)? {
+                if spent().all(|key| *key != rule.key)
+                    && !eligible.iter().any(|other| rule.interchangeable(other))
+                    && applies(txn, rule, &member, effect)?
+                {
                     eligible.push(rule);
                 }
             }
@@ -1111,6 +1116,18 @@ fn offered_effect(txn: &RulesTxn, key: &ReplacementKey) -> Result<Candidate<Rule
     })
 }
 fn record_quantity(txn: &mut RulesTxn, application: QuantityApplication) {
+    // CR 614.11: "the next time" is used up.
+    let used = |effect: &effects::ResolvedEffect| {
+        let key = ReplacementKey::Effect {
+            effect: EffectKey::Resolved { id: effect.id },
+        };
+        matches!(&effect.kind, ResolvedEffectKind::Replacement { replacement, .. }
+            if replacement.uses == ReplacementUses::Next)
+            && application.applied.contains(&key)
+    };
+    if txn.state.rules.effects.iter().any(used) {
+        txn.rules_mut().effects.retain(|effect| !used(effect));
+    }
     // Counter settlement checks the committed amount even if no quantity
     // replacement applied. The trace still projects replacement lineage.
     if application.counter.is_some() || !application.applied.is_empty() {

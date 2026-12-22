@@ -47,6 +47,20 @@ fn disagrees() -> Failure {
     )
 }
 
+fn granted_permission(effect: &ast::Effect) -> Option<&ast::CardPlayInstruction> {
+    match effect {
+        ast::Effect::GrantPlayPermission(x) => Some(&x.permission),
+        _ => None,
+    }
+}
+
+fn static_permission(effect: &ast::StaticEffect) -> Option<&ast::CardPlayInstruction> {
+    match effect {
+        ast::StaticEffect::PlayPermission(x) => Some(&x.permission),
+        _ => None,
+    }
+}
+
 /// The block's own words, lowercased: no reminder text, no quoted ability.
 fn rules_text(line: &str) -> String {
     let mut out = String::new();
@@ -443,37 +457,42 @@ impl Carriers {
             }
             // CR 609.4b: the permission's mana spending prints its own "may".
             let permission = match node {
-                ast::AbilityNode::Effect(ast::Effect::GrantPlayPermission(x)) => {
-                    Some(&x.permission)
-                }
-                ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermission(x)) => {
-                    Some(&x.permission)
-                }
+                ast::AbilityNode::Effect(x) => granted_permission(x),
+                ast::AbilityNode::StaticEffect(x) => static_permission(x),
                 _ => None,
             };
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
                 clauses.push((payment, PrintedClause::May));
             }
+            // A fronted "may" applies to the whole group of permissions for
+            // one player from one zone. Keep all other clauses.
+            let (at, group): (_, Vec<_>) = match node {
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) => {
+                    ("effects", (group.effects.iter()).map(static_permission).collect())
+                }
+                ast::AbilityNode::Effect(ast::Effect::Simultaneous(group)) => {
+                    ("steps", (group.steps.iter()).map(granted_permission).collect())
+                }
+                _ => ("", vec![]),
+            };
+            if let [Some(first), rest @ ..] = group.as_slice()
+                && rest.iter().all(|x| {
+                    x.is_some_and(|x| x.who == first.who && x.from == first.from)
+                })
+            {
+                let repeated: Vec<_> = (1..group.len())
+                    .map(|i| format!("{path}/{at}/{i}/permission"))
+                    .collect();
+                clauses.retain(|(at, clause)| {
+                    !matches!(clause, PrintedClause::May) || !repeated.contains(at)
+                });
+            }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
             // window on each prohibition of the group. It is printed once,
             // so only the first carries it; windows that differ each count.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) = node {
-                // A fronted “may” applies to the whole group of permissions
-                // for one player from one zone. Keep all other clauses.
-                if let [ast::StaticEffect::PlayPermission(first), rest @ ..] = group.effects.as_slice()
-                    && !rest.is_empty()
-                    && rest.iter().all(|member| matches!(member, ast::StaticEffect::PlayPermission(x)
-                        if x.permission.who == first.permission.who && x.permission.from == first.permission.from))
-                {
-                    let repeated: Vec<_> = (1..group.effects.len())
-                        .map(|i| format!("{path}/effects/{i}/permission"))
-                        .collect();
-                    clauses.retain(|(at, clause)| {
-                        !matches!(clause, PrintedClause::May) || !repeated.contains(at)
-                    });
-                }
                 let windows: Vec<_> = group
                     .effects
                     .iter()

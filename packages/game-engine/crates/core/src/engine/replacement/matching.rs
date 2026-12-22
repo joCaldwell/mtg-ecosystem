@@ -1,7 +1,9 @@
 //! CR 604.1, 611.2a, 611.3a, 614.1: which replacement effects exist. Every
 //! kind of event reads its static and installed effects here.
 use super::*;
-use mtg_contracts::kir::{Pred, ReplacedKind, Replacement, Scope, StaticRule};
+use mtg_contracts::kir::{
+    PlayerExpr, Pred, Ref, ReplacedKind, Replacement, ReplacementUses, Scope, StaticRule,
+};
 
 /// One functioning static rule of a permanent.
 #[derive(Clone, Copy)]
@@ -11,14 +13,13 @@ pub(in crate::engine) struct LiveRule<'a> {
     pub(in crate::engine) rule: &'a StaticRule,
 }
 
-/// One functioning static replacement, and who controls its source.
+/// One functioning static replacement.
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct LiveReplacement<'a> {
     pub(in crate::engine) key: ReplacementKey,
     pub(in crate::engine) holder: &'a Object,
     pub(in crate::engine) source: ObjectId,
     pub(in crate::engine) ability: u32,
-    pub(in crate::engine) controller: PlayerId,
     pub(in crate::engine) replacement: &'a Replacement,
 }
 
@@ -32,10 +33,135 @@ impl<'a> LiveReplacement<'a> {
             holder: live.holder,
             source: live.holder.id,
             ability: live.ability,
-            controller: live.holder.controller,
             replacement,
         })
     }
+}
+
+/// Whose "you" and names a replacement effect is read with.
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum Reader<'a> {
+    /// CR 611.3a: a static ability of this permanent, read as it is now.
+    Static(&'a Object),
+    /// CR 608.2h, 611.2c: an installed effect's "you", and what it named as
+    /// it was created.
+    Installed { you: PlayerId, bound: &'a Bindings },
+}
+
+impl Reader<'_> {
+    pub(in crate::engine) fn you(self) -> PlayerId {
+        match self {
+            Self::Static(holder) => holder.controller,
+            Self::Installed { you, .. } => you,
+        }
+    }
+
+    /// Whether `player` is one of those the effect means by `who`.
+    pub(in crate::engine) fn player_in(
+        self,
+        txn: &RulesTxn,
+        who: &PlayerExpr,
+        player: PlayerId,
+    ) -> bool {
+        if let (Self::Installed { bound, .. }, PlayerExpr::Is { who }) = (self, who) {
+            return bound.player(who) == Some(player);
+        }
+        txn.static_player(who, self.you(), player)
+    }
+
+    /// Whether the permanent `object`, as it is now, is in `scope`.
+    pub(in crate::engine) fn permanent_now(
+        self,
+        txn: &RulesTxn,
+        scope: &Scope,
+        object: ObjectId,
+    ) -> Result<bool, String> {
+        match self {
+            Self::Static(holder) => txn.declaration_scope(scope, holder, object),
+            Self::Installed { you, bound } => {
+                let controller = txn.current(object)?.controller;
+                match unnamed_rest(scope, bound, controller, |of| bound.names(of, object)) {
+                    Some(rest) => txn.holder_matches(&rest, effects::Holder::resolved(you), object),
+                    None => Ok(false),
+                }
+            }
+        }
+    }
+}
+
+/// CR 608.2h, 611.2c: what an installed effect's `scope` still asks of an
+/// object that `controller` controls; none if the effect named other objects,
+/// which `named` tells, or another player's.
+pub(in crate::engine) fn unnamed_rest(
+    scope: &Scope,
+    bound: &Bindings,
+    controller: PlayerId,
+    named: impl FnOnce(&Ref) -> bool,
+) -> Option<Pred> {
+    let rest = match scope.named() {
+        Some((of, rest)) if named(of) => Pred(rest.to_vec()),
+        Some(_) => return None,
+        None => scope.filter()?.into_owned(),
+    };
+    scope
+        .controllers()
+        .all(|who| bound.player(who) == Some(controller))
+        .then(|| rest.without_named_controllers())
+}
+
+/// One replacement effect that exists now: a functioning static ability's or
+/// one an instruction created.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ActiveReplacement<'a> {
+    pub(in crate::engine) key: ReplacementKey,
+    pub(in crate::engine) reader: Reader<'a>,
+    pub(in crate::engine) source: ObjectId,
+    pub(in crate::engine) replacement: &'a Replacement,
+}
+
+impl ActiveReplacement<'_> {
+    /// Whether either could be the one used up: "the next time" effects of
+    /// one source that say the same.
+    pub(in crate::engine) fn interchangeable(&self, other: &Self) -> bool {
+        match (self.reader, other.reader) {
+            (Reader::Installed { you: a, bound: x }, Reader::Installed { you: b, bound: y }) => {
+                self.replacement.uses == ReplacementUses::Next
+                    && (a, x, self.source, self.replacement)
+                        == (b, y, other.source, other.replacement)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Every effect that replaces events of these `kinds`: the static abilities
+/// in instance order, then the installed effects by age.
+pub(in crate::engine) fn active_replacements<'t>(
+    txn: &'t RulesTxn,
+    kinds: &[ReplacedKind],
+) -> Result<Vec<ActiveReplacement<'t>>, String> {
+    let printed = live_replacements(txn, kinds)?
+        .into_iter()
+        .map(|live| ActiveReplacement {
+            key: live.key,
+            reader: Reader::Static(live.holder),
+            source: live.source,
+            replacement: live.replacement,
+        });
+    let installed = installed_replacements(txn)
+        .filter(|(_, replacement, _)| kinds.contains(&replacement.event.kind()))
+        .map(|(effect, replacement, bound)| ActiveReplacement {
+            key: ReplacementKey::Effect {
+                effect: EffectKey::Resolved { id: effect.id },
+            },
+            reader: Reader::Installed {
+                you: effect.origin.controller,
+                bound,
+            },
+            source: effect.origin.source,
+            replacement,
+        });
+    Ok(printed.chain(installed).collect())
 }
 
 /// The battlefield statics `watches` selects whose condition holds, by

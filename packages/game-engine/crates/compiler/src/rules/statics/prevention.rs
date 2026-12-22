@@ -5,7 +5,7 @@ use super::*;
 /// CR 609.7a: the source of damage a static damage rule names: the static's
 /// own permanent, the permanent it is attached to, or every matching source,
 /// read from its damage-time facts. "Source" is no characteristic.
-fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
+pub(super) fn damage_source_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
     use ast::ObjectRef as R;
     match what {
         R::This(x) if x.noun != "spell" && crate::references::names_source(what) => {

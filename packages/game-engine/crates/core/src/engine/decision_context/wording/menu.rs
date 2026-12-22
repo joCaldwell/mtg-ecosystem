@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent,
+    EventChange, FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
     SearchSpec, SelectionZone, ZoneExpr,
 };
 
@@ -391,8 +391,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             },
         }
         .into(),
-        Verb::InstallReplacement { replacement, .. } => match replacement.event {
-            ReplacedEvent::Damage(_) => "Prevent damage",
+        Verb::InstallReplacement { replacement, .. } => match replacement.change {
+            EventChange::Prevent { .. } => "Prevent damage",
             _ => return None,
         }
         .into(),

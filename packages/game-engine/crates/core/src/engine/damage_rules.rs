@@ -14,7 +14,7 @@ use mtg_contracts::kir::{
     DamageEvent, DamageKindFilter, EventChange, EventRecipients, PlayerExpr, Pred,
     PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses, Scope, StaticRule,
 };
-use replacement::{Bindings, Bound, LiveRule};
+use replacement::{Bindings, Bound, LiveRule, Reader, unnamed_rest};
 
 fn kind_matches(filter: DamageKindFilter, kind: DamageKind) -> bool {
     match filter {
@@ -255,24 +255,8 @@ fn damage_sources(
     Ok(sources)
 }
 
-/// Whose names and facts a damage effect's event is read with.
-#[derive(Clone, Copy)]
-enum Reader<'a> {
-    /// CR 611.3a: a static ability of this permanent, read as it is now.
-    Static(&'a Object),
-    /// CR 608.2h, 611.2c: an installed effect's "you", and what it named as
-    /// it was created.
-    Installed { you: PlayerId, bound: &'a Bindings },
-}
-
+/// What a damage effect reads besides what every replacement does.
 impl Reader<'_> {
-    fn you(self) -> PlayerId {
-        match self {
-            Self::Static(holder) => holder.controller,
-            Self::Installed { you, .. } => you,
-        }
-    }
-
     /// Whether `object`, whose characteristics are `facts`, is in `scope`.
     fn reads(self, txn: &RulesTxn, scope: &Scope, object: ObjectId, facts: &ObjectBefore) -> bool {
         let fits =
@@ -282,21 +266,19 @@ impl Reader<'_> {
                 Scope::Source => same_incarnation(object, holder.id),
                 Scope::Matching { filter, .. } => fits(filter, Some(holder.id)),
             },
-            Self::Installed { bound, .. } => match scope.named() {
-                Some((of, rest)) => {
-                    let named = match bound.get(of) {
-                        Some(Bound::One {
-                            entity: TargetEntity::Object { object: named },
-                        }) => same_incarnation(*named, object),
-                        Some(Bound::Objects { objects }) => {
-                            objects.iter().any(|named| same_incarnation(*named, object))
-                        }
-                        _ => false,
-                    };
-                    named && (rest.is_empty() || fits(&Pred(rest.to_vec()), None))
-                }
-                None => scope.filter().is_some_and(|filter| fits(&filter, None)),
-            },
+            Self::Installed { bound, .. } => {
+                let named = |of: &Ref| match bound.get(of) {
+                    Some(Bound::One {
+                        entity: TargetEntity::Object { object: named },
+                    }) => same_incarnation(*named, object),
+                    Some(Bound::Objects { objects }) => {
+                        objects.iter().any(|named| same_incarnation(*named, object))
+                    }
+                    _ => false,
+                };
+                unnamed_rest(scope, bound, facts.controller, named)
+                    .is_some_and(|rest| rest.is_empty() || fits(&rest, None))
+            }
         }
     }
 
@@ -316,13 +298,6 @@ impl Reader<'_> {
                 Ok(self.reads(txn, scope, object, &txn.object_before(object)?))
             }
         }
-    }
-
-    fn player_in(self, txn: &RulesTxn, who: &PlayerExpr, player: PlayerId) -> bool {
-        if let (Self::Installed { bound, .. }, PlayerExpr::Is { who }) = (self, who) {
-            return bound.player(who) == Some(player);
-        }
-        txn.static_player(who, self.you(), player)
     }
 
     /// CR 301.5f, 303.4m, 614.9: whom a redirection names.

@@ -185,3 +185,48 @@ fn move_filters_and_private_library_top_permissions() {
         ),
     ]);
 }
+
+/// CR 611.2a, 614.1a: replacement effects a resolving spell or ability
+/// creates for a time.
+#[test]
+fn created_replacements_last_as_long_as_stated() {
+    const WHIP: &str = record!("53987a39-c18c-4c13-b1ea-fd1b2a369f9e");
+    const WHIP_BOARD: &str = "any; 0B Whip of Erebos; 0G Grizzly Bears; 0H Unsummon; 0B Swamp*4; 0B Island; libs Island*5";
+    run_cases(&[
+        (
+            "CR 614.6: the returned creature is exiled wherever it would go",
+            &[WHIP],
+            WHIP_BOARD,
+            "use 0 t=1 pay=3..=6; settle; chk zone 1=B; chk has_kw 1=Haste; restore; play 2 t=1 pay=7",
+            "zone 1=E; zone 2=G0",
+        ),
+        (
+            "CR 603.7c: the delayed exile follows the same creature",
+            &[WHIP],
+            WHIP_BOARD,
+            "use 0 t=1 pay=3..=6; settle; to End; settle",
+            "zone 1=E",
+        ),
+        (
+            "CR 305.1, 614.6: lands and spells from your graveyard; your cards are exiled, others' are not",
+            &[record!("322f0459-f394-44f0-977b-55fd0cbe0712")],
+            "any; 0H Yawgmoth's Will; 0G Forest; 0G Lightning Bolt; 1B Grizzly Bears; 0B Swamp*3; 0B Mountain; libs Island*5",
+            "play 0 pay=4..=6; settle; chk zone 0=E; land 1; req; restore; cast 2; t 3; pay 7; settle",
+            "zone 1=B; zone 2=E; zone 3=G1",
+        ),
+        (
+            "CR 120.4b, 500.7: damage to that player and their permanents, until your next turn",
+            &[record!("585eb5bc-5a3d-44d8-b593-1ff0d67f96a7")],
+            "any; 0B Lightning, Army of One; 0H Lightning Bolt*4; 1B Colossal Dreadmaw; 2B Colossal Dreadmaw; 0B Mountain*4; libs Island*9",
+            "atk 0->1; blk -; to Main2; chk life 1=37; play 1 t=p1 pay=7; chk life 1=31; play 2 t=6 pay=8; chk dmg 6=3; next_turn; pass 3; play 3 t=5 pay=9; chk zone 5=G1; to_turn 0; play 4 t=p1 pay=10",
+            "life 1=28",
+        ),
+        (
+            "CR 614.11, 615.8: only the next draw is replaced",
+            &[record!("f1fad5ab-d087-4912-b1b9-42733fa34707"), record!("36cd2364-d113-47d1-b2c4-b088d9eb88dd")],
+            "any; 0B Words of Worship; 0B Plains; 0B Island; 0H Brainstorm; libs Island*9",
+            "use 0 pay=1; settle; cast 3; pay 2; choice",
+            "life 0=45; hand 0=2",
+        ),
+    ]);
+}

@@ -482,7 +482,7 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::MoveZone(action) => move_zone::lower(cx, action),
         E::ExileUntil(e) => exile::lower_until(cx, e),
         E::Discover(e) => exile::discover(cx, e),
-        E::CreateReplacement(e) => play_card::lower_move_exile(cx, e),
+        E::CreateReplacement(e) => replacement::lower(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::ShuffleIntoLibrary(e) => {

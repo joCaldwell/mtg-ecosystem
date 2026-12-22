@@ -85,7 +85,11 @@ pub enum ReplacedEvent {
         object: Scope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<ZoneExpr>,
-        to: ZoneExpr,
+        /// None: wherever else it would go, as in "if it would leave the
+        /// battlefield, exile it instead of putting it anywhere else"
+        /// (CR 702.84a).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<ZoneExpr>,
         /// CR 702.35a: the move is replaced only when this event causes it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<MoveCause>,
@@ -189,28 +193,38 @@ impl ReplacedEvent {
     /// identity, each once, which an installed effect binds as it is
     /// created. What the event itself supplies is never among them.
     pub fn named(&self) -> Vec<Ref> {
-        let player = match self {
-            Self::Damage(DamageEvent { to: Some(on), .. }) | Self::PutCounters { on, .. } => {
-                on.players.as_ref()
+        let mut named = vec![];
+        let mut name = |of: &Ref| {
+            if !named.contains(of) {
+                named.push(*of);
             }
+        };
+        for (object, _) in self.scopes().into_iter().filter_map(Scope::named) {
+            name(object);
+        }
+        for player in self.players() {
+            if let PlayerExpr::Is { who } = player {
+                name(who);
+            }
+        }
+        for who in self.scopes().into_iter().flat_map(Scope::controllers) {
+            name(who);
+        }
+        named
+    }
+
+    /// The players the event watches: whom it happens to, then who does it.
+    pub fn players(&self) -> impl Iterator<Item = &PlayerExpr> {
+        let (to, by) = match self {
+            Self::Damage(DamageEvent { to: Some(on), .. }) => (on.players.as_ref(), None),
+            Self::PutCounters { on, by, .. } => (on.players.as_ref(), by.as_ref()),
             Self::GainLife { player }
             | Self::LoseLife { player }
             | Self::Mill { player }
-            | Self::DrawCard { player, .. } => Some(player),
-            _ => None,
+            | Self::DrawCard { player, .. } => (Some(player), None),
+            _ => (None, None),
         };
-        let mut named = vec![];
-        for (object, _) in self.scopes().into_iter().filter_map(Scope::named) {
-            if !named.contains(object) {
-                named.push(*object);
-            }
-        }
-        if let Some(PlayerExpr::Is { who }) = player
-            && !named.contains(who)
-        {
-            named.push(*who);
-        }
-        named
+        to.into_iter().chain(by)
     }
 }
 
@@ -415,9 +429,11 @@ impl Replacement {
         named
     }
 
-    /// CR 614.1a, 700.4: "if [it] would die this turn, exile it instead":
-    /// the subject of an installed redirect from the battlefield.
-    pub fn battlefield_exile(&self) -> Option<&Scope> {
+    /// CR 614.1a: the objects an installed effect exiles instead of letting
+    /// them move, and the move it watches: "if [it] would die this turn" or
+    /// "if it would leave the battlefield" (CR 700.4, 702.84a), or "if a card
+    /// would be put into your graveyard from anywhere this turn".
+    pub fn exiled_instead(&self) -> Option<(&Scope, Option<&ZoneExpr>, Option<&ZoneExpr>)> {
         match self {
             Self {
                 event:
@@ -428,8 +444,8 @@ impl Replacement {
                                 zone: ZoneExpr::Battlefield,
                                 ..
                             },
-                        from: Some(ZoneExpr::Battlefield),
-                        to: ZoneExpr::Graveyards,
+                        from,
+                        to,
                         cause: None,
                     },
                 change:
@@ -444,7 +460,7 @@ impl Replacement {
                 then: None,
                 optional: false,
                 uses: ReplacementUses::Each,
-            } if counters.is_empty() => Some(object),
+            } if counters.is_empty() => Some((object, from.as_ref(), to.as_ref())),
             _ => None,
         }
     }

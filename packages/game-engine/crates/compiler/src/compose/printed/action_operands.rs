@@ -402,13 +402,18 @@ fn instruction_start(words: &[&str]) -> usize {
         _ => 0,
     };
     // A certified sentence or nested instruction can begin with its own
-    // condition, quantifier or delayed trigger header.
+    // condition, quantifier, delayed trigger or replaced event, itself after
+    // a duration.
+    let lead = match &words[lead..] {
+        ["until", "end", "of", "turn", ",", "if", ..] => lead + 5,
+        _ => lead,
+    };
     if matches!(
         &words[lead..],
         [
             "if" | "unless" | "for" | "at" | "when" | "whenever" | "otherwise",
             ..
-        ]
+        ] | ["the", "next", "time", ..]
     ) {
         let start = words[lead..]
             .iter()

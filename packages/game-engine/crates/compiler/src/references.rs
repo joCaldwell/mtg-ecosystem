@@ -904,14 +904,14 @@ pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
 /// The instructions from `from` on were joined into the one instruction at
 /// `from`: a step lowered to one of them now lies inside it, so it is no
 /// longer an instruction of its own.
-pub(crate) fn joined(from: usize) {
+pub(crate) fn joined(from: usize, ends: usize) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
             let Table {
                 lowered, joined, ..
             } = table;
             lowered.retain(|step, instruction| {
-                if *instruction < from {
+                if !(from..ends).contains(instruction) {
                     return true;
                 }
                 joined.insert(step.clone(), (from, *instruction - from));

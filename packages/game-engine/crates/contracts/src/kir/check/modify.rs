@@ -14,17 +14,9 @@ impl VerbDesc for Modify {
                     walk.audit_resolved_move(replacement, until)?;
                 }
                 walk.replaced_names(&replacement.named())?;
-                match &replacement.event {
-                    ReplacedEvent::Damage(DamageEvent {
-                        to:
-                            Some(EventRecipients {
-                                players: Some(players),
-                                ..
-                            }),
-                        ..
-                    }) if !matches!(players, PlayerExpr::Is { .. }) => walk.player(players),
-                    _ => Ok(()),
-                }
+                (replacement.event.players())
+                    .filter(|player| !matches!(player, PlayerExpr::Is { .. }))
+                    .try_for_each(|player| walk.player(player))
             }
             Verb::Attach { what, to } => {
                 walk.expect(what, &[RefKind::Object, RefKind::Pool], "attachment")?;
@@ -231,7 +223,11 @@ impl VerbDesc for Modify {
                     (ReplacedEvent::Move { .. }, _) => Capability::ResolvedMoveReplacementV1,
                     // CR 615.7: a damage-budget shield.
                     (_, ReplacementUses::Amount { .. }) => Capability::DamageBudgetPreventionV1,
-                    _ => Capability::DamagePreventionV1,
+                    (ReplacedEvent::Damage(_), _) => match &replacement.change {
+                        EventChange::Amount { .. } => Capability::StaticDamageReplacementV1,
+                        _ => Capability::DamagePreventionV1,
+                    },
+                    _ => Capability::QuantityReplacementV1,
                 });
                 if let Some(body) = &replacement.then {
                     out.extend(node_capabilities(body));
@@ -518,7 +514,7 @@ impl Walk<'_, '_> {
     }
 
     /// CR 611.2a, 614.1, 615.1: the replacement effects an instruction may
-    /// create, all lasting this turn.
+    /// create.
     fn audit_installed_replacement(
         &self,
         replacement: &Replacement,
@@ -558,64 +554,182 @@ impl Walk<'_, '_> {
                     _ => unaudited("regeneration recipient"),
                 }
             }
-            _ => unaudited("installed replacement"),
+            _ => return self.audit_installed_count(replacement, until),
         }
         .map(|()| Tiers::ALL)
     }
 
+    /// CR 614.1a, 614.6: "if you would gain life this turn, [that much]
+    /// changes instead", or the instructions that happen instead of the next
+    /// such event (CR 614.11).
+    fn audit_installed_count(
+        &self,
+        replacement: &Replacement,
+        until: &Until,
+    ) -> Result<Tiers, KirError> {
+        let Replacement {
+            event,
+            change,
+            then,
+            uses,
+            ..
+        } = replacement;
+        let watched = match event {
+            // One mana ability can settle before anyone could be asked.
+            ReplacedEvent::ProduceMana => false,
+            // CR 111.2: the effect's controller creates the tokens it counts.
+            ReplacedEvent::CreateTokens { .. } => matches!(
+                change,
+                EventChange::Tokens {
+                    change: TokenChange::Multiply { .. }
+                }
+            ),
+            ReplacedEvent::PutCounters { on, .. } => match &on.permanents {
+                None => on.players.is_some(),
+                Some(scope) => self.installed_scope(scope, false, |rest| {
+                    super::super::statics::declaration_pred_valid(rest)
+                })?,
+            },
+            _ => true,
+        };
+        let used = match uses {
+            ReplacementUses::Each => true,
+            ReplacementUses::Next => matches!(event, ReplacedEvent::DrawCard { .. }),
+            ReplacementUses::Amount { .. } => false,
+        };
+        if !watched
+            || !used
+            || !lasts_a_while(until)
+            || then.is_some() && *change != EventChange::Nothing
+            || !super::super::statics::counted_change(event, change).map_err(KirError::Unaudited)?
+        {
+            return unaudited("installed replacement");
+        }
+        for player in event.players() {
+            if !self.replaced_player(player)? {
+                return unaudited("installed replacement player");
+            }
+        }
+        self.audit_body(replacement)
+    }
+
+    /// CR 608.2h, 611.2c: whose events an installed effect watches: "you",
+    /// your opponents, everyone's, or those of a player it names as it is
+    /// created.
+    fn replaced_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
+        Ok(match player {
+            PlayerExpr::EachPlayer => true,
+            PlayerExpr::Is {
+                who: Ref::Target { slot },
+            } => matches!(
+                self.domain(*slot)?,
+                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+            ),
+            PlayerExpr::Is {
+                who: Ref::EventPlayer { .. },
+            } => true,
+            player => {
+                let context = self.env.context;
+                *player == PlayerExpr::you(context) || *player == PlayerExpr::opponents(context)
+            }
+        })
+    }
+
+    /// CR 614.6, 615.5, 615.12: the instructions that happen instead, or
+    /// after what is left of the event.
+    fn audit_body(&self, replacement: &Replacement) -> Result<Tiers, KirError> {
+        let Some(body) = &replacement.then else {
+            return Ok(Tiers::ALL);
+        };
+        crate::kir::tiers::validate_body(replacement, self.env.source_zone)
+            .map_err(KirError::Unaudited)?;
+        let event = replacement.body_event();
+        let env = Env {
+            context: Context::Triggered,
+            source_zone: self.env.source_zone,
+            targets: &[],
+            event: event.as_ref(),
+            in_combat: false,
+            linked_costs: &[],
+            linked_type: false,
+            aura: false,
+            granted: false,
+            announced_x: false,
+            divided: false,
+            single_cost_object: false,
+            exiles_graveyard_source: false,
+            chosen_counter_removal: false,
+        };
+        Ok(check(body, &env)?.tiers)
+    }
+
+    /// CR 614.1a, 702.84a: objects that would move this turn are exiled
+    /// instead; or one that is named, for as long as it stays there.
     fn audit_resolved_move(
         &self,
         replacement: &Replacement,
         until: &Until,
     ) -> Result<(), KirError> {
-        if !self.scan && (self.env.context != Context::Spell || *until != Until::EndOfTurn) {
-            return unaudited("resolving move replacement context or duration");
-        }
-        let Some(subject) = replacement.battlefield_exile() else {
+        let Some((subject, from, to)) = replacement.exiled_instead() else {
             return unaudited("resolving move replacement scope or destination");
         };
+        let named = subject.named();
+        if *until != Until::EndOfTurn && !(*until == Until::Indefinite && named.is_some()) {
+            return unaudited("resolving move replacement duration");
+        }
         if self.scan {
             return Ok(());
         }
-        match subject.named() {
-            Some((Ref::Target { slot }, [])) => self.audit_moved_target(*slot),
+        let you = PlayerExpr::static_controller();
+        match (from, to) {
+            (Some(ZoneExpr::Battlefield), None | Some(ZoneExpr::Graveyards)) => {}
+            // CR 400.6: "from anywhere" reads the card where it is.
+            (None, Some(graveyard))
+                if (*graveyard == ZoneExpr::Graveyards
+                    || matches!(graveyard, ZoneExpr::Graveyard { of } if *of == you))
+                    && named.is_none()
+                    && subject
+                        .filter()
+                        .is_some_and(|filter| super::super::statics::move_subject(&filter)) =>
+            {
+                return Ok(());
+            }
+            _ => return unaudited("resolving move replacement zones"),
+        }
+        match named {
             Some((
                 Ref::StepResult {
                     step,
                     role: StepRole::Objects,
                 },
                 rest,
-            )) => self.audit_damaged_this_way(*step, &Pred(rest.to_vec())),
-            _ => audit_plain_facts(&subject.filter().expect("a matching scope")),
+            )) => self.audit_moved_result(*step, &Pred(rest.to_vec())),
+            Some((what, [])) if self.damage_object(what, true)? => Ok(()),
+            Some(_) => unaudited("resolving move replacement needs one permanent"),
+            None => audit_plain_facts(&subject.filter().expect("a matching scope")),
         }
     }
 
-    /// CR 608.2c: "dealt damage this way" names what an earlier damage step
-    /// of this sequence hit.
-    fn audit_damaged_this_way(&self, step: u32, rest: &Pred) -> Result<(), KirError> {
-        if !matches!(self.steps.get(step as usize), Some(Some(producer))
-            if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
-        {
-            return unaudited("\"this way\" requires a damage result");
-        }
-        audit_plain_facts(rest)
-    }
-
-    fn audit_moved_target(&self, slot: u32) -> Result<(), KirError> {
-        let [target] = self.env.targets else {
-            return unaudited("resolving move replacement needs one permanent target");
+    /// CR 608.2c: what an earlier step of this sequence dealt damage to
+    /// ("dealt damage this way") or put onto the battlefield ("it").
+    fn audit_moved_result(&self, step: u32, rest: &Pred) -> Result<(), KirError> {
+        let dealt = |producer: &StepProducer| {
+            (producer.signature).is_some_and(|s| s.verb == EvaluatedVerb::Damage)
         };
-        if target.slot != slot
-            || target.announcement.optional
-            || !matches!(
-                target.domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            )
-        {
-            return unaudited("resolving move replacement needs one required permanent target");
+        match self.steps.get(step as usize) {
+            Some(Some(producer))
+                if dealt(producer) || producer.result_zone == Some(ResultZone::Battlefield) =>
+            {
+                audit_plain_facts(rest)
+            }
+            _ => unaudited("a moved result needs damage or an entry"),
         }
-        Ok(())
     }
+}
+
+/// CR 611.2a: a turn-long effect or one "until your next turn".
+fn lasts_a_while(until: &Until) -> bool {
+    matches!(until, Until::EndOfTurn | Until::ControllerNextTurn)
 }
 
 /// What a lasting effect reads of an object as its event would happen.
@@ -1235,7 +1349,7 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<Tiers, KirError> {
         let shape = || KirError::Unaudited("installed damage replacement".into());
-        if *until != Until::EndOfTurn {
+        if !lasts_a_while(until) {
             return unaudited("installed damage replacement duration");
         }
         let has_body = replacement.then.is_some();
@@ -1267,6 +1381,14 @@ impl Walk<'_, '_> {
                         to => self.damage_object(to, true)?,
                     }
             }
+            EventChange::Amount { change } => {
+                !has_body
+                    && !event.each_source
+                    && !event.each_recipient
+                    && replacement.uses == ReplacementUses::Each
+                    && !matches!(change, crate::QuantityModification::Subtract { .. })
+                    && change.validate().is_ok()
+            }
             _ => false,
         };
         if !shaped {
@@ -1288,19 +1410,8 @@ impl Walk<'_, '_> {
             // CR 115.4: one announced player or permanent is both halves.
             let announced = to.announced().filter(|_| to.players.is_some());
             let players = match &to.players {
-                None | Some(PlayerExpr::EachPlayer) => true,
-                Some(PlayerExpr::Is {
-                    who: Ref::Target { slot },
-                }) => {
-                    announced == Some(*slot)
-                        || to.permanents.is_none()
-                            && matches!(
-                                self.domain(*slot)?,
-                                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                            )
-                }
-                Some(PlayerExpr::Is { who }) => *who == Ref::controller(self.env.context),
-                _ => false,
+                None => true,
+                Some(player) => announced.is_some() || self.replaced_player(player)?,
             };
             let permanents = match &to.permanents {
                 None => to.players.is_some(),
@@ -1310,30 +1421,7 @@ impl Walk<'_, '_> {
                 return Err(shape());
             }
         }
-        // CR 615.5, 615.12: the rest of the effect.
-        let Some(body) = &replacement.then else {
-            return Ok(Tiers::ALL);
-        };
-        crate::kir::tiers::validate_body(replacement, self.env.source_zone)
-            .map_err(KirError::Unaudited)?;
-        let event = replacement.body_event();
-        let env = Env {
-            context: Context::Triggered,
-            source_zone: self.env.source_zone,
-            targets: &[],
-            event: event.as_ref(),
-            in_combat: false,
-            linked_costs: &[],
-            linked_type: false,
-            aura: false,
-            granted: false,
-            announced_x: false,
-            divided: false,
-            single_cost_object: false,
-            exiles_graveyard_source: false,
-            chosen_counter_removal: false,
-        };
-        Ok(check(body, &env)?.tiers)
+        self.audit_body(replacement)
     }
 
     /// One object an installed damage effect names (CR 608.2h, 609.7a):
@@ -1362,6 +1450,17 @@ impl Walk<'_, '_> {
     }
 
     fn installed_damage_scope(&self, scope: &Scope, entity: bool) -> Result<bool, KirError> {
+        self.installed_scope(scope, entity, damage_source_pred_valid)
+    }
+
+    /// CR 608.2h: the permanents an installed effect watches: one it names,
+    /// those of a player it names, and what `readable` says about them.
+    fn installed_scope(
+        &self,
+        scope: &Scope,
+        entity: bool,
+        readable: impl Fn(&Pred) -> bool,
+    ) -> Result<bool, KirError> {
         let Scope::Matching {
             filter,
             member: None,
@@ -1377,10 +1476,15 @@ impl Walk<'_, '_> {
                 }
                 Pred(rest.to_vec())
             }
-            None if filter.0.is_empty() => return Ok(false),
             None => filter.clone(),
         };
-        Ok(damage_source_pred_valid(&rest) && !names_object(&rest))
+        for who in scope.controllers() {
+            if !self.replaced_player(&PlayerExpr::Is { who: *who })? {
+                return Ok(false);
+            }
+        }
+        let rest = rest.without_named_controllers();
+        Ok(readable(&rest) && !names_object(&rest))
     }
 
     fn audit_combat_rules(
@@ -1625,7 +1729,7 @@ impl Walk<'_, '_> {
                         role: StepRole::Objects,
                     },
                     rest,
-                )) => self.audit_damaged_this_way(*step, &Pred(rest.to_vec())),
+                )) => self.audit_moved_result(*step, &Pred(rest.to_vec())),
                 Some((what, [])) => self.audit_regenerate(what),
                 _ => unaudited("installed replacement ban scope"),
             },

@@ -166,7 +166,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | ast::EffectVariant76Effect::Bolster
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
-        E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
+        E::CreateReplacement(replacement) => crate::rules::creates_replacement(replacement),
         E::Variant53(status) => matches!(
             status.effect,
             ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts

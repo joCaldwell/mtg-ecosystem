@@ -257,6 +257,20 @@ pub(super) fn target_relation(target: &ast::ObjectRefTarget) -> Option<PlayerRel
         .map(|_| PlayerRelation::Owner)
 }
 
+/// The event whose replacement, a static ability's or one an instruction
+/// creates, performs the instructions `path` is in.
+fn replaced_event<'a>(
+    paths: &AbilityPaths<'a>,
+    ability: &'a ast::Ability,
+    path: &str,
+) -> Option<&'a ast::ReplacementEvent> {
+    let (step, _) = path.split_once("/replacement/replace/effects/")?;
+    match paths.effect(step) {
+        Some(ast::Effect::CreateReplacement(created)) => Some(&created.replacement.event),
+        _ => static_body(ability, path),
+    }
+}
+
 /// The replacement a static ability states, when `path` is in the
 /// instructions it performs instead.
 fn static_body<'a>(ability: &'a ast::Ability, path: &str) -> Option<&'a ast::ReplacementEvent> {
@@ -304,8 +318,9 @@ pub(super) fn affected_move(
     }
 }
 
-/// CR 608.2h, 614.1a: the player whose event the static ability replaces.
+/// CR 608.2h, 614.1a: the player whose event is replaced.
 pub(super) fn affected_player(
+    paths: &AbilityPaths<'_>,
     ability: &ast::Ability,
     affected: &ast::PlayerRefReplacementEventPlayer,
     path: &str,
@@ -314,7 +329,7 @@ pub(super) fn affected_player(
     if affected.role != ast::PlayerRefReplacementEventPlayerRole::Actor {
         return None;
     }
-    let role = match static_body(ability, path)? {
+    let role = match replaced_event(paths, ability, path)? {
         ast::ReplacementEvent::Draw(_) => Role::DrawingPlayer,
         ast::ReplacementEvent::Variant4(event)
             if event.event == ast::ReplacementEventVariant4Event::GainLife =>
@@ -656,7 +671,7 @@ impl Walker<'_> {
         }
         self.out.iter().find_map(|entry| match entry {
             RefEntry::Ref(row)
-                if row.path == subject && matches!(row.r#ref.as_ref(), ResolvedRef::Target(_)) =>
+                if row.path == subject =>
             {
                 Some(row.r#ref.as_ref().clone())
             }

@@ -21,7 +21,7 @@ fn this_turn(duration: &ast::Duration) -> Result<kir::Until, Failure> {
     }
 }
 
-fn each_or_next(occurrence: ast::EffectCreateDelayedTriggerOccurrence) -> ReplacementUses {
+pub(super) fn each_or_next(occurrence: ast::EffectCreateDelayedTriggerOccurrence) -> ReplacementUses {
     match occurrence {
         ast::EffectCreateDelayedTriggerOccurrence::Each => ReplacementUses::Each,
         ast::EffectCreateDelayedTriggerOccurrence::Next => ReplacementUses::Next,
@@ -203,7 +203,7 @@ fn object(
 
 /// The objects damage is dealt by or to: one named as the effect is created,
 /// or every one that matches as the damage would be dealt (CR 609.7b).
-fn objects(
+pub(super) fn objects(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     reject: Reject<'_>,
@@ -221,9 +221,11 @@ fn objects(
         }
         one => return object(cx, one, reject).map(Scope::one),
     };
-    Ok(Scope::matching(crate::rules::statics::source_filter(
-        filter,
-    )?))
+    let filter = match names_controller(filter) {
+        true => named_board_filter(cx, filter)?,
+        false => crate::rules::statics::source_filter(filter)?,
+    };
+    Ok(Scope::matching(filter))
 }
 
 /// CR 609.7a: a source chosen as the effect is created, or the sources it
@@ -266,8 +268,27 @@ fn source(
     Ok(chosen)
 }
 
+/// The players whose event the effect watches.
+pub(super) fn watched_player(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    reject: Reject<'_>,
+) -> Result<PlayerExpr, Failure> {
+    Ok(match who {
+        ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+        ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::AnOpponent(_) | ast::PlayerRef::EachOpponent(_) => {
+            PlayerExpr::opponents(cx.context)
+        }
+        ast::PlayerRef::TargetPlayer(_)
+        | ast::PlayerRef::TargetOpponent(_)
+        | ast::PlayerRef::ThatPlayer(_) => pilot_player(cx, who)?,
+        other => return Err(reject(&format!("to:{}", variant(other)))),
+    })
+}
+
 /// CR 120.1: the players and permanents damage would be dealt to.
-fn recipients(
+pub(super) fn recipients(
     cx: &mut StepCx<'_>,
     to: &[ast::AmountCounterCountOn],
     reject: Reject<'_>,
@@ -303,14 +324,7 @@ fn recipients(
     for item in to {
         match item {
             ast::AmountCounterCountOn::PlayerRef(who) if out.players.is_none() => {
-                out.players = Some(match &**who {
-                    ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
-                    ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-                    ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_) => {
-                        pilot_player(cx, who)?
-                    }
-                    other => return Err(reject(&format!("to:{}", variant(other)))),
-                });
+                out.players = Some(watched_player(cx, who, reject)?);
             }
             ast::AmountCounterCountOn::ObjectRef(what) if out.permanents.is_none() => {
                 out.permanents = Some(objects(cx, what, reject)?);

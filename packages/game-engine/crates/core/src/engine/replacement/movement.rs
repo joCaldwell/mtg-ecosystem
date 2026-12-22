@@ -696,7 +696,13 @@ impl<'a> Mover<'a> {
             _ => false,
         };
         let from = from.as_ref();
-        (caused && from.is_none_or(|from| fits(self.zone, from)) && fits(to, watched))
+        let arrives = match watched {
+            Some(watched) => fits(to, watched),
+            // CR 702.84a, 616.2: "anywhere else", wherever another effect
+            // already sends it.
+            None => !matches!(to, Zone::Battlefield | Zone::Exile),
+        };
+        (caused && from.is_none_or(|from| fits(self.zone, from)) && arrives)
             .then_some((object, from))
     }
 
@@ -741,7 +747,7 @@ impl<'a> Mover<'a> {
         to: Zone,
     ) -> Result<bool, String> {
         let you = effect.origin.controller;
-        let Some((object, _)) = self.proposed(replacement, Some(you), to) else {
+        let Some((object, from)) = self.proposed(replacement, Some(you), to) else {
             return Ok(false);
         };
         let filter = match object.named() {
@@ -749,6 +755,9 @@ impl<'a> Mover<'a> {
             Some((_, rest)) => std::borrow::Cow::Owned(Pred(rest.to_vec())),
             None => object.filter().ok_or("unbound move replacement")?,
         };
+        if from.is_none() {
+            return Ok(self.facts.card_or_token() && matches_subject(&filter, &self.facts)?);
+        }
         self.last_existed(&filter, effects::Holder::resolved(you))
     }
 }

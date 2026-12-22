@@ -42,7 +42,7 @@ pub enum TokenAugmentCount {
 
 /// CR 400.6, 614.1a: a zone replacement reads the proposed mover's
 /// current-zone type and card/token status. No choice or member is read.
-fn move_subject(filter: &Pred) -> bool {
+pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Type { .. } | Atom::Token | Atom::NotToken => true,
         Atom::AnyOf { alternatives } => {
@@ -60,7 +60,6 @@ pub(super) fn validate_replacement(
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> Result<bool, String> {
-    use crate::QuantityModification as Q;
     let Replacement {
         event,
         change,
@@ -83,22 +82,12 @@ pub(super) fn validate_replacement(
                 definition,
             )?);
     }
-    if *event == ReplacedEvent::ProduceMana
-        && !matches!(
-            change,
-            EventChange::Amount {
-                change: Q::Multiply { .. }
-            }
-        )
-    {
-        return Err("cell:static:replacement:mana-noncommuting".into());
-    }
     let valid = match (event, change) {
         (
             ReplacedEvent::Move {
                 object,
                 from,
-                to,
+                to: Some(to),
                 cause,
             },
             EventChange::Destination { to: instead, .. },
@@ -132,52 +121,7 @@ pub(super) fn validate_replacement(
                 && (!regeneration || replacement.regenerates_only())
                 && (*object == Scope::Source || action_scope_valid(object, definition))
         }
-        (ReplacedEvent::DrawCard { player, .. }, EventChange::Amount { change }) => {
-            on_battlefield
-                && player_is_bound(player)
-                && change.validate().is_ok()
-                && matches!(change, Q::Multiply { .. })
-        }
-        (ReplacedEvent::ProduceMana, EventChange::Amount { change }) => {
-            on_battlefield && change.validate().is_ok() && matches!(change, Q::Multiply { .. })
-        }
-        (
-            ReplacedEvent::GainLife { player } | ReplacedEvent::DrawCard { player, .. },
-            EventChange::Nothing,
-        ) => on_battlefield && player_is_bound(player),
-        (ReplacedEvent::GainLife { player }, EventChange::Amount { change }) => {
-            on_battlefield
-                && change.validate().is_ok()
-                && !matches!(change, Q::Subtract { .. })
-                && player_is_bound(player)
-        }
-        (ReplacedEvent::LoseLife { player }, EventChange::Amount { change })
-        | (ReplacedEvent::Mill { player }, EventChange::Amount { change }) => {
-            on_battlefield && change.validate().is_ok() && player_is_bound(player)
-        }
-        // Counter kinds are object counters (CR 122.1).
-        (
-            ReplacedEvent::PutCounters {
-                counter, by, on, ..
-            },
-            EventChange::Amount { change },
-        ) => {
-            on_battlefield
-                && change.validate().is_ok()
-                && counter
-                    .as_ref()
-                    .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty)
-                && by.as_ref().is_none_or(player_is_bound)
-                && counter_recipients_valid(on, definition)
-        }
-        (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
-            validate_token_change(change)?;
-            on_battlefield
-                && tokens
-                    .iter()
-                    .all(|atom| matches!(atom, Atom::Type { .. } | Atom::Subtype { .. }))
-        }
-        _ => false,
+        _ => on_battlefield && counted_change(event, change)? && counted_event(event, definition),
     };
     if !valid || (condition.is_some() && !on_battlefield) {
         return Ok(false);
@@ -200,12 +144,66 @@ pub(super) fn validate_replacement(
     }
 }
 
+/// CR 614.1a, 614.6: whether an event that has a number, or is one of many,
+/// can change like this, whoever states the effect.
+pub(in crate::kir) fn counted_change(
+    event: &ReplacedEvent,
+    change: &EventChange,
+) -> Result<bool, String> {
+    use crate::QuantityModification as Q;
+    if *event == ReplacedEvent::ProduceMana
+        && !matches!(
+            change,
+            EventChange::Amount {
+                change: Q::Multiply { .. }
+            }
+        )
+    {
+        return Err("cell:static:replacement:mana-noncommuting".into());
+    }
+    Ok(match (event, change) {
+        (ReplacedEvent::GainLife { .. } | ReplacedEvent::DrawCard { .. }, EventChange::Nothing) => {
+            true
+        }
+        (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
+            validate_token_change(change)?;
+            tokens
+                .iter()
+                .all(|atom| matches!(atom, Atom::Type { .. } | Atom::Subtype { .. }))
+        }
+        (event, EventChange::Amount { change }) => {
+            change.validate().is_ok()
+                && match event {
+                    ReplacedEvent::DrawCard { .. } | ReplacedEvent::ProduceMana => {
+                        matches!(change, Q::Multiply { .. })
+                    }
+                    ReplacedEvent::GainLife { .. } => !matches!(change, Q::Subtract { .. }),
+                    ReplacedEvent::LoseLife { .. } | ReplacedEvent::Mill { .. } => true,
+                    // Counter kinds are object counters (CR 122.1).
+                    ReplacedEvent::PutCounters { counter, .. } => counter
+                        .as_ref()
+                        .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty),
+                    _ => false,
+                }
+        }
+        _ => false,
+    })
+}
+
+/// Whether a static can watch such a counted event.
+fn counted_event(event: &ReplacedEvent, definition: &crate::Definition) -> bool {
+    event.players().all(player_is_bound)
+        && match event {
+            ReplacedEvent::PutCounters { on, .. } => counter_recipients_valid(on, definition),
+            _ => true,
+        }
+}
+
 /// CR 614.12: which permanents' and players' counters a static watches. A
 /// rule about its own source alone would also see that source enter, which no
 /// entry reads.
 fn counter_recipients_valid(on: &EventRecipients, definition: &crate::Definition) -> bool {
     (on.players.is_some() || on.permanents.is_some())
-        && on.players.as_ref().is_none_or(player_is_bound)
         && on.permanents.as_ref().is_none_or(|scope| {
             matches!(
                 scope,

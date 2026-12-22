@@ -172,17 +172,14 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                 && matches!(node, Node::Do(verb) if e.kind.produced_by(verb))
                 && match (node, &e.kind) {
                     (
-                        Node::Do(Verb::InstallReplacement {
-                            replacement,
-                            until: Until::EndOfTurn,
-                        }),
+                        Node::Do(Verb::InstallReplacement { replacement, until }),
                         ResolvedEffectKind::Replacement {
                             replacement: saved,
                             bound,
                             remaining,
                         },
                     ) => {
-                        once && e.duration.until == Until::EndOfTurn
+                        once && e.duration.until == *until
                             && if replacement.each_destroyed().is_some() {
                                 **saved == replacement.for_recipient()
                             } else {
@@ -655,8 +652,7 @@ fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
 }
 
 /// CR 400.7, 608.2h: each name of an installed replacement effect is bound
-/// to what the instruction could name, with 4 handles for each object. Only
-/// a damage effect names more than one object or captured set.
+/// to what the instruction could name, with 4 handles for each object.
 fn valid_bindings(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
@@ -664,14 +660,18 @@ fn valid_bindings(
     named: &[Ref],
     bound: &replacement::Bindings,
 ) -> bool {
-    let damage = matches!(event, ReplacedEvent::Damage(_));
+    // These bind permanents, and a permanent that left is still authentic.
+    let departs = matches!(
+        event,
+        ReplacedEvent::Destroy { .. } | ReplacedEvent::Move { .. }
+    );
     bound.cover(named)
         && effect.target_handles.len() == bound.objects().len() * 4
-        && (damage || bound.iter().filter(|binding| binding.object()).count() <= 1)
         && bound.iter().all(|binding| match &binding.to {
-            // CR 609.7a: the source a player chose.
-            replacement::Bound::Objects { objects } if damage => {
-                matches!(binding.of, Ref::BoundVar { .. })
+            // CR 609.7a: the source a player chose, or what an earlier
+            // instruction affected.
+            replacement::Bound::Objects { objects } if !departs => {
+                matches!(binding.of, Ref::BoundVar { .. } | Ref::StepResult { .. })
                     && !objects.is_empty()
                     && objects
                         .iter()
@@ -701,7 +701,7 @@ fn valid_bindings(
                     return false;
                 }
                 match event {
-                    ReplacedEvent::Damage(_) => txn.state.rules.cards.contains_key(&object.card),
+                    _ if !departs => txn.state.rules.cards.contains_key(&object.card),
                     // A regeneration shield ends as its permanent leaves.
                     ReplacedEvent::Destroy { .. } => {
                         txn.zone(*object) == Some(Zone::Battlefield)
@@ -724,16 +724,10 @@ fn valid_move_replacement_target(
     target: ObjectId,
     slot: u32,
 ) -> bool {
-    let origin = &effect.origin;
-    if origin.granted.is_some()
-        || origin.activated_ability.is_some()
-        || txn.entry(origin.stack_id).is_ok_and(|entry| {
-            !entry.kind.is_spell() || txn.bound_object_target(entry, slot as usize) != Some(&target)
-        })
-    {
-        return false;
-    }
-    valid_move_incarnation(txn, effect, target, 0)
+    let announced = txn
+        .entry(effect.origin.stack_id)
+        .map(|entry| txn.bound_object_target(entry, slot as usize) == Some(&target));
+    announced.unwrap_or(true) && valid_move_incarnation(txn, effect, target, 0)
 }
 
 fn valid_move_incarnation(
@@ -757,7 +751,7 @@ fn valid_move_incarnation(
         matches!(&record.fact, history_query::HistoryFact::Moved {
             from: Some(Zone::Battlefield), appearance, ..
         } if appearance.object == Some(target))
-            && record.turn == effect.duration.turn
+            && record.turn >= effect.duration.turn
     })
 }
 

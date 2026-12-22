@@ -100,7 +100,7 @@ pub(super) fn move_replacement(
         kir::ReplacedEvent::Move {
             object: affects,
             from: origin,
-            to,
+            to: Some(to),
             cause: None,
         },
         change,

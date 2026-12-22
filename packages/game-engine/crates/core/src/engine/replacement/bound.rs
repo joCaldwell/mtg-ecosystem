@@ -3,7 +3,8 @@
 //! players however the state changes later (CR 400.7).
 use super::*;
 use mtg_contracts::kir::{
-    PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, SetExpr, StepRole, ZoneExpr,
+    PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, ResultZone, SetExpr,
+    StepRole, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,17 +25,6 @@ pub enum Bound {
     Objects {
         objects: Vec<ObjectId>,
     },
-}
-
-impl Binding {
-    pub(in crate::engine) fn object(&self) -> bool {
-        !matches!(
-            self.to,
-            Bound::One {
-                entity: TargetEntity::Player { .. }
-            }
-        )
-    }
 }
 
 /// One entry for each name (`Replacement::named`, `ReplacedEvent::named`).
@@ -143,8 +133,7 @@ pub(in crate::engine) fn installed(
         });
         return Ok(effects.collect());
     }
-    let damage = matches!(replacement.event, ReplacedEvent::Damage(_));
-    let bound = bind(txn, frame, task, replacement.named(), damage)?;
+    let bound = bind(txn, frame, task, replacement.named(), &replacement.event)?;
     Ok((bound.into_iter())
         .map(|Bindings(bound)| effect(replacement, bound))
         .collect())
@@ -161,16 +150,21 @@ fn effect(replacement: &Replacement, bound: Vec<Binding>) -> ResolvedEffectKind 
     }
 }
 
-/// What `named` means as the instruction is performed. `damage` admits a
-/// player and an object off the battlefield.
+/// What the names of an effect on `event` mean as the instruction is
+/// performed.
 pub(in crate::engine) fn bind(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&crate::engine::kir::Task>,
     named: Vec<Ref>,
-    damage: bool,
+    event: &ReplacedEvent,
 ) -> Result<Option<Bindings>, String> {
     let entry = txn.entry(frame.stack_id)?;
+    // Only a permanent can be destroyed or leave the battlefield.
+    let departs = matches!(
+        event,
+        ReplacedEvent::Destroy { .. } | ReplacedEvent::Move { .. }
+    );
     let mut bound = vec![];
     for of in named {
         let entity = match of {
@@ -180,8 +174,17 @@ pub(in crate::engine) fn bind(
             } => {
                 // CR 120.8, 400.7: what the instruction did after every
                 // replacement, never what it intended or a later incarnation.
-                let objects =
-                    txn.step_objects(task.ok_or("missing instruction sequence")?, step)?;
+                let task = task.ok_or("missing instruction sequence")?;
+                let objects = if departs {
+                    let permanents = SetExpr::LiveResult {
+                        step,
+                        zone: ResultZone::Battlefield,
+                        filter: Pred::default(),
+                    };
+                    txn.control_objects(task, &permanents)?
+                } else {
+                    txn.step_objects(task, step)?
+                };
                 if objects.is_empty() {
                     return Ok(None);
                 }
@@ -195,15 +198,7 @@ pub(in crate::engine) fn bind(
                 if frame.legal_targets.get(slot as usize) != Some(&true) {
                     return Ok(None);
                 }
-                if damage {
-                    txn.directed_damage_target(entry, slot)?
-                } else {
-                    TargetEntity::Object {
-                        object: *txn
-                            .bound_object_target(entry, slot as usize)
-                            .ok_or("missing replacement target")?,
-                    }
-                }
+                txn.directed_damage_target(entry, slot)?
             }
             Ref::Source => TargetEntity::Object {
                 object: entry.source_id()?,
@@ -222,6 +217,10 @@ pub(in crate::engine) fn bind(
                     None => return Ok(None),
                 }
             }
+            Ref::EventPlayer { role } => TargetEntity::Player {
+                player: (entry.kind.event_binding()?.role_player(role))
+                    .ok_or("missing event player")?,
+            },
             // CR 609.7a: what a player chose as the effect is created.
             Ref::BoundVar { .. } => {
                 let task = task.ok_or("missing instruction sequence")?;
@@ -242,9 +241,8 @@ pub(in crate::engine) fn bind(
             }
             _ => return Err("unchecked name in an installed replacement".into()),
         };
-        // Only a permanent can be destroyed or leave the battlefield.
         if let TargetEntity::Object { object } = entity
-            && !damage
+            && departs
             && !txn
                 .current(object)
                 .is_ok_and(Object::present_on_battlefield)

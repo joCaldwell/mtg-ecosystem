@@ -5,7 +5,7 @@ use super::BoardSubject as At;
 use super::*;
 use crate::engine::tokens::{IdentityForm, TokenIdentity, TokenTemplate, token_copy_definition};
 use copiable_identity::ValuesKey;
-use mtg_contracts::kir::{ReplacedEvent, Until};
+use mtg_contracts::kir::Until;
 use mtg_contracts::{PrintedAbilities, RememberedFact};
 
 /// `txn` as a board, in a main phase with an empty stack while a player has
@@ -907,17 +907,14 @@ impl Export<'_> {
                 Kind::AdditionalLandPlays { .. } => players(&[effect.origin.controller]),
                 Kind::Replacement {
                     replacement, bound, ..
-                } => match &replacement.event {
-                    ReplacedEvent::Damage(event) => match &event.to {
-                        Some(mtg_contracts::kir::EventRecipients {
-                            players: Some(who), ..
-                        }) => match bound.recipient(who) {
-                            Some(player) => players(&[player]),
-                            None => players(&self.txn.live_players()),
-                        },
-                        _ => vec![At::Board],
-                    },
-                    _ => vec![At::Board],
+                } => match replacement.event.players().next() {
+                    Some(who) => players(&effects::display::affected_players(
+                        self.txn,
+                        effect.origin.controller,
+                        bound,
+                        who,
+                    )),
+                    None => vec![At::Board],
                 },
                 _ => vec![At::Board],
             },

@@ -261,7 +261,7 @@ impl Walker<'_> {
                 if let Some(affected) = self
                     .paths
                     .ability("")
-                    .and_then(|block| affected_player(block, player, path)) =>
+                    .and_then(|block| affected_player(&self.paths, block, player, path)) =>
             {
                 self.refer(path.to_owned(), affected);
             }

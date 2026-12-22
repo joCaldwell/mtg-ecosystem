@@ -31,11 +31,17 @@ impl Instruction {
     }
 
     /// CR 400.7j, 603.7c: the delayed body follows one battlefield
-    /// move and any continuous effects on the way, joined or separate.
+    /// move and any effects created on the way, joined or separate.
     pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {
         use kir::{Node, Verb};
         let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
             return false;
+        };
+        let lasting = |verb: &Verb| {
+            matches!(
+                verb,
+                Verb::Continuous { .. } | Verb::InstallReplacement { .. }
+            )
         };
         let nodes = match node {
             Node::Seq(nodes) => nodes.as_slice(),
@@ -48,10 +54,8 @@ impl Instruction {
             && kir::battlefield_producer(verb, &[])
             && rest
                 .iter()
-                .all(|node| matches!(node, Node::Do(Verb::Continuous { .. })))
-            && later.iter().all(|i| {
-                i.source_block() == block && matches!(i.verb(), Some(Verb::Continuous { .. }))
-            })
+                .all(|node| matches!(node, Node::Do(verb) if lasting(verb)))
+            && (later.iter()).all(|i| i.source_block() == block && i.verb().is_some_and(lasting))
     }
 
     /// CR 111.1, 707.2: the recipes at the token's recorded node.

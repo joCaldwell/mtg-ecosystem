@@ -213,8 +213,16 @@ fn from_graveyard(
             SetExpr::target(slot)
         }
         (Some(_), ast::ObjectRef::Each(group))
-            if action == kir::PlayAction::Cast
-                && group.filter.cls == Some(ast::ObjectFilterCls::Spell) =>
+            if match action {
+                kir::PlayAction::Cast => {
+                    group.filter.cls == Some(ast::ObjectFilterCls::Spell)
+                }
+                // CR 305.1: "play lands".
+                kir::PlayAction::Play => {
+                    crate::operands::present_fields(&group.filter) == ["types"]
+                        && matches!(group.filter.types.as_deref(), Some([kind]) if kind == "land")
+                }
+            } =>
         {
             let mut filter = (*group.filter).clone();
             filter.cls = Some(ast::ObjectFilterCls::Card);
