@@ -256,10 +256,11 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   const blkPair = tablePairing(blk, labels, null)!;
   assert.equal(blkPair.role, 'block');
   assert.equal(pairTablePick(blk, pairTablePick(blk, emptyTableDraft(blk), 0, 0)!, 0, 1), null);
-  // CR 509.1b: a block limit counts blockers, so a second blocker is refused but a blocker's second attacker is not.
+  // CR 509.1b: a block limit counts blockers. Where one may block in all, a second takes its place, a blocker's second attacker adds.
   const lim = combat('block', [{ subject: 3, allowed: [0, 1], most: 2 }, { subject: 2, allowed: [0], most: 1 }], { limits: [{ most: 1, wants: 0 }] });
   const limDraft = pairTablePick(lim, emptyTableDraft(lim), 0, 0)!;
-  assert.equal(pairTablePick(lim, limDraft, 1, 0), null);
+  assert.deepEqual(pairTablePick(lim, limDraft, 1, 0), [[], [0]]);
+  assert.equal(pairTablePick({ ...lim, shape: { ...lim.shape, limits: [{ candidates: [0], most: 1, wants: 0 }] } as Declare }, limDraft, 1, 0), null);
   assert.deepEqual(pairTablePick(lim, limDraft, 0, 1), [[0, 1], []]);
   // A blocker dropped on another attacker adds it while it has room, else moves there.
   assert.deepEqual(dropTablePairs(lim, tablePairing(lim, labels, null)!, limDraft, ['b-c'], 'h-b'), [[0, 1], []]);

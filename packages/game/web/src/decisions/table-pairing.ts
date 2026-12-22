@@ -35,6 +35,13 @@ export function tablePairing(request: Decision, labels: readonly Label[], contex
     requirement: context?.slots?.[i]?.requirement ?? null })) };
 }
 
+/** The draft with room for `slot`: when core allows one creature in all to
+ * attack or block (CR 508.1c, 509.1b), the one declared gives way to it. */
+function roomFor(request: Decision, draft: TableDraft, slot: number): TableDraft {
+  const alone = request.shape.shape === 'declare' && request.shape.limits.some((limit) => limit.most === 1 && !limit.candidates);
+  return alone ? draft.map((picks, i) => i === slot ? picks : []) : draft;
+}
+
 /** Pairs `slot`'s subject with candidate `index`, or undoes that pair when
  * it is already drafted. Null when the slot cannot take it. */
 export function pairTablePick(request: Decision, draft: TableDraft, slot: number, index: number): TableDraft | null {
@@ -42,8 +49,9 @@ export function pairTablePick(request: Decision, draft: TableDraft, slot: number
   const at = all[slot];
   if (!at) return null;
   if (at.includes(index)) return all.map((picks, i) => i === slot ? picks.filter((pick) => pick !== index) : picks);
-  if (!admitsTablePick(request, all, { slot, index })) return null;
-  return all.map((picks, i) => i === slot ? [...picks, index] : picks);
+  const room = roomFor(request, all, slot);
+  if (!admitsTablePick(request, room, { slot, index })) return null;
+  return room.map((picks, i) => i === slot ? [...picks, index] : picks);
 }
 
 /** Every drafted pair, subject first. */
@@ -73,18 +81,20 @@ export function dropTablePairs(request: Decision, pairing: TablePairing, draft: 
     const slot = subjectSlots(pairing, id)[0];
     const at = slot && next[slot.slot];
     if (!slot || !at) continue;
-    const cleared = next.map((picks, i) => i === slot.slot ? [] : picks);
+    // Of several creatures dragged where one may go, the first goes.
+    const room = changed ? next : roomFor(request, next, slot.slot);
+    const cleared = room.map((picks, i) => i === slot.slot ? [] : picks);
     if (handle === null) {
-      if (at.length) { next = cleared; changed = true; }
+      if (at.length) { next = next.map((picks, i) => i === slot.slot ? [] : picks); changed = true; }
       continue;
     }
     if (at.some((i) => slot.allowed.find((e) => e.index === i)?.handle === handle)) continue;
     // A subject with room (a creature that may block several attackers)
     // adds the end; one without moves to it.
-    const added = slot.allowed.find((e) => e.handle === handle && at.length < slot.max && admitsTablePick(request, next, { slot: slot.slot, index: e.index }));
+    const added = slot.allowed.find((e) => e.handle === handle && at.length < slot.max && admitsTablePick(request, room, { slot: slot.slot, index: e.index }));
     const end = added ?? slot.allowed.find((e) => e.handle === handle && admitsTablePick(request, cleared, { slot: slot.slot, index: e.index }));
     if (!end) continue;
-    next = (added ? next : cleared).map((picks, i) => i === slot.slot ? [...(added ? at : []), end.index] : picks);
+    next = (added ? room : cleared).map((picks, i) => i === slot.slot ? [...(added ? at : []), end.index] : picks);
     changed = true;
   }
   return changed ? next : null;
