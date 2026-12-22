@@ -1042,6 +1042,8 @@ fn play_offer(
         [(_, text)] => format!("{text}?"),
         [] if let Some(handle) = task
             .sole_play_card()
+            // A lone card of a private pool or hand can't be cast: name no card.
+            .filter(|id| txn.current(*id).is_ok_and(|o| o.exiled_face_down.is_some()))
             .and_then(|id| txn.handle_for(d.player, id).ok()) =>
         {
             format!(

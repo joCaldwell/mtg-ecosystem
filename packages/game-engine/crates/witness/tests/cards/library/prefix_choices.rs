@@ -126,18 +126,12 @@ fn forbidden_alchemy_and_diabolic_vision_hide_private_choices() {
     assert_eq!(vis[0], vis[1], "Diabolic Vision leaked top order");
 
     // CR 701.20e: seat 0 is asked whatever Marvel shows, so nobody learns whether it could cast.
-    let vis = ["Forest", "Grizzly Bears"].map(|top| {
-        let mut g = setup(
-            &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
-            &format!("any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L {top}*6; 0L Plains"),
-        );
-        exec(
-            &mut g,
-            "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk reason=0:OptionalEffect; chk private 0=6; recover",
-        );
-        let asked = (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>();
-        exec(&mut g, "flag decline; settle; chk lib 0=7");
-        (asked, (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>())
-    });
-    assert_eq!(vis[0], vis[1], "Aetherworks Marvel leaked the pool");
+    crate::assert_pool_hidden(
+        &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
+        [("Forest", 1), ("Grizzly Bears", 7)].map(|(top, offers)| {
+            (format!("any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L {top}*6; 0L Plains"), offers)
+        }),
+        "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk private 0=6",
+        "lib 0=7",
+    );
 }
