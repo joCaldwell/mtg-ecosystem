@@ -405,6 +405,26 @@ mod shared_map {
         value.is_empty()
     }
 }
+/// JSON keys cannot encode `ObjectId`: such a map is saved as a list of pairs.
+/// Only strictly ascending keys load, so each state has one saved form.
+mod object_map {
+    use super::*;
+    pub(super) fn serialize<V: Serialize, S: serde::Serializer>(
+        value: &BTreeMap<ObjectId, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(value)
+    }
+    pub(super) fn deserialize<'de, V: Deserialize<'de>, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<ObjectId, V>, D::Error> {
+        let rows = Vec::<(ObjectId, V)>::deserialize(deserializer)?;
+        if !rows.is_sorted_by(|a, b| a.0 < b.0) {
+            return Err(serde::de::Error::custom("object keys out of order"));
+        }
+        Ok(rows.into_iter().collect())
+    }
+}
 state_layout! {
     rules {
         // Deterministic conservative charge for inputs and potential detailed
@@ -503,8 +523,9 @@ state_layout! {
         /// Sorted by attacker, one entry each. JSON keys cannot encode ObjectId.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         assign_as_unblocked: Vec<(ObjectId, bool)>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "object_map")]
         damage_choices: BTreeMap<ObjectId, Vec<(ObjectId, Quantity)>>,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "object_map")]
         defender_damage_choices: BTreeMap<ObjectId, (DamageRecipient, Quantity)>,
         /// CR510.4/702.7b: incarnation-bound first-step eligibility, retained even
         /// after combat departure. Empty in every historical profile.
