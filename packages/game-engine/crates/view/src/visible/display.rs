@@ -124,7 +124,6 @@ pub enum VisiblePickFate {
     Untapped,
     Tapped,
     Destroyed,
-    /// CR 701.34a: given another counter of each kind already there.
     Proliferated,
 }
 

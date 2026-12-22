@@ -60,7 +60,7 @@ fn exile_by_named_player() {
             "the defending player picks two permanents they control",
             &[record!("38839894-1706-4e11-8310-5ea8dd8866d9")],
             "0B Bane of Bala Ged; 1B Sol Ring; 1B Island; 1B Grizzly Bears; 0B Forest",
-            "atk 0->1; choice; chk reason=1:ResolveEntityChoice; chk offer_objs=1,2,3; pickc 1,3; settle",
+            "atk 0->1; choice; chk reason=1:ResolveEntityChoice; chk fate 1=-; chk offer_objs=1,2,3; pickc 1,3; settle",
             "zone 1=E; zone 2=B; zone 3=E; zone 4=B",
         ),
         (
