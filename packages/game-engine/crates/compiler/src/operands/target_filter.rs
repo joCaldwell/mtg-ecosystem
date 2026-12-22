@@ -195,6 +195,9 @@ pub(crate) fn lower_target_filter(
         Some(ast::ObjectFilterOwn::You) => atoms.push(Atom::OwnedBy {
             player: PlayerExpr::you(context),
         }),
+        Some(ast::ObjectFilterOwn::NotYou) => atoms.push(Atom::OwnedBy {
+            player: PlayerExpr::opponents(context),
+        }),
         Some(owner) => {
             return Err(operand("target_filter", format!("own:{}", owner.as_str())));
         }
