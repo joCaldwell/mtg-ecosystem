@@ -279,6 +279,43 @@ pub(crate) fn read(what: &ast::ObjectRef) -> bool {
         }
 }
 
+/// CR 607.2a, 607.3: in a reader block, the power, toughness or mana value
+/// of "the exiled card": the sum of the answers when there are several.
+pub(crate) fn measured(amount: &ast::Amount) -> Option<kir::Amount> {
+    let (what, stat) = crate::operands::measured_attribute(amount)?;
+    read(what).then(|| kir::Amount::Total {
+        set: linked_cards(),
+        stat,
+    })
+}
+
+/// CR 607.2a: in a reader block, "the exiled card's owner".
+pub(crate) fn owner_is_read(who: &ast::PlayerRef) -> bool {
+    matches!(who, ast::PlayerRef::Owner(owner) if read(&owner.of))
+}
+
+/// CR 108.3, 608.2f: `act` by [`owner_is_read`]'s player: each owner of a
+/// linked card once, whatever number of them they own.
+pub(crate) fn owner_acts(
+    vars: &super::vars::VarIds,
+    act: impl FnOnce(kir::PlayerExpr) -> kir::Verb,
+) -> kir::Node {
+    let var = vars.bind().id();
+    kir::Node::BindObjects {
+        var,
+        set: linked_cards(),
+        body: Box::new(kir::Node::Do(act(kir::PlayerExpr::OwnerOf {
+            object: kir::Ref::BoundVar { id: var },
+        }))),
+    }
+}
+
+fn linked_cards() -> kir::SetExpr {
+    kir::SetExpr::LinkedExile {
+        filter: kir::Pred::default(),
+    }
+}
+
 /// CR 607.2a: in a reader block, "if a card is exiled with this".
 pub(crate) fn read_exists(condition: &ast::Condition) -> bool {
     READER.with(Cell::get)

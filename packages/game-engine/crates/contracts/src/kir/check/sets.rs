@@ -81,6 +81,7 @@ impl Walk<'_, '_> {
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
                 self.reads_links = true;
+                self.linked_cards = true;
                 Ok(())
             }
             SetExpr::LinkedExile { .. } => {

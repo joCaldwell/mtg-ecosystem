@@ -39,7 +39,7 @@ pub use grants::{
     emblem_triggered_supported, granted_activated_supported, granted_creator_refused,
     granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
 };
-pub(super) use grants::{held_trigger_supported, reads_linked};
+pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, move_subject};

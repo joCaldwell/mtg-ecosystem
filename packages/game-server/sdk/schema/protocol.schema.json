@@ -6370,7 +6370,7 @@
       "description": "What the seat can still pick some mana for.",
       "properties": {
         "click": {
-          "description": "The parts of `pays` for which one click picks it: a tie, a side\neffect or mana chosen on activation needs the menu.",
+          "description": "The parts of `pays` for which one click picks it. A side effect, mana\nchosen on activation or a tie needs the menu, but where any mana pays,\na tie that nothing visible can tell apart goes to a color not\notherwise owed.",
           "items": {
             "$ref": "#/$defs/CostPart"
           },
@@ -7447,7 +7447,7 @@
           "type": "array"
         },
         "left": {
-          "description": "The mana still floating once the plan has paid.",
+          "description": "The mana still floating once the plan has paid, except reserve mana\npicked for a source that still waits: such a source isn't in `funded`.",
           "items": {
             "$ref": "#/$defs/PaidMana"
           },

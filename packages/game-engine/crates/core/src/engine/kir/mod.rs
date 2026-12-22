@@ -168,8 +168,8 @@ impl RulesTxn {
         count_graveyard(self, owner, you, filter)
     }
 
-    /// CR 208.1, 208.3: the total power or toughness of `objects`; a
-    /// member with none (a noncreature) adds 0.
+    /// CR 208.1, 208.3, 202.3: the total power, toughness or mana value of
+    /// `objects`; a member with none (a noncreature's power) adds 0.
     #[inline]
     pub(in crate::engine) fn total_stat(
         &self,
@@ -658,7 +658,7 @@ fn total_stat(
         match stat {
             mtg_contracts::kir::Stat::Power => c.power,
             mtg_contracts::kir::Stat::Toughness => c.toughness,
-            mtg_contracts::kir::Stat::ManaValue => return Err("total of mana values".into()),
+            mtg_contracts::kir::Stat::ManaValue => Some(c.printed_mana_value()),
         }
         .inspect(|value| total.add(value));
     }
@@ -894,6 +894,15 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 },
             stat,
         } => txn.total_stat(txn.kernel_set(frame, zone, filter)?.0, *stat),
+        // CR 607.2a, 607.3: the same total over the cards still exiled that
+        // the source's linked ability put there.
+        Amount::Total {
+            set: SetExpr::LinkedExile { .. },
+            stat,
+        } => txn.total_stat(
+            txn.linked_cards(txn.entry(frame.stack_id)?.source_id()?),
+            *stat,
+        ),
         // CR 122.1, 608.2h: the source's counters now, or as it last
         // existed on the battlefield.
         Amount::CountersOn {

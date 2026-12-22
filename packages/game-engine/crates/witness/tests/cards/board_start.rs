@@ -676,6 +676,8 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
 
     let mut board = sound;
     board.battlefield[0].damage = 2.into();
+    let isamaru = oracle_id(&cards, "Isamaru, Hound of Konda");
+    board.battlefield[1].kind = copy_of(isamaru, Some(clone));
     let with = vec![BoardHandle("2".into())];
     let reason = CreatureLossReason::LethalDamage;
     assert_eq!(

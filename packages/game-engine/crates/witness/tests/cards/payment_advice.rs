@@ -285,6 +285,33 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 709.5: a copy of a Room has both halves.
+            &[
+                record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff"),
+                record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
+            ][..],
+            "any; 0B Bottomless Pool; 0H Copy Enchantment; 0H Grizzly Bears; 0B Island*3; 0B Forest*2",
+            "play 1 pay=3,4,5 prio; choice; pickc 0; settle; cast 2",
+            "",
+        ),
+        (
+            // CR 723.3c: a prepared copy is the prepare spell alone.
+            &[record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51")][..],
+            "any; 0H Blazing Firesinger; 0B Mountain*6",
+            "cast 0; pay 1..=3; settle; cast T0",
+            "",
+        ),
+        (
+            // CR 702.26b: a phased-out token is treated as though it doesn't exist.
+            &[
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"),
+            ][..],
+            "any; 0H Raise the Alarm; 0H Reality Ripple; 0H Grizzly Bears; 0B Plains*2; 0B Island*2; 0B Forest*2",
+            "play 0 pay=3,4; play 1 t=T0 pay=5,6; chk phased T0=y; cast 2",
+            "",
+        ),
+        (
             &[record!("a972630e-651e-439d-9412-5be50da9b934")][..],
             "any; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Forest*2",
             "cast 0",
@@ -946,8 +973,12 @@ fn two_picks_for_one_source_pay_together() {
         amount: 1.into(),
     }];
     let staging = mtg_core::Staging::new(&decision, &plan, &[], Some(&picks), &made).unwrap();
-    let more = staging.judge(&[], &[]).unwrap().fill_reserve;
+    let judged = staging.judge(&[], &[]).unwrap();
+    let more = judged.fill_reserve;
     assert_eq!(more, picks);
+    // The mana set aside for the Coffers, which still waits, isn't left over.
+    let left = &judged.paid.left[..];
+    assert!(matches!(left, [left] if left.color == Some(Color::B) && left.amount == 1.into()));
     picks.extend(more);
     let staging = mtg_core::Staging::new(&decision, &plan, &[], Some(&picks), &made).unwrap();
     assert!(staging.judge(&[], &[]).unwrap().paid.covered);
@@ -965,4 +996,54 @@ fn two_picks_for_one_source_pay_together() {
     assert!(run.spend(Some(&source), &own, pool).is_some());
     run.reached(None);
     assert!(run.covers(None, cost, pool, true));
+}
+
+/// CR 107.4b, 601.2h, 702.44a: when nothing reads which color of a land's
+/// mana pays generic, one click pays it with the color not otherwise owed.
+#[test]
+fn one_click_pays_generic_from_a_land_of_two_colors() {
+    let fountain = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
+    let mulldrifter = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
+    // It asks whether {U} was spent to cast it.
+    let ribbons = record!("f074c0d0-8455-484d-ae75-820fdfbc4740");
+    for (name, basic, cast, colors) in [
+        (
+            "Mulldrifter",
+            "Island",
+            "cast 0; add_cost -",
+            &[Color::W][..],
+        ),
+        ("Ribbons of Night", "Swamp", "cast 0; t 6", &[]),
+    ] {
+        let board = format!("0H {name}; 0B Hallowed Fountain; 0B {basic}*4; 1B Mulldrifter");
+        let mut g = setup(&[mulldrifter, ribbons, fountain], &format!("any; {board}"));
+        exec(&mut g, cast);
+        let view = read(&mut g, 0);
+        let decision = view.decision.as_ref().unwrap();
+        let land = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+        let offer = source_index(decision, &land).unwrap();
+        let Shape::Pay {
+            step: PayStep::Produce { sources, .. },
+            ..
+        } = &decision.shape
+        else {
+            panic!("mana to make")
+        };
+        let offer = sources.iter().find(|s| s.candidate == offer).unwrap();
+        let clicked: Vec<_> = (staged(&g, &view, &[], &[], &[]).uses.into_iter())
+            .filter(|uses| uses.click.contains(&CostPart::Generic))
+            .filter_map(|uses| match uses.mana {
+                mtg_core::UsableMana::Step {
+                    source,
+                    option,
+                    output,
+                    ..
+                } if source == land => {
+                    Some(offer.options[option as usize].outputs[output.unwrap() as usize][0])
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clicked, colors, "{name}");
+    }
 }

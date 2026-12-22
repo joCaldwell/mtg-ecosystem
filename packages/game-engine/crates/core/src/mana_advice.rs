@@ -510,24 +510,16 @@ impl Planner<'_> {
         cost: &ManaCost,
         work: &mut Work,
     ) -> Option<bool> {
-        let mut kept = vec![Kept::default(); order.len()];
-        if self.keeps {
+        let kept = if self.keeps {
             work.charge(order.len())?;
-            let mut later = Kept::default();
-            later.owe(cost);
-            let make = |later: &mut Kept, made: &BTreeMap<Color, Quantity>| {
-                (made.iter()).for_each(|(color, amount)| later.make(*color, amount));
-            };
-            make(&mut later, &self.scoped_mana);
-            for (kept, &index) in kept.iter_mut().zip(&order).rev() {
+            let steps = order.iter().map(|&index| {
                 let flow = &self.flows[index];
-                make(&mut later, &flow.made);
-                *kept = later.clone();
-                if let Some((cost, _)) = &flow.paid {
-                    later.owe(cost);
-                }
-            }
-        }
+                (flow.paid.as_ref().map(|(cost, _)| cost), &flow.made)
+            });
+            kept_for(steps, cost, [&self.scoped_mana])
+        } else {
+            vec![Kept::default(); order.len()]
+        };
         let mut pool = start.clone();
         for (&index, kept) in order.iter().zip(&kept) {
             let flow = &self.flows[index];
@@ -797,7 +789,7 @@ impl Planner<'_> {
             work.charge(required.len() + self.used.len() + self.tapped.len())?;
             let saved = self.save();
             if self.hold(index, required, deficit, nested) {
-                let paid = self.pay_nested(&cost, work)?;
+                let paid = self.pay_nested(&cost, &Kept::default(), work)?;
                 if paid.is_some() {
                     self.held = saved.held;
                     self.held_back = true;
@@ -806,7 +798,7 @@ impl Planner<'_> {
                 self.restore(saved);
             }
         }
-        self.pay_nested(&cost, work)
+        self.pay_nested(&cost, &Kept::default(), work)
     }
 
     /// Sets aside the free mana that `required` still needs once source
@@ -842,15 +834,17 @@ impl Planner<'_> {
         any
     }
 
+    /// Pays a source's own `cost`, with the mana in `kept` last.
     fn pay_nested(
         &mut self,
         cost: &ManaCost,
+        kept: &Kept,
         work: &mut Work,
     ) -> Option<Option<BTreeMap<Color, Quantity>>> {
         if spend(cost, &self.free_mana()).is_none() && !self.fund(cost, true, work)? {
             return Some(None);
         }
-        let Some(allocation) = spend(cost, &self.free_mana()) else {
+        let Some(allocation) = spend_keeping(cost, &self.free_mana(), kept) else {
             return Some(None);
         };
         for (color, quantity) in &allocation {
@@ -861,6 +855,32 @@ impl Planner<'_> {
         }
         Some(Some(allocation))
     }
+}
+
+/// CR 601.2g-h, 605.3a: the mana to keep while each step's own cost is paid,
+/// worked out from the end. `steps` are activations in order, each with that
+/// cost and what it makes; `cost` is paid last, by the `scoped` mana too.
+fn kept_for<'c>(
+    steps: impl DoubleEndedIterator<Item = (Option<&'c ManaCost>, &'c BTreeMap<Color, Quantity>)>,
+    cost: &ManaCost,
+    scoped: impl IntoIterator<Item = &'c BTreeMap<Color, Quantity>>,
+) -> Vec<Kept> {
+    let make = |later: &mut Kept, made: &BTreeMap<Color, Quantity>| {
+        (made.iter()).for_each(|(color, amount)| later.make(*color, amount));
+    };
+    let mut later = Kept::default();
+    later.owe(cost);
+    (scoped.into_iter()).for_each(|made| make(&mut later, made));
+    let mut kept: Vec<_> = (steps.rev())
+        .map(|(own, made)| {
+            make(&mut later, made);
+            let kept = later.clone();
+            own.into_iter().for_each(|own| later.owe(own));
+            kept
+        })
+        .collect();
+    kept.reverse();
+    kept
 }
 
 fn controlled_permanent(view: &PermittedView, object: &VisibleObject) -> bool {
@@ -1392,6 +1412,10 @@ fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a D
     object_rows(catalog, object)?.active()
 }
 
+/// CR 707.2, 707.8, 723.3c: the printed text an object may have, or `None`
+/// where the view doesn't tell. `values_oracle_id` and `names` describe the
+/// card whose values it has, which a copy effect changes; `faces` always
+/// describes the physical card, so it speaks only for that card's own text.
 fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
     if object.face_down {
         return None;
@@ -1424,19 +1448,29 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
         object.copied_oracle_id.as_ref()?;
     }
     let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
-    match (&object.faces, &root.back_face) {
-        (None, None) if root.layout == FaceLayout::Single => Some(ObjectRows::Active(root)),
-        (Some(faces), Some(back))
-            if root.layout == FaceLayout::from(faces.layout)
-                && root.name == faces.front_name
-                && back.name == faces.back_name =>
-        {
-            match faces.active_face {
-                Some(face) => root.face(face.into()).map(ObjectRows::Active),
-                None => Some(ObjectRows::Several(vec![root, back])),
-            }
+    let Some(back) = root.back_face.as_deref() else {
+        return (root.layout == FaceLayout::Single).then_some(ObjectRows::Active(root));
+    };
+    // CR 709.5: which doors are open doesn't matter to an upper bound.
+    if root.layout == FaceLayout::Split && object.zone == Zone::Battlefield {
+        return Some(ObjectRows::Several(vec![root, back]));
+    }
+    if let Some([name]) = object.names.as_deref() {
+        if *name == root.name {
+            return Some(ObjectRows::Active(root));
         }
-        _ => None,
+        if *name == back.name {
+            return Some(ObjectRows::Active(back));
+        }
+    }
+    let faces = object.faces.as_ref().filter(|faces| {
+        root.layout == FaceLayout::from(faces.layout)
+            && root.name == faces.front_name
+            && back.name == faces.back_name
+    })?;
+    match faces.active_face {
+        Some(face) => root.face(face.into()).map(ObjectRows::Active),
+        None => Some(ObjectRows::Several(vec![root, back])),
     }
 }
 

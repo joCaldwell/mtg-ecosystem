@@ -88,7 +88,10 @@ pub(super) fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
                 colors,
             })
         }
-        other => Err(gap(&format!("conditional:amount:{}", variant(other)))),
+        // CR 607.2a, 611.3a: a stat of the card the source's linked ability
+        // exiled, never locked in.
+        other => crate::compose::linked_exile::measured(other)
+            .ok_or_else(|| gap(&format!("conditional:amount:{}", variant(other)))),
     }
 }
 
