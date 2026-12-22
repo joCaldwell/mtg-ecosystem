@@ -595,15 +595,8 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
 
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
-    let cards = catalog(&[SPIKED_CORRIDOR]);
-    let sound = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .battlefield(0, "Grizzly Bears")
-            .battlefield_n(1, "Isamaru, Hound of Konda", 2)
-            .battlefield(3, "Sol Ring")
-            .card("Grizzly Bears", 0, 0, Zone::Exile)
-            .libraries("Island", 1),
-    );
+    let places = "0B Grizzly Bears; 1B Isamaru, Hound of Konda*2; 3B Sol Ring; 0E Grizzly Bears; libs Island*1";
+    let (cards, sound) = on_board(&[SPIKED_CORRIDOR], places);
     let mut board = sound.clone();
     let devil = ("Devil", Color::R);
     let text = "Flying\nWhen this token dies, it deals 1 damage to any target.";
@@ -901,6 +894,11 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
         &g,
         &format!("prepared {singer}=y; zone T0=E; can_cast T0=y"),
     );
+    let mut copied = prepared.clone();
+    let singer = oracle_id(&cards, "Blazing Firesinger");
+    copied.battlefield[0].merged[0].kind = copy_of(singer, None);
+    let g = loaded_as_sent(&cards, &copied);
+    check(&g, "tok 2=1; prepared T0=y; can_cast T1=y");
 
     let covered = prepared.battlefield[0].merged[0].handle.0.clone();
     let mut owners = prepared.clone();
@@ -913,16 +911,8 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
         assert_eq!(refused(&cards, &board), [(card(&covered), CannotMerge)]);
     }
 
-    let mut g = start(
-        &cards,
-        &sent(
-            Board::from_catalog(cards.clone(), "board")
-                .battlefield(2, "Grizzly Bears")
-                .battlefield_n(2, "Island", 4)
-                .hand(2, "Dreamtail Heron")
-                .libraries("Mountain", 3),
-        ),
-    );
+    let places = "2B Grizzly Bears; 2B Island*4; 2H Dreamtail Heron; libs Mountain*3";
+    let mut g = start(&cards, &on_board(&[HERON], places).1);
     let [bears, heron] = ["Grizzly Bears", "Dreamtail Heron"].map(|n| id(&g, &cards, 2, n));
     let island = ids(&g, &cards, 2, "Island")[0];
     let script = format!(
