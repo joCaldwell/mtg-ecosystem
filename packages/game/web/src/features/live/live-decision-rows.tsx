@@ -64,6 +64,8 @@ export interface RowAction {
   readonly card?: PlayCard;
   /** Said before it, over the options from it on. */
   readonly heading?: string;
+  /** A cast short on mana: quieter, still clickable, as its card is. */
+  readonly short?: boolean;
   readonly onSelect: () => void;
 }
 export interface RowGroup {
@@ -113,8 +115,8 @@ export interface Row {
   readonly layout?: string;
 }
 
-function payLine({ cost, life, pool }: PayShape): string {
-  return `${costText(cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
+function payLine({ cost, tap_cost, life, pool }: PayShape): string {
+  return `${costText(tap_cost ?? cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
 }
 
 export interface DecisionRowInput {
@@ -361,6 +363,7 @@ export function useDecisionRow({
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
+    const quiet = asked.mana_hint?.kind === 'short_casts' ? asked.mana_hint.candidates : [];
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
@@ -369,6 +372,7 @@ export function useDecisionRow({
       const name = explanation.candidates?.[option.index]?.text;
       const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
+        ...(quiet.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
     };
