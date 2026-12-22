@@ -10,6 +10,9 @@ use mtg_view::{ManaEffect, ManaOption};
 const MAX_OUTPUTS: usize = 16;
 const MAX_OUTPUT_MANA: usize = 16;
 
+/// Most combinations of applied damage rules one offer compares at a time.
+const MAX_DAMAGE_ORDERS: usize = 64;
+
 impl RulesTxn {
     /// The abilities `player` may pick on `source`, in the source's pick
     /// order: the `ManaAbility` pick, or the intrinsic color pick.
@@ -186,7 +189,14 @@ fn mana_option(
         effects.push(ManaEffect::Other);
     }
     for rider in &ability.riders {
-        effects.push(rider_effect(rider));
+        effects.push(match rider_effect(rider) {
+            ManaEffect::Damage {
+                amount: Some(amount),
+            } => ManaEffect::Damage {
+                amount: dealt_amount(txn, player, source, amount)?,
+            },
+            effect => effect,
+        });
     }
     effects.dedup();
     Ok(ManaOption {
@@ -288,6 +298,66 @@ pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
         },
         _ => ManaEffect::Other,
     }
+}
+
+/// CR 614.1a, 615.1: what a rider's `amount` becomes under the live static
+/// damage rules. `None` when their order matters (CR 616.1), when one may
+/// move the damage, or past `MAX_DAMAGE_ORDERS`. Installed prevention isn't
+/// counted, so the amount may be too high but never too low.
+fn dealt_amount(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    amount: Quantity,
+) -> Result<Option<Quantity>, String> {
+    let keys = txn.static_damage_keys()?;
+    if keys.is_empty() {
+        return Ok(Some(amount));
+    }
+    let kind = DamageKind::Noncombat;
+    let mut hit = resolve::mana_rider_damage(txn, player, source, amount, vec![])?;
+    let unpreventable = txn.damage_unpreventable(kind, &hit)?;
+    let mut dealt = None;
+    // The rules applied so far, in any order, and an amount they leave.
+    let mut states = BTreeSet::from([(BTreeSet::new(), hit.amount.clone())]);
+    while !states.is_empty() {
+        let mut next = BTreeSet::new();
+        for (applied, amount) in states {
+            hit.amount = amount;
+            let mut settled = true;
+            for key in keys.iter().filter(|key| !applied.contains(*key)) {
+                let EffectKey::StaticAbility { source, ability } = *key else {
+                    continue;
+                };
+                if hit.amount <= Quantity::zero() {
+                    break;
+                }
+                let Ok((after, prevented, moved)) =
+                    txn.static_damage_application(kind, &hit, source, ability)
+                else {
+                    continue;
+                };
+                if moved.is_some() {
+                    return Ok(None);
+                }
+                if unpreventable && prevented > Quantity::zero() {
+                    continue;
+                }
+                settled = false;
+                let mut applied = applied.clone();
+                applied.insert(*key);
+                next.insert((applied, after));
+            }
+            if settled && *dealt.get_or_insert_with(|| hit.amount.clone()) != hit.amount {
+                return Ok(None);
+            }
+        }
+        if next.len() > MAX_DAMAGE_ORDERS {
+            return Ok(None);
+        }
+        states = next;
+    }
+    Ok(dealt)
 }
 
 /// Whether `use_on` may spend the restricted mana `ability` adds (CR 106.6);
