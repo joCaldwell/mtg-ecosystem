@@ -422,8 +422,7 @@ fn lower_clause(
             let subject = event_participant(site, who)?;
             require(
                 site,
-                comparison.op == ast::ComparisonOp::Gt
-                    && event_participant(site, than)? == subject,
+                comparison.op == ast::ComparisonOp::Gt && event_participant(site, than)? == subject,
                 "comparison",
             )?;
             let member = site.vars.bind();

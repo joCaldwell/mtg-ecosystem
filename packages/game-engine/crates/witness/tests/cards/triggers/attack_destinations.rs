@@ -215,7 +215,9 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
         );
         let jace = g.obj(1);
         let to = |seat: Option<u8>| match seat {
-            Some(n) => Candidate::Player { player: PlayerId(n) },
+            Some(n) => Candidate::Player {
+                player: PlayerId(n),
+            },
             None => Candidate::Object { object: jace },
         };
         declare(&mut g, &[(g.obj(2), to(at[0])), (g.obj(3), to(at[1]))]);
@@ -225,18 +227,63 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
     let (exile_all, phase_out) = ("use 4 pay=7,8,9,10,11 check", "play 5 t=2 pay=7,8 check");
     let mangara = "Mangara, the Diplomat";
     // The attackers and Jace leave together: each still counts by what it was attacking.
-    combat(mangara, MANGARA, [None, Some(1)], &format!("{exile_all}; settle; chk zone 2=E; chk hand 1=1"));
-    combat(mangara, MANGARA, [None, Some(1)], "concede 0; restore; settle; chk hand 1=1");
-    combat(mangara, MANGARA, [None, Some(1)], &format!("{phase_out}; settle; chk hand 1=0"));
-    combat("Ever-Watching Threshold", THRESHOLD, [None, Some(2)], &format!("{phase_out}; settle; chk hand 1=1"));
+    combat(
+        mangara,
+        MANGARA,
+        [None, Some(1)],
+        &format!("{exile_all}; settle; chk zone 2=E; chk hand 1=1"),
+    );
+    combat(
+        mangara,
+        MANGARA,
+        [None, Some(1)],
+        "concede 0; restore; settle; chk hand 1=1",
+    );
+    combat(
+        mangara,
+        MANGARA,
+        [None, Some(1)],
+        &format!("{phase_out}; settle; chk hand 1=0"),
+    );
+    combat(
+        "Ever-Watching Threshold",
+        THRESHOLD,
+        [None, Some(2)],
+        &format!("{phase_out}; settle; chk hand 1=1"),
+    );
     // A creature attacking your planeswalker didn't attack you.
     let firemane = "Firemane Commando";
-    combat(firemane, FIREMANE, [None, Some(2)], "settle; chk hand 0=3; chk hand 1=0");
-    combat(firemane, FIREMANE, [Some(1), Some(2)], "settle; chk hand 0=2");
+    combat(
+        firemane,
+        FIREMANE,
+        [None, Some(2)],
+        "settle; chk hand 0=3; chk hand 1=0",
+    );
+    combat(
+        firemane,
+        FIREMANE,
+        [Some(1), Some(2)],
+        "settle; chk hand 0=2",
+    );
     let breena = "Breena, the Demagogue";
-    combat(breena, BREENA, [Some(2), Some(2)], "settle; chk hand 0=3; chk ctr 0:+1=2");
-    combat(breena, BREENA, [Some(2), Some(2)], "play 6 t=p2 pay=12 check; settle; chk hand 0=1; chk ctr 0:+1=0");
-    let g = combat("Combat Calligrapher", CALLIGRAPHER, [Some(2), Some(1)], "settle; chk tok 0=1; chk tap T0=y");
+    combat(
+        breena,
+        BREENA,
+        [Some(2), Some(2)],
+        "settle; chk hand 0=3; chk ctr 0:+1=2",
+    );
+    combat(
+        breena,
+        BREENA,
+        [Some(2), Some(2)],
+        "play 6 t=p2 pay=12 check; settle; chk hand 0=1; chk ctr 0:+1=0",
+    );
+    let g = combat(
+        "Combat Calligrapher",
+        CALLIGRAPHER,
+        [Some(2), Some(1)],
+        "settle; chk tok 0=1; chk tap T0=y",
+    );
     let token = g.state.rules.combat.last().unwrap();
     assert_eq!(token.defender, PlayerId(2));
 }

@@ -398,9 +398,8 @@ pub(crate) fn attacked_player(
                 ast::ObjectRef::Each(each) => Some(&*each.filter),
                 what => one_filter(what),
             };
-            let controller = planeswalker_controller(filter, you, |suffix| {
-                reject(&format!("object{suffix}"))
-            })?;
+            let controller =
+                planeswalker_controller(filter, you, |suffix| reject(&format!("object{suffix}")))?;
             (player, Some(controller))
         }
         _ => return Err(reject("defenders")),

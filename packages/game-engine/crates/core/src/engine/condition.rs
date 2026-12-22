@@ -35,8 +35,8 @@ use crate::query::{self, ObjectFacts, Tri};
 use history_query::HistoryContext;
 use mtg_contracts::CardKind as Kind;
 use mtg_contracts::kir::{
-    Amount, Atom, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery, HistoryWindow,
-    Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat, ZoneExpr,
+    Amount, Atom, AttackRead, Cmp, Cond, DistinctCharacteristic, HistoryAggregate, HistoryQuery,
+    HistoryWindow, Measure, PlayerExpr, Pred, Ref, Resolved, SetExpr, Stat, ZoneExpr,
 };
 
 /// One value a condition read: an operand, a boolean leaf (0 or 1), or the

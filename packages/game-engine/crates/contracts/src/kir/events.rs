@@ -968,14 +968,12 @@ impl EventPattern {
     /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
     /// appearance in this role.
     pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
-        self.alternatives().all(|event| {
-            match event {
-                Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
-                Self::AttackDeclaration { .. } => {
-                    role == EventObjectRole::Attacked && event.is_whole_declaration()
-                }
-                _ => false,
+        self.alternatives().all(|event| match event {
+            Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
+            Self::AttackDeclaration { .. } => {
+                role == EventObjectRole::Attacked && event.is_whole_declaration()
             }
+            _ => false,
         })
     }
 
