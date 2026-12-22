@@ -290,6 +290,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const blood = passed({ oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator });
   assert.deepEqual([blood?.name, blood?.image], ['Blood Token', art]);
   assert.equal(passed({ oracle_id: grantor.oracle_id, source_oracle_id: 'two-faced', names: ['Night'] })?.name, 'Night');
+  // An emblem's trigger is named by the card that made the emblem, never by its text.
+  assert.equal(departedSource({ oracle_id: '', emblem: 'Lose 2 life.' }, printedCards(metadata), route, [{ owner: 0, creator: grantor.oracle_id, abilities: ['Lose 2 life.'] }])?.name, `${face.name} emblem`);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
   // A trigger names the ability its event saw (ward's, CR 702.21a), a Curse's whom it enchants.
   assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Ability: Blood Token', 'Enchanted player: You']);
