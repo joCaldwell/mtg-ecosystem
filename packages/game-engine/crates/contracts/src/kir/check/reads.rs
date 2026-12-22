@@ -28,17 +28,26 @@ pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
     Ok(walk.event_reads.expect("event read scan initialized"))
 }
 
-/// The event players an intervening "if" names (CR 603.4). Each part is
-/// scanned on its own: one that only a trigger's condition may read, such
-/// as a control history, stops its own scan and hides no other part's.
+/// The event players an intervening "if" names (CR 603.4). Each condition
+/// in it, and each side of a comparison, is scanned on its own: an operand
+/// only a trigger's condition may read, such as a control history, stops
+/// its own scan and hides no other's players.
 pub fn event_players(condition: &Cond) -> BTreeSet<EventPlayerRole> {
     let env = trigger_env();
     let mut players = BTreeSet::new();
-    condition.any_cond(&mut |part| {
+    let mut scan = |read: &dyn Fn(&mut Walk) -> Result<(), KirError>| {
         let mut walk = Walk::scan(&env, None);
         walk.event_reads = Some(EventReads::default());
-        let _ = walk.condition(part);
+        let _ = read(&mut walk);
         players.extend(walk.event_reads.unwrap_or_default().players);
+    };
+    condition.any_cond(&mut |part| {
+        if let Cond::Compare { left, right, .. } = part {
+            scan(&|walk| walk.amount(left));
+            scan(&|walk| walk.amount(right));
+        } else {
+            scan(&|walk| walk.condition(part));
+        }
         false
     });
     players
