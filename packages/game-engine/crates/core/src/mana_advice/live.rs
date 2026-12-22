@@ -23,8 +23,8 @@ use mtg_contracts::{
 use mtg_view::{
     Action, Answer, Candidate, CreaturePayer, Decision, MadeMana, ManaEffect, ManaOption,
     ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView,
-    Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind, VisibleObject,
-    VisibleStackEntry, Zone,
+    PlayerId, Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind,
+    VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -244,7 +244,7 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
         }
     }
     if !counted.is_empty()
-        && !stable_production(catalog, view, &taps_for_mana.leaving(&offers), false, work)?
+        && !stable_production(&taps_for_mana, &taps_for_mana.leaving(&offers), false, work)?
     {
         return None;
     }
@@ -363,6 +363,7 @@ fn plan(
                 offer: None,
                 handle: &object.handle,
                 land: false,
+                creature: payer.creature,
                 taps: true,
                 sacrifices: false,
                 scoped: true,
@@ -393,7 +394,7 @@ fn plan(
         return Some(None);
     }
     // Production that taps can change is no steadier once counters move.
-    if !stable_production(catalog, view, &leaving, counters, work)? {
+    if !stable_production(&taps_for_mana, &leaving, counters, work)? {
         return None;
     }
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
@@ -424,6 +425,7 @@ fn plan(
         taps: tapped.clone(),
         chosen: vec![],
         careful: false,
+        by_class: false,
     };
     let start = planner.save();
     let Some(first) = attempt(&mut planner, payment, &offered, work)? else {
@@ -541,7 +543,10 @@ fn attempt(
 /// With no `first` that the viewer's life covers, the others are tried again
 /// without the options that cost life, and there may be no plan.
 /// Every other plan shares one more allowance of work; when that runs out,
-/// the best so far stands.
+/// the best so far stands. A wide board uses it all up, so each pass first
+/// makes one plan that takes sources by creature class. That plan has its own
+/// allowance and is only compared at the end: the search goes on from its best
+/// plan, and from this one it can end at a worse plan.
 fn spare(
     mut planner: Planner<'_>,
     payment: &Payment<'_>,
@@ -550,6 +555,7 @@ fn spare(
     first: Option<Found>,
 ) -> Option<Found> {
     let mut best = first;
+    let mut by_class = None::<Found>;
     if (best.as_ref()).is_some_and(|best| best.score == Score::default()) {
         return best;
     }
@@ -557,13 +563,16 @@ fn spare(
         remaining: Some(MAX_STEPS),
     };
     planner.careful = true;
-    let mut without = |planner: &mut Planner<'_>, out: &BTreeSet<usize>| {
+    let mut class_work = Work {
+        remaining: Some(MAX_STEPS),
+    };
+    let without = |planner: &mut Planner<'_>, out: &BTreeSet<usize>, work: &mut Work| {
         work.charge(planner.used.len() + out.len())?;
         planner.restore(start.clone());
         for &index in out {
             planner.used[index] = true;
         }
-        let Some(found) = attempt(planner, payment, offers, &mut work)? else {
+        let Some(found) = attempt(planner, payment, offers, work)? else {
             return Some(None);
         };
         Some(life_covers(payment, offers, &found.plan)?.then_some(found))
@@ -582,7 +591,7 @@ fn spare(
     } else {
         &[true, false]
     };
-    for &life in passes {
+    'search: for &life in passes {
         if !life {
             let free = |source: &Source<'_>| {
                 (source.offer).is_none_or(|(option, _)| {
@@ -592,9 +601,15 @@ fn spare(
             // This moves the indexes in `chosen`, so `start` must hold none.
             planner.sources.retain(free);
         }
+        if !creatures.is_empty() {
+            planner.by_class = true;
+            let found = without(&mut planner, &BTreeSet::new(), &mut class_work);
+            planner.by_class = false;
+            by_class = (by_class.into_iter().chain(found.flatten())).min_by_key(|plan| plan.score);
+        }
         for out in &outs {
-            let Some(found) = without(&mut planner, out) else {
-                return best;
+            let Some(found) = without(&mut planner, out, &mut work) else {
+                break 'search;
             };
             let better = |found: &Found| best.as_ref().is_none_or(|best| found.score < best.score);
             if let Some(found) = found.filter(better) {
@@ -611,15 +626,15 @@ fn spare(
             tried.insert(next);
             let mut out = left_out.clone();
             out.insert(next);
-            let Some(found) = without(&mut planner, &out) else {
-                return best;
+            let Some(found) = without(&mut planner, &out, &mut work) else {
+                break 'search;
             };
             if let Some(found) = found.filter(|found| found.score <= score) {
                 (best, left_out) = (Some(found), out);
             }
         }
     }
-    best
+    (best.into_iter().chain(by_class)).min_by_key(|plan| plan.score)
 }
 
 /// The life and damage that one offered option of `source` costs. `None`
@@ -932,23 +947,8 @@ fn source<'a>(
     let stable_after_counters = stable_after_departure && stable(true);
     // CR 605.3b, 608.2h: an offer names the mana counted now.
     work.charge(departing.len() * printed.map_or(0, <[_]>::len))?;
-    let may_leave = |filter: Option<&Pred>| {
-        (departing.iter())
-            .filter(|departing| departing.handle != object.handle)
-            .any(|departing| match filter {
-                Some(filter) => {
-                    query::matches_zone_pred(
-                        &query::in_view(view, departing),
-                        view.viewer,
-                        &ZoneExpr::Battlefield,
-                        filter,
-                    ) != query::Tri::No
-                }
-                None => (departing.characteristics.as_ref()).is_none_or(|c| {
-                    c.devotion_symbols(&[Color::W, Color::U, Color::B, Color::R, Color::G]) > 0
-                }),
-            })
-    };
+    let may_leave =
+        |filter: Option<&Pred>| taps_for_mana.may_leave(filter, view.viewer, Some(object));
     let counts_departing = printed.is_some_and(|abilities| {
         !(abilities.iter()).all(|ability| {
             ability.condition.is_some() || departure_stable(ability, false, &may_leave)
@@ -1001,6 +1001,7 @@ fn source<'a>(
                     offer: Some((option, output)),
                     handle: &object.handle,
                     land,
+                    creature: offer.creature,
                     taps: true,
                     sacrifices,
                     scoped: offered.restricted,
@@ -1143,6 +1144,31 @@ impl<'a> ManaTaps<'a> {
                 (&object.handle.0, leaves)
             })
             .collect()
+    }
+
+    /// Whether a departing object other than `except` may match `filter` on
+    /// the battlefield, read for `you`; for `None`, may count for devotion.
+    fn may_leave(
+        &self,
+        filter: Option<&Pred>,
+        you: PlayerId,
+        except: Option<&VisibleObject>,
+    ) -> bool {
+        (self.departing.iter())
+            .filter(|departing| except.is_none_or(|object| departing.handle != object.handle))
+            .any(|departing| match filter {
+                Some(filter) => {
+                    query::matches_zone_pred(
+                        &query::in_view(self.view, departing),
+                        you,
+                        &ZoneExpr::Battlefield,
+                        filter,
+                    ) != query::Tri::No
+                }
+                None => (departing.characteristics.as_ref()).is_none_or(|c| {
+                    c.devotion_symbols(&[Color::W, Color::U, Color::B, Color::R, Color::G]) > 0
+                }),
+            })
     }
 
     /// CR 106.12: only an ability with {T} in its cost taps for mana, and an
@@ -1369,12 +1395,12 @@ fn emblem_rows<'a>(
 
 /// `offered` holds each offered source and whether an option sacrifices it.
 fn stable_production(
-    catalog: &Catalog,
-    view: &PermittedView,
+    taps_for_mana: &ManaTaps<'_>,
     offered: &BTreeMap<&String, bool>,
     counters: bool,
     work: &mut Work,
 ) -> Option<bool> {
+    let ManaTaps { catalog, view, .. } = *taps_for_mana;
     let emblems = emblem_rows(catalog, view, work)?;
     let mut board = board_reads(catalog, view, &emblems, work)?;
     // CR 122.1: a counter may be a source's cost.
@@ -1386,7 +1412,7 @@ fn stable_production(
             && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
     });
     for rows in &emblems {
-        if rows_interfere(rows, None, Holder::Stays, board, work)? {
+        if rows_interfere(taps_for_mana, rows, None, Holder::Stays, board, work)? {
             return Some(false);
         }
     }
@@ -1404,7 +1430,7 @@ fn stable_production(
                 None => Holder::Stays,
             };
             for rows in object_rows(catalog, object)?.possible() {
-                if rows_interfere(&rows, Some(&object.zone), holder, board, work)? {
+                if rows_interfere(taps_for_mana, &rows, Some(object), holder, board, work)? {
                     return Some(false);
                 }
             }
@@ -1426,22 +1452,36 @@ fn stable_production(
 }
 
 /// Whether an ability of one holder can change production mid-payment. An
-/// emblem, whose every ability functions (CR 114.4), has no `zone`. What a
-/// permanent does as another is tapped for mana is [`ManaTaps`]' to judge.
+/// emblem, whose every ability functions (CR 114.4), is no `object`, and any
+/// permanent its condition reads may leave. What a permanent does as another
+/// is tapped for mana is [`ManaTaps`]' to judge.
 fn rows_interfere(
+    taps_for_mana: &ManaTaps<'_>,
     rows: &AbilityRows<'_>,
-    zone: Option<&Zone>,
+    object: Option<&VisibleObject>,
     holder: Holder,
     board: BoardReads,
     work: &mut Work,
 ) -> Option<bool> {
+    let zone = object.map(|object| &object.zone);
     let functions = |functioning| zone.is_none_or(|zone| functions_in(functioning, zone));
     let permanent = zone == Some(&Zone::Battlefield);
+    let may_leave = |filter: &Pred| {
+        object.is_none_or(|o| taps_for_mana.may_leave(Some(filter), o.controller, None))
+    };
     for ability in rows.statics {
         work.charge(1)?;
+        if let StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. } =
+            &ability.effect
+            && condition.is_some()
+        {
+            work.charge(taps_for_mana.departing.len())?;
+        }
         if functions(ability.functioning_zone)
             && !(permanent && mana_factor(&ability.effect).is_some())
-            && static_interference(&ability.effect, holder, board, |steps| work.charge(steps))?
+            && static_interference(&ability.effect, holder, board, may_leave, |steps| {
+                work.charge(steps)
+            })?
         {
             return Some(true);
         }
