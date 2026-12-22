@@ -7,7 +7,7 @@ import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
 import { tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
-import { boardStart, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { boardStart, dealtHandle, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { playerState, seatName } from "./playModel.ts";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
@@ -23,7 +23,7 @@ async function deal(deckId: number, seat: number, round: number): Promise<Deal> 
   const { state } = await api.getDeck(deckId);
   let n = 0;
   const cards = (role: TableObject["role"]): DealtCard[] => state.cards.filter((card) => card.role === role && !card.maybe)
-    .flatMap((card) => Array.from({ length: card.quantity }, () => ({ handle: `dealt:${seat}:${round}:${n++}`, oracle_id: card.oracle_id, name: card.name })));
+    .flatMap((card) => Array.from({ length: card.quantity }, () => ({ handle: dealtHandle(seat, deckId, round, n++), oracle_id: card.oracle_id, name: card.name })));
   const library = cards("card");
   for (let i = library.length - 1; i > 0; i--) {
     const j = Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32 * (i + 1));

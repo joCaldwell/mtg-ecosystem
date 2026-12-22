@@ -4,7 +4,7 @@
 // to the server, and the site runs no game logic.
 import { gunzipSync } from "node:zlib";
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
-import type { GameIdentity, GameOpening, GameServerAdapters, HumanSeatResult, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameIdentity, GameOpening, GameServerAdapters, HumanSeatResult, NativeBoard, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
 import { CLOSE, parseHello, RELAY_LIMITS, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
 
@@ -139,6 +139,11 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         return result.claimed;
       },
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
+      board: async (game, signal) => {
+        const result = unpackJson(await call("board", { game }, signal)) as NativeBoard | null;
+        if (!result?.answer || !result.started) throw failure();
+        return result;
+      },
       proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);

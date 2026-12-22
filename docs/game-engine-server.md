@@ -30,6 +30,7 @@ The same command answers `operation: "check_board"` for a hand-built board (Rust
 
 - [`protocol::ROUTES`](../packages/game-server/src/protocol.rs) defines protocol routes.
 - The acting seat receives its `Decision` inside its `Observation`.
+- `GET /v1/matches/{id}/board` answers the operator capability alone, never a seat: it exports a one-person board match whole (Rust `BoardExport`) or says why not now, and changes nothing.
 - Callers never choose a seat; authorization alone binds viewer identity.
 - Transport counters and core quantities encode as exact decimal strings.
 - Each authenticated seat has a private revisioned stream: ≤64 entries per page, ≤20 s long poll.

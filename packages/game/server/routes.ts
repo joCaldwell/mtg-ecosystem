@@ -86,7 +86,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     res.end(packed ?? encoded);
   };
   const body = req.method === "POST" ? await readJson(req) : {};
-  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);
+  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|board|board\/ready))?$/);
   const checksBoard = url.pathname === "/api/games/board/check";
   if (req.method === "POST" && (checksBoard || url.pathname === "/api/games/admission")) {
     const gone = new AbortController();
@@ -126,6 +126,11 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   if (match && req.method === "POST" && match[3] === "seat") return sendJson(200, await games.humanSeat(actor, match[1]));
   // The owner ends a game (no result), then removes it once ended.
   if (match && req.method === "POST" && match[3] === "end") return json(200, { game: await games.endGame(actor, match[1]) });
+  // The board shows every hand, so asking only whether it can be had leaves it out.
+  if (match && req.method === "GET" && match[3]?.startsWith("board")) {
+    const answer = await games.board(actor, match[1]);
+    return sendJson(200, match[3] === "board" ? { board: answer } : { not_now: answer.state === "not_now" ? answer.reason : null });
+  }
   if (match && req.method === "DELETE" && !match[2]) return json(200, await games.removeGame(actor, match[1]));
   return json(404, { error: "Game operation not found" });
 }
