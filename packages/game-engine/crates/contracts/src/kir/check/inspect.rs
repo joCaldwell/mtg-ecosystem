@@ -166,10 +166,12 @@ impl Walk<'_, '_> {
             return unaudited("unshown inspection source");
         };
         let actor = self.scan
-            || player.is_you()
-            || matches!(player, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
+            || viewer.is_you()
+            || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
                 if self.env.targets.len() == 1 && *slot == 0);
-        if !actor || viewer != player || fixed_count(count).is_none() {
+        // CR 701.40a: you may manifest from the event player's library.
+        let library = viewer == player || (viewer.is_you() && self.supplies_event_player(player));
+        if !actor || !library || fixed_count(count).is_none() {
             return unaudited("unshown inspection subject");
         }
         let Node::ForEach {
@@ -207,14 +209,14 @@ impl Walk<'_, '_> {
         if *pool != var
             || !filter.is_empty()
             || id != member
-            || controller != player
+            || controller != viewer
             || !counters.is_empty()
         {
             return unaudited("unshown inspection body");
         }
         self.single_player(player)?;
         self.bind(var, RefKind::Inspected)?;
-        self.manifested.push((*member, player.clone()));
+        self.manifested.push((*member, controller.clone()));
         let result = self.nested(body, true);
         self.manifested.pop();
         self.bound.pop();

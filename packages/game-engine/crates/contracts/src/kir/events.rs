@@ -1943,10 +1943,11 @@ fn check_event_branches(
                 linked_type,
                 graveyard_owner: matches!(
                     pattern,
-                    EventPattern::Moves {
-                        to: Some(HistoryZone::Graveyard),
-                        ..
-                    }
+                    EventPattern::Dies { .. }
+                        | EventPattern::Moves {
+                            to: Some(HistoryZone::Graveyard),
+                            ..
+                        }
                 ),
                 token_owner: matches!(pattern, EventPattern::Enters { created: true, .. }),
             },

@@ -956,34 +956,10 @@ fn commit_moves(
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
-            // CR 708.3: use the effect's characteristics before entry.
-            let origin = crate::engine::face_down::entry_origin(txn, entry)?;
-            let entries: Vec<_> = live
-                .iter()
-                .map(|object| {
-                    (
-                        *object,
-                        crate::engine::events::EntryOverride {
-                            controller: Some(player)
-                                .filter(|p| txn.state.rules.cards[&object.card].owner != *p),
-                            face_down: Some(origin),
-                            ..Default::default()
-                        },
-                    )
-                })
-                .collect();
-            if entries.is_empty() {
+            if live.is_empty() {
                 return Ok(None);
             }
-            let occurrences = entries
-                .iter()
-                .map(|(object, _)| ProposedEvent::Move {
-                    object: *object,
-                    destination: Zone::Battlefield,
-                })
-                .collect();
-            txn.commit_entry_batch(cause, EventGroup::Simultaneous { occurrences }, &entries)
-                .map(Some)
+            crate::engine::face_down::commit_entry(txn, cause, player, entry, &live).map(Some)
         } else if owners.is_some() {
             // CR 110.2a, 608.2f: one event; each entrant under its owner.
             let Destination::Battlefield {
