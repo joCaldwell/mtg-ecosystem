@@ -117,7 +117,10 @@ pub(super) fn validate_replacement_rule(
                         affects: Scope::Source,
                         from,
                         to,
-                        instead: Destination::Exile { .. },
+                        instead:
+                            Destination::Exile {
+                                face_down: false, ..
+                            },
                         cause: None,
                     } => {
                         functioning_zone == crate::FunctioningZone::Any
@@ -130,7 +133,10 @@ pub(super) fn validate_replacement_rule(
                         affects: Scope::Source,
                         from: None,
                         to: ZoneExpr::Graveyards,
-                        instead: Destination::Exile { .. },
+                        instead:
+                            Destination::Exile {
+                                face_down: false, ..
+                            },
                         cause: Some(crate::kir::MoveCause::Discard),
                     } => functioning_zone == crate::FunctioningZone::Hand,
                     ReplacementRule::Move {
@@ -142,7 +148,10 @@ pub(super) fn validate_replacement_rule(
                             },
                         from: None | Some(ZoneExpr::Battlefield),
                         to: ZoneExpr::Graveyards,
-                        instead: Destination::Exile { .. },
+                        instead:
+                            Destination::Exile {
+                                face_down: false, ..
+                            },
                         cause: None,
                     } => on_battlefield && move_subject(filter),
                     ReplacementRule::Destroyed { .. } => {

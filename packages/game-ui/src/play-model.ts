@@ -414,6 +414,10 @@ export interface PlayTableModel {
   /** `full` shows every hand card whole, such as while choosing a mulligan;
    * otherwise each card shows through its type line and rises on hover. */
   readonly handReveal?: 'peek' | 'full';
+  /** Every player's chip stays while `handReveal` is full, as where one player
+   * plays every seat, and a card dropped around the hand goes to the
+   * battlefield; otherwise only the viewer's own chip does. */
+  readonly openingSeats?: boolean;
   /** Ongoing effects the rules host reports, in its order. */
   readonly effects?: readonly PlayEffect[];
 }
@@ -429,6 +433,9 @@ export interface PlayPlace {
   readonly seat?: string;
   /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
   readonly card?: string;
+  /** The pointer is on that card's left or right edge, not its middle: a host
+   * may leave the drop to the lane, which places the cards beside it. */
+  readonly edge?: boolean;
   /** The drop lands in the zone's own order (the Gallery): its cards reorder. */
   readonly ordered?: boolean;
 }

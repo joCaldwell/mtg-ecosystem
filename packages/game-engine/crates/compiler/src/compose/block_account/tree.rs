@@ -277,15 +277,21 @@ pub(super) fn controller(role: You) -> ResolvedRef {
 }
 
 /// The printed number of the objects an instruction names: `Some(true)` for
-/// one ("a land", "up to one"), `Some(false)` for a group ("all creatures",
-/// "up to two"), `None` where the text does not fix it.
+/// one ("a land", "up to one", "one of them"), `Some(false)` for a group
+/// ("all creatures", "up to two", "the rest"), `None` where the text does not fix it.
 pub(super) fn printed_number(object: &ast::ObjectRef) -> Option<bool> {
     match object {
-        ast::ObjectRef::All(_) => Some(false),
-        ast::ObjectRef::Filter(chosen) => match chosen.count.as_ref() {
-            ast::Amount::Fixed(fixed) => Some(fixed.value == 1),
-            _ => None,
-        },
+        ast::ObjectRef::All(_) | ast::ObjectRef::Rest(_) => Some(false),
+        ast::ObjectRef::Filter(chosen) => fixed_one(&chosen.count),
+        ast::ObjectRef::FromPool(chosen) => fixed_one(&chosen.count),
+        _ => None,
+    }
+}
+
+/// Whether a printed count is one, when the text fixes it.
+fn fixed_one(count: &ast::Amount) -> Option<bool> {
+    match count {
+        ast::Amount::Fixed(fixed) => Some(fixed.value == 1),
         _ => None,
     }
 }

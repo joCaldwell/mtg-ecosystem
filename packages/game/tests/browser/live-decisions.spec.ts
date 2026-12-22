@@ -661,6 +661,7 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
 
 test('a library search submits cards chosen in the library panel, identical ones as one tile', async ({ page }) => {
   const proof = await host(page, 'search');
+  await expect(page.getByRole('searchbox', { name: 'Search cards' })).toBeFocused();
   const bar = page.getByRole('region', { name: 'Library', exact: true });
   await expect(bar.getByText('Find up to 2 cards', { exact: true })).toBeVisible();
   const copies = page.getByRole('group', { name: 'Library, 6 shown', exact: true }).getByRole('button', { name: /^Choosable: Find, 6 × / });

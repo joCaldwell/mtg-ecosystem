@@ -145,7 +145,13 @@ impl VerbDesc for Play {
                         }
                         _ => false,
                     };
-                if let Some(cost) = cost {
+                // CR 118.9: an exiled card is played for its own mana cost or
+                // "without paying its mana cost", with nothing to spend.
+                let free = exile && cost.is_some_and(PermissionCost::is_free);
+                if free && (spend.is_some() || matches!(until, Until::AsLongAs { .. })) {
+                    return unaudited("free play permission");
+                }
+                if let Some(cost) = cost.filter(|_| !free) {
                     if !cost.own_mana_flashback() {
                         return unaudited("play permission cost");
                     }

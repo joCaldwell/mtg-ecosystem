@@ -949,7 +949,10 @@ fn commit_moves(
     // an enclosing inspection showed it to; a linked look grant adds its
     // source's controller once it is linked (`grant_linked_looks`).
     let face_down: BTreeMap<ObjectId, FaceDownExile> = match to {
-        Destination::ExileLinkedToSource { face_down: true } => live
+        Destination::ExileLinkedToSource { face_down: true }
+        | Destination::Exile {
+            face_down: true, ..
+        } => live
             .iter()
             .map(|object| (*object, task.inspection_lookers(*object)))
             .collect(),
@@ -1097,7 +1100,7 @@ fn commit_moves(
             }
             group
                 .map(|group| match &to {
-                    Destination::Exile { counters } => crate::engine::kir::commit_exile_moves(
+                    Destination::Exile { counters, .. } => crate::engine::kir::commit_exile_moves(
                         txn, cause, group, &live, counters, &face_down,
                     ),
                     Destination::ExileLinkedToSource { face_down: true } => {

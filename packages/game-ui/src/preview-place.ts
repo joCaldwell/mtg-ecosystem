@@ -1,8 +1,10 @@
 import { settledBox } from './bar-flow.ts';
 import { FIT, RATIO } from './play-fit.ts';
 
-/** The preview's widest face, in px (PlayPreview.module.css). */
+/** The preview's widest face, in px, in a window up to 2048 px wide (PlayPreview.module.css). */
 export const PREVIEW_W = 320;
+/** Its widest face in a window this wide: 400 px at 2560, 600 at 3840. */
+export const previewMost = (windowWidth: number) => Math.max(PREVIEW_W, Math.round(windowWidth / 6.4));
 /** Room under the image for the state strip, other-face hint and one row of
  * attachment chips, reserved for every card so the size never changes. */
 export const PREVIEW_STRIPS = 40 + 24 + 40;
@@ -49,18 +51,18 @@ export function freeSpot(area: PreviewBox, avoid: readonly PreviewBox[], width: 
 
 /** Places a stage card's preview: beside the whole group of choices, else over
  * other cards' faces, at last over its own card, never over words. The widest
- * face each allows, at least `least` px, with room under it for its strips,
+ * face each allows, from `least` to `most` px, with room under it for its strips,
  * else with its lines beside it; a side too narrow to read gives way to a
  * wider face over the group. `height` is the rendered preview's, once it has
  * one. One group gives one place, whichever card is pointed at, unless that
  * card lies under it. Null where no such face fits. */
-export function placeOnStage({ area, words, group }: PreviewStage, card: PreviewBox, least: number, height?: number): { left: number; top: number; width: number; over: boolean } | null {
+export function placeOnStage({ area, words, group }: PreviewStage, card: PreviewBox, least: number, most: number, height?: number): { left: number; top: number; width: number; over: boolean } | null {
   const near = { left: group.right + FIT.pad, top: group.top }, readable = Math.max(least, PREVIEW_W / 2);
   const widest = (avoid: readonly PreviewBox[], strips: number, from: number) => {
     const at = (width: number) => freeSpot(area, avoid, width, width * RATIO + strips, near);
     let width = Math.ceil(from), spot = at(width);
     if (!spot) return null;
-    for (let high = PREVIEW_W + 1; high - width > 1;) {
+    for (let high = most + 1; high - width > 1;) {
       const middle = (width + high) >> 1, found = at(middle);
       if (found) { width = middle; spot = found; } else high = middle;
     }

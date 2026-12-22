@@ -148,6 +148,11 @@ struct Planner<'a> {
     /// One row for each of `plan`.
     flows: Vec<Flow>,
     taps: Vec<TapPick>,
+    /// The source of each of `plan` and of each tap the planner added.
+    chosen: Vec<usize>,
+    /// Whether sources that do harm come after tap payments, and lands
+    /// first among sources that tie.
+    careful: bool,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -172,6 +177,7 @@ pub fn repeated_amount(
 }
 
 /// The part of a [`Planner`] that a failed attempt puts back.
+#[derive(Clone)]
 struct Saved {
     energy: Quantity,
     used: Vec<bool>,
@@ -184,6 +190,7 @@ struct Saved {
     held_back: bool,
     plan: usize,
     taps: usize,
+    chosen: usize,
 }
 
 fn add_mana(pool: &mut BTreeMap<Color, Quantity>, made: &BTreeMap<Color, Quantity>) {
@@ -379,6 +386,7 @@ impl Planner<'_> {
             held_back: self.held_back,
             plan: self.plan.len(),
             taps: self.taps.len(),
+            chosen: self.chosen.len(),
         }
     }
 
@@ -395,6 +403,7 @@ impl Planner<'_> {
         self.plan.truncate(saved.plan);
         self.flows.truncate(saved.plan);
         self.taps.truncate(saved.taps);
+        self.chosen.truncate(saved.chosen);
     }
 
     /// CR 605.3a: whoever follows a plan pays each source by the fixed rule
@@ -634,14 +643,14 @@ impl Planner<'_> {
                         source.removes_counters,
                         source.removes_counters && spared.contains(&source.object_index),
                         source.sacrifices,
-                        source.payer.is_some(),
+                        (self.careful && source.harm, source.payer.is_some()),
                         source.cost.is_some(),
                         !ready(index, source),
                         source.harm,
                         std::cmp::Reverse(useful),
                         source.tap_other.is_some(),
                         source.flex,
-                        source.land,
+                        source.land != self.careful,
                         *index,
                     )
                 })
@@ -710,6 +719,7 @@ impl Planner<'_> {
                 &mut self.pool
             };
             add_mana(pool, &made);
+            self.chosen.push(i);
             if let Some(tap) = &source.payer {
                 self.taps.push(*tap);
                 continue;
@@ -1946,6 +1956,8 @@ fn plan_quote(
         plan: vec![],
         flows: vec![],
         taps: vec![],
+        chosen: vec![],
+        careful: false,
     };
     planner
         .plan_cost(cost, &mut Work::default())?

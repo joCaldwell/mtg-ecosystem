@@ -72,7 +72,7 @@ function game(read: SeatResume & { state: { status: 'available' } }): Step[] {
   return views;
 }
 
-async function host(page: Page) {
+async function host(page: Page, late = false) {
   const read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
@@ -81,7 +81,10 @@ async function host(page: Page) {
   const publish = (observation: Observation, events: Step['events'] = []) => {
     publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation, events } });
   };
-  for (const { observation, events } of game(read as SeatResume & { state: { status: 'available' } })) publish(observation, events);
+  const seat = read as SeatResume & { state: { status: 'available' } }, steps = game(seat);
+  // Late: the seat first sees the game on its last view, at turn 37, and nothing follows.
+  if (late) { seat.state.observation = steps.at(-1)!.observation; seat.state.observation.view.turn.number = 37; }
+  for (const { observation, events } of late ? [] : steps) publish(observation, events);
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route(`**/presentation/${presentationSha}.json`, route => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async route => {
@@ -169,4 +172,13 @@ test('the Log tab reads the game from its committed views, by turn and seat', as
   await expect(log).toHaveAttribute('aria-expanded', 'true');
   // The view that changed nothing else adds no line.
   await expect(panel.getByText('Played Plains')).toHaveCount(1);
+});
+
+test('the totals of a log begun mid-game show their whole label', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await host(page, true);
+  await page.getByRole('button', { name: 'Log', exact: true }).click();
+  const label = page.getByRole('group', { name: 'Game totals since round 10' }).getByText('Since round 10');
+  await expect(label).toBeVisible();
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

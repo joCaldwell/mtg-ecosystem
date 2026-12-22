@@ -81,7 +81,10 @@ fn move_resolving_spell(
                 let owner = txn.state.rules.cards[&object.card].owner;
                 txn.move_and_shuffle_owner_library(object, Zone::Library { owner }, cause)?;
             }
-            Destination::Exile { counters } => {
+            Destination::Exile {
+                counters,
+                face_down: false,
+            } => {
                 commit_exile_moves(
                     txn,
                     cause,

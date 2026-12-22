@@ -119,7 +119,11 @@ impl ReplacementRule {
                 },
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,
-            instead: Destination::Exile { counters },
+            instead:
+                Destination::Exile {
+                    counters,
+                    face_down: false,
+                },
             cause: None,
         } = self
         else {

@@ -42,6 +42,9 @@
   font: 500 var(--game-panel-meta)/1.25 var(--game-sans); font-variant-numeric: tabular-nums;
   text-align: start;
 }
+/* A pinned row's label is never cut: one wider than the column takes its own
+   width, and counts too wide for the rest wrap. */
+div.row { grid-template-columns: minmax(max-content, var(--game-panel-label)) minmax(0, 1fr) 1rem; }
 /* A pinned row has no chevron: its summary takes that room. */
 .row > :nth-child(2):last-child { grid-column: 2 / -1; }
 button.row { cursor: pointer; }

@@ -320,6 +320,17 @@ export function canonical(value: unknown): string {
     ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null).sort(([a], [b]) => a < b ? -1 : 1)) : v);
 }
 
+/** `names`, a hand as its owner arranged it, as the ids of these cards. A card
+ * of two faces goes by its front; identical cards are taken in turn. */
+export function handByName(cards: readonly PlayCard[], names: readonly string[]): readonly string[] {
+  const front = (name: string) => name.split(' // ')[0];
+  const left = [...cards];
+  return names.flatMap((name) => {
+    const at = left.findIndex((card) => front(card.face.name) === front(name));
+    return at < 0 ? [] : left.splice(at, 1).map((card) => card.id);
+  });
+}
+
 /** The hand in the player's order: cards they placed keep their places and
  * any others follow in core's order. */
 export function withHandOrder(model: PlayTableModel, order: readonly string[]): PlayTableModel {

@@ -149,16 +149,17 @@ export interface TableHost {
   askMerge?(id: string, into: string): void;
 }
 
-/** A pick on the table, started from a menu. */
-export type PlaytestPick = { readonly kind: "targets" | "attach" | "merge"; readonly id: string } | { readonly kind: "control"; readonly ids: readonly string[] };
+/** A pick on the table, started from a menu, or by an Aura `resolving` off
+ * the stack: it resolves onto its host in one step. */
+export type PlaytestPick = { readonly kind: "targets" | "merge"; readonly id: string } | { readonly kind: "attach"; readonly id: string; readonly resolving?: boolean } | { readonly kind: "control"; readonly ids: readonly string[] };
 
 /** A pick whose source is still where it started: a stack object's targets
- * while it is on the stack, the rest while a source is on the battlefield. */
+ * and a resolving Aura while on the stack, the rest while a source is on the battlefield. */
 export function livePick(view: PlaytestView, pick: PlaytestPick | null | undefined): PlaytestPick | null {
   const { zones } = view.session.frame;
   if (!pick) return null;
   if (pick.kind === "control") return pick.ids.some((id) => zones.battlefield.includes(id)) ? pick : null;
-  return (pick.kind === "targets" ? zones.stack : zones.battlefield).includes(pick.id) ? pick : null;
+  return (pick.kind === "targets" || (pick.kind === "attach" && pick.resolving) ? zones.stack : zones.battlefield).includes(pick.id) ? pick : null;
 }
 
 type Session = PlaytestView["session"];
@@ -283,9 +284,53 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       return kind === "spell" ? { zone: "stack", intent: "cast" } : { zone: "battlefield", intent: "cast" };
     });
   }
+  /** Whether the face it shows is an Aura's (CR 303.4) or an Equipment's or
+   * Fortification's (CR 301.5, 301.6): what a drag attaches. */
+  function attachment(id: string): "aura" | "gear" | null {
+    const obj = f.objects[id];
+    if (!obj || obj.face_down || obj.ability) return null;
+    const type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+    return /\bAura\b/.test(type) ? "aura" : /\b(Equipment|Fortification)\b/.test(type) ? "gear" : null;
+  }
+  /** Whether an attachment is also a creature, by the face it shows. */
+  const fights = (id: string) => /\bCreature\b/.test(faceOf(s.cards[f.objects[id].oracle_id], f.objects[id].face).type_line ?? "");
+  /** A handle `id` could be attached to: another permanent or a seat in the
+   * game, not where it is already nor one that hangs from it (a cycle). */
+  function hostFor(id: string, handle: string): Target | null {
+    const source = f.objects[id]!, seat = seatOf(handle);
+    if (seat !== null) return inGame(seat) && source.attached_player !== seat ? { seat } : null;
+    if (zoneOf(handle) !== "battlefield" || handle === source.attached_to) return null;
+    for (let at: string | null | undefined = handle; at; at = f.objects[at]?.attached_to) if (at === id) return null;
+    return { id: handle };
+  }
+  /** What dropping these on a card or seat attaches, and to what: one Aura
+   * from anywhere, or one Equipment on the battlefield, on a permanent; an
+   * Aura on a seat. An Equipment that is also a creature still attacks and
+   * blocks, so it attaches only on its controller's side. */
+  function attaching(ids: readonly string[], place: PlayPlace): { id: string; to: Target } | null {
+    const [id] = ids, kind = ids.length === 1 && id ? attachment(id) : null, handle = place.card ?? place.zone;
+    if (!id || !kind || (!place.card && (kind !== "aura" || seatOf(handle) === null))) return null;
+    if (kind === "gear" && (!onBattlefield(id) || (fights(id) && f.objects[place.card!]?.controller !== f.objects[id].controller))) return null;
+    const to = hostFor(id, handle);
+    return to && { id, to };
+  }
+  /** Attaches a card, as one step with its arrival when it is not on the battlefield yet. */
+  function attach(id: string, to: Target) {
+    const intent = dragIntent(id, "battlefield");
+    batch([...(onBattlefield(id) ? [] : [{ type: "move" as const, ids: [id], zone: "battlefield" as const, ...(intent ? { intent } : {}) }]),
+      "seat" in to ? { type: "attach", id, host: null, player: to.seat } : { type: "attach", id, host: to.id }]);
+  }
   /** A spell on the stack resolves where the face it shows sends it; an
-   * ability is only gone. */
+   * ability is only gone. An Aura goes on the one target recorded for it, or
+   * asks what it goes on; resolved again while it asks, it attaches to nothing. */
   function resolve(ids: readonly string[]) {
+    const [id] = ids;
+    if (id && ids.length === 1 && zoneOf(id) === "stack" && attachment(id) === "aura" && !(pick?.kind === "attach" && pick.id === id)) {
+      const targets = f.objects[id].targets ?? [], told = targets.length === 1 ? hostFor(id, "id" in targets[0]! ? targets[0].id : seatId(targets[0]!.seat)) : null;
+      if (told) return attach(id, told);
+      if (host.pick && (f.zones.battlefield.length || players.length > 1)) return host.pick({ kind: "attach", id, resolving: true });
+    }
+    if (pick?.kind === "attach" && pick.resolving) host.pick?.(null);
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
       : { zone: resolvesInto(s, id), intent: "resolve" });
   }
@@ -693,11 +738,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const seat = seatOf(handle);
     if (pick.kind === "control") return seat !== null && inGame(seat) && pick.ids.some((id) => onBattlefield(id) && f.objects[id].controller !== seat) ? { seat } : null;
     if (pick.kind === "merge") return handle !== pick.id && zoneOf(handle) === "battlefield" ? { id: handle } : null;
-    const source = f.objects[pick.id]!;
-    if (seat !== null) return inGame(seat) && source.attached_player !== seat ? { seat } : null;
-    if (zoneOf(handle) !== "battlefield" || handle === source.attached_to) return null;
-    for (let at: string | null | undefined = handle; at; at = f.objects[at]?.attached_to) if (at === pick.id) return null;
-    return { id: handle };
+    return hostFor(pick.id, handle);
   };
   const same = (a: Target, b: Target) => "id" in a ? "id" in b && a.id === b.id : "seat" in b && a.seat === b.seat;
 
@@ -722,7 +763,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         host.pick!(null);
         if (pick.kind === "control") { if ("seat" in place) giveControl(pick.ids, place.seat); }
         else if (pick.kind === "merge") { if ("id" in place) host.askMerge?.(pick.id, place.id); }
-        else act("seat" in place ? { type: "attach", id: pick.id, host: null, player: place.seat } : { type: "attach", id: pick.id, host: place.id });
+        else attach(pick.id, place);
         return;
       }
       const t = picking ? targetOf(handle) : null, id = picking;
@@ -773,6 +814,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     canDrop(ids, place) {
       const moving = dropping(ids, place);
       if (!moving.length) return false;
+      // On a card's middle an attachment attaches; at its edge, as between
+      // cards, the lane beneath takes it and only puts it there: dropped on
+      // a card, one that is no creature neither attacks nor blocks.
+      if (attaching(moving, place)) return !place.edge;
+      if (moving.length === 1 && attachment(moving[0]!) && !fights(moving[0]!) && (place.card || (seatOf(place.zone) !== null && attachment(moving[0]!) === "aura"))) return false;
       // Preserve reordering on the same board and blocking on attackers.
       // The Attack menu can target either directly.
       if (place.card) {
@@ -828,7 +874,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     } : {}),
     move(ids, place: PlayPlace) {
       if (!adapter.canDrop!(ids, place)) return;
-      const moving = dropping(ids, place);
+      const moving = dropping(ids, place), on = attaching(moving, place);
+      if (on) return attach(on.id, on.to);
       if (place.card) {
         if (!canBlock(moving, place.card)) attack(moving, f.objects[place.card].controller, place.card);
         else if (moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card)) block(moving, [place.card]);

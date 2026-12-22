@@ -29,6 +29,13 @@ test("a prompt moves no seat and resizes no hand card", () => {
   assert.equal(prompted.hand, without.hand);
 });
 
+test("a hand grown for a large window gives way to a crowded board", () => {
+  const rows = [[lane(10, 2, 4, 5)], [lane(7)], [lane(9, 3)]], table = { rows: 3, tucked: 4 };
+  const box = { width: 2560, height: 1310, hand: 7, opening: false, rows };
+  const crowded = fitCards({ ...box, table }), roomy = fitCards({ ...box, height: 1970, table });
+  assert.ok(crowded.hand < roomy.hand);
+});
+
 test("a chosen Gallery card size stays", async () => {
   const { galleryDisplay } = await import("../src/gallery-display.ts");
   assert.equal(galleryDisplay({ view: "grid", cardSize: 6 }).cardSize, 6);
