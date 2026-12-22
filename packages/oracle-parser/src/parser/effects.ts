@@ -746,13 +746,22 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
       const unit = parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef });
       return unit && c.punct(",") ? unit : null;
     });
+    // "For each spell you've cast this turn, create …": a count of completed
+    // actions scales one token creation (CR 608.2i).
+    const leadingHistory = leadingVote || leadingUnit ? null : c.attempt(c => {
+      if (!c.words("for", "each")) return null;
+      const unit = parseHistoryUnit(c);
+      return unit && c.punct(",") ? unit : null;
+    });
+    const leadingScale = leadingUnit ?? leadingHistory;
     const stepsStart = c.pos;
     const steps = withConditionDifference(sentence.condition, () => parseSteps(c, ctx, leadingDuration ?? undefined), true)
-      ?? (leadingDuration || leadingVote || leadingUnit ? null : parseStartingWith(c, () => withConditionDifference(sentence.condition, () => parseSteps(c, ctx), true)));
+      ?? (leadingDuration || leadingVote || leadingScale ? null : parseStartingWith(c, () => withConditionDifference(sentence.condition, () => parseSteps(c, ctx), true)));
     if (!steps) return null;
-    if (leadingUnit) {
+    if (leadingScale) {
+      if (leadingHistory && (steps.length !== 1 || steps[0].effect !== "create-token")) return c.fail("one token creation scaled by the leading count");
       if (!steps.every(step => canScaleQuantity(step) && !step.forEach && !step.forEachVote && !step.optional)) return c.fail("a quantity scaled by the leading unit");
-      steps.forEach(step => scaleQuantity(step, leadingUnit));
+      steps.forEach(step => scaleQuantity(step, leadingScale));
       if (steps.length === 1) c.fold(steps[0], leadingRiderStart, stepsStart);
       else for (const step of steps) c.hull(step);
     }
@@ -820,7 +829,7 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     if (tailCondition && sentence.conditionKind === "unless") return c.fail("one condition for a leading unless");
     let prefix: Sentence | undefined;
     if (tailCondition && steps.length !== 1) {
-      const plain = !sentence.condition && !leadingDuration && !leadingVote && !leadingUnit && !sentence.bindings && sentence.steps === steps;
+      const plain = !sentence.condition && !leadingDuration && !leadingVote && !leadingScale && !sentence.bindings && sentence.steps === steps;
       const before = plain ? thenPrefixSteps(c, stepsStart, c.pos - 1, steps, ctx) : null;
       if (!before) return c.fail("unambiguous conditional instruction scope");
       prefix = { steps: before };

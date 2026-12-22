@@ -584,6 +584,21 @@ export function forEachContinuationsScoped(c: Cursor, sentences: Sentence[]): bo
   return true;
 }
 
+/** The one target of a body that only acts on "target … that player
+ * controls". Choosing any number of opponents, then one such target for each,
+ * makes the same choices as up to one such target for every opponent (CR
+ * 601.2c), but only while nothing else in the body depends on the player. */
+function memberTarget(body: Sentence): Extract<ObjectRef, { ref: "target" }> | null {
+  const [step] = body.steps;
+  if (body.steps.length !== 1 || body.condition || body.otherwise || body.bindings || step.optional || step.forEach || step.forEachVote) return null;
+  const what = "what" in step ? step.what : undefined;
+  if (!what || typeof what !== "object" || !("ref" in what) || what.ref !== "target" || what.upTo || what.filter.control !== "that-player"
+    || JSON.stringify(what.count) !== '{"amount":"fixed","value":1}') return null;
+  const { control: _, ...filter } = what.filter;
+  const rest = { ...step, what: filter };
+  return hasNode(rest, node => node.ref === "target" || Object.values(node).includes("that-player")) ? null : what;
+}
+
 /** The callback must use a fresh resolution context: enclosing actor elision,
  * stack-copy input proof and dice-table scope do not enter this body.
  * Require a single body sentence. Singular continuations can remain
@@ -594,10 +609,13 @@ export function forEachContinuationsScoped(c: Cursor, sentences: Sentence[]): bo
  * Activation restrictions are handled separately by the outer ability. */
 export function parseForEach(c: Cursor, parseBody: (body: Cursor) => Sentence[] | null): Effect | null {
   return c.attempt(c => {
-    if (c.word("for") === null || !c.isWord("each")) return null;
+    const header = c.pos;
+    if (c.word("for") === null) return null;
+    const anyNumber = c.attempt(c => c.words("any", "number", "of", "opponents") ? { player: "each-opponent" as const } : null);
+    if (!anyNumber && !c.isWord("each")) return null;
     const following = c.peek(1);
     const establishedGroup = following?.kind === "word" && !following.possessive && following.value === "of";
-    const each = c.attempt(c => {
+    const each = anyNumber ?? c.attempt(c => {
       const player = parsePlayerRef(c);
       return player && isPluralPlayerRef(player) ? player : null;
     }) ?? c.attempt(c => {
@@ -619,6 +637,12 @@ export function parseForEach(c: Cursor, parseBody: (body: Cursor) => Sentence[] 
     const body = new Cursor(c.tokens.slice(start, end));
     const effects = parseBody(body);
     if (!body.done() || effects?.length !== 1 || containsLoop(effects)) return null;
+    if (anyNumber) {
+      const target = memberTarget(effects[0]);
+      if (!target) return c.fail("one target each chosen opponent controls");
+      target.upTo = true;
+      c.fold(target, header, start);
+    }
     // CR 608.2f: reading cards from a library and then acting on them cannot
     // be simultaneous when members may share that library; instruction-wise
     // processing would run every read before any later action.
