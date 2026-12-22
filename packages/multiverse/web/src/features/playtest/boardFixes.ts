@@ -363,6 +363,13 @@ function clearFix({ question, fixes }: FixRow): Fix | null {
 /** Whether a fix takes a card off the table or out of the game. */
 const loses = ({ out, act }: Fix) => !!out || act?.type === "remove-token" || act?.type === "move" && act.zone === "graveyard" && act.intent !== "resolve";
 export function fixAll(view: PlaytestView, rows: readonly FixRow[]): FixAll {
+  // Trying each fix by itself is slow on a big table, and nearly always they all fit.
+  const plan = planFixes(view, rows, false);
+  return !plan.act || predict(view, plan.act) ? plan : planFixes(view, rows, true);
+}
+/** Every clear fix in one plan; `each` tries them one by one and leaves out what a
+ * batch can't hold, such as adding an opponent, which keeps its own button. */
+function planFixes(view: PlaytestView, rows: readonly FixRow[], each: boolean): FixAll {
   // A hand is kept before a card joins it, and a card that goes needs nothing more.
   const order = (fix: Fix) => fix.out ? 0 : fix.act?.type === "keep" ? 1 : loses(fix) ? 2 : 3;
   const clear = rows.flatMap((row) => { const fix = clearFix(row); return fix ? [{ row, fix }] : []; }).sort((a, b) => order(a.fix) - order(b.fix));
@@ -376,8 +383,7 @@ export function fixAll(view: PlaytestView, rows: readonly FixRow[]): FixAll {
   for (const { row, fix } of clear) {
     const over = !!row.card && gone.has(row.card), mine = over || !fix.act ? [] : fresh(fix.act) as Edits;
     if (mine.length) {
-      // What a batch can't hold, such as adding an opponent, keeps its own button.
-      const next = predict(now, { type: "batch", actions: mine });
+      const next = each ? predict(now, { type: "batch", actions: mine }) : now;
       if (!next) continue;
       now = next;
       edits.push(...mine);
