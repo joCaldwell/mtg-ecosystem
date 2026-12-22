@@ -57,10 +57,11 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
 
 /// CR 603.2h: "Do this only once each turn" names the indicated action, so
 /// the ability's controller must decide one action: exactly one optional
-/// node of the program, chosen by its controller, at the top of the
-/// program (its body may be a sequence). Two optional actions, a group
-/// chooser, a nested optional action, a payment or a modal program leave
-/// the indicated action ambiguous.
+/// node or optional payment of the program (CR 118.12), decided by its
+/// controller, at the top of the program (its body may be a sequence). Two
+/// such decisions, a group chooser, a nested decision, a payment nobody may
+/// decline or that prevents the action, or a modal program leave the
+/// indicated action ambiguous.
 fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
     if a.modal.is_some() {
         return Err("modal");
@@ -75,7 +76,10 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
     let mut payment = false;
     for node in nodes() {
         node.each_node(&mut |node| match node {
-            kir::Node::Optional { .. } => optional += 1,
+            kir::Node::Optional { .. }
+            | kir::Node::IfPays {
+                required: false, ..
+            } => optional += 1,
             kir::Node::IfPays { .. } | kir::Node::UnlessPays { .. } => payment = true,
             _ => {}
         });
@@ -87,7 +91,9 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
         return Err("optional_count");
     }
     match nodes().find_map(|node| match node {
-        kir::Node::Optional { chooser, .. } => Some(chooser),
+        kir::Node::Optional { chooser, .. } | kir::Node::IfPays { payer: chooser, .. } => {
+            Some(chooser)
+        }
         _ => None,
     }) {
         None => Err("nested"),

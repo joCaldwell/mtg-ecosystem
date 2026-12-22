@@ -202,15 +202,15 @@ fn resolution_payment_request(
             });
             Ok(txn.pick(payment.payer, Reason::OptionalEffect, candidates, 1, 1))
         }
-        // CR 107.3f: any nonnegative X; whether it can be paid is the
-        // mana window's question (CR 118.12).
+        // CR 107.3f: any nonnegative X up to the printed maximum; whether
+        // it can be paid is the mana window's question (CR 118.12).
         ResolutionPaymentStage::AnnounceX => Ok(txn.decision(
             payment.payer,
             Reason::AnnounceX,
             vec![],
             Shape::Number {
                 min: Quantity::zero(),
-                max: None,
+                max: txn.payment_x_maximum(payment.resume)?,
             },
         )),
         // CR 608.2d, 118.12: the payment belongs to the resolving entry,
@@ -260,7 +260,7 @@ fn resolution_payment_step(
                 }
                 _ => return Err("invalid resolution payment choice".into()),
             }
-            payment.stage = if payment_x_var(txn, payment.resume)?.is_some() {
+            payment.stage = if payer_chooses_x(txn, payment.resume)? {
                 ResolutionPaymentStage::AnnounceX
             } else {
                 ResolutionPaymentStage::Mana
@@ -342,7 +342,7 @@ fn validate_resolution_payment(
     let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
         return Err("missing kernel payment parent".into());
     };
-    let binds_x = payment_x_var(txn, payment.resume)?.is_some();
+    let binds_x = payer_chooses_x(txn, payment.resume)?;
     let cost_matches = if matches!(
         payment.stage,
         ResolutionPaymentStage::Offer | ResolutionPaymentStage::AnnounceX
@@ -353,9 +353,14 @@ fn validate_resolution_payment(
             && (binds_x || payment.stage == ResolutionPaymentStage::Offer)
             && txn.bind_resolution_mana(task, &requirement, None)? == payment.cost
     } else if binds_x {
-        // CR 107.3f: after it, the chosen X, which no board change moves.
+        // CR 107.3f: after it, the chosen X, which no board change moves
+        // and whose maximum cannot fall while its payer pays.
         match &payment.x {
-            Some(x) => txn.bind_resolution_mana(task, &requirement, Some(x))? == payment.cost,
+            Some(x) => {
+                txn.payment_x_maximum(payment.resume)?
+                    .is_none_or(|maximum| *x <= maximum)
+                    && txn.bind_resolution_mana(task, &requirement, Some(x))? == payment.cost
+            }
             None => false,
         }
     } else if payment.x.is_some() {
@@ -421,15 +426,12 @@ fn abandon_resolution_payment(
     }
     txn.finish_kernel_payment(payment.resume, None, declined)
 }
-/// The variable a resolution payment's X binds, if the payer chooses one.
-fn payment_x_var(txn: &RulesTxn, resume: FrameLink) -> Result<Option<u32>, String> {
+/// Whether the payer of a resolution payment chooses its X (CR 107.3f).
+fn payer_chooses_x(txn: &RulesTxn, resume: FrameLink) -> Result<bool, String> {
     let Frame::Kernel { task } = txn.saved_frame(resume)? else {
         return Err("missing kernel payment parent".into());
     };
-    Ok(match txn.node_at(task)?.0 {
-        mtg_contracts::kir::Node::IfPays { x, .. } => *x,
-        _ => None,
-    })
+    Ok(txn.node_at(task)?.0.payer_chooses_x())
 }
 fn quote_resolution_hybrid_payment(
     txn: &RulesTxn,
