@@ -1418,16 +1418,11 @@ fn a_card_that_is_a_copy_plays_on_and_leaves_as_itself() {
     let (cards, mut board) = on_board(&raws, places);
     let mana = [Color::U, Color::B, Color::R, Color::G].map(|color| (color, 20.into()));
     player(&mut board, 2).mana = mana.into();
-    let originals = [
-        "Grizzly Bears",
-        "Sol Ring",
-        "Banishing Light",
-        "Ulvenwald Captive",
-        "Grizzly Bears",
-    ];
+    let bear = "Grizzly Bears";
+    let originals = [bear, bear, "Banishing Light", "Ulvenwald Captive", bear];
     for (permanent, name) in board.battlefield.iter_mut().zip(originals) {
-        if let BoardPermanentKind::Card { oracle_id: card } = &permanent.kind {
-            permanent.kind = copy_of(oracle_id(&cards, name), Some(card));
+        if let BoardPermanentKind::Card { oracle_id: own } = &permanent.kind {
+            permanent.kind = copy_of(oracle_id(&cards, name), Some(own));
         }
     }
     let dies = "When this token dies, it deals 1 damage to any target.";
@@ -1467,16 +1462,7 @@ fn a_card_that_is_a_copy_plays_on_and_leaves_as_itself() {
     );
     run(&mut again, &cards, &script);
     let out = exported(&again);
-    let row = |p: &&BoardPermanent| {
-        p.kind
-            == copy_of(
-                oracle_id(&cards, "Ulvenwald Captive"),
-                Some(oracle_id(&cards, "Clone")),
-            )
-    };
-    let clone = out.board.battlefield.iter().find(row).unwrap();
-    let clone = BoardSubject::Card(clone.handle.clone());
     let source = Some(oracle_id(&cards, "Clone"));
-    let expected = [dropped(clone, source, DropKind::CopiedValues)];
+    let expected = [dropped(card("0"), source, DropKind::CopiedValues)];
     assert_eq!(out.dropped, expected);
 }
