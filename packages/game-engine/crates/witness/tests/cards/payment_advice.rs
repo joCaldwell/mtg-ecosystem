@@ -285,6 +285,33 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 709.5: a copy of a Room has both halves.
+            &[
+                record!(witness_only "b9ac4856-5cdb-479f-b0f5-7fa0b232a5ff"),
+                record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
+            ][..],
+            "any; 0B Bottomless Pool; 0H Copy Enchantment; 0H Grizzly Bears; 0B Island*3; 0B Forest*2",
+            "play 1 pay=3,4,5 prio; choice; pickc 0; settle; cast 2",
+            "",
+        ),
+        (
+            // CR 723.3c: a prepared copy is the prepare spell alone.
+            &[record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51")][..],
+            "any; 0H Blazing Firesinger; 0B Mountain*6",
+            "cast 0; pay 1..=3; settle; cast T0",
+            "",
+        ),
+        (
+            // CR 702.26b: a phased-out token is treated as though it doesn't exist.
+            &[
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"),
+            ][..],
+            "any; 0H Raise the Alarm; 0H Reality Ripple; 0H Grizzly Bears; 0B Plains*2; 0B Island*2; 0B Forest*2",
+            "play 0 pay=3,4; play 1 t=T0 pay=5,6; chk phased T0=y; cast 2",
+            "",
+        ),
+        (
             &[record!("a972630e-651e-439d-9412-5be50da9b934")][..],
             "any; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Forest*2",
             "cast 0",

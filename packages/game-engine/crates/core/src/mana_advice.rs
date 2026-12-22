@@ -1412,6 +1412,10 @@ fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a D
     object_rows(catalog, object)?.active()
 }
 
+/// CR 707.2, 707.8, 723.3c: the printed text an object may have, or `None`
+/// where the view doesn't tell. `values_oracle_id` and `names` describe the
+/// card whose values it has, which a copy effect changes; `faces` always
+/// describes the physical card, so it speaks only for that card's own text.
 fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
     if object.face_down {
         return None;
@@ -1444,19 +1448,29 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
         object.copied_oracle_id.as_ref()?;
     }
     let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
-    match (&object.faces, &root.back_face) {
-        (None, None) if root.layout == FaceLayout::Single => Some(ObjectRows::Active(root)),
-        (Some(faces), Some(back))
-            if root.layout == FaceLayout::from(faces.layout)
-                && root.name == faces.front_name
-                && back.name == faces.back_name =>
-        {
-            match faces.active_face {
-                Some(face) => root.face(face.into()).map(ObjectRows::Active),
-                None => Some(ObjectRows::Several(vec![root, back])),
-            }
+    let Some(back) = root.back_face.as_deref() else {
+        return (root.layout == FaceLayout::Single).then_some(ObjectRows::Active(root));
+    };
+    // CR 709.5: which doors are open doesn't matter to an upper bound.
+    if root.layout == FaceLayout::Split && object.zone == Zone::Battlefield {
+        return Some(ObjectRows::Several(vec![root, back]));
+    }
+    if let Some([name]) = object.names.as_deref() {
+        if *name == root.name {
+            return Some(ObjectRows::Active(root));
         }
-        _ => None,
+        if *name == back.name {
+            return Some(ObjectRows::Active(back));
+        }
+    }
+    let faces = object.faces.as_ref().filter(|faces| {
+        root.layout == FaceLayout::from(faces.layout)
+            && root.name == faces.front_name
+            && back.name == faces.back_name
+    })?;
+    match faces.active_face {
+        Some(face) => root.face(face.into()).map(ObjectRows::Active),
+        None => Some(ObjectRows::Several(vec![root, back])),
     }
 }
 
