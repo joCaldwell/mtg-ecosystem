@@ -10,8 +10,9 @@ pub const MAX_COMMAND_BYTES: usize = 65_536;
 /// A resume carries one full view (`store::MAX_VIEW_BYTES`) plus metadata.
 pub const MAX_RESUME_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_BOOTSTRAP_BYTES: usize = 4096;
-/// 32 staged activations of about 120 bytes each, plus the envelope.
-pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 8192;
+/// 32 staged activations and 32 reserve picks of up to 200 bytes each, plus
+/// the envelope.
+pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 16_384;
 /// Most staged activations one advice read judges.
 pub(crate) const MAX_STAGED: usize = 32;
 pub const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;

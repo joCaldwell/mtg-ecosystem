@@ -96,7 +96,12 @@ impl Lot {
             pick: Some(pick.clone()),
             ..lot.clone()
         };
-        lots.push(picked);
+        // One lot for each kind and pick: that is how a run finds it again.
+        let same = |lot: &&mut Self| lot.pick == picked.pick && lot.same_kind(key, color);
+        match lots.iter_mut().find(same) {
+            Some(lot) => lot.amount.add(amount),
+            None => lots.push(picked),
+        }
         true
     }
 }
@@ -204,6 +209,14 @@ pub(crate) fn take_part(cost: &mut ManaCost, part: CostPart, amount: &Quantity) 
         }
     }
     taken
+}
+
+/// Puts one symbol, or one generic mana, back on `cost`.
+pub(crate) fn give_part(cost: &mut ManaCost, part: CostPart) {
+    match part {
+        CostPart::Generic => cost.generic.add(&1.into()),
+        CostPart::Color(color) => cost.colored.push(color),
+    }
 }
 
 /// Pays `amount` of `color` into a source's own cost, its symbol before the

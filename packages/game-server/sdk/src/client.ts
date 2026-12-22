@@ -158,7 +158,7 @@ export class GameClient {
   /** Read a preview or exact next answer for the authenticated committed
    * decision, and core's judgement of the `staged` plan. */
   paymentAdvice(request: PaymentAdviceRequest, options: { signal?: AbortSignal } = {}): Promise<PaymentAdviceResponse> {
-    return this.#decisionRead('get_payment_advice', request, 8192, paymentAdviceRequest, paymentAdviceResponse, options.signal);
+    return this.#decisionRead('get_payment_advice', request, 16_384, paymentAdviceRequest, paymentAdviceResponse, options.signal);
   }
   /** Replace the seat's priority stops the host passes with, and start
    * auto-pay of the named payment decision (game-server/src/autopilot.rs). */

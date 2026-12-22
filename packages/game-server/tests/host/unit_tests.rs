@@ -625,7 +625,8 @@ mod broker {
             .0,
             400
         );
-        assert_eq!(ask(Some(0), path, " ".repeat(8193)).await.0, 413);
+        let over = mtg_server::protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES + 1;
+        assert_eq!(ask(Some(0), path, " ".repeat(over)).await.0, 413);
         assert_eq!(
             ask(
                 Some(0),

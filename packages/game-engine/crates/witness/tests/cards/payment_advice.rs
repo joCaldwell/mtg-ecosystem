@@ -887,3 +887,52 @@ fn the_picked_restricted_mana_pays() {
     let keys: Vec<_> = floating.iter().map(|mana| &mana.key).collect();
     assert_eq!(keys, [&offer.options[0].buckets[&Color::G]]);
 }
+
+/// CR 605.3a: two reserve picks for one source's own cost, the player's and
+/// the one Auto adds, pay it together, and the run goes on to the payment.
+#[test]
+fn two_picks_for_one_source_pay_together() {
+    let coffers = record!("7358e164-5704-4e78-9b21-6a9bf2a968ce");
+    let board = "any; 0H Drudge Skeletons; 0B Cabal Coffers; 0B Swamp*2";
+    let mut g = setup(&[DRUDGE_SKELETONS, coffers], board);
+    exec(&mut g, "cast 0; mana 2; mana 3");
+    let view = read(&mut g, 0);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let decision = view.decision.unwrap();
+    let source = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+    let plan = [PlannedMana {
+        source: source.clone(),
+        option: 0,
+        output: Some(0),
+        hybrid: vec![],
+        pays: None,
+    }];
+    let mut picks = vec![mtg_core::ReservePick {
+        color: Color::B,
+        bucket: None,
+        pays: mtg_core::ReserveUse::Source {
+            source: source.clone(),
+        },
+        amount: 1.into(),
+    }];
+    let staging = mtg_core::Staging::new(&decision, &plan, &[], Some(&picks), &made).unwrap();
+    let more = staging.judge(&[], &[]).unwrap().fill_reserve;
+    assert_eq!(more, picks);
+    picks.extend(more);
+    let staging = mtg_core::Staging::new(&decision, &plan, &[], Some(&picks), &made).unwrap();
+    assert!(staging.judge(&[], &[]).unwrap().paid.covered);
+    // The two Swamps' mana, then as much again from the Coffers.
+    let Shape::Pay { cost, pool, .. } = &decision.shape else {
+        panic!("mana to make")
+    };
+    let own = mtg_contracts::ManaCost {
+        generic: 2.into(),
+        colored: vec![],
+    };
+    let mut run = mtg_core::ManaRun::new(&staging);
+    run.activated(&source);
+    run.reached(Some(&source));
+    assert!(run.spend(Some(&source), &own, pool).is_some());
+    run.reached(None);
+    assert!(run.covers(None, cost, pool, true));
+}

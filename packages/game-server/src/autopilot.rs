@@ -360,10 +360,11 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
 }
 
 /// The decision this payment needs next: once the mana covers the cost at
-/// hand ([`ManaRun`]), finish and spend it; otherwise activate the next planned source with its chosen
-/// option and output. A cast or activation ends once its entry is on the stack; any
-/// payment ends once it has spent, when its anchor's payment is no longer
-/// the one asked, or when the plan no longer matches.
+/// hand ([`ManaRun`]), finish and spend it; otherwise activate the next
+/// planned source with its chosen option and output. A cast or activation
+/// ends once its entry is on the stack; any payment ends once it has spent,
+/// when its anchor's payment is no longer the one asked, or when the plan no
+/// longer matches.
 fn pay(
     paying: &mut Paying,
     observation: &Observation,

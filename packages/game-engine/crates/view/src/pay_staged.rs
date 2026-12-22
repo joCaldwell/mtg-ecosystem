@@ -3,7 +3,9 @@
 //! core's suggested completion, and what each source or floating mana can
 //! still pay. CR 106.6, 601.2g-h, 602.2b, 605.3, 609.4b.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::pay_split::{For, Lot, Reach, Split, free_pool, fund, pay_own, split, take_part};
+use crate::pay_split::{
+    For, Lot, Reach, Split, free_pool, fund, give_part, pay_own, split, take_part,
+};
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
 use crate::{CostPart, CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayer, TapPick};
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
@@ -446,8 +448,15 @@ impl<'a> Staging<'a> {
                 owed: owed.clone(),
             },
         };
-        let extra = taps.strip_prefix(tapped.as_slice()).unwrap_or_default();
-        staging.picks = staging.fit(staged, extra, reserve.unwrap_or_default())?;
+        // The decision's cost already reflects `tapped`; taps that replace
+        // those give their parts back first.
+        let extra = taps.strip_prefix(tapped.as_slice());
+        let (back, extra) = match extra {
+            Some(extra) => (&[][..], extra),
+            None if taps.is_empty() => (&[][..], taps),
+            None => (tapped.as_slice(), taps),
+        };
+        staging.picks = staging.fit(staged, back, extra, reserve.unwrap_or_default())?;
         Some(staging)
     }
 
@@ -484,11 +493,13 @@ impl<'a> Staging<'a> {
         }
     }
 
-    /// Fits each pick to the cost `taps` leave, or none when one doesn't
-    /// fit: first the picks for a color, then those for generic mana.
+    /// Fits each pick to the cost left without the taps in `back` and with
+    /// `taps`, or none when one doesn't fit: first the picks for a color,
+    /// then those for generic mana.
     fn fit(
         &self,
         plan: &[PlannedMana],
+        back: &[TapPick],
         taps: &[TapPick],
         reserve: &[ReservePick],
     ) -> Option<Picks> {
@@ -498,15 +509,19 @@ impl<'a> Staging<'a> {
             cost: self.cost.clone(),
             owed: self.owed.clone(),
         };
+        let slot = |part| match part {
+            _ if self.any_symbol => CostPart::Generic,
+            part => part,
+        };
+        for tap in back {
+            let part = tap.pay?.symbol;
+            give_part(&mut picks.owed, part);
+            give_part(&mut picks.cost, slot(part));
+        }
         for tap in taps {
             let part = tap.pay?.symbol;
             take_part(&mut picks.owed, part, &1.into());
-            let slot = if self.any_symbol {
-                CostPart::Generic
-            } else {
-                part
-            };
-            take_part(&mut picks.cost, slot, &1.into());
+            take_part(&mut picks.cost, slot(part), &1.into());
         }
         let mut own_costs = BTreeMap::new();
         for generic in [false, true] {
@@ -638,7 +653,15 @@ impl<'a> Staging<'a> {
             });
         }
         for (color, pick, amount) in picks.steps.get(at).into_iter().flatten() {
-            let lot = (lots.iter_mut()).find(|lot| lot.color == *color && lot.pick.is_none())?;
+            let free = |lot: &&mut Lot| lot.color == *color && lot.pick.is_none();
+            let Some(lot) = lots.iter_mut().find(free) else {
+                continue;
+            };
+            // A later step may cut what the source surely makes.
+            let amount = &lot.amount.clone().min(amount.clone());
+            if amount.is_zero() {
+                continue;
+            }
             lot.amount.subtract(amount);
             let picked = Lot {
                 amount: amount.clone(),
@@ -976,7 +999,7 @@ impl<'a> Staging<'a> {
                 // more picks.
                 let more = self.reserve_used(&after, parts);
                 let all = [self.reserve.unwrap_or_default(), &more].concat();
-                let by_hand = (self.fit(&plan, &extra, &all))
+                let by_hand = (self.fit(&plan, &[], &extra, &all))
                     .and_then(|picks| self.run(&plan, &extra, &picks, Reach::Made))
                     .filter(Run::covered);
                 if let Some(run) = by_hand {
