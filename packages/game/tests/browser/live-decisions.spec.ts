@@ -143,7 +143,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   const judge = (shape: Extract<Decision['shape'], { shape: 'pay' }>, staged: Step[], activations: Step[]) => {
     if (shape.step.step !== 'produce') throw Error('fixture');
     const { generic, colored } = shape.cost;
-    const progress = (n: number) => ({ covered: n >= Number(generic) + colored.length, colored: colored.map((_, i) => i < n), generic: [],
+    const progress = (n: number) => ({ covered: n >= Number(generic) + colored.length, colored: colored.map((color, i) => i < n ? { color, amount: '1', from: { from: 'pool' } } : null), generic: [], funded: [], left: [], idle: [],
       remaining: { generic: String(Math.max(0, Number(generic) - Math.max(0, n - colored.length))), colored: colored.slice(n) } });
     const fill = staged.length && !options.doubled ? [] : activations.filter(a => !staged.some(p => p.source === a.source)).map(({ source, option, output }) => ({ source, option, output }));
     const recommended = shape.step.sources.flatMap(({ candidate, options: [only, ...rest] }) => {
@@ -151,7 +151,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       const source = c?.candidate === 'action' && c.action.action === 'activate_mana' ? c.action.object : '';
       return !rest.length && only?.outputs.length === 1 && !only.effects && !staged.some(p => p.source === source) ? [{ source, option: 0, output: 0 }] : [];
     });
-    return { paid: progress(staged.length), fill, taps, ...((fill.length || taps.length) && { projected: progress(staged.length + fill.length + taps.length) }), recommended };
+    return { paid: progress(staged.length), fill, taps, ...((fill.length || taps.length) && { projected: progress(staged.length + fill.length + taps.length) }), recommended, fill_reserve: [], uses: [] };
   };
   const advised: unknown[] = [], consumed = new Set<string>();
 

@@ -78,7 +78,7 @@ export function useLivePayment({
   const available = useMemo(() => new Map(sources?.map(s => [s.handle, productions(s, nameOf(s.handle))] as const)), [sources]);
   const offeredAs = (steps: readonly PlannedMana[]) => steps.flatMap(step => available.get(step.source)?.filter(p =>
     p.plan.option === step.option && (p.plan.output ?? null) === (step.output ?? null))
-    .map(p => step.hybrid?.length ? { ...p, plan: { ...p.plan, hybrid: step.hybrid } } : p) ?? []);
+    .map(p => ({ ...p, plan: { ...p.plan, ...(step.hybrid?.length && { hybrid: step.hybrid }), ...(step.pays && { pays: step.pays }) } })) ?? []);
   // Null means the untouched, dotted suggestion. The first manual pick
   // replaces it. Even an empty edit inhibits automatic payment.
   // `half`: the production chosen on the card whose hybrid halves the player picks next.
