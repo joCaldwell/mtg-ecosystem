@@ -33,7 +33,6 @@ export interface BoardChoices {
   removed: ReadonlySet<string>;
   /** Copies sent as the card they copy. */
   printed: ReadonlySet<string>;
-  faceDown: Readonly<Record<string, FaceDownKind>>;
   /** Whether an Adventure card in exile is on an adventure. */
   adventure: Readonly<Record<string, boolean>>;
   /** What a permanent remembers, and what it showed (`shownBy`) when the engine asked. */
@@ -44,7 +43,7 @@ export interface BoardChoices {
   modes: Readonly<Record<number, Opponents[number]>>;
   deals: Readonly<Record<number, Deal>>;
 }
-export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), faceDown: {}, adventure: {}, remembered: {}, exiledWith: {}, modes: {}, deals: {} };
+export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), adventure: {}, remembered: {}, exiledWith: {}, modes: {}, deals: {} };
 
 /** Wastes (Scryfall oracle id): a basic land with no colour identity, so any
  * deck may hold it. */
@@ -199,7 +198,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
   /** What one card of a permanent is; the rest is the permanent's (CR 731.2). */
   function component(id: string): NonNullable<Permanent["merged"]>[number] {
     const obj = f.objects[id]!;
-    return { handle: id, kind: kind(obj), owner: at(obj.owner), back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null };
+    return { handle: id, kind: kind(obj), owner: at(obj.owner), back_face: obj.face > 0, face_down: obj.face_down ? obj.face_down_kind ?? "unknown" : null };
   }
   function permanent(id: string): Permanent {
     const obj = f.objects[id]!, answer = rememberedBy(f, choices, id), exiled = exiledBy(f, choices, id);

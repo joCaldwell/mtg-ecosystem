@@ -1409,7 +1409,9 @@ fn question_subject(
 
 fn payment_offer(task: &kir::Task, node: &Node) -> Option<Offer> {
     let payment = match node {
-        Node::IfPays { x: Some(_), .. } => return Some(offer("Pay X?", "Choose X", "Don't pay")),
+        node if node.payer_chooses_x() => {
+            return Some(offer("Pay X?", "Choose X", "Don't pay"));
+        }
         Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
         _ => return None,
     };
@@ -1489,7 +1491,7 @@ pub(super) fn optional(
                     && let Ok((node, _)) = txn.node_at(task)
                     && let Some(offer) = payment_offer(task, node)
                 {
-                    if matches!(node, Node::IfPays { x: Some(_), .. }) {
+                    if node.payer_chooses_x() {
                         mana = None;
                     }
                     ctx.about = question_subject(txn, d.player, task, node);

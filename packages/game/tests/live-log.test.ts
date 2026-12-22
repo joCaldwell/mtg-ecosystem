@@ -465,6 +465,16 @@ test('attacks, blocks, life and dice', () => {
   ]);
 });
 
+test('triggers about different players read apart, each naming its player, going on the stack and resolving', () => {
+  const about = (handle: string, player: number) => spell('', 0, { spell: null, handle, triggered: { ability: { origin: 'intrinsic', index: 0 }, handle, oracle_id: 'alpha', source: { announced: 'gone', current: null } },
+    event_reads: [{ kind: 'player', label: 'Defending player', player, role: 'defending' }] });
+  const [a, b, c] = steps(view(), view({ stack: [about('t1', 1), about('t2', 0)] }), view());
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, b!, { ...c!, events: [ended('t2'), ended('t1')] }])), [
+    'You: [Alpha] triggered\u00a0· Defending player: Seat 2', 'You: [Alpha] triggered\u00a0· Defending player: you',
+    'You: [Alpha] trigger resolved\u00a0· Defending player: you', 'You: [Alpha] trigger resolved\u00a0· Defending player: Seat 2',
+  ]);
+});
+
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {
   const a = view({ players: [seat(0), seat(1, { hand_count: 3, library_count: 50 })] });
   const b = view({ players: [seat(0), seat(1, { hand_count: 4, library_count: 49 })] });

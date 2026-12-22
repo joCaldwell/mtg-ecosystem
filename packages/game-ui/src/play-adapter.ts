@@ -90,8 +90,8 @@ export interface PlayAdapter {
   readonly cardDrops?: boolean;
   /** Whether a drop here would be carried out; targets highlight only then. */
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
-  /** Of a drag's cards, those a drop on the hand would put or reorder there.
-   * Absent: all of them. */
+  /** The cards a drop of these on the hand would put or reorder there: a
+   * merged pile gives every card in it. Absent: the dragged cards. */
   intoHand?(ids: readonly string[]): readonly string[];
   /** The counter rows the panel offers for a card, with current values:
    * its counters first, then the common kinds. */

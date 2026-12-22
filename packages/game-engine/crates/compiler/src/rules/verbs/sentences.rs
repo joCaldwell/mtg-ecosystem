@@ -33,16 +33,10 @@ fn resolve_sentence_x<'a>(
             },
         })
     });
-    // CR 107.3f: an X only this sentence's optional payment prints is
-    // the X its payer chooses, which the payment's `IfPays` binds.
+    // CR 107.3: an X this sentence reads from its optional payment is the
+    // variable the payment's `IfPays` binds.
     let bound = match bound {
-        None if result_x.is_none() && x_readers.contains(&true) => {
-            crate::references::bind_payment_x(sentence, || cx.vars.bind().hold()).map(|id| {
-                Amount::Var {
-                    of: Ref::BoundVar { id },
-                }
-            })
-        }
+        None if result_x.is_none() && x_readers.contains(&true) => paid_x(cx, sentence)?,
         bound => bound,
     };
     // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
@@ -55,6 +49,41 @@ fn resolve_sentence_x<'a>(
         stable_rereads(&sentence.steps, x_readers, x)?;
     }
     Ok((bound, result_x))
+}
+
+/// CR 107.3c, 107.3f, 608.2h: the X `sentence` reads from its optional
+/// payment, with the printed maximum or definition lowered outside the
+/// variable it fixes. That operand announces no target and reads no earlier
+/// step's result.
+fn paid_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
+    use crate::references::PaymentX;
+    let Some(printed) = crate::references::printed_payment_x(sentence) else {
+        return Ok(None);
+    };
+    let targets = cx.program.targets.len();
+    let mut lower = |amount: &ast::Amount| {
+        let lowered = pilot_amount(cx, amount)?;
+        if cx.result_from.is_some() {
+            return Err(operand("payment_x", "linked_result_lifetime"));
+        }
+        if contains_x(&lowered) || cx.program.targets.len() != targets {
+            return Err(operand("payment_x", variant(amount)));
+        }
+        Ok(lowered)
+    };
+    let value = match printed {
+        PaymentX::Chosen { maximum } => kir::PaidXValue::Chosen {
+            maximum: maximum.map(|maximum| lower(&maximum)).transpose()?,
+        },
+        PaymentX::Defined { amount } => kir::PaidXValue::Defined {
+            amount: lower(&amount)?,
+        },
+    };
+    let id = cx.vars.bind().hold();
+    crate::references::bind_payment_x(sentence, kir::PaidX { var: id, value });
+    Ok(Some(Amount::Var {
+        of: Ref::BoundVar { id },
+    }))
 }
 
 /// CR 701.47a: creation, choice, counters and the additive type change
