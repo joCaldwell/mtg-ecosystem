@@ -549,7 +549,7 @@ fn entry_hybrid_symbols<'txn>(
 ) -> Result<&'txn [ColorHybridSymbol], String> {
     Ok(match entry.kind {
         // CR 118.9, 608.2g: a cast without its mana cost pays no symbol.
-        StackKind::Spell if !entry.play_cost.is_printed() => &[],
+        StackKind::Spell if casting::replaces_mana_cost(txn, entry) => &[],
         StackKind::Spell => &txn.stack_definition(entry)?.characteristics.hybrid_mana,
         StackKind::Activated { .. } => &txn.entry_activated(entry)?.hybrid_mana,
         _ => &[],
@@ -583,7 +583,7 @@ pub(super) fn cast_route(
     hybrid: Option<&[HybridPayment]>,
 ) -> Result<(CastRoute, ManaCost), String> {
     use CastRoute::*;
-    let ordinary_graveyard = choices.permission.is_some();
+    let permission_cost = (choices.permission.as_ref()).and_then(|id| txn.permission_cost(id));
     // CR 118.9, 702.143a: a foretold card cast from exile pays its
     // foretell cost rather than its mana cost.
     let granted = match choices.permission {
@@ -658,17 +658,15 @@ pub(super) fn cast_route(
         // CR 118.9, 118.9a, 702.34a: a permission's own alternative cost
         // replaces the mana cost and excludes every other; one that exiles
         // the spell is flashback.
-        Zone::Graveyard { .. } if ordinary_graveyard => {
-            let cost = choices
-                .permission
-                .as_ref()
-                .and_then(|id| txn.permission_cost(id));
-            let route = if casting::uses_flashback(cost, None) {
+        _ if permission_cost.is_some()
+            || (matches!(from, Zone::Graveyard { .. }) && choices.permission.is_some()) =>
+        {
+            let route = if casting::uses_flashback(permission_cost, None) {
                 Flashback
             } else {
                 Permission
             };
-            match cost.and_then(|cost| cost.alternative.as_ref()) {
+            match permission_cost.and_then(|cost| cost.alternative.as_ref()) {
                 None => (route, alternative.unwrap_or_else(printed)),
                 Some(_) if alternative.is_some() => {
                     return Err("a second alternative cost for one cast".into());
@@ -679,7 +677,12 @@ pub(super) fn cast_route(
                     return Err("a face without a mana cost pays none".into());
                 }
                 Some(PermissionMana::OwnManaCost) => (route, printed()),
-                Some(PermissionMana::Cost(_)) if x.is_some() || hybrid.is_some() => {
+                // CR 107.3b: the mana cost's X is 0 when it isn't paid.
+                Some(PermissionMana::Cost(_))
+                    if hybrid.is_some()
+                        || (definition.announces_x()
+                            && x.is_some_and(|x| *x != Quantity::zero())) =>
+                {
                     return Err("a stated alternative cost announces no X or hybrid".into());
                 }
                 Some(PermissionMana::Cost(mana)) => (route, mana.clone()),
@@ -838,12 +841,7 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     if entry.cost_lock.is_some() {
         return txn.validate_cost_lock(entry);
     }
-    if !txn
-        .stack_definition(entry)?
-        .characteristics
-        .hybrid_mana
-        .is_empty()
-    {
+    if !txn.entry_hybrid_symbols(entry)?.is_empty() {
         txn.validate_hybrid_colors(entry.source_id()?, &entry.hybrid_colors)?;
     }
     // CR 601.2c, 601.2f: the targets are announced; the total reads them.
@@ -962,11 +960,10 @@ pub(super) fn entry_object_targets(entry: &StackInstance) -> Vec<ObjectId> {
 fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     if txn.is_spell_copy(entry) {
         let symbols = txn.entry_hybrid_symbols(entry)?;
-        let valid_hybrid = if symbols.is_empty() {
-            entry.hybrid_colors.is_empty()
-        } else {
-            stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors).is_ok()
-        };
+        // CR 118.9, 707.10: a copy repeats the choices made for its original,
+        // which announced none when it was cast without its mana cost.
+        let valid_hybrid = entry.hybrid_colors.is_empty()
+            || stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors).is_ok();
         return if entry.cost_lock.is_none()
             && valid_hybrid
             && entry.paid.is_none()

@@ -8,6 +8,8 @@
   flex-direction: column;
   overflow: hidden;
   background: var(--game-table);
+  /* The mana sits low on its shelf: the standing offers go over it (ui/Toast.module.css). */
+  --game-shelf-below: 0px;
 }
 
 .emptyMat { flex: 1; display: grid; place-items: center; }

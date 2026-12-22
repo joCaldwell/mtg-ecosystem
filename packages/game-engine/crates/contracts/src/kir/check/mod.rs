@@ -282,6 +282,10 @@ struct Walk<'a, 'e> {
     /// cards: an inspection of their library's top, or a choice among one.
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
+    /// CR 406.3: inspected variables whose library cards only the
+    /// controller looked at, and choices among them. The controller may go on
+    /// looking at one exiled face down.
+    looked: Vec<u32>,
     /// CR 700.3: public prefix and the partition in scope (pool, subset).
     public_prefix: Option<(u32, u32)>,
     partition: Option<(u32, u32)>,
@@ -528,6 +532,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
+            looked: vec![],
             public_prefix: None,
             partition: None,
             chosen_opponent: None,

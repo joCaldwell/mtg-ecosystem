@@ -54,6 +54,9 @@
   gap: var(--s-3);
 }
 
+/* The likely choice, in the table's own light fill: no gold on the felt. */
+.actions .main { --button-bg: var(--text); --button-bg-hover: #fff; color: var(--bg); }
+
 /* Desktop: the bottom centre of the main column, clear of the sidebar.
    Narrower screens have no sidebar and keep the screen's bottom centre. */
 @media not all and (max-width: 1099px) {
@@ -66,11 +69,11 @@
 /* Above the phone's tab bar (marked data-phone-tabs). */
 :global(body:has([data-phone-tabs])) .region { bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom) + var(--s-4)); }
 
-/* A table page (marked data-toast-rail) has no sidebar: the bottom-left
-   corner is the hand's. The toast sits at the bottom of the table's side
+/* A table page (marked data-toast-rail) has no sidebar, and at any width the
+   bottom of the screen is the hand's. The toast sits at the bottom of the table's side
    rail instead (game-ui PlayTable: 9.375rem wide, .75rem in, 1rem up), below
    the rail's top-aligned zones, clear of the hand and the board. */
-@media not all and (max-width: 1099px) {
+@media not all and (max-width: 1023px) {
   :global(body:has([data-toast-rail])) .region {
     right: .75rem;
     bottom: 1rem;
@@ -80,4 +83,19 @@
   :global(body:has([data-toast-rail])) .toast {
     max-width: 9.375rem;
   }
+  /* An offer that stays covers nothing: small, between the rail's piles and the
+     mana pool (5.875rem), and beside an open drawer (PlayTable.module.css .drawer). */
+  :global(body:has([data-toast-rail])) .region[data-standing] { bottom: calc(1rem + 5.875rem + .25rem); }
+  :global(body:has([data-toast-rail] [data-drawer])) .region[data-standing] { right: 20rem; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .toast {
+    width: 9.375rem;
+    gap: var(--s-2);
+    padding: var(--s-3) var(--s-4);
+    font-size: var(--text-sm);
+    line-height: 1.25;
+  }
+  :global(body:has([data-toast-rail])) .region[data-standing] .mark { display: none; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .actions { width: 100%; justify-content: space-between; gap: 0; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .actions > button { min-height: 28px; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .actions > button:first-child { padding-inline: var(--s-3); font-size: inherit; }
 }

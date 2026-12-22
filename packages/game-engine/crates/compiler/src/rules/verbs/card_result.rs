@@ -226,7 +226,7 @@ pub(super) fn step_result(
         }
         exile_producer(cx)?
     } else {
-        index
+        picked_exile(cx, object).unwrap_or(index)
     };
     let Some(produced) = instructions[index].verb().and_then(Produced::of) else {
         return Ok(None);
@@ -274,7 +274,30 @@ pub(super) fn step_result(
     Ok(Some((set, produced.slot)))
 }
 
-/// CR 608.2d: whether `verb` moves the cards of a choice of at most one.
+/// The instruction the account names by `object`, when only the rest of its
+/// pick stands between them: "Exile one of them face down and put the rest
+/// on the bottom. You may cast that card."
+fn picked_exile(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<usize> {
+    let index = crate::references::instruction_of(&account_step_result(object)?.step)?;
+    let (_, rest) = cx.program.instructions.get(index..)?.split_first()?;
+    rest.iter()
+        .all(|Instruction::Kernel { node, .. }| rest_of_pick(cx, index, node))
+        .then_some(index)
+}
+
+/// Whether `node` moves the cards left by the pick instruction `index` moved.
+fn rest_of_pick(cx: &StepCx<'_>, index: usize, node: &kir::Node) -> bool {
+    matches!(
+        (cx.program.instructions[index].verb(), node.verb()),
+        (
+            Some(Verb::Move { what: SetExpr::Revealed { var, .. }, .. }),
+            Some(Verb::Move { what: SetExpr::Revealed { except, .. }, .. }),
+        ) if *except == Some(*var)
+    )
+}
+
+/// CR 608.2d: whether `verb` moves the cards of a choice of at most one, or
+/// the one card looked at on one library.
 fn moves_one_pick(instructions: &[Instruction], verb: &Verb) -> bool {
     let Verb::Move {
         what: SetExpr::Revealed { var, .. },
@@ -284,11 +307,25 @@ fn moves_one_pick(instructions: &[Instruction], verb: &Verb) -> bool {
         return false;
     };
     instructions.iter().any(|Instruction::Kernel { node, .. }| {
-        matches!(node, kir::Node::Choose {
-            var: chosen,
-            domain: kir::ChoiceDomain::Objects { maximum, .. },
-            ..
-        } if chosen == var && maximum.as_fixed() == Some(&Quantity::from(1)))
+        let (bound, maximum) = match node {
+            kir::Node::Choose {
+                var,
+                domain: kir::ChoiceDomain::Objects { maximum, .. },
+                ..
+            } => (var, maximum),
+            kir::Node::Inspect {
+                var,
+                source:
+                    kir::InspectSource::LibraryTop {
+                        player,
+                        count,
+                        until: None,
+                    },
+                ..
+            } if *player != PlayerExpr::EachPlayer && !player.is_opponents_of_you() => (var, count),
+            _ => return false,
+        };
+        bound == var && maximum.as_fixed() == Some(&Quantity::from(1))
     })
 }
 
@@ -1096,8 +1133,10 @@ fn names_result(cx: &StepCx<'_>, object: &ast::ObjectRef, index: usize, selected
     account_step_result(object).is_some_and(|result| {
         (result.role == StepResultRole::Objects
             || (selected && result.role == StepResultRole::Selection))
-            && result_producer(cx, &result.step, result.role)
-                .is_some_and(|producer| producer.index == index && producer.member.is_none())
+            && producer_past(cx, &result.step, result.role, |node| {
+                rest_of_pick(cx, index, node)
+            })
+            .is_some_and(|producer| producer.index == index && producer.member.is_none())
     })
 }
 
@@ -1126,8 +1165,12 @@ impl ResultFamily {
             (Self::Discard, Verb::Discard { .. }) | (Self::Mill, Verb::Mill { .. }) => true,
             (
                 Self::Exile,
+                // CR 406.3a: cards exiled face down have nothing to read.
                 Verb::Move {
-                    to: Destination::Exile { .. },
+                    to:
+                        Destination::Exile {
+                            face_down: false, ..
+                        },
                     ..
                 },
             ) => verb.is_evaluated(),
