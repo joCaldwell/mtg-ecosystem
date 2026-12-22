@@ -25,11 +25,11 @@ fn storm_count() -> Amount {
     }
 }
 
-/// CR 702.69a: one copy for each permanent, tokens included, put into a
-/// graveyard from the battlefield before the cast this turn.
+/// CR 702.69a, 608.2h: one copy for each permanent, tokens included, put into a
+/// graveyard from the battlefield this turn, read as the trigger resolves.
 fn gravestorm_count() -> Amount {
     kir::HistoryQuery::count(
-        kir::HistoryWindow::EventPrefix,
+        kir::HistoryWindow::Turn,
         kir::HistoryEvent::Move {
             from: kir::HistoryZone::Battlefield,
             to: kir::HistoryZone::Graveyard,

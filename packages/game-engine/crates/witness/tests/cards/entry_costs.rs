@@ -47,5 +47,26 @@ fn linked_entry_payments_copies_and_reanimation() {
             "play 1 t=0 pay=2 prio; settle_order; recover",
             "zone 0=B; hand 0=0",
         ),
+        (
+            "coruscation mage's offspring is a 1/1 copy",
+            &[record!("88bb91b5-2ccd-4ce9-8cd4-e54d63c12abf")],
+            "0H Coruscation Mage; 0B Mountain*4",
+            "cast 0; add_cost offspring; pay 1..=4; settle_stack; recover",
+            "pt 0=2/2; tok 0:Coruscation Mage=1; pt T0=1/1",
+        ),
+        (
+            "ruthless radrat squads twice from nine cards, never a third time",
+            &[record!("344671d1-8abf-4be1-93c9-ef917e88e6c9")],
+            "0H Ruthless Radrat; 0B Swamp*3; 0G Grizzly Bears*9",
+            "cast 0; chk offer_slot 0=0..2; add_cost squad,squad; pay 1..=3; pickc 4..=11; recover; settle_stack",
+            "tok 0:Ruthless Radrat=2; zone 4=E; zone 11=E; gy 0=1",
+        ),
+        (
+            "thrill-kill disciple's squad takes mana and a discard each time",
+            &[record!("7273118b-08af-41cd-a316-6bf61dc45b6c")],
+            "0H Thrill-Kill Disciple; 0H Grizzly Bears*2; 0B Mountain*5",
+            "cast 0; chk offer_slot 0=0..2; add_cost squad,squad; req; chk cost=4+R; pay 3..=7; pickc 1,2; settle_stack; recover",
+            "tok 0:Thrill-Kill Disciple=2; gy 0=2",
+        ),
     ]);
 }
