@@ -486,6 +486,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         fn decision(&self, _: u32) -> Result<bool, KirError> {
             self.object(&Ref::Source, &Pred::default()).map(|()| false)
         }
+        fn whole_declaration(&self) -> bool {
+            self.0
+        }
     }
     let (upkeep, open_s, closed_s) = (EventPattern::your_upkeep(), Scope(true), Scope(false));
     let own =
@@ -524,6 +527,8 @@ err|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"graveyard","of"
 ok|open|{"cond":"all","conditions":[{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":$C}]}
 ok|open|{"cond":"decision","step":0,"is":"accepted"}
 err|closed,stat,ent,dur|{"cond":"decision","step":0,"is":"accepted"}
+ok|open|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
+err|closed,trig,cast,act,stat,ent,dur|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
 err|open|{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":$YS}
 err|open|{"cond":"all","conditions":[]}
 "#,

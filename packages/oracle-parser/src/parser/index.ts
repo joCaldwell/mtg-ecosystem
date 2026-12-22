@@ -334,11 +334,12 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
     if (castGrant) return castGrant;
     const trigger = parseTrigger(c);
     if (trigger && !hasMatchTimeTarget(trigger) && c.punct(",")) {
+      const declaredAttackers = trigger.trigger === "player-attacks" && trigger.per === "declaration"
+        && !trigger.whom && !trigger.whomPermanents ? true : undefined;
       // Intervening if: "When ~ dies, if <cond>, <effects>"
       const condition = c.attempt((cc) => {
         if (cc.word("if") === null) return null;
         // CR 701.54a: only a temptation event carries a Ring-bearer choice.
-        const declaredAttackers = trigger.trigger === "player-attacks" && trigger.per === "declaration" ? true : undefined;
         const cond = (trigger.trigger === "ring-tempts" && trigger.who.player === "you" ? parseRingBearerChoice(cc) : null)
           ?? parseCondition(cc, { declaredAttackers });
         if (!cond || !cc.punct(",")) return null;
@@ -352,6 +353,7 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
         : trigger.trigger === "phase" && trigger.firstEachTurn && !condition ? "first-upkeep"
         : trigger.trigger === "leaves" && (trigger.what.ref === "self" || trigger.what.ref === "this") ? "leaves-self"
         : trigger.trigger === "dies" && !trigger.grouping && (trigger.what.ref === "self" || trigger.what.ref === "this") ? "dies-self"
+        : declaredAttackers ? "declared-attackers"
         : trigger.trigger === "adds-mana-from-ability" ? "adds-mana-chosen"
         : trigger.trigger === "taps-for-mana" && trigger.producingChosenColor ? "taps-for-mana-chosen"
         : trigger.trigger === "put-into-zone" && trigger.to.zone === "stack" && !trigger.grouping

@@ -367,7 +367,6 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::Objec
         blocking,
         blocked_by,
         attacking,
-        attacking_lookup,
         permanent,
         commander,
         non_commander,

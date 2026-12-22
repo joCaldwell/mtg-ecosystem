@@ -1299,6 +1299,16 @@ pub enum AttackDestination {
     },
 }
 
+impl AttackDestination {
+    /// CR 508.1b: whom a creature declared at this destination attacked.
+    pub(super) fn attacked(self) -> query::Attacked {
+        match self {
+            Self::Player { player, .. } => query::Attacked::Player(player),
+            Self::Planeswalker { controller, .. } => query::Attacked::Planeswalker(controller),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AttackDefenderKey {
     Player(PlayerId),

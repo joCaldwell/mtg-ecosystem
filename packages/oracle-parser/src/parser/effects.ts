@@ -137,7 +137,7 @@ export interface EffectContext {
    * newly created/quoted body. The marker is immutable across backtracking. */
   stackCopyInput?: StackCopyInputProof;
   /** The current body belongs to one proven trigger, never a nested body. */
-  triggerScope?: "cast" | "leaves-self" | "dies-self" | "adds-mana-chosen" | "taps-for-mana-chosen" | "stack-single-target" | "enters-permanent" | "first-upkeep";
+  triggerScope?: "cast" | "leaves-self" | "dies-self" | "adds-mana-chosen" | "taps-for-mana-chosen" | "stack-single-target" | "enters-permanent" | "first-upkeep" | "declared-attackers";
   /** Only result-table row parsers set this; fresh nested bodies do not inherit it. */
   allowRollAgain?: boolean;
   /** Actor of an elided imperative verb after "[player] may"; set only while
@@ -833,7 +833,8 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     // condition cannot state.
     if (tailCondition) {
       const condition = (tailCondition === "unless" ? parseUnlessPayment(c) ?? parseUnlessDamage(c) : null) ??
-        parseCondition(c, tailCondition === "unless" ? { purpose: "unless" } : { outcomes: true });
+        parseCondition(c, tailCondition === "unless" ? { purpose: "unless" }
+          : { outcomes: true, declaredAttackers: ctx.triggerScope === "declared-attackers" || undefined });
       if (!condition) return null;
       if (sentence.condition) {
         sentence.condition = { condition: "all-of", conditions: [sentence.condition, tailCondition === "unless" ? { condition: "not", of: condition } : condition] };
