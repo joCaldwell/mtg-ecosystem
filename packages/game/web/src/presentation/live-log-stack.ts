@@ -37,10 +37,11 @@ export const rowName = (row: StackIdentity, view: View) => { const objects = new
 const reads = (entry: StackIdentity, view: View, find?: (handle: string) => VisibleObject | undefined): LogPart[] => (entry.event_reads ?? []).flatMap((read): LogPart[] => {
   if (read.kind === 'player') return [`\u00a0· ${read.label}: ${seatWords(view, read.player)}`];
   const source = entry.triggered?.source;
-  const object = read.kind === 'object' && read.object !== source?.current && read.object !== source?.announced ? find?.(read.object) : undefined;
+  if (read.kind !== 'object' || read.object === source?.current || read.object === source?.announced) return [];
+  const object = find?.(read.object);
   // The card its own source became as it died has another handle (CR 400.7).
   const itself = read.role === 'zone_change_successor' && object?.oracle_id === entry.triggered?.oracle_id;
-  return read.kind === 'object' && object && !itself ? [`\u00a0· ${read.label}: `, { object }] : [];
+  return object && !itself ? [`\u00a0· ${read.label}: `, { object }] : [];
 });
 
 function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, find: (handle: string) => VisibleObject | undefined, turn?: number): void {
