@@ -42,12 +42,13 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
                             event:
                                 kir::ReplacedEvent::Move {
                                     object: kir::Scope::Source,
-                                    cause: Some(kir::MoveCause::Discard),
+                                    cause: Some(kir::MoveCause::Discard { .. }),
                                     ..
                                 },
                             change:
                                 kir::EventChange::Destination {
                                     to: kir::Destination::Exile { .. },
+                                    ..
                                 },
                             ..
                         },

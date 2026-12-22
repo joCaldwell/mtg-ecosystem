@@ -17,12 +17,6 @@ impl RegenerationPermission {
     pub(super) fn allows(self) -> bool {
         self.allowed
     }
-
-    /// CR 702.89a: an Aura destroyed in place of its host. An instruction's
-    /// "can't be regenerated" names the permanents it destroys itself.
-    pub(super) fn for_appended_destruction() -> Self {
-        Self { allowed: true }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -192,7 +186,9 @@ impl PendingBatch {
                             Some(game.legal_kernel_object_targets(frame, slots)?)
                         }
                         SetExpr::Matching { .. } => None,
-                        _ => return Err("unsupported destruction batch operands".into()),
+                        // CR 608.2h: the host, the event's object or an
+                        // earlier choice, read as the instruction reads it.
+                        part => Some(game.instruction_objects(frame, part)?),
                     };
                     targets = targets.zip(named).map(|(mut ids, named)| {
                         ids.extend(named);
@@ -315,8 +311,8 @@ impl PendingBatch {
         authority: Option<SettlementAuthority>,
     ) -> Result<(), String> {
         // CR 615.5: read before the event consumes the shields that apply.
-        let follow_ups = match self.damage() {
-            Some(damage) => game.prevention_follow_ups(damage)?,
+        let bodies = match self.damage() {
+            Some(damage) => replacement::body::damage_bodies(game, damage)?,
             None => vec![],
         };
         let group = if self.damage().is_some() {
@@ -338,11 +334,11 @@ impl PendingBatch {
             let (batch, journal) = game.with_actual_journal(|game| {
                 game.commit_settled_batch(self.cause, group, authority)
             })?;
-            game.run_prevention_follow_ups(follow_ups)?;
+            replacement::body::queue(game, bodies)?;
             self.completion.complete(game, Some(&batch), Some(&journal))
         } else {
             let batch = game.commit_settled_batch(self.cause, group, authority)?;
-            game.run_prevention_follow_ups(follow_ups)?;
+            replacement::body::queue(game, bodies)?;
             self.completion.complete(game, Some(&batch), None)
         }
     }
@@ -613,9 +609,7 @@ fn revalidate_pending_batch(txn: &mut RulesTxn) -> Result<(), String> {
 fn pending_batch_charge(txn: &RulesTxn) -> usize {
     txn.state
         .rules
-        .frames
-        .iter()
-        .chain(std::iter::once(&txn.state.rules.frame))
+        .all_frames()
         .filter(|frame| matches!(frame, Frame::SettleBatch { .. }))
         .map(stored_history::payload_charge)
         .fold(0, usize::saturating_add)
@@ -645,8 +639,7 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
         if automatic
             && txn
                 .damage_application(damage, &pairs[0])?
-                .recipient_after
-                .is_some()
+                .is_some_and(|application| application.recipient_after.is_some())
         {
             // CR 615.7: settle simultaneous redirects together before an
             // ordinary shield at the new destination can select a member.
@@ -676,7 +669,9 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
             pairs = vec![pair];
         }
         for pair in pairs {
-            let application = txn.damage_application(damage, &pair)?;
+            let application = txn
+                .damage_application(damage, &pair)?
+                .ok_or("offered damage effect no longer applies")?;
             let hit = damage
                 .entries
                 .get_mut(pair.damage.0 as usize)

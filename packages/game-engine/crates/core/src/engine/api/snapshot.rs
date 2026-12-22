@@ -140,6 +140,7 @@ impl Game {
             step_first_batch: None,
             replacement_answers: None,
             replacement_request: None,
+            settled_entries: vec![],
             quantity_log: vec![],
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
             skip_projection_check: false,

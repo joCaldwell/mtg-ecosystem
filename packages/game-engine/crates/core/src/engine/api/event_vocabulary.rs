@@ -219,6 +219,10 @@ pub enum ProposedEvent {
         objects: Vec<ObjectId>,
         marked: bool,
     },
+    /// CR 506.4: `objects` stop attacking, blocking and being attacked.
+    RemoveFromCombat {
+        objects: Vec<ObjectId>,
+    },
     StateBasedGraveyard {
         object: ObjectId,
         reason: CreatureLossReason,
@@ -246,10 +250,6 @@ pub enum ProposedEvent {
     PhaseOut {
         objects: Vec<ObjectId>,
     },
-    /// CR 506.4.
-    RemoveFromCombat {
-        object: ObjectId,
-    },
     AddMana {
         player: PlayerId,
         source: ObjectId,
@@ -273,7 +273,7 @@ pub struct ZoneRedirect {
     pub destination: Zone,
     pub applied: Vec<ReplacementKey>,
     /// The printed ability of the static rule among `applied`. One at most
-    /// applies: each exiles the object, and no static rule replaces that.
+    /// applies: each replaces a move to a graveyard with one elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printed: Option<PrintedStatic>,
 }
@@ -305,7 +305,6 @@ pub enum MoveRule {
     Rebound {
         stack: StackId,
     },
-    ExileOnLeave,
     /// CR 122.1h: a finality counter exiles it instead.
     Finality,
     Commander,

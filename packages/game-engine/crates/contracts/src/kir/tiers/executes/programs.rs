@@ -31,7 +31,7 @@ pub(in crate::kir::tiers) fn program(
     )
 }
 
-fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(), String> {
+fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
     let followups: Vec<_> = p
         .instructions
         .iter()
@@ -51,16 +51,6 @@ fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(
         } = node
         {
             let producer = *producer as usize;
-            let exiles = matches!(
-                body.instructions.as_slice(),
-                [Instruction::Kernel {
-                    node: kir::Node::Do(kir::Verb::Move {
-                        what: kir::SetExpr::Captured {},
-                        to: kir::Destination::Exile { .. },
-                    }),
-                    ..
-                }]
-            );
             let returns = matches!(body.instructions.as_slice(),
                 [Instruction::Kernel { node, .. }] if node.returns_captured_members());
             let admitted = p.instructions.get(producer..*offset).is_some_and(|range| {
@@ -74,10 +64,7 @@ fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(
                     && (if returns {
                         instruction.battlefield_exile_set(&p.targets)
                     } else {
-                        (instruction.is_entry_effect_move()
-                            && context == Context::Activated
-                            && exiles)
-                            || instruction.controller_creation().is_some()
+                        instruction.controller_creation().is_some()
                     })
             });
             if !admitted {
@@ -248,7 +235,7 @@ pub(super) fn validate_program(
     {
         return cell("program", "resolving_spell_departure_must_be_final");
     }
-    validate_resolution_followups(p, context)?;
+    validate_resolution_followups(p)?;
     let mut used = BTreeSet::new();
     for Instruction::Kernel { node, source_block } in &p.instructions {
         used.extend(

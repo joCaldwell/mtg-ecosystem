@@ -31,8 +31,7 @@ pub enum EvaluatedVerb {
     TapStatus,
     /// CR 702.26b, d, g, h.
     PhaseOut,
-    /// CR 506.4.
-    RemoveFromCombat,
+    ClearStatus,
     Counter,
     Destroy,
     ChangeFace,
@@ -132,7 +131,7 @@ impl OperandClass {
     pub fn set(set: &SetExpr) -> Option<Self> {
         match set {
             SetExpr::One { object } => Self::reference(object),
-            SetExpr::Matching { .. } => Some(Self::Measure),
+            SetExpr::Matching { .. } | SetExpr::DamageSources { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
             SetExpr::EventMembers { .. } => Some(Self::EventObject),
@@ -556,9 +555,8 @@ const PHASE_OUT: VerbSignature = VerbSignature {
     projections: &[],
     ..TAP_STATUS
 };
-/// CR 506.4: the selected permanents leave combat together.
-const REMOVE_FROM_COMBAT: VerbSignature = VerbSignature {
-    verb: EvaluatedVerb::RemoveFromCombat,
+const CLEAR_STATUS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ClearStatus,
     ..PHASE_OUT
 };
 /// CR 701.8a, 608.2h: the permanents the destruction moved off the
@@ -615,7 +613,15 @@ const LIBRARY_ACTOR: OperandSlot = OperandSlot {
 };
 const SHUFFLE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Shuffle,
-    slots: &[LIBRARY_ACTOR],
+    slots: &[OperandSlot {
+        accepts: &[
+            OperandClass::Controller,
+            OperandClass::Target,
+            OperandClass::TargetRelation,
+            OperandClass::ObjectRelation,
+        ],
+        ..LIBRARY_ACTOR
+    }],
     ..CHANGE_FACE
 };
 const SEARCH: VerbSignature = VerbSignature {
@@ -809,8 +815,9 @@ pub enum Evaluated<'a> {
     PhaseOut {
         what: &'a SetExpr,
     },
-    RemoveFromCombat {
+    ClearStatus {
         what: &'a SetExpr,
+        status: ClearedStatus,
     },
     Destroy {
         what: &'a SetExpr,
@@ -871,7 +878,7 @@ impl<'a> Evaluated<'a> {
             Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
-            | Self::RemoveFromCombat { .. }
+            | Self::ClearStatus { .. }
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
@@ -917,7 +924,7 @@ impl<'a> Evaluated<'a> {
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::PhaseOut { what }
-            | Self::RemoveFromCombat { what }
+            | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. } => OperandClass::sets(what)
                 .into_iter()
                 .map(|class| (slot(0), class))
@@ -1010,7 +1017,7 @@ impl<'a> Evaluated<'a> {
 
 impl Verb {
     /// CR 611.2e: the targeted move creates these fixed changes on its
-    /// actual entrant. The source move has separate unearth obligations.
+    /// actual entrant.
     pub fn entry_changes(&self) -> Option<&[Change]> {
         match self {
             Self::Move {
@@ -1018,7 +1025,7 @@ impl Verb {
                     SetExpr::One {
                         object: Ref::Target { .. },
                     },
-                to: Destination::BattlefieldWithEffects { changes, .. },
+                to: Destination::BattlefieldWithEffects { changes },
             } if !changes.is_empty() => Some(changes),
             _ => None,
         }
@@ -1077,9 +1084,13 @@ impl Verb {
                 },
             )),
             Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
-            Self::RemoveFromCombat { what } => {
-                Some((&REMOVE_FROM_COMBAT, Evaluated::RemoveFromCombat { what }))
-            }
+            Self::ClearStatus { what, status } => Some((
+                &CLEAR_STATUS,
+                Evaluated::ClearStatus {
+                    what,
+                    status: *status,
+                },
+            )),
             Self::Destroy {
                 what,
                 regeneration_forbidden,
@@ -1173,12 +1184,6 @@ impl Verb {
             )),
             // CR 608.2n: spell_departure handles the resolving spell
             // before evaluation. An ability moves its source normally.
-            Self::Move {
-                what: SetExpr::One {
-                    object: Ref::Source,
-                },
-                to: Destination::BattlefieldWithEffects { .. },
-            } => None,
             Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
             Self::Discard {
                 player,
@@ -1899,7 +1904,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::Move
                     | V::TapStatus
                     | V::PhaseOut
-                    | V::RemoveFromCombat
+                    | V::ClearStatus
                     | V::Destroy
                     | V::Shuffle
                     | V::PartitionLibrary,

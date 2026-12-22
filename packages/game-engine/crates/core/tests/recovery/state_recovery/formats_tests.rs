@@ -407,8 +407,8 @@ fn suspended_land_play_rejects_rehashed_tampering() {
 
 fn qty_repl_cat() -> Catalog {
     let mut cat = W.get().clone();
-    let add = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"amount":"1","operation":"add"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
-    let mul = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let add = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"amount":"1","operation":"add"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","on":{"permanents":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"origin":"any"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let mul = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","on":{"permanents":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"origin":"any"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
     patch_def(&mut cat, "Darksteel Relic", |d| {
         d.static_abilities = vec![j(add)]
     });
@@ -552,7 +552,12 @@ fn suspended_cast_order() -> Game {
 
 fn stack_target_and_shields() -> Game {
     let mut cat = W.get().clone();
-    let i0 = r#"[{"node":{"do":{"replacement":{"change":{"instead":"survive","leave_combat":true,"regeneration":true,"tap":true},"event":{"event":"destroy","object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"}},"uses":{"uses":"next"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#;
+    let shield = kir::Replacement {
+        uses: kir::ReplacementUses::Next,
+        ..kir::Replacement::regeneration(kir::Scope::one(kir::Ref::Target { slot: 0 }))
+    };
+    let i0 = json!([{"node": {"do": {"replacement": shield, "until": "end_of_turn", "verb": "install_replacement"}}, "op": "kernel", "source_block": 0}]).to_string();
+    let i0 = i0.as_str();
     let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
     let sp = [
         ("Unsummon", TargetDomain::BattlefieldPermanent, i0),
@@ -1089,8 +1094,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     let mut reb = repl0.fork();
     reb.concede(PlayerId(2)).unwrap();
     susp1(&mut reb);
-    let choice = ReplacementOption::Source { object: g.obj(3) };
-    g.reply(&d, d.pick_one(&Candidate::Replacement { choice }).unwrap());
+    let offered = replacement_from(&d, g.obj(3)).unwrap();
+    g.reply(&d, d.pick_one(offered).unwrap());
     let acc = g.fork();
     g.req();
     assert_eq!(g.current(bears).unwrap().plus_one_counters, 5.into());
@@ -1290,7 +1295,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // Turn draw + damage step + member damage step + source grouped damage
-    let td_sa = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"event":"draw_card","except_first_in_draw_step":false}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let td_sa = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"event":"draw_card","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}},"except_first_in_draw_step":false}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
     let draws = add_sa(B, "Grizzly Bears", td_sa);
     let p = step_p(
         draws,
@@ -1765,7 +1770,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "discard_card", "object": obj, "player": 0}, disc],
         [{"proposal": "untap", "object": obj}, {"object": obj, "tapped": false}],
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true, "undestroyed": "regenerated"}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"aura_destroyed": {"aura": obj}}}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"effect": {"source": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
         [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]

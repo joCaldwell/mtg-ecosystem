@@ -229,7 +229,7 @@ def one_enum(enums, name, optional=False):
 # instead; see kir_variant_inventory.
 KIR_VARIANT_ENUMS = ('Verb', 'Node', 'StaticEffect', 'StaticRule', 'Atom', 'Destination',
                      'EventPattern', 'Payment', 'Amount', 'SetExpr', 'Ref', 'Cond', 'Until',
-                     'InstallableRule', 'ReplacedEvent', 'EventChange')
+                     'InstallableRule', 'ReplacedEvent', 'EventChange', 'ReplacementUses')
 SINGLE_PRODUCER_ENUMS = (*KIR_VARIANT_ENUMS, 'QuantityModification')
 
 
@@ -1675,7 +1675,7 @@ def guardrails(crates):
     groups = {}
     # Keep retired enums in the comparison so their historical rows can fall to zero.
     optional = {'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Payment',
-                'ReplacedEvent', 'EventChange'}
+                'ReplacedEvent', 'EventChange', 'ReplacementUses'}
     for enum in (*KIR_VARIANT_ENUMS, 'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet',
                  'ZoneAction', 'Reason'):
         groups[enum] = one_enum(enums, enum, optional=enum in optional)

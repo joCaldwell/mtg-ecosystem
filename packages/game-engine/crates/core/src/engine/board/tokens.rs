@@ -7,7 +7,7 @@ use super::inspect::Lookup;
 use super::*;
 use crate::engine::tokens::{TOKEN_ID_START, TokenIdentity, TokenTemplate, token_copy_definition};
 use mtg_contracts::kir::{
-    Amount, EventChange, Node, Replacement, StaticEffect, StaticRule, TokenChange, TokenSpec, Verb,
+    Amount, EventChange, Node, Replacement, StaticEffect, StaticRule, TokenSpec, Verb,
 };
 use mtg_contracts::{PredefinedToken, PrintedAbilities, TokenRecipe};
 use serde::de::value::{Error as NameError, StrDeserializer};
@@ -350,7 +350,7 @@ fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
             .flat_map(|program| &program.instructions);
         let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
         let mut found = vec![];
-        for node in nodes.chain(&face.rebound) {
+        for node in nodes.chain(&face.rebound).chain(face.replacement_bodies()) {
             node.each_node(&mut |node| {
                 if let Node::Do(Verb::CreateTokens { parts, .. }) = node {
                     found.extend(parts.iter().filter_map(|part| match &part.token {
@@ -366,19 +366,14 @@ fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
                     StaticRule::Replacement {
                         replacement:
                             Replacement {
-                                change:
-                                    EventChange::Tokens {
-                                        change:
-                                            TokenChange::Substitute { recipe }
-                                            | TokenChange::Augment { recipe, .. },
-                                    },
+                                change: EventChange::Tokens { change },
                                 ..
                             },
                     },
                 ..
             } = &ability.effect
             {
-                found.push(recipe);
+                found.extend(change.recipes());
             }
         }
         for recipe in found {

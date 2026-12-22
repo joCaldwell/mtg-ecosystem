@@ -459,19 +459,15 @@ fn release_detached(txn: &mut RulesTxn) {
     if txn.state.rules.detached.is_empty() {
         return;
     }
-    let rules = txn.rules_mut();
-    let frame = &rules.frame;
-    let frames = &rules.frames;
-    let mut frozen_casts = Vec::new();
-    rules.cold.detached.retain(|id, entry| {
-        if frame.holds(frames, *id) {
-            return true;
+    let rules = &txn.state.rules;
+    let released = (rules.detached.keys().copied())
+        .filter(|id| !rules.resumes(*id))
+        .collect::<Vec<_>>();
+    for id in released {
+        let entry = txn.rules_mut().detached.remove(&id);
+        if let Some(cast) = entry.and_then(|entry| entry.kind.frozen_cast()) {
+            txn.retire_frozen_cast(cast);
         }
-        frozen_casts.extend(entry.kind.frozen_cast());
-        false
-    });
-    for cast in frozen_casts {
-        txn.retire_frozen_cast(cast);
     }
     txn.prune_linked_reads();
 }

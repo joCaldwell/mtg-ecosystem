@@ -660,11 +660,7 @@ pub(super) fn on_entry(
     if changes.iter().any(|change| matches!(change, Change::AddKeywords { keywords } if keywords.contains(&KeywordAbility::Haste))) {
         return Err(step("modify-characteristics", "entry_haste"));
     }
-    *to = kir::Destination::BattlefieldWithEffects {
-        changes,
-        haste: false,
-        exile_on_leave: false,
-    };
+    *to = kir::Destination::BattlefieldWithEffects { changes };
     Ok(())
 }
 

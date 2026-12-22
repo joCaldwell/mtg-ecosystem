@@ -48,7 +48,7 @@ fn graveyard_target_order_uses_viewer_handles_in_both_hidden_worlds() {
     else {
         panic!("expected two object candidates");
     };
-    assert!(a.0 < b.0, "same-zone targets follow issued handle order");
+    assert!(a < b, "same-zone targets follow issued handle order");
 }
 
 #[test]

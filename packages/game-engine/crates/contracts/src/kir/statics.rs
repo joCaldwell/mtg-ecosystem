@@ -25,8 +25,7 @@ pub use combat::{
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
-    DamageEvent, DamageKindFilter, DamageRecipients, PreventionAmount,
-    damage_recipient_types_proved, damage_source_pred_valid, prevention_follow_up_valid,
+    DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
 };
 pub(crate) use entry::entry_choice;
 pub(super) use entry::entry_pred;
@@ -42,7 +41,8 @@ pub use grants::{
 };
 pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
 use replacement::validate_replacement;
-pub use replacement::{CounterRecipients, ReplacementOrigin, TokenAugmentCount, TokenChange};
+pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
+pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
@@ -125,6 +125,14 @@ pub enum StaticEffect {
     /// matching `filter` from their hand; otherwise it enters tapped.
     RevealOrEnterTapped {
         filter: Pred,
+    },
+    /// CR 614.1c, 614.12a, 614.13: as the source would enter, its controller
+    /// sacrifices or discards what `cost` names, or may when `optional`.
+    /// Unless they do, it is put into its owner's graveyard instead.
+    GiveToEnter {
+        cost: crate::ChosenObjectCost,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
     },
     /// CR 122.6, 614.1c–d, 614.12: the source's own entry or a group
     /// of entrants matched by an existing permanent. One placement per kind.
@@ -423,6 +431,13 @@ impl Scope {
         }
     }
 
+    /// CR 608.2h: whose permanents the scope reads, other than those of the
+    /// effect's own controller: "permanents that player controls".
+    pub fn controllers(&self) -> impl Iterator<Item = &Ref> {
+        let atoms = self.predicate().map_or(&[][..], |filter| &filter.0);
+        atoms.iter().filter_map(Atom::named_controller)
+    }
+
     fn predicate(&self) -> Option<&Pred> {
         match self {
             Self::Matching { filter, .. } => Some(filter),
@@ -483,7 +498,7 @@ impl StaticRule {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
-            Self::Replacement { replacement } => replacement.scopes(),
+            Self::Replacement { replacement } => replacement.event.scopes(),
             Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
             | Self::CostContribution { .. }
@@ -525,6 +540,7 @@ impl StaticEffect {
             | Self::EntersDesignated { .. }
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
+            | Self::GiveToEnter { .. }
             | Self::EntersWithAnnouncedXCounters { .. } => true,
             Self::EntersTapped { affects, .. } | Self::EntersWithCounters { affects, .. } => {
                 matches!(affects, Scope::Source)
@@ -535,7 +551,7 @@ impl StaticEffect {
                     replacement: Replacement {
                         event: ReplacedEvent::Move {
                             object: Scope::Source,
-                            to: ZoneExpr::Battlefield,
+                            to: Some(ZoneExpr::Battlefield),
                             ..
                         },
                         ..
@@ -553,6 +569,7 @@ impl StaticEffect {
             } => Capability::ConditionalEntryTappedV1,
             Self::PayLifeOrEnterTapped { .. } => Capability::EntryLifePaymentV1,
             Self::RevealOrEnterTapped { .. } => Capability::EntryRevealV1,
+            Self::GiveToEnter { .. } => Capability::EntryGiftV1,
             Self::EntersTapped {
                 condition: None, ..
             } => Capability::EntersTappedV1,
@@ -670,6 +687,8 @@ impl StaticEffect {
                 (
                     ReplacedEvent::DrawCard { .. }
                     | ReplacedEvent::GainLife { .. }
+                    | ReplacedEvent::LoseLife { .. }
+                    | ReplacedEvent::Mill { .. }
                     | ReplacedEvent::PutCounters { .. }
                     | ReplacedEvent::ProduceMana
                     | ReplacedEvent::CreateTokens { .. },
@@ -728,6 +747,7 @@ impl crate::StaticAbility {
             | StaticEffect::EntersDesignated { .. }
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
+            | StaticEffect::GiveToEnter { .. }
             | StaticEffect::EntersWithAnnouncedXCounters { .. }
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
@@ -806,7 +826,10 @@ fn validate_rule(
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }
         StaticRule::DamageCantBePrevented { event } => {
-            on_battlefield && damage_event_valid(event, definition)
+            on_battlefield
+                && !event.each_source
+                && !event.each_recipient
+                && damage_event_valid(event, definition)
         }
         StaticRule::Replacement { replacement } => validate_replacement(
             replacement,

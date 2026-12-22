@@ -200,8 +200,26 @@ fn push_step_instruction(
     {
         continuous::on_entry(program, from, instruction, context)?;
     } else if let Some(from) = result_from {
+        // A replacement effect and a delayed trigger may be created in
+        // either order: the trigger stays an instruction of its own.
+        let ends = match instruction.verb() {
+            Some(kir::Verb::InstallReplacement { .. }) => (program.instructions.iter())
+                .rposition(|i| {
+                    !matches!(
+                        i,
+                        Instruction::Kernel {
+                            node: kir::Node::Delayed { .. },
+                            ..
+                        }
+                    )
+                })
+                .map_or(from, |last| last.max(from) + 1),
+            _ => program.instructions.len(),
+        };
+        let delayed = program.instructions.split_off(ends);
         card_result::join_instructions(program, from, instruction);
-        crate::references::joined(from);
+        program.instructions.extend(delayed);
+        crate::references::joined(from, ends);
         if let Some(Instruction::Kernel {
             node: kir::Node::Seq(nodes),
             ..

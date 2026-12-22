@@ -19,15 +19,15 @@ pub use counters::{
     PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, Destination, FaceChange, FaceDownEntry, FaceDownListing,
+    AttackEntry, ClearedStatus, Destination, FaceChange, FaceDownEntry, FaceDownListing,
     LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
 };
 pub use play::{
     PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
 };
 pub use rules::{
-    DelayedEvent, EventChange, InstallableRule, MoveCause, ReplacedEvent, Replacement,
-    ReplacementUses,
+    DelayedEvent, EventChange, InstallableRule, MoveCause, ReplacedEvent, ReplacedKind,
+    Replacement, ReplacementUses,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
@@ -177,9 +177,11 @@ pub enum Verb {
     PhaseOut {
         what: SetExpr,
     },
-    /// CR 506.4: the permanents stop attacking, blocking or being attacked.
-    RemoveFromCombat {
+    /// CR 120.6, 506.4: the permanents lose a status that is no
+    /// characteristic.
+    ClearStatus {
         what: SetExpr,
+        status: ClearedStatus,
     },
     /// CR 122.
     GiveCounters {
@@ -616,7 +618,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
-            | Self::RemoveFromCombat { what }
+            | Self::ClearStatus { what, .. }
             | Self::Destroy {
                 what,
                 regeneration_forbidden: false,
@@ -758,7 +760,7 @@ impl Verb {
             Self::Tap { .. }
             | Self::Untap { .. }
             | Self::PhaseOut { .. }
-            | Self::RemoveFromCombat { .. }
+            | Self::ClearStatus { .. }
             | Self::ChangeFace { .. } => F::Status,
             Self::GiveCounters { .. }
             | Self::RemovePlayerCounters { .. }

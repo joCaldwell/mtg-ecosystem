@@ -132,6 +132,7 @@ pub(super) fn capture_source(txn: &RulesTxn) -> Result<CapturedSource, String> {
             None if entry.kind.is_spell() => DecisionSourceKind::Spell,
             None => match entry.kind {
                 StackKind::Triggered { .. } => DecisionSourceKind::Triggered,
+                StackKind::Replacement { .. } => DecisionSourceKind::Effect,
                 _ => DecisionSourceKind::Activated,
             },
         },

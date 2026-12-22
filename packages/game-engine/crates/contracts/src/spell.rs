@@ -44,6 +44,21 @@ pub struct SpellProgram {
     pub instructions: Vec<Instruction>,
 }
 
+impl SpellProgram {
+    /// CR 608.2: one printed instruction that announces nothing.
+    pub fn body(node: kir::Node, source_block: u32) -> Self {
+        Self {
+            timing: SpellTiming::Instant,
+            resolution: SpellResolution::Instructions,
+            functioning_zone: FunctioningZone::Stack,
+            variable_target_count: None,
+            division: None,
+            targets: vec![],
+            instructions: vec![Instruction::Kernel { node, source_block }],
+        }
+    }
+}
+
 /// CR 601.2b, 602.2b, 603.3c and 700.2a–d: one announcement or placement
 /// chooses distinct modes. Each admitted selection is an ordinary program in
 /// printed order with only its own target occurrences. Distinct selections

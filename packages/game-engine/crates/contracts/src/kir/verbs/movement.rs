@@ -9,6 +9,16 @@ pub enum FaceChange {
     RevealFront,
 }
 
+/// A status `Verb::ClearStatus` removes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClearedStatus {
+    /// CR 120.6: all damage marked on the permanent.
+    Damage,
+    /// CR 506.4: it is no longer attacking or blocking.
+    Combat,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryPartitionDestination {
@@ -106,8 +116,6 @@ pub enum Destination {
         /// CR 611.2e: fixed changes applied with entry to this incarnation.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<Change>,
-        haste: bool,
-        exile_on_leave: bool,
     },
 }
 

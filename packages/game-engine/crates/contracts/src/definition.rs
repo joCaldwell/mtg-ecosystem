@@ -314,6 +314,33 @@ impl Definition {
         self.walk_programs().0
     }
 
+    /// CR 614.6, 615.5: the instructions that go with this face's replacement
+    /// effects, of its statics and then of its resolving instructions.
+    pub fn replacement_bodies(&self) -> Vec<&kir::Node> {
+        let mut bodies: Vec<_> = self
+            .static_abilities
+            .iter()
+            .chain(self.emblem_statics())
+            .filter_map(|ability| match &ability.effect {
+                crate::StaticEffect::Rule {
+                    rule: kir::StaticRule::Replacement { replacement },
+                    ..
+                } => replacement.then.as_deref(),
+                _ => None,
+            })
+            .collect();
+        for program in self.face_programs() {
+            for Instruction::Kernel { node, .. } in &program.instructions {
+                node.each_node(&mut |node| {
+                    if let kir::Node::Do(kir::Verb::InstallReplacement { replacement, .. }) = node {
+                        bodies.extend(replacement.then.as_deref());
+                    }
+                });
+            }
+        }
+        bodies
+    }
+
     fn walk_programs(&self) -> (Vec<&SpellProgram>, Vec<(u32, &kir::Verb)>) {
         let mut programs: Vec<&SpellProgram> = self
             .spell_programs()

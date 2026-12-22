@@ -153,7 +153,9 @@ pub(super) fn visible_tops(txn: &RulesTxn) -> Result<Vec<LibraryTop>, String> {
     }
     let mut tops = look_tops(txn, None)?;
     if !tops.is_empty() {
-        let frame = txn.underlying_mana_frame(&txn.state.rules.frame)?;
+        // A body can run while a spell is announced or paid for.
+        let (frame, frames) = txn.state.rules.base_level();
+        let frame = mana_permanents::mana_root(frames, frame)?;
         let recorded = match frame {
             Frame::SpecialAction { payment } => Some(&payment.look_tops),
             _ => frame.announcement().map(|cast| &cast.look_tops),

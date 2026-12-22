@@ -262,7 +262,7 @@ pub struct PaymentOrder {
 
 const ILLEGAL_ORDER: &str = "cost term cannot be paid in this order";
 
-pub(super) fn object_cost_event(
+pub(in crate::engine) fn object_cost_event(
     txn: &RulesTxn,
     player: PlayerId,
     object: ObjectId,

@@ -84,7 +84,8 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::PutCounters(_)
         | E::DistributeCounters(_)
         | E::Regenerate(_)
-        | E::PreventDamage(_) => Some(EffectFamily::CombatAndCounters),
+        | E::PreventDamage(_)
+        | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             Some(EffectFamily::CombatAndCounters)
         }
@@ -181,7 +182,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::FightEachOther(_)
         | E::Modal(_)
         | E::ChangeText(_)
-        | E::RedirectDamage(_)
         | E::CastLimit(_)
         | E::TargetingAsThough(_)
         | E::LoyaltyActivationLimit(_)
@@ -408,6 +408,9 @@ fn dispatch_continuous_and_rules(
         E::Detain(_) => Err(step(name, "nested")),
         E::Cant(e) => {
             reads_only(s, &["what", "action", "duration"])?;
+            if *e.action == ast::CantAction::BeRegenerated {
+                return regenerate::cant(cx, &e.what, required(name, &e.duration)?);
+            }
             combat::lower(cx, &e.what, &e.action, required(name, &e.duration)?)
         }
         E::CombatRule(e) => {
@@ -484,7 +487,7 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         E::MoveZone(action) => move_zone::lower(cx, action),
         E::ExileUntil(e) => exile::lower_until(cx, e),
         E::Discover(e) => exile::discover(cx, e),
-        E::CreateReplacement(e) => play_card::lower_move_exile(cx, e),
+        E::CreateReplacement(e) => replacement::lower(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
         E::ShuffleIntoLibrary(e) => {
@@ -565,7 +568,11 @@ fn dispatch_combat_and_counters(
         },
         E::RemoveFromCombat(e) => {
             reads_only(s, &["what"])?;
-            phasing::remove_from_combat(cx, &e.what)
+            let what = referent::acted_on(cx, &e.what)?;
+            Ok(cx.act(Verb::ClearStatus {
+                what,
+                status: kir::ClearedStatus::Combat,
+            }))
         }
         E::Destroy(e) => {
             reads_only(s, &["what", "optional", "regenerationForbidden"])?;
@@ -704,6 +711,10 @@ fn dispatch_combat_and_counters(
         E::PreventDamage(e) => {
             reads_only(s, &["prevention", "duration"])?;
             prevention::lower(cx, &e.prevention, required(name, &e.duration)?)
+        }
+        E::RedirectDamage(e) => {
+            reads_only(s, &["redirection", "duration"])?;
+            prevention::redirect(cx, &e.redirection, required(name, &e.duration)?)
         }
         _ => unreachable!("classified by effect_family"),
     }

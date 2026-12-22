@@ -953,6 +953,59 @@ fn mana_hints_match_the_payment_that_follows() {
     }
 }
 
+/// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left
+/// bound the mana: the first card is out of reach, the second takes all of it.
+#[test]
+fn mana_hints_count_triggers_and_sources_that_stay() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+        record!("72e8d67a-41e6-4074-bcbd-b54ead995237"),
+        record!(witness_only "7c699180-d18e-4599-acd1-27b951d82136"),
+        record!("bb04f927-0348-4a14-9e74-381f18083f6a"),
+        record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
+        record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+        record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+    ];
+    for (board, stages) in [
+        (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
+            &[("cast 2; t 3; pay 4; settle_stack", [true, false])][..],
+        ),
+        (
+            "0H Sweltering Suns; 0H Grizzly Bears; 0H Mana Bloom; 0B Forest*4",
+            &[
+                ("cast 2; x 2; pay 3..=5; settle_stack", [true, false]),
+                ("mana 2; col R; to PostcombatMain", [true, true]),
+            ],
+        ),
+        (
+            "0H Thunderbreak Regent; 0H Sweltering Suns; 0H Pentad Prism; 0B Forest*2; 0B Island",
+            &[("cast 2; pay 3,5; settle_stack", [true, false])],
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        for (steps, short) in stages {
+            exec(&mut g, steps);
+            let d = read(&mut g, 0).decision.unwrap();
+            let marked = [0, 1].map(|card| {
+                let hand = g.handle_for(d.player, g.obj(card)).unwrap();
+                let offer = d.candidates.iter().position(|c| {
+                    matches!(c, Candidate::Action { action: Action::Cast { card } } if *card == hand)
+                });
+                let offer = offer.expect("a cast offer") as u32;
+                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+                    if candidates.contains(&offer))
+            });
+            assert_eq!(marked, *short, "{board}: {steps}");
+        }
+        exec(&mut g, "cast 0");
+        let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+        assert_eq!(hint, Some(ManaHint::Insufficient), "{board}");
+        assert_recoverable((&g).into());
+    }
+}
+
 /// CR 609.4b, 106.1b: while mana is made and while it is spent, the payment
 /// names the symbols owed and whether mana of any color or any type pays them.
 #[test]

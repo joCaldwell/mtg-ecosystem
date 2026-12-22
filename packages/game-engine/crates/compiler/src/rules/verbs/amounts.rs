@@ -203,6 +203,22 @@ pub(super) fn pilot_amount_relative(
             card_result::counters_removed(cx, removed)
         }
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
+        // CR 615.12: the damage that would have been dealt is still read
+        // when it can't be prevented, which the event does not record.
+        ast::Amount::PreventionEventQuantity(q)
+            if q.quantity != ast::AmountPreventionEventQuantityQuantity::Prevented =>
+        {
+            Err(operand("amount", "prevention:incoming"))
+        }
+        // CR 614.1a, 615.5: "that much" of the event the replacement is
+        // replacing, or the damage it prevented.
+        ast::Amount::ReplacementEventQuantity(_) | ast::Amount::PreventionEventQuantity(_) => cx
+            .event
+            .supplies_amount(kir::EventAmountRole::Occurrence)
+            .then_some(Amount::Var {
+                of: Ref::EventAmount,
+            })
+            .ok_or_else(|| operand("amount", "quantity_event_unavailable")),
         // CR 603.2: "the amount of life you gained", where the account names
         // the trigger's own life change.
         ast::Amount::Variant(event)

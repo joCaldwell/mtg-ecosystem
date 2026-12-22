@@ -304,6 +304,24 @@ pub(super) fn validate_entry(
                 invalid("entry-reveal")
             }
         }
+        // An optional gift is one object: taken whole or declined.
+        StaticEffect::GiveToEnter { cost, optional } => {
+            let action = matches!(
+                cost.action,
+                crate::ChosenCostAction::Sacrifice | crate::ChosenCostAction::Discard
+            );
+            if on_battlefield
+                && action
+                && cost.valid()
+                && cost
+                    .fixed_count()
+                    .is_some_and(|count| count == 1 || count > 1 && !optional)
+            {
+                Ok(())
+            } else {
+                invalid("entry-gift")
+            }
+        }
         StaticEffect::EntersWithAnnouncedXCounters { kind } => {
             if on_battlefield && kind.admitted() {
                 Ok(())

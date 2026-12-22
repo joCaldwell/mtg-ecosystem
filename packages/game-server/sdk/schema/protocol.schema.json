@@ -3395,6 +3395,7 @@
             "enters_tapped_v1",
             "entry_life_payment_v1",
             "entry_reveal_v1",
+            "entry_gift_v1",
             "conditional_entry_tapped_v1",
             "entry_counters_v1",
             "entry_choice_v1",
@@ -3648,6 +3649,11 @@
         {
           "const": "phase_out_v1",
           "description": "CR 702.26: a resolving instruction phases permanents out.",
+          "type": "string"
+        },
+        {
+          "const": "clear_status_v1",
+          "description": "CR 120.6, 506.4: a resolving instruction removes damage or removes\npermanents from combat.",
           "type": "string"
         },
         {
@@ -9406,18 +9412,25 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "CR 616.1: the effect that changes a counted event, and the object it\ncomes from while that exists.",
           "properties": {
-            "kind": {
-              "const": "source",
+            "effect": {
               "type": "string"
             },
-            "object": {
+            "kind": {
+              "const": "effect",
               "type": "string"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "kind",
-            "object"
+            "effect"
           ],
           "type": "object"
         },
@@ -9447,6 +9460,13 @@
           "properties": {
             "destination": {
               "$ref": "#/$defs/Zone"
+            },
+            "effect": {
+              "description": "The effect that moves it there; none for a game rule.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "grants_play": {
               "type": "boolean"
@@ -12410,7 +12430,7 @@
       "type": "object"
     },
     "VisibleDestructionBy": {
-      "description": "What kept a permanent on the battlefield when it would have been\ndestroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),\nindestructible (702.12b), or its Aura destroyed instead (702.89a), named\nwhen this seat has a handle for it.",
+      "description": "What kept a permanent on the battlefield when it would have been\ndestroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),\nindestructible (702.12b), or another effect (614.6, 702.89a), whose source\nis named when this seat has a handle for it.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -12454,15 +12474,15 @@
         {
           "additionalProperties": false,
           "properties": {
-            "aura": {
+            "kind": {
+              "const": "effect",
+              "type": "string"
+            },
+            "source": {
               "type": [
                 "string",
                 "null"
               ]
-            },
-            "kind": {
-              "const": "aura_destroyed",
-              "type": "string"
             }
           },
           "required": [
@@ -13047,26 +13067,13 @@
       "type": "object"
     },
     "VisibleMoveReason": {
-      "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
+      "description": "CR 122.1h finality, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
       "oneOf": [
         {
           "additionalProperties": false,
           "properties": {
             "reason": {
               "const": "finality",
-              "type": "string"
-            }
-          },
-          "required": [
-            "reason"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "reason": {
-              "const": "exile_on_leave",
               "type": "string"
             }
           },

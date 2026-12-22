@@ -10,15 +10,12 @@ const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 fn pick_destination(g: &mut Game, destination: Zone) {
     let d = g.req();
     assert!(matches!(d.reason, Reason::Replacement { .. }), "{d:?}");
-    let ans = d
-        .pick_one(&Candidate::Replacement {
-            choice: ReplacementOption::Move {
-                destination,
-                grants_play: false,
-            },
-        })
-        .unwrap();
-    g.reply(&d, ans);
+    let offered = d.candidates.iter().find(|candidate| {
+        matches!(candidate, Candidate::Replacement {
+            choice: ReplacementOption::Move { destination: to, grants_play: false, .. },
+        } if *to == destination)
+    });
+    g.reply(&d, d.pick_one(offered.unwrap()).unwrap());
 }
 
 /// CR 614.6, 701.8: Rest in Peace exiles graveyards, replaces noncreature destruction with
@@ -155,13 +152,13 @@ fn competing_move_replacements_order_and_forged_offer_rejection() {
             .unwrap();
         assert_eq!(dep.destination, Zone::Exile);
         let applied = &dep.redirect.as_ref().unwrap().applied;
-        let rule = |rule| ReplacementKey::Rule { rule };
-        if first == Zone::Exile {
-            assert_eq!(applied, &[rule(MoveRule::ExileOnLeave)]);
-        } else {
-            let both = [MoveRule::Commander, MoveRule::ExileOnLeave].map(rule);
-            assert_eq!(applied, &both);
-        }
+        let (exiled, before) = applied.split_last().unwrap();
+        assert!(matches!(exiled, ReplacementKey::Effect { .. }));
+        let commander = ReplacementKey::Rule {
+            rule: MoveRule::Commander,
+        };
+        let declined = if first == Zone::Exile { 0 } else { 1 };
+        assert_eq!(before, &[commander][..declined]);
         assert_eq!(g.zone(dep.successor), Some(Zone::Exile));
         exec(&mut g, "restore; flag cmd; settle");
         check(&g, "zone 0=C0");

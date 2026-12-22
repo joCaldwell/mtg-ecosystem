@@ -1199,11 +1199,12 @@ fn damage_source_handles(
 ) -> Result<Vec<publish::StoredObjectHandle>, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     if source.object == entry.source_id()? {
-        return Ok(match &entry.kind {
+        match &entry.kind {
             StackKind::Activated { source_handles, .. }
-            | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
-            StackKind::Spell => entry.effect_source_handles.clone(),
-        });
+            | StackKind::Triggered { source_handles, .. } => return Ok(source_handles.clone()),
+            StackKind::Spell => return Ok(entry.effect_source_handles.clone()),
+            StackKind::Replacement { .. } => {}
+        }
     }
     if let StackKind::Triggered { binding, .. } = &entry.kind
         && let Some(handles) = binding.handles(source.object)

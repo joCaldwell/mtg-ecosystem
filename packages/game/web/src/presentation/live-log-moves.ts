@@ -8,7 +8,7 @@ import type { View } from './live-printings.ts';
 const sameZone = (a: VisibleObject, b: VisibleObject) => a.zone.zone === b.zone.zone && ('owner' in a.zone ? a.zone.owner : -1) === ('owner' in b.zone ? b.zone.owner : -1);
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
 type Replaced = NonNullable<Moved['replaced']>;
-const REASON_WORDS = { finality: 'finality counter', exile_on_leave: 'exile if it would leave', commander: 'commander' } as const;
+const REASON_WORDS = { finality: 'finality counter', commander: 'commander' } as const;
 
 /** CR 614.1a, 616.1: " instead of going to …" and what the host says sent
  * the card elsewhere; an effect's source only when the host named one this

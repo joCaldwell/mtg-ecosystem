@@ -128,28 +128,12 @@ impl<const KIND: u8> fmt::Display for HandleId<KIND> {
     }
 }
 
-// Observations and action cursors use lexical decimal order (10 precedes 2).
-// Align the leading digits, then put a shorter equal prefix first.
-fn decimal_cmp(a: u64, b: u64) -> Ordering {
-    let x = a.checked_ilog10().unwrap_or(0);
-    let y = b.checked_ilog10().unwrap_or(0);
-    match x.cmp(&y) {
-        Ordering::Less => a.cmp(&(b / 10u64.pow(y - x))).then(Ordering::Less),
-        Ordering::Greater => (a / 10u64.pow(x - y)).cmp(&b).then(Ordering::Greater),
-        Ordering::Equal => a.cmp(&b),
-    }
-}
-
 impl<const KIND: u8> Ord for HandleId<KIND> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (&self.0, &other.0) {
-            (Representation::Issued(a), Representation::Issued(b)) => (b & 4)
-                .cmp(&(a & 4))
-                .then_with(|| (a & 3).cmp(&(b & 3)))
-                .then_with(|| decimal_cmp(a >> 3, b >> 3)),
-            (Representation::Text(a), Representation::Text(b)) => a.cmp(b),
-            (Representation::Text(a), _) => a.as_str().cmp(&other.to_string()),
-            (_, Representation::Text(b)) => self.to_string().as_str().cmp(b),
+            // One seat and namespace: the serials' order is the handles' order.
+            (Representation::Issued(a), Representation::Issued(b)) if a & 7 == b & 7 => a.cmp(b),
+            _ => mtg_view::handle_order(&self.to_public_string(), &other.to_public_string()),
         }
     }
 }

@@ -25,6 +25,15 @@ pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     }
 }
 
+/// The offered counted-event replacement `source` generates.
+pub fn replacement_from(decision: &Decision<Rules>, source: ObjectId) -> Option<&Candidate<Rules>> {
+    decision.candidates.iter().find(|candidate| {
+        matches!(candidate, Candidate::Replacement {
+            choice: ReplacementOption::Effect { source: Some(from), .. },
+        } if *from == source)
+    })
+}
+
 impl Game {
     /// Current `ObjectId` for `CardId(card)`.
     #[track_caller]

@@ -104,7 +104,10 @@ pub enum Undestroyed {
     Regenerated,
     ShieldCounter,
     Indestructible,
-    AuraDestroyed { aura: ObjectId },
+    /// CR 614.6: another effect, of this object.
+    Effect {
+        source: ObjectId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

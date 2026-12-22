@@ -44,6 +44,16 @@ pub enum StackKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<ConditionEvidence>,
     },
+    /// CR 614.6, 615.5: what a replacement or prevention effect does right
+    /// after its event. It is never on the stack.
+    Replacement {
+        program: Box<SpellProgram>,
+        /// The event the effect changed.
+        binding: triggers::EventBinding,
+        /// CR 614.5: the effects that changed that event, this one last.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        applied: Vec<ReplacementKey>,
+    },
 }
 impl StackKind {
     pub(super) fn frozen_cast(&self) -> Option<StackId> {
@@ -53,12 +63,13 @@ impl StackKind {
         }
     }
 
-    pub(super) fn target_class(&self) -> mtg_contracts::StackTargetClass {
+    pub(super) fn target_class(&self) -> Option<mtg_contracts::StackTargetClass> {
         use mtg_contracts::StackTargetClass;
         match self {
-            Self::Spell => StackTargetClass::Spell,
-            Self::Activated { .. } => StackTargetClass::ActivatedAbility,
-            Self::Triggered { .. } => StackTargetClass::TriggeredAbility,
+            Self::Spell => Some(StackTargetClass::Spell),
+            Self::Activated { .. } => Some(StackTargetClass::ActivatedAbility),
+            Self::Triggered { .. } => Some(StackTargetClass::TriggeredAbility),
+            Self::Replacement { .. } => None,
         }
     }
 
@@ -105,7 +116,7 @@ impl StackKind {
         match self {
             Self::Activated { grantor, .. } => grantor.as_deref().map(|record| &record.grantor),
             Self::Triggered { grantor, .. } => grantor.as_deref(),
-            Self::Spell => None,
+            Self::Spell | Self::Replacement { .. } => None,
         }
     }
 
@@ -116,7 +127,7 @@ impl StackKind {
             Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
                 source_handles
             }
-            Self::Spell => return false,
+            Self::Spell | Self::Replacement { .. } => return false,
         };
         self.grantor_facts()
             .is_some_and(|grantor| grantor.granted_by(source, handles))
@@ -132,7 +143,7 @@ impl StackKind {
                 ability: EffectiveTriggerAbility::Granted { key, .. },
                 ..
             } => Some(*key),
-            Self::Triggered { .. } | Self::Spell => None,
+            Self::Triggered { .. } | Self::Spell | Self::Replacement { .. } => None,
         }
     }
 }
@@ -389,6 +400,11 @@ impl RulesTxn {
     #[inline]
     pub(super) fn revalidate_actions_departure(&mut self) -> Result<(), String> {
         revalidate_actions_departure(self)
+    }
+
+    #[inline]
+    pub(super) fn validate_activated_entries(&self) -> Result<(), String> {
+        validate_activated_entries(self)
     }
 
     #[inline]
@@ -999,9 +1015,6 @@ fn validate_resolving_children(
         program.instructions.iter().zip(&frame.outcomes).enumerate()
     {
         txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
-        if instruction.is_entry_effect_move() {
-            RulesTxn::entry_move_outcome(entry, outcome)?;
-        }
     }
     if txn.state.rules.stack.iter().any(|item| item.id == entry.id) {
         let position = txn
@@ -1025,7 +1038,7 @@ fn validate_resolving_children(
         {
             return Err("snapshot resolving owner/child binding".into());
         }
-    } else if txn.invocation_lives(entry) {
+    } else if txn.invocation_lives(entry) && !matches!(entry.kind, StackKind::Replacement { .. }) {
         return Err("snapshot detached invocation invariant".into());
     }
     Ok(())
@@ -1047,7 +1060,8 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
     txn.revalidate_transfer_departure()?;
     txn.revalidate_search_departure()
 }
-fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
+/// The activated abilities on the stack, checked from the work that owns it.
+fn validate_activated_entries(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     // CR 608.2m: a resolving invocation held by its frame keeps its
     // source-exile payment evidence after leaving the stack.
@@ -1075,6 +1089,9 @@ fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
             condition.as_ref(),
         )?;
     }
+    Ok(())
+}
+fn validate_actions_state(txn: &RulesTxn) -> Result<(), String> {
     if let Frame::ResolutionChoice {
         frame,
         choice: ResolutionChoice::CopyTargets { progress },

@@ -349,8 +349,7 @@ fn valid_mana_sacrifice_links(
     links: &[ExileLink],
 ) -> bool {
     let pending = txn.state.rules.linked_returns.iter().flatten().chain(
-        std::iter::once(&txn.state.rules.frame)
-            .chain(txn.state.rules.frames.iter())
+        (txn.state.rules.all_frames())
             .filter_map(|frame| match frame {
                 Frame::LinkedReturn { group } => Some(group.links.iter()),
                 _ => None,
@@ -640,13 +639,7 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
     for links in &txn.state.rules.linked_returns {
         validate(links, true)?;
     }
-    for frame in txn
-        .state
-        .rules
-        .frames
-        .iter()
-        .chain(std::iter::once(&txn.state.rules.frame))
-    {
+    for frame in txn.state.rules.all_frames() {
         if let Frame::LinkedReturn { group } = frame {
             validate(&group.links, true)?;
             let found: BTreeSet<_> = group.links.iter().map(|link| link.exiled).collect();

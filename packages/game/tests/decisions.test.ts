@@ -55,7 +55,7 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   // Replacement choices
   const replacement: DecisionRequest = {
     ...base, reason: { reason: 'replacement', affected: { entity: 'player', player: 0 } },
-    candidates: [{ candidate: 'replacement', choice: { kind: 'source', object: 'copy-a' } }, { candidate: 'replacement', choice: { kind: 'damage', effect: 'shield', damage: 'hit' } }],
+    candidates: [{ candidate: 'replacement', choice: { kind: 'effect', effect: 'copying', source: 'copy-a' } }, { candidate: 'replacement', choice: { kind: 'damage', effect: 'shield', damage: 'hit' } }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1, 0], min: 1, max: 1, repeat: false }], rules: [] },
   };
   const repCtx = { ...words, candidates: [{ text: 'Synthetic replacement text', source: { kind: 'effect' as const, oracle_id: 'synthetic', object: 'copy-a', text: 'Synthetic replacement text' } }, { text: 'Prevent damage to player 1' }] };

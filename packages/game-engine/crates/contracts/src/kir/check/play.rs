@@ -139,7 +139,7 @@ impl VerbDesc for Play {
                         SetExpr::Matching {
                             zone: ZoneExpr::Graveyard { of },
                             filter,
-                        } if of.is_you() && action == PlayAction::Cast => {
+                        } if of.is_you() => {
                             Walk::audited_filter(&ZoneExpr::Graveyards, filter)?;
                             true
                         }
@@ -227,6 +227,7 @@ impl VerbDesc for Play {
                     SetExpr::Matching { .. }
                     | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
+                    | SetExpr::DamageSources { .. }
                     | SetExpr::TappedFor { .. }
                     | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,

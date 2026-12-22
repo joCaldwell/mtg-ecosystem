@@ -1112,6 +1112,7 @@ fn evaluated_objects(
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         SetExpr::Matching { zone, filter } => return txn.evaluated_set(task, zone, filter),
+        SetExpr::DamageSources { .. } => txn.control_objects(task, set)?,
         SetExpr::Pool {
             pool:
                 Ref::StepResult {
@@ -1447,7 +1448,7 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             replacement: rule,
             until,
         } => (
-            Vec::from_iter(replacement::installed(txn, &frame, Some(&task), rule)?),
+            replacement::installed(txn, &frame, Some(&task), rule)?,
             until,
         ),
         Verb::InstallRule { rule, until } => {
@@ -2084,12 +2085,19 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                         object.present_on_battlefield() && object.tapped != tap)))
         }
         // CR 702.26b: a present permanent can still phase out.
-        Evaluated::PhaseOut { what } => {
+        Evaluated::PhaseOut { what }
+        | Evaluated::ClearStatus {
+            what,
+            status: kir::ClearedStatus::Damage,
+        } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
         // CR 506.4: a permanent in combat can still leave it.
-        Evaluated::RemoveFromCombat { what } => {
+        Evaluated::ClearStatus {
+            what,
+            status: kir::ClearedStatus::Combat,
+        } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| combat::in_combat(txn, id)))
         }
@@ -2214,7 +2222,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if matches!(
         operands,
         Evaluated::PhaseOut { .. }
-            | Evaluated::RemoveFromCombat { .. }
+            | Evaluated::ClearStatus { .. }
             | Evaluated::ChangeFace { .. }
             | Evaluated::Counter { .. }
             | Evaluated::Destroy { .. }

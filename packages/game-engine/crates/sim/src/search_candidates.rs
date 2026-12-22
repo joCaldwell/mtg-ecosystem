@@ -168,7 +168,7 @@ pub fn funding(
                 && land_color(catalog, o.values_oracle_id()).is_some()
         })
         .collect::<Vec<_>>();
-    lands.sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
+    lands.sort_by(|a, b| a.handle.cmp(&b.handle));
     let mut sources = vec![];
     loop {
         if let Some(spending) = spend(cost, &funds) {
@@ -264,8 +264,8 @@ fn target_plans(
         })
         .collect::<Vec<_>>();
     objects.sort_by(|a, b| {
-        ((a.controller == view.viewer) != own, &a.handle.0)
-            .cmp(&((b.controller == view.viewer) != own, &b.handle.0))
+        ((a.controller == view.viewer) != own, &a.handle)
+            .cmp(&((b.controller == view.viewer) != own, &b.handle))
     });
     let mut players = view
         .players
@@ -461,7 +461,7 @@ pub fn generate(
             definition(catalog, o.values_oracle_id())
                 .map(|d| d.characteristics.kind != CardKind::Creature)
                 .unwrap_or(true),
-            o.handle.0.clone(),
+            o.handle.clone(),
         )
     });
     for object in sources {

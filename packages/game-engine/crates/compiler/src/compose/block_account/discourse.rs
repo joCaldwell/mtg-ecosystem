@@ -271,6 +271,15 @@ impl Walker<'_> {
                         let halves = self.originals(at).filter(|base| within(base, path));
                         replaced = replaced.max(halves.map(str::len).max());
                     }
+                    // CR 118.12a: "each player sacrifices a permanent unless
+                    // they discard a card" asks every member, not one player.
+                    let sentence = sentence_of(path);
+                    if within(&format!("{sentence}/condition"), path)
+                        && within(&sentence, at)
+                        && self.before(at, path) == Some(true)
+                    {
+                        return Err(no("ref:evaluated"));
+                    }
                     continue;
                 };
                 Some(step.len())

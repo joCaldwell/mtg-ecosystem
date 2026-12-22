@@ -185,3 +185,138 @@ fn move_filters_and_private_library_top_permissions() {
         ),
     ]);
 }
+
+/// CR 611.2a, 614.1a: replacement effects a resolving spell or ability
+/// creates for a time.
+#[test]
+fn created_replacements_last_as_long_as_stated() {
+    const WHIP: &str = record!("53987a39-c18c-4c13-b1ea-fd1b2a369f9e");
+    const WHIP_BOARD: &str = "any; 0B Whip of Erebos; 0G Grizzly Bears; 0H Unsummon; 0B Swamp*4; 0B Island; libs Island*5";
+    run_cases(&[
+        (
+            "CR 614.6: the returned creature is exiled wherever it would go",
+            &[WHIP],
+            WHIP_BOARD,
+            "use 0 t=1 pay=3..=6; settle; chk zone 1=B; chk has_kw 1=Haste; restore; play 2 t=1 pay=7",
+            "zone 1=E; zone 2=G0",
+        ),
+        (
+            "CR 702.26d: phasing out ends nothing, so it is still exiled once it is back",
+            &[WHIP, record!("82506e51-3fe1-446f-83c9-69e67583cefc")],
+            "any; 0B Whip of Erebos; 0G Grizzly Bears; 0H Unsummon; 0B Swamp*4; 0B Island*2; 0H Slip Out the Back; libs Island*9",
+            "use 0 t=1 pay=3..=6; settle; play 9 t=1 pay=8; settle; chk phased 1=y; next_turn; to_turn 0; chk phased 1=n; play 2 t=1 pay=7",
+            "zone 1=E",
+        ),
+        (
+            "CR 603.7c: the delayed exile follows the same creature",
+            &[WHIP],
+            WHIP_BOARD,
+            "use 0 t=1 pay=3..=6; settle; to End; settle",
+            "zone 1=E",
+        ),
+        (
+            "CR 305.1, 614.6: lands and spells from your graveyard; your cards are exiled, others' are not",
+            &[record!("322f0459-f394-44f0-977b-55fd0cbe0712")],
+            "any; 0H Yawgmoth's Will; 0G Forest; 0G Lightning Bolt; 1B Grizzly Bears; 0B Swamp*3; 0B Mountain; libs Island*5",
+            "play 0 pay=4..=6; settle; chk zone 0=E; land 1; req; restore; cast 2; t 3; pay 7; settle",
+            "zone 1=B; zone 2=E; zone 3=G1",
+        ),
+        (
+            "CR 120.4b, 500.7: damage to that player and their permanents, until your next turn",
+            &[record!("585eb5bc-5a3d-44d8-b593-1ff0d67f96a7")],
+            "any; 0B Lightning, Army of One; 0H Lightning Bolt*4; 1B Colossal Dreadmaw; 2B Colossal Dreadmaw; 0B Mountain*4; libs Island*9",
+            "atk 0->1; blk -; to Main2; chk life 1=37; play 1 t=p1 pay=7; chk life 1=31; play 2 t=6 pay=8; chk dmg 6=3; next_turn; pass 3; play 3 t=5 pay=9; chk zone 5=G1; to_turn 0; play 4 t=p1 pay=10",
+            "life 1=28",
+        ),
+        (
+            "CR 614.11, 615.8: only the next draw is replaced",
+            &[
+                record!("f1fad5ab-d087-4912-b1b9-42733fa34707"),
+                record!("36cd2364-d113-47d1-b2c4-b088d9eb88dd"),
+            ],
+            "any; 0B Words of Worship; 0B Plains; 0B Island; 0H Brainstorm; libs Island*9",
+            "use 0 pay=1; settle; cast 3; pay 2; choice",
+            "life 0=45; hand 0=2",
+        ),
+    ]);
+}
+
+#[test]
+fn creatures_that_were_not_cast_are_exiled_instead_of_entering() {
+    const PRIEST: &str = record!("8a76a9b9-3127-45fe-b20f-a8f643276281");
+    const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
+    run_cases(&[
+        (
+            "CR 601.2a, 614.12: a cast creature enters, a returned one is exiled",
+            &[PRIEST, REANIMATE],
+            "any; 0B Containment Priest; 0H Reanimate; 0H Grizzly Bears; 0G Grizzly Bears; 0B Swamp; 0B Forest*2; libs Island*5",
+            "play 2 pay=5,6; settle; play 1 t=3 pay=4; settle",
+            "zone 2=B; zone 3=E; life 0=38",
+        ),
+        (
+            "CR 616.1c: it becomes a copy first, so what it copies is what would enter",
+            &[
+                PRIEST,
+                record!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f"),
+                record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
+                record!("46779609-4fa7-4fd2-b5b4-7d4d749339e6"),
+            ],
+            "any; 0B Containment Priest; 0H Flicker; 0B Copy Enchantment; 0B Courser of Kruphix; 0B Plains*2; libs Island*5",
+            "cast 1; t 2; pay 4,5; choice; pick 0; settle",
+            "zone 2=E",
+        ),
+        (
+            "CR 611.2c: made for the turn, it reads each creature as it would enter",
+            &[record!("808d5a67-8c38-42f5-9413-8771d8b4ae38"), REANIMATE],
+            "any; 0B Mistcaller; 0H Reanimate; 0G Grizzly Bears; 0B Swamp; libs Island*5",
+            "use 0; settle; play 1 t=2 pay=3; settle",
+            "zone 0=G0; zone 2=E",
+        ),
+    ]);
+}
+
+#[test]
+fn cards_an_opponent_makes_you_discard_enter_instead() {
+    const DODECAPOD: &str = record!("2c189e3b-90d3-49b4-bebe-a4f14c8a275b");
+    const BALOTH: &str = record!("ee2ab1ab-be1e-4e56-99f2-7784f7350b41");
+    const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
+    run_cases(&[
+        (
+            "CR 122.6, 614.12, 701.9c: they enter at once, with their counters",
+            &[DODECAPOD, BALOTH, HYMN],
+            "any; 0H Hymn to Tourach; 1H Dodecapod; 1H Obstinate Baloth; 0B Swamp*2; libs Island*5",
+            "play 0 t=p1 pay=3,4; settle",
+            "zone 1=B; zone 2=B; ctrl 1=1; ctr 1:+1/+1=2; life 1=44; gy 1=0",
+        ),
+        (
+            "CR 609.1: your own spell discards yours as usual",
+            &[BALOTH, record!("08becc07-28bc-4a2f-a6b0-28a2998d2f50")],
+            "any; 0H Windfall; 0H Obstinate Baloth; 1H Obstinate Baloth; 0B Island*3; libs Island*5",
+            "play 0 pay=3..=5; settle",
+            "zone 1=G0; zone 2=B; life 0=40; life 1=44",
+        ),
+        (
+            "CR 616.1: its owner picks",
+            &[
+                DODECAPOD,
+                BALOTH,
+                HYMN,
+                record!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
+            ],
+            "any; 2B Rest in Peace; 0H Hymn to Tourach; 1H Dodecapod; 0B Swamp*2; libs Island*5",
+            "cast 1; t p1; pay 3,4; choice; pick 1; settle",
+            "zone 2=B; ctr 2:+1/+1=2",
+        ),
+        (
+            "CR 616.2: put onto the battlefield, it wasn't cast",
+            &[
+                BALOTH,
+                HYMN,
+                record!("8a76a9b9-3127-45fe-b20f-a8f643276281"),
+            ],
+            "any; 2B Containment Priest; 0H Hymn to Tourach; 1H Obstinate Baloth; 0B Swamp*2; libs Island*5",
+            "play 1 t=p1 pay=3,4; settle",
+            "zone 2=E; life 1=40",
+        ),
+    ]);
+}

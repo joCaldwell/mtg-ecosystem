@@ -178,7 +178,7 @@ function unreachable(value: never): never {
 export function candidateObject(c: Candidate | undefined): string | null {
   if (!c) return null;
   if (c.candidate === 'object') return c.object;
-  if (c.candidate === 'replacement' && c.choice.kind === 'source') return c.choice.object;
+  if (c.candidate === 'replacement' && c.choice.kind === 'effect') return c.choice.source ?? null;
   if (c.candidate === 'action' && 'object' in c.action) return c.action.object;
   if (c.candidate === 'action' && 'card' in c.action) return c.action.card;
   return null;

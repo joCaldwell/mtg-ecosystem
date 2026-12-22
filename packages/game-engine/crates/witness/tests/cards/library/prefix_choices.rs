@@ -92,6 +92,22 @@ fn prefix_choice_table_scenarios() {
     ]);
 }
 
+/// CR 701.20e: a look whose handles cross from 9 to 10 is listed in library order, top first.
+#[test]
+fn looked_cards_are_listed_top_first() {
+    let mut g = setup(
+        &[GENESIS_ULTIMATUM],
+        "empty; 0H Genesis Ultimatum; 0B Forest*2; 0B Island*3; 0B Mountain*2; 0L Grizzly Bears; 0L Lightning Bolt; 0L Forest; 0L Storm Crow; 0L Llanowar Elves; 0L Island",
+    );
+    exec(&mut g, "play 0 pay=1..=7 prio; choice; chk private 0=5");
+    let top_first = [8, 9, 10, 11, 12].map(|id| g.handle_for(PlayerId(0), g.obj(id)).unwrap());
+    assert!(top_first[0].0.len() < top_first[4].0.len());
+    let mut listed = g.observe_seat(0).view.objects;
+    listed.retain(|o| matches!(o.zone, Zone::Library { .. }));
+    let listed: Vec<_> = listed.into_iter().map(|o| o.handle).collect();
+    assert_eq!(listed, top_first);
+}
+
 #[test]
 fn forbidden_alchemy_and_diabolic_vision_hide_private_choices() {
     let mut g = setup(

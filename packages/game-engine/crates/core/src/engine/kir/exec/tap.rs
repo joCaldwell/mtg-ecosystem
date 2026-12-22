@@ -1,31 +1,23 @@
-//! Phase out evaluated battlefield members, or remove them from combat,
-//! together (CR 702.26, 506.4).
+//! Verbs whose one event changes a status of several permanents (CR 120.6,
+//! 506.4, 702.26).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn kernel_phase_out(
+    pub(in crate::engine) fn kernel_group_status(
         &mut self,
         frame: Resolving,
         objects: Vec<ObjectId>,
+        event: fn(Vec<ObjectId>) -> ProposedEvent,
         source_block: u32,
     ) -> Result<(), String> {
-        kernel_phase_out(self, frame, objects, source_block)
-    }
-    #[inline]
-    pub(in crate::engine) fn kernel_remove_from_combat(
-        &mut self,
-        frame: Resolving,
-        objects: Vec<ObjectId>,
-        source_block: u32,
-    ) -> Result<(), String> {
-        kernel_remove_from_combat(self, frame, objects, source_block)
+        kernel_group_status(self, frame, objects, event, source_block)
     }
 }
 
-/// CR 702.26b, 608.2b: the members still present and phased in phase out
-/// as one event; a member that left, phased out already or is a stale
+/// CR 702.26b, 608.2b: the members still present and phased in change
+/// together; a member that left, phased out already or is a stale
 /// incarnation is dropped here, and the event's apply refuses any such
 /// member.
 ///
@@ -34,10 +26,11 @@ impl RulesTxn {
 /// `Frozen::phased_out` (triggers.rs), the damage-match recipient in
 /// triggers/witness.rs, the source appearance in resolution_triggers.rs,
 /// and the battlefield deathtouch assertion in combat.rs.
-fn kernel_phase_out(
+fn kernel_group_status(
     txn: &mut RulesTxn,
     frame: Resolving,
     objects: Vec<ObjectId>,
+    event: fn(Vec<ObjectId>) -> ProposedEvent,
     source_block: u32,
 ) -> Result<(), String> {
     let objects: Vec<ObjectId> = objects
@@ -53,31 +46,8 @@ fn kernel_phase_out(
         txn.commit_batch(
             txn.instruction_cause(&frame, source_block)?,
             EventGroup::Simultaneous {
-                occurrences: vec![ProposedEvent::PhaseOut { objects }],
+                occurrences: vec![event(objects)],
             },
-        )?;
-    }
-    txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-}
-
-/// CR 506.4, 608.2b: the members still in combat leave it as one event.
-fn kernel_remove_from_combat(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    objects: Vec<ObjectId>,
-    source_block: u32,
-) -> Result<(), String> {
-    let occurrences: Vec<_> = objects
-        .into_iter()
-        .filter(|&object| combat::in_combat(txn, object))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|object| ProposedEvent::RemoveFromCombat { object })
-        .collect();
-    if !occurrences.is_empty() {
-        txn.commit_batch(
-            txn.instruction_cause(&frame, source_block)?,
-            EventGroup::Simultaneous { occurrences },
         )?;
     }
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })

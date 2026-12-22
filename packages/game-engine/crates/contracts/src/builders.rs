@@ -720,11 +720,12 @@ impl StaticAbility {
                         kir::ReplacedEvent::Move {
                             object: kir::Scope::Source,
                             from: None,
-                            to: kir::ZoneExpr::Graveyards,
-                            cause: Some(kir::MoveCause::Discard),
+                            to: Some(kir::ZoneExpr::Graveyards),
+                            cause: Some(kir::MoveCause::Discard { by: None }),
                         },
                         kir::EventChange::Destination {
                             to: kir::Destination::exile(),
+                            reveal: false,
                         },
                     ),
                 },
@@ -736,40 +737,19 @@ impl StaticAbility {
     /// CR 702.89a: "If enchanted permanent would be destroyed, instead
     /// remove all damage marked on it and destroy this Aura."
     pub fn umbra_armor() -> Self {
-        Self::destruction_replacement(
-            kir::Scope::attached(kir::Pred(vec![])),
-            kir::EventChange::Survive {
-                tap: false,
-                leave_combat: false,
-                destroy: Some(kir::Ref::Source),
-                regeneration: false,
-            },
-        )
+        Self::battlefield_replacement(kir::Replacement::umbra_armor())
     }
 
     /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
     pub fn static_regeneration() -> Self {
-        Self::destruction_replacement(
-            kir::Scope::Source,
-            kir::EventChange::Survive {
-                tap: true,
-                leave_combat: true,
-                destroy: None,
-                regeneration: true,
-            },
-        )
+        Self::battlefield_replacement(kir::Replacement::regeneration(kir::Scope::Source))
     }
 
-    fn destruction_replacement(object: kir::Scope, change: kir::EventChange) -> Self {
+    fn battlefield_replacement(replacement: kir::Replacement) -> Self {
         Self {
             functioning_zone: FunctioningZone::Battlefield,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Replacement {
-                    replacement: kir::Replacement::each(
-                        kir::ReplacedEvent::Destroy { object },
-                        change,
-                    ),
-                },
+                rule: kir::StaticRule::Replacement { replacement },
                 condition: None,
             },
         }
@@ -808,20 +788,52 @@ impl ActivatedAbility {
             unreachable!();
         };
         *capture_from = Some(0);
+        let returned = kir::Scope::one(kir::Ref::StepResult {
+            step: 0,
+            role: kir::StepRole::Objects,
+        });
         let program = SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
-            Instruction::act(
-                kir::Verb::Move {
-                    what: kir::SetExpr::One {
-                        object: kir::Ref::Source,
-                    },
-                    to: kir::Destination::BattlefieldWithEffects {
-                        changes: vec![],
-                        haste: true,
-                        exile_on_leave: true,
-                    },
-                },
-                block,
-            ),
+            Instruction::Kernel {
+                source_block: block,
+                node: kir::Node::Seq(vec![
+                    kir::Node::Do(kir::Verb::Move {
+                        what: kir::SetExpr::source(),
+                        to: kir::Destination::Battlefield {
+                            controller: kir::PlayerExpr::you(Context::Activated),
+                            tapped: false,
+                            counters: vec![],
+                            attacking: None,
+                            face_down: None,
+                        },
+                    }),
+                    kir::Node::Do(kir::Verb::Continuous {
+                        what: kir::SetExpr::LiveResult {
+                            step: 0,
+                            zone: kir::ResultZone::Battlefield,
+                            filter: kir::Pred::default(),
+                        },
+                        changes: vec![kir::Change::AddKeywords {
+                            keywords: vec![KeywordAbility::Haste],
+                        }],
+                        until: kir::Until::Indefinite,
+                    }),
+                    kir::Node::Do(kir::Verb::InstallReplacement {
+                        replacement: kir::Replacement::each(
+                            kir::ReplacedEvent::Move {
+                                object: returned,
+                                from: Some(kir::ZoneExpr::Battlefield),
+                                to: None,
+                                cause: None,
+                            },
+                            kir::EventChange::Destination {
+                                to: kir::Destination::exile(),
+                                reveal: false,
+                            },
+                        ),
+                        until: kir::Until::Indefinite,
+                    }),
+                ]),
+            },
             Instruction::Kernel {
                 source_block: block,
                 node: delayed,
@@ -843,8 +855,8 @@ impl ActivatedAbility {
 
     /// CR 113.6m, 400.7: a graveyard or hand ability whose
     /// effect moves this card out of that zone, optionally ("you may"), and
-    /// reads nothing of it afterward but the delayed exile of the object it
-    /// became (CR 702.84a's unearth). From a graveyard, its cost may also be
+    /// reads nothing of it afterward but the object it became, in lasting
+    /// effects and a delayed exile (CR 702.84a's unearth). From a graveyard, its cost may also be
     /// energy, or permanents its owner chooses beside any mana (CR 601.2h).
     /// The card stays in its zone until the ability resolves.
     pub fn moves_own_zone_card(&self) -> bool {
@@ -860,7 +872,7 @@ impl ActivatedAbility {
             && match self.program.instructions.as_slice() {
                 [Instruction::Kernel { node, .. }] => moves_own_card(node),
                 [
-                    Instruction::Kernel { node: first, .. },
+                    first @ Instruction::Kernel { node, source_block },
                     Instruction::Kernel {
                         node:
                             kir::Node::Delayed {
@@ -869,7 +881,17 @@ impl ActivatedAbility {
                             },
                         ..
                     },
-                ] => moves_source(first),
+                ] => {
+                    let start = match node {
+                        kir::Node::Seq(steps) => steps.first(),
+                        _ => Some(node),
+                    };
+                    start.is_some_and(moves_source)
+                        && Instruction::captures_battlefield_move(
+                            std::slice::from_ref(first),
+                            *source_block,
+                        )
+                }
                 _ => false,
             }
     }

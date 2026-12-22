@@ -2,7 +2,10 @@
 //! an instruction created it. The effect acts on those incarnations and
 //! players however the state changes later (CR 400.7).
 use super::*;
-use mtg_contracts::kir::{Ref, Replacement, ReplacementUses, StepRole};
+use mtg_contracts::kir::{
+    PlayerExpr, Pred, Ref, ReplacedEvent, Replacement, ReplacementUses, ResultZone, SetExpr,
+    StepRole, ZoneExpr,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,23 +27,28 @@ pub enum Bound {
     },
 }
 
-impl Binding {
-    pub(in crate::engine) fn object(&self) -> bool {
-        !matches!(
-            self.to,
-            Bound::One {
-                entity: TargetEntity::Player { .. }
-            }
-        )
-    }
-}
-
-/// One entry for each of the record's names (`Replacement::named`).
+/// One entry for each name (`Replacement::named`, `ReplacedEvent::named`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Bindings(Vec<Binding>);
 
 impl Bindings {
+    /// CR 609.7a: a chosen permanent spell goes on as `permanent`. Whether
+    /// one of these was `spell`.
+    pub(in crate::engine) fn carry(&mut self, spell: ObjectId, permanent: ObjectId) -> bool {
+        let mut carried = false;
+        for binding in &mut self.0 {
+            if let (Ref::BoundVar { .. }, Bound::Objects { objects }) =
+                (binding.of, &mut binding.to)
+                && let Some(chosen) = objects.iter_mut().find(|id| **id == spell)
+            {
+                *chosen = permanent;
+                carried = true;
+            }
+        }
+        carried
+    }
+
     pub(in crate::engine) fn get(&self, of: &Ref) -> Option<&Bound> {
         self.0
             .iter()
@@ -57,46 +65,108 @@ impl Bindings {
         }
     }
 
-    /// The incarnations bound, whose handles the effect captures.
-    pub(in crate::engine) fn objects(&self) -> EffectObjects<'_> {
-        self.0
-            .iter()
-            .find_map(|binding| match &binding.to {
+    /// The player `of` was.
+    pub(in crate::engine) fn player(&self, of: &Ref) -> Option<PlayerId> {
+        match self.get(of) {
+            Some(Bound::One {
+                entity: TargetEntity::Player { player },
+            }) => Some(*player),
+            _ => None,
+        }
+    }
+
+    /// The one player `who` was, if it names one.
+    pub(in crate::engine) fn recipient(&self, who: &PlayerExpr) -> Option<PlayerId> {
+        match who {
+            PlayerExpr::Is { who } => self.player(who),
+            _ => None,
+        }
+    }
+
+    /// The incarnations bound, in order, whose handles the effect captures.
+    pub(in crate::engine) fn objects(&self) -> Vec<ObjectId> {
+        let mut objects = vec![];
+        for binding in &self.0 {
+            match &binding.to {
                 Bound::One {
                     entity: TargetEntity::Object { object },
-                } => Some(EffectObjects::One(*object)),
-                Bound::One { .. } => None,
-                Bound::Objects { objects } => Some(EffectObjects::Each(objects)),
-            })
-            .unwrap_or(EffectObjects::None)
+                } => objects.push(*object),
+                Bound::One { .. } => {}
+                Bound::Objects { objects: each } => objects.extend(each),
+            }
+        }
+        objects
     }
 
     pub(in crate::engine) fn iter(&self) -> impl Iterator<Item = &Binding> {
         self.0.iter()
     }
 
-    /// Whether these bind exactly what `replacement` names, in its order.
-    pub(in crate::engine) fn cover(&self, replacement: &Replacement) -> bool {
-        replacement
-            .named()
-            .iter()
-            .eq(self.0.iter().map(|binding| &binding.of))
+    /// Whether these bind exactly `named`, in its order.
+    pub(in crate::engine) fn cover(&self, named: &[Ref]) -> bool {
+        named.iter().eq(self.0.iter().map(|binding| &binding.of))
     }
 }
 
 /// CR 608.2b, 611.2c, 701.19a: `replacement` as the resolving instruction
-/// installs it, or none when something it names is an illegal target or is
-/// gone, or an earlier instruction affected nothing.
+/// installs it: nothing when something it names is an illegal target or is
+/// gone, or an earlier instruction affected nothing. A set of permanents to
+/// be destroyed gives each its own effect (CR 615.11).
 pub(in crate::engine) fn installed(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&crate::engine::kir::Task>,
     replacement: &Replacement,
-) -> Result<Option<ResolvedEffectKind>, String> {
+) -> Result<Vec<ResolvedEffectKind>, String> {
+    if let Some(filter) = replacement.each_destroyed() {
+        let (members, _) = txn.kernel_set(frame, &ZoneExpr::Battlefield, filter)?;
+        let replacement = replacement.for_recipient();
+        let effects = members.into_iter().map(|object| {
+            let entity = TargetEntity::Object { object };
+            effect(
+                &replacement,
+                vec![Binding {
+                    of: Ref::Recipient,
+                    to: Bound::One { entity },
+                }],
+            )
+        });
+        return Ok(effects.collect());
+    }
+    let bound = bind(txn, frame, task, replacement.named(), &replacement.event)?;
+    Ok((bound.into_iter())
+        .map(|Bindings(bound)| effect(replacement, bound))
+        .collect())
+}
+
+fn effect(replacement: &Replacement, bound: Vec<Binding>) -> ResolvedEffectKind {
+    ResolvedEffectKind::Replacement {
+        remaining: match &replacement.uses {
+            ReplacementUses::Amount { amount } => Some(amount.clone()),
+            ReplacementUses::Each | ReplacementUses::Next => None,
+        },
+        replacement: Box::new(replacement.clone()),
+        bound: Bindings(bound),
+    }
+}
+
+/// What the names of an effect on `event` mean as the instruction is
+/// performed.
+pub(in crate::engine) fn bind(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&crate::engine::kir::Task>,
+    named: Vec<Ref>,
+    event: &ReplacedEvent,
+) -> Result<Option<Bindings>, String> {
     let entry = txn.entry(frame.stack_id)?;
-    let damage = matches!(replacement.event, ReplacedEvent::Damage(_));
+    // Only a permanent can be destroyed or leave the battlefield.
+    let departs = matches!(
+        event,
+        ReplacedEvent::Destroy { .. } | ReplacedEvent::Move { .. }
+    );
     let mut bound = vec![];
-    for of in replacement.named() {
+    for of in named {
         let entity = match of {
             Ref::StepResult {
                 step,
@@ -104,8 +174,17 @@ pub(in crate::engine) fn installed(
             } => {
                 // CR 120.8, 400.7: what the instruction did after every
                 // replacement, never what it intended or a later incarnation.
-                let objects =
-                    txn.step_objects(task.ok_or("missing instruction sequence")?, step)?;
+                let task = task.ok_or("missing instruction sequence")?;
+                let objects = if departs {
+                    let permanents = SetExpr::LiveResult {
+                        step,
+                        zone: ResultZone::Battlefield,
+                        filter: Pred::default(),
+                    };
+                    txn.control_objects(task, &permanents)?
+                } else {
+                    txn.step_objects(task, step)?
+                };
                 if objects.is_empty() {
                     return Ok(None);
                 }
@@ -119,15 +198,7 @@ pub(in crate::engine) fn installed(
                 if frame.legal_targets.get(slot as usize) != Some(&true) {
                     return Ok(None);
                 }
-                if damage {
-                    txn.directed_damage_target(entry, slot)?
-                } else {
-                    TargetEntity::Object {
-                        object: *txn
-                            .bound_object_target(entry, slot as usize)
-                            .ok_or("missing replacement target")?,
-                    }
-                }
+                txn.directed_damage_target(entry, slot)?
             }
             Ref::Source => TargetEntity::Object {
                 object: entry.source_id()?,
@@ -139,11 +210,39 @@ pub(in crate::engine) fn installed(
             Ref::Controller { .. } => TargetEntity::Player {
                 player: entry.controller,
             },
+            // CR 400.7: the permanent the trigger's event names.
+            Ref::EventObject { role } => {
+                match entry.kind.event_binding()?.live_object(txn, role)? {
+                    Some(object) => TargetEntity::Object { object },
+                    None => return Ok(None),
+                }
+            }
+            Ref::EventPlayer { role } => TargetEntity::Player {
+                player: (entry.kind.event_binding()?.role_player(role))
+                    .ok_or("missing event player")?,
+            },
+            // CR 609.7a: what a player chose as the effect is created.
+            Ref::BoundVar { .. } => {
+                let task = task.ok_or("missing instruction sequence")?;
+                let pool = SetExpr::Pool { pool: of };
+                let mut objects = txn.control_objects(task, &pool)?;
+                let [chosen] = objects.as_slice() else {
+                    return Ok(None);
+                };
+                // Its card stood for what the stack still refers to.
+                let sources = txn.damage_sources(&Pred::default(), entry.controller)?;
+                let departed = sources.get(chosen).cloned();
+                objects.extend(departed.unwrap_or_default());
+                bound.push(Binding {
+                    of,
+                    to: Bound::Objects { objects },
+                });
+                continue;
+            }
             _ => return Err("unchecked name in an installed replacement".into()),
         };
-        // Only a permanent can be destroyed or leave the battlefield.
         if let TargetEntity::Object { object } = entity
-            && !damage
+            && departs
             && !txn
                 .current(object)
                 .is_ok_and(Object::present_on_battlefield)
@@ -155,12 +254,5 @@ pub(in crate::engine) fn installed(
             to: Bound::One { entity },
         });
     }
-    Ok(Some(ResolvedEffectKind::Replacement {
-        remaining: match &replacement.uses {
-            ReplacementUses::Amount { amount } => Some(amount.clone()),
-            ReplacementUses::Each | ReplacementUses::Next => None,
-        },
-        replacement: Box::new(replacement.clone()),
-        bound: Bindings(bound),
-    }))
+    Ok(Some(Bindings(bound)))
 }

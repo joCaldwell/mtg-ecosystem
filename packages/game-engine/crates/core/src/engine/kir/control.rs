@@ -481,6 +481,12 @@ impl Task {
         let (PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object }) = player else {
             return None;
         };
+        self.named_object(txn, object)
+    }
+
+    /// CR 400.7, 608.2b: the exact object `object` names as its step is
+    /// performed. Its identity still requires viewer permission.
+    pub(in crate::engine) fn named_object(&self, txn: &RulesTxn, object: &Ref) -> Option<ObjectId> {
         match txn.evaluated_object(self, object).ok()? {
             Resolved::Present(id) => Some(id),
             Resolved::Absent(_) => None,
@@ -1176,7 +1182,7 @@ pub(in crate::engine) fn unfinished_temptations(
     use mtg_contracts::kir::KeywordAction;
     let rules = &txn.state.rules;
     let mut players = BTreeSet::new();
-    for frame in rules.frames.iter().chain([&rules.frame]) {
+    for frame in rules.all_frames() {
         if let Frame::Kernel { task } = frame
             && let Stage::FinishPlayerAction { player, .. } = task.stage
             && let (Node::Perform { action, .. }, _) = txn.node_at(task)?

@@ -529,6 +529,7 @@ fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
     txn.finish_departure(player)
 }
 fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    let bodies = replacement::body::set_aside(txn)?;
     txn.refresh_controllers(player)?;
     txn.grant_ascend()?;
     txn.refresh_action_choice()?;
@@ -645,6 +646,61 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     if !txn.state.rules.simultaneous_losses && txn.finish_if_ended()? {
         return Ok(());
     }
+    let resolves = bodies.is_empty() && txn.state.rules.replacement_bodies.is_empty();
+    revalidate_departed_work(txn, player, &lost_stack, resolves)?;
+
+    if !txn.state.rules.simultaneous_losses {
+        txn.revalidate_combat_departure()?;
+    }
+    txn.stabilize()?;
+    // The bodies go back on the work they interrupted, the first started
+    // first, each once its own work holds without the player.
+    for body in bodies {
+        if !replacement::body::put_back(txn, body)? {
+            break;
+        }
+        let left = |input: &PendingInput| input.player == player;
+        if txn.state.rules.pending.as_ref().is_some_and(left) {
+            txn.rules_mut().pending = None;
+        }
+        txn.refresh_action_choice()?;
+        txn.abandon_reveal_as_drawn(player)?;
+        txn.remove_departed_resolution_casts(&lost_stack);
+        revalidate_departed_work(txn, player, &lost_stack, false)?;
+    }
+    Ok(())
+}
+/// CR 800.4a: a replacement asked about while a cost is paid is asked no more
+/// once the payer left; the payment beneath is then abandoned as its own.
+fn drop_departed_question(txn: &mut RulesTxn, lost_stack: &[StackId]) -> Result<(), String> {
+    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
+        return Ok(());
+    };
+    let resume = txn.saved_frame(order.resume)?;
+    let left = match resume {
+        Frame::ManaAbility { activation } => !txn.is_live(activation.player),
+        Frame::SpecialAction { payment } => !txn.is_live(payment.player),
+        Frame::DeclarationPayment { payment } => !txn.is_live(payment.player),
+        frame => (frame.announcement()).is_some_and(|cast| lost_stack.contains(&cast.stack_id)),
+    };
+    if left {
+        let resume = resume.clone();
+        let rules = txn.rules_mut();
+        rules.pending = None;
+        rules.frame = resume;
+    }
+    Ok(())
+}
+/// CR 800.4a: brings the installed work to what remains without `player`.
+/// Once every live player has passed, `resolves` starts the next resolution;
+/// that waits while a replacement's body has yet to finish.
+fn revalidate_departed_work(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    lost_stack: &[StackId],
+    resolves: bool,
+) -> Result<(), String> {
+    drop_departed_question(txn, lost_stack)?;
     txn.revalidate_pending_batch()?;
     txn.revalidate_mana_departure()?;
     // CR 608.2g/m: discard an unfinished announcement whose source left.
@@ -663,7 +719,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
             txn.rules_mut().passes = if cast.mana_activations.is_empty() {
                 cast.prior_passes
                     .into_iter()
-                    .filter(|p| live.contains(p))
+                    .filter(|p| txn.is_live(*p))
                     .collect()
             } else {
                 SmallPlayers::new()
@@ -758,7 +814,8 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     }
     // Drain boundary-ordered concessions before ordinary rules work:
     // later departures may finish the game or change target legality.
-    if matches!(txn.state.rules.frame, Frame::Priority)
+    if resolves
+        && matches!(txn.state.rules.frame, Frame::Priority)
         && txn.state.rules.pending.is_none()
         && txn.state.rules.pending_concessions.is_empty()
         && txn.all_live_passed()
@@ -769,11 +826,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     txn.revalidate_commander_departure()?;
     txn.revalidate_actions_departure()?;
     txn.revalidate_replacement_departure()?;
-
-    if !txn.state.rules.simultaneous_losses {
-        txn.revalidate_combat_departure()?;
-    }
-    Ok(txn.stabilize()?)
+    Ok(())
 }
 fn finish_committed_player_losses(
     txn: &mut RulesTxn,

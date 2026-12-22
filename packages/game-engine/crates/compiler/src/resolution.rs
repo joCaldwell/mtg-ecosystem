@@ -797,6 +797,7 @@ pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
         Role::ActivatingPlayer => "activating-player",
         Role::DamagedPlayer => "deals-damage",
         Role::DrawingPlayer => "draws",
+        Role::GainingPlayer => "gains-life",
         Role::DefendingPlayer => "defending-player",
         Role::AttackingPlayer => "attacking-player",
         Role::AttackingOpponent => "attacking-opponent",
@@ -872,6 +873,7 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
         Role::LeftBattlefield => "leaves-battlefield",
         Role::ZoneChangeSuccessor => "zone-change-successor",
         Role::TurnedFaceUp => "turned-face-up",
+        Role::Spared => "spared",
     }
 }
 

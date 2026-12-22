@@ -58,6 +58,7 @@ impl TriggerEventWitness {
             Self::Entered { .. }
             | Self::State
             | Self::DamageDealt { .. }
+            | Self::DamagePrevented { .. }
             | Self::CreatureAttacked { .. }
             | Self::AttackDeclared { .. }
             | Self::AttackerUnblocked { .. }
@@ -495,6 +496,10 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
+                    | TriggerEventWitness::DamagePrevented {
+                        controller_at_match,
+                        ..
+                    }
                     | TriggerEventWitness::Discarded {
                         controller_at_match,
                         ..
@@ -877,6 +882,8 @@ fn pattern_holds(
     let matches = match pattern {
         // CR 106.6, 603.7a: only spending the unit raises it.
         EventPattern::ManaSpent { .. } => false,
+        // CR 614.6: only a replacement's own body reads it.
+        EventPattern::Spared { .. } => false,
         EventPattern::CounterThreshold { .. } | EventPattern::CountersPlaced { .. } => {
             // CR 603.2c: "one or more counters" of any kind is one
             // occurrence per recipient. Only an earlier matching placement
@@ -1123,6 +1130,10 @@ fn pattern_holds(
         EventPattern::GainsLife { player, .. } => {
             matches!(&witness, TriggerEventWitness::LifeGained { player: gaining, .. }
                 if player_in(player, Some(*gaining), players))
+        }
+        EventPattern::DamagePrevented { recipient, .. } => {
+            matches!(&witness, TriggerEventWitness::DamagePrevented { player, .. }
+                if recipient.as_ref().is_some_and(|who| player_in(who, Some(*player), players)))
         }
         // CR 603.10, 702.29d: the discarded card as it is now;
         // a cycle is a discard.

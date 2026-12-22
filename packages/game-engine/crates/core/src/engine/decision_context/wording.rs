@@ -873,6 +873,7 @@ pub(super) fn describe(
         }
         OptionalEffect | OptionalResolution { .. } => {
             let (prompt, yes) = offers::optional(txn, d, ctx, node, object);
+            name = offers::entering(txn, viewer, frame).or(name);
             if matches!(d.shape, Shape::Number { .. }) {
                 optional_yes = yes;
                 commit = Some(optional_yes.as_str());
@@ -887,6 +888,7 @@ pub(super) fn describe(
             };
             let cost = match (frame, node) {
                 (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
+                (Frame::ReplacementOrder { .. }, _) => offers::entry_gift(frame),
                 (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
                     payment.chosen_object()
                 }
@@ -906,6 +908,7 @@ pub(super) fn describe(
                 (None, false)
             };
             commit = Some("Sacrifice");
+            name = offers::entering(txn, viewer, frame).or(name);
             ("Sacrifice", offers::sacrifice(n, filter, another))
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
@@ -969,18 +972,13 @@ pub(super) fn describe(
                 _ => "one of each type".into(),
             };
             let prompt = question(&what);
-            let prompt = match offers::one_graveyard(txn, d) {
-                Some(owner) => {
-                    let whose = if owner == viewer {
-                        "your".to_owned()
-                    } else {
-                        format!("{}'s", player_name(owner))
-                    };
-                    let full = format!("{prompt} in {whose} graveyard");
+            let prompt = match offers::one_place(txn, d) {
+                Some(place) => {
+                    let full = format!("{prompt} in {place}");
                     if full.chars().count() <= PROMPT_LIMIT {
                         full
                     } else {
-                        ctx.detail = Some(format!("In {whose} graveyard"));
+                        ctx.detail = Some(format!("In {place}"));
                         prompt
                     }
                 }
@@ -1009,7 +1007,19 @@ pub(super) fn describe(
             .flatten()
             .collect();
             let whole = put.iter().find(|p| p.chars().count() <= PROMPT_LIMIT);
-            let prompt = whole.map_or(prompt, String::as_str);
+            // The button already says where they go, so the zone comes first.
+            let from = (whole.is_none() && prompt == offers::PUT_INTO_PLAY)
+                .then(|| offers::one_place(txn, d))
+                .flatten()
+                .and_then(|place| {
+                    [
+                        format!("Put into play from {place}"),
+                        format!("Choose from {place}"),
+                    ]
+                    .into_iter()
+                    .find(|p| p.chars().count() <= PROMPT_LIMIT)
+                });
+            let prompt = whole.or(from.as_ref()).map_or(prompt, String::as_str);
             if whole.is_none() {
                 ctx.detail = both(ctx.detail.take(), put.first().cloned());
             }
@@ -1068,6 +1078,14 @@ pub(super) fn describe(
         }
         Replacement { affected } => {
             let (mut prompt, action) = offers::replacement(frame);
+            for (candidate, label) in d.candidates.iter().zip(&mut ctx.candidates) {
+                if let Candidate::Flag {
+                    flag: Flag::Decline,
+                } = candidate
+                {
+                    label.text = "Don't replace it".into();
+                }
+            }
             if let Some(recipient) = affected
                 && let Some(hit) = events::damage(txn, viewer, recipient, &mut ctx.candidates)
             {

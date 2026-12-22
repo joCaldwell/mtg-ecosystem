@@ -46,6 +46,7 @@ pub enum Capability {
     EntersTappedV1,
     EntryLifePaymentV1,
     EntryRevealV1,
+    EntryGiftV1,
     ConditionalEntryTappedV1,
     EntryCountersV1,
     EntryChoiceV1,
@@ -123,6 +124,9 @@ pub enum Capability {
     TransformSourceV1,
     /// CR 702.26: a resolving instruction phases permanents out.
     PhaseOutV1,
+    /// CR 120.6, 506.4: a resolving instruction removes damage or removes
+    /// permanents from combat.
+    ClearStatusV1,
 
     BasicLandManaV1,
     LandPlayV1,

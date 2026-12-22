@@ -37,6 +37,7 @@ pub(super) fn check_face_statics(d: &Definition) -> Result<(), String> {
                 a.effect,
                 kir::StaticEffect::PayLifeOrEnterTapped { .. }
                     | kir::StaticEffect::RevealOrEnterTapped { .. }
+                    | kir::StaticEffect::GiveToEnter { .. }
                     | kir::StaticEffect::ChooseOnEntry { .. }
             )
         })

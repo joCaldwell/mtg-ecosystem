@@ -193,8 +193,9 @@ impl RulesTxn {
         &mut self,
         object: ObjectId,
         change: &Quantity,
+        placer: Option<PlayerId>,
     ) -> Result<(), String> {
-        pay_loyalty_counters(self, object, change)
+        pay_loyalty_counters(self, object, change, placer)
     }
 
     /// CR 606.3: the activation-use half of a loyalty cost, paid even when
@@ -562,6 +563,7 @@ fn pay_loyalty_counters(
     txn: &mut RulesTxn,
     object: ObjectId,
     change: &Quantity,
+    placer: Option<PlayerId>,
 ) -> Result<(), String> {
     let zero = Quantity::zero();
     if *change == zero {
@@ -576,6 +578,7 @@ fn pay_loyalty_counters(
                 amount: change.clone(),
             }],
             false,
+            placer,
             None,
         )
     } else {

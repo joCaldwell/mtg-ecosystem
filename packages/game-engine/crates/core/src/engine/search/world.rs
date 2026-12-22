@@ -445,7 +445,6 @@ impl SampleBuildWork {
                     copy_ends: None,
                     merged: Vec::new(),
                     deathtouch_damage: false,
-                    exile_on_leave: false,
                     entry_haste: false,
                     id: object,
                     zone: row.zone,
@@ -773,7 +772,7 @@ impl RootHandleMap {
         }
         let normalize_attachments = |observation: &mut Observation| {
             for object in &mut observation.view.objects {
-                object.attachments.sort_by(|a, b| a.0.cmp(&b.0));
+                object.attachments.sort();
             }
         };
         let mut expected = map.captured.clone();

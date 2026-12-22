@@ -1120,6 +1120,20 @@ impl Node {
             } if id == var))
     }
 
+    /// CR 608.2d, 608.2h: a choice of exactly one object for one created
+    /// replacement or prevention effect, which keeps the object it chose.
+    /// The body is performed once.
+    pub fn installs_for_chosen_object(&self) -> bool {
+        matches!(self, Self::Choose {
+            chooser: ChoiceBy::Decision { .. },
+            domain: ChoiceDomain::Objects { minimum, maximum, .. },
+            body,
+            ..
+        } if minimum == maximum
+            && minimum.as_fixed() == Some(&Quantity::from(1))
+            && matches!(**body, Self::Do(Verb::InstallReplacement { .. })))
+    }
+
     /// The node at `path` beneath this one, by [`Node::child`].
     pub fn at(&self, path: &[u32]) -> Option<&Self> {
         path.iter().try_fold(self, |node, &index| node.child(index))
@@ -1133,7 +1147,8 @@ impl Node {
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
     /// 608.2d), or the token creations a choice of exactly one opponent binds
     /// that player for, through the choice and its `ForEach` together
-    /// (CR 608.2d, 104.2a). Other iterating
+    /// (CR 608.2d, 104.2a), or the effect one chosen object is saved in
+    /// ([`Self::installs_for_chosen_object`]). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
     /// and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
@@ -1161,6 +1176,7 @@ impl Node {
                 Self::Choose { .. } if chosen => true,
                 Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
                 Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
+                Self::Choose { .. } if node.installs_for_chosen_object() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }
                 | Self::If { .. }
@@ -1297,7 +1313,7 @@ impl Node {
             | Verb::Tap { what }
             | Verb::Untap { what }
             | Verb::PhaseOut { what }
-            | Verb::RemoveFromCombat { what } => one(what)?,
+            | Verb::ClearStatus { what, .. } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {

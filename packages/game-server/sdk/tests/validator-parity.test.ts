@@ -120,7 +120,7 @@ test('stream accepts shared replacement choices and rejects the retired tags', (
   const player = { entity: 'player', player: 0 };
   const object = { entity: 'object', object: 'affected' };
   const damage = { candidate: 'replacement', choice: { kind: 'damage', effect: 'effect', damage: 'hit' } };
-  const source = { candidate: 'replacement', choice: { kind: 'source', object: 'source' } };
+  const source = { candidate: 'replacement', choice: { kind: 'effect', effect: 'effect', source: 'source' } };
   for (const sample of [
     stream({ reason: 'replacement', affected: player }, [damage]),
     stream({ reason: 'replacement', affected: object }, [source]),

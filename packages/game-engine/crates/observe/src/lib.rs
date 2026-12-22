@@ -280,7 +280,7 @@ pub fn encode(
     let objects_sorted = v
         .objects
         .windows(2)
-        .all(|pair| pair[0].handle.0 < pair[1].handle.0);
+        .all(|pair| pair[0].handle < pair[1].handle);
     let objects_map: Option<HashMap<&str, i32>> = (!objects_sorted).then(|| {
         v.objects
             .iter()
@@ -288,16 +288,14 @@ pub fn encode(
             .map(|(i, o)| (o.handle.0.as_str(), i as i32))
             .collect()
     });
-    let object_index = |handle: &str| -> Option<usize> {
+    let object_index = |handle: &ObjectHandle| -> Option<usize> {
         if let Some(map) = &objects_map {
-            map.get(handle).map(|&i| i as usize)
+            map.get(handle.0.as_str()).map(|&i| i as usize)
         } else {
-            v.objects
-                .binary_search_by(|o| o.handle.0.as_str().cmp(handle))
-                .ok()
+            v.objects.binary_search_by(|o| o.handle.cmp(handle)).ok()
         }
     };
-    let object = |h: &ObjectHandle| object_index(h.0.as_str()).map_or(-1, |i| i as i32);
+    let object = |h: &ObjectHandle| object_index(h).map_or(-1, |i| i as i32);
     for (i, o) in v.objects.iter().enumerate() {
         r.ent_mask[i] = 1;
         let row = &mut r.ent_int[i];
@@ -380,7 +378,7 @@ pub fn encode(
         let source = s
             .spell
             .as_ref()
-            .and_then(|h| object_index(h.0.as_str()))
+            .and_then(object_index)
             .map(|x| &v.objects[x]);
         let id = source
             .map(|o| o.oracle_id.as_str())
@@ -460,13 +458,16 @@ pub fn encode(
         let (kind, entity, seat, a, b) = match k {
             Candidate::Object { object: h }
             | Candidate::Replacement {
-                choice: ReplacementOption::Source { object: h },
+                choice:
+                    ReplacementOption::Effect {
+                        source: Some(h), ..
+                    },
             } => (0, object(h), -1, 0, 0),
             Candidate::Stack { stack: h } => (15, stack_index(h.0.as_str()), -1, 0, 0),
             Candidate::Player { player } => (1, -1, relative(*player), 0, 0),
             Candidate::Trigger { .. } => (2, -1, -1, 0, 0),
             Candidate::Replacement {
-                choice: ReplacementOption::Damage { .. },
+                choice: ReplacementOption::Damage { .. } | ReplacementOption::Effect { .. },
             } => (3, -1, -1, 0, 0),
             // CR 616.1: `a` marks the destruction replacement offers.
             Candidate::Replacement {
@@ -477,6 +478,7 @@ pub fn encode(
                     ReplacementOption::Move {
                         destination,
                         grants_play,
+                        ..
                     },
             } => (19, -1, -1, zone(*destination), i32::from(*grants_play)),
             Candidate::CostTerm { order } => (

@@ -11,6 +11,7 @@ pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
 pub(in crate::engine) use options::{bound_spend_rule, rider_effect};
 mod query;
+pub(in crate::engine) use query::mana_root;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::CounterMana;
@@ -292,6 +293,10 @@ testkit_fields! {
         /// CR 734.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
+        /// CR 614.6, 734.1: what replaced one of its costs' events did
+        /// something else, which no inverse undoes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub replaced: bool,
         /// CR 734.1: the settled activation includes a change without an
         /// exact inverse, so reversal keeps the whole payment set.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -389,6 +394,7 @@ impl ManaActivationReceipt {
     fn keeps_payment(&self, ability: &ManaAbility) -> bool {
         ability.costs.life().is_some()
             || !ability.riders.is_empty()
+            || self.replaced
             // CR 731.3a: its cards were put in an order.
             || self.sacrificed && !self.source.merged.is_empty()
             || self

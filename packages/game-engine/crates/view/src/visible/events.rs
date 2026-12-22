@@ -24,14 +24,13 @@ pub struct VisibleMoveReplacement {
     pub by: Vec<VisibleMoveReason>,
 }
 
-/// CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other
+/// CR 122.1h finality, 903.9b commander; any other
 /// effect names its source only when this viewer can see it.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibleMoveReason {
     Finality,
-    ExileOnLeave,
     Commander,
     Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,8 +96,8 @@ impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
 
 /// What kept a permanent on the battlefield when it would have been
 /// destroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),
-/// indestructible (702.12b), or its Aura destroyed instead (702.89a), named
-/// when this seat has a handle for it.
+/// indestructible (702.12b), or another effect (614.6, 702.89a), whose source
+/// is named when this seat has a handle for it.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -106,9 +105,9 @@ pub enum VisibleDestructionBy {
     Regenerated,
     ShieldCounter,
     Indestructible,
-    AuraDestroyed {
+    Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        aura: Option<ObjectHandle>,
+        source: Option<ObjectHandle>,
     },
 }
 
