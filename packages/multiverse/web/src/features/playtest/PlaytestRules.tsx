@@ -29,7 +29,7 @@ async function deal(deckId: number, seat: number, round: number): Promise<Deal> 
     const j = Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32 * (i + 1));
     [library[i], library[j]] = [library[j]!, library[i]!];
   }
-  return { deck: { id: deckId, name: state.deck.name }, commanders: cards("commander"), hand: library.splice(0, OPENING_HAND), library };
+  return { deck: { id: deckId, name: state.deck.name }, commanders: cards("commander"), companion: cards("companion")[0]?.name, hand: library.splice(0, OPENING_HAND), library };
 }
 
 /** Cards to tick; closing the list with any ticked answers the row. */
@@ -184,6 +184,7 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       <Select fitLabel className={styles.pick} aria-label={`${seatName(view, seat)} plays`} disabled={launching} options={options}
         value={mode === "passive" ? "passive" : own ? "own" : "dealt"}
         onChange={(value) => value === "choose" ? setPicking(seat) : setHeld((c) => ({ ...c, modes: { ...c.modes, [seat]: value === "passive" ? "passive" : "bot" } }))} />
+      {mode === "bot" && !own && dealt?.companion && <span className={styles.note}>Plays without its companion, {dealt.companion}</span>}
     </li>;
   };
   const mana = liveSeats(f).flatMap((seat) => {

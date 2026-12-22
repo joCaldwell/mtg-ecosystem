@@ -20,6 +20,10 @@ const LUMBERJACK: &str = record!("383e3fe4-8558-4561-8632-6eadb5d5963c");
 const CRUCIBLE: &str = record!("ecfbebc9-7fc7-474e-8c59-8ede800e082e");
 const SANCTUM_WEAVER: &str = record!("acfe7ec0-0606-4d5e-b1fa-25f0c7aeec47");
 const LOTUS_BLOSSOM: &str = record!("32e66ea0-5f35-4df8-8d00-580403c51bb5");
+pub(super) const UTOPIA_SPRAWL: &str = record!("00d8efa6-a2d9-4249-8da7-b45173675329");
+const GAUNTLET_OF_POWER: &str = record!("1182591d-8660-4a2e-8d77-2fc544b02b66");
+const FORSAKEN_MONUMENT: &str = record!("7777fab1-df3f-467f-b9e2-46dd2bd2166e");
+const FORBIDDEN_ORCHARD: &str = record!("cfd60d1f-9832-4408-b84e-0fd3018b015b");
 
 #[test]
 fn mana_production_multipliers_and_combinations() {
@@ -84,6 +88,41 @@ fn mana_production_multipliers_and_combinations() {
             "any; profile=mana-production; 0B Lotus Blossom",
             "to_choice; opt y; settle; to_main 0; mana 0; recover; col U; req",
             "zone 0=G0; mana 0=U:1",
+        ),
+        (
+            "utopia sprawl adds its chosen color without the stack",
+            &[UTOPIA_SPRAWL],
+            "any; profile=mana-production; 0H Utopia Sprawl; 0B Forest*2",
+            "cast 0; t 1; pay 2; choice; col U; settle; recover; mana 1; req",
+            "stack=0; mana 0=G:1,U:1",
+        ),
+        (
+            "forsaken monument adds one {C} a tap, and none for {G}",
+            &[FORSAKEN_MONUMENT, SOL_RING],
+            "any; profile=mana-production; 0B Forsaken Monument; 0B Sol Ring; 0B Forest",
+            "mana 1; req; chk mana 0=C:3; mana 2; req",
+            "stack=0; mana 0=C:3,G:1",
+        ),
+        (
+            "gauntlet of power adds the chosen color to any player's basic land",
+            &[GAUNTLET_OF_POWER],
+            "any; profile=mana-production; 0H Gauntlet of Power; 0B Plains*5; 1B Forest; 1B Island; libs Forest*4",
+            "cast 0; pay 1..=5; choice; col G; settle; to_main 1; mana 6; req; chk mana 1=G:2; mana 7; req",
+            "stack=0; mana 0=-; mana 1=U:1,G:2",
+        ),
+        (
+            "gauntlet of power with no color chosen adds nothing",
+            &[GAUNTLET_OF_POWER],
+            "any; profile=mana-production; 0B Gauntlet of Power; 0B Forest",
+            "mana 1; req; recover",
+            "stack=0; mana 0=G:1",
+        ),
+        (
+            "forbidden orchard's targeted trigger waits on the stack, even when tapped to pay",
+            &[FORBIDDEN_ORCHARD, SOL_RING],
+            "any; profile=mana-production; 0B Forbidden Orchard*2; 0H Sol Ring",
+            "mana 0; col U; t p1; chk stack=1; chk mana 0=U:1; chk tok 1=0; settle; chk tok 1:Spirit Token=1; to_main 0; cast 2; mana 1; col G; pay -; t p1; chk stack=2; chk tok 1=1; settle",
+            "tok 1:Spirit Token=2; tok 0=0; zone 2=B",
         ),
     ]);
 

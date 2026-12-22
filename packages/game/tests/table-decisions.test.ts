@@ -4,10 +4,11 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbols, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
+import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
 import { shownBoard } from '../web/src/features/live/board-focus.ts';
@@ -332,6 +333,10 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
     shape: { shape: 'order', items: hs.map((_, i) => i), min: hs.length, max: hs.length } });
   assert.deepEqual(stagedOrder(orderTop(['l1', 'l3']), layout.staged(placed)), { answer: 'order', order: [1, 0] });
   assert.equal(stagedOrder(orderTop(['l1', 'l2']), layout.staged(placed)), null);
+  // CR 401.7: an order that starts below the top (a merged God-Eternal Oketra) is no next draw.
+  const deep = libraryLayout(orderTop(['l1', 'l2']), () => true, () => false, () => true, { depth: 3 } as never, undefined, undefined, fromTop)!;
+  assert.ok(deep.mode === 'arrange');
+  assert.deepEqual([deep.rows[0]!.label, deep.rows[0]!.first], ['Third from the top', 'Third from the top']);
 });
 
 test('an offer to cast shows every card looked at, castable or not, and none for a card elsewhere', () => {
@@ -451,6 +456,9 @@ test('the main button names the top of the stack; the hidden tab title marks a m
   assert.equal(passLabel('Impact Tremors: trigger'), 'Resolve Impact Tremors trigger');
   assert.deepEqual(passParts(passLabel('Elesh Norn, Grand Cenobite: trigger', true)), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger copy' });
   assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger' });
+  // Triggers to order are named by their cards, also once a card has left and core words it by its text, and numbered by the name shown.
+  const dies = (index: number, label: string, oracle: string, ordinal?: number) => ({ index, slot: 0, verb: '', label, handle: null, detail: 'Draw.', object: 'o', oracle, ...(ordinal ? { ordinal } : {}) });
+  assert.deepEqual([...triggerNames([dies(0, 'A', 'A'), dies(1, 'Draw. · 1', 'A', 1), dies(2, 'Draw. · 2', 'B', 2)], (option) => option.oracle!).values()].map(({ name }) => name), ['A · 1', 'A · 2', 'B']);
   assert.equal(moveTitle('Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, false), 'Game');

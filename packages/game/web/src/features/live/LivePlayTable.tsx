@@ -7,6 +7,7 @@ import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.t
 import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
+import { fromTop } from '../../presentation/library-words.ts';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { seatTones, type PrintedSource, type View } from '../../presentation/live-printings.ts';
@@ -209,7 +210,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
     (h) => theirs(h) !== null || PILED.has(view.objects.find((x) => x.handle === h)?.zone.zone ?? ''), explanation,
     (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); },
-    (h) => libraryCards(view, (id) => !!cardAt(id), h)) : null,
+    (h) => libraryCards(view, (id) => !!cardAt(id), h), fromTop) : null,
   [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
@@ -332,7 +333,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
     choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement',
     outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
-    stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name,
+    stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, passedSource, player: model.player.name,
     effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.kind !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',
     source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
     onTake: take });

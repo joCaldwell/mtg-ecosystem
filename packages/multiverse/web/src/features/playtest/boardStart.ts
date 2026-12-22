@@ -21,6 +21,8 @@ export type Remembered = Exclude<NonNullable<Permanent["remembered"]>, { chosen:
 export interface Deal {
   deck: { id: number; name: string };
   commanders: DealtCard[];
+  /** Its companion's name: the game can't use one yet, so it is left out. */
+  companion?: string | undefined;
   hand: DealtCard[];
   library: DealtCard[];
 }

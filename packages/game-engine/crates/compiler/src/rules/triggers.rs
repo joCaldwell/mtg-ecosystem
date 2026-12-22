@@ -235,9 +235,6 @@ pub(crate) fn triggered_effects(
             vars,
         )?;
     }
-    if taps_for_mana && !program.targets.is_empty() {
-        return Err(trigger_field("mana-production", "targets"));
-    }
     Ok(())
 }
 

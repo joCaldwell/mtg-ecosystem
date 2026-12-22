@@ -82,7 +82,7 @@ pub(super) fn activation_header(
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
     let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
-        Some((cost, zone)) => (cost, zone, vec![], 0),
+        Some(cost) => cost,
         None => {
             let (cost, hybrid, x) = costs::announced_terms(costs)?;
             (cost, FunctioningZone::Battlefield, hybrid, x)

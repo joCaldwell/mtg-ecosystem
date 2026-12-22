@@ -41,6 +41,13 @@ fn energy_payments() {
             "tok 0=2; energy 0=3",
         ),
         (
+            "Era pays six energy and itself, not five",
+            &[SCURRY, HUB, record!("355603d1-f62d-407a-8fa9-74e7dca8ecf9")],
+            "any; 0B Era of Innovation; 0H Scurry of Gremlins; 0H Aether Hub; 0B Grizzly Bears*3; 0B Mountain*2; 0B Plains*2",
+            "play 1 pay=6..=9; settle; chk energy 0=5; chk can_act 0=n; land 2; settle; act 0; req; chk zone 0=G0; recover; settle",
+            "energy 0=0; hand 0=3",
+        ),
+        (
             "Caress gives poison to the player who drew and lost life",
             &[record!("8253fcac-0c07-41e8-afa4-34021f9ef6f4")],
             "any; 0H Caress of Phyrexia; 0B Swamp*5; libs Forest*5",

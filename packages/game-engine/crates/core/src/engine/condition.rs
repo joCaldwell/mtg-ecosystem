@@ -1543,18 +1543,21 @@ impl Walk<'_, '_, '_> {
         }))
     }
 
-    /// The activation measures (CR 602.5).
+    /// The activation measures (CR 602.5), one of them also read by a
+    /// resolving "if" (CR 608.2c).
     fn measured(&self, measure: &Measure) -> Result<Option<Quantity>, String> {
         let txn = self.txn;
-        let (CondCtx::Activation { player, source }
-        | CondCtx::Rule {
-            controller: player,
-            source,
-        }) = self.ctx
-        else {
-            return Err("measure has no reader at this site".into());
+        let (player, source) = match self.ctx {
+            CondCtx::Activation { player, source }
+            | CondCtx::Rule {
+                controller: player,
+                source,
+            } => (*player, *source),
+            CondCtx::Resolution { .. } if matches!(measure, Measure::LifeAboveStarting {}) => {
+                (self.ctx.you(txn)?, None)
+            }
+            _ => return Err("measure has no reader at this site".into()),
         };
-        let player = *player;
         let count = |n: usize| {
             i64::try_from(n)
                 .map(Quantity::from)
