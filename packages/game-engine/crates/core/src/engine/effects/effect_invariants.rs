@@ -1,6 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, ReplacedEvent, Replacement, ReplacementUses, Stat, ValueDomain,
+    self, ChoiceDomain, ColorsValue, DamageEvent, PlayerExpr, ReplacedEvent, Replacement,
+    ReplacementUses, Stat, ValueDomain,
 };
 
 impl RulesTxn {
@@ -628,7 +629,8 @@ fn valid_bindings(
         && bound.iter().filter(|binding| binding.object()).count() <= 1
         && bound.iter().all(|binding| match &binding.to {
             replacement::Bound::Objects { objects } => {
-                !objects.is_empty()
+                matches!(binding.of, Ref::StepResult { .. })
+                    && !objects.is_empty()
                     && valid_set_effect_targets(txn, effect, objects)
                     && objects
                         .iter()
@@ -637,14 +639,24 @@ fn valid_bindings(
             }
             replacement::Bound::One {
                 entity: TargetEntity::Player { player },
-            } => match binding.of {
-                Ref::Controller { .. } => *player == effect.origin.controller,
-                _ => txn.state.rules.original_seating.contains(player),
-            },
+            } => {
+                // Only a damage recipient is named as a player.
+                let recipient = match &replacement.event {
+                    ReplacedEvent::Damage(DamageEvent { to: Some(to), .. }) => to.players.as_ref(),
+                    _ => None,
+                };
+                recipient == Some(&PlayerExpr::Is { who: binding.of })
+                    && match binding.of {
+                        Ref::Controller { .. } => *player == effect.origin.controller,
+                        _ => txn.state.rules.original_seating.contains(player),
+                    }
+            }
             replacement::Bound::One {
                 entity: TargetEntity::Object { object },
             } => {
-                if binding.of == Ref::Source && *object != effect.origin.source {
+                if matches!(binding.of, Ref::StepResult { .. } | Ref::Controller { .. })
+                    || binding.of == Ref::Source && *object != effect.origin.source
+                {
                     return false;
                 }
                 match &replacement.event {

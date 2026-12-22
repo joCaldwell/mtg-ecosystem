@@ -959,6 +959,12 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 else {
                     return Err("static damage prefix names no rule".into());
                 };
+                if !matches!(
+                    replacement.event,
+                    mtg_contracts::kir::ReplacedEvent::Damage(_)
+                ) {
+                    return Err("static damage prefix names another event".into());
+                }
                 if let EventChange::Redirect { to } = &replacement.change {
                     let destination =
                         damage_rules::redirect_recipient(to, holder.object, holder.attached_to)

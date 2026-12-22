@@ -1,4 +1,6 @@
-//! CR 604.1, 611.3a, 614.1: the replacement effects static abilities make.
+//! CR 604.1, 611.3a, 614.1: the static replacements of destruction, counted
+//! events and tokens. Moves (`movement`) and damage (`damage_rules`) read
+//! theirs at the proposed event.
 use super::*;
 use mtg_contracts::kir::{Replacement, StaticRule};
 

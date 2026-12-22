@@ -152,7 +152,7 @@ pub(super) enum Fate {
 /// destruction, in the order it is offered: one installed shield (the checker
 /// admits one change and expiry, so all on one incarnation are equal), its shield
 /// counters, then the static rules in battlefield order.
-fn live_replacements(
+fn live_destruction_replacements(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> Result<Vec<(EffectKey, Instead)>, String> {
@@ -203,7 +203,7 @@ pub(super) fn live_keys(txn: &RulesTxn, object: ObjectId) -> Result<Vec<EffectKe
     {
         return Ok(vec![]);
     }
-    let live = live_replacements(txn, object)?;
+    let live = live_destruction_replacements(txn, object)?;
     Ok(live.into_iter().map(|(key, _)| key).collect())
 }
 
@@ -221,9 +221,8 @@ pub(super) fn offer_is_live(
             .all(|(i, key)| live.contains(key) && !offered[..i].contains(key)))
 }
 
-/// Whether the static destruction replacement `effect` names destroys its
-/// source (CR 702.89a); otherwise it regenerates the permanent.
-pub(super) fn destroys_source(txn: &RulesTxn, effect: &EffectKey) -> Option<bool> {
+/// What the static destruction replacement `effect` names does instead.
+pub(super) fn static_change<'t>(txn: &'t RulesTxn, effect: &EffectKey) -> Option<&'t EventChange> {
     let EffectKey::StaticAbility { source, ability } = effect else {
         return None;
     };
@@ -232,13 +231,9 @@ pub(super) fn destroys_source(txn: &RulesTxn, effect: &EffectKey) -> Option<bool
         StaticEffect::Rule {
             rule: StaticRule::Replacement { replacement },
             ..
-        } if matches!(replacement.event, ReplacedEvent::Destroy { .. }) => Some(matches!(
-            replacement.change,
-            EventChange::Survive {
-                destroy: Some(Ref::Source),
-                ..
-            }
-        )),
+        } if matches!(replacement.event, ReplacedEvent::Destroy { .. }) => {
+            Some(&replacement.change)
+        }
         _ => None,
     }
 }
@@ -264,7 +259,7 @@ fn fate(
     if by_effect && destruction_is_prevented(prior, object, before)? {
         return Ok(Fate::Prevented);
     }
-    let mut live = live_replacements(prior, object)?;
+    let mut live = live_destruction_replacements(prior, object)?;
     // CR 122.1c: only an effect's destruction meets a shield counter;
     // state-based destruction (CR 704.5g, 704.5h) is no effect.
     if !by_effect {
@@ -451,7 +446,7 @@ fn destruction_wave_is_replaceable(
             continue;
         }
         let by_effect = matches!(event, ProposedEvent::DestroyPermanent { .. });
-        let replaceable = live_replacements(txn, object)?
+        let replaceable = live_destruction_replacements(txn, object)?
             .iter()
             .any(|(_, by)| by_effect || *by != Instead::ShieldCounter);
         if replaceable && !txn.has_keyword(object, KeywordAbility::Indestructible)? {
