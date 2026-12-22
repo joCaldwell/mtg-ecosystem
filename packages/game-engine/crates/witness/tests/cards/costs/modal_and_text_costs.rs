@@ -5,8 +5,7 @@ use mtg_witness::{exec, run_cases, setup};
 const RAIN: &str = record!("074e467e-f574-4b44-b5a3-798b592a5a87");
 const DOZEN_EYES: &str = record!("b1fbf818-6699-4f05-9a91-19aa296526bf");
 const GRAB: &str = record!("3ceda405-8175-416a-beda-9a95f5acc60c");
-const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
-const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+const ODDS: &str = record!("f4a73cde-58bf-4719-8eb0-e039fdde4f62");
 const RESISTANCE: &str = record!("bffdfe7b-f17a-41b6-a460-80280fe497d4");
 const EFFORT: &str = record!("a97e760a-99c8-47ea-a875-451aca913ee7");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
@@ -40,13 +39,19 @@ fn entwine_escalate_overload_and_escape_scenarios() {
             "cast 0; mode 0,1; t 2 | p1; pay 3..=9; pass 4; req; chk ctrl 2=0; recover; pickc 2; settle",
             "zone 1=B; zone 2=G1; life 1=38",
         ),
-        // CR 608.2b: only the damage needs the lost target.
         (
             "entwine still sacrifices with the damage target gone",
-            &[GRAB, BOLT, ORNITHOPTER],
-            "any; 0H Grab the Reins; 0B Llanowar Elves; 1B Grizzly Bears; 1B Ornithopter; 1H Lightning Bolt; 1B Mountain; 0B Mountain*7",
+            &[GRAB],
+            "any; 0H Grab the Reins; 0B Llanowar Elves; 1B Grizzly Bears*2; 1H Lightning Bolt; 1B Mountain; 0B Mountain*7",
             "cast 0; mode 0,1; t 2 | 3; pay 6..=12; pass; cast 4; t 3; pay 5; pass 8; req; chk ctrl 2=0; chk zone 3=G1; recover; pickc 2; settle",
             "zone 1=B; zone 2=G1; life 0=40; life 1=40",
+        ),
+        (
+            "a mode of several steps loses its target and the other mode still acts",
+            &[ODDS],
+            "any; 0H Against All Odds; 0B Grizzly Bears; 0G Llanowar Elves; 1H Lightning Bolt; 1B Mountain; 0B Plains*4",
+            "cast 0; mode 0,1; t 1 | 2; pay 5..=8; pass; cast 3; t 1; pay 4; pass 4; recover; settle",
+            "zone 1=G0; zone 2=B; exile=0",
         ),
         (
             "escalate single mode charges no extra",
