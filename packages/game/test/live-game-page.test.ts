@@ -167,7 +167,7 @@ test("switching the rules off opens the playtest only once the game has ended; a
     // Stopped by a rules error, a playtest's game alone also offers its last board.
     for (const [bots, pause] of [[[], "rule_fault"], [null, "human_timeout"]] as const) { r.nextPoll(); await read("paused", bots, pause); assert.equal(keep(), undefined); }
     r.nextPoll(); await read("paused", null, "rule_fault"); keep()!.props.onClick();
-    assert.partialDeepStrictEqual(find("KeepBoard")!.props, { deckId: 7, round: null });
+    assert.deepEqual([find("KeepBoard")!.props.deckId, find("KeepBoard")!.props.round()], [7, null]);
     r.nextPoll(); await read("active");
     find("GameSession")!.props.back.rulesOff();
     find("ConfirmDialog")!.props.onConfirm(); ends[0]!.reject(new Error("network")); await flush();
@@ -184,9 +184,12 @@ test("keeping the board ends the game once the playtest has it: one already over
   try {
     r.grants[0]!.resolve({ bootstrap_file: "{}" }); const { game } = r.status("active");
     r.reads[0]!.resolve({ game: { ...game, bots: null, deck: { deck_id: 7 } } }); await flush();
-    find("GameSession")!.props.back.keepBoard.ask(4);
+    let round = 4;
+    find("GameSession")!.props.back.keepBoard.ask(() => round);
     const { props } = find("KeepBoard")!;
-    assert.deepEqual([props.deckId, props.round, ends.length], [7, 4, 0]);
+    // The game goes on under the dialog: the round is the one at the time it keeps.
+    round = 5;
+    assert.deepEqual([props.deckId, props.round(), ends.length], [7, 5, 0]);
     const failed = assert.rejects(props.end()); ends[0]!.reject(new Error("network")); await failed;
     const over = props.end(); ends[1]!.reject(new r.ApiError(409)); await over;
     props.onDone();
