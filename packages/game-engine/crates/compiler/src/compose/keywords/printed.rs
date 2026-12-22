@@ -107,7 +107,10 @@ fn check_printed(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::compose) enum LineToken {
-    Word { value: String, possessive: bool },
+    Word {
+        value: String,
+        possessive: bool,
+    },
     Number(String),
     Symbol,
     /// A quoted literal name in a name slot. Its words are not rules text.
@@ -200,7 +203,10 @@ pub(in crate::compose) fn lex_line(line: &str) -> Vec<LineToken> {
             continue;
         }
         if c == '"'
-            && let Some(LineToken::Word { value, possessive: false }) = tokens.last()
+            && let Some(LineToken::Word {
+                value,
+                possessive: false,
+            }) = tokens.last()
             && ["named", "create", "creates"].contains(&value.as_str())
             && let Some(width) = quoted_width(&chars[i..])
         {
