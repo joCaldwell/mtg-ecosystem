@@ -414,6 +414,11 @@ impl Carriers {
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AlternativeCost(_)) = node {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 508.1g: "you may exert this creature as it attacks" prints
+            // the attacking player's choice of the cost.
+            if let ast::AbilityNode::Ability(ast::Ability::ExertOnAttack(_)) = node {
+                clauses.push((format!("{path}/what"), PrintedClause::May));
+            }
             // CR 707.5, 614.1c: "you may have this [permanent] enter as a
             // copy" prints the controller's choice to copy.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::EntryCopy(copy)) = node

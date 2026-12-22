@@ -151,6 +151,8 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         // its options; an unsplit one is refused.
         || matches!(ability, A::ClassLevelBar(bar) if bar.abilities.is_empty())
         || matches!(ability, A::AnchorWords(anchor) if anchor.options.is_empty())
+        // CR 607.2h: an exert cost is admitted once split from its trigger.
+        || matches!(ability, A::ExertOnAttack(exert) if exert.reflexive.is_none())
 }
 
 fn admitted_effect(effect: &ast::Effect) -> bool {
@@ -419,6 +421,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
             ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
         ),
         T::Variant25(_) => true,
+        T::Exerts(t) => matches!(&*t.who, ast::PlayerRef::You(_)),
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),

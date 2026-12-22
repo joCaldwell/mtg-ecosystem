@@ -2,7 +2,9 @@
 //! B." then one bulleted "A — [ability]" line per word) is read as its
 //! choice block followed by one block per option, each option's ability
 //! printed under its word. The face's typed abilities and its lines are
-//! split together once; everything after reads the split face.
+//! split together once; everything after reads the split face. The two
+//! abilities of "You may exert this creature as it attacks. When you do,
+//! ..." (CR 607.2h, 701.43d) are split the same way.
 use super::*;
 use crate::ingest::{ParseResult, SourceLine};
 
@@ -13,6 +15,8 @@ pub(super) enum Anchor {
     Choice(Vec<String>),
     /// The ability printed under word `word` of the choice at block `choice`.
     Option { choice: usize, word: usize },
+    /// CR 607.2h: the trigger that refers only to the cost at block `cost`.
+    CostPaid { cost: usize },
 }
 
 /// A face's typed abilities, `None` when they do not decode, and what an
@@ -23,6 +27,7 @@ pub(super) struct SplitFace {
 }
 
 const BULLET: &str = "\u{2022} ";
+const WHEN_YOU_DO: &str = " When you do, ";
 
 /// Splits each anchor-word block of `face` in place: its lines become the
 /// split lines and the returned typed abilities match them one to one.
@@ -44,9 +49,11 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
     if !face.ok
         || face.lines.iter().any(|line| !line.ok)
         || abilities.len() != face.lines.len()
-        || !abilities
-            .iter()
-            .any(|ability| matches!(ability, ast::Ability::AnchorWords(a) if !a.options.is_empty()))
+        || !abilities.iter().any(|ability| match ability {
+            ast::Ability::AnchorWords(a) => !a.options.is_empty(),
+            ast::Ability::ExertOnAttack(exert) => exert.reflexive.is_some(),
+            _ => false,
+        })
     {
         return Ok(unsplit(Some(abilities)));
     }
@@ -54,11 +61,22 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
     let mut lines = Vec::new();
     let mut anchors = Vec::new();
     for (ability, line) in abilities.into_iter().zip(std::mem::take(&mut face.lines)) {
-        let ast::Ability::AnchorWords(anchor) = ability else {
-            typed.push(ability);
-            lines.push(line);
-            anchors.push(None);
-            continue;
+        let anchor = match ability {
+            ast::Ability::AnchorWords(anchor) => anchor,
+            ast::Ability::ExertOnAttack(exert) if exert.reflexive.is_some() => {
+                let cost = typed.len();
+                let ([first, second], [head, body]) = split_exert(*exert, &line)?;
+                typed.extend([first, second]);
+                lines.extend([head, body]);
+                anchors.extend([None, Some(Anchor::CostPaid { cost })]);
+                continue;
+            }
+            ability => {
+                typed.push(ability);
+                lines.push(line);
+                anchors.push(None);
+                continue;
+            }
         };
         let ast::AbilityAnchorWords { what, who, options } = *anchor;
         // CR 614.12a: the permanent's controller-to-be chooses.
@@ -101,6 +119,83 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
         typed: Some(typed),
         anchors,
     })
+}
+
+/// CR 603.12a, 607.2h: "You may exert [this] as it attacks. When you do,
+/// [effect]" as its cost and the trigger on that cost being paid.
+fn split_exert(
+    exert: ast::AbilityExertOnAttack,
+    line: &SourceLine,
+) -> Result<([ast::Ability; 2], [SourceLine; 2]), Failure> {
+    const EFFECTS: &str = "/reflexive";
+    let ast::AbilityExertOnAttack { what, reflexive } = exert;
+    let (head, _) = line
+        .text
+        .split_once(WHEN_YOU_DO)
+        .ok_or_else(|| invalid("lines", "exert:when-you-do"))?;
+    let shift = head.len() + 1;
+    let lines = [
+        part_line(line, head, 0, |key| {
+            (!key.starts_with(EFFECTS)).then(|| key.to_owned())
+        }),
+        shifted(
+            part_line(line, &line.text[shift..], shift, |key| {
+                let rest = key.strip_prefix(EFFECTS)?;
+                Some(format!("/effects{rest}"))
+            }),
+            shift,
+        )?,
+    ];
+    let trigger = ast::Trigger::Exerts(Box::new(ast::TriggerExerts {
+        grouping: None,
+        group_size: None,
+        controller: None,
+        occurrence: None,
+        not_occurrence: None,
+        during: None,
+        in_phase: None,
+        caused_by: None,
+        who: Box::new(ast::PlayerRef::You(Box::new(ast::PlayerRefYou {}))),
+        what: what.clone(),
+    }));
+    let paid = ast::AbilityTriggered {
+        ability_word: None,
+        trigger: Box::new(trigger),
+        condition: None,
+        effects: reflexive.unwrap_or_default(),
+        limit: None,
+        variable_constraints: None,
+        action_limit: None,
+    };
+    let cost = ast::AbilityExertOnAttack {
+        what,
+        reflexive: None,
+    };
+    Ok((
+        [
+            ast::Ability::ExertOnAttack(Box::new(cost)),
+            ast::Ability::Triggered(Box::new(paid)),
+        ],
+        lines,
+    ))
+}
+
+/// CR 607.2h: makes the trigger a [`Anchor::CostPaid`] block added to
+/// `definition` watch the cost at static ability `cost` alone.
+pub(super) fn link_cost(
+    definition: &mut Definition,
+    first: usize,
+    cost: usize,
+) -> Result<(), Failure> {
+    let [added] = &mut definition.triggered[first..] else {
+        return Err(unsupported("compose.kind", "exert:linked-shape"));
+    };
+    let ability = u32::try_from(cost).map_err(|_| invalid("statics", "index range"))?;
+    let TriggerCondition::Event { pattern, .. } = &mut added.condition else {
+        return Err(invalid("triggered", "exert:event"));
+    };
+    *pattern = kir::EventPattern::LinkedStaticApplied { ability };
+    Ok(())
 }
 
 /// One printed part of a split block, at byte `offset` of it: its text, its
@@ -214,10 +309,15 @@ pub(super) fn nested_line(
     shift: usize,
     prefix: &str,
 ) -> Result<SourceLine, Failure> {
-    let mut part = part_line(line, text, shift, |key| {
+    let part = part_line(line, text, shift, |key| {
         let rest = key.strip_prefix(prefix)?;
         (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
     });
+    shifted(part, shift)
+}
+
+/// `part` with its node offsets counted from byte `shift` of its block.
+fn shifted(mut part: SourceLine, shift: usize) -> Result<SourceLine, Failure> {
     for at in part
         .node_starts
         .values_mut()

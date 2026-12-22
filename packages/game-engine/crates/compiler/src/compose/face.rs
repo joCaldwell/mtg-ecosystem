@@ -124,7 +124,8 @@ pub(super) fn compose_face(
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
     let mut has_mode_cost = false;
-    // CR 614.12c: each anchor-word choice block's static ability index.
+    // CR 607.2h, 614.12c: the static ability index of each anchor-word
+    // choice and each optional cost to attack, by block.
     let mut anchor_choices = BTreeMap::new();
     let mut class_level = None;
     let mut band: Option<class::Band> = None;
@@ -152,6 +153,7 @@ pub(super) fn compose_face(
         // CR 614.12c: an anchor option may only add its triggered abilities.
         let before = matches!(anchors[block], Some(anchor_words::Anchor::Option { .. }))
             .then(|| definition.clone());
+        let first_trigger = definition.triggered.len();
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
         let lowered = lower_block(
@@ -185,6 +187,13 @@ pub(super) fn compose_face(
                     .copied()
                     .ok_or_else(|| unsupported("compose.kind", "anchor-words:unlinked"))?;
                 anchor_words::link_option(&mut definition, &before, choice, *word)
+            }
+            (Some(anchor_words::Anchor::CostPaid { cost }), _) => {
+                let cost = anchor_choices
+                    .get(cost)
+                    .copied()
+                    .ok_or_else(|| unsupported("compose.kind", "exert:unlinked"))?;
+                anchor_words::link_cost(&mut definition, first_trigger, cost)
             }
             _ => Ok(()),
         });
@@ -393,6 +402,10 @@ fn lower_block(
                 labels,
                 anchor_choices,
             )?;
+            false
+        }
+        ast::Ability::ExertOnAttack(exert) => {
+            static_trigger::lower_exert_block(exert, &ctx, definition, labels, anchor_choices)?;
             false
         }
         _ => {

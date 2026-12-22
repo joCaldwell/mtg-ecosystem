@@ -13,6 +13,9 @@ const FORBIDDING_SPIRIT: &str = r7!("efd8dc6c-8233-45b2-99bd-e38ca2e0b35f");
 const BRAINWASH: &str = r7!("5a81755f-bc44-47ac-8039-8847a5e37922");
 const QAL_SISMA: &str = r7!("636e9863-29ac-476a-86db-d8f73b4adbf4");
 const MYR_PROTOTYPE: &str = r7!("496e0fbb-cb01-41d6-9c56-23e3ae2bb4f7");
+const HOODED_BRAWLER: &str = r7!("4e40a68a-5e0c-4f4f-9757-02f8139797e2");
+const TRUEHEART_TWINS: &str = r7!("5d3be0d2-0940-4904-9f12-de592c990bdb");
+const GLORYBRINGER: &str = r7!("b75c3902-633e-4d24-acde-d7a9cc8f466e");
 
 fn attacking(g: &Game) -> Vec<ObjectId> {
     g.state.rules.combat.iter().map(|a| a.attacker).collect()
@@ -139,6 +142,34 @@ fn prices_from_an_instruction_and_for_one_creature() {
             "any; 1B Myr Prototype; 1B Plains; libs Island*8",
             "to_main 1; settle; chk pt 0=3/3; atk 0->2; pay 1",
             "tap 0=y; tap 1=y",
+        ),
+    ]);
+}
+
+/// CR 508.1g, 607.2h, 701.43: exert is chosen as attackers are declared.
+#[test]
+fn exerting_attackers() {
+    run_cases(&[
+        (
+            "only the exerted creature's own trigger fires, and it alone misses one untap step",
+            &[HOODED_BRAWLER],
+            "any; 0B Hooded Brawler*2; libs Island*8",
+            "atk 0->1,1->1; req; chk offer_objs=0,1; recover; pickc 0; settle; chk pt 0=5/4; chk pt 1=3/2; to_main 1; to_main 0; chk tap 0=y; chk tap 1=n; to_main 1; to_main 0",
+            "tap 0=n",
+        ),
+        (
+            "an attack without exerting",
+            &[HOODED_BRAWLER],
+            "any; 0B Hooded Brawler; libs Island*8",
+            "atk 0->1; pick -; settle; chk pt 0=3/2; chk tap 0=y; to_main 1; to_main 0",
+            "tap 0=n",
+        ),
+        (
+            "\"whenever you exert a creature\" sees each exerted creature",
+            &[TRUEHEART_TWINS, GLORYBRINGER],
+            "any; 0B Trueheart Twins; 0B Glorybringer; 1B Grizzly Bears; libs Island*8",
+            "atk 0->1,1->1; pickc 0,1; to_choice; t 2; settle",
+            "pt 0=6/4; pt 1=6/4; zone 2=G1",
         ),
     ]);
 }

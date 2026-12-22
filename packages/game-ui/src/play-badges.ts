@@ -60,6 +60,12 @@ export function goadedBadge(names: readonly string[]): PlayBadge {
   return { key: 'goaded', short: 'Goaded', label: `Goaded by ${names.join(', ')}` };
 }
 
+/** The players who exerted a permanent, by name: it stays tapped through the
+ * next untap step of each (CR 701.43a). */
+export function exertedBadge(names: readonly string[]): PlayBadge {
+  return { key: 'exerted', short: 'Exerted', label: `Exerted by ${names.join(', ')}` };
+}
+
 /** What both logs say as a permanent is goaded (before its name) or becomes
  * monstrous (after it). */
 export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous' } as const;
