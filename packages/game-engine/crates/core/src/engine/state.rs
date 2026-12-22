@@ -454,6 +454,7 @@ state_layout! {
         next_event_sequence: u64,
     }
     cold_rules {
+        turn_order: TurnOrder,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

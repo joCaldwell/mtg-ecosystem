@@ -190,6 +190,9 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         number: u64,
         round: u64,
+        /// CR 500.7: an effect added this turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        extra: bool,
     },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.

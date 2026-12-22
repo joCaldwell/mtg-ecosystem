@@ -1,5 +1,8 @@
 use super::*;
 use mtg_contracts::kir::PhaseKind;
+pub mod order;
+pub(in crate::engine) mod transition;
+pub use order::{ExtraTurn, ExtraTurnId, TurnAdvance, TurnOrder, TurnState};
 
 impl RulesTxn {
     #[inline]
@@ -109,11 +112,6 @@ impl RulesTxn {
     #[inline]
     pub(super) fn in_phase(&self, kind: PhaseKind) -> bool {
         in_phase(self, kind)
-    }
-
-    #[inline]
-    pub(crate) fn next_turn_state(&self) -> Result<(TurnState, PlayerId), String> {
-        next_turn_state(self)
     }
 
     #[inline]
@@ -298,7 +296,7 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     if !txn.state.rules.stack.is_empty() || txn.state.rules.pending.is_some() {
         return Err("unsupported phase transition boundary".into());
     }
-    let (next, owner) = txn.next_turn_state()?;
+    let advance = Box::new(order::advance(txn)?);
     let mut children = txn
         .live_players()
         .into_iter()
@@ -307,7 +305,7 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     children.push(EventGroup::Occurrence {
-        proposed: ProposedEvent::TurnTransition { next, owner },
+        proposed: ProposedEvent::TurnTransition { advance },
     });
     txn.commit_batch(
         BatchCause::TurnProgression,
@@ -317,67 +315,6 @@ fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     txn.rules_mut().cleanup_repeat = false;
     txn.rules_mut().frame = Frame::EnterStep;
     Ok(())
-}
-/// Move `next` from its step to the one that follows it.
-fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<(), String> {
-    let rules = &txn.state.rules;
-    let current = next.step;
-    // CR 508.8: no declared attacker and no creature put onto the
-    // battlefield attacking skips blockers and damage.
-    next.step = if current == TurnStep::DeclareAttackers
-        && !rules.combat_declared
-        && !rules.combat_entrants
-    {
-        TurnStep::EndCombat
-    } else if current == TurnStep::DeclareBlockers && !txn.first_strikers()?.is_empty() {
-        TurnStep::FirstStrikeDamage
-    } else if current == TurnStep::Cleanup && rules.cleanup_repeat {
-        TurnStep::Cleanup
-    } else if current.next_step().phase() == current.phase() {
-        current.next_step()
-    } else {
-        let schedule = &mut next.schedule;
-        if schedule.to_come.is_empty() {
-            // The next turn begins.
-            TurnStep::Untap
-        } else {
-            let entry = schedule.to_come.remove(0);
-            schedule.begun.push(entry);
-            entry.phase.first_step()
-        }
-    };
-    Ok(())
-}
-/// The one place that advances `TurnState::number` and `TurnState::round`. The
-/// round goes up when the turn passes the first player's place, whether or not
-/// that player is still in the game. An extra turn (CR 500.7) will keep its
-/// round, and the pass goes on from the turn it was added after.
-fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
-    let rules = &txn.state.rules;
-    let mut next = (*rules.turn).clone();
-    proceed(txn, &mut next)?;
-    // CR 614.10, 500.11: a skipped draw step is proceeded past as though it
-    // didn't exist, so nothing of it begins.
-    if next.step == TurnStep::Draw
-        && let Some(player) = rules.active
-        && txn.static_step_skip(player, mtg_contracts::BeginningStep::Draw)?
-    {
-        proceed(txn, &mut next)?;
-    }
-    let mut owner = rules.turn_owner;
-    if next.step == TurnStep::Untap {
-        let number = next
-            .number
-            .checked_add(1)
-            .ok_or("turn number resource limit")?;
-        let previous = owner;
-        owner = txn.next_live(owner).ok_or("no next turn owner")?;
-        let first = txn.prepared.first_player();
-        let place = |player: PlayerId| (player.0 + 4 - first.0) % 4;
-        let round = next.round + u64::from(place(owner) <= place(previous));
-        next = TurnState::new(number, round, TurnStep::Untap);
-    }
-    Ok((next, owner))
 }
 fn cleanup_discard_count(txn: &RulesTxn, player: PlayerId) -> Result<usize, String> {
     let hand_size = txn

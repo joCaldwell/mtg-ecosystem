@@ -544,10 +544,10 @@ fn collect_triggers(
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
             // boundary; EnterStep still owns the normal draw/replacement.
             // Stabilization/APNAP placement follows those entry actions.
-            ProposedEvent::TurnTransition { next, owner } => {
+            ProposedEvent::TurnTransition { advance } => {
                 vec![TriggerEventWitness::StepBegan {
-                    turn: next.clone(),
-                    owner: *owner,
+                    turn: advance.next.clone(),
+                    owner: advance.owner,
                     active: txn.state.rules.active,
                 }]
             }

@@ -528,7 +528,7 @@ pub struct StoredViewBody {
 #[derive(Debug)]
 pub struct StoredViewData {
     pub(in crate::engine) choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
-    pub turn: Shared<TurnState>,
+    pub turn: Shared<VisibleTurn>,
     pub(in crate::engine) priority: Option<PlayerId>,
     pub(in crate::engine) passed: SmallPlayers,
     pub body: Arc<StoredViewBody>,
@@ -594,7 +594,7 @@ struct FlatStoredViewRef<'a> {
     viewer: PlayerId,
     active: Option<PlayerId>,
     turn_owner: PlayerId,
-    turn: &'a TurnState,
+    turn: &'a VisibleTurn,
     live_turn_order: &'a Vec<PlayerId>,
     commanders: &'a [VisibleCommander],
     priority: Option<PlayerId>,
@@ -633,7 +633,7 @@ struct FlatStoredViewOwned {
     viewer: PlayerId,
     active: Option<PlayerId>,
     turn_owner: PlayerId,
-    turn: TurnState,
+    turn: VisibleTurn,
     live_turn_order: Vec<PlayerId>,
     commanders: Vec<VisibleCommander>,
     priority: Option<PlayerId>,
@@ -1302,7 +1302,7 @@ impl StoredPermittedView {
         &self,
         priority: Option<PlayerId>,
         passed: SmallPlayers,
-        turn: Shared<TurnState>,
+        turn: Shared<VisibleTurn>,
         choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     ) -> Self {
         Self {
@@ -1908,15 +1908,27 @@ impl StoredPermittedView {
             all_safe &= self.stack.write_canonical_checked(writer)?;
         }
         put(writer, &mut meta_len, b"]")?;
-        // TurnState fields in exact lexical order: lands_played, number, round, schedule, step.
-        let TurnState {
+        // VisibleTurn fields in exact lexical order: coming, extra, lands_played, number, round,
+        // schedule, step.
+        let VisibleTurn {
             number,
             round,
             step,
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
+            extra,
+            coming,
         } = &**turn;
-        put(writer, &mut meta_len, b",\"turn\":{\"lands_played\":")?;
+        put(writer, &mut meta_len, b",\"turn\":{")?;
+        if !coming.is_empty() {
+            put(writer, &mut meta_len, b"\"coming\":")?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, coming)?;
+            put(writer, &mut meta_len, b",")?;
+        }
+        if *extra {
+            put(writer, &mut meta_len, b"\"extra\":true,")?;
+        }
+        put(writer, &mut meta_len, b"\"lands_played\":")?;
         put_u64(writer, &mut meta_len, u64::from(*lands_played))?;
         put(writer, &mut meta_len, b",\"number\":")?;
         put_u64(writer, &mut meta_len, *number)?;
@@ -2129,17 +2141,27 @@ impl StoredPermittedView {
                 .saturating_add(9) // `,"setup":`
                 .saturating_add(payload_charge(setup));
         }
-        let TurnState {
+        let VisibleTurn {
             number,
             round,
             step,
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
+            extra,
+            coming,
         } = &**turn;
         len = len
             .saturating_add(u64_len(u64::from(*lands_played)))
             .saturating_add(u64_len(*number))
             .saturating_add(u64_len(*round));
+        if !coming.is_empty() {
+            len = len
+                .saturating_add(10) // `"coming":,`
+                .saturating_add(payload_charge(coming));
+        }
+        if *extra {
+            len = len.saturating_add(13); // `"extra":true,`
+        }
         for entries in [begun, to_come] {
             for (i, entry) in entries.iter().enumerate() {
                 if i != 0 {
@@ -3217,10 +3239,20 @@ fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(),
     out.write_all(b"]").map_err(|e| e.to_string())
 }
 
-fn write_turn_state<W: Write>(out: &mut W, turn: &TurnState) -> Result<(), String> {
+fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
+    out.write_all(b"{").map_err(|e| e.to_string())?;
+    if !turn.coming.is_empty() {
+        out.write_all(b"\"coming\":").map_err(|e| e.to_string())?;
+        write_canonical_field(out, &turn.coming)?;
+        out.write_all(b",").map_err(|e| e.to_string())?;
+    }
+    if turn.extra {
+        out.write_all(b"\"extra\":true,")
+            .map_err(|e| e.to_string())?;
+    }
     write!(
         out,
-        "{{\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":",
+        "\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":",
         turn.lands_played, turn.number, turn.round
     )
     .map_err(|e| e.to_string())?;
@@ -3740,7 +3772,7 @@ impl CommittedObservation {
         }
         if p.turn != *n_turn {
             start_vs(writer, &mut wrote_section, &mut view_set_started, "turn")?;
-            write_turn_state(writer, n_turn)?;
+            write_turn(writer, n_turn)?;
         }
         if !same_body && pb.turn_owner != *n_turn_owner {
             start_vs(

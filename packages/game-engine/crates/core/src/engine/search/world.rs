@@ -173,7 +173,20 @@ impl SampleBuildWork {
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
         game.rules_mut().turn_owner = view.turn_owner;
-        game.rules_mut().turn = Shared::new(view.turn.clone());
+        // The capture had a plain order and only printed phases to come.
+        game.rules_mut().turn_order = TurnOrder {
+            next_id: u64::from(view.turn.extra),
+            ..TurnOrder::from_seat(view.turn_owner)
+        };
+        game.rules_mut().turn = Shared::new(TurnState {
+            lands_played: view.turn.lands_played,
+            schedule: PhaseSchedule {
+                begun: view.turn.schedule.begun.clone(),
+                ..PhaseSchedule::printed_at(view.turn.step)
+            },
+            extra: view.turn.extra.then_some(ExtraTurnId(0)),
+            ..TurnState::new(view.turn.number, view.turn.round, view.turn.step)
+        });
         game.rules_mut().priority = view.viewer;
         game.rules_mut().frame = Frame::Priority;
         game.rules_mut().match_state = Some(MatchState {

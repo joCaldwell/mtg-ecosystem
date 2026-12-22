@@ -136,34 +136,35 @@ impl TurnStep {
     }
 }
 
+/// The current turn, and what follows it, as every player sees them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TurnState {
+pub struct VisibleTurn {
     pub number: u64,
     /// The pass around the table this turn is in, from 1. A pass starts at the
     /// match's first player and keeps the original seating, players who left
-    /// included. A table word, not a rules term: no rule may read it.
+    /// included. An extra turn is in the round of the turn it follows.
     pub round: u64,
     pub step: TurnStep,
     pub lands_played: u32,
     pub schedule: PhaseSchedule,
+    /// CR 500.7: an effect added this turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
+    /// The turns that come next, as things stand now: the extra turns waiting,
+    /// then one pass around the table. Empty when the turns after this one
+    /// just go around the table from its owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coming: Vec<ComingTurn>,
 }
 
-impl TurnState {
-    /// A turn at `step` that has had only its printed phases.
-    pub fn new(number: u64, round: u64, step: TurnStep) -> Self {
-        Self {
-            number,
-            round,
-            step,
-            lands_played: 0,
-            schedule: PhaseSchedule::printed_at(step),
-        }
-    }
-    /// Step beginnings in strict game order: turn, phase of the turn, step.
-    pub fn position(&self) -> (u64, usize, TurnStep) {
-        (self.number, self.schedule.current(), self.step)
-    }
+/// A turn that hasn't begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComingTurn {
+    pub player: PlayerId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

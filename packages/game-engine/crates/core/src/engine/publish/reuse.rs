@@ -202,6 +202,8 @@ impl Published {
             return true;
         }
         let ColdRules {
+            // Shown only in the turn, which the reuse path refreshes.
+            turn_order: _,
             mana_ability_uses,
             activation_uses: _,
             trigger_uses: _,
@@ -341,6 +343,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
     }
     let revision = state.rules.revision;
     let priority = matches!(state.rules.frame, Frame::Priority).then_some(state.rules.priority);
+    let turn = Shared::new(turns::order::visible_turn(txn));
     for v in 0..state.knowledge.visibility.len() {
         let knowledge = &txn.state.knowledge.visibility[v];
         let key = decider
@@ -353,13 +356,13 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
         let choosing = txn.view_choosing(PlayerId(v as u8), decider);
         let view = (last.priority != priority
             || last.passed != txn.state.rules.passes
-            || last.turn != txn.state.rules.turn
+            || last.turn != turn
             || last.choosing != choosing)
             .then(|| {
                 last.with_header(
                     priority,
                     txn.state.rules.passes.clone(),
-                    txn.state.rules.turn.clone(),
+                    turn.clone(),
                     choosing,
                 )
             });
