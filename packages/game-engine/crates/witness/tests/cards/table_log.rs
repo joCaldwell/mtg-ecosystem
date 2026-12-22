@@ -2,6 +2,7 @@
 //! of a library a card went to, what was placed there, each shuffle and each effect's taps.
 //! CR 110.2, 615.1a, 701.8, 701.22a: and each scry's count, prevented hit, permanent kept from
 //! destruction and control change, in its cause's batch.
+//! CR 605.1b, 608.2: so is the mana a trigger or a resolution added.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -22,6 +23,9 @@ enum Told {
     Kept(&'static str, bool),
     /// Previous and new controller, and the batch that carries it.
     Control(u8, u8, char),
+    /// Who got it, who controls its source, that card, the mana and the batch
+    /// that carries it.
+    Mana(u8, u8, Option<String>, Vec<(Color, Quantity)>, char),
 }
 
 /// Cards, board, script, state check and what every seat is told.
@@ -73,6 +77,19 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
             controller,
             ..
         } => Some(Told::Control(previous.0, controller.0, under)),
+        E::ManaAdded {
+            player,
+            controller,
+            source,
+            oracle_id,
+            mana,
+        } => Some(Told::Mana(
+            player.0,
+            controller.0,
+            source.and(oracle_id),
+            mana.into_iter().map(|m| (m.color, m.amount)).collect(),
+            under,
+        )),
         _ => None,
     };
     events.into_iter().filter_map(told).collect()
@@ -89,7 +106,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 14] = [
+    let rows: [Row; 15] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -141,6 +158,12 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
             "lib_order 1=9,10,11,1,12,13", vec![Told::Nth(4)]),
         (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*2".into(), "play 0 t=1 pay=2,3 check",
             "lib_order 1=6,7,1", vec![Told::End(Some(LibraryEnd::Bottom))]),
+        // Gauntlet of Power's extra {G} goes to the opponent who tapped the Forest; no land's own mana is told.
+        (&[record!("1182591d-8660-4a2e-8d77-2fc544b02b66"), record!("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b")],
+            "any; profile=mana-production; 0H Gauntlet of Power; 0H Dark Ritual; 0B Plains*5; 0B Swamp; 1B Forest; libs Forest*4".into(),
+            "cast 0; pay 2..=6; choice; col G; settle; play 1 pay=7 prio; pass 4; to_main 1; mana 8; req", "mana 1=G:2", vec![
+                Told::Mana(0, 0, Some("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b".into()), vec![(Color::B, 3.into())], 'r'),
+                Told::Mana(1, 0, Some("1182591d-8660-4a2e-8d77-2fc544b02b66".into()), vec![(Color::G, 1.into())], 'o')]),
     ];
     for (cards, board, script, state, want) in rows {
         let mut g = setup(cards, &board);

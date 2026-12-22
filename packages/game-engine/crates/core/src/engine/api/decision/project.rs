@@ -162,9 +162,11 @@ fn viewer_reason(
             action: action.map_counter(|c| mtg_view::counter_kind_label(&c)),
         },
         Reason::ForcedSacrifice => Reason::ForcedSacrifice,
-        Reason::ChooseForEach { member, slot } => Reason::ChooseForEach {
+        Reason::ChooseForEach { member, types } => Reason::ChooseForEach {
             member,
-            slot: slot.map(mtg_view::card_type_name_label),
+            types: (types.into_iter())
+                .map(mtg_view::card_type_name_label)
+                .collect(),
         },
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {

@@ -451,12 +451,12 @@ pub enum Reason<S: Space> {
     },
     ForcedSacrifice,
     /// CR 101.4, 101.4b: choose for `member`, one of the players a choice is
-    /// made for in APNAP order: the permanent of type `slot`, or the objects
-    /// a counted choice takes. The picks already announced are the view's
-    /// `choosing`.
+    /// made for in APNAP order: one permanent of each of the `types`, one type
+    /// per slot, or with no types the objects a counted choice takes. The
+    /// picks already announced are the view's `choosing`.
     ChooseForEach {
         member: PlayerId,
-        slot: Option<S::CardTypeName>,
+        types: Vec<S::CardTypeName>,
     },
     AnnounceX,
     /// CR 601.2d, 603.3d: divide an amount among the announced targets,

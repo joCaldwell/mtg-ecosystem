@@ -1,7 +1,9 @@
 //! Starting a Commander game from a board set up by hand.
 //! CR 111.3-111.4, 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
 use super::mana_production::UTOPIA_SPRAWL;
-use super::permanent_copies::{CACKLING_COUNTERPART, CLONE};
+use super::permanent_copies::{
+    CACKLING_COUNTERPART, CLONE, COPY_ENCHANTMENT, PHANTASMAL_IMAGE, PHYREXIAN_METAMORPH,
+};
 use BoardRefusalCode::*;
 use mtg_contracts::kir::PlayerCounterKind;
 use mtg_core::testkit::*;
@@ -600,7 +602,7 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let places = "0B Grizzly Bears; 1B Isamaru, Hound of Konda*2; 3B Sol Ring; 0E Grizzly Bears; libs Island*1";
-    let (cards, sound) = on_board(&[SPIKED_CORRIDOR], places);
+    let (cards, sound) = on_board(&[SPIKED_CORRIDOR, CLONE], places);
     let mut board = sound.clone();
     let devil = ("Devil", Color::R);
     let text = "Flying\nWhen this token dies, it deals 1 damage to any target.";
@@ -658,11 +660,13 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
         assert_eq!(refused(&cards, &board), [row]);
     }
 
-    let [bears, bolt] = ["Grizzly Bears", "Lightning Bolt"].map(|name| oracle_id(&cards, name));
+    let names = ["Grizzly Bears", "Lightning Bolt", "Clone"];
+    let [bears, bolt, clone] = names.map(|name| oracle_id(&cards, name));
     let manifest = Some(BoardFaceDown::Manifest);
     for (kind, face_down, code) in [
         (copy_of(bears, Some(bears)), None, CopyNotLoaded),
         (copy_of(bears, None), manifest, StatusNotAllowed),
+        (copy_of(bears, Some(clone)), manifest, StatusNotAllowed),
         (copy_of(bolt, None), None, ZoneNotAllowed),
     ] {
         let mut board = sound.clone();
@@ -1396,4 +1400,72 @@ fn a_token_copy_made_in_a_game_exports_and_is_copied_again() {
         "cast {counterpart}; t T0; finish; settle_stack; act T1; finish; settle_stack; chk pt T1=4/6; recover"
     );
     run(&mut again, &cards, &script);
+}
+
+/// CR 607.2a, 707.2, 707.8, 707.9a: no card these copy is in the game, and
+/// off the battlefield each is its own card again.
+#[test]
+fn a_card_that_is_a_copy_plays_on_and_leaves_as_itself() {
+    let raws = [
+        CLONE,
+        COPY_ENCHANTMENT,
+        PHYREXIAN_METAMORPH,
+        PHANTASMAL_IMAGE,
+        BANISHING_LIGHT,
+        CAPTIVE,
+        SPIKED_CORRIDOR,
+        NATURALIZE,
+    ];
+    let places = "2B Clone*2; 2B Copy Enchantment; 2B Phyrexian Metamorph; 2B Phantasmal Image; \
+                  0E Isamaru, Hound of Konda; 2H Lightning Bolt; 2H Murder; 2H Naturalize; libs Island*2";
+    let (cards, mut board) = on_board(&raws, places);
+    let mana = [Color::U, Color::B, Color::R, Color::G].map(|color| (color, 20.into()));
+    player(&mut board, 2).mana = mana.into();
+    let bear = "Grizzly Bears";
+    let originals = [bear, bear, "Banishing Light", "Ulvenwald Captive", bear];
+    for (permanent, name) in board.battlefield.iter_mut().zip(originals) {
+        if let BoardPermanentKind::Card { oracle_id: own } = &permanent.kind {
+            permanent.kind = copy_of(oracle_id(&cards, name), Some(own));
+        }
+    }
+    let dies = "When this token dies, it deals 1 damage to any target.";
+    let maker = [oracle_id(&cards, "Spiked Corridor")];
+    add_token(&mut board, ("Devil", Color::R), Some(1), dies, &maker);
+    let token = board.battlefield.pop().unwrap().kind;
+    if let (BoardPermanentKind::Copy { of, .. }, BoardPermanentKind::Token(mut token)) =
+        (&mut board.battlefield[1].kind, token)
+    {
+        (token.name, token.keywords) = ("Devil Token".into(), Some(vec![]));
+        *of = BoardCopyOf::Token(token);
+    }
+    board.battlefield[2].exiled_with = exiled(&["5"]);
+    board.battlefield[3].back_face = true;
+
+    let mut g = loaded_as_sent(&cards, &board);
+    let metamorph = g.obj(id(&g, &cards, 2, "Phyrexian Metamorph"));
+    assert!((g.characteristics(metamorph).unwrap()).has_type(CardKind::Artifact));
+    let clones = ids(&g, &cards, 2, "Clone");
+    let (bears, devil) = (clones[0], clones[1]);
+    let script = format!(
+        "chk stack=0; chk pt {bears}=2/2; chk pt {devil}=1/1; chk pt [Phyrexian Metamorph]=4/6; recover; \
+         cast [Murder]; t {bears}; finish; settle_stack; chk zone {bears}=G2; \
+         cast [Naturalize]; t [Copy Enchantment]; finish; settle_stack; chk zone [Copy Enchantment]=G2; chk zone [Isamaru, Hound of Konda]=B; \
+         cast [Lightning Bolt]; t {devil}; finish; to_choice; t [Phantasmal Image]; settle_stack; chk zone [Phantasmal Image]=G2; recover"
+    );
+    run(&mut g, &cards, &script);
+
+    // CR 707.3: the Clone's own text doesn't make it an artifact.
+    let mut out = exported(&g);
+    assert_eq!(out.dropped, []);
+    let caster = player(&mut out.board, 2);
+    caster.hand = std::mem::take(&mut caster.graveyard);
+    let mut again = start(&cards, &out.board);
+    let script = format!(
+        "cast {bears}; finish; choice; pickc [Phyrexian Metamorph]; settle_stack; chk pt {bears}=4/6"
+    );
+    run(&mut again, &cards, &script);
+    let out = exported(&again);
+    let source = Some(oracle_id(&cards, "Clone"));
+    let expected = [dropped(card("0"), source, DropKind::CopiedValues)];
+    assert_eq!(out.dropped, expected);
 }

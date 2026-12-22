@@ -289,6 +289,11 @@ fn permanent_facts(
                 at,
                 Code::FaceDownKindUnknown,
             );
+            // CR 731.2a: no loader merges values a card copies.
+            if part.kind.copying().is_some() && parts.len() > 1 {
+                out.add(at, Code::CopyNotLoaded);
+                return None;
+            }
             part_definition(out, at, part, lookup)
         })
         .collect();
@@ -302,31 +307,30 @@ fn permanent_facts(
     }
 }
 
-/// The definition of a card or token a permanent is, unless it is refused.
+/// The definition of a card or token a permanent is, or of what a card is a
+/// copy of, unless either is refused.
 fn part_definition<'a>(
     out: &mut Refusals,
     at: &At,
     part: &Part<'_>,
     lookup: &Lookup<'a>,
 ) -> Option<Cow<'a, Definition>> {
-    let id = match (part.kind, part.kind.token()) {
-        (BoardPermanentKind::Card { oracle_id }, _) => oracle_id,
-        (_, Some(BoardTokenIs::CopyOf(id))) => id,
-        (_, Some(BoardTokenIs::Described(token))) => {
-            return match tokens::find(token, lookup) {
-                Ok(found) => Some(Cow::Owned(found.recipe.definition(String::new()))),
-                Err(code) => {
-                    out.add(at, code);
-                    None
-                }
-            };
-        }
-        (_, None) => {
-            out.add(at, Code::CopyNotLoaded);
-            return None;
-        }
+    let own = (part.kind.card()).map(|id| out.definition(at, id, lookup));
+    let values = match part.kind.values() {
+        None => return own?.map(Cow::Borrowed),
+        Some(BoardTokenIs::CopyOf(id)) => out.definition(at, id, lookup).map(Cow::Borrowed),
+        Some(BoardTokenIs::Described(token)) => tokens::find(token, lookup)
+            .map(|found| Cow::Owned(found.recipe.definition(String::new())))
+            .map_err(|code| out.add(at, code))
+            .ok(),
     };
-    out.definition(at, id, lookup).map(Cow::Borrowed)
+    if let Some(card) = own
+        && entry_copy(card?).is_none()
+    {
+        out.add(at, Code::CopyNotLoaded);
+        return None;
+    }
+    values
 }
 
 /// CR 702.143a.
@@ -542,9 +546,9 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
     let down_allowed = match part.face_down {
         None | Some(BoardFaceDown::Unknown) => true,
-        // CR 111.6, 708.2a: only an effect turns a token face down, and no
-        // loader takes that yet.
-        Some(_) if part.kind.card().is_none() => false,
+        // CR 111.6, 708.2a: only an effect turns a token or a copy face
+        // down, and no loader takes that yet.
+        Some(_) if part.kind.values().is_some() => false,
         // CR 701.40a, 701.58a: any card can be manifested or cloaked.
         Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => true,
         Some(BoardFaceDown::Morph) => matches!(
@@ -574,7 +578,14 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
         at,
         Code::ZoneNotAllowed,
     );
-    let lasting = lasting_faces(card, face, down);
+    // CR 707.8: a card that is a copy has only the face it copied.
+    let (entered, lasting) = match part.kind.copying() {
+        Some(_) => (face, vec![face]),
+        None => (
+            entered_face(card, face, back.is_some(), down),
+            lasting_faces(card, face, down),
+        ),
+    };
     for fact in lasting.iter().flat_map(|face| face.remembered_facts()) {
         let code = match fact {
             // By `exiled_facts`, for the whole permanent.
@@ -587,7 +598,7 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     }
     Shown {
         face,
-        entered: entered_face(card, face, back.is_some(), down),
+        entered,
         lasting,
     }
 }

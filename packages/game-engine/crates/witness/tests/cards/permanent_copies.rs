@@ -12,8 +12,10 @@ const SCULPTING_STEEL: &str = record!("6c85271c-c711-49b0-a72e-9e576c33714d");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
 const FILIGREE_FAMILIAR: &str = record!("b544f690-e4bf-4a5b-984d-9256518fd574");
 const SPARK_DOUBLE: &str = record!("8dcb35e5-ae44-455f-86e3-4a77d496ff34");
-const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
-const COPY_ENCHANTMENT: &str = record!("87bc0b1f-49ef-4c06-9049-2c148b467882");
+pub(super) const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
+pub(super) const PHANTASMAL_IMAGE: &str =
+    record!(witness_only "bde94af8-faea-41ff-8eed-ba642eac9968");
+pub(super) const COPY_ENCHANTMENT: &str = record!("87bc0b1f-49ef-4c06-9049-2c148b467882");
 const EMBLEM_OF_THE_WARMIND: &str = record!("86e88219-0f8e-405d-8439-c3b4acf11330");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
@@ -115,8 +117,8 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
     // and adds its own sacrifice trigger. Both trigger on Image.
     mtg_witness::run(
         &[
+            PHANTASMAL_IMAGE,
             record!(witness_only "ce184565-71fb-4e23-b45b-8786727d21f7"),
-            record!(witness_only "bde94af8-faea-41ff-8eed-ba642eac9968"),
         ],
         "any; 0B Grizzly Bears; 0H Copycrook; 0H Phantasmal Image; 0H Giant Growth; 0H Island; 0B Island*6; 0B Forest; libs Forest*20",
         "play 1 pay=5..=8 prio; choice; pickc 0; settle; play 2 pay=9,10 prio; choice; pickc 1; settle; \

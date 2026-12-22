@@ -8934,7 +8934,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. The picks already announced are the view's\n`choosing`.",
+          "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: one permanent of each of the `types`, one type\nper slot, or with no types the objects a counted choice takes. The\npicks already announced are the view's `choosing`.",
           "properties": {
             "member": {
               "format": "uint8",
@@ -8946,17 +8946,17 @@
               "const": "choose_for_each",
               "type": "string"
             },
-            "slot": {
-              "type": [
-                "string",
-                "null"
-              ]
+            "types": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
             "reason",
             "member",
-            "slot"
+            "types"
           ],
           "type": "object"
         },
@@ -11664,6 +11664,23 @@
         "non_mana"
       ],
       "type": "string"
+    },
+    "VisibleAddedMana": {
+      "additionalProperties": false,
+      "description": "CR 106.4: one color or colorless in a [`VisibleTableEvent::ManaAdded`].",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "required": [
+        "color",
+        "amount"
+      ],
+      "type": "object"
     },
     "VisibleAttack": {
       "additionalProperties": false,
@@ -14982,6 +14999,54 @@
             "player",
             "previous",
             "current"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 605.1b, 605.4a, 608.2: a triggered mana ability, or a spell or ability\nresolving from the stack, added `mana` to `player`'s pool. `controller`\ncontrols that ability or spell. An activated mana ability's own mana\nsends none. The source is named as in `damage_dealt`, and not at all\nonce it has left. A cast taken back sends no opposite event.",
+          "properties": {
+            "controller": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "mana_added",
+              "type": "string"
+            },
+            "mana": {
+              "description": "Each color once, in the order W, U, B, R, G, C.",
+              "items": {
+                "$ref": "#/$defs/VisibleAddedMana"
+              },
+              "type": "array"
+            },
+            "oracle_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "controller",
+            "mana"
           ],
           "type": "object"
         },

@@ -289,7 +289,7 @@ const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'ac
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
   for (const e of caused) {
-    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
+    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'mana' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
     groups.set(key, [...groups.get(key) ?? [], e]);
   }
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
@@ -382,7 +382,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
     }
     case 'prevented': return [`${n} damage prevented`];
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
-    case 'keyword': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
+    case 'keyword': case 'mana': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
     // Several players' shuffles lead with their own names.
     case 'shuffled': return did.phrase ?? own();
     case 'revealed': case 'piles': return did.phrase ? [who(player), ...did.phrase] : own();

@@ -85,6 +85,14 @@ pub(in crate::engine) enum Beat {
     BecameCopy(ObjectId, CopiedValues),
     Draw(PlayerId),
     Life(LifeChange),
+    /// CR 106.4: recipient, the adding ability's or spell's controller, its
+    /// source with the zone it was in, and the mana by color.
+    Mana(
+        PlayerId,
+        PlayerId,
+        (ObjectId, Option<Zone>),
+        Vec<VisibleAddedMana>,
+    ),
     Reveal(Reveal),
     /// CR 701.1: who completed the action, and the objects it names.
     KeywordAction(
@@ -447,6 +455,14 @@ impl TableEvents {
                         }
                         Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
                         Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                        Facet::ManaProduced {
+                            recipient,
+                            production,
+                        } => {
+                            let beat = facts::mana(before, cause, *recipient, production);
+                            let Some(beat) = beat else { continue };
+                            beat
+                        }
                         // CR 701.17c: a milled card is found in the public zone
                         // it reached, which a replacement may have changed.
                         Facet::Mill { player, count } if *count > 0 => {
@@ -887,6 +903,18 @@ impl Beat {
                 previous: l.previous.clone(),
                 current: l.current.clone(),
             },
+            Self::Mana(player, controller, (id, zone), ref mana) => {
+                let named =
+                    zone.and_then(|zone| facts::source_names(before, after, seat, id, zone));
+                let (source, oracle_id) = named.unzip();
+                Event::ManaAdded {
+                    player,
+                    controller,
+                    source,
+                    oracle_id: oracle_id.flatten(),
+                    mana: mana.clone(),
+                }
+            }
             // A row missing any handle is dropped whole; an empty event is not
             // sent. The planeswalker follows view.combat's filter.
             Self::Attacks(ref rows) => {
