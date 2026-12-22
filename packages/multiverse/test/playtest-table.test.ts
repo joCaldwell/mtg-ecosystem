@@ -340,10 +340,9 @@ test("an Aura or Equipment dropped on a card's middle attaches in one step and a
     adapter.move([id], place);
     return sent.splice(0);
   };
-  const arrive = { type: "move", ids: ["held"], zone: "battlefield", intent: "cast" };
   assert.deepEqual(drop("sword", { card: "foe" }), [{ type: "attach", id: "sword", host: "foe" }]);
   assert.deepEqual(drop("on", { zone: "opponent:1" }), [{ type: "attach", id: "on", host: null, player: 1 }]);
-  assert.deepEqual(drop("held", { card: "bear" }), [{ type: "batch", actions: [arrive, { type: "attach", id: "held", host: "bear" }] }]);
+  assert.deepEqual(drop("held", { card: "bear" }), [{ type: "batch", actions: [{ type: "move", ids: ["held"], zone: "battlefield", intent: "cast" }, { type: "attach", id: "held", host: "bear" }] }]);
   // Where it already is, an Equipment still in the hand, and a card's edge are the lane's: the card is only put there.
   assert.deepEqual([drop("on", { card: "bear" }), drop("grip", { card: "bear" })], [null, null]);
   assert.equal(adapter.canDrop!(["sword"], { zone: "battlefield", before: null, card: "bear", edge: true }), false);
@@ -588,9 +587,8 @@ test("commanders that go to a graveyard or exile, whoever's, get one offer to th
   const t = standingOffers();
   t.see(at({ battlefield: ["mine", "theirs"] }));
   t.see(at({ graveyard: ["mine"], exile: ["theirs"] }));
-  assert.deepEqual(t.texts(), ["Test Walker & Test Creature went to the graveyard and exile."]);
   t.now()[0]!.take();
-  assert.deepEqual(t.sent, [{ type: "move", ids: ["mine", "theirs"], zone: "command" }]);
+  assert.deepEqual([t.texts(), t.sent], [["Test Walker & Test Creature went to the graveyard and exile."], [{ type: "move", ids: ["mine", "theirs"], zone: "command" }]]);
   t.see(at({ graveyard: ["mine"], command: ["theirs"] }));
   assert.deepEqual(t.texts(), ["Test Walker went to the graveyard."]);
   t.see(at({ graveyard: ["mine"], command: ["theirs"] }, 2));
@@ -600,11 +598,10 @@ test("closing a library search offers Shuffle, the main choice once a card was t
   const start = table(["a", "b", "c"].map((id) => object(id, "land")), { library: ["a", "b", "c"] }), t = standingOffers();
   const search = (closed: PlaytestView) => { t.see(start); t.offers.searching(0, start); t.see(closed); t.offers.searching(null, closed); };
   search(start);
-  assert.deepEqual(t.now().map((x) => x.main), [false]);
-  const took = structuredClone(start);
+  const quiet = t.now(), took = structuredClone(start);
   Object.assign(took.session.frame, { step: 1, zones: { ...took.session.frame.zones, library: ["b", "c"], hand: ["a"] } });
   search(took);
-  assert.deepEqual(t.now().map((x) => x.main), [true]);
+  assert.deepEqual([quiet, t.now()].map((all) => all.map((x) => x.main)), [[false], [true]]);
   t.now()[0]!.take();
   took.session.frame.step = 2;
   took.session.log.push({ step: 2, turn: 1, seat: 0, kind: "shuffle" } as LogEntry);
