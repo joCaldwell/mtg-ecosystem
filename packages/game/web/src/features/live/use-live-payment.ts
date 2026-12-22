@@ -526,6 +526,9 @@ export function useLivePayment({
   // Core judges no plan with a pick it can't spend that way; Undo takes the pick back.
   const refused = !!readNow && readNow !== 'failed' && !staging && handed && !!edited?.picks?.length;
   const attention = refused ? "That mana can't pay for this" : note && note.key === payKey && note.resolving === payResolving ? note.text : null;
+  // Core has no plan of its own, which doesn't say the player has none.
+  const unplanned = handed && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
+    && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;
   const retryAdvice = !insufficient && readNow === 'failed' ? () => { setAdviceRead(null); setRetries(n => n + 1); } : null;
 
   return {
@@ -533,7 +536,7 @@ export function useLivePayment({
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, symbols, links, markOf, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tappable, tapFor, tapsOnClick, alternative,
     insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
-    pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, retryAdvice,
+    pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, unplanned, retryAdvice,
   };
 }
 
