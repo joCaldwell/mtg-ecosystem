@@ -426,8 +426,8 @@ pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
             })
         }
         ast::Amount::Count(count) => {
-            if let Some(died) = crate::compose::departures(&count.of)? {
-                return Ok(died);
+            if let Some(moves) = crate::compose::moves_this_turn(&count.of)? {
+                return Ok(moves);
             }
             if all_hands(&count.of) {
                 return Ok(Amount::Count {

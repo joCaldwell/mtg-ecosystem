@@ -1,6 +1,7 @@
 // Relative clauses about an object's own earlier zone change: "that entered
-// this turn", "that died under your control this turn", "that was put there
-// from the battlefield this turn". CR 608.2i (looking back), 700.4 (dies),
+// this turn", "that didn't enter this turn", "that died under your control
+// this turn", "you had enter the battlefield under your control this turn",
+// "that was put there from the battlefield this turn". CR 608.2i (looking back), 700.4 (dies),
 // 400.7 (an object that changes zones is a new object).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, PlayerRef, ZoneRef } from "../ast.ts";
@@ -31,9 +32,17 @@ function parseControllerAtMove(c: Cursor, g: ReferenceGrammar): PlayerRef | null
 /** `head` is the filter parsed so far; "put there" needs its stated zone. */
 export function parseZoneChangeHistoryQualifier(c: Cursor, head: ObjectFilter, g: ReferenceGrammar): ObjectFilter | null {
   return c.attempt((c): ObjectFilter | null => {
-    if (c.word("that") === null) return null;
     let history: Omit<History, "during">;
-    if (c.word("died") !== null) {
+    if (c.words("you", "had", "enter", "the", "battlefield")) {
+      const controllerAtMove = parseControllerAtMove(c, g);
+      if (controllerAtMove?.player !== "you") return null;
+      history = { event: "enters", to: { zone: "battlefield" }, controllerAtMove };
+    } else if (c.word("that") === null) return null;
+    else if (c.words("didn't", "enter")) {
+      // Whose control a move that never happened was under is not stated.
+      c.words("the", "battlefield");
+      history = { event: "enters", to: { zone: "battlefield" }, negated: true };
+    } else if (c.word("died") !== null) {
       const controllerAtMove = parseControllerAtMove(c, g);
       if (controllerAtMove === null) return null;
       // Within one resolution the deaths are results of its own instruction.
