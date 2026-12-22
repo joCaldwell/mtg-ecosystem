@@ -1,5 +1,6 @@
 //! CR 601.2b–c, 608.2c, 118.12, 700.2a/c–d: fixed-count, target-filtered, one-or-more, and modes-before-X modal spells.
 use mtg_core::testkit::*;
+use mtg_sim::policy::{Policy, Strategy};
 use mtg_witness::{check, exec, record, setup};
 
 const AUSTERE_COMMAND: &str = record!("09cc8709-fe10-472a-b05c-e89f3523018d");
@@ -182,6 +183,46 @@ fn repeated_modes() {
         );
         g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
         g.checked_recoverable();
+        check(&g, want);
+    }
+}
+
+/// CR 601.2b-c: the simulator's bot reads the targets of the announced modes
+/// or alternative cost.
+#[test]
+fn the_bot_targets_for_the_announced_program() {
+    for (cards, board, cast, rest, want) in [
+        (
+            &[
+                record!("2da232d8-580f-4116-b977-2c59cd21b5a4"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            ][..],
+            "any; 0H Hull Breach; 0B Forest; 0B Mountain; 1B Ornithopter",
+            "cast 0",
+            "pay 1,2; settle",
+            "zone 3=G1",
+        ),
+        (
+            &[record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3")],
+            "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0B Island*4; libs Island*4",
+            "cast 0; add_cost mutate",
+            "pay 2..=5; choice; inst 0; settle_order",
+            "pt 1=3/4",
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, cast);
+        let catalog = g.prepared.catalog.clone();
+        let mut bot = Strategy::new(&catalog, Policy::Develop, [0; 4]);
+        loop {
+            let d = g.req();
+            if !matches!(d.reason, Reason::ChooseModes | Reason::Targets { .. }) {
+                break;
+            }
+            let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
+            g.reply(&d, answer);
+        }
+        exec(&mut g, rest);
         check(&g, want);
     }
 }
