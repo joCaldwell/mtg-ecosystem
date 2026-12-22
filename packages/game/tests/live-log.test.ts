@@ -475,6 +475,13 @@ test('attacks, blocks, life and dice', () => {
   ]);
 });
 
+test('a life total an effect set reads as what it became and was, never as a loss or a gain (CR 119.5)', () => {
+  const [a, b] = steps(view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k' })] }), view({ objects: [card('g', 'bolt', yard())], players: [seat(0), seat(1, { life: '17' })] }));
+  const life = (previous: string, current: string, more = {}): Event => ({ kind: 'life_changed', player: 1, previous, current, ...more });
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [by('resolution'), life('33', '20', { set: true }), ended('k', { successor: 'g' }), by('turn'), life('20', '17')] }])),
+    ['You: [Zap] resolved · Seat 2 went to 20 life', '  Seat 2 went to 20 life (was 33)', 'Seat 2: Lost 3 life (17)']);
+});
+
 test('triggers about different players or creatures read apart, each naming what it is about, going on the stack and resolving', () => {
   const about = (handle: string, player: number) => spell('', 0, { spell: null, handle, triggered: { ability: { origin: 'intrinsic', index: 0 }, handle, oracle_id: 'alpha', source: { announced: 'gone', current: null } },
     event_reads: [{ kind: 'player', label: 'Defending player', player, role: 'defending' }] });

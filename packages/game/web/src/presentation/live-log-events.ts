@@ -333,8 +333,14 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     // A line for each of core's life changes, at its event; a view no event
     // explains (a resume, a reload, a gap) says the net change once.
     const said = (change: number, total: string) => change && lines.add(id, [`${change > 0 ? 'Gained' : 'Lost'} ${Math.abs(change)} life (${total})`], { did: { what: 'life', n: change } });
-    const changes = events.flatMap((e, i) => (e.kind === 'life_changed' && e.player === id ? [{ i, change: amount(e.current) - amount(e.previous), total: e.current }] : []));
-    for (const { i, change, total } of changes) { lines.at = i; said(change, total); }
+    const changes = events.flatMap((e, i) => (e.kind === 'life_changed' && e.player === id ? [{ i, e }] : []));
+    for (const { i, e } of changes) {
+      const change = amount(e.current) - amount(e.previous), became = `ent to ${e.current} life`;
+      lines.at = i;
+      // CR 119.5, 701.12a: a total that was set or exchanged reads as what it became, though the rules make it a gain or a loss.
+      if (e.set) lines.add(id, [`W${became} (was ${e.previous})`], { did: { what: 'life', n: change, phrase: [`w${became}`] } });
+      else said(change, e.current);
+    }
     lines.at = undefined;
     if (!changes.length) said(amount(player.life) - amount(prior.life), player.life);
     // Like life, each kind of counter a player got or lost (CR 122.1): one line

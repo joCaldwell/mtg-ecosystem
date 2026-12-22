@@ -3,6 +3,7 @@
 //! CR 110.2, 615.1a, 701.8, 701.22a: and each scry's count, prevented hit, permanent kept from
 //! destruction and control change, in its cause's batch.
 //! CR 605.1b, 608.2: so is the mana a trigger or a resolution added.
+//! CR 119.5: a life change says when an effect set the total.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -17,6 +18,8 @@ enum Told {
     Shuffled(u8, char),
     Tap(usize, bool),
     Scry(u32),
+    /// The new life total, and whether an effect set it.
+    Life(Quantity, bool),
     /// The amount, and whether it was combat damage.
     Prevented(Quantity, bool),
     /// What kept it, and whether an Aura was named.
@@ -65,6 +68,7 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
             action: TableKeywordAction::Scry { looked },
             ..
         } => Some(Told::Scry(looked)),
+        E::LifeChanged { current, set, .. } => Some(Told::Life(current, set)),
         E::DamagePrevented { amount, combat, .. } => Some(Told::Prevented(amount, combat)),
         E::DestructionReplaced { by, .. } => Some(match by {
             VisibleDestructionBy::Regenerated => Told::Kept("regenerated", false),
@@ -106,7 +110,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 15] = [
+    let rows: [Row; 16] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -143,6 +147,10 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Fog: each attacker's whole hit is prevented.
         (&[record!("27e9db49-7af7-4bef-ad4c-bf5dfb92030d")], "0H Fog; 0B Forest; 0B Grizzly Bears*2; libs Forest*6".into(),
             "play 0 pay=1 check; atk 2->1,3->1; blk -; to Main2", "life 1=40", vec![Told::Prevented(2.into(), true); 2]),
+        // Blessed Wind sets a total; Lightning Bolt's loss after it is only a loss.
+        (&[record!("93da4a35-d2d8-476c-ad03-318101c0118b")],
+            "any; life 1=33; 0H Blessed Wind; 0H Lightning Bolt; 0B Plains*9; 0B Mountain; libs Forest*4".into(),
+            "play 0 t=p1 pay=2..=10 check; play 1 t=p1 pay=11 check", "life 1=17", vec![Told::Life(20.into(), true), Told::Life(17.into(), false)]),
         // Mossbridge Troll regenerates, then is tapped by it.
         (&[record!("87aa466e-7985-40ff-bef6-dcae35fe0106")], "0B Mossbridge Troll; 0H Murder; 0B Swamp*3; libs Forest*4".into(),
             "play 1 t=0 pay=2..=4", "zone 0=B; tap 0=y", vec![Told::Kept("regenerated", false), Told::Tap(1, true)]),
