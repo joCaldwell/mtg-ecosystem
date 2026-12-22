@@ -29,6 +29,7 @@ export type * from './play-groups.ts';
 export { Gallery, GalleryBar } from './Gallery.tsx';
 export { GALLERY_DISPLAY, galleryDisplay, type GalleryDisplay } from './gallery-display.ts';
 export { CenterStage, type LibraryPlacement, type LibraryRow } from './CenterStage.tsx';
+export { placeAll, placementSteps } from './stage-steps.ts';
 export { PLAY_MANA, commanderShort, spokenMana } from './play-model.ts';
 export { guardAdapter, readOnlyAdapter, viewerModel } from './play-adapter.ts';
 export { PLAY_EFFECT_ENDS, boardSeats, effectBoard, groupEffects, markGroups } from './play-effect-model.ts';

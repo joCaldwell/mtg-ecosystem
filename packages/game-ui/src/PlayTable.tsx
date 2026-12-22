@@ -94,7 +94,8 @@ export interface PlayStage {
   readonly content: ReactNode;
   readonly open: boolean;
   /** Esc: closes an open stage to show the table, or opens it again; a
-   * browse, which only shows a pile, closes whole instead. */
+   * browse, which only shows a pile, closes whole instead, and a host that
+   * keeps the stage's steps takes one back first. */
   readonly onToggle: () => void;
   /** The stage's decision bar, for a host with no prompt row (the
    * playtester): it floats where the prompt row sits, the board unchanged. */

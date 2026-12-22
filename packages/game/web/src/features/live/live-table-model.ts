@@ -371,3 +371,10 @@ export function moveBefore(ids: readonly string[], moving: readonly string[], be
   const at = before ? rest.indexOf(before) : rest.length;
   return [...rest.slice(0, at < 0 ? rest.length : at), ...moving, ...rest.slice(at < 0 ? rest.length : at)];
 }
+
+/** The seat picked to pair with something on its own board, as with a target
+ * for each opponent; null for any other pairing. */
+export function partnerBoard(pairing: TablePairing | null, armed: number | null, boardOf: ReadonlyMap<string, string>): string | null {
+  const slot = pairing?.role === 'pair' && armed !== null ? pairing.slots[armed] : undefined, seat = slot?.subject.handle;
+  return seat && slot.allowed.some((end) => end.handle && boardOf.get(end.handle) === seat) ? seat : null;
+}
