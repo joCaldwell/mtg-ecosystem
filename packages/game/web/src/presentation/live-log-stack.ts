@@ -33,7 +33,7 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
 export const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
 
 /** The players core names on a trigger's stack row, as that row words them, so triggers about different players read apart. */
-const playersRead = (entry: StackIdentity, view: View): LogPart[] => ('event_reads' in entry ? entry.event_reads ?? [] : [])
+const playersRead = (entry: StackIdentity, view: View): LogPart[] => (entry.event_reads ?? [])
   .flatMap((read) => read.kind === 'player' ? [`\u00a0· ${read.label}: ${seatWords(view, read.player)}`] : []);
 
 function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, turn?: number): void {
@@ -94,7 +94,7 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
 export function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
   const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.now).pushes = entry.handle ?? undefined;
+  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.latest()).pushes = entry.handle ?? undefined;
 }
 
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
@@ -105,6 +105,6 @@ export function abilities(lines: Lines, prior: PreviousStack, view: View, was: R
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
     lines.at = eventAt(events, (e) => e.kind === 'pushed' && e.handle === entry.handle) ?? -1;
-    abilityLine(lines, view, entry, stackName(entry, was, now), lines.now);
+    abilityLine(lines, view, entry, stackName(entry, was, now), lines.latest());
   }
 }

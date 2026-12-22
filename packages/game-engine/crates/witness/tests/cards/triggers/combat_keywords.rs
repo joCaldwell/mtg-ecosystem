@@ -24,7 +24,7 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
     let (bears, ign, cat, opp) = (g.obj(0), g.obj(1), g.obj(2), g.obj(3));
     let events = g.capture_table_events(|g| exec(g, "atk 0->2; order 0,1; req"));
     // CR 508.1, 508.2: every seat reads the declaration before its triggers.
-    for seat in events {
+    for (player, seat) in events.iter().enumerate() {
         let declared = seat.iter().position(|e| {
             matches!(e, AttackersDeclared { attacks }
                 if matches!(attacks[..], [VisibleAttack { defender: PlayerId(2), planeswalker: None, .. }]))
@@ -42,6 +42,23 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
             matches!((declared, pushed), (Some(d), Some(p)) if d < p),
             "{seat:?}"
         );
+        // CR 603.2: each push reads its event as that seat's stack row does.
+        let view = g.observe_seat(player as u8).view;
+        for e in seat {
+            if let Pushed {
+                handle,
+                event_reads,
+                ..
+            } = e
+            {
+                let row = view
+                    .stack
+                    .iter()
+                    .find(|r| r.handle.as_ref() == Some(handle));
+                assert!(!event_reads.is_empty());
+                assert_eq!(*event_reads, row.unwrap().event_reads);
+            }
+        }
     }
     let cnt = |src| {
         g.state
