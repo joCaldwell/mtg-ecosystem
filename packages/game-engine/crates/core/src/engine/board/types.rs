@@ -231,8 +231,6 @@ pub enum UnexplainedFact {
     DayNight,
     Experience,
     Rad,
-    /// CR 731.2: cards under the one listed.
-    MergedCards,
 }
 
 /// What a permanent's controller chose as it entered, with every legal

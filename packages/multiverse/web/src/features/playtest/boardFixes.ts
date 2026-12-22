@@ -1,6 +1,6 @@
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { engineCounter, engineSeats, hasType, liveSeats, looseEffect, rememberedBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { engineCounter, engineSeats, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
 import { counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
@@ -48,10 +48,20 @@ const plus = (set: ReadonlySet<string>, id: string) => new Set([...set, id]);
 const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
 const zoneOf = (s: Subject): Zone | null => {
   const zones = s.view.session.frame.zones;
-  return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(s.id!)) ?? null;
+  return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(permanentOf(s.view.session.frame, s.id!))) ?? null;
 };
 const face = (s: Subject) => faceOf(s.view.session.cards[s.obj!.oracle_id]!, s.obj!.face);
 const remove = (s: Subject, reason: string): Answer => ({ reason, fixes: s.id ? [leaveOut(s.id)] : [] });
+/** A pile settles whole: taken apart, its cards are asked about one by one. */
+const apart = (id: string, reason: string): Answer => ({ reason, ask: "Choose a fix", fixes: [{ label: "Split pile", act: { type: "split", id } }, leaveOut(id)] });
+/** A card's name; one face down under another shows its own only in your pile. */
+function nameIn(view: PlaytestView): (id: string) => string {
+  const f = view.session.frame, name = publicNames(view);
+  return (id) => {
+    const top = permanentOf(f, id);
+    return top === id || !f.objects[id]!.face_down ? name(id) : f.objects[top]!.controller ? "Face-down card" : `${name(id)} (face down)`;
+  };
+}
 /** Off the battlefield for good: a card to its owner's graveyard, a token gone. */
 const bury = (s: Subject): Fix => s.obj?.token ? { label: "Remove token", act: { type: "remove-token", ids: [s.obj.id] } }
   : s.obj ? { label: "Move to graveyard", act: { type: "move", ids: [s.obj.id], zone: "graveyard" } } : leaveOut(s.id!);
@@ -170,7 +180,6 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear it", act: { type: "day-night", value: "neither" } }] }),
   experience: (s) => ({ reason: "The game can't use experience counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "experience", delta: -(state(s).counters.experience ?? 0), ...seatArg(s) } }] }),
   rad: (s) => ({ reason: "The game can't use rad counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "rad", delta: -(state(s).counters.rad ?? 0), ...seatArg(s) } }] }),
-  merged_cards: (s) => ({ reason: "The game can't start with merged cards.", fixes: s.obj ? [{ label: "Split pile", act: { type: "split", id: s.obj.id } }] : [] }),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
@@ -200,19 +209,20 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   remembers_choice: (s, { ask }) => {
     const { id, obj } = s;
     if (!id || !obj) return remove(s, "It depends on a choice made as it entered.");
+    const shown = shownBy(s.view.session.frame, id);
     // `nothing_chosen` settles every such row, whatever the engine can list.
     const { answers, ...question } = ask ? asked(ask) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix", answers: [] };
     return { ...question, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
-      choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, face: obj.face } } }) })), leaveOut(id)] };
+      choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) })), leaveOut(id)] };
   },
   copy_not_loaded: (s) => ({ reason: "The game can't start with a copy yet.", ask: "Choose a fix",
     fixes: s.obj ? [{ label: "Use the printed card", choose: (c) => ({ ...c, printed: plus(c.printed, s.id!) }) }, leaveOut(s.id!)] : [] }),
-  cannot_merge: (s) => remove(s, "The game can't merge these cards."),
+  cannot_merge: (s) => apart(s.id!, "The game can't merge these cards."),
   token_not_loaded: (s) => tokenGone(s, "The game can't make this token yet."),
   token_size_unknown: (s) => tokenGone(s, "This token's size isn't a fixed number."),
   too_many_tokens: (s) => {
     const { frame: f } = s.view.session, name = publicNames(s.view), kinds = new Map<string, string[]>();
-    for (const id of f.zones.battlefield) if (f.objects[id]!.token) kinds.set(name(id), [...(kinds.get(name(id)) ?? []), id]);
+    for (const id of f.zones.battlefield.flatMap((top) => pileCards(f, top))) if (f.objects[id]!.token) kinds.set(name(id), [...(kinds.get(name(id)) ?? []), id]);
     const over = Math.max(1, [...kinds.values()].flat().length - TOKENS);
     return { reason: `The game holds ${TOKENS} tokens.`, ask: "Remove some", fixes: [...kinds].map(([label, ids]) => ({
       label: `${Math.min(over, ids.length)} ${label}`, act: { type: "remove-token", ids: ids.slice(-over) } })) };
@@ -221,8 +231,8 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const { frame: f, cards } = s.view.session, own = new Map<string, string>();
     for (const c of s.choices.deals[s.seat!]?.library ?? []) if (!s.choices.removed.has(c.handle)) own.set(c.name, c.handle);
     for (const zone of ["battlefield", "graveyard", "exile", "hand", "library"] as const) for (const id of f.zones[zone]) {
-      const o = f.objects[id]!;
-      if (o.owner === s.seat && o.role === "card" && (!o.token || s.choices.printed.has(id)) && !s.choices.removed.has(id)) own.set(cards[o.oracle_id]!.name, id);
+      const o = f.objects[id]!, pile = pileCards(f, id);
+      if (o.owner === s.seat && pile.every((card) => f.objects[card]!.role === "card") && pile.some((card) => !f.objects[card]!.token || s.choices.printed.has(card)) && !leftOut(f, s.choices, id)) own.set(cards[o.oracle_id]!.name, id);
     }
     return { reason: `One player can have ${OWNED} cards.`, ask: "Remove a card", fixes: [...own].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => leaveOut(id, name)) };
   },
@@ -276,20 +286,25 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
 };
 
-/** A refusal as a row: which card or player, why, and what settles it. Every
- * refusal of a merged pile is one row: its cards are asked about once apart. */
-export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code: refused }: BoardRefusal): FixRow {
+/** A refusal as a row: which card or player, why, and what settles it. A card
+ * under a permanent is named itself, and shown on the table by its pile. */
+export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: BoardRefusal): FixRow {
   const f = view.session.frame;
-  const id = typeof at === "object" && "card" in at ? at.card : null;
+  const named = typeof at === "object" && "card" in at ? at.card : null, top = named && permanentOf(f, named);
+  // Cards that can't merge are the pile's trouble, whichever the engine names.
+  const id = code === "cannot_merge" ? top : named;
   const seat = typeof at === "object" && "player" in at ? engineSeats(f)[at.player] ?? null : null;
-  const obj = id ? f.objects[id] ?? null : null, code: Code = obj?.covered ? { unexplained: { fact: "merged_cards" } } : refused;
+  const obj = id ? f.objects[id] ?? null : null;
   const s: Subject = { view, choices, id, obj, seat };
   const [name, detail] = typeof code === "string" ? [code, null] : Object.entries(code)[0]!;
   const dealt = id && !obj ? Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).find((c) => c.handle === id)?.name : undefined;
+  const answer = (ANSWERS[name as keyof typeof ANSWERS] as (s: Subject, detail: unknown) => Answer)(s, detail), { fixes } = answer;
+  // The table can't edit a card under another, and leaving any card out takes its pile along.
+  const whole = top && f.objects[top]?.covered && (top !== id && fixes.some((fix) => fix.act) || fixes.length === 1 && fixes[0]!.choose);
   return {
-    key: JSON.stringify([at, code]), title: id ? obj ? publicNames(view)(id) : dealt ?? "A card" : seat !== null ? seatName(view, seat) : "This table",
-    ...(obj ? { card: obj.id } : {}), ...(seat !== null ? { seat } : {}),
-    ...(ANSWERS[name as keyof typeof ANSWERS] as (s: Subject, detail: unknown) => Answer)(s, detail),
+    key: JSON.stringify([id ?? at, code]), title: id ? obj ? nameIn(view)(id) : dealt ?? "A card" : seat !== null ? seatName(view, seat) : "This table",
+    ...(obj ? { card: top! } : {}), ...(seat !== null ? { seat } : {}),
+    ...(whole ? apart(top, answer.reason) : answer),
   };
 }
 /** What no board can say, settled before it is checked: more than four players, or
@@ -309,17 +324,18 @@ export function tableRow(view: PlaytestView): FixRow | null {
 }
 /** What the player settled for this game alone, each with its way back. */
 export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
-  const { objects } = view.session.frame, name = publicNames(view);
+  const f = view.session.frame, { objects } = f, name = nameIn(view);
   const dealt = new Map(Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).map((c) => [c.handle, c.name]));
   const less = (set: ReadonlySet<string>, id: string) => new Set([...set].filter((x) => x !== id));
   const omit = <T,>(from: Readonly<Record<string, T>>, id: string) => Object.fromEntries(Object.entries(from).filter(([x]) => x !== id));
   return [
-    ...[...choices.removed].map((id) => ({ id, what: "Not in this game", undo: (c: BoardChoices) => ({ ...c, removed: less(c.removed, id) }) })),
+    ...[...new Set([...choices.removed].map((id) => permanentOf(f, id)))].map((id) => ({ id, what: "Not in this game",
+      undo: (c: BoardChoices) => ({ ...c, removed: new Set([...c.removed].filter((x) => permanentOf(f, x) !== id)) }) })),
     ...[...choices.printed].map((id) => ({ id, what: "Plays as the printed card", undo: (c: BoardChoices) => ({ ...c, printed: less(c.printed, id) }) })),
     ...Object.entries(choices.faceDown).map(([id, kind]) => ({ id, what: `Face down: ${FACE_DOWN_KINDS.find((k) => k.kind === kind)!.label}`, undo: (c: BoardChoices) => ({ ...c, faceDown: omit(c.faceDown, id) }) })),
     ...Object.entries(choices.adventure).map(([id, on]) => ({ id, what: on ? "On an adventure" : "Not on an adventure", undo: (c: BoardChoices) => ({ ...c, adventure: omit(c.adventure, id) }) })),
     ...Object.keys(choices.remembered).flatMap((id) => {
-      const answer = rememberedBy(view.session.frame, choices, id);
+      const answer = rememberedBy(f, choices, id);
       return answer ? [{ id, what: answerWords(answer).what, undo: (c: BoardChoices) => ({ ...c, remembered: omit(c.remembered, id) }) }] : [];
     }),
   ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
