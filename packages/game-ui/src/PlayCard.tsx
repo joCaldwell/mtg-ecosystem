@@ -502,7 +502,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={() => { missed.current = false; play.hover(null, null); }}
       onFocus={(e) => play.hover(card, e.currentTarget)}
-      onBlur={() => play.hover(null, null)}
+      onBlur={(e) => { if (!e.currentTarget.matches(':hover')) play.hover(null, null); }}
       onPointerDown={(e) => {
         pointerDown(e);
         if (!draggable) return;

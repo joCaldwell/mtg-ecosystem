@@ -196,7 +196,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, [offer]);
   // Edits queue behind any save in flight (such as a selection) and apply to
   // the latest table, so a control never looks enabled and drops the edit.
+  const acted = useRef(false);
   const act = (action: PlaytestAction | Build) => {
+    acted.current = true;
     // The top object moved off a closed stack lifts its art off the button, as live's departure beat does.
     const top = latest.current.session.frame.zones.stack.at(-1);
     if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departStack(document, top, PEEK_DEPART_MS);
@@ -364,13 +366,15 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     c.editUi({ selected: list, pinned: list.length === 1 ? list[0] : list.includes(pinned ?? "") ? pinned : null });
   };
   // A card that leaves the battlefield leaves the selection, or the next menu
-  // in its pile would act on every creature that died with it.
-  const field = f.zones.battlefield, fieldSeen = useRef(field);
+  // in its pile would act on every creature that died with it. Only the tab
+  // that acted says so: another would write its older selection over a new one.
+  const fieldSeen = useRef(f.zones.battlefield);
   useEffect(() => {
-    const left = fieldSeen.current.filter((id) => !field.includes(id));
+    const field = f.zones.battlefield, left = fieldSeen.current.filter((id) => !field.includes(id)), ours = acted.current;
     fieldSeen.current = field;
-    if (selectedIds.some((id) => left.includes(id))) setSelection(selectedIds.filter((id) => !left.includes(id)));
-  }, [field]); // eslint-disable-line react-hooks/exhaustive-deps
+    acted.current = false;
+    if (ours && selectedIds.some((id) => left.includes(id))) setSelection(selectedIds.filter((id) => !left.includes(id)));
+  }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeDrawer = () => { setDrawer(null); setLit(null); };
   /** Shows what a row of the rules panel is about: a seat's side, or the card
    * chosen on the board or hand it is on, or in its pile's Gallery. */
