@@ -164,7 +164,7 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
     const plain = obj && !obj.face_down && !Object.keys(obj.counters).length && PRINTED.test(printed?.power ?? "") && PRINTED.test(printed?.toughness ?? "");
     const both = now?.every((side) => side !== null);
     return { reason: both ? `You set its power and toughness to ${now!.join("/")}.` : "You set its power or toughness by hand.",
-      fixes: obj ? [{ label: plain ? `Use printed ${printed!.power}/${printed!.toughness}` : "Use the calculated one", act: { type: "edit", id: obj.id, power: null, toughness: null } }] : [] };
+      fixes: obj ? [{ label: plain ? `Use printed ${printed!.power}/${printed!.toughness}` : "Use calculated stats", act: { type: "edit", id: obj.id, power: null, toughness: null } }] : [] };
   },
   note: (s) => {
     const notes = (s.view.session.frame.effects ?? []).filter((e) => s.id ? e.cards.includes(s.id) : s.seat !== null ? e.seats.includes(s.seat) : looseEffect(s.view.session.frame, s.choices, e));
@@ -190,13 +190,13 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   },
   companion: (s) => {
     const { frame: f } = s.view.session;
-    return { reason: "The game can't use a companion yet.", fixes: [{ label: "Put it in hand", act: { type: "move", ids: f.zones.companion.filter((id) => f.objects[id]!.owner === s.seat), zone: "hand" } }] };
+    return { reason: "The game can't use a companion yet.", fixes: [{ label: "Put companion in hand", act: { type: "move", ids: f.zones.companion.filter((id) => f.objects[id]!.owner === s.seat), zone: "hand" } }] };
   },
   initiative: (s) => ({ reason: "The game can't use the initiative yet.", fixes: [{ label: "Clear initiative", act: { type: "designation", name: "initiative", value: false, ...seatArg(s) } }] }),
   dungeon: (s) => remove(s, "The game can't use dungeons yet."),
-  day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear it", act: { type: "day-night", value: "neither" } }] }),
-  experience: (s) => ({ reason: "The game can't use experience counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "experience", delta: -(state(s).counters.experience ?? 0), ...seatArg(s) } }] }),
-  rad: (s) => ({ reason: "The game can't use rad counters yet.", fixes: [{ label: "Clear them", act: { type: "player-counter", name: "rad", delta: -(state(s).counters.rad ?? 0), ...seatArg(s) } }] }),
+  day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear day and night", act: { type: "day-night", value: "neither" } }] }),
+  experience: (s) => ({ reason: "The game can't use experience counters yet.", fixes: [{ label: "Clear experience counters", act: { type: "player-counter", name: "experience", delta: -(state(s).counters.experience ?? 0), ...seatArg(s) } }] }),
+  rad: (s) => ({ reason: "The game can't use rad counters yet.", fixes: [{ label: "Clear rad counters", act: { type: "player-counter", name: "rad", delta: -(state(s).counters.rad ?? 0), ...seatArg(s) } }] }),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
@@ -275,7 +275,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   saga_finished: (s) => ({ reason: "This Saga has reached its last chapter.", fixes: [bury(s)] }),
   counters_cancel: (s) => {
     const n = Math.min(s.obj?.counters.p1p1 ?? 0, s.obj?.counters.m1m1 ?? 0);
-    return { reason: "Its +1/+1 and −1/−1 counters cancel each other.", fixes: s.obj ? [{ label: `Remove ${n} of each`, act: { type: "batch",
+    return { reason: "Its +1/+1 and −1/−1 counters cancel each other.", fixes: s.obj ? [{ label: `Remove ${n} of each counter`, act: { type: "batch",
       actions: ["p1p1", "m1m1"].map((name) => ({ type: "counter", ids: [s.obj!.id], name, delta: -n })) } }] : [] };
   },
   counter_unknown: (s, { name }) => {
@@ -299,7 +299,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     if (reason === "poison") return lost(s, `${has} ten poison counters.`, { label: "Set poison to 9", act: { type: "player-counter", name: "poison", delta: 9 - (counters.poison ?? 0), ...seatArg(s) } });
     if (reason === "life") return lost(s, `${has} no life left.`, { label: "Set life to 1", act: { type: "life", value: 1, ...seatArg(s) } });
     const [id, n] = Object.entries(commander_damage).find(([, damage]) => damage >= 21) ?? [];
-    if (reason === "commander_damage" && id) return lost(s, `${has} taken 21 damage from a commander.`, { label: "Set it to 20", act: { type: "commander-damage", seat: s.seat!, id, delta: 20 - n! } });
+    if (reason === "commander_damage" && id) return lost(s, `${has} taken 21 damage from a commander.`, { label: "Set commander damage to 20", act: { type: "commander-damage", seat: s.seat!, id, delta: 20 - n! } });
     return lost(s, `${has} already lost the game.`, null);
   },
   same_legend: (s, { with: others }) => {
