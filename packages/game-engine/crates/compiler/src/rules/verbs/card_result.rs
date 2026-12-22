@@ -1165,8 +1165,12 @@ impl ResultFamily {
             (Self::Discard, Verb::Discard { .. }) | (Self::Mill, Verb::Mill { .. }) => true,
             (
                 Self::Exile,
+                // CR 406.3a: cards exiled face down have nothing to read.
                 Verb::Move {
-                    to: Destination::Exile { .. },
+                    to:
+                        Destination::Exile {
+                            face_down: false, ..
+                        },
                     ..
                 },
             ) => verb.is_evaluated(),
