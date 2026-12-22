@@ -393,6 +393,13 @@ test('Auto-pay for an attack cost shows a plan that taps creatures, one Undo tak
   await auto.click();
   await expect(pay).toBeEnabled();
   expect(proof.payments).toEqual([]);
+  // Taken off and put back, a source joins the rest of the plan.
+  const staged = page.getByRole('button', { name: /^Choosable: Undo / });
+  await staged.first().click();
+  await expect(staged).toHaveCount(1);
+  await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
+  await expect(staged).toHaveCount(2);
+  await expect(pay).toBeEnabled();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ taps: [{ candidate: 2 }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });

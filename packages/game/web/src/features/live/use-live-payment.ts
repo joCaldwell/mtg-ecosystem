@@ -94,8 +94,9 @@ export function useLivePayment({
   const chooser = edited?.chooser;
   const stage = (picks: Production[] | null, nextChooser: string | null = null) => setEdit({ key: identity, picks, chooser: nextChooser });
   const resetEdit = () => setEdit(null);
-  /** Opens a source's outputs on the card, keeping the picks staged now. */
-  const openChooser = (id: string) => setEdit((e) => ({ key: identity, picks: e?.key === identity ? e.picks : null, chooser: id }));
+  /** Opens a source's outputs on the card, or closes them, keeping the picks staged now and what Undo brings back. */
+  const openChooser = (id: string | null, half?: Production) => setEdit((e) => ({ key: identity, picks: null,
+    ...(e?.key === identity && { picks: e.picks, ...(e.before !== undefined && { before: e.before }) }), chooser: id, ...(half && { half }) }));
   // An attack or block tax waits for Auto-pay: the player sees it only once declaring.
   const equivalent = !!produce?.equivalent && !!payKey && !production && !!pilot && !edited && note?.key !== payKey;
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
@@ -201,14 +202,13 @@ export function useLivePayment({
       runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
   });
-  // Without a payment anchor the server accepts one activation per decision;
-  // a declaration's Activate posts one too.
-  const commit = (p: Production) => stage(payKey && pilot && !production ? [...manual, p] : [p]);
+  // Without a payment anchor the server accepts one activation per decision.
+  const commit = (p: Production) => stage(payKey && pilot ? [...manual, p] : [p]);
   // CR 107.4e: a production stages once each hybrid symbol has its half;
   // until then the card asks for the next one.
   const commitHalves = (p: Production) => {
     const next = announce(p);
-    if (next.ask) setEdit((e) => ({ key: identity, picks: e?.key === identity ? e.picks : null, chooser: p.plan.source, half: next.p }));
+    if (next.ask) openChooser(p.plan.source, next.p);
     else commit(next.p);
   };
   // A click commits core's one output for the source, staging on the staged
@@ -317,7 +317,7 @@ export function useLivePayment({
 
   return {
     sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
-    edited, manual, chooser, stage, resetEdit, equivalent, readNow, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
+    edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
     paid, projected, committed, tapPayers, tapReserved, tapSuggest, tapVerb, tapFor, tapsOnClick, alternative,
     insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, tapKey, attention, retryAdvice,

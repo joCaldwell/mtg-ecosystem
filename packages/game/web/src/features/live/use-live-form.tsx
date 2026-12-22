@@ -98,7 +98,7 @@ export function useLiveForm({
     overlay: <PlayManaChooser choices={payment.choices} amount={payment.manaAmount} label={payment.orderAt ? explanation?.prompt : undefined} />,
     overlayPlacement: 'card' as const, overlayAnchor: payment.chooser ?? payment.follow ?? payment.orderAt,
     // A cost order has nothing to take back: only the bar's Cancel gives up the action.
-    onOverlayDismiss: payment.orderAt ? undefined : () => { if (payment.follow && asked?.cancel) payment.cancel(); else if (payment.follow || payment.edited?.picks) payment.stage(payment.manual); else payment.resetEdit(); },
+    onOverlayDismiss: payment.orderAt ? undefined : () => { if (payment.follow && asked?.cancel) payment.cancel(); else if (payment.follow) payment.stage(payment.manual); else if (payment.edited?.picks) payment.openChooser(null); else payment.resetEdit(); },
   } : splitting && attacking && splitting.identity === identity ? {
     overlay: <CountPrompt title={`Attack ${chipNames.get(splitting.seat) ?? 'that seat'}`} verb="Attack" max={splitting.ids.length}
       onSubmit={(n) => { onSplitAttack(splitting.ids.slice(-n), splitting.seat); setSplitting(null); }} onClose={() => setSplitting(null)} />,
