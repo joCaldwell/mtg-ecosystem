@@ -548,11 +548,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       { id: "tax-add", label: "Add a cast", keepOpen: true, onSelect: () => taxStep(commander.id, 1) },
       { id: "tax-remove", label: "Remove a cast", keepOpen: true, disabled: commander.cast_count === 0, onSelect: () => taxStep(commander.id, -1) },
     ] });
-    if (!zones.has("exile") && !objs.some((o) => o.token || o.ability))
-      items.push({ id: "exile-down", label: "Exile face down", onSelect: () => moveTo(ids, "exile", undefined, undefined, undefined, true) });
+    // The common moves lead; face down is a way of exiling, so it follows Exile.
+    const faceDownExile: PlayMenuItem[] = objs.some((o) => o.token || o.ability) ? []
+      : [{ id: "exile-down", label: "Exile face down", onSelect: () => moveTo(ids, "exile", undefined, undefined, undefined, true) }];
     items.push({ id: "move", label: "Move to", separated: true, items: DESTINATIONS
       .filter(({ to }) => reachable(to) && (to === "library" || to === "library-bottom" || zones.size !== 1 || !zones.has(to)))
-      .map(({ to, label, hint }): PlayMenuItem => ({ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) }))
+      .flatMap(({ to, label, hint }): PlayMenuItem[] => [{ id: `move-${to}`, label, hint, onSelect: () => moveTo(ids, to) },
+        ...(to === "exile" ? faceDownExile : [])])
       .concat({ id: "move-library-nth", label: "Library, from the top", input: {
         placeholder: "Position from the top, such as 3", submitLabel: "Move",
         onSubmit: (value) => {

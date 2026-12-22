@@ -295,10 +295,28 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   const choices = pileCandidates([pile], play.adapter);
   const lit = pileLit(pile, play.lit);
+  // The top card is the pointer's card, as any card on the table is: again
+  // when another takes its place under a resting pointer, and after a drop
+  // once the pointer moves on (a drop brings no enter here).
+  const button = useRef<HTMLButtonElement>(null), heard = useRef<string | null>(null);
+  const enter = (element: HTMLElement) => {
+    if (!top || dragQuiet(element)) return;
+    heard.current = top.id;
+    play.hover(top, element);
+  };
+  useLayoutEffect(() => { if (button.current?.matches(':hover')) enter(button.current); }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The menu by right-click or key: the pile's own, else its top card's. */
+  const openMenu = (element: HTMLElement, x: number, y: number) => {
+    if (hasMenu) play.openPileMenu(pile.id, x, y, element);
+    else if (top && pile.topMenu) play.openMenu({ id: top.id, ids: play.selected.has(top.id) ? [...play.selected] : [top.id], group: [], zone: pile.id,
+      name: (seenFaceDown(top) ?? top.face).name }, x, y, element);
+    else return false;
+    return true;
+  };
   return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
     data-open={open || undefined} data-candidates={choices || undefined} {...drop.state}>
     <StackHead label={pile.label} count={pile.count} />
-    <button type="button" className={styles.pileCard} data-play-id={top?.id} data-lit={lit}
+    <button ref={button} type="button" className={styles.pileCard} data-play-id={top?.id} data-lit={lit}
       aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       data-drag={pile.dragId ? '' : undefined}
@@ -307,17 +325,16 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
       onContextMenu={(e) => {
         e.preventDefault();
         play.hover(null, null);
-        if (hasMenu) play.openPileMenu(pile.id, e.clientX, e.clientY, e.currentTarget);
-        else play.adapter.openPile?.(pile.id);
+        if (!openMenu(e.currentTarget, e.clientX, e.clientY)) play.adapter.openPile?.(pile.id);
       }}
       onKeyDown={(e) => {
-        if (!hasMenu || !(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;
-        e.preventDefault();
+        if (!(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;
         const box = e.currentTarget.getBoundingClientRect();
-        play.openPileMenu(pile.id, box.left + box.width / 2, box.top + box.height / 2, e.currentTarget);
+        if (openMenu(e.currentTarget, box.left + box.width / 2, box.top + box.height / 2)) e.preventDefault();
       }}
-      onPointerEnter={(e) => { if (top && e.pointerType !== 'touch' && !dragQuiet(e.currentTarget)) play.hover(top, e.currentTarget); }}
-      onPointerLeave={() => { if (top) play.hover(null, null); }}>
+      onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
+      onPointerMove={(e) => { if (e.pointerType !== 'touch' && heard.current !== top?.id) enter(e.currentTarget); }}
+      onPointerLeave={() => { heard.current = null; if (top) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>
           <PlayFaceView face={top.face} textOnly={text} />
