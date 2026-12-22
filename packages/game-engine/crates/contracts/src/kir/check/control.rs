@@ -423,6 +423,20 @@ impl Walk<'_, '_> {
             } else {
                 self.audit_verb_count(set)?;
             }
+            // CR 120.1, 701.15a: the bound set is what the step would name.
+            if matches!(first, Some(Node::Do(Verb::Damage { .. }))) {
+                self.audit_damage_part(&DamageTo::Objects { set: set.clone() })?;
+            }
+            let goads = body.any_node(&mut |node| {
+                matches!(node, Node::Do(Verb::DesignateObjects {
+                    on,
+                    designation: ObjectDesignation::Goaded,
+                }) if *on == pool)
+            });
+            if goads && !matches!(set, SetExpr::Matching { filter, .. } if filter.only_creatures())
+            {
+                return unaudited("goaded set of noncreatures");
+            }
         }
         self.bind(var, RefKind::Pool)?;
         self.counted_pool = Some(var);

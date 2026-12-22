@@ -625,7 +625,8 @@ fn acted_result(
     };
     let field = match verb {
         Verb::PutCounters { .. } => "/on",
-        Verb::Tap { .. } | Verb::Untap { .. } => "/what",
+        Verb::Tap { .. } | Verb::Untap { .. } | Verb::DesignateObjects { .. } => "/what",
+        Verb::Damage { .. } => "/to/ref",
         _ => return Ok(None),
     };
     let named_step = result
