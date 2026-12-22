@@ -161,15 +161,18 @@ export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
 
 /** Each permanent turned face up (CR 702.37e) or transformed (CR 701.27a), at
  * its event, by the face the view shows now; one that has since left reads as
- * it was last seen. */
+ * it was last seen, and one transformed by the face it had. */
 export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'face_changed') continue;
     const object = now.get(e.object) ?? was.get(e.object);
     if (!object) continue;
     lines.at = i;
-    const words = [e.change === 'transformed' ? ' transformed' : ' was turned face up'];
-    lines.add(object.controller, [{ object }, ...words], { did: { what: 'turned', cards: [object], words } });
+    // Transformed once since the view before, that view shows the face it had.
+    const from = was.get(e.object), up = now.get(e.object)?.names?.[0];
+    const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== up && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
+    const words = [e.change !== 'transformed' ? ' was turned face up' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
+    lines.add(object.controller, [{ object: card }, ...words], { did: { what: 'turned', cards: [card], words } });
   }
 }
 

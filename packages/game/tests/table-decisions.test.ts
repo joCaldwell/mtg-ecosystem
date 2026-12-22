@@ -11,7 +11,7 @@ import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
 import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
-import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
+import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
 import { shownBoard } from '../web/src/features/live/board-focus.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey, type AbilityMute } from '../web/src/session/effects/priority-stops.ts';
@@ -264,6 +264,9 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   // Several creatures moved at once push out none already declared.
   const limPair = tablePairing(lim, labels, null)!;
   assert.equal(dropTablePairs(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), null);
+  // A stack dropped where one may attack in all sends that one; with no such limit it may all go.
+  const oneAttacks = { ...atk, shape: { ...atk.shape, limits: [{ most: 1, wants: 0 }] } } as Decision;
+  assert.deepEqual([oneAttacks, atk].map((asked) => dropped(asked, atkPair, [], ['h-a', 'h-b'], 'seat:1')), [['h-a'], ['h-a', 'h-b']]);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 });
 

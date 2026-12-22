@@ -2,7 +2,7 @@ import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import type { PlayAdapter, PlayCard, PlayMenuItem, PlayMenuTarget, PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import { cardOffers, idlePicks, pileTablePicks, playOffers, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
-import { dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
+import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -167,8 +167,8 @@ export function useLiveAdapter({
       }
       const handle = dropOn(place);
       if (handle !== undefined) {
-        // A stack of several that may attack there asks how many.
-        const ready = attacking && handle && place.stack ? ids.filter((id) => dropPairs([id], handle) !== null) : [];
+        // A stack asks how many when several of it may attack there together.
+        const ready = attacking && handle && place.stack ? dropped(asked!, attacking, state.picks, ids, handle) : [];
         if (ready.length > 1) { form.setSplitting({ ids: ready, at: handle!, identity }); return; }
         setPairs(dropPairs(ids, handle));
         return;
