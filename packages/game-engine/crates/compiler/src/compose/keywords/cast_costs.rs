@@ -464,7 +464,8 @@ pub(in crate::compose) fn face_down(
     })
 }
 
-/// CR 702.33a/c, 702.157a: one linked optional mana declaration per keyword.
+/// CR 702.33a/c, 702.56a, 702.153a, 702.157a, 702.175a: the keyword's one
+/// linked optional additional cost.
 pub(in crate::compose) fn linked_cost(
     keyword: &ast::KeywordInstance,
     block: u32,
@@ -474,15 +475,44 @@ pub(in crate::compose) fn linked_cost(
         "kicker" => (mtg_contracts::KICKER_COST, false),
         "multikicker" => (mtg_contracts::KICKER_COST, true),
         "squad" => (mtg_contracts::SQUAD_COST, true),
+        "replicate" => (mtg_contracts::REPLICATE_COST, true),
+        "offspring" => (mtg_contracts::OFFSPRING_COST, false),
+        "casualty" => (mtg_contracts::CASUALTY_COST, false),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),
+    };
+    let terms = if identity == mtg_contracts::CASUALTY_COST {
+        vec![casualty(keyword, &line.text)?]
+    } else {
+        costs::keyword(keyword, line)?
     };
     Ok(OptionalCostDeclaration {
         identity: identity.into(),
         source_block: block,
-        terms: costs::keyword(keyword, line)?,
+        terms,
         repeatable,
         permanent_completion: None,
         condition: None,
+    })
+}
+
+/// CR 702.153a: "Casualty N" sacrifices a creature with power N or greater.
+pub(super) fn casualty(keyword: &ast::KeywordInstance, text: &str) -> Result<CostTerm, Failure> {
+    let power = amount(keyword)
+        .filter(|n| parameters(keyword) == ["amount"] && text == format!("Casualty {n}"))
+        .ok_or_else(|| unsupported("keyword", "keyword:casualty:printed"))?;
+    let mut filter = Pred::creatures();
+    filter.0.push(kir::Atom::Power {
+        cmp: kir::Cmp::AtLeast,
+        value: Amount::fixed(i64::from(power)),
+    });
+    Ok(CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action: ChosenCostAction::Sacrifice,
+            filter,
+            count: CostQuantity::fixed(1),
+            minimum_power: None,
+            another: false,
+        }),
     })
 }
 

@@ -163,8 +163,18 @@ fn offered_optional_costs<'a>(
     hand: bool,
 ) -> Result<Vec<&'a OptionalCostDeclaration>, String> {
     let mut offered = Vec::new();
+    // CR 601.2h: a payment binds one chosen cohort, so a graveyard route that
+    // already chooses objects leaves none for an optional cost.
+    let route_chooses = matches!(entry.cast_from, Zone::Graveyard { .. })
+        && !txn.is_spell_copy(entry)
+        && txn
+            .graveyard_route_terms(txn.stack_definition(entry)?, entry.play_permission.as_ref())
+            .iter()
+            .any(|term| term.chosen_object().is_some());
     for cost in txn.optional_cost_declarations(entry)? {
-        if !payable_in_full(txn, entry.controller, entry.source_id()?, cost, hand)? {
+        if route_chooses && cost.chosen_object().is_some()
+            || !payable_in_full(txn, entry.controller, entry.source_id()?, cost, hand)?
+        {
             continue;
         }
         if let Some((filter, ..)) = cost
@@ -184,10 +194,7 @@ fn offered_optional_costs<'a>(
 }
 
 /// CR 119.4, 601.2h: a declaration is offered only if its life and chosen
-/// objects can be paid in full. The spell is on the stack as it pays (CR
-/// 601.2a), so it is never its own chosen object. `hand` admits the
-/// caster's own hand cards, which only the caster's option list and
-/// quote read.
+/// objects can be paid in full.
 pub(super) fn payable_in_full(
     txn: &RulesTxn,
     player: PlayerId,
@@ -195,27 +202,59 @@ pub(super) fn payable_in_full(
     cost: &OptionalCostDeclaration,
     hand: bool,
 ) -> Result<bool, String> {
-    for term in &cost.terms {
-        match term {
-            CostTerm::PayLife { amount } if !txn.can_pay_life(player, amount)? => {
-                return Ok(false);
-            }
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(chosen),
-            } if hand || !chosen.action.takes_hand_cards() => {
-                let eligible = txn
-                    .eligible_cost_objects(player, spell, chosen, false, true)?
-                    .into_iter()
-                    .filter(|object| object.card != spell.card)
-                    .count();
-                if eligible < chosen.least_count() {
-                    return Ok(false);
-                }
-            }
-            _ => {}
+    for amount in cost.terms.iter().filter_map(CostTerm::life) {
+        if !txn.can_pay_life(player, amount)? {
+            return Ok(false);
         }
     }
-    Ok(true)
+    Ok(object_payments(txn, player, spell, cost, hand)? != Some(0))
+}
+
+/// CR 601.2b, 601.2h: how often `player` has the objects to pay `cost`, each
+/// payment choosing its own; none when no payment is bounded so. The spell is
+/// on the stack as it pays (CR 601.2a), so it is never its own chosen object.
+/// `hand` admits the caster's own hand cards, which only the caster's option
+/// list and quote read.
+fn object_payments(
+    txn: &RulesTxn,
+    player: PlayerId,
+    spell: ObjectId,
+    cost: &OptionalCostDeclaration,
+    hand: bool,
+) -> Result<Option<u32>, String> {
+    let Some(chosen) = cost
+        .chosen_object()
+        .filter(|chosen| hand || !chosen.action.takes_hand_cards())
+    else {
+        return Ok(None);
+    };
+    let eligible = txn
+        .eligible_cost_objects(player, spell, chosen, false, true)?
+        .into_iter()
+        .filter(|object| object.card != spell.card)
+        .count();
+    Ok(eligible
+        .checked_div(chosen.least_count())
+        .map(|payments| u32::try_from(payments).unwrap_or(u32::MAX)))
+}
+
+/// CR 702.157a: the most payments of each repeatable declaration the caster
+/// may announce now, by its index in `offered`.
+pub(super) fn repeat_limits(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    offered: &[&OptionalCostDeclaration],
+) -> Result<Vec<(u32, u32)>, String> {
+    let mut limits = vec![];
+    for (index, cost) in (0..).zip(offered) {
+        if cost.repeatable
+            && let Some(limit) =
+                object_payments(txn, entry.controller, entry.source_id()?, cost, true)?
+        {
+            limits.push((index, limit));
+        }
+    }
+    Ok(limits)
 }
 
 fn alternative_cost_offer<'a>(
@@ -394,7 +433,14 @@ fn validate_additional_cost_selection(
     {
         return Err("a legal announcement requires the alternative cost".into());
     }
-    validate_cost_selections(txn.offered_optional_costs(top)?, selected)
+    let offered = txn.offered_optional_costs(top)?;
+    for (index, limit) in repeat_limits(txn, top, &offered)? {
+        let identity = &offered[index as usize].identity;
+        if selected.iter().filter(|id| *id == identity).count() > limit as usize {
+            return Err("optional cost announced more often than it can be paid".into());
+        }
+    }
+    validate_cost_selections(offered, selected)
 }
 fn bind_additional_costs(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     let input = txn

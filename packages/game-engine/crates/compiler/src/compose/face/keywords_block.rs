@@ -229,14 +229,24 @@ fn lower_casting_keyword(
             });
             labels.statics.push(label);
         }
-        "kicker" | "multikicker" | "squad" => {
+        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty" => {
             let declaration = keywords::linked_cost(one, label, line)?;
-            let squad = declaration.identity == mtg_contracts::SQUAD_COST;
+            let on_entry = matches!(
+                declaration.identity.as_str(),
+                mtg_contracts::SQUAD_COST | mtg_contracts::OFFSPRING_COST
+            );
+            let trigger = match declaration.identity.as_str() {
+                _ if on_entry => Some(keywords::paid_tokens(&declaration)),
+                mtg_contracts::REPLICATE_COST | mtg_contracts::CASUALTY_COST => {
+                    Some(keywords::paid_copies(&declaration))
+                }
+                _ => None,
+            };
             let spell = definition
                 .spell
                 .as_mut()
                 .filter(|s| {
-                    !(squad && spell_kind
+                    !(on_entry && spell_kind
                         || s.optional_additional_costs
                             .iter()
                             .any(|c| c.identity == declaration.identity))
@@ -248,8 +258,8 @@ fn lower_casting_keyword(
                     )
                 })?;
             spell.optional_additional_costs.push(declaration);
-            if squad {
-                definition.triggered.push(keywords::squad(label));
+            if let Some(trigger) = trigger {
+                definition.triggered.push(trigger);
                 labels.triggered.push(label);
             }
         }
