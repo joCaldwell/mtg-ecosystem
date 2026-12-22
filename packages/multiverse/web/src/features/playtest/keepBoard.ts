@@ -75,7 +75,7 @@ const TYPE_ORDER = ["kindred", "enchantment", "artifact", "land", "planeswalker"
 const playingAt = (board: { seats: readonly (string | { playing: unknown })[] }, seat: number) => typeof board.seats[seat] === "object";
 const playersOf = (board: Board) => board.seats.flatMap((seat, at) => typeof seat === "object" ? [{ at, player: seat.playing }] : []);
 /** The token a permanent is, or copies. */
-const tokenOf = (kind: Permanent["kind"]): OutToken | null =>
+const tokenOf = <T,>(kind: { card: unknown } | { token: T } | { copy: { of: { card: unknown } | { token: T } } }): T | null =>
   "token" in kind ? kind.token : "copy" in kind && "token" in kind.copy.of ? kind.copy.of.token : null;
 /** The card a permanent is, then the one it copies, by oracle id. */
 const cardIds = (kind: Permanent["kind"]): string[] =>
