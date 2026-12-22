@@ -61,9 +61,7 @@ pub(in crate::compose) fn sunburst(holder: Holder, text: &str) -> Result<StaticA
     };
     Ok(enters_with(
         kind,
-        Amount::History {
-            query: kir::HistoryQuery::colors_spent().into(),
-        },
+        kir::HistoryQuery::colors_spent().amount(),
     ))
 }
 
