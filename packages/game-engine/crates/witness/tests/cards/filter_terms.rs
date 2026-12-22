@@ -13,6 +13,8 @@ const NOVIJEN: &str = record!("b3b5137d-0225-4dba-9231-d235ab0f137c");
 const CHISHIRO: &str = record!("c98a4af3-3e58-4927-9a60-d2664cf0b139");
 const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 const FAITHS_REWARD: &str = record!("2fbb6703-3517-4117-9ca4-45e90a6216ce");
+const WAKKA: &str = record!("fbd37284-35ff-4409-b6d5-f813c06c4931");
+const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 
 /// CR 107.1b, 208.3, 603.4, 608.2h: a power, toughness, mana value, counter or hand count bounds
@@ -173,6 +175,27 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
             "any; 0B Shared Animosity; 0B Grizzly Bears*2; 0B Universal Automaton; 0B Llanowar Elves; 0B Grizzly Bears",
             "atk 1->1,2->1,3->1,4->1; order 0,1,2,3; req; restore; settle",
             "pt 1=4/2; pt 2=4/2; pt 3=4/1; pt 4=2/1; pt 5=2/2",
+        ),
+        (
+            "Let the Galaxy Burn spares a creature that entered this turn",
+            &[record!("8c70980b-3c38-4624-8f19-5e29d271acf5")],
+            "0H Let the Galaxy Burn; 0H Grizzly Bears; 1B Grizzly Bears; 0B Forest*2; 0B Mountain*6; libs Island*8",
+            "play 1 pay=3,4 check; play 0 x=0 pay=5..=10 check",
+            "zone 1=B; zone 2=G1",
+        ),
+        (
+            "Wakka sees a counter an opponent's effect put on him",
+            &[WAKKA, BATTLEGROWTH],
+            "any; 0B Wakka, Devoted Guardian; 0B Grizzly Bears; 1H Battlegrowth; 1B Forest; libs Island*8",
+            "pass; play 2 t=0 pay=3 check; to End; settle_stack",
+            "ctr 0:+1=1; ctr 1:+1=1",
+        ),
+        (
+            "Wakka ignores a counter put on another creature",
+            &[WAKKA, BATTLEGROWTH],
+            "any; 0B Wakka, Devoted Guardian; 0B Grizzly Bears; 1H Battlegrowth; 1B Forest; libs Island*8",
+            "pass; play 2 t=1 pay=3 check; to End; settle_stack",
+            "ctr 0:+1=0; ctr 1:+1=1",
         ),
         (
             "linked name matches the frozen mana producer",

@@ -85,6 +85,9 @@ struct ProjectedAppearance {
     predecessor_of: Option<PublicSuccessor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<CopiedValues<ObjectHandle>>,
+    /// CR 111.1, 731.2d: whether it was a token, which is public.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    token: bool,
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
@@ -170,6 +173,7 @@ impl ProjectedAppearance {
             face_down: None,
             copy: install_copy(self.copy.as_ref(), objects)?,
             merged: Vec::new(),
+            token: self.token,
             characteristics: self.characteristics.clone(),
         }))
     }
@@ -781,6 +785,7 @@ fn project_sampled_world(
                 object: handle.map(|handle| handle.0.clone()),
                 predecessor_of,
                 copy,
+                token: fact.token || txn.is_token_card(fact.components()),
                 controller: fact.controller,
                 zone: fact.zone,
                 characteristics: fact.characteristics.clone(),

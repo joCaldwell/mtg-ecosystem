@@ -5,8 +5,8 @@ use super::*;
 use crate::engine::publish::stored_history::StoredRow;
 use actuals::CounterPlacementRoute;
 use mtg_contracts::kir::{
-    CandidateRoute, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField,
-    HistoryPhase, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
+    Atom, CandidateRoute, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent,
+    HistoryField, HistoryPhase, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
 };
 
 /// Cast and activation IDs are allocated at announcement. Only completed
@@ -50,6 +50,10 @@ pub struct HistoryAppearance {
     /// CR 731.2: `ObjectBefore::merged`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<ObjectId>,
+    /// CR 111.1, 731.2d: a sampled world was told this was a token, which a
+    /// live one reads from [`Self::components`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub token: bool,
     pub characteristics: Characteristics,
 }
 
@@ -63,6 +67,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             face_down: facts.face_down,
             copy: facts.copy.clone(),
             merged: facts.merged.clone(),
+            token: false,
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -781,13 +786,14 @@ fn validate_history_appearance(
     fact: &HistoryAppearance,
     turn: u64,
 ) -> Result<(), String> {
+    let sampled = txn
+        .sampled_history_origin
+        .is_some_and(|origin| turn <= origin);
+    if fact.token && !sampled {
+        return Err("snapshot history appearance states a live token".into());
+    }
     let Some(object) = fact.object else {
-        return if txn
-            .sampled_history_origin
-            .is_some_and(|origin| turn <= origin)
-            && fact.face_down.is_none()
-            && fact.transforms == 0
-        {
+        return if sampled && fact.face_down.is_none() && fact.transforms == 0 {
             Ok(())
         } else {
             Err("snapshot history appearance has no object identity".into())
@@ -1701,7 +1707,7 @@ fn read_history(
     })
 }
 fn history_matches(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     event: &HistoryEvent,
     record: &HistoryRecord,
     context: &HistoryContext<'_>,
@@ -1712,17 +1718,18 @@ fn history_matches(
         face: CardFace::Front,
         ..id
     };
+    let identity = |r: &Ref| {
+        (r == &Ref::Source)
+            .then_some(context.source.map(same_incarnation))
+            .flatten()
+    };
+    let characteristic = |atom: &Atom, characteristics: &Characteristics| {
+        atom.matches_characteristics(characteristics) == Some(true)
+    };
     let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
-        triggers::predicate_holds(
-            filter,
-            object.map(same_incarnation),
-            &|r| {
-                (r == &Ref::Source)
-                    .then_some(context.source.map(same_incarnation))
-                    .flatten()
-            },
-            &|atom| atom.matches_characteristics(characteristics) == Some(true),
-        )
+        triggers::predicate_holds(filter, object.map(same_incarnation), &identity, &|atom| {
+            characteristic(atom, characteristics)
+        })
     };
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
         holds(filter, appearance.object, &appearance.characteristics)
@@ -1766,7 +1773,18 @@ fn history_matches(
         ) => {
             zone_matches(*from, *prior, actor)
                 && zone_matches(*to, *current, actor)
-                && appearance_holds(object, appearance)
+                && triggers::predicate_holds(
+                    object,
+                    appearance.object.map(same_incarnation),
+                    &identity,
+                    // CR 111.1, 111.7: a token that left is still known as one.
+                    &|atom| match atom {
+                        Atom::NotToken => {
+                            !(appearance.token || txn.is_token_card(appearance.components()))
+                        }
+                        atom => characteristic(atom, &appearance.characteristics),
+                    },
+                )
         }
         (
             HistoryEvent::CombatDeclaration {
