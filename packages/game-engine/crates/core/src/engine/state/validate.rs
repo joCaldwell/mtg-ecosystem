@@ -489,7 +489,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("turn phase schedule invariant".into());
     }
-    s.rules.turn_order.validate(&s.rules.turn)?;
+    (s.rules.turn_order).validate(&s.rules.turn, s.rules.turn_owner)?;
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
     let passes_unique = {

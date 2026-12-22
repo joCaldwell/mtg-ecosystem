@@ -210,9 +210,14 @@ impl TurnOrder {
             }
         }
     }
-    pub(in crate::engine) fn validate(&self, turn: &TurnState) -> Result<(), String> {
+    pub(in crate::engine) fn validate(
+        &self,
+        turn: &TurnState,
+        owner: PlayerId,
+    ) -> Result<(), String> {
         let ids: BTreeSet<_> = self.waiting.iter().map(|turn| turn.id).collect();
         if self.pass_from.0 >= 4
+            || turn.extra.is_none() && self.pass_from != owner
             || self.waiting.iter().any(|turn| turn.player.0 >= 4)
             || ids.len() != self.waiting.len()
             || turn.extra.is_some_and(|id| ids.contains(&id))
@@ -367,7 +372,9 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
         // CR 614.10a, 800.4k: a skipped turn never would have begun, so
         // nothing that lasts until it ends.
         if turn.skipped {
-            skipped.push(turn.part());
+            if txn.is_live(turn.player) {
+                skipped.push(turn.part());
+            }
             continue;
         }
         began.retain(|before| *before != turn.player);

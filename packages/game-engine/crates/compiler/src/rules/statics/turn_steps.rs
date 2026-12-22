@@ -115,7 +115,7 @@ pub(super) fn extra_turn_skip(
         || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
         || !matches!(
             &*replacement.replace,
-            ast::ReplacementInstructionReplace::Skip(_)
+            ast::ReplacementInstructionReplace::Skip(skip) if skip.after.is_none()
         )
     {
         return Err(gap("replacement:begin-time:qualifier"));
