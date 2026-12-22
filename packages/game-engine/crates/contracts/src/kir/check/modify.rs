@@ -811,8 +811,8 @@ impl Walk<'_, '_> {
     /// installs on its captured recipients. Layer 4 adds artifact, or
     /// animates (creature, optionally artifact, with fixed creature
     /// subtypes) or grants every creature type. An animation sets both base
-    /// stats, except an ability's own source that becomes an artifact
-    /// creature with its printed stats (CR 208.3, 301.7b).
+    /// stats, except an ability's own source or an announced Vehicle that
+    /// becomes an artifact creature with its printed stats (CR 208.3, 301.7b).
     fn audit_characteristic_set(
         &self,
         what: &SetExpr,
@@ -833,13 +833,18 @@ impl Walk<'_, '_> {
         }
         let ability_source = matches!(self.env.context, Context::Activated | Context::Triggered)
             && *what == SetExpr::source();
-        let creature_target = match what {
+        let (creature_target, vehicle_target) = match what {
             SetExpr::One {
                 object: Ref::Target { slot },
-            } => self.creature_target(*slot)?,
-            _ => false,
+            } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
+            _ => (false, false),
         };
-        self.characteristic_values(changes, until, creature_target, ability_source)?;
+        self.characteristic_values(
+            changes,
+            until,
+            creature_target,
+            ability_source || vehicle_target,
+        )?;
         if self.spell_target(what)? {
             // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
             // the stack and carries to the permanent it becomes; a later
@@ -912,7 +917,7 @@ impl Walk<'_, '_> {
         changes: &[Change],
         until: &Until,
         creature_target: bool,
-        ability_source: bool,
+        printed_stats: bool,
     ) -> Result<(), KirError> {
         let mut animation = None;
         let mut subtypes = None;
@@ -1014,8 +1019,7 @@ impl Walk<'_, '_> {
         // CR 205.1a-b, 205.3d: creature subtypes belong to an animation or
         // to an announced creature ("becomes a blue Frog").
         let both_stats = matches!(base, Some((Some(_), Some(_))));
-        let crew =
-            ability_source && animation == Some(true) && subtypes.is_none() && base.is_none();
+        let crew = printed_stats && animation == Some(true) && subtypes.is_none() && base.is_none();
         if (subtypes.is_some() && animation.is_none() && !creature_target)
             || (animation.is_some() && !both_stats && !crew)
             // One effect's grants and its ability loss apply together in

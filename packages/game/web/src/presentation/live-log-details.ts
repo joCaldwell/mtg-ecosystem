@@ -341,7 +341,11 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
   switch (did.what) {
     case 'exiled': return ['exiled ', some(noun(cards, 'card'))];
     case 'returned': return ['returned ', some(noun(cards, 'card')), ' to hand'];
-    case 'library': return ['put ', some(noun(cards, 'card')), ' into the library'];
+    case 'library': {
+      // CR 401.7: a depth they all share is said, in the words of their own lines.
+      const deep = group.every((e) => e.did!.words?.[0] === did.words?.[0]) ? /^ was put (.+ from the top)$/.exec(String(did.words?.[0]))?.[1] : undefined;
+      return ['put ', some(noun(cards, 'card')), deep ? ` ${deep}` : ' into the library'];
+    }
     case 'battlefield': return ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
     case 'control': return acted((x, each) => ['gained control of ', card(noun(cards, 'permanent'), x, each)], 'gained control of permanents');
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
