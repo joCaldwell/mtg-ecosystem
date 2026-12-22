@@ -276,26 +276,20 @@ impl Drop for CallLease<'_> {
     }
 }
 fn reply_matches(command: &WorkerCommand, reply: &WorkerReply) -> bool {
-    matches!(
-        (command, reply),
-        (_, WorkerReply::Error { .. })
-            | (
-                WorkerCommand::Submit { .. } | WorkerCommand::CancelQueued { .. },
-                WorkerReply::Submission { .. }
-            )
-            | (WorkerCommand::Advance, WorkerReply::Advanced { .. })
-            | (WorkerCommand::Page { .. }, WorkerReply::Page { .. })
-            | (
-                WorkerCommand::Execution { .. },
-                WorkerReply::Execution { .. }
-            )
-            | (WorkerCommand::Clock { .. }, WorkerReply::Clocked { .. })
-            | (
-                WorkerCommand::Autopilot { .. },
-                WorkerReply::Autopilot { .. }
-            )
-            | (WorkerCommand::Shutdown, WorkerReply::Stopped)
-    )
+    // By command, so a new one can't be left out: an unmatched reply stops the game.
+    matches!(reply, WorkerReply::Error { .. })
+        || match command {
+            WorkerCommand::Submit { .. } | WorkerCommand::CancelQueued { .. } => {
+                matches!(reply, WorkerReply::Submission { .. })
+            }
+            WorkerCommand::Advance => matches!(reply, WorkerReply::Advanced { .. }),
+            WorkerCommand::Page { .. } => matches!(reply, WorkerReply::Page { .. }),
+            WorkerCommand::Execution { .. } => matches!(reply, WorkerReply::Execution { .. }),
+            WorkerCommand::Clock { .. } => matches!(reply, WorkerReply::Clocked { .. }),
+            WorkerCommand::Autopilot { .. } => matches!(reply, WorkerReply::Autopilot { .. }),
+            WorkerCommand::Board => matches!(reply, WorkerReply::Board { .. }),
+            WorkerCommand::Shutdown => matches!(reply, WorkerReply::Stopped),
+        }
 }
 impl WorkerProcess {
     pub async fn spawn(

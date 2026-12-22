@@ -89,7 +89,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    casting, with staged sources dimmed in place and stacks intact. Stops govern
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
    library orders, Brainstorm's put-back, inspected sets and picks among cards in
-   a library, graveyard or exile under 5 cards, in
+   a library, graveyard or exile under 5 cards (a
+   live look counts every card it shows, dimming those not on offer, and
+   waits to be answered even with none on offer), in
    both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
    blurred table: View table or Esc hides the stage with its draft kept, one
    card submits from the bar, more than 3 rows (or 3 too wide) pick from a menu. Core's
@@ -108,7 +110,8 @@ format-1 sessions migrate or restart explicitly, never misread).
    event list; Dice and Concede await client support.
 4. **Rules on from a board.** A board built by hand starts a new game with the
    rules on; the playtest stays as it was. Switching the rules off ends that game,
-   then opens the playtest. While rules are on nothing is placed or
+   then opens the playtest: as it was, or with the game's board taken as one undo
+   step once the player has seen all it can't hold. While rules are on nothing is placed or
    cast by hand. Free-text counters load. Hand-set power/toughness and any other
    fact the engine can't take are refused, all at once, never guessed.
 

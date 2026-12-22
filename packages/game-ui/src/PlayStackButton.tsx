@@ -153,14 +153,13 @@ function PreviewRow({ card, count }: { card: PlayCard; count: number }) {
   // Art that fails to load, asked again, gives way to the face's image.
   const [failed, setFailed] = useState(false);
   const retry = useRetry(() => setFailed(true));
-  const art = failed || settings.textCards ? null : card.face.art, line = stackLine(card), info = card.onStack;
-  const arrow = info?.targets?.length && !info.modes && info.lines?.[0] !== 'Copy';
+  const art = failed || settings.textCards ? null : card.face.art, info = card.onStack;
   return <>
     <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} name={card.face.name} onError={art ? retry.error : undefined}
       className={`${styles.thumb} ${info?.ability ? styles.round : ''}`} />
     <span className={styles.text}>
       <b className={styles.name}>{stackName(card)}{count > 1 && ` · ×${count}`}</b>
-      <span className={styles.sub}>{owned(card)}{line && <>{arrow ? ' ' : ' · '}{line}</>}{info?.casting && ` · ${info.casting}`}</span>
+      <span className={styles.sub}>{stackLine(card, owned(card)) ?? owned(card)}{info?.casting && ` · ${info.casting}`}</span>
     </span>
   </>;
 }

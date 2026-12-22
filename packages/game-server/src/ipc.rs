@@ -3,8 +3,8 @@ use crate::start::{MAX_START_BYTES, MatchStart};
 pub use crate::worker::WorkerIdentity;
 use crate::{
     protocol::{
-        AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution, ExecutionStatus,
-        SubmissionResult,
+        AutopilotRequest, AutopilotResult, BoardAnswer, CommandEnvelope, CommandExecution,
+        ExecutionStatus, SubmissionResult,
     },
     worker::{ClockControl, Worker},
 };
@@ -26,13 +26,33 @@ pub const TASKS_MAX: u64 = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkerCommand {
-    Submit { seat: u8, request: CommandEnvelope },
-    CancelQueued { seat: u8, request: CommandEnvelope },
+    Submit {
+        seat: u8,
+        request: CommandEnvelope,
+    },
+    CancelQueued {
+        seat: u8,
+        request: CommandEnvelope,
+    },
     Advance,
-    Page { seat: u8, after: u64, limit: u32 },
-    Execution { seat: u8, command_id: String },
-    Clock { control: ClockControl },
-    Autopilot { seat: u8, request: AutopilotRequest },
+    Page {
+        seat: u8,
+        after: u64,
+        limit: u32,
+    },
+    Execution {
+        seat: u8,
+        command_id: String,
+    },
+    Clock {
+        control: ClockControl,
+    },
+    Autopilot {
+        seat: u8,
+        request: AutopilotRequest,
+    },
+    /// The running game as a board, hidden cards and all; the operator's only.
+    Board,
     Shutdown,
 }
 impl WorkerCommand {
@@ -118,6 +138,9 @@ pub enum WorkerReply {
     },
     Execution {
         execution: Option<CommandExecution>,
+    },
+    Board {
+        answer: Box<BoardAnswer>,
     },
     Stopped,
     Error {
@@ -490,6 +513,15 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 Err(reason) => failure(&reason),
             }
         }
+        // A refusal stops nothing: the game goes on whatever the export says.
+        WorkerCommand::Board => match worker.board() {
+            Ok(answer) => WorkerReply::Board {
+                answer: Box::new(answer),
+            },
+            Err(_) => WorkerReply::Error {
+                code: WorkerErrorCode::InvalidRequest,
+            },
+        },
         WorkerCommand::Shutdown => match worker.flush_clock(Instant::now()) {
             Ok(()) => WorkerReply::Stopped,
             Err(reason) => failure(&reason),
