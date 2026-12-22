@@ -291,8 +291,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual([blood?.name, blood?.image], ['Blood Token', art]);
   assert.equal(passed({ oracle_id: grantor.oracle_id, source_oracle_id: 'two-faced', names: ['Night'] })?.name, 'Night');
   // CR 709.5: a Room with both doors locked has no name.
-  const door = { ...face, type_line: 'Enchantment — Room' }, room = { ...grantor, oracle_id: 'room', faces: [{ ...door, name: 'Attic' }, { ...door, name: 'Cellar' }] };
-  assert.equal(departedSource({ oracle_id: 'room', names: [] }, printedCards({ ...metadata, cards: [room] }), route)?.name, 'Locked Room');
+  const locked = { ...grantor, oracle_id: 'room', faces: ['Attic', 'Cellar'].map((name) => ({ ...face, name, type_line: 'Enchantment — Room' })) };
+  assert.equal(departedSource({ oracle_id: 'room', names: [] }, printedCards({ ...metadata, cards: [locked] }), route)?.name, 'Locked Room');
   // An emblem's trigger is named by the card that made the emblem, never by its text.
   assert.equal(departedSource({ oracle_id: '', emblem: 'Lose 2 life.' }, printedCards(metadata), route, [{ owner: 0, creator: grantor.oracle_id, abilities: ['Lose 2 life.'] }])?.name, `${face.name} emblem`);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
