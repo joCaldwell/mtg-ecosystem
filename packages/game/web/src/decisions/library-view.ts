@@ -86,6 +86,19 @@ export function libraryCards(view: { readonly objects: readonly { readonly handl
 /** A look with no card it may take: core still asks, and the cards are shown. */
 export const emptyLook = (request: Decision): boolean => request.reason.reason === 'choose_inspected' && !request.candidates.length;
 
+/** The privately looked-at cards a resolving effect's offer to cast is over
+ * (CR 608.2g), the library's or else another player's hand: all shown, those
+ * not offered dimmed. The offer is a decline beside its plays, alone once no
+ * card may be cast. None when a card it offers is elsewhere, as cascade's. */
+export function castPool(request: Decision, view: Parameters<typeof libraryCards>[0] & { readonly viewer: number }, shown: (handle: string) => boolean): readonly string[] {
+  const offered = request.candidates.flatMap((c) => c.candidate === 'action' && 'card' in c.action ? [c.action.card] : []);
+  if (request.reason.reason !== 'optional_effect' || !request.candidates.some((c) => c.candidate === 'flag' && c.flag === 'decline')
+    || request.candidates.length !== offered.length + 1) return [];
+  const theirs = view.objects.filter((o) => o.zone.zone === 'hand' && o.owner !== view.viewer && shown(o.handle));
+  const hand = new Set(theirs.map((o) => o.owner)).size === 1 ? theirs.map((o) => o.handle) : [];
+  return [libraryCards(view, shown), hand].find((pool) => pool.length && offered.every((id) => pool.includes(id))) ?? [];
+}
+
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. `piled`: the
  * card sits in a library, graveyard, exile or another player's revealed hand;

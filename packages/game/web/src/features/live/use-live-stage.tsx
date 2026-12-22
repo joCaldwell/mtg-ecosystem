@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CenterStage, Gallery, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
+import { castPool, emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
 import { askedPrompt, detailNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
@@ -105,9 +105,11 @@ export function useLiveStage({
   const allPiles = useMemo(() => [...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])], [model]);
   const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
   const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
+  // Cards looked at for an offer to cast open in the Gallery, however few.
+  const pooled = useMemo(() => asked ? castPool(asked, view, (id) => !!cardAt(id)) : [], [asked, view, cards]);
   const galleryIds = useMemo(() => {
     if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
-    const seen = new Set<string>(emptyLook(asked) ? libraryCards(view, (id) => !!cardAt(id)) : []);
+    const seen = new Set<string>(emptyLook(asked) ? libraryCards(view, (id) => !!cardAt(id)) : pooled);
     for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
       if (id && !reachable.has(id) && cardAt(id)) seen.add(id);
@@ -145,9 +147,10 @@ export function useLiveStage({
     const shown = !pile && !hand ? galleryIds.map((id) => cardAt(id)!)
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
-    if (!searching && galleryIds.length < GALLERY_FROM && !(home.endsWith('library') && shown.length >= GALLERY_FROM)) return null;
+    if (!searching && !pooled.length && galleryIds.length < GALLERY_FROM && !(home.endsWith('library') && shown.length >= GALLERY_FROM)) return null;
     const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
-    return { title: pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : 'Cards', noun: pile ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+    const looked = pooled.length > 0 && home.endsWith('library');
+    return { title: looked ? 'Cards you looked at' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : 'Cards', noun: pile && !looked ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
   }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
@@ -175,7 +178,7 @@ export function useLiveStage({
 
   return {
     shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage,
-    pileTitle, browsed, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
+    pileTitle, browsed, pooled, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
   };
 }
 

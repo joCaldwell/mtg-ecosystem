@@ -289,11 +289,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const offered = (handle: string) => pick?.options.filter((option) => option.handle === handle) ?? [];
   const galleryOnRef = useRef(false);
   /** A click offering these options: one completes a single pick; otherwise
-   * the draft takes the next pick core allows, or gives one back. */
-  function take(options: readonly TableOption[]) {
+   * the draft takes the next pick core allows, or gives one back. `worded`: a
+   * bar button that says what it does, not a card. */
+  function take(options: readonly TableOption[], worded = false) {
     if (!asked || !pick) return;
-    // In the Gallery a single pick is drafted too, and confirmed.
-    if ((pick.single && !galleryOnRef.current) || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
+    // In the Gallery a single card picked is drafted too, and confirmed.
+    if ((pick.single && (!galleryOnRef.current || worded)) || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
     // A single pick in the Gallery: another card takes the slot, the same one gives it back.
     const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : targetSlots(asked, explanation) ? state.armed : null);
     if (next) draftStep({ picks: next, focus: null, armed: null });
