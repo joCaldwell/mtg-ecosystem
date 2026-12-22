@@ -118,6 +118,14 @@ pub(crate) fn bulk_artifact(
     (artifact, decks)
 }
 
+/// The pinned fixture source of each Oracle ID, for `witness_catalog`.
+macro_rules! fixture_cards {
+    ($($id:literal),* $(,)?) => {
+        &[$(include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))),*]
+    };
+}
+pub(super) use fixture_cards;
+
 /// Exact pinned card source lowered whole into one catalog.
 pub(crate) fn witness_catalog(raws: &[&str]) -> Catalog {
     let mut definitions: Vec<_> = raws
@@ -257,15 +265,12 @@ mod tests {
 
     #[test]
     fn a_legendary_vehicle_commands_a_deck_of_its_colour_identity() {
-        macro_rules! c {
-            ($($id:literal),*) => { &[$(include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))),*] };
-        }
-        let cat = witness_catalog(c!(
+        let cat = witness_catalog(fixture_cards![
             "73b3682f-396a-4ebe-aaac-6ce3ee36283a",
             "de2440de-e948-4811-903c-0bbe376ff64d",
             "05d24b0c-904a-46b6-b42a-96a4d91a0dd4",
             "bc71ebf6-2056-41f7-be35-b2e5c34afa99"
-        ));
+        ]);
         let v: &[DeckRow] = &[
             ("Weatherlight", DeckRole::Commander, 1),
             ("Wastes", DeckRole::Main, 99),

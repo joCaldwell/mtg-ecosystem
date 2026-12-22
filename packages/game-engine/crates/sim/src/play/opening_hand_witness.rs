@@ -1,5 +1,5 @@
 //! CR 103.6a opening-hand Leyline witnesses (seeds 332 and 31 pinned on deck order).
-use super::capacity_witness::{DeckRow, bulk_artifact, witness_catalog};
+use super::capacity_witness::{DeckRow, bulk_artifact, fixture_cards, witness_catalog};
 use super::*;
 use mtg_contracts::{Definition, OpeningHandAction, bulk_catalog::BulkArtifact};
 use mtg_core::testkit::{assert_recoverable, assert_recoverable_pending};
@@ -27,28 +27,23 @@ const LEYLINES: [&str; 8] = [
 pub(super) type Staged = (BulkArtifact, [Vec<DynamicDeckEntry>; 4]);
 
 fn artifact(edit: impl Fn(&mut Definition)) -> Staged {
-    macro_rules! c {
-        ($id:literal) => {
-            include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-        };
-    }
-    let mut cat = witness_catalog(&[
-        c!("d89bd776-8489-4c34-94ea-db1b088d9379"),
-        c!("4f597675-0f6d-438c-990c-337171927a5e"),
-        c!("971f7b30-0088-4e12-bc1a-262acc7f5f90"),
-        c!("9dc65ffe-17fc-4280-b4bd-78073ac7e12b"),
-        c!("1197a595-3afc-4f18-b868-bbb096771922"),
-        c!("997478aa-b790-4269-a626-abf0cb30fea0"),
-        c!("bb87ec08-bb1b-43d8-8809-92904cbba685"),
-        c!("2608df54-dfbe-417d-aef5-49afbdfb03da"),
-        c!("cbf2b19e-32a3-489f-9979-ba2748c52845"),
-        c!("2bda1fb1-528c-4e66-89f1-bb1a85e9181e"),
-        c!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
-        c!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8"),
-        c!("bc71ebf6-2056-41f7-be35-b2e5c34afa99"),
-        c!("b2c6aa39-2d2a-459c-a555-fb48ba993373"),
-        c!("b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6"),
-        c!("a3fb7228-e76b-4e96-a40e-20b5fed75685"),
+    let mut cat = witness_catalog(fixture_cards![
+        "d89bd776-8489-4c34-94ea-db1b088d9379",
+        "4f597675-0f6d-438c-990c-337171927a5e",
+        "971f7b30-0088-4e12-bc1a-262acc7f5f90",
+        "9dc65ffe-17fc-4280-b4bd-78073ac7e12b",
+        "1197a595-3afc-4f18-b868-bbb096771922",
+        "997478aa-b790-4269-a626-abf0cb30fea0",
+        "bb87ec08-bb1b-43d8-8809-92904cbba685",
+        "2608df54-dfbe-417d-aef5-49afbdfb03da",
+        "cbf2b19e-32a3-489f-9979-ba2748c52845",
+        "2bda1fb1-528c-4e66-89f1-bb1a85e9181e",
+        "5b2364d7-a811-4595-a1b4-224c70555ffa",
+        "19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8",
+        "bc71ebf6-2056-41f7-be35-b2e5c34afa99",
+        "b2c6aa39-2d2a-459c-a555-fb48ba993373",
+        "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
+        "a3fb7228-e76b-4e96-a40e-20b5fed75685",
     ]);
     for d in &mut cat.definitions {
         edit(d);

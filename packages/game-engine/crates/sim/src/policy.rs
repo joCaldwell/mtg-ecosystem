@@ -229,9 +229,10 @@ struct PaymentAttempt {
     announced_cost: Option<ManaCost>,
     turn: u64,
     failed: [Vec<PaymentAction>; 4],
-    /// CR 734.1: casts chosen from a resolving instruction this turn. The
-    /// same one is offered again only once it was reversed.
-    resolution_casts: Vec<Action<Viewer>>,
+    /// CR 734.1: each seat's casts chosen from a resolving instruction this
+    /// turn. The same one is offered again only once it was reversed, and the
+    /// reversal can give the card a new handle.
+    resolution_casts: [Vec<PaymentAction>; 4],
 }
 impl PaymentAttempt {
     fn next_priority(&mut self, view: &mtg_core::PermittedView) {
@@ -242,13 +243,19 @@ impl PaymentAttempt {
         if self.turn != view.turn.number {
             self.turn = view.turn.number;
             self.failed.iter_mut().for_each(Vec::clear);
-            self.resolution_casts.clear();
+            self.resolution_casts.iter_mut().for_each(Vec::clear);
         }
     }
 
-    /// Whether a resolving instruction's cast has not been tried this turn.
-    fn untried(&self, candidate: &Candidate<Viewer>) -> bool {
-        !matches!(candidate, Candidate::Action { action } if self.resolution_casts.contains(action))
+    /// Whether an optional effect's object can be chosen, or its cast is of a
+    /// card the view identifies and has not been tried this turn.
+    fn untried(&self, view: &mtg_core::PermittedView, candidate: &Candidate<Viewer>) -> bool {
+        match candidate {
+            Candidate::Object { .. } => true,
+            _ => resolution_cast(view, candidate).is_some_and(|cast| {
+                !self.resolution_casts[usize::from(view.viewer.0)].contains(&cast)
+            }),
+        }
     }
 
     fn abandoned(&mut self, player: PlayerId) {
@@ -294,8 +301,9 @@ impl<'a> Strategy<'a> {
     }
 }
 impl PolicyMemory {
-    /// An external agent selected the priority action. Discard plans and
-    /// exclusions associated with the previous announcement.
+    /// An external agent selected the priority action, or a resolving
+    /// instruction's cast begins. Discard plans and exclusions associated with
+    /// the previous announcement.
     pub fn external_priority(&mut self, view: &mtg_core::PermittedView) {
         self.payment.next_priority(view);
         self.mana_plan.clear();
@@ -508,9 +516,8 @@ impl Strategy<'_> {
             (Reason::OptionalEffect, Shape::Pick { slots, .. })
                 if slots.first().is_some_and(|slot| {
                     slot.allowed.iter().any(|i| {
-                        d.candidate(*i).is_ok_and(|candidate| {
-                            optional_object(candidate) && self.memory.payment.untried(candidate)
-                        })
+                        d.candidate(*i)
+                            .is_ok_and(|candidate| self.memory.payment.untried(v, candidate))
                     })
                 }) =>
             {
@@ -519,14 +526,16 @@ impl Strategy<'_> {
                     .iter()
                     .copied()
                     .find(|i| {
-                        d.candidate(*i).is_ok_and(|candidate| {
-                            optional_object(candidate) && self.memory.payment.untried(candidate)
-                        })
+                        d.candidate(*i)
+                            .is_ok_and(|candidate| self.memory.payment.untried(v, candidate))
                     })
                     .ok_or("missing optional object")?;
                 let chosen = d.candidate(index)?;
-                if let Candidate::Action { action } = chosen {
-                    self.memory.payment.resolution_casts.push(action.clone());
+                if let Some(cast) = resolution_cast(v, chosen) {
+                    self.memory.external_priority(v);
+                    self.memory.payment.resolution_casts[usize::from(v.viewer.0)]
+                        .push(cast.clone());
+                    self.memory.payment.action = Some(cast);
                 }
                 d.pick_one(chosen)?
             }
@@ -1439,16 +1448,23 @@ impl Strategy<'_> {
     }
 }
 
-/// An optional effect's object, or a spell a resolving instruction lets the
-/// player cast (CR 608.2g).
-fn optional_object(candidate: &Candidate<Viewer>) -> bool {
-    matches!(
-        candidate,
-        Candidate::Object { .. }
-            | Candidate::Action {
-                action: Action::Cast { .. }
-                    | Action::CastBackFace { .. }
-                    | Action::CastFused { .. },
-            }
-    )
+/// The spell a resolving instruction lets the player cast (CR 608.2g), by the
+/// card the view identifies.
+fn resolution_cast(
+    view: &mtg_core::PermittedView,
+    candidate: &Candidate<Viewer>,
+) -> Option<PaymentAction> {
+    use mtg_contracts::CardFace;
+    let Candidate::Action { action } = candidate else {
+        return None;
+    };
+    let (card, face) = match action {
+        Action::Cast { card } => (card, CardFace::Front),
+        Action::CastBackFace { card } => (card, CardFace::Back),
+        Action::CastFused { card } => (card, CardFace::Fused),
+        _ => return None,
+    };
+    let object = view.objects.iter().find(|object| &object.handle == card)?;
+    let id = object.values_oracle_id();
+    (!id.is_empty()).then(|| PaymentAction::Cast(id.to_owned(), object.zone, face))
 }

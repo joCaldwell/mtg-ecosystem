@@ -1,5 +1,5 @@
 //! CR 103.6b opening-hand reveal witnesses (seeds 278 and 316 pinned on deck order).
-use super::capacity_witness::{DeckRow, bulk_artifact, witness_catalog};
+use super::capacity_witness::{DeckRow, bulk_artifact, fixture_cards, witness_catalog};
 use super::opening_hand_witness::{
     Staged, Table, battlefield, hand, name, named, none, offered_names, opening_actions,
 };
@@ -17,20 +17,15 @@ const REVEALS: [&str; 3] = [FORGE, TANGLE, SPHINX];
 fn printed() -> &'static Staged {
     static S: OnceLock<Staged> = OnceLock::new();
     S.get_or_init(|| {
-        macro_rules! c {
-            ($id:literal) => {
-                include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-            };
-        }
-        let cat = witness_catalog(&[
-            c!("d89bd776-8489-4c34-94ea-db1b088d9379"),
-            c!("0aedf049-db6b-420e-80e7-591ed38d4fba"),
-            c!("2a521811-7106-4531-b69c-631e207b8988"),
-            c!("d1108bd1-87b2-4795-9690-54ff4504e04f"),
-            c!("bc71ebf6-2056-41f7-be35-b2e5c34afa99"),
-            c!("b2c6aa39-2d2a-459c-a555-fb48ba993373"),
-            c!("b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6"),
-            c!("a3fb7228-e76b-4e96-a40e-20b5fed75685"),
+        let cat = witness_catalog(fixture_cards![
+            "d89bd776-8489-4c34-94ea-db1b088d9379",
+            "0aedf049-db6b-420e-80e7-591ed38d4fba",
+            "2a521811-7106-4531-b69c-631e207b8988",
+            "d1108bd1-87b2-4795-9690-54ff4504e04f",
+            "bc71ebf6-2056-41f7-be35-b2e5c34afa99",
+            "b2c6aa39-2d2a-459c-a555-fb48ba993373",
+            "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
+            "a3fb7228-e76b-4e96-a40e-20b5fed75685",
         ]);
         let mut deck: Vec<DeckRow> = vec![("Kyodai, Soul of Kamigawa", DeckRole::Commander, 1)];
         deck.extend(REVEALS.map(|n| (n, DeckRole::Main, 1)));
