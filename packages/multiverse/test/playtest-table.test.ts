@@ -893,6 +893,15 @@ test("a deck given to an opponent is dealt anew for each game, its left-out card
   assert.deepEqual(toRemember(f, recalled(f, saved, {}), saved), saved, "a deck not dealt yet is still remembered");
 });
 
+test("a card left out of a bot's dealt hand is replaced from the top of its library, and each row says whose card it is", () => {
+  const view = table([object("mine", "walker"), object("own", "land", { owner: 2, controller: 2 })], { hand: ["mine"], library: ["own"] }, [opponent(1), opponent(2, { deck: { id: 2, name: "Bot" } as never })]);
+  const deals = dealt(1, ["land", "walker", "sorcery", "creature"]), [, out] = deals[1].hand, choices = { ...NO_CHOICES, modes: { 1: "bot" as const }, deals };
+  const cardsOf = (removed: string[]) => { const { hand, library } = (boardStart(view.session, {}, { ...choices, removed: new Set(removed) }).seats[1] as any).playing; return [hand, library].map((zone) => zone.map((c: any) => c.oracle_id)); };
+  assert.deepEqual([cardsOf([out!.handle]), cardsOf([])], [[["land", "sorcery"], ["creature"]], [["land", "walker"], ["sorcery", "creature"]]]);
+  const rows = (picked: Parameters<typeof fixRows>[1]) => fixRows(view, picked, [out!.handle, "own", "mine"].map((card) => ({ at: { card }, code: "card_not_supported" })) as never).map((x) => x.from?.name);
+  assert.deepEqual([rows(choices), rows({ ...choices, modes: {} })], [[undefined, "Opponent 1, Elves", "Opponent 2, Bot"], [undefined, "Opponent 1", "Opponent 2"]], "with the deck once several bots have one");
+});
+
 test("a game's board goes back into the playtest: one just begun there and back is the same, and a played one keeps what it can and names the rest", () => {
   const { view, f } = midGame(), choices = { ...NO_CHOICES, removed: new Set(["spare"]), adventure: { trip: false } };
   Object.assign(f.objects, { heron: object("heron", "creature", { covered: ["king"], timestamp: 10 }), king: object("king", "walker", { role: "commander", cast_count: 1 }), z: object("z", "land"), y: object("y", "land") });

@@ -8,6 +8,7 @@ import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
 import { fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { ByOwner } from "./ByOwner.tsx";
 import { FixAllList } from "./FixAll.tsx";
 import { playerState, seatName } from "./playModel.ts";
 import { recalled, toRemember } from "./rulesMemory.ts";
@@ -265,16 +266,16 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
       {listed ? <Group title={fixAllLabel}>
         <FixAllList plan={plan} disabled={busy || launching || checking} onApply={applyAll} onCancel={() => { cancelled.current = true; setListing(false); }} />
       </Group> : rows.length > 0 && <Group title="Fix first" action={planned &&
-        <Button ref={fixAllButton} size="sm" disabled={busy || launching || checking} onClick={() => setListing(true)}>{fixAllLabel}</Button>}><ol className={styles.list}>
-        {rows.map((row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
-          onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)} />)}
-      </ol></Group>}
-      {kept.length > 0 && <Group title="For this game only"><ul className={styles.list}>
-        {kept.map(({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>
+        <Button ref={fixAllButton} size="sm" disabled={busy || launching || checking} onClick={() => setListing(true)}>{fixAllLabel}</Button>}><ByOwner all={rows}>
+        {(row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
+          onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)} />}
+      </ByOwner></Group>}
+      {kept.length > 0 && <Group title="For this game only"><ByOwner all={kept}>
+        {({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>
           <span className={styles.words}><b>{name}</b><span>{what}</span></span>
           <Button size="sm" aria-label={`Undo: ${name}, ${what.toLowerCase()}`} disabled={launching} onClick={() => setHeld(undo)}>Undo</Button>
-        </li>)}
-      </ul></Group>}
+        </li>}
+      </ByOwner></Group>}
       {f.opponents.length > 0 && <Group title="Opponents"><ul className={styles.list}>{liveSeats(f).slice(1).map(opponent)}</ul></Group>}
       <Group title="This turn">
         <div className={styles.seat}>

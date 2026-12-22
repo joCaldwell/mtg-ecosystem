@@ -10,6 +10,10 @@
 .group h3 { margin: 0; color: var(--game-faint); font-size: var(--game-panel-meta); font-weight: 500; }
 .list { display: grid; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
 
+/* Whose the cards under it are. */
+.owner { margin: 0; padding: var(--s-5) var(--s-4) var(--s-3); color: var(--game-text); font-size: var(--game-panel-meta); font-weight: 600; overflow-wrap: anywhere; }
+.owner:first-child { padding-block-start: 0; }
+
 .row { display: grid; border-radius: var(--r-md); background: var(--game-panel-tile); }
 .about {
   display: flex;

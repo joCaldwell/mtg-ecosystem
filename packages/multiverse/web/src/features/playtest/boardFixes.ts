@@ -1,7 +1,7 @@
 import { predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { dealtCards, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { dealtCards, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
 import { commanderIn, counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
@@ -33,9 +33,12 @@ interface Answer {
   /** Cards to tick, any number of them, beside the fixes. */
   pick?: { cards: { id: string; name: string }[]; choose: (ids: string[]) => Fix };
 }
+/** Whose card it is, if not yours. */
+export interface Owner { seat: number; name: string }
 export interface FixRow extends Answer {
   key: string;
   title: string;
+  from?: Owner;
   /** The table's object it is about, if the playtest has it. */
   card?: string;
   /** The playtest seat it is about. */
@@ -68,6 +71,20 @@ function nameIn(view: PlaytestView): (id: string) => string {
     const top = permanentOf(f, id);
     return top === id || !f.objects[id]!.face_down ? name(id) : f.objects[top]!.controller ? "Face-down card" : `${name(id)} (face down)`;
   };
+}
+/** A card's owner as the table names them, with the deck once several bots have one. */
+function ownerOf(view: PlaytestView, choices: BoardChoices, id: string): { from?: Owner } {
+  const f = view.session.frame, inDeal = Object.entries(choices.deals).find(([, deal]) => dealtCards(deal).some((card) => card.handle === id));
+  const seat = f.objects[id]?.owner ?? Number(inDeal?.[0] ?? 0);
+  if (!seat) return {};
+  const deck = (n: number) => seatMode(f, n, choices) === "bot" ? (f.opponents[n - 1]!.deck ?? choices.deals[n]?.deck)?.name : undefined;
+  const several = liveSeats(f).slice(1).filter(deck).length > 1;
+  return { from: { seat, name: several && deck(seat) ? `${seatName(view, seat)}, ${deck(seat)}` : seatName(view, seat) } };
+}
+/** Your things first, then each other player's under their name. */
+export function byOwner<T extends { from?: Owner }>(all: readonly T[]): { from: Owner | undefined; mine: T[] }[] {
+  const seats = [...new Set(all.map(({ from }) => from?.seat ?? 0))].sort((a, b) => a - b);
+  return seats.map((seat) => { const mine = all.filter(({ from }) => (from?.seat ?? 0) === seat); return { from: mine[0]!.from, mine }; });
 }
 /** Cards by name; those that share one say whose they are, then which. */
 function toTick(view: PlaytestView, ids: readonly string[]): { id: string; name: string }[] {
@@ -333,16 +350,16 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
   const whole = top && f.objects[top]?.covered && (top !== id && edits || fixes.length === 1 && fixes[0]!.choose);
   return {
     key: JSON.stringify([id ?? at, code]), title: id ? obj ? nameIn(view)(id) : dealt ?? "A card" : seat !== null ? seatName(view, seat) : "This table",
-    ...(obj ? { card: top! } : {}), ...(seat !== null ? { seat } : {}),
+    ...(id ? ownerOf(view, choices, id) : {}), ...(obj ? { card: top! } : {}), ...(seat !== null ? { seat } : {}),
     ...(whole ? apart(top, answer.reason) : answer),
   };
 }
-/** Each refusal's row once. A card that can only be left out is one row, however
+/** Each refusal's row once, your cards' first. A card that can only be left out is one row, however
  * many reasons it has. */
 export function fixRows(view: PlaytestView, choices: BoardChoices, refusals: readonly BoardRefusal[]): FixRow[] {
   const rows = refusals.map((refusal) => fixRow(view, choices, refusal));
   const keys = rows.map((row) => row.card && row.fixes.length === 1 && row.fixes[0]!.choose ? row.card : row.key);
-  return rows.filter((_, i) => keys.indexOf(keys[i]!) === i);
+  return byOwner(rows.filter((_, i) => keys.indexOf(keys[i]!) === i)).flatMap(({ mine }) => mine);
 }
 type Edits = Extract<PlaytestAction, { type: "batch" }>["actions"];
 /** Every row with one clear fix, settled together. */
@@ -350,7 +367,7 @@ export interface FixAll {
   /** The rows it settles. */
   rows: number;
   /** Its changes, those that take something away first; alike ones once. */
-  lines: { title: string; label: string; count: number; loses: boolean }[];
+  lines: { title: string; from?: Owner; label: string; count: number; loses: boolean }[];
   /** The playtest's part, one undo step. */
   act: PlaytestAction | null;
   choose: (choices: BoardChoices) => BoardChoices;
@@ -395,8 +412,8 @@ function planFixes(view: PlaytestView, rows: readonly FixRow[], each: boolean): 
     if (over || fix.act && !mine.length) continue;
     if (fix.choose) chosen.push(fix);
     if (row.card && loses(fix)) gone.add(row.card);
-    const key = JSON.stringify([row.title, fix.label]), line = lines.get(key);
-    lines.set(key, { title: row.title, label: fix.label, loses: loses(fix), count: (line?.count ?? 0) + 1 });
+    const key = JSON.stringify([row.title, row.from, fix.label]), line = lines.get(key);
+    lines.set(key, { title: row.title, ...(row.from ? { from: row.from } : {}), label: fix.label, loses: loses(fix), count: (line?.count ?? 0) + 1 });
   }
   return { rows: settles, lines: [...lines.values()].sort((a, b) => Number(b.loses) - Number(a.loses)), act: edits.length ? { type: "batch", actions: edits } : null,
     choose: (choices) => chosen.reduce((c, fix) => fix.choose!(c), choices) };
@@ -417,7 +434,7 @@ export function tableRow(view: PlaytestView): FixRow | null {
     fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
 }
 /** What the player settled for this game alone, each with its way back. */
-export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
+export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; from?: Owner; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
   const f = view.session.frame, { objects } = f, name = nameIn(view);
   const dealt = new Map(Object.values(choices.deals).flatMap(dealtCards).map((c) => [c.handle, c.name]));
   const omit = <T,>(from: Readonly<Record<string, T>>, id: string) => Object.fromEntries(Object.entries(from).filter(([x]) => x !== id));
@@ -433,5 +450,5 @@ export function settled(view: PlaytestView, choices: BoardChoices): { id: string
       const exiled = exiledBy(f, choices, id);
       return exiled ? [{ id, what: exiled.length ? `Exiled ${exiled.map(name).join(", ")}` : "Exiled nothing", undo: (c: BoardChoices) => ({ ...c, exiledWith: omit(c.exiledWith, id) }) }] : [];
     }),
-  ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
+  ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, ...ownerOf(view, choices, x.id), name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
 }
