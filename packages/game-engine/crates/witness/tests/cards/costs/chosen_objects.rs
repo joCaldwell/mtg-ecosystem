@@ -122,6 +122,14 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
         );
     }
 
+    // World Breaker: a graveyard card returns itself for a sacrificed land, and isn't offered without one.
+    run(
+        &[record!("deeb7e22-b207-42de-b9d4-f790403d52a9")],
+        "0G World Breaker*2; 0B Sol Ring*2; 0B Pristine Talisman*2; 0B Island; 0B Grizzly Bears",
+        "chk can_act 1=y; act 0; pay 2,4; req; chk offer_objs=6; restore; pickc 6; settle",
+        "zone 0=H0; zone 6=G0; can_act 1=n",
+    );
+
     // Mines of Moria: exile 3 own graveyard cards after mana, rejects a forged outcome.
     let mut g = setup(
         &[MINES],
