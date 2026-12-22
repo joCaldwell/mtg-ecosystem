@@ -1893,7 +1893,6 @@ fn effect_decision_context(
     })
 }
 
-/// Printed symbol text for a mana cost, generic first; empty for no mana.
 /// Whether two costs ask for the same mana, in whatever order each lists it.
 fn same_mana(a: &ManaCost, b: &ManaCost) -> bool {
     let colored = |cost: &ManaCost| {
@@ -1903,6 +1902,7 @@ fn same_mana(a: &ManaCost, b: &ManaCost) -> bool {
     };
     a.generic == b.generic && colored(a) == colored(b)
 }
+/// Printed symbol text for a mana cost, generic first; empty for no mana.
 fn mana_symbols(mana: &ManaCost) -> String {
     let generic = (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
     generic
