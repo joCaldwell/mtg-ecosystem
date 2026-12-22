@@ -656,7 +656,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     // The bodies go back on the work they interrupted, the first started
     // first, each once its own work holds without the player.
     for body in bodies {
-        if !replacement::body::put_back(txn, body) {
+        if !replacement::body::put_back(txn, body)? {
             break;
         }
         let left = |input: &PendingInput| input.player == player;

@@ -139,6 +139,7 @@ fn a_prevention_follow_up_interrupts_a_payment() {
     const ANGEL: &str = record!("635fe908-6f58-4c9e-ac55-0775a7c6f278");
     const BOON: &str = record!("b86d3142-568a-4eea-b1ae-5fcfc1453533");
     const RITUAL: &str = record!("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b");
+    const LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
     for (after, want) in [
         (
             "pick 0; finish; settle_stack",
@@ -160,4 +161,15 @@ fn a_prevention_follow_up_interrupts_a_payment() {
         exec(&mut g, "recover");
         check(&g, want);
     }
+    // The payment is itself part of a resolution, which ends with its payer.
+    let mut g = setup(
+        &[CHANT_OF_VITU_GHAZI, ELVES, ANGEL, BOON, RITUAL, LEAK],
+        "0H Chant of Vitu-Ghazi; 0B Plains*8; 0B Angel of Vitality; 0B Boon Reflection; 1B Elves of Deep Shadow; 1H Dark Ritual; 0H Mana Leak; 0B Island*2; 1B Swamp*4; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=8 check; pass; cast 12; pay 16; pass 3; cast 13; t s0; pay 14,15; pass 4; req; opt y; mana 11; req; chk reason=0:Replacement",
+    );
+    exec(&mut g, "concede 1; restore; recover; pick 0; req; recover");
+    check(&g, "live 1=n; life 0=44; stack=0");
 }

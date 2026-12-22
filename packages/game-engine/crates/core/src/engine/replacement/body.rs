@@ -364,14 +364,16 @@ pub(in crate::engine) fn set_aside(txn: &mut RulesTxn) -> Result<Vec<BodyLevel>,
     Ok(kept)
 }
 
-/// Puts a body set aside back on the work now installed. Returns whether it
-/// runs: nothing does once the game is over.
-pub(in crate::engine) fn put_back(txn: &mut RulesTxn, level: BodyLevel) -> bool {
+/// Puts a body set aside back on the work now installed, whose returned
+/// frames retire first. Returns whether it runs: nothing does once the game
+/// is over.
+pub(in crate::engine) fn put_back(txn: &mut RulesTxn, level: BodyLevel) -> Result<bool, String> {
     let runs = !over(&txn.state.rules);
     if runs {
+        txn.retire_returned_frames()?;
         install(txn.rules_mut(), level);
     }
-    runs
+    Ok(runs)
 }
 
 /// Copies of the game that each install one interrupted work in place of the
