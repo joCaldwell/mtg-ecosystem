@@ -1069,17 +1069,9 @@ fn what_outlasts_its_host_or_its_player_exports() {
     board.battlefield[2].goaded_by = vec![PlayerId(3)];
     player(&mut board, 2).mana = [(Color::U, 2.into()), (Color::B, 3.into())].into();
     let mut g = start(&cards, &board);
-    let names = [
-        "Swiftfoot Boots",
-        "Grizzly Bears",
-        "Reality Ripple",
-        "Murder",
-    ];
-    let [boots, bears, ripple, murder] = names.map(|name| id(&g, &cards, 2, name));
-    let script = format!(
-        "cast {ripple}; t {boots}; finish; settle_stack; cast {murder}; t {bears}; finish; settle_stack; concede 3; req"
-    );
-    exec(&mut g, &script);
+    let script = "cast [Reality Ripple]; t [Swiftfoot Boots]; finish; settle_stack; \
+         cast [Murder]; t [Grizzly Bears]; finish; settle_stack; concede 3; req";
+    run(&mut g, &cards, script);
     let out = exported(&g);
     let goad = dropped(card("2"), None, DropKind::TemporaryEffect);
     assert_eq!(out.dropped, [goad]);
@@ -1204,18 +1196,15 @@ fn a_younger_grant_from_a_graveyard_is_named() {
     board.battlefield[1].attached_to = host("0");
     player(&mut board, 2).mana = [(Color::B, 3.into())].into();
     let mut g = start(&cards, &board);
-    let [bears, anger, murder] =
-        ["Grizzly Bears", "Anger", "Murder"].map(|name| id(&g, &cards, 2, name));
-    exec(
-        &mut g,
-        &format!("cast {murder}; t {anger}; finish; settle_stack; chk has_kw {bears}=Haste"),
-    );
+    let script = "cast [Murder]; t [Anger]; finish; settle_stack; chk has_kw [Grizzly Bears]=Haste";
+    run(&mut g, &cards, script);
     let out = exported(&g);
     assert_eq!(
         out.dropped,
         [dropped(card("0"), None, DropKind::AbilityOrder)]
     );
-    check(&start(&cards, &out.board), &format!("no_kw {bears}=Haste"));
+    let mut loaded = start(&cards, &out.board);
+    run(&mut loaded, &cards, "chk no_kw [Grizzly Bears]=Haste");
 }
 
 /// The cards a permanent exiled, by their handles.
@@ -1264,8 +1253,11 @@ fn a_card_exiled_in_a_game_exports_with_what_exiled_it() {
     let script = "cast [Naturalize]; t [Oblivion Ring]; finish; settle_stack; chk zone [Grizzly Bears]=B; chk ctrl [Grizzly Bears]=0";
     run(&mut loaded_as_sent(&cards, &out.board), &cards, script);
     // Only a board's own answer stands for the move that exiled a card.
-    let unmoved = |state: &mut serde_json::Value| state["linked_exile"][0]["movement"].take();
-    reject_forged(&g, |state| drop(unmoved(state)), "linked exile");
+    let unmoved = |state: &mut serde_json::Value| {
+        let link = state["linked_exile"][0].as_object_mut().unwrap();
+        link.remove("movement").unwrap();
+    };
+    reject_forged(&g, unmoved, "linked exile");
 }
 
 /// CR 607.2a, 702.140e: the pile has the abilities of the card under its top.
