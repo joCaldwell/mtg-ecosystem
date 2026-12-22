@@ -78,6 +78,27 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "life 0=45; zone 0=L1; zone 3=L0; zone 4=L0; zone 5=G1; shuffles 0=1; shuffles 1=1",
         ),
         (
+            "the twelfth hour shuffles a hand, its commander and a graveyard away, unseen",
+            &[record!("c68faebc-b2cd-461b-b93e-e1fcd4816810")],
+            "0B Midnight Clock; 0H Forest*2; 0H! Isamaru, Hound of Konda; 0G Swamp*2; libs Island*8",
+            "to_turn 0; to_turn 0; next_turn; next_turn; next_turn; next_turn; choice; chk reason=0:CommanderReturn; chk seen 1,0=0; recover; flag cmd; settle",
+            "zone 0=E; zone 3=C0; hand 0=7; gy 0=0; lib 0=5; shuffles 0=1",
+        ),
+        (
+            "every player shuffles, even with an empty graveyard",
+            &[record!("0b1f2522-960c-405f-9622-4cadbc7ba545")],
+            "0G Struggle; 0G Swamp; 1G Forest*2; 3G Plains; 0B Forest*2; libs Island*4",
+            "cast_back 0; pay 5,6; settle",
+            "zone 0=E; lib 0=5; lib 1=6; lib 2=4; lib 3=5; shuffles 0=1; shuffles 1=1; shuffles 2=1; shuffles 3=1",
+        ),
+        (
+            "the owner, not the controller, shuffles and draws",
+            &[record!("860e744d-899c-43c7-84bb-d52c69d2f45a")],
+            "0>1B Grizzly Bears; 0H Oblation; 0B Plains*3; libs Island*4",
+            "play 1 t=0 pay=2..=4",
+            "hand 0=2; hand 1=0; lib 0=3; lib 1=4; shuffles 0=1; shuffles 1=0",
+        ),
+        (
             "each player may search in APNAP order; a departed searcher finds nothing",
             &[VETERAN_EXPLORER, MURDER],
             "any; unstarted; empty; 0B Veteran Explorer; 0H Murder; 0B Swamp*3; 0L Forest; 0L Plains; 0L Grizzly Bears; 1L Grizzly Bears; 2L Island; 3L Mountain",

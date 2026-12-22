@@ -278,6 +278,14 @@ fn exile_object(
             to: Destination::Exile { counters: vec![] },
         }));
     }
+    // CR 113.7a, 400.7: an ability's source exiles itself while it is still
+    // that permanent.
+    if cx.context != Context::Spell && crate::references::names_source(what) {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::source(),
+            to: Destination::Exile { counters: vec![] },
+        }));
+    }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
