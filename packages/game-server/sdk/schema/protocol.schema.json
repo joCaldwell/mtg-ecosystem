@@ -4961,7 +4961,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The priority candidates this player provably can't pay for, by index:\ncasts, activations, and the special actions that cost mana (unlock a\ndoor, turn face up, foretell, suspend).",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its alternative cost.",
           "properties": {
             "candidates": {
               "items": {
