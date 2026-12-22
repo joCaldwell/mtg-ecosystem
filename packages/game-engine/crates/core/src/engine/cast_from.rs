@@ -64,10 +64,12 @@ pub(super) fn valid(
     state::validate::validate_object_row(txn, object)?;
     state::validate::validate_card_row(txn, object)?;
     attachments::validate_row_times(txn, object)?;
+    tokens::validate_row_counters(txn, object)?;
     Ok(cast.origin.is_spell()
         && kept(top.cast_from)
         && object.id == cast.original_object
         && object.zone == top.cast_from
+        && object.phased_out.is_none()
         && (links.is_empty() || object.zone == Zone::Exile)
         && linked_returns::valid_links_to(txn, links, object.id)
         && (!commander_return || (txn.state.rules.commanders.history(object.id.card)).is_some()))
