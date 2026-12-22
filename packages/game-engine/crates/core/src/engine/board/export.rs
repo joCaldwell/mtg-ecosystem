@@ -692,7 +692,6 @@ impl Export<'_> {
             // CR 613.7: a later copy effect took a merge's place.
             let Some(CopiedValues::Merged {
                 host,
-                covered,
                 gained,
                 changes,
                 ..
@@ -701,10 +700,7 @@ impl Export<'_> {
                 return Ok(Some(None));
             };
             copy = host.as_deref();
-            // What merged under a card while it was face down gives nothing
-            // once another covers it, though it does on a board.
-            let hidden = covered.is_some() && copy.is_some();
-            inexact |= hidden || !gained.is_empty() || !changes.is_empty();
+            inexact |= !gained.is_empty() || !changes.is_empty();
         }
         // CR 707.2: the first card entered as a copy.
         inexact |= !object.merged.is_empty() && copy.is_some();

@@ -56,8 +56,9 @@ impl LockState {
 }
 
 /// CR 709.5d: a Room entering from a resolving half's spell gets that
-/// half's unlocked designation; any other entry gets neither. The mark is
-/// written through `rules_mut`, which drops the layer cache.
+/// half's unlocked designation; any other entry gets neither. A card that
+/// is no Room itself and enters as a copy of one had neither half cast. The
+/// mark is written through `rules_mut`, which drops the layer cache.
 pub(super) fn settle_doors(
     txn: &mut RulesTxn,
     id: ObjectId,
@@ -68,7 +69,10 @@ pub(super) fn settle_doors(
         Some(CardFace::Back) => SplitHalf::Right,
         _ => return Ok(()),
     };
-    if txn.current(id)?.zone != Zone::Battlefield || !is_room(txn, id)? {
+    if txn.current(id)?.zone != Zone::Battlefield
+        || txn.physical_definition(id.card)?.room.is_none()
+        || !is_room(txn, id)?
+    {
         return Ok(());
     }
     txn.rules_mut()
@@ -179,13 +183,13 @@ pub(super) fn unlock_batch(cause: &BatchCause, events: &[&ProposedEvent]) -> boo
 }
 
 /// A display label for a name: a locked Room has no name (CR 709.5, 201.2a),
-/// so labels show its printed doors instead.
-pub(crate) fn label(txn: &RulesTxn, card: CardId, name: &str) -> String {
-    match txn.physical_definition(card) {
-        Ok(root) if name.is_empty() && root.room.is_some() => {
-            let back = root.back_face.as_deref().map_or("", |b| b.name.as_str());
-            format!("{} // {back}", root.name)
-        }
+/// so labels show both its [`door`]s instead.
+pub(crate) fn label(txn: &RulesTxn, object: ObjectId, name: &str) -> String {
+    match (
+        door(txn, object, SplitHalf::Left),
+        door(txn, object, SplitHalf::Right),
+    ) {
+        (Ok(left), Ok(right)) if name.is_empty() => format!("{} // {}", left.name, right.name),
         _ => name.to_owned(),
     }
 }
