@@ -1,7 +1,7 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
-use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
+use mtg_core::mana_advice::{PaymentAdvice, advice_around, payment_advice, surely_made};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -262,9 +262,14 @@ fn payment_advice_pays_what_it_names() {
         record!("1d725121-e50c-42f0-9128-56802f07c89e"),
         record!("75564721-e4e9-463a-b49e-f0c7cd6f53a7"),
     ];
-    let evangel = [
+    let chosen_tap = [
+        rite,
         record!("4a2fea39-99d6-4766-9f2c-0a63925349cb"),
         record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+        record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+        record!("24472823-d33c-4d96-add1-233116f6f4f7"),
+        record!("90b540ab-b05a-4d29-b896-7ff5da0b101d"),
+        record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
     ];
     for (cards, board, steps, after) in [
         (
@@ -619,7 +624,7 @@ fn payment_advice_pays_what_it_names() {
         ),
         (
             // CR 118.3, 601.2g-h: a creature the cost may tap makes no mana.
-            &evangel[..],
+            &chosen_tap[..],
             "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Sol Ring",
             "act 0",
             "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
@@ -704,22 +709,16 @@ fn payment_advice_pays_what_it_names() {
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
     }
     // CR 118.3: what a picked sacrifice changes may leave escalate nothing to tap.
-    let mut g = setup(
-        &[
-            record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
-            record!("24472823-d33c-4d96-add1-233116f6f4f7"),
-        ],
-        "any; 0H Collective Effort; 0B Grizzly Bears; 0B Wild Cantor; 0B Plains*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
-    );
+    let board = "any; 0H Collective Effort; 0B Grizzly Bears; 0B Wild Cantor; 0B Plains*2; 1B Colossal Dreadmaw; 1B Glorious Anthem";
+    let mut g = setup(&chosen_tap, board);
     exec(&mut g, "cast 0; mode 0,1; t 5 | 6");
     let view = read(&mut g, 0);
     let mut pick = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
     pick.pays = Some(mtg_core::CostPart::Generic);
     let (decision, made) = (view.decision.as_ref().unwrap(), Default::default());
-    let staging = mtg_core::Staging::new(decision, std::slice::from_ref(&pick), &[], None, &made);
-    let around =
-        mtg_core::mana_advice::advice_around(&g.prepared.catalog, &view, &staging.unwrap());
-    assert_eq!(around, None);
+    let pick = [pick];
+    let staging = mtg_core::Staging::new(decision, &pick, &[], None, &made).unwrap();
+    assert_eq!(advice_around(&g.prepared.catalog, &view, &staging), None);
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
     // seat's to pick.
     for life in [1, 2] {
@@ -753,22 +752,18 @@ fn payment_advice_pays_what_it_names() {
         ),
         // CR 118.3: only a creature could pay, or the last one made mana.
         (
-            &evangel[..],
+            &chosen_tap[..],
             "any; 0B Selesnya Evangel; 0B Grizzly Bears; 0B Llanowar Elves",
             "act 0; req",
         ),
         (
-            &evangel[..],
+            &chosen_tap[..],
             "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Forest",
             "act 0; mana 1; req",
         ),
         (
             // CR 702.56a: each replicate payment taps another Dalek.
-            &[
-                record!("90b540ab-b05a-4d29-b896-7ff5da0b101d"),
-                record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
-                rite,
-            ][..],
+            &chosen_tap[..],
             "any; 0H Exterminate!; 0B Woodland Changeling*2; 0B Cryptolith Rite; 0B Swamp*3",
             "cast 0; add_cost replicate,replicate; t 1; mana 1; col B; req",
         ),
