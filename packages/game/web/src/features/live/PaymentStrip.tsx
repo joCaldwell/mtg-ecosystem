@@ -1,5 +1,5 @@
 import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
-import { anyManaText, costText, costWithTaps, hybridToken, onOwedSymbols, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
+import { anyManaText, costText, costWithTaps, hybridToken, onOwedSymbols, type PayShape, type PaymentProgress } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import styles from './PaymentStrip.module.css';
 
@@ -99,16 +99,18 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
       dotted={at !== null && !made?.colored[at] && !!next?.colored[at]} />)}
     {life && <span className={styles.life}>· {life} life</span>}
     {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, made, next, full.generic - baseTaps)}</>}
-    {anyKind && <span className={styles.note}>{anyKind}</span>}
+    {anyKind && <span className={styles.note}><PlayManaText text={anyKind} /></span>}
   </span>;
 }
 
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pool, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
-  name: string; prompt: string; cancelLabel: string | null | undefined; plan: readonly Production[]; pool: PlayManaPool | undefined;
+  name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean; pool: PlayManaPool | undefined;
+  /** Pay and what it does besides: side effects, creatures tapped. */
+  label: string;
   pay: (() => void) | null; auto: (() => void) | null; undo: (() => void) | null;
   cancel: () => void; busy: boolean; alert: string | null;
   /** The spell's alternative way to pay, such as Convoke: its own slot for the whole payment. */
@@ -118,8 +120,6 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
   /** Reads core's judgement again after a failed read. */
   retry: (() => void) | null;
 }) {
-  const effects = plan.map(p => p.effect).filter(Boolean).join(', ');
-  const label = effects ? `Pay · ${effects}` : 'Pay';
   // Without an alternative, Continue and Pay never apply together, so
   // Continue stands in Pay's place; with one, Continue is the alternative's.
   const continues = !alternative && proceed;
@@ -142,7 +142,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
       <TableAction className={styles.icon} disabled={busy || !undo} onClick={undo ?? undefined} aria-label="Undo" title="Undo · Esc" aria-keyshortcuts="Escape Control+Z Meta+Z">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
       </TableAction>
-      <TableAction disabled={busy || !cancelLabel && !plan.length} onClick={cancel}>{cancelLabel ?? 'Clear'}</TableAction>
+      <TableAction disabled={busy || !cancelLabel && !clearable} onClick={cancel}>{cancelLabel ?? 'Clear'}</TableAction>
     </div>
   </TableActions>;
 }
