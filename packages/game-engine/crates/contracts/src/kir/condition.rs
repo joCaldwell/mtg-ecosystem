@@ -764,13 +764,16 @@ impl Checker<'_> {
         }
     }
 
-    /// CR 602.5: the activation measures. A resolving "if" reads the life
-    /// total against the starting one alone (CR 103.4, 608.2c).
+    /// CR 602.5: the activation measures. A resolving "if" and a static's
+    /// "as long as" read the life total against the starting one alone
+    /// (CR 103.4, 604.2, 608.2c).
     fn measured(&self, measure: &Measure, cmp: Cmp, value: &Quantity) -> Result<(), KirError> {
         let source = match self.site {
             CondSite::Activation { source } | CondSite::Rule { source } => source,
             CondSite::SpellAnnouncement => false,
-            CondSite::Resolution { .. } if matches!(measure, Measure::LifeAboveStarting {}) => {
+            CondSite::Resolution { .. } | CondSite::Static
+                if matches!(measure, Measure::LifeAboveStarting {}) =>
+            {
                 false
             }
             _ => return Err(unread("measure")),

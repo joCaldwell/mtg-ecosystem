@@ -329,7 +329,7 @@ impl LifeAmount for Amount {
 /// (CR 903.4f). The error names the refused amount.
 pub fn computed_life_cost(amount: &Amount) -> Result<(), &'static str> {
     match amount {
-        Amount::Half { of, .. } => match &**of {
+        Amount::Fraction { of, divisor: 2, .. } => match &**of {
             Amount::LifeOf { player } if player.is_you() => Ok(()),
             Amount::LifeOf { .. } => Err("half_other_life"),
             _ => Err("half_of"),

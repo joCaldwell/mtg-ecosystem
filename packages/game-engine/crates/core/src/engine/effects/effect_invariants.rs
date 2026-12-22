@@ -189,6 +189,39 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                         Node::Do(verb @ Verb::Move { .. }),
                         ResolvedEffectKind::Continuous { targets, .. },
                     ) => path.is_empty() && valid_entry_effect(txn, e, verb, targets),
+                    // CR 701.12g: the one value the exchange names is set.
+                    (
+                        Node::Do(Verb::ExchangeLife { object, stat, .. }),
+                        ResolvedEffectKind::Continuous {
+                            targets,
+                            changes: saved,
+                            announced_x: None,
+                        },
+                    ) => {
+                        use mtg_contracts::kir::Stat;
+                        once && e.duration.until == Until::Indefinite
+                            && matches!(
+                                (stat, saved.as_slice()),
+                                (
+                                    Stat::Power,
+                                    [ResolvedChange::SetPowerToughness {
+                                        power: Some(_),
+                                        toughness: None
+                                    }]
+                                ) | (
+                                    Stat::Toughness,
+                                    [ResolvedChange::SetPowerToughness {
+                                        power: None,
+                                        toughness: Some(_)
+                                    }]
+                                )
+                            )
+                            && txn.valid_continuous_capture(
+                                e,
+                                &SetExpr::One { object: *object },
+                                targets,
+                            )
+                    }
                     (
                         Node::Do(Verb::Continuous {
                             what,

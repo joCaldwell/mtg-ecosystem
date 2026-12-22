@@ -1076,9 +1076,12 @@ fn check_one(g: &Game, raw: &str) {
     match key {
         "life" | "poison" | "energy" | "experience" | "rad" => {
             let player = &g.state.rules.players[usize::from(parse_u8(arg))];
-            let balance = PlayerCounterKind::named(key).map(|kind| player.counter_count(kind));
-            let balance = balance.unwrap_or_else(|| player.life.clone());
-            assert_eq!(balance, Quantity::from(parse_i64(rhs)), "{raw}");
+            let zero = Quantity::zero();
+            let balance = match PlayerCounterKind::named(key) {
+                Some(kind) => player.counters.get(&kind).unwrap_or(&zero),
+                None => &player.life,
+            };
+            assert_eq!(*balance, Quantity::from(parse_i64(rhs)), "{raw}");
         }
         "zone" => {
             let card = resolve_card(g, arg);

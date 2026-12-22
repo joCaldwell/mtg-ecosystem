@@ -241,6 +241,23 @@ fn player_life_win_and_loss_restrictions() {
     check(&g, "live 1=n");
 }
 
+/// CR 119.7, 119.8, 701.12a: a life total that can't change can't be set, and
+/// an exchange that would change it does nothing at all.
+#[test]
+fn life_total_that_cannot_change_is_neither_set_nor_exchanged() {
+    run_cases(&[(
+        "platinum emperion",
+        &[
+            PLATINUM_EMPERION,
+            super::per_player_amounts::SPHINX,
+            super::characteristic_pt::REDEMPTION,
+        ],
+        "0B Platinum Emperion; 0B Tree of Redemption; 0H Magister Sphinx; 0B Plains*5; 0B Island; 0B Swamp; libs Forest*6",
+        "play 2 pay=3..=9 prio; choice; t p0; settle; chk life 0=40; act 1; settle",
+        "life 0=40; pt 1=0/13; tap 1=y",
+    )]);
+}
+
 /// CR 702.11c: every seat sees the controller's hexproof until its last source leaves.
 #[test]
 fn player_keywords_are_public() {

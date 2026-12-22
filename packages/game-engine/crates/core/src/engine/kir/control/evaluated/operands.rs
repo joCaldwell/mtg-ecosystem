@@ -1812,12 +1812,16 @@ fn evaluated_amount(
             value.multiply(factor);
             value
         }
-        // CR 107.1a: the printed rounding of an exact half.
-        Amount::Half { of, round_up } => {
+        // CR 107.1a: the printed rounding of an exact half or third.
+        Amount::Fraction {
+            of,
+            divisor,
+            round_up,
+        } => {
             let Resolved::Present(value) = txn.evaluated_amount(task, of)? else {
                 return Ok(Resolved::Absent(AbsentReason::NotPerformed));
             };
-            value.halved(*round_up)
+            value.divided(*divisor, *round_up)
         }
         Amount::Var {
             of:
@@ -2026,7 +2030,12 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     }
     let amount = match operands.amount() {
         Some(amount) => match txn.evaluated_amount(task, amount)? {
-            Resolved::Present(n) if n > Quantity::zero() => Some(n),
+            // CR 119.5: a life total can become zero or less.
+            Resolved::Present(n)
+                if n > Quantity::zero() || signature.verb == EvaluatedVerb::SetLife =>
+            {
+                Some(n)
+            }
             _ => return Ok(false),
         },
         None => None,
@@ -2216,7 +2225,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         .find(|slot| slot.quantity.is_some())
         .ok_or("invalid evaluated signature")?;
     let empty_outcome = match signature.verb {
-        EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife => {
+        EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife => {
             InstructionOutcome::Life { actual: None }
         }
         EvaluatedVerb::Damage => InstructionOutcome::Damage { actual: None },
@@ -2228,7 +2237,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::PlayerAmount { player, amount } = operands
         && matches!(
             signature.verb,
-            EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife
+            EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife
         )
         && amount.as_fixed().is_none()
         && let Some(members) = txn.player_action_members(&task)?
@@ -2240,11 +2249,8 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
                 continue;
             };
             let each = quantity_rule(quantity, each)?;
-            if each == Quantity::zero() {
-                continue;
-            }
             if let Resolved::Present(players) = txn.evaluated_players(&member, player)? {
-                changes.extend(players.into_iter().map(|player| (player, each.clone())));
+                changes.extend(life_changes(txn, signature.verb, players, &each));
             }
         }
         let result = StepResult {
@@ -2254,7 +2260,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         if changes.is_empty() {
             return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
         }
-        return commit_life_changes(txn, &task, signature.verb, changes, result, block);
+        return commit_life_changes(txn, &task, changes, result, block);
     }
     let amount = match operands.amount() {
         Some(amount) => txn.evaluated_amount(&task, amount)?,
@@ -2278,6 +2284,16 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         amount: Some(Quantity::zero()),
         ..StepResult::default()
     };
+    if matches!(
+        signature.verb,
+        EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife | EvaluatedVerb::SetLife
+    ) {
+        let changes = life_changes(txn, signature.verb, players, &amount);
+        if changes.is_empty() {
+            return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
+        }
+        return commit_life_changes(txn, &task, changes, result, block);
+    }
     if amount == Quantity::zero() || players.is_empty() {
         return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
     }
@@ -2310,13 +2326,6 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         Distribution::EachSequential => {
             txn.begin_draw_sequence(task, players, amount, Vec::new(), result)
         }
-        Distribution::EachSimultaneous => {
-            let changes = players
-                .into_iter()
-                .map(|player| (player, amount.clone()))
-                .collect();
-            commit_life_changes(txn, &task, signature.verb, changes, result, block)
-        }
         _ => Err("unsupported evaluated distribution".into()),
     }
 }
@@ -2347,26 +2356,45 @@ fn quantity_rule(quantity: &OperandSlot, amount: Quantity) -> Result<Quantity, S
         Some(QuantityDomain::NonNegative | QuantityDomain::Positive) => {
             Ok(amount.max(Quantity::zero()))
         }
-        _ => Err("invalid evaluated quantity policy".into()),
+        // CR 107.1b: the effect sets a life total.
+        Some(QuantityDomain::Signed) => Ok(amount),
+        None => Err("invalid evaluated quantity policy".into()),
     }
+}
+
+/// CR 119.3, 119.5: the change `verb` makes to each player's life total,
+/// none where it stays the same. A set total is compared with each player's
+/// own, so one instruction can hold gains and losses.
+fn life_changes(
+    txn: &RulesTxn,
+    verb: EvaluatedVerb,
+    players: Vec<PlayerId>,
+    amount: &Quantity,
+) -> Vec<ProposedEvent> {
+    let change = |player: PlayerId| {
+        let amount = amount.clone();
+        match verb {
+            EvaluatedVerb::SetLife => super::super::super::exec::exchange_life::life_change(
+                player,
+                &txn.state.rules.players[usize::from(player.0)].life,
+                &amount,
+            ),
+            _ if amount == Quantity::zero() => None,
+            EvaluatedVerb::GainLife => Some(ProposedEvent::GainLife { player, amount }),
+            _ => Some(ProposedEvent::LoseLife { player, amount }),
+        }
+    };
+    players.into_iter().filter_map(change).collect()
 }
 
 /// CR 119.3, 608.2f: each player's life change, all in one event.
 fn commit_life_changes(
     txn: &mut RulesTxn,
     task: &Task,
-    verb: EvaluatedVerb,
-    changes: Vec<(PlayerId, Quantity)>,
+    proposed: Vec<ProposedEvent>,
     result: StepResult,
     block: u32,
 ) -> Result<(), String> {
-    let proposed = changes
-        .into_iter()
-        .map(|(player, amount)| match verb {
-            EvaluatedVerb::GainLife => ProposedEvent::GainLife { player, amount },
-            _ => ProposedEvent::LoseLife { player, amount },
-        })
-        .collect::<Vec<_>>();
     let group = match proposed.as_slice() {
         [only] => EventGroup::Occurrence {
             proposed: only.clone(),

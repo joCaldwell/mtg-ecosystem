@@ -181,7 +181,9 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         | Amount::Share { .. }
         | Amount::CommanderIdentityColors { .. }
         | Amount::SignedStatOf { .. } => return false,
-        Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
+        Amount::Times { of, .. } | Amount::Fraction { of, .. } => {
+            return normalize_group_amount(of);
+        }
         Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
         Amount::Difference {
             minuend,

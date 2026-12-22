@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
 import { bindingKey, candidateOption, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
+import { idlePicks, type TablePick } from '../web/src/decisions/table-choice.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
 
@@ -187,4 +188,10 @@ test('colours and seats read by name', () => {
   const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }] });
   assert.ok(surface.status === 'supported' && surface.control.kind === 'choice');
   assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null]]);
+});
+
+test('an untap choice stops advertising untapped cards unless nothing is tapped', () => {
+  const pick = { options: ['a', 'b'].map((handle, index) => ({ index, handle, label: handle })) } as unknown as TablePick;
+  const idle = (fate: 'untapped' | 'destroyed', ...tapped: string[]) => [...idlePicks(pick, fate, (handle) => tapped.includes(handle))];
+  assert.deepEqual([idle('untapped', 'a'), idle('untapped'), idle('destroyed', 'a')], [['b'], [], []]);
 });

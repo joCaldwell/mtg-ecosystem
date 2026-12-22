@@ -1,5 +1,5 @@
 //! Rust DTOs are the wire authority; core projections are embedded directly.
-use mtg_core::{Answer, DecisionToken, Observation};
+use mtg_core::{Answer, DecisionToken, Observation, Staging};
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,10 +10,11 @@ pub const MAX_COMMAND_BYTES: usize = 65_536;
 /// A resume carries one full view (`store::MAX_VIEW_BYTES`) plus metadata.
 pub const MAX_RESUME_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_BOOTSTRAP_BYTES: usize = 4096;
-/// 32 staged activations of about 120 bytes each, plus the envelope.
-pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 8192;
+/// 32 staged activations and 32 reserve picks of up to 200 bytes each, plus
+/// the envelope.
+pub const MAX_PAYMENT_ADVICE_REQUEST_BYTES: usize = 16_384;
 /// Most staged activations one advice read judges.
-const MAX_STAGED: usize = 32;
+pub(crate) const MAX_STAGED: usize = 32;
 pub const JS_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
 
 /// Shared endpoint authority for the Rust router and generated client adapter.
@@ -259,6 +260,11 @@ pub struct PaymentAdviceRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 32))] // MAX_STAGED
     pub staged: Vec<PlannedMana>,
+    /// The reserve mana the seat picked. When present, even empty, the seat
+    /// pays by hand and no other reserve mana is spent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 32))] // MAX_STAGED
+    pub reserve: Option<Vec<ReservePick>>,
 }
 
 /// Bind a read to the acting seat's committed public decision, without stepping it.
@@ -376,7 +382,8 @@ pub struct PaymentAdviceResponse {
     pub token: DecisionToken,
     pub advice: PaymentAdvice,
     /// The request's staged activations judged, for the viewer's own
-    /// producing step whatever `advice` is.
+    /// producing step whatever `advice` is. Absent when a pick can't pay the
+    /// part it was picked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged: Option<mtg_core::StagedPayment>,
 }
@@ -387,14 +394,18 @@ impl PaymentAdviceResponse {
         request: PaymentAdviceRequest,
         resume: SeatResume,
     ) -> Option<Self> {
-        use mtg_core::mana_advice::{PaymentAdvice as Core, payment_advice, surely_made};
+        use mtg_core::mana_advice::{
+            PaymentAdvice as Core, advice_around, payment_advice, surely_made,
+        };
         let revision = request.expected_revision;
         let observation = current_observation(resume, &revision, &request.token)?;
         let decision = observation.decision.as_ref()?;
-        if request.staged.len() > MAX_STAGED {
+        let reserved = request.reserve.as_ref().map_or(0, Vec::len);
+        if request.staged.len() > MAX_STAGED || reserved > MAX_STAGED {
             return None;
         }
-        let advice = match payment_advice(catalog, &observation) {
+        let whole = payment_advice(catalog, &observation);
+        let advice = match whole.clone() {
             None => PaymentAdvice::None,
             Some(Core::Answer { anchor, answer }) => PaymentAdvice::Answer { anchor, answer },
             Some(Core::Plan {
@@ -416,30 +427,26 @@ impl PaymentAdviceResponse {
                     .collect(),
             },
         };
-        let (suggested, taps) = match &advice {
-            PaymentAdvice::Plan {
-                activations, taps, ..
-            } => (
-                activations
-                    .iter()
-                    .map(|row| PlannedMana {
-                        source: row.source.clone(),
-                        option: row.option,
-                        output: row.output,
-                        hybrid: row.hybrid.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-                taps.as_slice(),
-            ),
-            _ => (vec![], &[][..]),
+        let judge = || {
+            let made = surely_made(catalog, &observation);
+            let reserve = request.reserve.as_deref();
+            let staging = Staging::new(decision, &request.staged, &[], reserve, &made)?;
+            // Around the seat's picks the rest is planned anew.
+            let suggested = if staging.picked() {
+                advice_around(catalog, &observation, &staging)
+            } else {
+                whole
+            };
+            let (fill, taps) = match suggested {
+                Some(Core::Plan {
+                    activations, taps, ..
+                }) => (activations.into_iter().map(Into::into).collect(), taps),
+                _ => (vec![], vec![]),
+            };
+            staging.judge(&fill, &taps)
         };
         let own = decision.player == observation.view.viewer;
-        let staged = own
-            .then(|| {
-                let made = surely_made(catalog, &observation);
-                mtg_core::staged_payment(decision, &request.staged, &suggested, taps, &made)
-            })
-            .flatten();
+        let staged = own.then(judge).flatten();
         Some(Self {
             protocol_version: PROTOCOL_VERSION,
             revision,
@@ -479,8 +486,13 @@ pub struct AutoPay {
     /// Explicit reservations for this plan. Empty keeps the current choices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub taps: Vec<mtg_core::TapPick>,
+    /// The reserve mana the seat picked. When present, even empty, the seat
+    /// pays by hand and no other reserve mana is spent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 32))] // MAX_STAGED
+    pub reserve: Option<Vec<ReservePick>>,
 }
-pub use mtg_core::PlannedMana;
+pub use mtg_core::{PlannedMana, ReservePick};
 /// The seat's priority stops: the steps it keeps priority at with an empty
 /// stack on its own and others' turns, the stack rule, whether others'
 /// blocks and damage stop only when it is attacked, whether an idle stop

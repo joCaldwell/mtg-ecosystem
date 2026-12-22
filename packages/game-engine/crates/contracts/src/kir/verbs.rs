@@ -107,6 +107,19 @@ pub enum Verb {
         player: PlayerExpr,
         amount: Amount,
     },
+    /// CR 119.5: `player`'s life total becomes `amount`: they gain or lose
+    /// the difference.
+    SetLife {
+        player: PlayerExpr,
+        amount: Amount,
+    },
+    /// CR 701.12a, 701.12g: `player`'s life total and `object`'s `stat`
+    /// become each other's previous value, or nothing happens.
+    ExchangeLife {
+        player: PlayerExpr,
+        object: Ref,
+        stat: Stat,
+    },
     /// CR 104.2b, 104.3e: an effect states that `player` wins or loses the
     /// game. A player who can't win or can't lose doesn't (CR 101.2).
     GameResult {
@@ -674,6 +687,8 @@ impl Verb {
             Self::Draw { .. }
             | Self::GainLife { .. }
             | Self::LoseLife { .. }
+            | Self::SetLife { .. }
+            | Self::ExchangeLife { .. }
             | Self::GameResult { .. }
             | Self::CreateEmblem { .. }
             | Self::SetDesignation { .. }
