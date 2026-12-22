@@ -1008,6 +1008,10 @@ test("a kept Clone is offered as a token copy of what it copied, or of a permane
   const refusal = { at: { card: "clone" }, code: { would_die: { reason: "zero_toughness" } } } as never, row = () => fixRow(view, NO_CHOICES, refusal), labels = () => row().fixes.map((x) => x.label);
   const rest = ["Move to graveyard", "Remove from this game"], [first] = row().fixes;
   assert.deepEqual([labels(), first!.act, fixAll(view, [row()]).rows], [["Make it a token copy of Test Walker", ...rest], { type: "token-copy", id: "clone", oracle_id: "walker", face: 0 }, 0]);
+  Object.assign(view.session.frame.objects.clone!, { copied: "twoFaced", face: 1 });
+  const back = fixRow(view, NO_CHOICES, { at: { card: "clone" }, code: "status_not_allowed" } as never).fixes[0]!;
+  assert.deepEqual([back.label, back.act], ["Make it a token copy of Back", { type: "token-copy", id: "clone", oracle_id: "twoFaced", face: 1 }], "the side it copied");
+  view.session.frame.objects.clone!.face = 0;
   delete view.session.frame.objects.clone!.copied;
   assert.deepEqual(labels(), ["Make it a token copy of Test Creature", ...rest]);
   view.session.frame.objects.clone!.role = "commander";

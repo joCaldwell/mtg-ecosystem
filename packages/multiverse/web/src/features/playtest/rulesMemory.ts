@@ -27,6 +27,7 @@ export function toRemember(f: Frame, choices: BoardChoices, was: RulesChoices | 
   return {
     game: f.game?.step ?? 0, removed: [...choices.removed].filter((id) => f.objects[id]),
     adventure: choices.adventure, remembered: choices.remembered, exiled_with: choices.exiledWith,
+    exile: f.zones.exile.filter((id) => !f.objects[id]!.foretold),
     seats: Object.fromEntries(Object.entries(choices.modes).map(([seat, mode]) => {
       const deal = choices.deals[Number(seat)], held = was?.seats[seat], deck = deal?.deck ?? held?.deck;
       return [seat, { mode, ...(deck ? { deck } : {}), out: deal ? out(deal) : held?.out ?? [] }];

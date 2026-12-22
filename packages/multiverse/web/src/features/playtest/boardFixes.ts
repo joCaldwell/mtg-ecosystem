@@ -100,8 +100,9 @@ function wasCopy(s: Subject): Answer | null {
   const card = obj.owner ? "their" : "your";
   const copy = (label: string, oracle_id: string, at = 0): Fix => ({ label, act: { type: "token-copy", id, oracle_id, face: at } });
   const known = obj.copied === undefined ? undefined : cards[obj.copied], what = /\bcopy of\b([^.]*)/i.exec(face(s).oracle_text ?? "")?.[1];
-  if (known) return { reason: `It was a copy of ${known.name}, which the playtest can't hold. It can be a token copy instead: a token, not ${card} card.`,
-    ask: "Choose a fix", question: true, fixes: [copy(`Make it a token copy of ${known.name}`, known.oracle_id), bury(s), leaveOut(id)] };
+  const at = known?.faces[obj.face] ? obj.face : 0, name = known && faceOf(known, at).name;
+  if (known) return { reason: `It was a copy of ${name}, which the playtest can't hold. It can be a token copy instead: a token, not ${card} card.`,
+    ask: "Choose a fix", question: true, fixes: [copy(`Make it a token copy of ${name}`, known.oracle_id, at), bury(s), leaveOut(id)] };
   if (what === undefined) return null;
   const could = ({ type_line }: { type_line?: string | null }) => /\bpermanent\b/i.test(what) ? !(/\bnonland\b/i.test(what) && /\bLand\b/.test(type_line ?? ""))
     : ["Artifact", "Creature", "Enchantment", "Land", "Planeswalker"].some((type) => new RegExp(`\\b${type}\\b`, "i").test(what) && new RegExp(`\\b${type}\\b`).test(type_line ?? ""));
@@ -166,6 +167,9 @@ function wrongMark(s: Subject): Answer {
     return loose.length ? { reason: "It can't have these counters here.", fixes: [{ label: "Remove counters", act: dropCounters(obj, loose) }] }
       : remove(s, "It has a mark this card can't have.");
   }
+  // A copy of a card's back: the copy card itself has none.
+  const copy = obj.face > 0 && obj.copied !== undefined ? wasCopy(s) : null;
+  if (copy) return copy;
   const marks: Answer[] = [];
   if (obj.face > 0) marks.push({ reason: "It can't be on this face.", fixes: [{ label: "Turn to its front", act: { type: "edit", id: obj.id, face: 0 } }] });
   if ((obj.attached_to || obj.attached_player !== undefined) && (obj.face_down || !["Aura", "Equipment"].some((type) => hasType(card, type))))

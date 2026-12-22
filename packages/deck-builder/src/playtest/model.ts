@@ -726,6 +726,8 @@ const rulesSchema = z.object({
   adventure: z.record(z.string(), z.boolean()),
   remembered: z.record(z.string(), rememberedMark),
   exiled_with: z.record(z.string(), exiledMark),
+  /** The cards in exile, foretold ones aside, when that was said. */
+  exile: z.array(z.string()).max(1000),
   /** Who plays each opponent's seat: the deck given to it, shuffled anew for
    * each game, and that deck's cards left out, by Oracle id, one entry a copy. */
   seats: z.record(z.string(), z.object({ mode: z.enum(["bot", "passive"]),
@@ -737,8 +739,11 @@ export type RulesChoices = z.infer<typeof rulesSchema>;
 export function currentRules(rules: RulesChoices | undefined, f: Frame): RulesChoices | undefined {
   if (!rules || rules.game !== (f.game?.step ?? 0)) return undefined;
   const within = <T>(from: Record<string, T>, zone: Zone) => Object.fromEntries(Object.entries(from).filter(([id]) => f.zones[zone].includes(id)));
+  // As `move` keeps the table's own links: one more card in exile may be anyone's, and one that left is a new object there (CR 400.7).
+  const exile = rules.exile.filter((id) => f.zones.exile.includes(id)), whole = f.zones.exile.every((id) => f.objects[id]!.foretold || exile.includes(id));
+  const links = Object.entries(whole ? within(rules.exiled_with, "battlefield") : {}).map(([id, mark]) => [id, { ...mark, cards: mark.cards.filter((card) => exile.includes(card)) }]);
   return { ...rules, removed: rules.removed.filter((id) => !!f.objects[id]), adventure: within(rules.adventure, "exile"),
-    remembered: within(rules.remembered, "battlefield"), exiled_with: within(rules.exiled_with, "battlefield") };
+    remembered: within(rules.remembered, "battlefield"), exiled_with: Object.fromEntries(links), exile };
 }
 export const uiSchema = z.object({
   selected: z.array(z.string()).max(1000).optional(),
