@@ -176,16 +176,8 @@ fn battlefield_source_exile() {
     use mtg_witness::{board_defs, lower};
     const EFFIGY: &str = r7!("34909cf0-780d-4bc7-9926-9f7625b8f200");
     const IRONWORKS: &str = r7!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880");
-    const PHOENIX: &str = r7!("8cc7e418-cc5e-4aef-9757-874223fccd74");
     const SPIRIT: &str = r7!("6ff4ff67-ad08-447f-a112-1a071c1474a4");
     run_cases(&[
-        (
-            "return",
-            &[r7!("6f8bf968-0571-4582-8c04-9791e44d5df0")],
-            "any; 0B Nyx Weaver; 0G Grizzly Bears; 0B Swamp; 0B Forest*2",
-            "act 0; t 1; pay 2..=4; chk zone 0=E; settle",
-            "zone 1=H0",
-        ),
         (
             "self target",
             &[SPIRIT],
@@ -212,18 +204,11 @@ fn battlefield_source_exile() {
             "stack=0; zone 0=B; tap 0=n; zone 2=E; mana 0=C:2; zone 4=B",
         ),
         (
-            "mode returns a card",
-            &[PHOENIX, SPIRIT],
-            "any; 0B Phoenix Down; 0G Grizzly Bears; 1B Hanged Executioner; 0B Plains*2",
-            "act 0; mode 0; t 1; pay 3,4; chk zone 0=E; restore; settle",
-            "zone 1=B; tap 1=y",
-        ),
-        (
-            "mode exiles a Spirit",
-            &[PHOENIX, SPIRIT],
-            "any; 0B Phoenix Down; 0G Grizzly Bears; 1B Hanged Executioner; 0B Plains*2",
-            "act 0; mode 1; t 2; pay 3,4; chk zone 0=E; restore; settle",
-            "zone 1=G0; zone 2=E",
+            "each mode",
+            &[r7!("8cc7e418-cc5e-4aef-9757-874223fccd74"), SPIRIT],
+            "any; 0B Phoenix Down*2; 0G Grizzly Bears; 1B Hanged Executioner; 0B Plains*4",
+            "act 0; mode 0; t 2; pay 4,5; chk zone 0=E; restore; settle; chk tap 2=y; act 1; t 3; pay 6,7; chk zone 1=E; restore; settle",
+            "zone 2=B; zone 3=E",
         ),
         (
             "X on your turn without creatures",

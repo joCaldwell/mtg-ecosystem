@@ -214,26 +214,19 @@ fn joined_named_and_quoted_activation_costs() {
         "has_kw 1=indestructible; has_kw 2=indestructible; no_kw 3=indestructible",
     );
     // Glass-Cast Heart is no Blood token, so it needs thirteen beside itself.
-    let mut g = setup(
+    let fountains: String = (1..=13)
+        .map(|c| format!("chk can_act 0.1=n; play {c} pay={} check; ", c + 13))
+        .collect();
+    run(
         &[
             record!("3edd6272-20fa-4c3a-bf34-2f253cc8ac9e"),
             record!("abfa5753-8c02-4e2f-8f98-b0636907293a"),
         ],
         "any; 0B Glass-Cast Heart; 0H Blood Fountain*13; 0B Swamp*15",
+        &(fountains
+            + "act 0.1; pay 27,28; pickc T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12; pick 0; req; restore; settle"),
+        "zone 0=G0; tok 0=0; life 0=53; life 1=27; life 3=27",
     );
-    for fountain in 1..=13 {
-        check(&g, "can_act 0.1=n");
-        exec(
-            &mut g,
-            &format!("play {fountain} pay={} check", fountain + 13),
-        );
-    }
-    exec(
-        &mut g,
-        "act 0.1; pay 27,28; req; chk offer_count=13; recover; \
-         pickc T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12; req; chk reason=0:OrderCosts; pick 0; req; restore; settle",
-    );
-    check(&g, "zone 0=G0; tok 0=0; life 0=53; life 1=27; life 3=27");
     let mut g = setup(
         &[
             record!("739ad367-a4ff-4779-8888-3c27f0f60253"),

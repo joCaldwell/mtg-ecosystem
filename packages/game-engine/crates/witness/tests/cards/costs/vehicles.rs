@@ -148,7 +148,6 @@ fn crew_checks_total_power_uses_stack_and_obeys_summoning_sickness() {
     assert_eq!(matched, [query::Tri::Yes, query::Tri::No, query::Tri::No]);
 }
 
-const BATTLEWAGON: &str = record!("cdfcfd2b-966a-4e03-8ed5-4fa7fab423d0");
 const CARAVAN: &str = record!("c1eb530c-dd36-40ae-8617-6bb6969565e1");
 
 #[test]
@@ -180,18 +179,15 @@ fn animated_vehicles_have_their_printed_stats() {
             "tap 1=y; pt 0=5/5; pt 1=0/6",
         ),
         (
-            "energy instead of crew",
-            &[BATTLEWAGON],
-            "any; 0B Bespoke Battlewagon",
-            "use 0.0; to_main 1; to_main 0; use 0.0; chk energy 0=4; use 0.3; restore; chk energy 0=0; chk pt 0=5/6; next_turn",
+            "energy, then another Vehicle",
+            &[
+                record!("cdfcfd2b-966a-4e03-8ed5-4fa7fab423d0"),
+                record!("f89f7c7d-6eb3-4335-b9df-0ccaa9c50558"),
+            ],
+            "any; 0B Bespoke Battlewagon; 0B Peacewalker Colossus; 1B Bespoke Battlewagon; 0B Plains*2; libs Forest*8",
+            "use 0.0; to_main 1; to_main 0; use 0.0; chk energy 0=4; use 0.3; restore; chk energy 0=0; chk pt 0=5/6; next_turn; chk no_pt 0=y; \
+             to_main 0; act 1; req; chk offer_objs=0; t 0; pay 3,4; restore; settle; chk pt 0=5/6; chk no_pt 1=y; next_turn",
             "no_pt 0=y",
-        ),
-        (
-            "another Vehicle you control",
-            &[BATTLEWAGON, record!("f89f7c7d-6eb3-4335-b9df-0ccaa9c50558")],
-            "any; 0B Peacewalker Colossus; 0B Bespoke Battlewagon; 1B Bespoke Battlewagon; 0B Plains*2",
-            "act 0; req; chk offer_objs=1; t 1; pay 3,4; restore; settle; chk pt 1=5/6; chk no_pt 0=y; next_turn",
-            "no_pt 1=y",
         ),
     ]);
 }
