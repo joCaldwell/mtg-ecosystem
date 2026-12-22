@@ -109,11 +109,8 @@ fn later_steps_act_on_an_earlier_steps_result() {
                 record!("9138a768-d01d-4603-9bae-d3bff6cd2f61"),
                 record!("aa5e6894-8c97-46f8-a0fd-07c6db51e9a7"),
             ],
-            "any; 0H Taunt from the Rampart; 0B Plains*4; 0B Mountain; 1B Wall of Wood; 1H Grizzly Bears; \
-             1B Forest*2; 2B Grizzly Bears; 0B Grizzly Bears; libs Island*6",
-            "cast 0; pay 1..=5; settle; to_main 1; play 7 pay=8,9; settle_stack; \
-             to_main 2; atk 10->1; to Blockers; chk no_offer=6; chk has_offer=7; restore; blk -; \
-             to_main 0; atk 11->1; to Blockers",
+            "any; 0H Taunt from the Rampart; 0B Plains*4; 0B Mountain; 1B Wall of Wood; 1H Grizzly Bears; 1B Forest*2; 2B Grizzly Bears; 0B Grizzly Bears; libs Island*6",
+            "cast 0; pay 1..=5; settle; to_main 1; play 7 pay=8,9; settle_stack; to_main 2; atk 10->1; to Blockers; chk no_offer=6; chk has_offer=7; restore; blk -; to_main 0; atk 11->1; to Blockers",
             "has_offer=6; has_offer=7",
         ),
         (
@@ -122,6 +119,20 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "any; 0H Thundermaw Hellkite; 0B Mountain*5; 1B Storm Crow; 0B Storm Crow; 1B Grizzly Bears; libs Island*4",
             "cast 0; pay 1..=5; settle",
             "dmg 6=1; tap 6=y; dmg 7=0; tap 7=n; dmg 8=0; tap 8=n",
+        ),
+        (
+            "breaching leviathan holds nonblue creatures through one untap step",
+            &[record!("7d249b16-33ef-463e-9e5d-0b84d434f093")],
+            "any; 0H Breaching Leviathan; 0B Island*9; 1B Grizzly Bears; 1B Storm Crow; libs Island*6",
+            "cast 0; pay 1..=9; settle; chk tap 10=y; chk tap 11=n; to_main 1; chk tap 10=y; recover; to_main 0; to_main 1",
+            "tap 10=n",
+        ),
+        (
+            "shipbreaker kraken holds every target until it leaves",
+            &[record!("dda7a088-61e3-4c47-b9e0-529fc047f77e")],
+            "any; 0B Shipbreaker Kraken; 0B Island*8; 1B Grizzly Bears*2; 0H Murder; 0B Swamp*3; libs Island*6",
+            "act 0; pay 1..=8; to_choice; t 9,10; settle_stack; to_main 1; chk tap 9=y; chk tap 10=y; recover; to_main 0; to_main 1; chk tap 9=y; chk tap 10=y; to_main 0; play 11 t=0 pay=12..=14; settle_stack; to_main 1",
+            "tap 9=n; tap 10=n",
         ),
     ]);
 }
