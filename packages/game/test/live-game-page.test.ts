@@ -48,6 +48,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
   }
   const jsx = (type: string, props: Record<string, any>) => ({ type, props });
   const hooks = {
+    Suspense: "Suspense",
     useState(initial: unknown) {
       const slot = cursor++;
       if (!(slot in slots)) slots[slot] = initial;
@@ -168,6 +169,22 @@ test("switching the rules off opens the playtest only once the game has ended; a
     assert.match(text(find("ConfirmDialog")), /Couldn't end this game/);
     assert.deepEqual(went, []);
     find("ConfirmDialog")!.props.onConfirm(); ends[1]!.resolve(r.status("interrupted")); await flush();
+    assert.deepEqual(went, [7]);
+  } finally { r.stop(); }
+});
+test("keeping the board ends the game once the playtest has it: one already over counts as ended, any other failure is told", async () => {
+  const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
+  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
+  const find = (type: string) => elements(r.render()).find(node => node.type === type);
+  try {
+    r.grants[0]!.resolve({ bootstrap_file: "{}" }); const { game } = r.status("active");
+    r.reads[0]!.resolve({ game: { ...game, bots: null, deck: { deck_id: 7 } } }); await flush();
+    find("GameSession")!.props.back.keepBoard.ask(4);
+    const { props } = find("KeepBoard")!;
+    assert.deepEqual([props.deckId, props.round, ends.length], [7, 4, 0]);
+    const failed = assert.rejects(props.end()); ends[0]!.reject(new Error("network")); await failed;
+    const over = props.end(); ends[1]!.reject(new r.ApiError(409)); await over;
+    props.onDone();
     assert.deepEqual(went, [7]);
   } finally { r.stop(); }
 });

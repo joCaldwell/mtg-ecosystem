@@ -1,6 +1,6 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
-import type { BoardRefusal, BoardStart } from "@multiverse/game-server-sdk";
-export type { BoardRefusal, BoardStart };
+import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotNow } from "@multiverse/game-server-sdk";
+export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {
@@ -159,6 +159,10 @@ export interface GameStatusTiming {
   timing_compare_ms?: number;
   timing_elapsed_ms?: number;
 }
+/** `started` is the board the game began from: a card on it that has left the
+ * game's board was either left out at the start or has ceased to exist. */
+export interface NativeBoard { started: BoardStart; answer: BoardAnswer }
+export type GameBoard = { state: "ready"; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NotNow };
 /** Host-private observations only: never append errors, protocol data or credentials.
  * Sinks must be bounded and nonblocking; returned promises are never awaited. */
 export type GameDiagnosticEvent =
@@ -199,6 +203,9 @@ export interface NativeGameAdapter {
    * `board` starts a board game; the host keeps it, so later calls omit it. */
   ensure(game: GameRecord, signal: AbortSignal, board?: BoardStart): Promise<void>;
   status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
+  /** A board game as it stands now, hidden cards and all, read with the host's
+   * own capability. Only the coordinator may ask; never a seat. */
+  board(game: GameRecord, signal: AbortSignal): Promise<NativeBoard>;
   /** Ensure the match is running, read its status, and optionally bundle the
    * human seat's opening reads in one host round trip. `speculative` tracks the
    * match in the host's bounded speculative slot (with a host safety TTL) so it

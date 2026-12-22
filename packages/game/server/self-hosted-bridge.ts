@@ -245,6 +245,7 @@ async function perform(
       return { status };
     }
     case "status": return adapter.status(game, signal);
+    case "board": return packJson(await adapter.board(game, signal));
     case "stop": {
       if (!STOP_REASONS.has(String(args.reason))) throw new Error("Invalid stop");
       const slot = speculative.get(game.id);

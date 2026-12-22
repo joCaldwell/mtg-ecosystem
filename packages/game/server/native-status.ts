@@ -90,7 +90,7 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
 }
 
 /** game-server registry.rs IssuedFile, purpose "create". */
-function operatorCapability(bytes: string, matchId: string): string {
+export function operatorCapability(bytes: string, matchId: string): string {
   const file = JSON.parse(bytes) as { purpose?: unknown; match_id?: unknown; initial?: { operator?: unknown } };
   const operator = file.initial?.operator;
   if (file.purpose !== "create" || file.match_id !== matchId || typeof operator !== "string" || !/^[0-9a-f]{64}$/.test(operator)) throw new Error("Native lifecycle unavailable");

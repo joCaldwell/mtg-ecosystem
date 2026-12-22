@@ -1,11 +1,14 @@
 import type { ReactElement, ReactNode } from 'react';
 
 /** The way out of the game. `end`, `rulesOff` and `playtest` are its bar's
- * further choices: end the game, end it and return to its playtest, and that
- * return once it is over. */
+ * further choices: end the game, end it and return to its playtest, do that
+ * with this board (`ask` gets the round being played, `notNow` says why it
+ * can't be done), and the return once it is over. */
 export interface GameWayBack {
   readonly label: string; readonly href?: string | undefined; readonly go: () => void;
-  readonly end?: (() => void) | undefined; readonly rulesOff?: (() => void) | undefined; readonly playtest?: (() => void) | undefined;
+  readonly end?: (() => void) | undefined; readonly rulesOff?: (() => void) | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: number | null) => void } | undefined;
+  readonly playtest?: (() => void) | undefined;
 }
 export interface GameSessionProps {
   readonly gameId: string;
