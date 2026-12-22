@@ -7,7 +7,7 @@ mod order_reads;
 pub(in crate::engine) use order_reads::TriggerReads;
 mod placement;
 mod state_triggers;
-mod witness;
+pub(super) mod witness;
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{self, Atom, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};

@@ -280,12 +280,7 @@ impl Production<'_> {
     /// Whether it may give up a permanent other than its source, and with it
     /// a multiplier or tap trigger.
     fn gives_up_another(&self) -> bool {
-        (self.option.effects.iter()).any(|e| {
-            matches!(
-                e,
-                ManaEffect::Sacrifice { source: false } | ManaEffect::Other
-            )
-        })
+        (self.option.effects).contains(&ManaEffect::Sacrifice { source: false })
     }
 
     /// This payment may spend its mana (CR 106.6).
@@ -522,6 +517,13 @@ impl<'a> Staging<'a> {
 
     pub fn steps(&self) -> &'a [PlannedMana] {
         self.staged
+    }
+
+    /// How many staged steps may spend something the view doesn't name.
+    pub fn others(&self) -> usize {
+        let made = self.staged.iter().filter_map(|step| self.production(step));
+        made.filter(|made| made.option.effects.contains(&ManaEffect::Other))
+            .count()
     }
 
     pub fn by_hand(&self) -> bool {
@@ -1048,14 +1050,16 @@ impl<'a> Staging<'a> {
 
     /// What is left to plan around the picks, by each way the staged sources'
     /// own costs may be paid. None when a staged step takes a permanent that
-    /// the seat has yet to choose.
+    /// the seat has yet to choose, or steps may spend one resource twice.
     pub fn around(&self) -> Option<Vec<Around>> {
         let chooses = |step: &PlannedMana| {
             self.production(step).is_none_or(|made| {
-                made.gives_up_another() || made.option.effects.contains(&ManaEffect::TapOther)
+                made.gives_up_another()
+                    || made.option.effects.contains(&ManaEffect::TapOther)
+                    || made.mana.is_empty() && made.option.effects.contains(&ManaEffect::Other)
             })
         };
-        if self.staged.iter().any(chooses) {
+        if self.staged.iter().any(chooses) || self.others() > 1 {
             return None;
         }
         (self.auto_reaches().iter())
