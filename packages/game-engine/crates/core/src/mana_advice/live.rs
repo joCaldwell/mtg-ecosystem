@@ -25,7 +25,7 @@ use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
     ManaOption, ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
     PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TokenManaText, Viewer,
-    VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -459,14 +459,20 @@ fn plan(
     // only taps that fit the owed symbols together.
     let joint = decision.shape.joint_taps();
     for payer in tap_payers {
-        if reserved.contains(&payer.candidate) {
-            continue;
-        }
         let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
         else {
             return None;
         };
         let (object_index, object) = *objects.get(&object.0)?;
+        // CR 601.2h: a payer is tapped only after the mana window.
+        let held = taps_for_mana.held_by_departing(object, work)?;
+        if reserved.contains(&payer.candidate) {
+            proved.retain(|source| !held || !source.sacrifices);
+            continue;
+        }
+        if held {
+            continue;
+        }
         (offered.creatures).extend(payer.creature.map(|creature| (object_index, creature)));
         work.charge(payer.pays.len())?;
         // One source per symbol: the first offered way pays it (an artifact
@@ -1260,7 +1266,8 @@ fn source<'a>(
         !(abilities.iter()).all(|ability| {
             ability.condition.is_some() || departure_stable(ability, false, &may_leave)
         })
-    }) && stable_after_departure;
+    }) && stable_after_departure
+        || taps_for_mana.held_by_departing(object, work)?;
     let always_taps = taps_for_mana.always_taps(object, work)?;
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
@@ -1417,7 +1424,7 @@ impl<'a> ManaTaps<'a> {
                         && functions_in(ability.functioning_zone, &holder.zone)
                         && holder.controller == view.viewer
                         && one_text
-                        && taps.lasts(holder)
+                        && taps.lasts(holder, work)?
                     {
                         taps.factors.extend(factor.to_usize());
                     }
@@ -1622,12 +1629,33 @@ impl<'a> ManaTaps<'a> {
         )
     }
 
-    /// Whether `holder` surely has its printed text for the whole payment.
-    fn lasts(&self, holder: &VisibleObject) -> bool {
-        !(self.departing.iter()).any(|object| object.handle == holder.handle)
-            && (self.loss)
-                .get_or_init(|| possible_ability_loss(self.catalog, self.view))
-                .printed_is_proved(holder)
+    /// CR 611.2b: whether an effect on `object` may end as another permanent
+    /// departs, as control of what it stole does. The view tells what a "for
+    /// as long as" reads only in words, so each one counts.
+    fn held_by_departing(&self, object: &VisibleObject, work: &mut Work) -> Option<bool> {
+        if self.departing.is_empty() {
+            return Some(false);
+        }
+        work.charge(self.view.effects.len())?;
+        Some(self.view.effects.iter().any(|effect| {
+            let source = (effect.origin.source.as_ref()).and_then(|source| source.current.as_ref());
+            matches!(effect.duration, VisibleDuration::AsLongAs { .. })
+                && effect.cards.contains(&object.handle)
+                && source != Some(&object.handle)
+                && (self.departing.iter()).any(|o| Some(&o.handle) == source)
+        }))
+    }
+
+    /// Whether the viewer's `holder` surely stays, with its printed text, for
+    /// the whole payment.
+    fn lasts(&self, holder: &VisibleObject, work: &mut Work) -> Option<bool> {
+        Some(
+            !(self.departing.iter()).any(|object| object.handle == holder.handle)
+                && !self.held_by_departing(holder, work)?
+                && (self.loss)
+                    .get_or_init(|| possible_ability_loss(self.catalog, self.view))
+                    .printed_is_proved(holder),
+        )
     }
 
     /// All the mana sure to be made as `object` is tapped for `symbols`, and
@@ -1671,7 +1699,7 @@ impl<'a> ManaTaps<'a> {
                 && matched.is_yes()
                 && (!player.is_you() || trigger.holder.controller == self.view.viewer)
                 && trigger.always_triggers()
-                && self.lasts(trigger.holder)
+                && self.lasts(trigger.holder, work)?
             {
                 made.extend(extra);
             }

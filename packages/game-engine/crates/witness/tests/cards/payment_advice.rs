@@ -271,6 +271,7 @@ fn payment_advice_pays_what_it_names() {
         record!("90b540ab-b05a-4d29-b896-7ff5da0b101d"),
         record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
     ];
+    let lotus_ring = record!("ca4d3d27-ea3a-44ac-96e9-b52b563129f8");
     for (cards, board, steps, after) in [
         (
             &[
@@ -628,6 +629,21 @@ fn payment_advice_pays_what_it_names() {
             "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Sol Ring",
             "act 0",
             "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
+        ),
+        (
+            // CR 611.2b: the stolen Sol Ring goes home once the Thief is sacrificed.
+            &[
+                record!("a32b8502-7427-48a5-a880-14516ff2fe77"),
+                record!("91d01119-9b3e-4629-8cf0-bbca2c19a7cc"),
+                lotus_ring,
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+                record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+            ][..],
+            "any; 0H Master Thief; 0H Rampaging Ceratops; 0B Lotus Ring; 0B Lotus Petal*7; 1B Sol Ring",
+            "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; \
+             act 2; t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; \
+             to_turn 0; to_main 0; cast 1",
+            "",
         ),
     ] {
         let mut g = setup(cards, board);
