@@ -814,7 +814,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   const before = structuredClone(view);
   const start = (session: typeof view.session) => JSON.parse(JSON.stringify(boardStart(session, { treasure } as never, choices), (key, value) => key === "unexplained" ? [] : value));
   let n = 0;
-  const started = start(view.session), keep = (board: object, dropped: object[] = [], round = f.turn, session = view.session) => keepBoard({ session, started, kept: { board, dropped } as never, round, cards: {},
+  const started = start(view.session), keep = (board: object, dropped: object[] = [], round: number | null = f.turn, session = view.session) => keepBoard({ session, started, kept: { board, dropped } as never, round, cards: {},
     printings: { maker0: [treasure as never] }, decks: { 9: "Dealt" }, game: "game", newId: () => `new${++n}` });
   const sorted = structuredClone(started);
   sorted.seats[0].playing.hand.reverse();
@@ -833,6 +833,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   bot.library.push({ handle: "dealt:1:9:1:0", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
   played.seats[3] = "unused";
   const lost = (card: string, kind: string, source: string | null = "aura") => ({ at: { card }, kind, source });
+  assert.deepEqual([keep(played, [], null).moment, keep({ ...started, step: "precombat_main" }, [], null).moment], ["your turn, second main phase", `your turn ${f.turn}, first main phase`], "a player who left hides how many turns there were");
   const { action: { frame, made }, rows } = keep(played, [lost("bot", "temporary_effect"), lost("bot", "temporary_effect"), lost("e2", "delayed_trigger"), lost("e3", "delayed_trigger"), lost("deck", "play_permission")], 8);
   assert.deepEqual(rows.map((row) => `${row.count} ${row.title}: ${row.reason} ${row.source}`), ["1 Test Creature: An effect that would end later is lost. It stays under your control. Test Aura",
     "2 Golem: Something due to happen later won't. Test Aura", "1 A card in Opponent 1's library: Permission to play it is lost. null"], "alike rows are one, each card counted once, and a card you can't see stays unnamed");

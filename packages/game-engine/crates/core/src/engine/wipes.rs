@@ -96,7 +96,7 @@ fn x_target_selection_minimum(txn: &RulesTxn) -> Result<Quantity, String> {
 }
 fn x_target_selection_limit(txn: &RulesTxn) -> Result<Option<Quantity>, String> {
     let program = txn.program()?;
-    // Exactly X objects: a required X slot.
+    // Exactly X targets: a required X slot.
     if program.variable_target_count() != Some(&mtg_contracts::kir::VariableTargetCount::X)
         || program.has_optional_targets()
     {
@@ -104,10 +104,7 @@ fn x_target_selection_limit(txn: &RulesTxn) -> Result<Option<Quantity>, String> 
     }
     let entry = txn.top()?;
     let spec = &program.targets[0];
-    let mut eligible = 0usize;
-    for object in txn.state.rules.objects.values() {
-        eligible += usize::from(txn.object_target_legal_before_x(entry, object.id, spec)?);
-    }
+    let eligible = actions::entry_occurrence_members(txn, entry, spec)?;
     Ok(Some(
         i64::try_from(eligible)
             .map_err(|_| "target choice limit")?
