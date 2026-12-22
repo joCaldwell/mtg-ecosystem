@@ -216,7 +216,7 @@ export function useLiveBar({
     name: passedName(lastPassed.object!, lastPassed.named) ?? 'Stack object',
     image: passedImage(lastPassed) };
   // The valve names a yield it paused (the latest), small above "→ what it
-  // targets", in place of the image, so both lines fit a 1024 px bar.
+  // targets" (its image goes first on a narrow bar: LiveBar.module.css).
   const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
   const head = paused && pausedLabel(paused);
   const target = why?.kind === 'valve' && why.objects.length ? sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent' : null;
@@ -228,8 +228,9 @@ export function useLiveBar({
   const shortStop = SHORT_STOPS[view.turn.step];
   const stopLines = [stopWords, ...shortStop ? [shortStop] : []];
   const notice = why?.kind === 'valve' ? target
-    ? head ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
-      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours'), media: liveThumb(cardAt, printed, why.objects[0], null) }
+    ? { media: liveThumb(cardAt, printed, why.objects[0], null), ...head
+      ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
+      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours') } }
     : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
     : why?.kind === 'stop' ? { ...stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: stopLines, media: livePicture(stopAfter.image) }
       : { text: stopWords, shorter: stopLines.slice(1) }, oneLine: stopLines, quiet: true } : null;

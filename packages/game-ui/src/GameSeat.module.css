@@ -32,10 +32,5 @@
 }
 .commanderLink:is(:hover, [aria-pressed='true']) { color: var(--game-accent); text-decoration: underline; text-underline-offset: 3px; }
 @container game-table (max-width: 68.6875rem) { .seat { padding-inline: var(--game-space-3); } }
-@container game-table (max-width: 44.9375rem) {
-  .seat { border-block-end: 1px solid transparent; }
-  .seat:nth-child(2n) { border-inline-end: 0; }
-  .commanderLink { min-block-size: 2.75rem; }
-}
 @media (pointer: coarse) { .commanderLink { min-block-size: 2.75rem; } }
 @media (forced-colors: active) { .seat[data-priority] { border-block-start-color: Highlight; } }
