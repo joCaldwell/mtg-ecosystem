@@ -240,6 +240,8 @@ fn the_solver_agrees_with_every_declaration() {
             .map(|d| (d, obeyed(&p, d), payments(&p, d)))
             .map(|(d, met, paid)| (d, met.as_ref().map(|m| m.values().sum()), paid, met))
             .collect();
+        let legal_ones = scored.iter().filter(|(d, ..)| repair(&p, d) == **d);
+        let legal_ones: Vec<_> = legal_ones.map(|(.., met)| met).collect();
         let mut best = BTreeMap::new();
         for (draft, score, paid, met) in &scored {
             // CR 508.1d, 509.1c: only payments the draft makes count.
@@ -297,7 +299,14 @@ fn the_solver_agrees_with_every_declaration() {
                     !ways.is_empty() && ways.iter().all(|way| obeys(way, given_up)),
                     "{ways:?} for {draft:?} of {p:?}"
                 ),
-                Some(Closing::All(gained) | Closing::Several { gained, .. }) => {
+                // "Must" holds whatever else is declared or paid for.
+                Some(Closing::All(gained)) => assert!(
+                    !gained.is_empty()
+                        && (legal_ones.iter())
+                            .all(|after| gained.iter().all(|r| times(after, r) > times(met, r))),
+                    "{gained:?} for {draft:?} of {p:?}"
+                ),
+                Some(Closing::Several { gained, .. }) => {
                     assert!(!gained.is_empty(), "{draft:?} of {p:?}")
                 }
             }

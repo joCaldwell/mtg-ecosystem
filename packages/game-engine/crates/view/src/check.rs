@@ -292,7 +292,7 @@ impl<S: Space> Shape<S> {
 
     /// CR 508.1d, 509.1c: for a declaration that breaks no restriction but
     /// obeys too few requirements, how far it is from the most it could obey
-    /// and the rows that could close the gap.
+    /// and requirements that would close the gap.
     pub fn unmet_requirements(&self, answer: &Answer) -> Option<Unmet> {
         match (self, answer) {
             (Self::Declare(problem), Answer::Pick { picks }) => {

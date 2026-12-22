@@ -233,11 +233,14 @@ pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
     }
     let (before, after) = (board.obeyed(&board.picks), board.obeyed(&repaired));
     let (gained, given_up) = change(&before, &after);
-    // A payment is never forced, so what one buys isn't needed.
+    // A payment is never forced, so what one buys isn't needed. One not made
+    // could buy a requirement that takes the place of another.
     let mut picks = (0..).zip(&repair);
     let free = picks.all(|(row, p)| !p.iter().any(|c| priced(problem, row, *c)));
+    let mut unpriced = problem.clone();
+    unpriced.pairs.iter_mut().for_each(|pair| pair.charge = 0);
     let closing = |closing| Some(Unmet { shortfall, closing });
-    if free && after == board.asked() {
+    if free && after == Board::new(&unpriced, draft).asked() {
         return closing(Closing::All(gained));
     }
     // Each change to one row alone that obeys more: by how many, how many it
