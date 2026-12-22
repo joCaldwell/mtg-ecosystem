@@ -324,7 +324,7 @@ fn entry_amount(value: &ast::Amount) -> Result<Amount, Failure> {
         }
         ast::Amount::KickerCount(kicked) if crate::references::names_source(&kicked.of) => {
             Ok(Amount::CostPayments {
-                identity: mtg_contracts::KICKER_COST.into(),
+                options: crate::compose::cast_options::own(CastKeyword::Kicker),
             })
         }
         ast::Amount::ManaSpent(_) | ast::Amount::CastCount(_) => entry_history(value),

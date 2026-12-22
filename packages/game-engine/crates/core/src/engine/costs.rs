@@ -38,7 +38,7 @@ impl LockedChange {
 
 #[derive(Default)]
 pub(super) struct SpellCostChoices<'a> {
-    pub optional: &'a [String],
+    pub optional: &'a [CastOptionKey],
     pub mode_mask: Option<u8>,
     /// CR 608.2g, 118.9: what the effect casting this spell pays in place
     /// of its mana cost.
@@ -382,9 +382,9 @@ impl RulesTxn {
     pub(in crate::engine) fn alternative_cost_quote(
         &self,
         entry: &StackInstance,
-        cost: &OptionalCostDeclaration,
+        key: CastOptionKey,
     ) -> Result<ManaCost, String> {
-        alternative_cost_quote(self, entry, cost)
+        alternative_cost_quote(self, entry, key)
     }
 
     #[inline]
@@ -557,18 +557,39 @@ fn entry_hybrid_symbols<'txn>(
 }
 
 /// The cost route of a specific cast proposal (CR 601.2b, 118.9).
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CastRoute {
     Resolution,
     FaceDown,
     Permission,
+    /// CR 702.127a.
     Aftermath,
-    Retrace,
-    JumpStart,
-    Escape,
-    Disturb,
-    Flashback,
-    Foretell,
+    /// The option that opens the zone, by the keyword that prints or grants it.
+    Opened(Option<CastKeyword>),
     Ordinary,
+}
+
+/// CR 601.3b: the option of the cast face that lets it be cast from this
+/// zone, with no other card's permission.
+pub(super) fn opening_option<'d>(
+    txn: &RulesTxn,
+    card: CardId,
+    definition: &'d Definition,
+    from: Zone,
+    permission: Option<&casting::PlayPermissionId>,
+) -> Result<Option<optional_costs::KeyedOption<'d>>, String> {
+    Ok(match (from, permission) {
+        (Zone::Graveyard { .. }, None) => definition.opening(CastZone::Graveyard),
+        // CR 702.143a: its own special action put it there.
+        (Zone::Exile, Some(casting::PlayPermissionId::Exile(designation))) => {
+            let action = &txn.physical_definition(card)?.hand_exile;
+            (action.as_ref())
+                .is_some_and(|action| action.designation() == Some(*designation))
+                .then(|| definition.opening(CastZone::Exile))
+                .flatten()
+        }
+        _ => None,
+    })
 }
 
 /// Select the base mana before increases, reductions and additional costs
@@ -584,23 +605,18 @@ pub(super) fn cast_route(
 ) -> Result<(CastRoute, ManaCost), String> {
     use CastRoute::*;
     let permission_cost = (choices.permission.as_ref()).and_then(|id| txn.permission_cost(id));
-    // CR 118.9, 702.143a: a foretold card cast from exile pays its
-    // foretell cost rather than its mana cost.
-    let granted = match choices.permission {
-        Some(casting::PlayPermissionId::Exile(designation)) if from == Zone::Exile => txn
-            .physical_definition(source.card)?
-            .hand_exile
-            .as_ref()
-            .filter(|action| action.designation() == Some(designation))
-            .and_then(|action| action.cast_cost().cloned()),
-        _ => None,
-    };
+    let opened = opening_option(
+        txn,
+        source.card,
+        definition,
+        from,
+        choices.permission.as_ref(),
+    )?;
     // CR 118.9, 702.74a: an announced alternative cost replaces the
     // mana cost of a hand or command-zone cast.
-    let alternative = if let Some(cost) = definition
-        .alternative_cost
-        .as_ref()
-        .filter(|cost| choices.optional.contains(&cost.identity))
+    let alternative = if let Some((_, cost)) = definition
+        .alternative()
+        .filter(|(key, _)| choices.optional.contains(key))
     {
         if optional_costs::alternative_cost_in_zone(
             txn,
@@ -609,21 +625,14 @@ pub(super) fn cast_route(
             choices.permission.as_ref(),
         )
         .is_none()
-            || granted.is_some()
+            || (from == Zone::Exile && opened.is_some())
             || !choices.cost.is_printed()
             || x.is_some()
             || hybrid.is_some()
         {
             return Err("alternative cost announced outside its casting route".into());
         }
-        // CR 118.9: the alternative's mana term replaces the mana
-        // cost; with none ("without paying its mana cost", or only
-        // life and objects) nothing is paid in its place.
-        Some(
-            cost.mana_term()
-                .cloned()
-                .unwrap_or_else(mana_permanents::zero_mana_cost),
-        )
+        Some(cost.mana_paid())
     } else {
         None
     };
@@ -662,8 +671,8 @@ pub(super) fn cast_route(
         _ if permission_cost.is_some()
             || (matches!(from, Zone::Graveyard { .. }) && choices.permission.is_some()) =>
         {
-            let route = if casting::uses_flashback(permission_cost, None) {
-                Flashback
+            let route = if permission_cost.is_some_and(|cost| cost.exile_on_leave) {
+                Opened(Some(CastKeyword::Flashback))
             } else {
                 Permission
             };
@@ -689,39 +698,35 @@ pub(super) fn cast_route(
                 Some(PermissionMana::Cost(mana)) => (route, mana.clone()),
             }
         }
-        // CR 702.127a, 702.81a, 702.133a: each uses this face's mana
-        // cost. Retrace and jump-start handle discards separately.
-        Zone::Graveyard { .. } if definition.aftermath => (Aftermath, printed()),
-        Zone::Graveyard { .. } if definition.retrace => (Retrace, printed()),
-        Zone::Graveyard { .. } if definition.has_graveyard_discard() => (JumpStart, printed()),
-        // CR 702.138a, 702.146a, 702.34a: the route supplies the mana cost.
-        Zone::Graveyard { .. } => {
-            if let Some(escape) = &definition.escape {
-                if x.is_some() || hybrid.is_some() {
-                    return Err("escape cost announces no X or hybrid".into());
-                }
-                (Escape, escape.mana.clone())
-            } else if source.face == CardFace::Back
-                && let Some(cost) = txn.card_definition(source.card)?.transformed_cast_cost()
+        // CR 702.127a: the half's own mana cost.
+        Zone::Graveyard { .. } if definition.only_from_graveyard => (Aftermath, printed()),
+        _ => {
+            let transformed = if matches!(from, Zone::Graveyard { .. })
+                && opened.is_none()
+                && source.face == CardFace::Back
             {
-                (Disturb, cost.clone())
+                txn.card_definition(source.card)?.transformed_cast()
             } else {
-                if x.is_some() || hybrid.is_some() {
-                    return Err("flashback cost announces no X or hybrid".into());
+                None
+            };
+            let option = opened.map(|(_, option)| option).or(transformed);
+            match option {
+                // CR 118.9, 702.34a, 702.138a, 702.143a, 702.146a: the
+                // option's cost replaces the mana cost.
+                Some(option) if option.role == CastRole::Instead => {
+                    if x.is_some() || hybrid.is_some() {
+                        return Err("a stated alternative cost announces no X or hybrid".into());
+                    }
+                    (Opened(option.keyword), option.mana_paid())
                 }
-                (
-                    Flashback,
-                    definition
-                        .flashback
-                        .clone()
-                        .ok_or("graveyard cast without flashback")?,
-                )
+                // CR 118.8, 702.81a, 702.133a: it adds to the mana cost.
+                Some(option) => (Opened(option.keyword), printed()),
+                None if matches!(from, Zone::Graveyard { .. }) => {
+                    return Err("graveyard cast without an option that allows it".into());
+                }
+                None => (Ordinary, alternative.unwrap_or_else(printed)),
             }
         }
-        _ => match granted {
-            Some(mana) => (Foretell, mana),
-            None => (Ordinary, alternative.unwrap_or_else(printed)),
-        },
     })
 }
 
@@ -739,18 +744,14 @@ fn construct_spell_cost(
     if !casting::allows_cast_origin(source.face, definition, from) {
         return Err("spell cannot be cast from that zone".into());
     }
-    let program = definition
-        .spell
-        .as_ref()
-        .ok_or("missing spell cost program")?;
+    (definition.spell.as_ref()).ok_or("missing spell cost program")?;
     if lock.increases.is_negative() {
         return Err("negative locked increase".into());
     }
     optional_costs::validate_cost_selections(
-        program
-            .optional_additional_costs
-            .iter()
-            .chain(&definition.alternative_cost),
+        definition
+            .keyed_cast_options()
+            .filter(|(_, option)| option.optional() || option.alternative()),
         choices.optional,
     )?;
     let mut additional = vec![];
@@ -771,23 +772,13 @@ fn construct_spell_cost(
         );
     }
     let (_, mut cost) = cast_route(txn, source, from, definition, &choices, x, hybrid)?;
-    for identity in choices.optional {
-        if definition
-            .alternative_cost
-            .as_ref()
-            .is_some_and(|cost| cost.identity == *identity)
-        {
-            continue;
+    for key in choices.optional {
+        let option = definition
+            .cast_option(*key)
+            .ok_or("foreign additional cost")?;
+        if option.optional() {
+            additional.extend(option.mana.clone());
         }
-        additional.extend(
-            program
-                .optional_additional_costs
-                .iter()
-                .find(|c| c.identity == *identity)
-                .ok_or("foreign additional cost")?
-                .mana_term()
-                .cloned(),
-        );
     }
     if let Some(colors) = hybrid {
         txn.validate_hybrid_colors(source, colors)?;
@@ -828,10 +819,10 @@ fn hybrid_quote(
 fn alternative_cost_quote(
     txn: &RulesTxn,
     entry: &StackInstance,
-    cost: &OptionalCostDeclaration,
+    key: CastOptionKey,
 ) -> Result<ManaCost, String> {
     let mut quoted = entry.clone();
-    quoted.selected_additional_costs = Some(vec![cost.identity.clone()]);
+    quoted.selected_additional_costs = Some(vec![key]);
     Ok(spell_lock_at(txn, &quoted, 0)?.1)
 }
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {

@@ -2136,7 +2136,8 @@ $.state.history.records[].fact.cast.from.owner: number
 $.state.history.records[].fact.cast.from.zone: string
 $.state.history.records[].fact.cast.mana_value: string
 $.state.history.records[].fact.cast.paid_costs: []
-$.state.history.records[].fact.cast.paid_costs[]: string
+$.state.history.records[].fact.cast.paid_costs[] {printed}
+$.state.history.records[].fact.cast.paid_costs[].printed: number
 $.state.history.records[].fact.cast.spell {characteristics,controller,object,zone}
 $.state.history.records[].fact.cast.spell.characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
 $.state.history.records[].fact.cast.spell.characteristics.basic: bool
@@ -2201,7 +2202,8 @@ $.state.history.records[].fact.completing_spell.costs {face,oracle_id,selected}
 $.state.history.records[].fact.completing_spell.costs.face: string
 $.state.history.records[].fact.completing_spell.costs.oracle_id: string
 $.state.history.records[].fact.completing_spell.costs.selected: []
-$.state.history.records[].fact.completing_spell.costs.selected[]: string
+$.state.history.records[].fact.completing_spell.costs.selected[] {printed}
+$.state.history.records[].fact.completing_spell.costs.selected[].printed: number
 $.state.history.records[].fact.completing_spell.stack_id: number
 $.state.history.records[].fact.completing_spell.x: string
 $.state.history.records[].fact.completion {binding,participant,placements}
@@ -2670,7 +2672,8 @@ $.state.objects{}.battlefield_entry_turn: number
 $.state.objects{}.completion_costs {face,oracle_id,selected}
 $.state.objects{}.completion_costs.face: string
 $.state.objects{}.completion_costs.oracle_id: string
-$.state.objects{}.completion_costs.selected[]: string
+$.state.objects{}.completion_costs.selected[] {printed}
+$.state.objects{}.completion_costs.selected[].printed: number
 $.state.objects{}.control_upkeeps: number
 $.state.objects{}.controller: number
 $.state.objects{}.counters[] {count,kind,timestamp}
@@ -3990,7 +3993,8 @@ $.state.stack[].play_permission.static.source {card,incarnation}
 $.state.stack[].play_permission.static.source.card: number
 $.state.stack[].play_permission.static.source.incarnation: number
 $.state.stack[].player_targets[]: number
-$.state.stack[].selected_additional_costs[]: string
+$.state.stack[].selected_additional_costs[] {printed}
+$.state.stack[].selected_additional_costs[].printed: number
 $.state.stack[].source {card,incarnation}
 $.state.stack[].source.card: number
 $.state.stack[].source.incarnation: number
@@ -4034,7 +4038,8 @@ $.state.stack[].source_facts.characteristics.toughness: string
 $.state.stack[].source_facts.completion_costs {face,oracle_id,selected}
 $.state.stack[].source_facts.completion_costs.face: string
 $.state.stack[].source_facts.completion_costs.oracle_id: string
-$.state.stack[].source_facts.completion_costs.selected[]: string
+$.state.stack[].source_facts.completion_costs.selected[] {printed}
+$.state.stack[].source_facts.completion_costs.selected[].printed: number
 $.state.stack[].source_facts.control_upkeeps: number
 $.state.stack[].source_facts.controller: number
 $.state.stack[].source_facts.counters[] {count,kind,timestamp}

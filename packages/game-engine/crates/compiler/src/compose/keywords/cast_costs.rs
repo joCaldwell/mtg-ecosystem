@@ -1,6 +1,49 @@
 //! Cast-cost, alternative-cost, modal and hand-exile keyword lowerers (CR 702).
 use super::*;
 
+/// CR 601.2f-h: an option that pays these fixed terms, its mana apart from
+/// the rest.
+pub(in crate::compose) fn cast_option(
+    keyword: Option<CastKeyword>,
+    role: CastRole,
+    terms: &[CostTerm],
+) -> CastOption {
+    let mut option = CastOption::new(keyword, role);
+    for term in terms {
+        match term {
+            CostTerm::Mana { cost } if option.mana.is_none() => option.mana = Some(cost.clone()),
+            term => option
+                .terms
+                .push(mtg_contracts::SpellCostTerm::from_fixed(term)),
+        }
+    }
+    option
+}
+
+/// CR 118.9: an alternative cost of this keyword paying only mana.
+fn alternative(
+    keyword: &ast::KeywordInstance,
+    as_option: CastKeyword,
+    text: &str,
+) -> Result<CastOption, Failure> {
+    let mut option = CastOption::new(Some(as_option), CastRole::Instead);
+    option.mana = Some(keyword_mana(keyword, as_option.label(false), text)?);
+    Ok(option)
+}
+
+/// The zones a card that needs no permission is cast from.
+pub(in crate::compose) fn announced_zones() -> Vec<CastZone> {
+    vec![CastZone::Hand, CastZone::Command]
+}
+
+/// CR 601.3b: the option also lets its card be cast from this zone, and is
+/// used only there.
+fn opening(mut option: CastOption, zone: CastZone) -> CastOption {
+    option.opens = vec![zone];
+    option.usable_from = vec![zone];
+    option
+}
+
 /// The printed mana symbols of a keyword cost, as written.
 pub(super) fn printed_mana(symbols: &[String]) -> String {
     symbols.iter().map(|s| format!("{{{s}}}")).collect()
@@ -73,17 +116,21 @@ pub(in crate::compose) fn miracle(
 pub(in crate::compose) fn foretell(
     keyword: &ast::KeywordInstance,
     text: &str,
-) -> Result<HandExileAction, Failure> {
-    Ok(HandExileAction {
-        cost: ManaCost {
-            generic: Quantity::from(2),
-            colored: vec![],
+) -> Result<(HandExileAction, CastOption), Failure> {
+    Ok((
+        HandExileAction {
+            cost: ManaCost {
+                generic: Quantity::from(2),
+                colored: vec![],
+            },
+            timing: HandExileTiming::OwnersTurn,
+            exiled: HandExiled::Foretold {},
         },
-        timing: HandExileTiming::OwnersTurn,
-        exiled: HandExiled::Foretold {
-            cast_cost: keyword_mana(keyword, "Foretell", text)?,
-        },
-    })
+        opening(
+            alternative(keyword, CastKeyword::Foretell, text)?,
+            CastZone::Exile,
+        ),
+    ))
 }
 
 /// CR 702.62a: "Suspend N—[cost]" exiles this card from its owner's hand
@@ -124,17 +171,12 @@ pub(super) fn single_mana(keyword: &ast::KeywordInstance) -> Option<String> {
 /// spell; its sacrifice trigger is [`TriggeredAbility::evoke_sacrifice`].
 pub(in crate::compose) fn evoke(
     keyword: &ast::KeywordInstance,
-    block: u32,
     line: &SourceLine,
-) -> Result<OptionalCostDeclaration, Failure> {
-    Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::EVOKE_COST.into(),
-        source_block: block,
-        terms: costs::keyword(keyword, line)?,
-        repeatable: false,
-        permanent_completion: None,
-        condition: None,
-    })
+) -> Result<CastOption, Failure> {
+    let terms = costs::keyword(keyword, line)?;
+    let mut option = cast_option(Some(CastKeyword::Evoke), CastRole::Instead, &terms);
+    option.usable_from = announced_zones();
+    Ok(option)
 }
 
 /// CR 702.109a: "Dash [cost]" is an alternative cost of this creature
@@ -143,28 +185,22 @@ pub(in crate::compose) fn dash(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
-) -> Result<OptionalCostDeclaration, Failure> {
-    Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::DASH_COST.into(),
-        source_block: block,
-        terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, "Dash", text)?,
-        }],
-        repeatable: false,
-        permanent_completion: Some(mtg_contracts::PermanentCompletion {
-            grant_haste: true,
-            delayed: mtg_contracts::kir::Node::delayed_permanent_move(
-                block,
-                mtg_contracts::kir::DelayedEvent::step(
-                    mtg_contracts::BeginningStep::End,
-                    mtg_contracts::kir::PlayerExpr::EachPlayer,
-                    false,
-                ),
-                mtg_contracts::kir::Destination::OwnerHand,
+) -> Result<CastOption, Failure> {
+    let mut option = alternative(keyword, CastKeyword::Dash, text)?;
+    option.usable_from = announced_zones();
+    option.completion = Some(mtg_contracts::PermanentCompletion {
+        grant_haste: true,
+        delayed: mtg_contracts::kir::Node::delayed_permanent_move(
+            block,
+            mtg_contracts::kir::DelayedEvent::step(
+                mtg_contracts::BeginningStep::End,
+                mtg_contracts::kir::PlayerExpr::EachPlayer,
+                false,
             ),
-        }),
-        condition: None,
-    })
+            mtg_contracts::kir::Destination::OwnerHand,
+        ),
+    });
+    Ok(option)
 }
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
@@ -172,7 +208,7 @@ pub(in crate::compose) fn dash(
 pub(in crate::compose) fn escape(
     keyword: &ast::KeywordInstance,
     text: &str,
-) -> Result<EscapeCost, Failure> {
+) -> Result<CastOption, Failure> {
     let reject = || unsupported("keyword", "keyword:escape:cost");
     let [ast::Cost::Mana(mana), ast::Cost::Exile(exile)] =
         keyword.cost.as_deref().unwrap_or_default()
@@ -218,17 +254,30 @@ pub(in crate::compose) fn escape(
     if mana.colored.contains(&Color::C) {
         return Err(reject());
     }
-    Ok(EscapeCost {
-        mana,
-        exile_other: count,
-    })
+    let exiled = CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
+            filter: Pred::default(),
+            count: CostQuantity::fixed(count),
+            minimum_power: None,
+            another: true,
+        }),
+    };
+    Ok(opening(
+        cast_option(
+            Some(CastKeyword::Escape),
+            CastRole::Instead,
+            &[CostTerm::Mana { cost: mana }, exiled],
+        ),
+        CastZone::Graveyard,
+    ))
 }
 
 /// CR 702.34a: flashback substitutes its exact printed alternative cost.
 pub(in crate::compose) fn flashback(
     keyword: &ast::KeywordInstance,
     line: &SourceLine,
-) -> Result<(ManaCost, Option<CostTerm>), Failure> {
+) -> Result<CastOption, Failure> {
     let reject = || {
         unsupported(
             "keyword",
@@ -242,15 +291,9 @@ pub(in crate::compose) fn flashback(
             reject()
         }
     })?;
-    let (mana, rest) = match terms.as_slice() {
-        [CostTerm::Mana { cost }, rest @ ..] => (cost.clone(), rest),
-        rest => (
-            ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
-            rest,
-        ),
+    let rest = match terms.as_slice() {
+        [CostTerm::Mana { .. }, rest @ ..] => rest,
+        rest => rest,
     };
     match rest {
         [] | [CostTerm::PayLife { .. }] => {}
@@ -263,90 +306,68 @@ pub(in crate::compose) fn flashback(
         }) => {}
         _ => return Err(reject()),
     }
-    Ok((mana, rest.first().cloned()))
+    let mut option = cast_option(Some(CastKeyword::Flashback), CastRole::Instead, &terms);
+    option.then = Some(CastDeparture::Exile);
+    Ok(opening(option, CastZone::Graveyard))
 }
 
-pub(in crate::compose) fn overload(
-    keyword: &ast::KeywordInstance,
-    block: u32,
-    text: &str,
-) -> Result<OptionalCostDeclaration, Failure> {
-    alternate_program(
-        keyword,
-        mtg_contracts::OVERLOAD_COST,
-        "Overload",
-        block,
-        text,
+/// CR 702.81a, 702.133a: retrace or jump-start casts the card from its
+/// owner's graveyard for its own mana cost and one discarded card.
+pub(in crate::compose) fn discard_to_cast(keyword: CastKeyword, discarded: Pred) -> CastOption {
+    let discard = CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action: ChosenCostAction::Discard,
+            filter: discarded,
+            count: CostQuantity::fixed(1),
+            minimum_power: None,
+            another: false,
+        }),
+    };
+    let role = CastRole::Extra {
+        required: true,
+        repeat: false,
+    };
+    opening(
+        cast_option(Some(keyword), role, &[discard]),
+        CastZone::Graveyard,
     )
 }
 
-/// CR 702.140a: mutate is an alternative mana cost.
-pub(in crate::compose) fn mutate(
-    keyword: &ast::KeywordInstance,
-    block: u32,
-    text: &str,
-) -> Result<OptionalCostDeclaration, Failure> {
-    alternate_program(keyword, mtg_contracts::MUTATE_COST, "Mutate", block, text)
-}
-
-/// An alternative mana cost that also changes the spell's program.
-fn alternate_program(
-    keyword: &ast::KeywordInstance,
-    identity: &str,
-    name: &str,
-    block: u32,
-    text: &str,
-) -> Result<OptionalCostDeclaration, Failure> {
-    Ok(OptionalCostDeclaration {
-        identity: identity.into(),
-        source_block: block,
-        terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, name, text)?,
-        }],
-        repeatable: false,
-        permanent_completion: None,
-        condition: None,
-    })
-}
-
+/// CR 702.96a, 702.137a, 702.140a, 702.146a: a keyword that is one mana
+/// alternative cost. The face gives overload and mutate their changed
+/// program once its own is complete.
 pub(in crate::compose) fn alternative_mana(
     keyword: &ast::KeywordInstance,
-    block: u32,
     text: &str,
-) -> Result<OptionalCostDeclaration, Failure> {
+) -> Result<CastOption, Failure> {
     use mtg_contracts::kir::{
         Cmp, HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow,
     };
-    let (name, condition) = match keyword.keyword.as_str() {
+    match keyword.keyword.as_str() {
+        "overload" => alternative(keyword, CastKeyword::Overload, text),
+        "mutate" => alternative(keyword, CastKeyword::Mutate, text),
         // CR 702.137a: "if an opponent lost life this turn", counting an
         // opponent who has since left the game (CR 800.4).
-        mtg_contracts::SPECTACLE_COST => (
-            "Spectacle",
-            Some(
-                HistoryQuery {
-                    aggregate: HistoryAggregate::Exists {},
-                    ..HistoryQuery::count(
-                        HistoryWindow::Turn,
-                        HistoryEvent::Life { gain: false },
-                        HistoryPlayer::Opponents,
-                    )
-                }
-                .compare(Cmp::AtLeast, 1.into()),
-            ),
-        ),
-        mtg_contracts::DISTURB_COST => ("Disturb", None),
-        _ => return Err(invalid("keyword", "missing alternative mana keyword name")),
-    };
-    Ok(OptionalCostDeclaration {
-        identity: keyword.keyword.clone(),
-        source_block: block,
-        terms: vec![CostTerm::Mana {
-            cost: keyword_mana(keyword, name, text)?,
-        }],
-        repeatable: false,
-        permanent_completion: None,
-        condition,
-    })
+        "spectacle" => {
+            let mut option = alternative(keyword, CastKeyword::Spectacle, text)?;
+            let lost = HistoryQuery {
+                aggregate: HistoryAggregate::Exists {},
+                ..HistoryQuery::count(
+                    HistoryWindow::Turn,
+                    HistoryEvent::Life { gain: false },
+                    HistoryPlayer::Opponents,
+                )
+            };
+            option.when = Some(lost.compare(Cmp::AtLeast, 1.into()));
+            Ok(option)
+        }
+        "disturb" => {
+            let mut option = alternative(keyword, CastKeyword::Disturb, text)?;
+            option.becomes = Some(CastForm::Face(CardFace::Back));
+            Ok(opening(option, CastZone::Graveyard))
+        }
+        _ => Err(invalid("keyword", "missing alternative mana keyword name")),
+    }
 }
 
 /// CR 702.42a, 702.120a: one qualified cost applies to the selected modes.
@@ -464,35 +485,35 @@ pub(in crate::compose) fn face_down(
     })
 }
 
-/// CR 702.33a/c, 702.56a, 702.153a, 702.157a, 702.175a: the keyword's one
-/// linked optional additional cost.
-pub(in crate::compose) fn linked_cost(
+/// CR 702.27a, 702.33a/c, 702.56a, 702.153a, 702.157a, 702.175a: the
+/// keyword's one optional additional cost.
+pub(in crate::compose) fn optional_cost(
     keyword: &ast::KeywordInstance,
-    block: u32,
     line: &SourceLine,
-) -> Result<OptionalCostDeclaration, Failure> {
-    let (identity, repeatable) = match keyword.keyword.as_str() {
-        "kicker" => (mtg_contracts::KICKER_COST, false),
-        "multikicker" => (mtg_contracts::KICKER_COST, true),
-        "squad" => (mtg_contracts::SQUAD_COST, true),
-        "replicate" => (mtg_contracts::REPLICATE_COST, true),
-        "offspring" => (mtg_contracts::OFFSPRING_COST, false),
-        "casualty" => (mtg_contracts::CASUALTY_COST, false),
+) -> Result<(CastKeyword, CastOption), Failure> {
+    use CastKeyword::{Buyback, Casualty, Kicker, Offspring, Replicate, Squad};
+    let (named, repeat) = match keyword.keyword.as_str() {
+        "buyback" => (Buyback, false),
+        "kicker" => (Kicker, false),
+        "multikicker" => (Kicker, true),
+        "squad" => (Squad, true),
+        "replicate" => (Replicate, true),
+        "offspring" => (Offspring, false),
+        "casualty" => (Casualty, false),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),
     };
-    let terms = if identity == mtg_contracts::CASUALTY_COST {
+    let terms = if named == Casualty {
         vec![casualty(keyword, &line.text)?]
     } else {
         costs::keyword(keyword, line)?
     };
-    Ok(OptionalCostDeclaration {
-        identity: identity.into(),
-        source_block: block,
-        terms,
-        repeatable,
-        permanent_completion: None,
-        condition: None,
-    })
+    let role = CastRole::Extra {
+        required: false,
+        repeat,
+    };
+    let mut option = cast_option(Some(named), role, &terms);
+    option.then = (named == Buyback).then_some(CastDeparture::OwnerHand);
+    Ok((named, option))
 }
 
 /// CR 702.153a: "Casualty N" sacrifices a creature with power N or greater.
@@ -513,21 +534,5 @@ pub(super) fn casualty(keyword: &ast::KeywordInstance, text: &str) -> Result<Cos
             minimum_power: None,
             another: false,
         }),
-    })
-}
-
-/// CR 702.27a: "Buyback [cost]" is an optional additional cost of this spell.
-pub(in crate::compose) fn buyback(
-    keyword: &ast::KeywordInstance,
-    block: u32,
-    line: &SourceLine,
-) -> Result<OptionalCostDeclaration, Failure> {
-    Ok(OptionalCostDeclaration {
-        identity: mtg_contracts::BUYBACK_COST.into(),
-        source_block: block,
-        terms: costs::keyword(keyword, line)?,
-        repeatable: false,
-        permanent_completion: None,
-        condition: None,
     })
 }

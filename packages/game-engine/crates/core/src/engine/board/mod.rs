@@ -84,8 +84,8 @@ impl Part<'_> {
     /// has another reason to be refused counts as one.
     fn mutates(&self, lookup: &inspect::Lookup<'_>) -> bool {
         let printed = |card: &Definition| {
-            let cost = card.alternative_cost.as_ref();
-            cost.is_some_and(|cost| cost.identity == mtg_contracts::MUTATE_COST)
+            let program = card.alternative().and_then(|(_, option)| option.program());
+            program.is_some_and(|program| matches!(program.resolution, SpellResolution::Merge))
         };
         self.face_down.is_none()
             && match (self.kind, self.kind.token()) {
@@ -328,7 +328,7 @@ impl BoardPermanentKind {
 
 /// CR 702.146a, 712.9: `card` can become a permanent with its back face up.
 fn enters_back_up(card: &Definition) -> bool {
-    card.layout == FaceLayout::ModalDoubleFaced || card.transformed_cast_cost().is_some()
+    card.layout == FaceLayout::ModalDoubleFaced || card.transformed_cast().is_some()
 }
 
 /// CR 707.5: the static ability by which `card` enters as a copy for good,
