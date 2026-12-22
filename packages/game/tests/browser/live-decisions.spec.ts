@@ -710,6 +710,13 @@ test('No attacks needs no draft verdict, and Space declares nothing while the dr
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await page.keyboard.press('Space');
   await page.keyboard.press('Escape');
+  // Nor while a creature is held in a drag.
+  const held = (await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().boundingBox())!;
+  await page.mouse.move(held.x + 20, held.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(held.x + 60, held.y + 40, { steps: 5 });
+  await page.keyboard.press('Space');
+  await page.mouse.up();
   expect(proof.commands).toEqual([]);
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
