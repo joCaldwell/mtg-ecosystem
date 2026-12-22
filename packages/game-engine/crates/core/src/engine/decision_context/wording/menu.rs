@@ -274,6 +274,12 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         } if !player.is_you() => "Make a player lose".into(),
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
+        Verb::AddTurns { player, count } => match (player.is_you(), count) {
+            (true, 1) => "Take an extra turn".into(),
+            (true, _) => "Take extra turns".into(),
+            (false, 1) => "Give an extra turn".into(),
+            (false, _) => "Give extra turns".into(),
+        },
         Verb::Fight { .. } => "Fight".into(),
         Verb::Damage { .. } => "Deal damage".into(),
         Verb::Destroy { what, .. } => objects("Destroy", what),

@@ -252,7 +252,11 @@ export function useLiveBar({
   } : null;
 
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
-  const ownerLabel = view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`;
+  const turnWord = view.turn.extra ? 'extra turn' : 'turn';
+  const ownerLabel = view.setup ? 'Opening hands' : owner ? `${owner.name}'s ${turnWord}` : view.turn_owner === view.viewer ? `Your ${turnWord}` : `Seat ${view.turn_owner + 1}'s ${turnWord}`;
+  // Core lists the coming turns only when they don't just go around the table.
+  const coming = (view.turn.coming ?? []).map((t) => ({ name: t.player === view.viewer ? 'You' : seatName(t.player), extra: t.extra }));
+  const next = coming[0] ? { name: coming[0].name, title: `Coming turns: ${coming.map((t) => (t.extra ? `${t.name} (extra)` : t.name)).join(', ')}` } : null;
   // A combat has first-strike damage only once core reaches it (CR 510.4);
   // a turn can have several combats (CR 500.8), so this keys by combat.
   const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
@@ -262,7 +266,7 @@ export function useLiveBar({
   if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
 
   return {
-    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel,
+    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel, next,
     combats, combatToCome, firstStrike: firstStrike === combatKey,
     stackMenuAdapter,
     stackMenuOpen: stackMenu !== null,

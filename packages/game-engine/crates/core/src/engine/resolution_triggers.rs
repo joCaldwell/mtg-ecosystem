@@ -13,7 +13,8 @@ use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::kir::{
-    self, DelayedEvent, EventObjectRole, EventPattern, Node, PlayerExpr, TokenPart, TokenSpec,
+    self, DelayedEvent, EventObjectRole, EventPattern, NamedTurn, Node, PlayerExpr, TokenPart,
+    TokenSpec,
 };
 
 /// CR 603.7a: one trigger a resolution created: its creating invocation and
@@ -199,6 +200,9 @@ pub struct ResolutionTrigger {
     step: TurnStep,
     turn_owner: PlayerId,
     controller_upkeeps: u64,
+    /// CR 603.7c: the extra turn a `NamedTurn::That` watch waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    names: Option<ExtraTurnId>,
     capture: Option<Capture>,
     firing: Option<Firing>,
     retired: bool,
@@ -397,10 +401,34 @@ impl ResolutionTrigger {
             .ok_or_else(|| "resolution trigger has no source key".into())
     }
 
-    /// CR 603.7b–c: a "this turn" watch ends with its registering turn.
+    /// CR 603.7b–c: a watch for a step of one turn ends with that turn, or
+    /// when that turn is skipped (CR 614.10).
     fn watch_expired(&self, txn: &RulesTxn, turn: u64) -> bool {
         self.turn < turn
-            && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. }) if event.this_turn)
+            && matches!(txn.resolution_trigger_node(self), Ok(Node::Delayed { event, .. })
+                if event.turn.is_some_and(|named| self.turn_is_over(named, &txn.state.rules)))
+    }
+
+    /// Whether the turn this watch names is neither the current one nor
+    /// still to come.
+    fn turn_is_over(&self, named: NamedTurn, rules: &RulesState) -> bool {
+        match named {
+            NamedTurn::This => self.turn < rules.turn.number,
+            NamedTurn::Next => self.turn.saturating_add(1) < rules.turn.number,
+            NamedTurn::That => {
+                rules.turn.extra != self.names
+                    && (rules.turn_order.waiting.iter()).all(|turn| Some(turn.id) != self.names)
+            }
+        }
+    }
+
+    /// Whether `turn` is the one this watch names.
+    fn turn_is_named(&self, named: NamedTurn, turn: &TurnState) -> bool {
+        match named {
+            NamedTurn::This => turn.number == self.turn,
+            NamedTurn::Next => self.turn.checked_add(1) == Some(turn.number),
+            NamedTurn::That => turn.extra.is_some() && turn.extra == self.names,
+        }
     }
 
     fn observes_step(
@@ -414,7 +442,7 @@ impl ResolutionTrigger {
         };
         occurrence.batch >= self.first_batch
             && turn.position() > self.position()
-            && (!event.next_turn_only || self.turn.checked_add(1) == Some(turn.number))
+            && (event.turn).is_none_or(|named| self.turn_is_named(named, turn))
             && triggers::step_pattern_holds(&event.pattern, witness, self.controller.into())
     }
 
@@ -477,15 +505,18 @@ impl ResolutionTrigger {
         let now = &rules.turn;
         let since_registration = Some((self.phase as usize, self.step));
         if *active == PlayerExpr::EachPlayer {
-            let first = self.turn.saturating_add(u64::from(event.next_turn_only));
-            return Ok(if now.number > first.saturating_add(1) {
-                true
-            } else if now.number == first.saturating_add(1) {
-                event.next_turn_only || began_since(now, None, step)
-            } else if now.number == first && !event.next_turn_only {
+            // A watch that outlives the turn it names is expired instead.
+            if event
+                .turn
+                .is_some_and(|named| !self.turn_is_named(named, now))
+            {
+                return Ok(false);
+            }
+            let next = self.turn.saturating_add(1);
+            return Ok(if now.number == self.turn {
                 began_since(now, since_registration, step)
             } else {
-                now.number == first && began_since(now, None, step)
+                (event.turn.is_none() && now.number > next) || began_since(now, None, step)
             });
         }
         if now.number == self.turn {
@@ -922,7 +953,7 @@ fn register_resolution_trigger(
             txn.current(entry.source_id()?).map_or(0, |o| o.transforms),
         ),
     };
-    let row = ResolutionTrigger {
+    let mut row = ResolutionTrigger {
         origin,
         source_key,
         source_transforms,
@@ -935,10 +966,18 @@ fn register_resolution_trigger(
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(entry.controller.0)].upkeeps,
+        names: None,
         capture,
         firing: None,
         retired: false,
     };
+    // The instruction just before added that turn
+    // (`tiers::executes::programs::validate_resolution_followups`).
+    if matches!(txn.resolution_trigger_node(&row)?, Node::Delayed { event, .. }
+        if event.turn == Some(NamedTurn::That))
+    {
+        row.names = txn.state.rules.turn_order.last_added();
+    }
     insert_row(txn, frame.stack_id, row)?;
     txn.check_history_capacity()?;
     Ok(key)
@@ -988,6 +1027,7 @@ fn register_spell_departure(
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(controller.0)].upkeeps,
+        names: None,
         capture: Some(Capture::Moved {
             target: source_facts.object,
             actual: movement,
@@ -1035,6 +1075,7 @@ fn reveal_opening_hand_card(
         step: txn.state.rules.turn.step,
         turn_owner: txn.state.rules.turn_owner,
         controller_upkeeps: txn.state.rules.players[usize::from(player.0)].upkeeps,
+        names: None,
         origin: Origin::Card(Box::new(source_facts)),
         capture: None,
         firing: None,
@@ -2166,6 +2207,11 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     }
                 } else if from_completion || capture_from.is_some() {
                     return Err("resolution trigger lacks captured movement".into());
+                }
+                if row.names.is_some() != (event.turn == Some(NamedTurn::That))
+                    || row.names.is_some_and(|id| id.0 >= rules.turn_order.next_id)
+                {
+                    return Err("delayed trigger names no added turn".into());
                 }
                 if let Some(firing) = &row.firing {
                     let (

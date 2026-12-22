@@ -343,7 +343,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
     }
     let revision = state.rules.revision;
     let priority = matches!(state.rules.frame, Frame::Priority).then_some(state.rules.priority);
-    let turn = Shared::new(turns::order::visible_turn(txn));
+    let turn = Shared::new(turns::order::visible_turn(txn)?);
     for v in 0..state.knowledge.visibility.len() {
         let knowledge = &txn.state.knowledge.visibility[v];
         let key = decider

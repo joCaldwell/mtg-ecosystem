@@ -7,6 +7,7 @@ use super::*;
 use crate::step_shape::{PlainMove, plain_move, reads_x};
 
 mod add_phases;
+mod add_turns;
 mod amounts;
 mod attach;
 pub(crate) use attach::attach_to_result;

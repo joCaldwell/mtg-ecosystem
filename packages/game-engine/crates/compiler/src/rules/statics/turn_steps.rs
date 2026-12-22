@@ -96,9 +96,44 @@ pub(super) fn step_skip(x: &ast::StaticEffectSkipTime) -> Result<StaticAbility, 
     }
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::SkipStep {
+        StaticRule::Skip {
             player: PlayerExpr::static_controller(),
-            step: mtg_contracts::BeginningStep::Draw,
+            what: kir::TurnPart::Draw,
+        },
+        None,
+    ))
+}
+
+/// CR 614.10: "If a player would begin an extra turn, that player skips that
+/// turn instead."
+pub(super) fn extra_turn_skip(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventBeginTime,
+) -> Result<StaticAbility, Failure> {
+    let ast::ReplacementEventBeginTime { who, what, extra } = event;
+    if !matches!(&**what, ast::SkippableTime::Turn(_)) || extra.is_none() {
+        return Err(gap("replacement:begin-time:what"));
+    }
+    if replacement.optional.is_some()
+        || replacement.condition.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || !matches!(
+            &*replacement.replace,
+            ast::ReplacementInstructionReplace::Skip(_)
+        )
+    {
+        return Err(gap("replacement:begin-time:qualifier"));
+    }
+    let player = match &**who {
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
+        _ => return Err(gap("replacement:begin-time:who")),
+    };
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::Skip {
+            player,
+            what: kir::TurnPart::ExtraTurn,
         },
         None,
     ))

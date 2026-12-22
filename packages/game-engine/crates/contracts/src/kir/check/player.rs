@@ -49,7 +49,7 @@ impl VerbDesc for Player {
                 player,
                 result: PlayerResult::Wins,
             } => walk.single_player(player),
-            Verb::GameResult { player, .. } => walk.player(player),
+            Verb::GameResult { player, .. } | Verb::AddTurns { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
             Verb::CreateEmblem {
                 player,
@@ -107,6 +107,7 @@ impl VerbDesc for Player {
                                         }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
+                                        | Verb::AddTurns { .. }
                                 )
                             })
                         },
@@ -191,6 +192,10 @@ impl VerbDesc for Player {
                     // CR 500.8: one or more whole combat or main phases.
                     Verb::AddPhases { phases } if !phases.is_empty() => Ok(()),
                     Verb::AddPhases { .. } => kind("no phase added"),
+                    Verb::AddTurns { player, count } if *count > 0 => {
+                        walk.audit_evaluated_player(player)
+                    }
+                    Verb::AddTurns { .. } => kind("no turn added"),
                     _ => foreign(verb),
                 }?;
                 Ok(Tiers::EXECUTES)
@@ -200,7 +205,7 @@ impl VerbDesc for Player {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AddPhases { .. } => Ok(()),
+            Verb::AddPhases { .. } | Verb::AddTurns { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }
@@ -253,7 +258,7 @@ impl VerbDesc for Player {
                     _ => {}
                 }
             }
-            Verb::GameResult { .. } | Verb::AddPhases { .. } => {}
+            Verb::GameResult { .. } | Verb::AddPhases { .. } | Verb::AddTurns { .. } => {}
             Verb::CreateEmblem { .. } => {
                 out.insert(Capability::EmblemsV1);
             }

@@ -16,6 +16,7 @@ pub(in crate::engine) fn apply(
         owner,
         order,
         began,
+        skipped,
     } = advance;
     // CR 510.4, 702.7b: capture eligibility atomically as the first damage
     // step begins, before any later departure boundary.
@@ -43,6 +44,11 @@ pub(in crate::engine) fn apply(
     txn.rules_mut().active = txn.is_live(*owner).then_some(*owner);
     if next.step != previous.step || !began.is_empty() {
         expired_effects.extend(expire_at_step_start(txn, began));
+    }
+    if let Some(events) = &mut txn.table_events {
+        for part in skipped {
+            events.push(publish::table_events::Beat::Skipped(part.player, part.what));
+        }
     }
     if !began.is_empty() {
         txn.rules_mut().turn_order = order.clone();

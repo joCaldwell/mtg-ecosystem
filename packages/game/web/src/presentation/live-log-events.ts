@@ -163,6 +163,17 @@ export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
   }
 }
 
+const SKIPPED = { extra_turn: 'an extra turn', draw: 'the draw step' } as const;
+
+/** Each extra turn (CR 500.7), in that turn, and each skip (CR 614.10), in the turn it came in. */
+export function scheduled(lines: Lines, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    lines.at = i;
+    if (e.kind === 'turn_began' && e.extra) lines.add(e.player, ['Started an extra turn']);
+    else if (e.kind === 'skipped') lines.add(e.player, [`Skipped ${SKIPPED[e.what]}`]);
+  }
+}
+
 /** Each permanent an effect made a copy (CR 707.2), at its event, by the
  * card it was before: its own when it already showed another's. */
 export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {

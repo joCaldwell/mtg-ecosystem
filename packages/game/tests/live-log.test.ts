@@ -190,6 +190,12 @@ test('a trigger passed in the update that crosses a turn files under the new one
   const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), { kind: 'turn_began', player: 1, number: 4, round: 1 }, ...passed('new'), by('turn'), { kind: 'drawn', player: 1, count: '1' }] }]);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
 });
+test('an extra turn and a skipped turn or draw are told', () => {
+  const [a, b] = steps(view({ step: 'end' }), view({ turn: 4 }));
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'skipped', player: 1, what: 'extra_turn' }, { kind: 'turn_began', player: 0, number: 4, round: 1, extra: true }, { kind: 'skipped', player: 0, what: 'draw' }] }]);
+  assert.deepEqual(lines(log), ['Seat 2: Skipped an extra turn', 'You: Started an extra turn', 'You: Skipped the draw step']);
+  assert.deepEqual(log.entries.map((e) => e.turn), [3, 4, 4]);
+});
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2', legal: true }], stack_targets: [{ announced: 'k2', current: 'k2', legal: true }],
     chosen_mode_labels: ['Counter target spell.', 'Tap target creature.', 'Draw a card.'], mode_targets: [[{ list: 'stack_targets', index: 0 }], [{ list: 'targets', index: 0 }], []] });

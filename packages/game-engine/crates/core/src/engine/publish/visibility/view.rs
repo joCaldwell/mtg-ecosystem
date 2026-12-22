@@ -300,7 +300,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
         viewer,
         active: txn.state.rules.active,
         turn_owner: txn.state.rules.turn_owner,
-        turn: turns::order::visible_turn(txn),
+        turn: turns::order::visible_turn(txn)?,
         live_turn_order,
         commanders: if include_commanders {
             txn.state

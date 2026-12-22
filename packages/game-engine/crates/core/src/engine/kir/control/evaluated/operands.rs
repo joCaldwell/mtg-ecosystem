@@ -237,6 +237,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_add_turns(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        count: u32,
+    ) -> Result<(), String> {
+        nested_add_turns(self, task, player, count)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -1476,6 +1486,19 @@ fn nested_add_phases(
     phases: &[mtg_contracts::kir::PhaseKind],
 ) -> Result<(), String> {
     txn.add_phases(phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 500.7: "if you do, take an extra turn after this one".
+fn nested_add_turns(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    count: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_turns(&players, count)?;
+    }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 

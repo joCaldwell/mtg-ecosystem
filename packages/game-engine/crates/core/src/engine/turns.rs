@@ -110,6 +110,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn add_turns(&mut self, players: &[PlayerId], count: u32) -> Result<(), String> {
+        add_turns(self, players, count)
+    }
+
+    #[inline]
     pub(super) fn in_phase(&self, kind: PhaseKind) -> bool {
         in_phase(self, kind)
     }
@@ -147,6 +152,19 @@ fn add_phases(txn: &mut RulesTxn, phases: &[PhaseKind]) {
     });
     let to_come = &mut txn.rules_mut().turn.schedule.to_come;
     to_come.splice(0..0, added);
+}
+
+/// CR 500.7: each player in APNAP order gets the turns one at a time, and the
+/// one created last is taken first.
+fn add_turns(txn: &mut RulesTxn, players: &[PlayerId], count: u32) -> Result<(), String> {
+    for player in txn.apnap_players() {
+        if players.contains(&player) {
+            for _ in 0..count {
+                txn.rules_mut().turn_order.add(player)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the current phase is of this kind.

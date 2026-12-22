@@ -2,6 +2,7 @@
 //! function that moves on in it (CR 500.1, 500.7, 800.4j-m).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::TurnPart;
 
 /// The turn a player is in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +76,17 @@ impl TurnOrder {
     pub(in crate::engine) fn is_plain(&self, owner: PlayerId) -> bool {
         self.waiting.is_empty() && self.pass_from == owner
     }
+    /// CR 500.7: a turn directly after the current one, before any added
+    /// earlier.
+    pub(super) fn add(&mut self, player: PlayerId) -> Result<(), String> {
+        let id = ExtraTurnId(self.next_id);
+        self.next_id = id.0.checked_add(1).ok_or("extra turn resource limit")?;
+        self.waiting.insert(0, ExtraTurn { id, player });
+        Ok(())
+    }
+    pub(in crate::engine) fn last_added(&self) -> Option<ExtraTurnId> {
+        self.next_id.checked_sub(1).map(ExtraTurnId)
+    }
     /// The next turn's player, and its id if it is an extra turn. The normal
     /// order goes seat by seat, players who left included.
     fn take(&mut self) -> (PlayerId, Option<ExtraTurnId>) {
@@ -100,6 +112,14 @@ impl TurnOrder {
     }
 }
 
+/// CR 614.10: a part of the game a player went past.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkippedPart {
+    pub player: PlayerId,
+    pub what: TurnPart,
+}
+
 /// The game moved on by one step.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,6 +131,9 @@ pub struct TurnAdvance {
     /// departed player whose turn would have begun before it (CR 800.4k).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub began: Vec<PlayerId>,
+    /// What was skipped on the way, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedPart>,
 }
 
 /// Move `next` on to the step that follows its own in this turn. False if the
@@ -147,13 +170,18 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
     let rules = &txn.state.rules;
     let mut next = (*rules.turn).clone();
     let mut goes_on = proceed(txn, &mut next)?;
+    let mut skipped = vec![];
     // CR 614.10, 500.11: a skipped draw step is proceeded past as though it
     // didn't exist, so nothing of it begins.
     if goes_on
         && next.step == TurnStep::Draw
         && let Some(player) = rules.active
-        && txn.static_step_skip(player, mtg_contracts::BeginningStep::Draw)?
+        && txn.static_skip(player, TurnPart::Draw)?
     {
+        skipped.push(SkippedPart {
+            player,
+            what: TurnPart::Draw,
+        });
         goes_on = proceed(txn, &mut next)?;
     }
     let mut order = rules.turn_order.clone();
@@ -163,6 +191,7 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
             owner: rules.turn_owner,
             order,
             began: vec![],
+            skipped,
         });
     }
     if txn.next_live(rules.turn_owner).is_none() {
@@ -176,6 +205,15 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
     let mut began = vec![];
     let (owner, extra) = loop {
         let (player, extra) = order.take();
+        // CR 614.10a, 800.4k: a skipped turn never would have begun, so
+        // nothing that lasts until it ends.
+        if extra.is_some() && txn.static_skip(player, TurnPart::ExtraTurn)? {
+            skipped.push(SkippedPart {
+                player,
+                what: TurnPart::ExtraTurn,
+            });
+            continue;
+        }
         // A round is one pass of the normal order, so it goes up as the pass
         // reaches the first player's seat, whoever takes a turn there.
         round += u64::from(extra.is_none() && player == txn.prepared.first_player());
@@ -193,11 +231,13 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
         owner,
         order,
         began,
+        skipped,
     })
 }
 
-/// The turn as every player sees it.
-pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> VisibleTurn {
+/// The turn as every player sees it. Turns that would be skipped as the game
+/// stands are not among those to come.
+pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, String> {
     let rules = &txn.state.rules;
     let TurnState {
         number,
@@ -208,18 +248,24 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> VisibleTurn {
         extra,
     } = &*rules.turn;
     let order = &rules.turn_order;
-    let coming = if order.is_plain(rules.turn_owner) {
+    let mut waiting = vec![];
+    for turn in &order.waiting {
+        if !txn.static_skip(turn.player, TurnPart::ExtraTurn)? {
+            waiting.push((turn.player, true));
+        }
+    }
+    let coming = if waiting.is_empty() && order.pass_from == rules.turn_owner {
         vec![]
     } else {
-        let waiting = order.waiting.iter().map(|turn| (turn.player, true));
         let pass = (1..=4).map(|n| (PlayerId((order.pass_from.0 + n) % 4), false));
         waiting
+            .into_iter()
             .chain(pass)
             .filter(|(player, _)| txn.is_live(*player))
             .map(|(player, extra)| ComingTurn { player, extra })
             .collect()
     };
-    VisibleTurn {
+    Ok(VisibleTurn {
         number: *number,
         round: *round,
         step: *step,
@@ -227,5 +273,5 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> VisibleTurn {
         schedule: schedule.clone(),
         extra: extra.is_some(),
         coming,
-    }
+    })
 }

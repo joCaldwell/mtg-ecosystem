@@ -272,6 +272,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::ExchangeValues(_)
                 | E::Variant104(_)
                 | E::AddPhases(_)
+                | E::AddTurns(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)

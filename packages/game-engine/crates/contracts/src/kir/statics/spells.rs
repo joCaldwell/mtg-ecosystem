@@ -615,10 +615,7 @@ pub(super) fn validate_spell_or_player_rule(
                 && player_is_bound(player)
                 && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
         }
-        // The turn walk reads a skip only before a draw step.
-        StaticRule::SkipStep { player, step } => {
-            on_battlefield && player_is_bound(player) && *step == BeginningStep::Draw
-        }
+        StaticRule::Skip { player, what: _ } => on_battlefield && player_is_bound(player),
         // CR 603.2d: permanents' triggered abilities, counted
         // where they trigger.
         StaticRule::AdditionalTriggers {

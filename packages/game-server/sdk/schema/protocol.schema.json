@@ -11188,6 +11188,21 @@
       ],
       "type": "object"
     },
+    "TurnPart": {
+      "description": "What a player can skip (CR 614.10).",
+      "oneOf": [
+        {
+          "const": "extra_turn",
+          "description": "CR 500.7: a turn an effect added.",
+          "type": "string"
+        },
+        {
+          "const": "draw",
+          "description": "CR 504.",
+          "type": "string"
+        }
+      ]
+    },
     "TurnPhase": {
       "additionalProperties": false,
       "description": "CR 500.8: a phase of the current turn; `added` when an effect created it.",
@@ -14260,7 +14275,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,\n`pile_chosen` and `turn_began` stand on their own: a `batch` says nothing\nabout them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
+          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,\n`pile_chosen`, `turn_began` and `skipped` stand on their own: a `batch` says nothing\nabout them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
           "properties": {
             "cause": {
               "$ref": "#/$defs/VisibleBatchCause"
@@ -14312,6 +14327,31 @@
             "player",
             "number",
             "round"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.10: `player` skipped this turn or step. It comes before the turn\nor step the game went on to.",
+          "properties": {
+            "kind": {
+              "const": "skipped",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "what": {
+              "$ref": "#/$defs/TurnPart"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "what"
           ],
           "type": "object"
         },

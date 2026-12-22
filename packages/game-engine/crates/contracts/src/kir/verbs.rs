@@ -26,7 +26,7 @@ pub use play::{
     PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
 };
 pub use rules::{
-    DelayedEvent, EventChange, InstallableRule, MoveCause, ReplacedEvent, ReplacedKind,
+    DelayedEvent, EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind,
     Replacement, ReplacementUses,
 };
 pub use tokens::{TokenPart, TokenSpec};
@@ -138,6 +138,12 @@ pub enum Verb {
     /// "After this main phase" is a [`Cond::CurrentPhase`] around it.
     AddPhases {
         phases: Vec<PhaseKind>,
+    },
+    /// CR 500.7: each of these players takes `count` extra turns after this
+    /// one. The turn added last is taken first.
+    AddTurns {
+        player: PlayerExpr,
+        count: u32,
     },
     Fight {
         first: Ref,
@@ -745,6 +751,7 @@ impl Verb {
             | Self::CreateEmblem { .. }
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
+            | Self::AddTurns { .. }
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play

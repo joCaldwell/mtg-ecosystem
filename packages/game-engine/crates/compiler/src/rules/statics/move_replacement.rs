@@ -94,6 +94,16 @@ pub(super) fn move_replacement(
             // whenever it would move to a graveyard.
             (FunctioningZone::Any, Scope::Source, None)
         }
+        (ResolvedRef::Source(_), _)
+            if crate::references::names_source(what)
+                && matches!(from.as_deref(), Some(From::ZoneRef(zone)) if on_battlefield(zone)) =>
+        {
+            (
+                FunctioningZone::Any,
+                Scope::Source,
+                Some(ZoneExpr::Battlefield),
+            )
+        }
         (ResolvedRef::BoundVar(bound), ast::ObjectRef::Filter(selection))
             if crate::references::path(what).as_deref() == Some(bound.id.as_str())
                 && one(&selection.count)
@@ -103,14 +113,7 @@ pub(super) fn move_replacement(
         {
             let battlefield = match from.as_deref() {
                 Some(From::Anywhere) => false,
-                Some(From::ZoneRef(zone))
-                    if zone.zone == ast::Zone::Battlefield
-                        && zone.position.is_none()
-                        && zone.depth.is_none()
-                        && zone.owner.is_none() =>
-                {
-                    true
-                }
+                Some(From::ZoneRef(zone)) if on_battlefield(zone) => true,
                 None if uncast => false,
                 None if selection.filter.cls == Some(ast::ObjectFilterCls::Permanent) => true,
                 _ => return Err(reject("origin")),
@@ -578,4 +581,11 @@ pub(crate) fn entry_gift(replacement: &ast::ReplacementInstruction) -> Option<(a
         }
         _ => None,
     }
+}
+
+fn on_battlefield(zone: &ast::ObjectFilterZoneChangeHistoryFromZoneRef) -> bool {
+    zone.zone == ast::Zone::Battlefield
+        && zone.position.is_none()
+        && zone.depth.is_none()
+        && zone.owner.is_none()
 }
