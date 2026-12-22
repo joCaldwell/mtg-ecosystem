@@ -83,11 +83,15 @@ export function paidRows(progress: PaymentProgress, owed: ManaCost): PaidRow[] {
     ...progress.generic.map((paid) => ({ ...paid, pays: 'generic' as const })),
     ...progress.funded.flatMap(({ source, paid }) => paid.map((mana) => ({ ...mana, pays: { source } })))];
 }
-/** The reserve mana core spent by itself, as the player's own picks. Restricted mana never pays a source's own cost by hand. */
-export function reservePicks(rows: readonly PaidRow[]): ReservePick[] {
-  return rows.flatMap(({ color, amount, from, pays }): ReservePick[] => from.from !== 'pool' || !color ? []
-    : typeof pays === 'object' && 'source' in pays ? from.bucket == null ? [{ color, amount, pays: { use: 'source', source: pays.source } }] : []
-      : [{ color, amount, ...(from.bucket != null && { bucket: from.bucket }), pays: { use: 'part', part: pays } }]);
+/** The reserve mana core spent by itself, as the player's own picks, or the mana `made` by a source used since. Restricted
+ * mana never pays a source's own cost by hand. */
+export function reservePicks(rows: readonly PaidRow[], made?: string): ReservePick[] {
+  return rows.flatMap(({ color, amount, from, pays }): ReservePick[] => {
+    if (!color || (made ? from.from !== 'step' || from.source !== made : from.from !== 'pool')) return [];
+    const bucket = from.from === 'pool' ? from.bucket : null;
+    return typeof pays === 'object' && 'source' in pays ? bucket == null ? [{ color, amount, pays: { use: 'source', source: pays.source } }] : []
+      : [{ color, amount, ...(bucket != null && { bucket }), pays: { use: 'part', part: pays } }];
+  });
 }
 /** Picks of one kind of mana for one use, added up. */
 export function mergeReserve(picks: readonly ReservePick[]): ReservePick[] {

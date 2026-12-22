@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; tappers?: 'G' | 'GW'; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -204,6 +204,10 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     if (options.announce && read.state.status === 'available') read.state.observation.decision_context!.candidates = [];
     await released;
   };
+  // `asks`: the first source paid with asks for a creature, then core asks for the rest, its {G} now in reserve.
+  let paying = request; const context = read.state.observation.decision_context!;
+  const put = (decision: object, about: object) => { read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
+    if (read.state.status === 'available') Object.assign(read.state.observation, { decision: Object.assign(request, decision), decision_context: { ...context, ...about } }); };
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
@@ -216,6 +220,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     if (path.endsWith('/autopilot')) {
       const { pay, stops: sent, answer } = incoming.postDataJSON();
       if (pay) payments.push(pay);
+      if (pay && options.asks && payments.length === 1) paying = structuredClone(request), put({ token: 'synthetic-ask', reason: { reason: 'chosen_object_cost', action: 'tap' }, candidates: [{ candidate: 'object', object: hand[2]!.handle }], shape: { ...pick, slots: [{ ...pick.slots[0]!, allowed: [0] }] } },
+        { candidates: [{ text: 'Card 3', verb: 'Tap' }], source: { ability: 0, kind: 'mana_ability', object: pay.plan[0].source, oracle_id: hand[1]!.oracle_id, text: '' } });
       // A paid plan the host runs to its end answers the payment.
       if (pay && options.late) await commit();
       stops = sent ?? stops;
@@ -262,6 +268,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
+      if (request.token === 'synthetic-ask') { consumed.add(command.command_id); put({ ...paying, token: 'synthetic-rest', shape: { ...paying.shape, pool: { unrestricted: { G: '1' } } } }, {}); }
       const pay = command.command.answer.pay, shape = request.shape;
       if (pay?.step === 'tap' && shape.shape === 'pay' && shape.step.step === 'produce') {
         // Core reopens the symbols tapped for, and puts a tap that names none on the first it lists.
@@ -521,6 +528,21 @@ test('a creature already tapped moves to another symbol it can pay for one that 
   await card(3).click();
   await expect.poll(() => proof.commands.slice(1)).toEqual([convoke([2, { color: 'W' }], [3, { color: 'G' }])]);
   await expect(page.getByRole('status').filter({ hasText: /^Paid$/ })).toBeAttached();
+});
+test('a source that asks for a creature mid-payment gives its mana to the symbol picked for it, and the other picks stay', async ({ page }) => {
+  const proof = await host(page, 'produce', { asks: true, tappers: 'G' }), card = (i: number) => page.locator(`[data-play-id="${proof.names[i]}"]`), paid = page.getByRole('status').filter({ hasText: /^Paid$/ });
+  await card(1).click();
+  await card(3).click();
+  await expect(card(3)).toHaveAccessibleName(/Undo .*pays generic/);
+  await card(0).click();
+  await expect(paid).toBeAttached();
+  await page.keyboard.press('Space');
+  await page.getByRole('button', { name: /^Choosable: Tap, / }).click();
+  // Core still offers the source that asked: it is not used twice.
+  await expect(page.getByText('Payment paused')).toBeAttached();
+  await expect(paid).toBeAttached();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.payments.slice(1)).toMatchObject([{ plan: [{ source: proof.names[0], pays: 'generic' }], reserve: [{ color: 'G', amount: '1', pays: { use: 'part', part: { color: 'G' } } }] }]);
 });
 test('an attack cost core proves unpayable says so', async ({ page }) => {
   await host(page, 'produce', { declared: true, short: true });

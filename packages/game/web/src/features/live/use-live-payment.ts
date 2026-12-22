@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MANA_NAMES, PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, mergeReserve, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, productions, reservePicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type Pilot, type PlannedMana, type Production, type ReservePick } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, mergeReserve, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, productions, reservePicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type ReservePick } from '../../decisions/payment.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -94,7 +94,7 @@ export function useLivePayment({
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, 'Payment paused');
-    else if (run && runState === 'done') setRun(null);
+    else if (run && runState === 'done') { setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
   const produce = shape?.step.step === 'produce' ? shape.step : null;
@@ -111,6 +111,19 @@ export function useLivePayment({
   if (edit?.from && identity && identity !== edit.from)
     setEdit(edit.key === carryKey ? { key: identity, picks: edit.picks?.filter(p => isProduction(p) ? available.has(p.plan.source)
       : !isReserve(p) || p.pays.use !== 'source' || available.has(p.pays.source)) ?? null, chooser: null } : null);
+  // A question inside a payment (which creature to tap or sacrifice) ends the run: core asks for the rest anew. The picks come
+  // back, a source used since as the mana it made. One that asked may still be offered, and is not used twice.
+  const [resume, setResume] = useState<{ key: string; from: string; picks: readonly HandPick[]; rows: readonly PaidRow[]; asker?: string } | null>(null);
+  const asker = resume && asked && !produce ? explanation?.source?.object : null;
+  if (resume && asker && asker !== resume.asker) setResume({ ...resume, asker });
+  if (resume && shape && produce && identity !== resume.from) {
+    const unused = (id: string) => available.has(id) && id !== resume.asker;
+    const inReserve = (p: ReservePick) => BigInt(shape.pool.unrestricted[p.color] ?? 0) >= BigInt(p.amount) && (p.pays.use !== 'source' || unused(p.pays.source));
+    setResume(null);
+    if (resume.key === carryKey) setEdit({ key: identity, chooser: null, picks: resume.picks.flatMap((p): readonly HandPick[] =>
+      isProduction(p) ? unused(p.plan.source) ? [p] : reservePicks(resume.rows, p.plan.source).filter(inReserve)
+        : isReserve(p) && p.pays.use === 'source' && !unused(p.pays.source) ? [] : [p]) });
+  }
   const edited = edit?.key === identity || (!!carryKey && edit?.key === carryKey) ? edit : null;
   // CR 702.51a, 702.126a: the offered payers include the reserved ones.
   const objectAt = (candidate: number) => { const c = asked?.candidates[candidate]; return c?.candidate === 'object' ? c.object : null; };
@@ -405,6 +418,7 @@ export function useLivePayment({
     if (!ready || !asked) return;
     if (pilot && payAnchor) {
       const proposal = useFill && answered ? staging : null;
+      setResume(edited?.picks && carryKey ? { key: carryKey, from: identity, picks: handPicks(), rows } : null);
       runPlan({ anchor: payAnchor, resolving: payResolving, token: asked.token,
         plan: [...stagedPlan, ...(proposal?.fill ?? [])], taps: proposal?.taps ?? [], reserve }, true);
     } else {
