@@ -15,7 +15,6 @@ effect_row
 published_effect_keys
 live_effect_keys
 event_object_target
-instruction_replacement
 install_replacement
 commit_resolved_effect
 create_resolved_effect

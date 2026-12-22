@@ -1002,20 +1002,19 @@ fn move_reason(
     before: &RulesTxn,
     after: &RulesTxn,
     seat: PlayerId,
-    key: &MoveReplacementKey,
+    key: &ReplacementKey,
 ) -> VisibleMoveReason {
     let effect = match *key {
-        MoveReplacementKey::Finality => return VisibleMoveReason::Finality,
-        MoveReplacementKey::ExileOnLeave => return VisibleMoveReason::ExileOnLeave,
-        MoveReplacementKey::Commander => return VisibleMoveReason::Commander,
-        MoveReplacementKey::Static {
-            source, ability, ..
-        } => Some(EffectKey::StaticAbility { source, ability }),
-        MoveReplacementKey::Resolved { effect } => Some(EffectKey::Resolved { id: effect }),
-        MoveReplacementKey::StackDeparture { .. }
-        | MoveReplacementKey::Buyback { .. }
-        | MoveReplacementKey::Adventure { .. }
-        | MoveReplacementKey::Rebound { .. } => None,
+        ReplacementKey::Rule { rule } => match rule {
+            MoveRule::Finality => return VisibleMoveReason::Finality,
+            MoveRule::ExileOnLeave => return VisibleMoveReason::ExileOnLeave,
+            MoveRule::Commander => return VisibleMoveReason::Commander,
+            MoveRule::StackDeparture { .. }
+            | MoveRule::Buyback { .. }
+            | MoveRule::Adventure { .. }
+            | MoveRule::Rebound { .. } => None,
+        },
+        ReplacementKey::Effect { effect } => Some(effect),
     };
     VisibleMoveReason::Effect {
         source: effect.and_then(|effect| {

@@ -26,7 +26,8 @@ pub use play::{
     PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
 };
 pub use rules::{
-    DelayedEvent, DestroyedInstead, InstallableRule, MoveCause, MoveSubject, ReplacementRule,
+    DelayedEvent, EventChange, InstallableRule, MoveCause, ReplacedEvent, Replacement,
+    ReplacementUses,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
@@ -352,7 +353,7 @@ pub enum Verb {
     },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
     InstallReplacement {
-        rule: ReplacementRule,
+        replacement: Replacement,
         until: Until,
     },
     /// CR 611.2a-c: a resolving rule that lasts `until`.

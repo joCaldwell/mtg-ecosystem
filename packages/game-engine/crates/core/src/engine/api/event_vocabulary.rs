@@ -268,24 +268,27 @@ pub enum ProposedEvent {
 pub struct ZoneRedirect {
     pub proposed_destination: Zone,
     pub destination: Zone,
-    pub applied: Vec<MoveReplacementKey>,
+    pub applied: Vec<ReplacementKey>,
+    /// The printed ability of the static rule among `applied`. One at most
+    /// applies: each exiles the object, and no static rule replaces that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed: Option<PrintedStatic>,
 }
 
-/// CR 614.5: identify each rule in a move's lineage independently.
+/// The values whose static ability `ability` indexes (CR 113.7a, 707.2), a
+/// copied static's included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintedStatic {
+    pub key: crate::engine::copiable_identity::ValuesKey,
+    pub ability: u32,
+}
+
+/// The game rules that replace a zone change.
 #[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MoveReplacementKey {
-    /// `key`: the values whose static ability `ability` indexes (CR 113.7a,
-    /// 707.2), a copied static's included.
-    Static {
-        source: ObjectId,
-        key: crate::engine::copiable_identity::ValuesKey,
-        ability: u32,
-    },
-    Resolved {
-        effect: EffectId,
-    },
+pub enum MoveRule {
     StackDeparture {
         stack: StackId,
     },

@@ -293,8 +293,8 @@ fn execute_kernel(
     if !matches!(node, Node::Do(_)) {
         return txn.begin_kernel_control(frame);
     }
-    if let Node::Do(Verb::InstallReplacement { rule, until }) = &node {
-        return txn.install_replacement(frame, rule, until, source_block);
+    if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {
+        return txn.install_replacement(frame, replacement, until, source_block);
     }
     if let Node::Do(Verb::InstallRule { rule, until }) = &node {
         return txn.kernel_install_rule(frame, rule, until, source_block);

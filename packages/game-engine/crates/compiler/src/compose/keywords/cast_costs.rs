@@ -18,7 +18,7 @@ pub(in crate::compose) fn keyword_mana(
 }
 
 /// The keyword's one fixed mana cost, printed as `text` = `prefix` + cost.
-fn spelled_keyword_mana(
+pub(super) fn spelled_keyword_mana(
     keyword: &ast::KeywordInstance,
     prefix: &str,
     text: &str,

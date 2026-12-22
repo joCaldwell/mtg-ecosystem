@@ -36,11 +36,18 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
         kir::StaticEffect::Rule {
             rule:
                 kir::StaticRule::Replacement {
-                    effect:
-                        kir::ReplacementRule::Move {
-                            affects: kir::Scope::Source,
-                            instead: kir::Destination::Exile { .. },
-                            cause: Some(kir::MoveCause::Discard),
+                    replacement:
+                        kir::Replacement {
+                            event:
+                                kir::ReplacedEvent::Move {
+                                    object: kir::Scope::Source,
+                                    cause: Some(kir::MoveCause::Discard),
+                                    ..
+                                },
+                            change:
+                                kir::EventChange::Destination {
+                                    to: kir::Destination::Exile { .. },
+                                },
                             ..
                         },
                 },

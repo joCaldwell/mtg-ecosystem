@@ -38,9 +38,7 @@ fn mark_effect_dirty(
         | ResolvedEffectKind::PlayerKeywords { .. }
         | ResolvedEffectKind::MaximumHandSize { .. }
         | ResolvedEffectKind::SpellRule { .. } => true,
-        ResolvedEffectKind::RegenerationShield { .. }
-        | ResolvedEffectKind::MoveReplacement { .. }
-        | ResolvedEffectKind::PreventDamage { .. }
+        ResolvedEffectKind::Replacement { .. }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. }
         | ResolvedEffectKind::UntapSkip { .. }

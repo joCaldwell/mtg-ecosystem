@@ -335,10 +335,14 @@ fn settle_arrival(
     // and to this actual exile incarnation.
     if entering.zone == Zone::Exile
         && redirect.is_some_and(|change| {
-            change
-                .applied
-                .iter()
-                .any(|key| matches!(key, MoveReplacementKey::Adventure { .. }))
+            change.applied.iter().any(|key| {
+                matches!(
+                    key,
+                    ReplacementKey::Rule {
+                        rule: MoveRule::Adventure { .. }
+                    }
+                )
+            })
         })
     {
         entering.exile_permission = Some(ExilePermission {
