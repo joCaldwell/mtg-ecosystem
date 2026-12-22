@@ -5,7 +5,7 @@ import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PreviewDock } from './PlayPreview.tsx';
 import type { PlayStage } from './PlayTable.tsx';
-import { placeOnStage, PREVIEW_GAIN, PREVIEW_STRIPS, PREVIEW_W, readStage } from './preview-place.ts';
+import { placeOnStage, PREVIEW_GAIN, PREVIEW_STRIPS, previewMost, readStage } from './preview-place.ts';
 import type { Hovered } from './use-play-table.ts';
 import styles from './PlayTable.module.css';
 
@@ -53,9 +53,10 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     const rules = shown.element.querySelector<HTMLElement>('[data-play-rules]');
     const art = rules?.closest('[data-art]')?.getAttribute('data-art');
     const cut = Boolean(rules && (!art || art === 'text' || art === 'failed') && rules.scrollHeight > rules.clientHeight + 1);
+    const most = previewMost(table.ownerDocument.documentElement.clientWidth);
     // Full width unless the field is too short for the image and every strip under it.
-    const fitted = Math.min(PREVIEW_W, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start);
-    const width = Math.max(0, cut ? Math.max(fitted, Math.min(PREVIEW_W, card.width * PREVIEW_GAIN, end - start)) : fitted);
+    const fitted = Math.min(most, (bottom - top - PREVIEW_STRIPS) / RATIO, end - start);
+    const width = Math.max(0, cut ? Math.max(fitted, Math.min(most, card.width * PREVIEW_GAIN, end - start)) : fitted);
     // A card already shown about as large as its preview would be (often
     // the opening hand, a large look) gets none, judged by the measured
     // sizes, unless the preview adds something: counters, marks, facts,
@@ -78,8 +79,8 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
       const read = readStage(table, onStage, shown.element, { ...bounds, top: Math.max(bounds.top, inner.top - outer.top + FIT.pad), bottom: bounds.bottom - FIT.pad });
       // A row shows its card's art alone, so its height says how large.
       const least = Math.min(read.card.right - read.card.left, (read.card.bottom - read.card.top) / RATIO) * PREVIEW_GAIN;
-      const place = least > PREVIEW_W && !adds && !shown.asked ? null : placeOnStage(read.stage, read.card, Math.min(PREVIEW_W, least), frameHeight?.id === live.id ? frameHeight.height : undefined);
-      settle(place && { left: place.left, top: place.top, width: place.width, floor: read.floor, bounds, card: read.card, stage: { ...read.stage, over: place.over } });
+      const place = least > most && !adds && !shown.asked ? null : placeOnStage(read.stage, read.card, Math.min(most, least), most, frameHeight?.id === live.id ? frameHeight.height : undefined);
+      settle(place && { left: place.left, top: place.top, width: place.width, most, floor: read.floor, bounds, card: read.card, stage: { ...read.stage, over: place.over } });
       return;
     }
     if (width < card.width * PREVIEW_GAIN && !adds) { setDock(() => null); return; }
@@ -91,7 +92,7 @@ export function usePreviewDock({ root, layout, stageRef, shown, setShown, setDoc
     const home = end - width;
     let x = overlap(home) > overlap(start) ? start : home;
     // A face grown past the room left above the bar lies over the bar while it shows.
-    settle({ left: x - outer.left, top: top - outer.top, width, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
+    settle({ left: x - outer.left, top: top - outer.top, width, most, ...(top + height > bottom ? { above: true } : {}), floor: bottom - outer.top, card: within(card), bounds });
   }, [shown, model, box, cards, alternate, frameHeight, stageBox, givenStage]);
 }
 
