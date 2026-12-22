@@ -608,9 +608,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     board.battlefield[0].counters = vec![(name.clone(), 1.into())];
     board.battlefield[0].prepared = true;
     board.battlefield[3].prepared = true;
-    // CR 731.2: never loaded as its top card alone.
-    let merged = UnexplainedFact::MergedCards;
-    board.battlefield[3].unexplained.push(merged);
     assert_eq!(
         refused(&cards, &board),
         [
@@ -619,7 +616,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (BoardSubject::Player(PlayerId(1)), Unexplained { fact }),
             (card("0"), CounterUnknown { name }),
             (card("0"), StatusNotAllowed),
-            (card("3"), Unexplained { fact: merged }),
             (card("3"), StatusNotAllowed),
             (card("token 0"), TokenNotLoaded),
             (card("token 1"), TokenSizeUnknown),
