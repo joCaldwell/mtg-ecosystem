@@ -236,10 +236,9 @@ export function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boo
   // The fan turns each card for the order the drop will leave, so none turns again as it lands.
   const order = over ? previewOrder(hand.cards.map((card) => card.id), dragging ?? [], drop.before ?? null) : hand.cards.map((card) => card.id);
   const fan = inPlay && order.length < FAN_FLAT;
-  const held = hand.cards.filter((card) => lifted(card.id)).length;
   useSlide(drop.ref, `${hand.cards.map((card) => lifted(card.id) ? `(${card.id})` : card.id).join(' ')}|${String(drop.before)}`);
   return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} cards`}
-    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length, '--game-held': Math.max(1, held) } as CSSProperties}
+    data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length, '--game-held': dragging?.length ?? 1 } as CSSProperties}
     {...drop.state}>
     {hand.cards.map((card) => <Fragment key={card.id}>
       {drop.before === card.id && drop.gap}

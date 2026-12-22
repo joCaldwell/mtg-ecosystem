@@ -232,10 +232,10 @@
   border-radius: .625rem;
 }
 .hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
-/* Over the hand the gap takes the room the held hand cards leave (PlayTable.tsx
-   HandView; one step for a card from elsewhere), so no other card moves unless
-   the drop would reorder them. It counts as a card: a step for each it stands
-   for, and only a card's width for the one it ends the hand with. */
+/* Over the hand the gap takes the room the dragged cards will take (PlayTable.tsx
+   HandView), so a held hand card's move shifts no other card unless the drop
+   would reorder them. It counts as cards: a step for each it stands for, and
+   only a card's width for the one it ends the hand with. */
 .hand > [data-play-gap] { inline-size: calc(var(--game-held, 1) * var(--game-hand-step, calc(var(--game-hand-w) + .375rem))); }
 .hand > [data-play-gap]:not(:has(~ [data-play-slot]:not([data-lifted]))) {
   inline-size: calc((var(--game-held, 1) - 1) * var(--game-hand-step, calc(var(--game-hand-w) + .375rem)) + var(--game-hand-w));
