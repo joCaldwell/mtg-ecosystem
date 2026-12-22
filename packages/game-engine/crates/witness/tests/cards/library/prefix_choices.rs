@@ -13,6 +13,8 @@ const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 const MUZZIO: &str = record!("fc2768a5-621b-48de-9160-4dbaeddb3de1");
 const ICON_OF_ANCESTRY: &str = record!("2b4973cc-83b0-4986-a19e-b4252706527e");
 const GENESIS_ULTIMATUM: &str = record!("06f42f49-32f0-413b-8437-b8efa4d647c2");
+const AETHERWORKS_MARVEL: &str = record!("470ec98e-120c-446d-ade6-7d80aa836b55");
+const AETHERTIDE_WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
 const EXPRESSIVE_ITERATION: &str = record!("c7aecca5-2f67-4245-ab2d-e723d8b23a67");
 
 #[test]
@@ -80,6 +82,13 @@ fn prefix_choice_table_scenarios() {
             "play 0 pay=1..=7 prio; choice; chk private 0=5; chk offer_objs=8,10,11,12; chk offer_slot 0=0..4; pickc 8,10; settle",
             "zone 0=E; zone 8=B; zone 10=B; zone 9=H0; zone 11=H0; zone 12=H0; lib_order 0=13",
         ),
+        (
+            "aetherworks marvel casts one card it saw and puts the rest on the bottom",
+            &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
+            "any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L Grizzly Bears; 0L Forest; 0L Sol Ring; 0L Storm Crow; 0L Island; 0L Colossal Dreadmaw; 0L Plains",
+            "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk reason=0:OptionalEffect; chk private 0=6; chk offer_count=5; chk can_cast 9=n; recover; cast 10; settle; chk zone 10=B; chk zone 8=L0; chk lib 0=6; to_turn 1; to_turn 0; to_main 0",
+            "zone 14=H0",
+        ),
     ]);
 }
 
@@ -115,4 +124,20 @@ fn forbidden_alchemy_and_diabolic_vision_hide_private_choices() {
         vis.push((1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>());
     }
     assert_eq!(vis[0], vis[1], "Diabolic Vision leaked top order");
+
+    // CR 701.20e: seat 0 is asked whatever Marvel shows, so nobody learns whether it could cast.
+    let vis = ["Forest", "Grizzly Bears"].map(|top| {
+        let mut g = setup(
+            &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
+            &format!("any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L {top}*6; 0L Plains"),
+        );
+        exec(
+            &mut g,
+            "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk reason=0:OptionalEffect; chk private 0=6; recover",
+        );
+        let asked = (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>();
+        exec(&mut g, "flag decline; settle; chk lib 0=7");
+        (asked, (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>())
+    });
+    assert_eq!(vis[0], vis[1], "Aetherworks Marvel leaked the pool");
 }

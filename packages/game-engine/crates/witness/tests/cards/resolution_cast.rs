@@ -145,3 +145,32 @@ fn resolution_free_casts_exile_copies_suspend_and_time_travel() {
         "hand 0=3; ctr 0:time=0; ctr 8:time=2; ctr 9:time=1; stack=1; zone 3=G0",
     )]);
 }
+
+/// CR 107.3b, 118.9, 601.3e, 608.2g, 734.1: the quality is read as the ability resolves and tested on
+/// the spell cast; a cast that isn't paid puts the card back where it was.
+#[test]
+fn casts_from_among_exiled_and_looked_at_cards() {
+    run_cases(&[
+        (
+            "epic experiment casts two and buries the rest",
+            &[
+                record!("08bc10fd-8901-4836-ad4d-a867e1bcba77"),
+                record!("0bbcb563-09b3-499d-a9cc-3a6d7501dd81"),
+            ],
+            "any; 0H Epic Experiment; 0B Island*2; 0B Mountain*3; 0L Lightning Bolt; 0L Collected Company; 0L Lightning Bolt; 0L Forest",
+            "play 0 x=3 pay=1..=5 prio; choice; chk offer_count=3; chk can_cast 7=n; cast 6; t p1; choice; recover; chk offer_count=2; cast 8; t p1; req",
+            "zone 7=G0; stack=2; zone 6=S; zone 8=S; lib_order 0=9",
+        ),
+        (
+            "velomachus reads its power as the trigger resolves and an unpaid cast is offered again",
+            &[
+                record!("43832745-5d7d-4957-8e30-2072ad012564"),
+                record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b"),
+                RISHKARS_EXPERTISE,
+            ],
+            "any; step=BeginCombat; 0B Velomachus Lorehold; 0B Sphere of Resistance; 0B Forest*3; 0H Giant Growth; 1B Grizzly Bears; 0L Lightning Bolt; 0L Brazen Borrower; 0L Rishkar's Expertise; 0L Storm Crow; 0L Island*4",
+            "atk 0->1; cast 5; t 0; pay 2,3; choice; chk private 0=7; chk offer_count=4; chk can_cast 9=y; chk can_cast 8=n; chk can_cast_back 8=y; cast 7; t p1; chk reason=Pay; recover; cancel; chk private 0=7; chk offer_count=4; chk lib_order 0=7,8,9,10,11,12,13,14; recover; cast 7; t p1; pay 4; settle",
+            "life 1=29; zone 7=G0; lib 0=7",
+        ),
+    ]);
+}
