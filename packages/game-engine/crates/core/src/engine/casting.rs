@@ -124,6 +124,15 @@ pub(super) struct SpellAnnouncement {
     pub(super) play_permission: Option<PlayPermissionId>,
 }
 
+/// How an announcement made during a resolution ended (CR 608.2g).
+pub(super) enum ResolutionCastEnd {
+    Cast(StackId),
+    /// CR 734.1: the card is back where it was and can be chosen again.
+    Reversed(ObjectId),
+    /// CR 800.4a: the spell left the game with its owner.
+    Departed,
+}
+
 /// CR 608.2g: a spell an effect casts while `owner` resolves. It returns to
 /// the suspended resolution at `resume`; no player receives priority.
 pub(super) struct ResolutionCast {
@@ -1402,12 +1411,18 @@ fn begin_spell_announcement(
     txn.record_event(Event::SpellProposed { card, stack_id: id })?;
     let known_before = txn.known_hand_count(original_object.card);
     let look_tops = txn.look_tops(None)?;
-    let graveyard_slot = match cast_from {
+    let pile_slot = match cast_from {
         Zone::Graveyard { owner } => Some(
             txn.graveyard(owner)
                 .iter()
                 .position(|id| *id == original_object)
                 .ok_or("missing graveyard cast source")?,
+        ),
+        Zone::Library { owner } => Some(
+            txn.state.rules.libraries[&owner]
+                .iter()
+                .position(|card| *card == original_object.card)
+                .ok_or("missing library cast source")?,
         ),
         _ => None,
     };
@@ -1522,7 +1537,7 @@ fn begin_spell_announcement(
         spending_restricted: vec![],
         stack_id: id,
         original_object,
-        graveyard_slot,
+        pile_slot,
         prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
@@ -2628,20 +2643,22 @@ fn reverse_cast(
         o.controller = owner;
         o.default_controller = owner;
         o.tapped = false;
-        // CR 734.1: undoing a proposal returns the same incarnation on top.
-        if stack.cast_from == (Zone::Library { owner }) && cast.resume.is_none() {
-            txn.rules_mut()
-                .libraries
-                .entry(owner)
-                .or_default()
-                .insert(0, cast.original_object.card);
-        }
-        if let Some(slot) = cast.graveyard_slot {
-            let pile = &mut txn.rules_mut().graveyards[usize::from(owner.0)];
-            if stack.cast_from != (Zone::Graveyard { owner }) || slot > pile.len() {
-                return Err("invalid cast reversal graveyard slot".into());
+        // CR 734.1: the card returns to its place in the pile it left.
+        if let Some(slot) = cast.pile_slot {
+            let rules = txn.rules_mut();
+            if stack.cast_from == (Zone::Graveyard { owner }) {
+                let pile = &mut rules.graveyards[usize::from(owner.0)];
+                if slot > pile.len() {
+                    return Err("invalid cast reversal graveyard slot".into());
+                }
+                pile.insert(slot, cast.original_object);
+            } else {
+                let pile = rules.libraries.entry(owner).or_default();
+                if stack.cast_from != (Zone::Library { owner }) || slot > pile.len() {
+                    return Err("invalid cast reversal library slot".into());
+                }
+                pile.insert(slot, cast.original_object.card);
             }
-            pile.insert(slot, cast.original_object);
         }
         // The card returns publicly to the hand it was announced from.
         if cast.revealed_hand_consumed {
@@ -2667,7 +2684,8 @@ fn reverse_cast(
             stack_id: cast.stack_id,
             reason: reason.into(),
         })?;
-        return txn.resume_resolution_cast(resume, None);
+        return txn
+            .resume_resolution_cast(resume, ResolutionCastEnd::Reversed(cast.original_object));
     }
     txn.rules_mut().priority = stack.controller;
     // CR 117.4: keeping a legal mana activation interrupts the old pass

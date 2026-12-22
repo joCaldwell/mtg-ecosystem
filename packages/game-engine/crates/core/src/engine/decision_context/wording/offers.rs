@@ -4,8 +4,8 @@ use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
     kir::{
-        Amount, ChoiceBy, EntryChoiceSpec, KeywordAction, PlayCost, PlayerExpr, Ref, SelectionZone,
-        ZoneExpr,
+        Amount, ChoiceBy, EntryChoiceSpec, KeywordAction, PlayAction, PlayCost, PlayerExpr, Ref,
+        SelectionZone, ZoneExpr,
     },
 };
 use replacement::ReplacementChoice;
@@ -1006,10 +1006,11 @@ fn play_offer(
     task: &kir::Task,
     d: &Decision<Viewer>,
     ctx: &mut DecisionContext,
+    action: PlayAction,
     any_number: bool,
 ) -> Offer {
-    // CR 305.1: a mixed offer is a choice of plays. Only a nonempty
-    // offer of spells alone is a choice of casts.
+    // CR 305.1: a mixed offer is a choice of plays, and an offer of spells
+    // alone a choice of casts. With nothing to offer, the step names it.
     let actions: Vec<_> = d
         .candidates
         .iter()
@@ -1021,13 +1022,16 @@ fn play_offer(
             Some((action, &label.text))
         })
         .collect();
-    let cast = !actions.is_empty()
-        && actions.iter().all(|(action, _)| {
+    let cast = if actions.is_empty() {
+        action == PlayAction::Cast
+    } else {
+        actions.iter().all(|(action, _)| {
             matches!(
                 action,
                 Action::Cast { .. } | Action::CastBackFace { .. } | Action::CastFused { .. }
             )
-        });
+        })
+    };
     let (verb, decline) = match (cast, any_number) {
         (false, true) => ("Play", "Stop playing"),
         (false, false) => ("Play", "Don't play"),
@@ -1041,7 +1045,7 @@ fn play_offer(
             .and_then(|id| txn.handle_for(d.player, id).ok()) =>
         {
             format!(
-                "Play {}?",
+                "{verb} {}?",
                 object_candidate_text(txn, d.player, &handle, false)
             )
         }
@@ -1498,13 +1502,16 @@ pub(super) fn optional(
                 ctx.about = question_subject(txn, d.player, task, node);
                 show_instruction = task.candidate(node).is_none();
                 if let Some(Verb::Play {
-                    cost, any_number, ..
+                    action,
+                    cost,
+                    any_number,
+                    ..
                 }) = node.verb()
                 {
                     if let PlayCost::Alternative { mana: cost } = cost {
                         mana = Some(cost.clone());
                     }
-                    play_offer(txn, task, d, ctx, *any_number)
+                    play_offer(txn, task, d, ctx, *action, *any_number)
                 } else {
                     let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {

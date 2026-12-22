@@ -654,7 +654,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     {
         let cast = cast.clone();
         if let Some(resume) = cast.resume {
-            txn.resume_resolution_cast(resume, None)?;
+            txn.resume_resolution_cast(resume, casting::ResolutionCastEnd::Departed)?;
         } else {
             txn.rules_mut().pending = None;
             txn.rules_mut().frame = Frame::Priority;

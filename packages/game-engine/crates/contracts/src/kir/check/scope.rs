@@ -464,9 +464,11 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.player(player)
     }
 
+    /// Whether `player` is one the trigger's event names. A scan, which knows
+    /// no event, takes every such reference.
     pub(super) fn supplies_event_player(&self, player: &PlayerExpr) -> bool {
         matches!(player, PlayerExpr::Is { who: Ref::EventPlayer { role } }
-            if self.env.event.is_some_and(|event| event_supplies(event, *role)))
+            if self.scan || self.env.event.is_some_and(|event| event_supplies(event, *role)))
     }
 
     /// Bind `var` over a body. The one scope rule for every binder: an id

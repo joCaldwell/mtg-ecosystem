@@ -283,7 +283,10 @@ pub(crate) fn immediate_mana_program(program: &SpellProgram) -> bool {
             Verb::Move { what, to } => {
                 moves_library_card |= from_library(what) || to_library(to);
             }
-            Verb::Play { what, .. } => moves_library_card |= from_library(what),
+            Verb::Play { what, .. } => {
+                moves_library_card |=
+                    from_library(what) || matches!(what, SetExpr::Revealed { .. });
+            }
             _ => {}
         });
     }

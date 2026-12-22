@@ -38,11 +38,13 @@ export interface BoardChoices {
   adventure: Readonly<Record<string, boolean>>;
   /** What a permanent remembers, and what it showed (`shownBy`) when the engine asked. */
   remembered: Readonly<Record<string, { answer: Remembered; shown: string }>>;
+  /** The cards a permanent exiled, and what it showed when the engine asked. */
+  exiledWith: Readonly<Record<string, NonNullable<TableObject["exiled_with"]>>>;
   lands?: number;
   modes: Readonly<Record<number, Opponents[number]>>;
   deals: Readonly<Record<number, Deal>>;
 }
-export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), faceDown: {}, adventure: {}, remembered: {}, modes: {}, deals: {} };
+export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), faceDown: {}, adventure: {}, remembered: {}, exiledWith: {}, modes: {}, deals: {} };
 
 /** Wastes (Scryfall oracle id): a basic land with no colour identity, so any
  * deck may hold it. */
@@ -143,6 +145,14 @@ export function rememberedBy(f: Frame, { remembered }: BoardChoices, id: string)
   const pick = remembered[id] ?? f.objects[id]?.remembered;
   return pick && f.zones.battlefield.includes(id) && shownBy(f, id) === pick.shown ? pick.answer : null;
 }
+/** The cards a permanent exiled, picked or kept as `rememberedBy` does: those a
+ * game can still be told of. Null when nobody said. */
+export function exiledBy(f: Frame, choices: BoardChoices, id: string): string[] | null {
+  const pick = choices.exiledWith[id] ?? f.objects[id]?.exiled_with;
+  if (!pick || !f.zones.battlefield.includes(id) || shownBy(f, id) !== pick.shown) return null;
+  return pick.cards.filter((card) => f.zones.exile.includes(card) && !leftOut(f, choices, card) &&
+    !f.objects[card]!.face_down && !f.objects[card]!.on_adventure && !choices.adventure[card]);
+}
 /** The tokens whose facts a board needs: any it does not name is a copy. */
 export const tokenIds = ({ frame: f, cards }: Session): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => pileCards(f, id)).flatMap((id) => {
@@ -192,7 +202,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     return { handle: id, kind: kind(obj), owner: at(obj.owner), back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null };
   }
   function permanent(id: string): Permanent {
-    const obj = f.objects[id]!, answer = rememberedBy(f, choices, id);
+    const obj = f.objects[id]!, answer = rememberedBy(f, choices, id), exiled = exiledBy(f, choices, id);
     const host = obj.attached_to && !leftOut(f, choices, obj.attached_to) ? { permanent: obj.attached_to } : null;
     return {
       ...component(id), controller: at(obj.controller),
@@ -200,7 +210,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
       unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(cards[f.objects[card]!.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }),
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],

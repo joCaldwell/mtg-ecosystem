@@ -30,9 +30,10 @@ pub struct Casting {
     pub spending_restricted: Vec<RestrictedMana>,
     pub stack_id: StackId,
     pub original_object: ObjectId,
-    /// CR 734.1: a reversed cast restores the original graveyard position.
+    /// CR 734.1: the card's place in the graveyard or library it was cast
+    /// from, counted from the top; a reversed cast restores it.
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    pub graveyard_slot: Option<usize>,
+    pub pile_slot: Option<usize>,
     pub prior_passes: Vec<PlayerId>,
     pub mana_activations: Vec<ManaActivationReceipt>,
     pub undo_mana: bool,
