@@ -771,7 +771,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         face_down: bool,
     },
     Settlement(batch_settlement::SettlementAuthority),
-    CreateRegenerationShield,
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),

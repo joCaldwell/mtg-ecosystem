@@ -59,6 +59,9 @@ pub(crate) fn move_exile(
                     && exile.duration.is_none()
                     && exile.from.is_none()
                     && exile.who.is_none()
+                    && exile.face_down.is_none()
+                    && exile.counters.is_none()
+                    && exile.pile.is_none()
                     && matches!(&*exile.what, ast::ObjectRef::ReplacementEventObject(object)
                         if object.role == ast::ObjectRefReplacementEventObjectRole::Affected)));
     if *occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each

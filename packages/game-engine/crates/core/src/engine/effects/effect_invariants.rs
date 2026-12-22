@@ -765,6 +765,10 @@ fn valid_move_incarnation(
                 == Ok(&effect.target_handles[index * 4 + viewer as usize])
         });
     }
+    // CR 800.4a: what left with its owner made no move.
+    if (txn.state.rules.cards.get(&target.card)).is_some_and(|card| !txn.is_live(card.owner)) {
+        return true;
+    }
     // CR 400.7: the alias persists when its incarnation leaves. The journal
     // replays the installation to authenticate all four retired aliases.
     txn.state.rules.history.records.iter().any(|record| {

@@ -201,6 +201,13 @@ fn created_replacements_last_as_long_as_stated() {
             "zone 1=E; zone 2=G0",
         ),
         (
+            "CR 702.26d: phasing out ends nothing, so it is still exiled once it is back",
+            &[WHIP, record!("82506e51-3fe1-446f-83c9-69e67583cefc")],
+            "any; 0B Whip of Erebos; 0G Grizzly Bears; 0H Unsummon; 0B Swamp*4; 0B Island*2; 0H Slip Out the Back; libs Island*9",
+            "use 0 t=1 pay=3..=6; settle; play 9 t=1 pay=8; settle; chk phased 1=y; next_turn; to_turn 0; chk phased 1=n; play 2 t=1 pay=7",
+            "zone 1=E",
+        ),
+        (
             "CR 603.7c: the delayed exile follows the same creature",
             &[WHIP],
             WHIP_BOARD,

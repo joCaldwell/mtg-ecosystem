@@ -140,5 +140,17 @@ fn an_entrant_is_given_something_or_goes_to_the_graveyard() {
             "cast 1; t 0; pay 2..=5; choice; pickc 6,7; settle",
             "tok 0:Lotus Vale=1; zone 0=B; zone 6=G0; zone 7=G0",
         ),
+        (
+            "CR 303.4g: an Aura whose host is given up for another entrant stays where it is",
+            &[
+                VALE,
+                record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+                record!("6e880df6-fc00-43d2-a9c8-f575f40b78c6"),
+                record!("2fbb6703-3517-4117-9ca4-45e90a6216ce"),
+            ],
+            "any; 0H Wild Growth; 0H Stone Rain; 0H Faith's Reward; 0B Lotus Vale; 0B Forest*4; 0B Mountain*3; 0B Plains*4",
+            "play 0 t=3 pay=4; play 1 t=3 pay=8..=10; chk zone 0=G0; cast 2; pay 11..=14; choice; pickc 5; choice; pickc 5,6; settle",
+            "zone 3=B; zone 5=G0; zone 0=G0",
+        ),
     ]);
 }

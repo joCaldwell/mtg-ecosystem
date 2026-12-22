@@ -101,12 +101,6 @@ fn apply_occurrence_leaf(
     movement: MoveContext<'_>,
 ) -> Result<EventFacts, String> {
     let entry_state = movement.prior;
-    if destruction::creates_shield(proposed)
-        && !matches!(authority, BatchAuthority::CreateRegenerationShield)
-    {
-        return Err("regeneration shield requires authenticated creation".into());
-    }
-
     if matches!(authority, BatchAuthority::TransferCounters) {
         let Frame::CounterPlacement { transaction } = &_txn.state.rules.frame else {
             return Err("transfer outside placement".into());
@@ -1310,6 +1304,14 @@ fn apply_occurrence_leaf(
                     ..
                 }
             );
+            // CR 303.4g: an Aura whose chosen host was given up for another
+            // entrant stays put.
+            if let Some(AttachmentHost::Object(host)) = attached_to
+                && _txn.zone(*object) != Some(Zone::Stack)
+                && _txn.current_opt(host).is_none()
+            {
+                return Ok(EventFacts::default());
+            }
             if let Some(target) = attached_to {
                 // CR 110.2a, 303.4e: "you" is the player it enters under.
                 let state = entry_state.unwrap_or(_txn);

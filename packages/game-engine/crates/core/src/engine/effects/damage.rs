@@ -977,7 +977,7 @@ fn apply_effect_event(
 }
 
 /// CR 400.7: whether the effect replaces only how named permanents leave the
-/// battlefield, and each has left.
+/// battlefield, and each has left. CR 702.26d: phasing out isn't leaving.
 fn spent(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
     let ResolvedEffectKind::Replacement {
         replacement, bound, ..
@@ -988,7 +988,9 @@ fn spent(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
     let objects = bound.objects();
     matches!(replacement.event, ReplacedEvent::Move { .. })
         && !objects.is_empty()
-        && !objects.iter().any(|id| txn.is_battlefield_object(*id))
+        && !objects
+            .iter()
+            .any(|id| txn.zone(*id) == Some(Zone::Battlefield))
 }
 
 #[derive(Default)]

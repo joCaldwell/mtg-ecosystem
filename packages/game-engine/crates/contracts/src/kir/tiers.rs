@@ -64,6 +64,11 @@ pub(crate) fn validate_body(
                 | Verb::AdditionalLandPlays { .. }
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
+                | Verb::ExchangeLife { .. }
+                | Verb::Move {
+                    to: Destination::BattlefieldWithEffects { .. },
+                    ..
+                }
         ),
         _ => false,
     });

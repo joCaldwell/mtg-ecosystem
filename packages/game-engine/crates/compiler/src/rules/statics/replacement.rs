@@ -293,7 +293,7 @@ fn quantity_replacement(
             _ => return Err(reject("change")),
         },
         // CR 614.10: skipping an event replaces it with nothing.
-        R::Skip(_) if whole => EventChange::Nothing,
+        R::Skip(skip) if whole && skip.after.is_none() => EventChange::Nothing,
         // CR 614.6: the event never happens; the instructions do instead.
         R::Effects(result) if whole => {
             body = Some(&result.effects);

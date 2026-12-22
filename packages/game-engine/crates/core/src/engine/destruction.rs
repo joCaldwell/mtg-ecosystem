@@ -9,10 +9,6 @@ use mtg_contracts::kir::{
 };
 use replacement::{OrderRequest, ReplacementAnswer, ReplacementChoice, body};
 
-pub(super) fn creates_shield(event: &ProposedEvent) -> bool {
-    matches!(event, ProposedEvent::CreateEffect { effect } if effect.kind.shields().is_some())
-}
-
 pub(super) fn destruction_object(e: &ProposedEvent) -> Option<ObjectId> {
     match e {
         ProposedEvent::DestroyPermanent { object }

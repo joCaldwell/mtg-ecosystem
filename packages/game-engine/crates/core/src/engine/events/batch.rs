@@ -352,7 +352,9 @@ fn facts(
         if let Some((object, target)) = attachment_event(event, entries) {
             explicit_attachments.insert(object);
             objects.insert(object);
-            objects.extend(target.and_then(AttachmentHost::object));
+            // A host given up for another entrant is gone.
+            let host = target.and_then(AttachmentHost::object);
+            objects.extend(host.filter(|id| txn.current(*id).is_ok()));
         }
         match event {
             ProposedEvent::CompleteAction { completion } => {
@@ -1128,24 +1130,6 @@ fn commit_batch_inner(
         {
             txn.authorize_counter_removal(&cause, &group)?;
             BatchAuthority::RemoveCounters
-        } else if events
-            .iter()
-            .any(|event| destruction::creates_shield(event))
-        {
-            let Frame::Resolve { frame } = &txn.state.rules.frame else {
-                return Err("regeneration shield requires a resolving instruction".into());
-            };
-            let EventGroup::Occurrence {
-                proposed: ProposedEvent::CreateEffect { effect },
-            } = &group
-            else {
-                return Err("regeneration shield requires a single occurrence".into());
-            };
-            txn.validate_resolving(frame)?;
-            if cause != txn.instruction_cause(frame, effect.origin.source_block)? {
-                return Err("regeneration shield creation cause mismatch".into());
-            }
-            BatchAuthority::CreateRegenerationShield
         } else if events
             .iter()
             .any(|event| matches!(event, ProposedEvent::CounterStackObject { .. }))

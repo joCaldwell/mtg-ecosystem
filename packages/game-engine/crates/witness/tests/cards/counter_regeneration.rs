@@ -114,6 +114,13 @@ fn counterspell_regeneration_shield_and_umbra_scenarios() {
             "zone 0=G1",
         ),
         (
+            "CR 608.2c: Gore Vassal's regeneration waits for the toughness left after its counter",
+            &[record!("e4f44a37-1e66-4f60-9af2-1e67ba58445b")],
+            "any; 0B Gore Vassal; 0B Grizzly Bears; 0H Lightning Bolt; 0B Mountain",
+            "use 0 t=1; settle; restore; play 2 t=1 pay=3; settle",
+            "zone 0=G0; zone 1=B; tap 1=y; pt 1=1/1",
+        ),
+        (
             "Engulfing Slagwurm's trigger destroys a blocker, which regenerates",
             &[DRUDGE_SKELETONS, ENGULFING_SLAGWURM],
             "any; 0B Engulfing Slagwurm; 1B Drudge Skeletons; 1B Swamp; libs Forest*4",
