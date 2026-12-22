@@ -274,6 +274,12 @@ impl Prepared {
             PreparedMatch::Board(_) => None,
         }
     }
+    /// Where each pass around the table starts. Not always turn 1's owner: the
+    /// first player may leave during setup. Seat 0 without a match, a board
+    /// included.
+    pub(in crate::engine) fn first_player(&self) -> PlayerId {
+        self.match_start().map_or(PlayerId(0), |(_, first)| first)
+    }
     pub fn admit(catalog: Catalog, config: ScenarioConfig) -> Result<Self, String> {
         catalog.validate()?;
         if catalog.definitions.iter().any(|definition| {

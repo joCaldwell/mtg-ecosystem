@@ -4,7 +4,7 @@ import type { PresentationArtifact } from '../../../generated/presentation.d.ts'
 import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
-import type { LiveLog } from './live-log.ts';
+import type { LiveLog, ShownTurns } from './live-log.ts';
 import { printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type TokenPrintings, type View } from './live-printings.ts';
 import { cardKey, plural, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 
@@ -32,9 +32,6 @@ export interface LiveLogPanel {
   readonly follow: string | null;
   readonly empty: string;
   readonly totals: { readonly label: string; readonly 'aria-label': string; readonly counts: PlayLogCounts };
-  /** The current turn's round, as the log groups it; null before turn 1 or
-   * with one player, where a round is a turn. */
-  readonly round: number | null;
 }
 
 /** A card named by Oracle identity alone (a revealed card): it has no
@@ -87,8 +84,10 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     else groups.push({ turn: entry.turn, entries: [entry] });
   }
   let totals = ZERO;
-  const owners = log?.owners ?? {};
-  const owner = (turn: number) => owners[turn];
+  const shown: ShownTurns = { ...log?.turns, ...(view.setup ? {} : { [view.turn.number]: { owner: view.turn_owner, round: view.turn.round } }) };
+  const owner = (turn: number) => shown[turn]?.owner;
+  // A turn nothing showed (a vote or roll in a gap) reads as the next one shown; keys run in turn order.
+  const roundOf = (turn: number) => Object.entries(shown).find(([number]) => Number(number) >= turn)?.[1].round ?? view.turn.round;
   const rows = groups.map(({ turn, entries: lines }): PlayLogTurn => {
     const every = lines.flatMap((e) => [e, ...e.details ?? []]);
     const counts = every.reduce((c, e) => addCounts(c, e.counts), ZERO);
@@ -127,10 +126,9 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     };
   });
   // Named as the bar and the rows name it: "Round" at a table, whose engine turns count every seat's.
-  const since = log?.since ?? null, from = since === null ? null : view.players.length < 2 ? `turn ${since}` : `round ${roundNumbers([since], owners, view)[0]}`;
+  const since = log?.since ?? null, from = since === null ? null : view.players.length < 2 ? `turn ${since}` : `round ${roundOf(since)}`;
   return {
-    turns: view.players.length < 2 ? rows : rounds(groups.map((g) => g.turn), rows, owners, view),
-    round: currentRound(groups.map((g) => g.turn), owners, view),
+    turns: view.players.length < 2 ? rows : rounds(groups.map((g) => g.turn), rows, roundOf),
     seats: view.players.filter((p) => p.player !== view.viewer).map((p) => [`Seat ${p.player + 1}`, tones.get(p.player) ?? 0] as const),
     follow: entries.at(-1)?.key ?? null,
     empty: from !== null ? `Since ${from}` : 'Nothing yet',
@@ -142,8 +140,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
 
 /** Turns as rounds (CR 101.4, 500.1); the opening stays its own row. Turn
  * numbers stay the engine's. */
-function rounds(turns: readonly number[], rows: readonly PlayLogTurn[], owners: Readonly<Record<number, number>>, view: View): PlayLogTurn[] {
-  const numbers = roundNumbers(turns, owners, view);
+function rounds(turns: readonly number[], rows: readonly PlayLogTurn[], roundOf: (turn: number) => number): PlayLogTurn[] {
   const out: PlayLogTurn[] = [];
   let members: PlayLogTurn[] = [], round = 0;
   const close = () => {
@@ -158,42 +155,9 @@ function rounds(turns: readonly number[], rows: readonly PlayLogTurn[], owners: 
   turns.forEach((turn, i) => {
     const row = rows[i]!;
     if (!turn) { close(); out.push(row); return; }
-    if (numbers[i] !== round) { close(); round = numbers[i]!; }
+    if (roundOf(turn) !== round) { close(); round = roundOf(turn); }
     members.push(row);
   });
   close();
   return out;
-}
-
-/** The round of the view's own turn, numbered as the log's rows are. */
-function currentRound(turns: readonly number[], owners: Readonly<Record<number, number>>, view: View): number | null {
-  if (view.setup || view.players.length < 2) return null;
-  const now = view.turn.number, all = turns.filter((t) => t > 0 && t < now);
-  return roundNumbers([...all, now], { ...owners, [now]: view.turn_owner }, view).at(-1) ?? null;
-}
-
-/** Each turn's round (0 for the opening): one pass around the table from the
- * first player in the seating order, which is player order and keeps players
- * who left (core's original_seating). An extra turn stays in its round; a pass
- * back to an earlier seat starts the next. A turn whose owner no view showed
- * is placed by its number. */
-function roundNumbers(turns: readonly number[], owners: Readonly<Record<number, number>>, view: View): number[] {
-  const order = view.players.map((p) => p.player).sort((a, b) => a - b), n = order.length;
-  const start = order.indexOf(owners[1] ?? order[0]!);
-  const place = (turn: number) => {
-    const i = owners[turn] === undefined || start < 0 ? -1 : order.indexOf(owners[turn]!);
-    return i < 0 ? null : (i - start + order.length) % order.length;
-  };
-  const byNumber = (turn: number) => Math.floor((turn - 1) / n) + 1;
-  let round = 0, prev: number | null = null;
-  return turns.map((turn) => {
-    if (!turn) return 0;
-    if (prev === null) round = byNumber(turn);
-    else if (turn !== prev) {
-      const a = place(prev), b = place(turn), gap = turn - prev;
-      round = a !== null && b !== null && gap > 0 && gap < order.length ? round + ((gap === 1 ? b < a : b <= a) ? 1 : 0) : Math.max(round, byNumber(turn));
-    }
-    prev = turn;
-    return round;
-  });
 }
