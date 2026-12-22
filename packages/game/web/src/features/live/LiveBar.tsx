@@ -185,8 +185,11 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
    * "Targets your Isamaru", or "→ Isamaru" under a `head` such as
    * "End-of-turn pass paused"; `title` is its whole text when shortened.
    * `shorter` are fewer words for the same, longest first: the bar shows the
-   * longest that fits whole, never cut, and the last when none does. */
-  readonly notice?: { readonly head?: string | undefined; readonly text: string; readonly shorter?: readonly string[] | undefined; readonly title?: string | undefined; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
+   * longest that fits whole, never cut, and the last when none does. Those
+   * also in `oneLine` never wrap, and when even the last of them does not
+   * fit, the image goes before a word is cut. */
+  readonly notice?: { readonly head?: string | undefined; readonly text: string; readonly shorter?: readonly string[] | undefined; readonly oneLine?: readonly string[] | undefined;
+    readonly title?: string | undefined; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
   /** Full control: every priority stops. */
   readonly full?: boolean | undefined;
   /** Ends Full control this turn: the chip is then its button. */
@@ -276,12 +279,17 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   // again only once the notes are wider than that.
   // The passed chip coming or going tries the longest again.
   const wordings = notice ? [notice.text, ...notice.shorter ?? []] : [];
+  // The last wording again, without the image.
+  const unpictured = !!notice?.oneLine && !!notice.media;
+  if (unpictured) wordings.push(wordings.at(-1)!);
   const chipShown = !!passed && (passed.running !== null || !!passed.last);
   const wordingKey = [chipShown, ...wordings].join('\u0000');
   const [wording, setWording] = useState({ key: wordingKey, at: 0 });
   const cutAt = useRef<number[]>([]);
   if (wording.key !== wordingKey) { setWording({ key: wordingKey, at: 0 }); cutAt.current = []; }
   const said = wordings[Math.min(wording.at, wordings.length - 1)] ?? '';
+  const bare = unpictured && wording.at >= wordings.length - 1;
+  const oneLine = !!notice?.oneLine?.includes(said);
   useLayoutEffect(() => {
     const notes = notesRef.current;
     if (!notes) return;
@@ -341,8 +349,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
             onClick={onCancelFull}>Full control</TableBarChip>
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
         <span ref={notesRef} className={styles.notes}>
-          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={notice.media} title={notice.title ?? notice.text} className={styles.notice}>
-            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span data-notice-words="">{said}</span></span> : <span className={styles.clip} data-notice-words="">{said}</span>}
+          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={bare ? undefined : notice.media} title={notice.title ?? notice.text} className={styles.notice}>
+            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span data-notice-words="">{said}</span></span>
+              : <span className={`${styles.clip} ${oneLine ? styles.oneLine : ''}`} data-notice-words="">{said}</span>}
           </TableBarChip>}
           {chip}
         </span>

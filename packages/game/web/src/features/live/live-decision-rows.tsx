@@ -291,7 +291,8 @@ export function useDecisionRow({
       return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: 'activate',
         ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
         name: staged?.effect || words.name, about: payLine(shape),
-        content: <PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} /> };
+        content: <><PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} />
+          {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
     }
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
     const commits: RowAction[] = only?.step === 'spend'

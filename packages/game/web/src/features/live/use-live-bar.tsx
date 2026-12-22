@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { PlayCard, PlayFace, TableMenuItem } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import type { PilotNamed, PilotPass } from '../../decisions/payment.ts';
-import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { DECLARE_LABELS, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey, type TurnStep } from '../../decisions/priority-stops.ts';
 import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
@@ -15,6 +15,11 @@ import { sourceName, type LiveBeats, type Move, type TableRules } from './live-t
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 
 const NO_TRAIL: readonly TrailStep[] = [];
+/** A stop's chip in fewer words, where its step's name is too long for the bar. */
+const SHORT_STOPS: Partial<Record<TurnStep, string>> = {
+  beginning_combat: 'Combat stop', declare_attackers: 'Attackers stop', declare_blockers: 'Blockers stop',
+  first_strike_damage: 'First strike stop', combat_damage: 'Damage stop', end_combat: 'End of combat', end: 'End stop',
+};
 
 interface RuleDraft {
   readonly whose: RuleWhose;
@@ -220,12 +225,14 @@ export function useLiveBar({
   const first = target?.split(',')[0];
   const fewer = (lead: string, last: string) => [...first !== target ? [`${lead}${first}`] : [], last];
   const stopWords = `${stepName(view.turn.step)} stop`;
+  const shortStop = SHORT_STOPS[view.turn.step];
+  const stopLines = [stopWords, ...shortStop ? [shortStop] : []];
   const notice = why?.kind === 'valve' ? target
     ? head ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
       : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours'), media: liveThumb(cardAt, printed, why.objects[0], null) }
     : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
-    : why?.kind === 'stop' ? stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: [stopWords], media: livePicture(stopAfter.image), quiet: true }
-      : { text: stopWords, quiet: true } : null;
+    : why?.kind === 'stop' ? { ...stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: stopLines, media: livePicture(stopAfter.image) }
+      : { text: stopWords, shorter: stopLines.slice(1) }, oneLine: stopLines, quiet: true } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
   const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {

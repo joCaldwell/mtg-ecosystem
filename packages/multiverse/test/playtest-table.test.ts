@@ -803,6 +803,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   Object.assign(f.objects, { heron: object("heron", "creature", { covered: ["king"], timestamp: 10 }), king: object("king", "walker", { role: "commander", cast_count: 1 }), z: object("z", "land"), y: object("y", "land") });
   f.zones.battlefield.push("heron");
   f.zones.hand = ["z", "spare", "y"];
+  f.objects.hidden!.face_down_kind = "morph";
   f.objects.heron!.remembered = { answer: { chosen: "color", color: "R" }, shown: shownBy(f, "heron") };
   const before = structuredClone(view);
   const start = (session: typeof view.session) => JSON.parse(JSON.stringify(boardStart(session, { treasure } as never, choices), (key, value) => key === "unexplained" ? [] : value));
@@ -813,7 +814,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   sorted.seats[0].playing.hand.reverse();
   const same = keep(sorted);
   assert.deepEqual(start({ ...view.session, frame: { ...f, ...same.action.frame } as never }), started);
-  assert.deepEqual([same.action.frame.zones.hand, same.rows.map((row) => row.reason)], [["z", "spare", "y"], ["The playtest won't remember how it was turned face down."]], "the hand keeps its order, and a card left out of the game stays where it was");
+  assert.deepEqual([same.action.frame.zones.hand, same.rows], [["z", "spare", "y"], []], "the hand keeps its order, and a card left out of the game stays where it was");
 
   const played = structuredClone(started), at = (handle: string) => played.battlefield.find((p: { handle: string }) => p.handle === handle);
   const token = Object.assign(at("gold").kind.token, { name: "Treasure Token" }), [you, bot] = played.seats.map((seat: { playing: object }) => seat.playing);
@@ -844,8 +845,9 @@ test("a merged pile goes to the rules engine whole, its cards are asked about un
   const sent = (choices = NO_CHOICES) => { const board = boardStart(view.session, {}, choices); return { field: board.battlefield, commanders: (board.seats[0] as any).playing.commanders }; };
   const row = (card: string, code: unknown) => fixRow(view, NO_CHOICES, { at: { card }, code } as never), labels = (card: string, code: unknown) => row(card, code).fixes.map((x) => x.label);
   const how = row("down", "face_down_kind_unknown"), under = { owner: 0, back_face: false };
-  assert.deepEqual([how.title, how.card], ["Front (face down)", "heron"]);
-  const whole = sent(how.fixes.find((x) => x.label === "Manifest")!.choose!(NO_CHOICES));
+  assert.deepEqual([how.title, how.card, how.fixes.find((x) => x.label === "Manifest")!.act], ["Front (face down)", "heron", { type: "face-down", ids: ["down"], face_down: true, kind: "manifest" }]);
+  view.session.frame.objects.down!.face_down_kind = "manifest";
+  const whole = sent();
   assert.partialDeepStrictEqual(whole, { commanders: [{ card: "boss", casts: "2" }], field: [{ handle: "heron", unexplained: [], merged: [
     { handle: "boss", kind: { card: { oracle_id: "walker" } }, face_down: null, ...under }, { handle: "down", kind: { card: { oracle_id: "twoFaced" } }, face_down: "manifest", ...under }] }, { handle: "aura", attached_to: { permanent: "heron" } }] });
   const refused = row("boss", "cannot_merge"), out = refused.fixes[1]!.choose!(NO_CHOICES), [kept] = settled(view, out);
