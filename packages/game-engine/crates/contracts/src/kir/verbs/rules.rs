@@ -102,13 +102,20 @@ pub enum ReplacedEvent {
     },
     /// CR 119.10: positive life one source would cause the player to gain.
     GainLife { player: PlayerExpr },
-    /// CR 122.6: counters put on a permanent the effect's controller
-    /// controls: one kind, or any kind when `counter` is absent. An entering
-    /// permanent's counters count.
+    /// CR 119.4, 120.3a: life the player would lose at once, by an effect, a
+    /// payment or damage.
+    LoseLife { player: PlayerExpr },
+    /// CR 701.17a: cards the player would mill at once.
+    Mill { player: PlayerExpr },
+    /// CR 122.6: counters of one kind, or any kind when `counter` is absent,
+    /// that `by`, or anyone when it is absent, would put on a recipient. An
+    /// entering permanent's counters count (CR 122.6a).
     PutCounters {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         counter: Option<CounterKind>,
-        recipients: CounterRecipients,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerExpr>,
+        on: EventRecipients,
         origin: ReplacementOrigin,
     },
     /// CR 106.12a-b: mana produced when the effect's controller taps a
@@ -124,6 +131,38 @@ pub enum ReplacedEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tokens: Vec<Atom>,
     },
+}
+
+/// Which kind of event a [`ReplacedEvent`] watches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplacedKind {
+    Move,
+    Destroy,
+    Damage,
+    DrawCard,
+    GainLife,
+    LoseLife,
+    Mill,
+    PutCounters,
+    ProduceMana,
+    CreateTokens,
+}
+
+impl ReplacedEvent {
+    pub fn kind(&self) -> ReplacedKind {
+        match self {
+            Self::Move { .. } => ReplacedKind::Move,
+            Self::Destroy { .. } => ReplacedKind::Destroy,
+            Self::Damage(_) => ReplacedKind::Damage,
+            Self::DrawCard { .. } => ReplacedKind::DrawCard,
+            Self::GainLife { .. } => ReplacedKind::GainLife,
+            Self::LoseLife { .. } => ReplacedKind::LoseLife,
+            Self::Mill { .. } => ReplacedKind::Mill,
+            Self::PutCounters { .. } => ReplacedKind::PutCounters,
+            Self::ProduceMana => ReplacedKind::ProduceMana,
+            Self::CreateTokens { .. } => ReplacedKind::CreateTokens,
+        }
+    }
 }
 
 /// What a [`Replacement`] makes of its event.
@@ -247,9 +286,11 @@ impl Replacement {
         match &self.event {
             ReplacedEvent::Move { object, .. } | ReplacedEvent::Destroy { object } => vec![object],
             ReplacedEvent::Damage(event) => event.scopes().collect(),
+            ReplacedEvent::PutCounters { on, .. } => on.permanents.iter().collect(),
             ReplacedEvent::DrawCard { .. }
             | ReplacedEvent::GainLife { .. }
-            | ReplacedEvent::PutCounters { .. }
+            | ReplacedEvent::LoseLife { .. }
+            | ReplacedEvent::Mill { .. }
             | ReplacedEvent::ProduceMana
             | ReplacedEvent::CreateTokens { .. } => vec![],
         }
@@ -260,10 +301,12 @@ impl Replacement {
     /// created. What the replaced event supplies is never among them.
     pub fn named(&self) -> Vec<Ref> {
         let player = match &self.event {
-            ReplacedEvent::Damage(DamageEvent { to: Some(to), .. }) => to.players.as_ref(),
-            ReplacedEvent::GainLife { player } | ReplacedEvent::DrawCard { player, .. } => {
-                Some(player)
-            }
+            ReplacedEvent::Damage(DamageEvent { to: Some(on), .. })
+            | ReplacedEvent::PutCounters { on, .. } => on.players.as_ref(),
+            ReplacedEvent::GainLife { player }
+            | ReplacedEvent::LoseLife { player }
+            | ReplacedEvent::Mill { player }
+            | ReplacedEvent::DrawCard { player, .. } => Some(player),
             _ => None,
         };
         let mut named = vec![];

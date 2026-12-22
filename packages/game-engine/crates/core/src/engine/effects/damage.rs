@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::counter_placement::SettledCounterPlacement;
 use crate::engine::kir::exchanged;
-use mtg_contracts::kir::{CounterKind, PlayerAction};
+use mtg_contracts::kir::CounterKind;
 
 impl RulesTxn {
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
@@ -1124,22 +1124,29 @@ fn write_damage(
         .map(|(i, p)| (p, i))
         .collect();
     let placements = settle_damage_placements(txn, &prior, counter_groups, &rank)?;
+    // CR 120.3a, 616.1: each player's damage is one loss of life. Ask about
+    // simultaneous losses in APNAP order.
+    let mut losses: Vec<_> = (totals.iter())
+        .filter_map(|(recipient, total)| match recipient {
+            DamageRecipient::Player { player } => Some((*player, total.ordinary.clone())),
+            DamageRecipient::Permanent { .. } => None,
+        })
+        .collect();
+    losses.sort_by_key(|(player, _)| rank[player]);
+    let mut lost = BTreeMap::new();
+    for (player, amount) in losses {
+        let settled = txn.defer_replacement(prior.replace_life_loss(player, &amount))?;
+        lost.insert(player, txn.apply_life_loss(settled)?);
+    }
     let mut results = vec![];
     for (recipient, total) in totals {
         match recipient {
             DamageRecipient::Player { player } => {
-                // CR 119.8: a player who can't lose life keeps their total.
-                let (previous, current) =
-                    if prior.player_restricted(player, PlayerAction::LoseLife)? {
-                        let life = txn.state.rules.players[player.0 as usize].life.clone();
-                        (life.clone(), life)
-                    } else {
-                        txn.rules_mut().players[player.0 as usize].lose_life(&total.ordinary)
-                    };
+                let change = lost.remove(&player).ok_or("missing life loss")?;
                 results.push(DamageResult {
                     recipient,
-                    previous,
-                    current,
+                    previous: change.previous,
+                    current: change.current,
                 });
             }
             DamageRecipient::Permanent { object } => {
@@ -1241,8 +1248,13 @@ fn settle_damage_placements(
                 };
                 // CR 120.4c, 614.16: damage itself produces the placement.
                 // A replacement can then make effect-only rules eligible.
-                let application =
-                    prior.counter_placement_application(object, &counter, false, Some(source));
+                let application = prior.counter_placement_application(
+                    TargetEntity::Object { object },
+                    &counter,
+                    false,
+                    Some(group.witness.placer),
+                    Some(source),
+                );
                 let application = txn.defer_replacement(application)?;
                 permanents
                     .entry(object)
@@ -1250,15 +1262,19 @@ fn settle_damage_placements(
                     .push((group.witness, application));
             }
             DamageRecipient::Player { player } => {
-                txn.settle_player_counter_placement(player, &group.amount, &Quantity::zero())?;
-                txn.record_quantity(replacement::QuantityApplication {
-                    holder: None,
-                    player: Some(player),
-                    counter: Some(recipient.damage_counter()),
-                    original: group.amount.clone(),
+                let counter = CounterAmount {
+                    counter: recipient.damage_counter(),
                     amount: group.amount,
-                    applied: vec![],
-                });
+                };
+                let application = prior.counter_placement_application(
+                    TargetEntity::Player { player },
+                    &counter,
+                    false,
+                    Some(group.witness.placer),
+                    Some(source),
+                );
+                let application = txn.defer_replacement(application)?;
+                txn.settle_player_counter_placement(application)?;
                 placements.push(group.witness);
             }
         }

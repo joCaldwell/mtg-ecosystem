@@ -2,7 +2,7 @@
 //! or ability, lasting this turn.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{DamageEvent, DamageKindFilter, DamageRecipients, ReplacementUses, Scope};
+use kir::{DamageEvent, DamageKindFilter, EventRecipients, ReplacementUses, Scope};
 
 /// The archived damage kind of a prevention or damage event.
 pub(crate) fn damage_kind(kind: ast::ReplacementEventDamageKind) -> DamageKindFilter {
@@ -100,7 +100,7 @@ pub(super) fn lower(
                 .find(|spec| spec.slot == slot)
                 .ok_or_else(|| reject("to"))?
                 .domain;
-            Some(DamageRecipients::target(slot, domain))
+            Some(EventRecipients::target(slot, domain))
         }
         Some([ast::AmountCounterCountOn::PlayerRef(who)]) if uses == ReplacementUses::Each => {
             let players = match who.as_ref() {
@@ -108,7 +108,7 @@ pub(super) fn lower(
                 ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
                 _ => return Err(reject("to")),
             };
-            Some(DamageRecipients {
+            Some(EventRecipients {
                 players: Some(players),
                 permanents: None,
             })
@@ -132,7 +132,7 @@ pub(super) fn lower(
     // prevention's source has left the stack.
     let recipient =
         to.as_ref()
-            .and_then(DamageRecipients::announced)
+            .and_then(EventRecipients::announced)
             .map(|_| kir::Ref::EventObject {
                 role: kir::EventObjectRole::Damaged,
             });

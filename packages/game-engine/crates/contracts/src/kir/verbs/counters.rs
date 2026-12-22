@@ -199,3 +199,24 @@ pub enum PlayerCounterKind {
     Poison,
     Energy,
 }
+
+impl PlayerCounterKind {
+    pub fn counter(self) -> CounterKind {
+        CounterKind::Named {
+            name: match self {
+                Self::Poison => "poison",
+                Self::Energy => "energy",
+            }
+            .into(),
+        }
+    }
+}
+
+impl CounterKind {
+    /// CR 122.1: the kind as one a player gets.
+    pub fn of_player(&self) -> Option<PlayerCounterKind> {
+        [PlayerCounterKind::Poison, PlayerCounterKind::Energy]
+            .into_iter()
+            .find(|kind| kind.counter() == *self)
+    }
+}

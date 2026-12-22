@@ -15,6 +15,13 @@ pub(super) fn replacement_rule(event: ReplacedEvent, change: EventChange) -> Sta
     )
 }
 
+/// CR 107.1a: "half that much, rounded up/down".
+fn half(x: &ast::ReplacementInstructionReplaceModifyQuantityChangeHalf) -> QuantityModification {
+    QuantityModification::Half {
+        round_up: x.round == ast::EffectTurnFaceFace::Up,
+    }
+}
+
 /// CR 614.1a, 120.8: "If [a source] would deal damage to [recipients], it
 /// deals double/triple/that much plus N damage instead."
 pub(super) fn damage_replacement(
@@ -38,6 +45,7 @@ pub(super) fn damage_replacement(
         M::Multiply(x) if x.factor >= 2 => QuantityModification::Multiply {
             factor: Quantity::from(x.factor),
         },
+        M::Half(x) => half(x),
         M::Amount(x)
             if x.operation
                 == ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation::Add =>
@@ -121,8 +129,8 @@ pub(super) fn destruction_replacement(
     Ok(StaticAbility::static_regeneration())
 }
 
-/// CR 119.10, 121.6, 614.1a, 614.16: one source's gain, an individual
-/// draw, or one nonzero group of counters.
+/// CR 119.10, 121.6, 614.1a, 614.16: one source's gain, a loss, an
+/// individual draw, a mill, or one nonzero group of counters.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn quantity_replacement(
     r: &ast::ReplacementInstruction,
@@ -133,7 +141,8 @@ pub(super) fn quantity_replacement(
     use ast::ReplacementInstructionReplaceModifyQuantityChangeAmountOperation as Op;
     let verb = match &*r.event {
         E::PutCounters(_) => "put-counters",
-        E::Variant4(e) if e.event == ast::ReplacementEventVariant4Event::GainLife => "gain-life",
+        E::Variant4(e) => e.event.as_str(),
+        E::Variant9(e) if e.event == ast::ReplacementEventVariant9Event::Mill => "mill",
         E::Draw(_) => "draw",
         _ => return Err(gap("replacement")),
     };
@@ -159,7 +168,7 @@ pub(super) fn quantity_replacement(
     use ast::ReplacementInstructionReplace as R;
     use ast::ReplacementInstructionReplaceModifyQuantityChange as M;
     let amount = |change| EventChange::Amount { change };
-    let whole = !matches!(&*r.event, E::PutCounters(_));
+    let whole = matches!(verb, "gain-life" | "draw");
     let mut body = None;
     let change = match &*r.replace {
         R::ModifyQuantity(modify) => match (&*r.event, &*modify.change) {
@@ -172,17 +181,23 @@ pub(super) fn quantity_replacement(
                 amount(QuantityModification::Multiply { factor: 2.into() })
             }
             (E::Variant4(_), M::Amount(x))
-                if x.operation == Op::Set
+                if whole
+                    && x.operation == Op::Set
                     && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 0) =>
             {
                 EventChange::Nothing
             }
-            (E::Variant4(_) | E::PutCounters(_), M::Multiply(x)) if x.factor >= 2 => {
+            (E::PutCounters(_), M::Half(x)) => amount(half(x)),
+            (E::Variant4(_) | E::Variant9(_) | E::PutCounters(_), M::Multiply(x))
+                if x.factor >= 2 =>
+            {
                 amount(QuantityModification::Multiply {
                     factor: Quantity::from(x.factor),
                 })
             }
-            (E::Variant4(_) | E::PutCounters(_), M::Amount(x)) if x.operation == Op::Add => {
+            (E::Variant4(_) | E::Variant9(_) | E::PutCounters(_), M::Amount(x))
+                if x.operation == Op::Add =>
+            {
                 amount(QuantityModification::Add {
                     amount: fixed_positive_amount(&x.amount)?,
                 })
@@ -213,9 +228,24 @@ pub(super) fn quantity_replacement(
         _ => Err(reject("who")),
     };
     let event = match &*r.event {
-        E::Variant4(e) => ReplacedEvent::GainLife {
-            player: watched(&e.who)?,
-        },
+        E::Variant4(e) => {
+            let player = watched(&e.who)?;
+            match e.event {
+                ast::ReplacementEventVariant4Event::GainLife => ReplacedEvent::GainLife { player },
+                ast::ReplacementEventVariant4Event::LoseLife => ReplacedEvent::LoseLife { player },
+            }
+        }
+        E::Variant9(e) => {
+            // "One or more cards" is any mill.
+            if !(e.quantity.as_deref())
+                .is_none_or(|q| q.op == ast::ComparisonOp::Ge && one(&q.value))
+            {
+                return Err(reject("quantity"));
+            }
+            ReplacedEvent::Mill {
+                player: watched(&e.who)?,
+            }
+        }
         E::Draw(e) => {
             if !e
                 .quantity
@@ -230,33 +260,12 @@ pub(super) fn quantity_replacement(
             }
         }
         E::PutCounters(e) => {
-            if e.by.is_some() {
-                return Err(reject("by"));
-            }
-            let [ast::AmountCounterCountOn::ObjectRef(on)] = e.on.as_slice() else {
-                return Err(reject("on"));
-            };
-            let ast::ObjectRef::Filter(selection) = &**on else {
-                return Err(reject("on"));
-            };
-            if selection.up_to.is_some()
-                || selection.group_constraints.is_some()
-                || selection.random.is_some()
-                || !one(&selection.count)
-            {
-                return Err(reject("on"));
-            }
-            let filter = &*selection.filter;
-            let recipients = match (present_fields(filter).as_slice(), filter) {
-                (["cls", "control"], f) if f.cls == Some(ast::ObjectFilterCls::Permanent) => {
-                    kir::CounterRecipients::Permanents
-                }
-                (["types", "control"], f) if matches!(f.types.as_deref(), Some([t]) if t == "creature") => {
-                    kir::CounterRecipients::Creatures
-                }
-                _ => return Err(reject("on")),
-            };
-            if filter.control != Some(ast::ObjectFilterControl::You) {
+            let by = e.by.as_deref().map(watched).transpose();
+            let by = by.map_err(|_: Failure| reject("by"))?;
+            let on = event_recipients(&e.on, false).map_err(|_| reject("on"))?;
+            // CR 614.12: a rule about its own source would also see that
+            // source enter, which no entry reads.
+            if matches!(&on.permanents, Some(scope) if scope.filter().is_none()) {
                 return Err(reject("on"));
             }
             let counter = match &*e.counter {
@@ -267,7 +276,8 @@ pub(super) fn quantity_replacement(
             };
             ReplacedEvent::PutCounters {
                 counter,
-                recipients,
+                by,
+                on,
                 origin: origin(&e.quantity, e.cause)?,
             }
         }

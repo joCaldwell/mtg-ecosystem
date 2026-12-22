@@ -12,7 +12,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    DamageEvent, DamageKindFilter, DamageRecipients, EventChange, PlayerExpr, Pred,
+    DamageEvent, DamageKindFilter, EventChange, EventRecipients, PlayerExpr, Pred,
     PreventionAmount, Ref, ReplacedEvent, Replacement, Scope, StaticRule,
 };
 use replacement::{Bindings, Bound, LiveRule};
@@ -92,7 +92,7 @@ impl RulesTxn {
     #[inline]
     fn recipient_in(
         &self,
-        recipients: &DamageRecipients,
+        recipients: &EventRecipients,
         holder: &Object,
         recipient: &DamageRecipient,
     ) -> Result<bool, String> {
@@ -233,7 +233,7 @@ fn damage_source_in(
 }
 fn recipient_in(
     txn: &RulesTxn,
-    recipients: &DamageRecipients,
+    recipients: &EventRecipients,
     holder: &Object,
     recipient: &DamageRecipient,
 ) -> Result<bool, String> {
@@ -460,7 +460,7 @@ pub(super) fn resolved_recipient_matches(
 ) -> bool {
     match &event.to {
         None => true,
-        Some(DamageRecipients {
+        Some(EventRecipients {
             players: Some(PlayerExpr::EachPlayer),
             ..
         }) if matches!(recipient, DamageRecipient::Player { .. }) => true,

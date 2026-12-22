@@ -371,6 +371,8 @@ pub enum QuantityModification {
     Subtract { amount: Quantity },
     /// "twice/three times that many"
     Multiply { factor: Quantity },
+    /// CR 107.1a: "half that many, rounded up/down"
+    Half { round_up: bool },
 }
 
 impl QuantityModification {
@@ -378,6 +380,7 @@ impl QuantityModification {
         let valid = match self {
             Self::Add { amount } | Self::Subtract { amount } => *amount > Quantity::zero(),
             Self::Multiply { factor } => *factor >= Quantity::from(2),
+            Self::Half { .. } => true,
         };
         if !valid {
             return Err("quantity modification parameter out of range".into());
@@ -394,18 +397,20 @@ impl QuantityModification {
                 return result.max(Quantity::zero());
             }
             Self::Multiply { factor } => result.multiply(factor),
+            Self::Half { round_up } => return result.divided(2, *round_up),
         }
         result
     }
 
-    /// Two changes commute exactly when they are of the same kind.
+    /// Two changes commute exactly when they are of the same kind, and
+    /// halves when they round alike.
     pub fn commutes_with(&self, other: &Self) -> bool {
         matches!(
             (self, other),
             (Self::Add { .. }, Self::Add { .. })
                 | (Self::Subtract { .. }, Self::Subtract { .. })
                 | (Self::Multiply { .. }, Self::Multiply { .. })
-        )
+        ) || (matches!(self, Self::Half { .. }) && self == other)
     }
 }
 

@@ -281,6 +281,8 @@ pub(in crate::engine) struct StaticSummary {
     pub additional_land_plays: bool,
     pub activation_costs: bool,
     pub play_permissions: bool,
+    /// The kinds of event a static replacement watches, one bit each.
+    pub replaced_events: u16,
     pub reads_pt: bool,
     pub combat_dependent_core_statics: bool,
     pub board_dependent_core_statics: bool,

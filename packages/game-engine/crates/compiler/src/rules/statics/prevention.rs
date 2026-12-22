@@ -40,12 +40,13 @@ fn damage_source_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
     Ok(Scope::matching(filter))
 }
 
-/// CR 120.1: the players and permanents a static damage rule names.
-fn damage_recipients(
+/// CR 120.1, 122.1: the players and permanents a static rule about damage or
+/// counters names.
+pub(super) fn event_recipients(
     to: &[ast::AmountCounterCountOn],
     prove_types: bool,
-) -> Result<kir::DamageRecipients, Failure> {
-    let mut out = kir::DamageRecipients {
+) -> Result<kir::EventRecipients, Failure> {
+    let mut out = kir::EventRecipients {
         players: None,
         permanents: None,
     };
@@ -127,9 +128,7 @@ pub(super) fn damage_event(
     Ok(kir::DamageEvent {
         kind: super::verbs::damage_kind(kind),
         by: by.map(damage_source_scope).transpose()?,
-        to: to
-            .map(|to| damage_recipients(to, prove_types))
-            .transpose()?,
+        to: to.map(|to| event_recipients(to, prove_types)).transpose()?,
         involving: involving.map(damage_source_scope).transpose()?,
     })
 }

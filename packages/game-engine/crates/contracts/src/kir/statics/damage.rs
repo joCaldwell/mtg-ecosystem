@@ -20,7 +20,7 @@ pub struct DamageEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Scope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<DamageRecipients>,
+    pub to: Option<EventRecipients>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub involving: Option<Scope>,
 }
@@ -34,19 +34,19 @@ impl DamageEvent {
     }
 }
 
-/// CR 120.1: the recipients a damage rule names. A player matches
-/// `players`; a creature or planeswalker matches `permanents`.
-/// At least one is present.
+/// CR 120.1, 122.1: the recipients a rule about damage or counters names. A
+/// player matches `players` and a permanent `permanents`. At least one is
+/// present.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct DamageRecipients {
+pub struct EventRecipients {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub players: Option<PlayerExpr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permanents: Option<Scope>,
 }
 
-impl DamageRecipients {
+impl EventRecipients {
     /// CR 115.4, 120.1: the recipient announced for `slot`, whichever of a
     /// player and a permanent its `domain` lets it be.
     pub fn target(slot: u32, domain: &crate::TargetDomain) -> Self {

@@ -405,8 +405,8 @@ fn suspended_land_play_rejects_rehashed_tampering() {
 
 fn qty_repl_cat() -> Catalog {
     let mut cat = W.get().clone();
-    let add = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"amount":"1","operation":"add"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
-    let mul = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let add = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"amount":"1","operation":"add"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","on":{"permanents":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"origin":"any"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let mul = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","on":{"permanents":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"origin":"any"}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
     patch_def(&mut cat, "Darksteel Relic", |d| {
         d.static_abilities = vec![j(add)]
     });

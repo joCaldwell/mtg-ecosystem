@@ -85,6 +85,8 @@ pub(super) struct MoveContext<'a> {
     pub(super) face_up: Option<mtg_view::FaceUpRoute>,
     /// CR 701.9a, 702.35a: this move is a discard.
     pub(super) discard: bool,
+    /// CR 122.6: the player who puts the counters this event puts.
+    pub(super) placer: Option<PlayerId>,
     /// CR 731.3b: the player whose instruction, cost or action moves it.
     pub(super) player: Option<PlayerId>,
 }
@@ -128,6 +130,7 @@ impl MoveContext<'_> {
             hand_exile,
             face_up,
             discard: false,
+            placer: None,
             player: cause.player(),
         }
     }

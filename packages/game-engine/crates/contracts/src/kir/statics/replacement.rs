@@ -10,15 +10,6 @@ pub enum ReplacementOrigin {
     Any,
 }
 
-/// CR 122.1: the permanents whose counters a quantity replacement watches,
-/// always among those the static's controller controls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CounterRecipients {
-    Permanents,
-    Creatures,
-}
-
 /// CR 614.1a, 614.6: how a token replacement changes the matching tokens of
 /// one creation.
 #[mtg_de::via_value(crate)]
@@ -150,13 +141,24 @@ pub(super) fn validate_replacement(
                 && !matches!(change, Q::Subtract { .. })
                 && player_is_bound(player)
         }
+        (ReplacedEvent::LoseLife { player }, EventChange::Amount { change })
+        | (ReplacedEvent::Mill { player }, EventChange::Amount { change }) => {
+            on_battlefield && change.validate().is_ok() && player_is_bound(player)
+        }
         // Counter kinds are object counters (CR 122.1).
-        (ReplacedEvent::PutCounters { counter, .. }, EventChange::Amount { change }) => {
+        (
+            ReplacedEvent::PutCounters {
+                counter, by, on, ..
+            },
+            EventChange::Amount { change },
+        ) => {
             on_battlefield
                 && change.validate().is_ok()
                 && counter
                     .as_ref()
                     .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty)
+                && by.as_ref().is_none_or(player_is_bound)
+                && counter_recipients_valid(on, definition)
         }
         (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
             validate_token_change(change)?;
@@ -184,6 +186,24 @@ pub(super) fn validate_replacement(
         }
         _ => Ok(false),
     }
+}
+
+/// CR 614.12: which permanents' and players' counters a static watches. A
+/// rule about its own source alone would also see that source enter, which no
+/// entry reads.
+fn counter_recipients_valid(on: &EventRecipients, definition: &crate::Definition) -> bool {
+    (on.players.is_some() || on.permanents.is_some())
+        && on.players.as_ref().is_none_or(player_is_bound)
+        && on.permanents.as_ref().is_none_or(|scope| {
+            matches!(
+                scope,
+                Scope::Matching {
+                    member: None,
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                }
+            ) && action_scope_valid(scope, definition)
+        })
 }
 
 /// CR 616.1: whether the player `event` affects is always the effect's

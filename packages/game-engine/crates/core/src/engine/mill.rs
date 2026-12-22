@@ -60,12 +60,16 @@ fn apply_mill(
     cards: &[ObjectId],
     movement: events::MoveContext<'_>,
 ) -> Result<EventFacts, String> {
-    if !txn.is_live(player)
-        || count <= &Quantity::zero()
-        || txn.library_prefix(player, count)? != cards
-    {
+    if !txn.is_live(player) || count <= &Quantity::zero() {
+        return Err("invalid mill".into());
+    }
+    let prior = movement.prior.unwrap_or(txn);
+    let settled = prior.replace_quantity(replacement::QuantityMember::Mill { player }, count, true);
+    let settled = txn.defer_replacement(settled)?;
+    if txn.library_prefix(player, &settled.amount)? != cards {
         return Err("invalid mill prefix".into());
     }
+    txn.record_quantity(settled);
     let movements = txn.move_library_cards_to_graveyard(player, cards, movement)?;
     Ok(EventFacts {
         movements,

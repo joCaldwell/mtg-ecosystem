@@ -28,7 +28,7 @@ impl VerbDesc for Modify {
                 match &replacement.event {
                     ReplacedEvent::Damage(DamageEvent {
                         to:
-                            Some(DamageRecipients {
+                            Some(EventRecipients {
                                 players: Some(players),
                                 ..
                             }),
@@ -1241,7 +1241,7 @@ impl Walk<'_, '_> {
             (ReplacementUses::Each, Ok(None), None) => any_kind,
             (
                 ReplacementUses::Each,
-                Err(DamageRecipients {
+                Err(EventRecipients {
                     players: Some(players),
                     permanents: None,
                 }),

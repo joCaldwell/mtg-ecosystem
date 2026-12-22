@@ -692,10 +692,7 @@ fn committed_damage_placements(
                     && prior.is_battlefield_creature(object)?
             }
             DamageRecipient::Player { player } => {
-                application.holder.is_none()
-                    && application.player == Some(player)
-                    && application.original == application.amount
-                    && application.applied.is_empty()
+                application.holder.is_none() && application.player == Some(player)
             }
         };
         if !exact_holder
@@ -744,7 +741,18 @@ fn committed_damage_placements(
             DamageRecipient::Player { player } => {
                 let previous = &prior.state.rules.players[player.0 as usize].life;
                 let mut expected = previous.clone();
-                if !prior.player_restricted(player, mtg_contracts::kir::PlayerAction::LoseLife)? {
+                // CR 120.3a: a replaced loss keeps its row.
+                let replaced = (occurrence.quantities.iter()).find(|row| {
+                    row.player == Some(player) && row.holder.is_none() && row.counter.is_none()
+                });
+                if let Some(row) = replaced {
+                    if row.original != amount {
+                        return Err("replaced life loss differs from the damage".into());
+                    }
+                    expected.subtract(&row.amount);
+                } else if !prior
+                    .player_restricted(player, mtg_contracts::kir::PlayerAction::LoseLife)?
+                {
                     expected.subtract(&amount);
                 }
                 Some((previous, expected))
@@ -782,19 +790,7 @@ fn committed_counter_changes(
         .map(|damage| committed_damage_placements(prior, occurrence, damage))
         .transpose()?
         .unwrap_or_default();
-    let chosen_by = counter_placement::chosen_placer(prior, proposed)?;
-    let putter = match cause {
-        BatchCause::Instruction { .. } if let Some(binding) = &outcome.placement_action => {
-            Some(binding.participant.controller)
-        }
-        BatchCause::Instruction { .. } if chosen_by.is_some() => chosen_by,
-        BatchCause::Instruction { player, .. }
-        | BatchCause::AbilityActivation { player, .. }
-        | BatchCause::Payment { player, .. }
-        | BatchCause::SpecialAction { player, .. } => Some(*player),
-        BatchCause::PrecombatMainLore => prior.state.rules.active,
-        _ => None,
-    };
+    let putter = counter_placement::placer(prior, cause, proposed)?;
     let mut changes = vec![];
     let mut on_object = |object, with_entry: Option<EventId>| -> Result<(), String> {
         let next = txn.current(object)?;
@@ -968,6 +964,22 @@ fn committed_counter_changes(
                 &current.energy_counters,
             ),
         ] {
+            let counter = CounterKind::Named { name: kind.into() };
+            let mut added = Quantity::zero();
+            for row in quantities.iter().filter(|row| {
+                row.holder.is_none()
+                    && row.player == Some(player)
+                    && row.counter.as_ref() == Some(&counter)
+            }) {
+                added.add(&row.amount);
+            }
+            if after > before || added > Quantity::zero() {
+                let mut delta = after.clone();
+                delta.subtract(before);
+                if delta != added {
+                    return Err("player counter addition differs from committed operation".into());
+                }
+            }
             if before != after {
                 let placed_by = if after <= before {
                     vec![]
@@ -984,7 +996,7 @@ fn committed_counter_changes(
                 };
                 changes.push(CounterChange {
                     holder: CounterHolder::Player { player },
-                    counter: CounterKind::Named { name: kind.into() },
+                    counter,
                     previous: before.clone(),
                     current: after.clone(),
                     placed_by,
@@ -1488,8 +1500,8 @@ fn counter_placement_route(
             CounterHolder::Player { player: holder },
         ) if *recipient == holder
             && matches!(&change.counter, CounterKind::Named { name }
-                if (name == "poison" && change.delta() == *poison)
-                    || (name == "energy" && change.delta() == *energy)) =>
+                if (name == "poison" && *poison > Quantity::zero())
+                    || (name == "energy" && *energy > Quantity::zero())) =>
         {
             (Route::Instruction, *player)
         }
@@ -1610,10 +1622,13 @@ fn member_lineage(
             .quantities
             .iter()
             .find(|q| q.player == Some(*player)),
-        Facet::Life(change) if change.current >= change.previous => occurrence
+        Facet::Life(change) => occurrence.quantities.iter().find(|q| {
+            q.player == Some(change.player) && q.holder == change.source && q.counter.is_none()
+        }),
+        Facet::Mill { player, .. } => occurrence
             .quantities
             .iter()
-            .find(|q| q.player == Some(change.player) && q.holder == change.source),
+            .find(|q| q.player == Some(*player)),
         // All buckets share one replacement sequence. The facet and the
         // original proposal retain the per-bucket amounts (CR 614.5, 616.1f).
         Facet::ManaProduced {
@@ -1626,13 +1641,15 @@ fn member_lineage(
         // A damage balance can join multiple replacement paths. Those
         // paths are kept on the occurrence alongside the placement groups.
         Facet::Counters(change) if occurrence.actual.damage.is_none() => {
-            let CounterHolder::Object { object, .. } = change.holder else {
-                return None;
+            let (holder, player) = match change.holder {
+                CounterHolder::Object { object, .. } => (Some(object), None),
+                CounterHolder::Player { player } => (None, Some(player)),
             };
-            let found = occurrence.quantities.iter().find(|q| {
-                q.holder == Some(object) && q.counter.as_ref() == Some(&change.counter)
-            })?;
-            Some(found)
+            occurrence.quantities.iter().find(|q| {
+                q.holder == holder
+                    && q.player == player
+                    && q.counter.as_ref() == Some(&change.counter)
+            })
         }
         _ => None,
     });
@@ -1647,7 +1664,7 @@ fn member_lineage(
     if let Some(Facet::Life(change)) = facets.iter().find(|f| f.kind() == FacetKind::Life)
         && change.amount() != application.amount
     {
-        return Err("life gain differs from its replaced quantity".into());
+        return Err("life change differs from its replaced quantity".into());
     }
     Ok(Some(Lineage {
         proposal: occurrence.id.clone(),

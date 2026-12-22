@@ -659,10 +659,14 @@ fn perform_mill(
     let mut occurrences = players
         .into_iter()
         .map(|player| {
+            // CR 614.6: the event names each card its replaced count takes.
+            let member = replacement::QuantityMember::Mill { player };
+            let settled = txn.replace_quantity(member, amount, true);
+            let settled = txn.defer_replacement(settled)?;
             Ok(ProposedEvent::Mill {
                 player,
                 count: amount.clone(),
-                cards: txn.library_prefix(player, amount)?,
+                cards: txn.library_prefix(player, &settled.amount)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

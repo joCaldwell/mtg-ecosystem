@@ -166,6 +166,64 @@ fn replacements_that_do_something_else_instead() {
     check(&g, "hand 0=1");
 }
 
+/// CR 119.3, 122.6, 122.6a, 606.4, 614.1a, 701.17a: how much life a player
+/// loses, how many cards they mill, and who puts how many counters on what.
+#[test]
+fn printed_life_loss_mill_and_counter_replacements() {
+    const BLOODLETTER: &str = record!("469956a2-7cd4-4695-b8f4-c841526f160d");
+    const BRUVAC: &str = record!("274b999f-f193-48fd-9a4a-0fdaf535e6c3");
+    const CONSTRICTOR: &str = record!("c9404d7d-a026-4082-9fcb-1ab571a136b5");
+    const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
+    const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
+    const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
+    const ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
+    const WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
+    mtg_witness::run_cases(&[
+        (
+            "an opponent loses twice as much on your turn, to a spell or to damage",
+            &[BLOODLETTER, SIGN],
+            "any; unstarted; 0B Bloodletter of Aclazotz; 0H Sign in Blood*2; 0B Swamp*4; libs Island*9",
+            "play 1 t=p1 pay=3,4; settle; chk life 1=36; play 2 t=p0 pay=5,6; settle; chk life 0=38; atk 0->1; to Main2",
+            "life 1=32",
+        ),
+        (
+            "an opponent mills twice as many, you mill as many",
+            &[BRUVAC, SCOUR],
+            "any; 0B Bruvac the Grandiloquent; 0H Thought Scour*2; 0B Island*2; libs Island*9",
+            "play 1 t=p1 pay=3; settle; chk gy 1=4; play 2 t=p0 pay=4; settle",
+            "gy 0=4; lib 1=5; lib 0=5",
+        ),
+        (
+            "one more counter on your creature and on you, whoever puts it there",
+            &[CONSTRICTOR, BATTLEGROWTH, WHALE],
+            "any; 0B Winding Constrictor; 1H Battlegrowth*2; 1B Forest*2; 1B Grizzly Bears; 0H Aethertide Whale; 0B Island*6",
+            "play 6 pay=7..=12; settle_stack; chk energy 0=7; pass; play 1 t=0 pay=3 prio; settle; to_turn 1; play 2 t=5 pay=4; settle",
+            "ctr 0:+1=2; ctr 5:+1=1",
+        ),
+        (
+            "poison from infect is one more too",
+            &[CONSTRICTOR, ELF],
+            "any; unstarted; 1B Winding Constrictor; 0B Glistener Elf; libs Forest*3",
+            "atk 1->1; blk -; to Main2",
+            "poison 1=2; life 1=40",
+        ),
+        (
+            "you put twice as many, an opponent half as many",
+            &[VORINCLEX, BATTLEGROWTH],
+            "any; 0B Vorinclex, Monstrous Raider; 0H Battlegrowth; 0B Forest; 1H Battlegrowth; 1B Forest; 1B Grizzly Bears; libs Island*6",
+            "play 1 t=5 pay=2; settle; to_turn 1; play 3 t=5 pay=4; settle",
+            "ctr 5:+1=2",
+        ),
+        (
+            "loyalty you enter with and loyalty you pay are both doubled",
+            &[VORINCLEX, super::planeswalker::JACE],
+            "any; 0B Vorinclex, Monstrous Raider; 0H Jace Beleren; 0B Island*3; libs Island*8",
+            "play 1 pay=2,3,4; settle; chk ctr 1:loyalty=6; act 1.0; req; chk ctr 1:loyalty=10; settle",
+            "ctr 1:loyalty=10",
+        ),
+    ]);
+}
+
 #[test]
 fn counter_replacements_ordering_origin_apnap_and_concession() {
     // Hardened Scales + Doubling Season: affected controller orders them ((1+1)*2=4 vs (1*2)+1=3).

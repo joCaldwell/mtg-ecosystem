@@ -5,7 +5,9 @@
 use super::*;
 use batch_settlement::{RegenerationPermission, SettlementAuthority};
 use events::{BatchAuthority, MoveContext};
-use mtg_contracts::kir::{CounterKind, EventChange, Ref, ReplacedEvent, Scope, StaticRule};
+use mtg_contracts::kir::{
+    CounterKind, EventChange, Ref, ReplacedEvent, ReplacedKind, Scope, StaticRule,
+};
 use replacement::{OrderRequest, ReplacementAnswer, ReplacementChoice};
 
 pub(super) fn creates_shield(event: &ProposedEvent) -> bool {
@@ -169,9 +171,7 @@ fn live_destruction_replacements(
     if txn.current(object)?.counter_count(&CounterKind::Shield) > Quantity::zero() {
         live.push((EffectKey::ShieldCounter { object }, Instead::ShieldCounter));
     }
-    let statics = replacement::live_replacements(txn, |event| {
-        matches!(event, ReplacedEvent::Destroy { .. })
-    })?;
+    let statics = replacement::live_replacements(txn, &[ReplacedKind::Destroy])?;
     for rule in statics {
         let ReplacedEvent::Destroy { object: affects } = &rule.replacement.event else {
             continue;

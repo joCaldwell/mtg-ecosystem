@@ -1,5 +1,5 @@
 //! Replacement before commit: destruction shields, destination redirects and
-//! static quantity changes to draws, life gain, tokens and counters (CR
+//! static quantity changes to draws, life, mills, tokens and counters (CR
 //! 119.10, 121.2a, 614.1a, 614.5, 614.6, 614.16, 616.1, 701.19, 702.84a).
 //! The proposal (the instruction's count, a permanent's entry counters, a
 //! cost's loyalty) stays the original fact. Each leaf reads the live
@@ -22,7 +22,7 @@ use super::*;
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::PlayerAction;
 use mtg_contracts::kir::{
-    CounterKind, CounterRecipients, EntryChoiceSpec, EventChange, EventPlayerRole, ReplacedEvent,
+    CounterKind, EntryChoiceSpec, EventChange, EventPlayerRole, ReplacedEvent, ReplacedKind,
     ReplacementOrigin,
 };
 pub mod body;
@@ -68,7 +68,7 @@ pub(super) fn next_replacement<C, K: PartialEq>(
     Ok(Some(eligible.swap_remove(index)))
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(super) enum QuantityMember<'a> {
     DrawCard {
         player: PlayerId,
@@ -79,16 +79,27 @@ pub(super) enum QuantityMember<'a> {
         player: PlayerId,
         source: Option<ObjectId>,
     },
-    /// CR 108.4, 122.6: only permanents, including entrants, have a
-    /// controller for a "permanent you control" replacement. `holder` is the incarnation that will hold
-    /// them; `shown` is the object its controller can see while choosing.
+    LoseLife {
+        player: PlayerId,
+    },
+    Mill {
+        player: PlayerId,
+    },
+    /// CR 122.6: `holder` is the player or the incarnation that will hold
+    /// them, and `shown` the object its controller can see while choosing.
     Counters {
-        holder: ObjectId,
+        holder: TargetEntity,
+        /// CR 108.4: who controls the permanent, or the player themself;
+        /// absent for a card outside the battlefield.
         controller: Option<PlayerId>,
-        creature: bool,
+        /// CR 122.6a: the player who puts them there.
+        placer: Option<PlayerId>,
         counter: &'a CounterKind,
         shown: Option<ObjectId>,
         damage_source: Option<ObjectId>,
+        /// CR 614.12: the state that shows the holder as it will exist, if
+        /// not the current one.
+        seen: Option<&'a RulesTxn>,
     },
     /// A positive bucket from a proved own-tap mana activation (CR 106.12).
     Mana {
@@ -133,6 +144,12 @@ pub enum QuantityOrder {
     GainLife {
         amount: Quantity,
         source: Option<ObjectId>,
+    },
+    LoseLife {
+        amount: Quantity,
+    },
+    Mill {
+        amount: Quantity,
     },
     Draw,
     /// CR 111.1: one creation's tokens, ordered by their creator.
@@ -303,10 +320,13 @@ fn applies(
     rule: &LiveReplacement<'_>,
     member: &QuantityMember<'_>,
     produced_by_effect: bool,
-) -> bool {
-    match (&rule.replacement.event, member) {
-        (ReplacedEvent::GainLife { player: who }, QuantityMember::GainLife { player, .. }) => {
-            txn.static_player(who, rule.controller, *player)
+) -> Result<bool, String> {
+    let player_is = |who, player| txn.static_player(who, rule.controller, player);
+    Ok(match (&rule.replacement.event, member) {
+        (ReplacedEvent::GainLife { player: who }, QuantityMember::GainLife { player, .. })
+        | (ReplacedEvent::LoseLife { player: who }, QuantityMember::LoseLife { player })
+        | (ReplacedEvent::Mill { player: who }, QuantityMember::Mill { player }) => {
+            player_is(who, *player)
         }
         (
             ReplacedEvent::DrawCard {
@@ -318,37 +338,45 @@ fn applies(
                 first_in_draw_step,
                 ..
             },
-        ) => {
-            txn.static_player(who, rule.controller, *player)
-                && !(*except_first_in_draw_step && *first_in_draw_step)
-        }
+        ) => player_is(who, *player) && !(*except_first_in_draw_step && *first_in_draw_step),
         (ReplacedEvent::ProduceMana, QuantityMember::Mana { activator, .. }) => {
             *activator == rule.controller
         }
         (
             ReplacedEvent::PutCounters {
                 counter,
-                recipients,
+                by,
+                on,
                 origin,
             },
             QuantityMember::Counters {
+                holder,
                 controller,
-                creature,
+                placer,
                 counter: kind,
+                seen,
                 ..
             },
         ) => {
-            *controller == Some(rule.controller)
-                && counter.as_ref().is_none_or(|c| c == *kind)
-                // CR 614.1a: the replacement modifies only the event it describes; `creature`
-                // says whether this member fits a printed "creature you control" recipient.
-                && (*recipients == CounterRecipients::Permanents || *creature)
+            counter.as_ref().is_none_or(|c| c == *kind)
                 // CR 614.16: an effect-only clause matches what a resolving
                 // effect or another replacement produces.
                 && (*origin == ReplacementOrigin::Any || produced_by_effect)
+                && (by.as_ref())
+                    .is_none_or(|by| placer.is_some_and(|placer| player_is(by, placer)))
+                && match *holder {
+                    TargetEntity::Player { player } => {
+                        on.players.as_ref().is_some_and(|who| player_is(who, player))
+                    }
+                    TargetEntity::Object { object } => match &on.permanents {
+                        Some(scope) if controller.is_some() => (seen.unwrap_or(txn))
+                            .declaration_scope(scope, rule.holder, object)?,
+                        _ => false,
+                    },
+                }
         }
         _ => false,
-    }
+    })
 }
 
 impl RulesTxn {
@@ -359,9 +387,10 @@ impl RulesTxn {
         live_quantity_rules(self)
     }
 
+    /// Whether a static replaces the placing of counters.
     #[inline]
-    pub(super) fn has_quantity_rules(&self) -> Result<bool, String> {
-        has_quantity_rules(self)
+    pub(super) fn has_counter_rules(&self) -> Result<bool, String> {
+        has_counter_rules(self)
     }
 
     /// CR 614.5, 616.1: fold every eligible instance over `original`, once
@@ -396,6 +425,25 @@ impl RulesTxn {
         settled: QuantitySettlement,
     ) -> Result<LifeChange, String> {
         apply_life_gain(self, settled)
+    }
+
+    /// CR 119.4, 120.3a: settle one player's life loss against the prior,
+    /// then commit it with its replacement lineage.
+    #[inline]
+    pub(super) fn replace_life_loss(
+        &self,
+        player: PlayerId,
+        amount: &Quantity,
+    ) -> Result<QuantityApplication, RuleError> {
+        replace_life_loss(self, player, amount)
+    }
+
+    #[inline]
+    pub(super) fn apply_life_loss(
+        &mut self,
+        settled: QuantityApplication,
+    ) -> Result<LifeChange, String> {
+        apply_life_loss(self, settled)
     }
 
     /// The recorded answer or a request to suspend the unwritten step.
@@ -533,15 +581,17 @@ impl RulesTxn {
 }
 
 fn live_quantity_rules(txn: &RulesTxn) -> Result<Vec<LiveReplacement<'_>>, String> {
-    live_replacements(txn, |event| {
-        matches!(
-            event,
-            ReplacedEvent::GainLife { .. }
-                | ReplacedEvent::DrawCard { .. }
-                | ReplacedEvent::ProduceMana
-                | ReplacedEvent::PutCounters { .. }
-        )
-    })
+    live_replacements(
+        txn,
+        &[
+            ReplacedKind::GainLife,
+            ReplacedKind::LoseLife,
+            ReplacedKind::Mill,
+            ReplacedKind::DrawCard,
+            ReplacedKind::ProduceMana,
+            ReplacedKind::PutCounters,
+        ],
+    )
 }
 /// The live effects a saved order may offer.
 fn live_order_keys(txn: &RulesTxn) -> Result<Vec<ReplacementKey>, String> {
@@ -549,8 +599,8 @@ fn live_order_keys(txn: &RulesTxn) -> Result<Vec<ReplacementKey>, String> {
     keys.extend(txn.live_quantity_rules()?.iter().map(|rule| rule.key));
     Ok(keys)
 }
-fn has_quantity_rules(txn: &RulesTxn) -> Result<bool, String> {
-    Ok(!txn.live_quantity_rules()?.is_empty())
+fn has_counter_rules(txn: &RulesTxn) -> Result<bool, String> {
+    Ok(!live_replacements(txn, &[ReplacedKind::PutCounters])?.is_empty())
 }
 pub(super) fn replace_quantity(
     txn: &RulesTxn,
@@ -605,7 +655,7 @@ fn order_request(
             ..
         } => (
             controller.ok_or("replacement needs a controlled permanent")?,
-            TargetEntity::Object { object: holder },
+            holder,
             shown,
             QuantityOrder::Counters {
                 counter: counter.clone(),
@@ -620,6 +670,22 @@ fn order_request(
             QuantityOrder::GainLife {
                 amount: amount.clone(),
                 source,
+            },
+        ),
+        QuantityMember::LoseLife { player } => (
+            player,
+            TargetEntity::Player { player },
+            None,
+            QuantityOrder::LoseLife {
+                amount: amount.clone(),
+            },
+        ),
+        QuantityMember::Mill { player } => (
+            player,
+            TargetEntity::Player { player },
+            None,
+            QuantityOrder::Mill {
+                amount: amount.clone(),
             },
         ),
         QuantityMember::DrawCard { player, .. } => (
@@ -667,11 +733,12 @@ fn settle_quantity(
             let add = QuantityModification::Add {
                 amount: amount.clone(),
             };
-            if rules.iter().any(|rule| {
-                applies(txn, rule, &member, produced_by_effect)
+            for rule in &rules {
+                if applies(txn, rule, &member, produced_by_effect)?
                     && !matches!(quantity_change(rule), Some(Some(change)) if change.commutes_with(&add))
-            }) {
-                return Err("entry counter addition requires replacement ordering".into());
+                {
+                    return Err("entry counter addition requires replacement ordering".into());
+                }
             }
         }
         loop {
@@ -680,12 +747,12 @@ fn settle_quantity(
             let effect = produced_by_effect || !applied.is_empty();
             // CR 614.5: what already changed this event or the one it is part of.
             let spent = || (body::lineage(txn).iter()).chain(inherited).chain(&applied);
-            let eligible: Vec<_> = rules
-                .iter()
-                .filter(|rule| {
-                    spent().all(|key| *key != rule.key) && applies(txn, rule, &member, effect)
-                })
-                .collect();
+            let mut eligible = vec![];
+            for rule in &rules {
+                if spent().all(|key| *key != rule.key) && applies(txn, rule, &member, effect)? {
+                    eligible.push(rule);
+                }
+            }
             if eligible.is_empty() {
                 break;
             }
@@ -733,8 +800,13 @@ fn settle_quantity(
     let (holder, counter, player) = match member {
         QuantityMember::Counters {
             holder, counter, ..
-        } => (Some(holder), Some(counter.clone()), None),
-        QuantityMember::DrawCard { player, .. } => (None, None, Some(player)),
+        } => match holder {
+            TargetEntity::Object { object } => (Some(object), Some(counter.clone()), None),
+            TargetEntity::Player { player } => (None, Some(counter.clone()), Some(player)),
+        },
+        QuantityMember::DrawCard { player, .. }
+        | QuantityMember::LoseLife { player }
+        | QuantityMember::Mill { player } => (None, None, Some(player)),
         QuantityMember::GainLife { player, source } => (source, None, Some(player)),
         QuantityMember::Mana {
             source, recipient, ..
@@ -809,6 +881,40 @@ fn apply_life_gain(
     txn.record_quantity(application);
     body::queue(txn, body)?;
     Ok(change)
+}
+fn replace_life_loss(
+    txn: &RulesTxn,
+    player: PlayerId,
+    amount: &Quantity,
+) -> Result<QuantityApplication, RuleError> {
+    // CR 119.8: a loss the player can't take doesn't happen, so nothing
+    // replaces it.
+    if txn.player_restricted(player, PlayerAction::LoseLife)? {
+        return Ok(QuantityApplication {
+            holder: None,
+            player: Some(player),
+            counter: None,
+            original: amount.clone(),
+            amount: Quantity::zero(),
+            applied: vec![],
+        });
+    }
+    txn.replace_quantity(QuantityMember::LoseLife { player }, amount, false)
+}
+fn apply_life_loss(
+    txn: &mut RulesTxn,
+    application: QuantityApplication,
+) -> Result<LifeChange, String> {
+    let player = application.player.ok_or("missing life loss recipient")?;
+    let (previous, current) =
+        txn.rules_mut().players[player.0 as usize].lose_life(&application.amount);
+    txn.record_quantity(application);
+    Ok(LifeChange {
+        player,
+        previous,
+        current,
+        source: None,
+    })
 }
 fn replacement_answer(
     txn: &RulesTxn,
@@ -1424,9 +1530,15 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                     },
                 ..
             } => {
-                request.object().is_some()
-                    && *amount > Quantity::zero()
-                    && (damage_source.is_none() || *counter == CounterKind::MinusOneMinusOne)
+                let damaged = match request.holder {
+                    TargetEntity::Player { player } => {
+                        player == request.chooser
+                            && request.shown.is_none()
+                            && *counter == (DamageRecipient::Player { player }).damage_counter()
+                    }
+                    TargetEntity::Object { .. } => *counter == CounterKind::MinusOneMinusOne,
+                };
+                *amount > Quantity::zero() && (damage_source.is_none() || damaged)
             }
             ReplacementChoice::Order { detail, .. } => {
                 request.holder
@@ -1434,7 +1546,12 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                         player: request.chooser,
                     })
                     && request.shown.is_none()
-                    && !matches!(detail, QuantityOrder::GainLife { amount, .. } if *amount <= Quantity::zero())
+                    && match detail {
+                        QuantityOrder::GainLife { amount, .. }
+                        | QuantityOrder::LoseLife { amount }
+                        | QuantityOrder::Mill { amount } => *amount > Quantity::zero(),
+                        _ => true,
+                    }
             }
             ReplacementChoice::Destroy { offered } => match request.object() {
                 Some(object) => destruction::offer_is_live(txn, object, offered)?,

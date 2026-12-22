@@ -369,7 +369,8 @@ pub(crate) fn lower_static(
             ast::ReplacementEvent::CreateToken(event) => token_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::PutCounters(_)
             | ast::ReplacementEvent::Draw(_)
-            | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement, site)?,
+            | ast::ReplacementEvent::Variant4(_)
+            | ast::ReplacementEvent::Variant9(_) => quantity_replacement(&x.replacement, site)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::MoveZone(event) => {
                 move_replacement(&x.replacement, event, site)?

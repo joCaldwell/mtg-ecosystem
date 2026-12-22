@@ -25,7 +25,7 @@ pub use combat::{
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
-    DamageEvent, DamageKindFilter, DamageRecipients, PreventionAmount,
+    DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
     damage_recipient_types_proved, damage_source_pred_valid, prevention_follow_up_valid,
 };
 pub(crate) use entry::entry_choice;
@@ -42,7 +42,7 @@ pub use grants::{
 };
 pub(super) use grants::{held_trigger_supported, reads_linked};
 use replacement::validate_replacement;
-pub use replacement::{CounterRecipients, ReplacementOrigin, TokenAugmentCount, TokenChange};
+pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
@@ -657,6 +657,8 @@ impl StaticEffect {
                 (
                     ReplacedEvent::DrawCard { .. }
                     | ReplacedEvent::GainLife { .. }
+                    | ReplacedEvent::LoseLife { .. }
+                    | ReplacedEvent::Mill { .. }
                     | ReplacedEvent::PutCounters { .. }
                     | ReplacedEvent::ProduceMana
                     | ReplacedEvent::CreateTokens { .. },

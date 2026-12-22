@@ -41,23 +41,21 @@ struct Row {
 }
 
 fn live_token_rules(txn: &RulesTxn) -> Result<Vec<TokenRule<'_>>, String> {
-    live_replacements(txn, |event| {
-        matches!(event, ReplacedEvent::CreateTokens { .. })
-    })?
-    .into_iter()
-    .map(
-        |live| match (&live.replacement.event, &live.replacement.change) {
-            (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
-                Ok(TokenRule {
-                    live,
-                    tokens,
-                    change,
-                })
-            }
-            _ => Err("a token replacement changes its tokens".into()),
-        },
-    )
-    .collect()
+    live_replacements(txn, &[ReplacedKind::CreateTokens])?
+        .into_iter()
+        .map(
+            |live| match (&live.replacement.event, &live.replacement.change) {
+                (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
+                    Ok(TokenRule {
+                        live,
+                        tokens,
+                        change,
+                    })
+                }
+                _ => Err("a token replacement changes its tokens".into()),
+            },
+        )
+        .collect()
 }
 
 /// The live token replacement instances, which a saved order may name.

@@ -1,7 +1,7 @@
 //! CR 604.1, 611.2a, 611.3a, 614.1: which replacement effects exist. Every
 //! kind of event reads its static and installed effects here.
 use super::*;
-use mtg_contracts::kir::{Replacement, StaticRule};
+use mtg_contracts::kir::{ReplacedKind, Replacement, StaticRule};
 
 /// One functioning static rule of a permanent.
 #[derive(Clone, Copy)]
@@ -102,15 +102,21 @@ pub(in crate::engine) fn live_rule(
     }))
 }
 
-/// The functioning battlefield replacements of the events `watches` selects,
-/// in instance order.
+/// The functioning battlefield replacements of events of these `kinds`, in
+/// instance order.
 pub(in crate::engine) fn live_replacements<'t>(
     txn: &'t RulesTxn,
-    watches: impl Fn(&ReplacedEvent) -> bool,
+    kinds: &[ReplacedKind],
 ) -> Result<Vec<LiveReplacement<'t>>, String> {
+    // Most boards replace none of them, and most events ask.
+    let summary = txn.static_summary();
+    let watched = |kind: &ReplacedKind| summary.replaced_events & (1 << *kind as u16) != 0;
+    if !summary.unresolved && !kinds.iter().any(watched) {
+        return Ok(vec![]);
+    }
     let rules = live_rules(
         txn,
-        |rule| matches!(rule, StaticRule::Replacement { replacement } if watches(&replacement.event)),
+        |rule| matches!(rule, StaticRule::Replacement { replacement } if kinds.contains(&replacement.event.kind())),
     )?;
     Ok(rules.into_iter().filter_map(LiveReplacement::of).collect())
 }

@@ -873,13 +873,13 @@ fn entry_counters(
     amount: &Quantity,
     addition: Option<&Quantity>,
 ) -> Result<replacement::QuantityApplication, RuleError> {
-    // `creature` answers the printed recipient noun (replacement::applies).
-    let creature = entrant.zone == Zone::Battlefield
-        && txn.has_quantity_rules()?
-        && txn
-            .prospective_entry(entrant, token)?
-            .characteristics
-            .has_type(CardKind::Creature);
+    // CR 122.6a: the entering permanent's controller puts its counters on.
+    let controller = (entrant.zone == Zone::Battlefield).then_some(entrant.controller);
+    let seen = if controller.is_some() && txn.has_counter_rules()? {
+        Some(entry_preview(txn, entrant, token)?)
+    } else {
+        None
+    };
     let shown = txn.current(previous).ok().filter(|o| {
         o.face_down.is_none()
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
@@ -888,12 +888,13 @@ fn entry_counters(
     replacement::replace_quantity(
         txn,
         replacement::QuantityMember::Counters {
-            holder: entrant.id,
-            controller: (entrant.zone == Zone::Battlefield).then_some(entrant.controller),
-            creature,
+            holder: TargetEntity::Object { object: entrant.id },
+            controller,
+            placer: controller,
             counter,
             shown: shown.map(|o| o.id),
             damage_source: None,
+            seen: seen.as_ref(),
         },
         amount,
         true,

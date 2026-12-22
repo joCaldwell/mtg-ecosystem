@@ -70,9 +70,10 @@ impl RulesTxn {
         object: ObjectId,
         counters: &[CounterAmount],
         effect: bool,
+        placer: Option<PlayerId>,
         prior: Option<&RulesTxn>,
     ) -> Result<(), String> {
-        place_counters(self, object, counters, effect, prior)
+        place_counters(self, object, counters, effect, placer, prior)
     }
 
     #[inline]
@@ -88,22 +89,21 @@ impl RulesTxn {
     #[inline]
     pub(super) fn counter_placement_application(
         &self,
-        object: ObjectId,
+        holder: TargetEntity,
         counter: &CounterAmount,
         effect: bool,
+        placer: Option<PlayerId>,
         damage_source: Option<ObjectId>,
     ) -> Result<replacement::QuantityApplication, RuleError> {
-        counter_placement_application(self, object, counter, effect, damage_source)
+        counter_placement_application(self, holder, counter, effect, placer, damage_source)
     }
 
     #[inline]
     pub(super) fn settle_player_counter_placement(
         &mut self,
-        player: PlayerId,
-        poison: &Quantity,
-        energy: &Quantity,
+        application: replacement::QuantityApplication,
     ) -> Result<(), String> {
-        settle_player_counter_placement(self, player, poison, energy)
+        settle_player_counter_placement(self, application)
     }
 
     /// CR 122.6: an evaluated kernel step's placement, which resumes `kernel`.
@@ -295,6 +295,7 @@ fn place_counters(
     object: ObjectId,
     counters: &[CounterAmount],
     effect: bool,
+    placer: Option<PlayerId>,
     prior: Option<&RulesTxn>,
 ) -> Result<(), String> {
     if !txn.current(object)?.holds_counters()
@@ -308,9 +309,13 @@ fn place_counters(
     }
     let mut placements = Vec::with_capacity(counters.len());
     for counter in counters {
-        let application = prior
-            .unwrap_or(txn)
-            .counter_placement_application(object, counter, effect, None);
+        let application = prior.unwrap_or(txn).counter_placement_application(
+            TargetEntity::Object { object },
+            counter,
+            effect,
+            placer,
+            None,
+        );
         placements.push(SettledCounterPlacement {
             placer: None,
             application: txn.defer_replacement(application)?,
@@ -321,22 +326,29 @@ fn place_counters(
 
 fn counter_placement_application(
     txn: &RulesTxn,
-    object: ObjectId,
+    holder: TargetEntity,
     counter: &CounterAmount,
     effect: bool,
+    placer: Option<PlayerId>,
     damage_source: Option<ObjectId>,
 ) -> Result<replacement::QuantityApplication, RuleError> {
-    let recipient = txn.current(object)?;
+    let (controller, shown) = match holder {
+        TargetEntity::Player { player } => (Some(player), None),
+        TargetEntity::Object { object } => {
+            let row = txn.current(object)?;
+            let permanent = row.present_on_battlefield();
+            (permanent.then_some(row.controller), Some(object))
+        }
+    };
     txn.replace_quantity(
         replacement::QuantityMember::Counters {
-            holder: object,
-            controller: recipient
-                .present_on_battlefield()
-                .then_some(recipient.controller),
-            creature: txn.is_battlefield_creature(object)?,
+            holder,
+            controller,
+            placer,
             counter: &counter.counter,
-            shown: Some(object),
+            shown,
             damage_source,
+            seen: None,
         },
         &counter.amount,
         effect,
@@ -390,20 +402,22 @@ fn settle_counter_placement(
     Ok(())
 }
 
-/// CR 120.3b, 122.1, 800.4a: the current player-counter vocabulary has no
-/// player placement replacements. Both procedures settle on a live seat.
+/// CR 120.3b, 122.1, 800.4a: one kind of counter a live player gets.
 fn settle_player_counter_placement(
     txn: &mut RulesTxn,
-    player: PlayerId,
-    poison: &Quantity,
-    energy: &Quantity,
+    application: replacement::QuantityApplication,
 ) -> Result<(), String> {
-    if !txn.is_live(player) || poison.is_negative() || energy.is_negative() {
-        return Err("invalid player counter placement".into());
-    }
+    let player = (application.player)
+        .filter(|&player| txn.is_live(player) && !application.amount.is_negative())
+        .ok_or("invalid player counter placement")?;
     let recipient = &mut txn.rules_mut().players[player.0 as usize];
-    recipient.poison_counters.add(poison);
-    recipient.energy_counters.add(energy);
+    let held = match application.counter.as_ref().and_then(|c| c.of_player()) {
+        Some(PlayerCounterKind::Poison) => &mut recipient.poison_counters,
+        Some(PlayerCounterKind::Energy) => &mut recipient.energy_counters,
+        None => return Err("a player can't get counters of this kind".into()),
+    };
+    held.add(&application.amount);
+    txn.record_quantity(application);
     Ok(())
 }
 
@@ -485,6 +499,32 @@ fn begin_counter_transaction(
     txn.rules_mut().frame = Frame::CounterPlacement { transaction };
     txn.counter_placement_step()
 }
+/// CR 122.6: the player who puts the counters `proposed` puts, read before
+/// it happens.
+pub(super) fn placer(
+    txn: &RulesTxn,
+    cause: &BatchCause,
+    proposed: &ProposedEvent,
+) -> Result<Option<PlayerId>, String> {
+    let acting = match (proposed, &txn.state.rules.frame) {
+        (ProposedEvent::PutCounters { .. }, Frame::CounterPlacement { transaction }) => {
+            transaction.action.as_ref()
+        }
+        _ => None,
+    };
+    Ok(match cause {
+        BatchCause::Instruction { player, .. } => match acting {
+            Some(action) => Some(action.participant.controller),
+            None => Some(chosen_placer(txn, proposed)?.unwrap_or(*player)),
+        },
+        BatchCause::AbilityActivation { player, .. }
+        | BatchCause::Payment { player, .. }
+        | BatchCause::SpecialAction { player, .. } => Some(*player),
+        BatchCause::PrecombatMainLore => txn.state.rules.active,
+        _ => None,
+    })
+}
+
 /// CR 101.4, 122.6: "each player puts a counter on a creature they control":
 /// each player who chose is the one who puts theirs. The placement follows
 /// their choice at once, so the recipient's controller is its chooser.

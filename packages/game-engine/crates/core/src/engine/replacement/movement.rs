@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Destination, EventChange, MoveCause, ObjectDesignation, Pred, ReplacedEvent, Replacement,
-    Scope, StaticRule, ZoneExpr,
+    Destination, EventChange, MoveCause, ObjectDesignation, Pred, ReplacedEvent, ReplacedKind,
+    Replacement, Scope, StaticRule, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -568,12 +568,9 @@ fn printed_moves(
             add(subject.id, index, replacement)?;
         }
     }
-    let external = live_replacements(
-        txn,
-        |event| matches!(event, ReplacedEvent::Move { object, .. } if *object != Scope::Source),
-    )?;
-    for live in external {
-        if mover.meets_static(live.replacement, Some(live.holder), destination)? {
+    for live in live_replacements(txn, &[ReplacedKind::Move])? {
+        let own = matches!(&live.replacement.event, ReplacedEvent::Move { object, .. } if *object == Scope::Source);
+        if !own && mover.meets_static(live.replacement, Some(live.holder), destination)? {
             add(live.source, live.ability, live.replacement)?;
         }
     }

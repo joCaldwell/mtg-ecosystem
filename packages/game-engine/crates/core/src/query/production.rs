@@ -133,6 +133,8 @@ pub(crate) fn static_interference(
                 | ReplacedEvent::Damage(_)
                 | ReplacedEvent::DrawCard { .. }
                 | ReplacedEvent::GainLife { .. }
+                | ReplacedEvent::LoseLife { .. }
+                | ReplacedEvent::Mill { .. }
                 | ReplacedEvent::PutCounters { .. }
                 | ReplacedEvent::CreateTokens { .. } => false,
             },

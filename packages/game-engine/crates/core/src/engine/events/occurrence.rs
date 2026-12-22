@@ -266,7 +266,25 @@ fn apply_occurrence_leaf(
             if !matches!(authority, BatchAuthority::PlaceCounters) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            _txn.settle_player_counter_placement(*player, poison, energy)?;
+            use mtg_contracts::kir::PlayerCounterKind::{Energy, Poison};
+            for (kind, amount) in [(Poison, poison), (Energy, energy)] {
+                if *amount == Quantity::zero() {
+                    continue;
+                }
+                let counter = CounterAmount {
+                    counter: kind.counter(),
+                    amount: amount.clone(),
+                };
+                let application = entry_state.unwrap_or(_txn).counter_placement_application(
+                    TargetEntity::Player { player: *player },
+                    &counter,
+                    true,
+                    movement.placer,
+                    None,
+                );
+                let application = _txn.defer_replacement(application)?;
+                _txn.settle_player_counter_placement(application)?;
+            }
             EventFacts::default()
         }
         ProposedEvent::PutCounters { object, counters } => {
@@ -282,7 +300,7 @@ fn apply_occurrence_leaf(
                 authority,
                 BatchAuthority::PlaceCounters | BatchAuthority::TransferCounters
             );
-            _txn.place_counters(*object, counters, effect, entry_state)?;
+            _txn.place_counters(*object, counters, effect, movement.placer, entry_state)?;
             let placement_action = match &_txn.state.rules.frame {
                 Frame::CounterPlacement { transaction } => transaction.action.clone(),
                 _ => None,
@@ -303,6 +321,7 @@ fn apply_occurrence_leaf(
                         *object,
                         std::slice::from_ref(counters),
                         false,
+                        movement.placer,
                         entry_state,
                     )?;
                 }
@@ -314,7 +333,7 @@ fn apply_occurrence_leaf(
                         .pay_counters(&counters.counter, &counters.amount)?;
                 }
                 CounterCost::Loyalty { change } => {
-                    _txn.pay_loyalty_counters(*object, change)?;
+                    _txn.pay_loyalty_counters(*object, change, movement.placer)?;
                     _txn.stamp_loyalty_use(*object)?;
                 }
             }
@@ -400,27 +419,10 @@ fn apply_occurrence_leaf(
                     .replace_life_gain(*player, None, amount);
                 let application = _txn.defer_replacement(application)?;
                 _txn.apply_life_gain(application)?
-            } else if entry_state
-                .unwrap_or(_txn)
-                .player_restricted(*player, PlayerAction::LoseLife)?
-            {
-                // CR 119.8: a player who can't lose life keeps their total.
-                let life = _txn.state.rules.players[player.0 as usize].life.clone();
-                LifeChange {
-                    player: *player,
-                    previous: life.clone(),
-                    current: life,
-                    source: None,
-                }
             } else {
-                let (previous, current) =
-                    _txn.rules_mut().players[player.0 as usize].lose_life(amount);
-                LifeChange {
-                    player: *player,
-                    previous,
-                    current,
-                    source: None,
-                }
+                let application = (entry_state.unwrap_or(_txn)).replace_life_loss(*player, amount);
+                let application = _txn.defer_replacement(application)?;
+                _txn.apply_life_loss(application)?
             };
             EventFacts {
                 life: Some(change),
@@ -545,12 +547,13 @@ fn apply_occurrence_leaf(
             {
                 let result = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
-                        holder: *object,
+                        holder: TargetEntity::Object { object: *object },
                         controller: Some(*player),
-                        creature: true,
+                        placer: Some(*player),
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
                         damage_source: None,
+                        seen: None,
                     },
                     &1.into(),
                     true,
@@ -1082,13 +1085,13 @@ fn apply_occurrence_leaf(
                     .face_down = None;
                 let application = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
-                        holder: *object,
+                        holder: TargetEntity::Object { object: *object },
                         controller: Some(controller),
-                        // `creature` answers the printed recipient noun (replacement::applies).
-                        creature: face_up.is_battlefield_creature(*object)?,
+                        placer: movement.placer,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
                         damage_source: None,
+                        seen: Some(&face_up),
                     },
                     &Quantity::from(1),
                     true,

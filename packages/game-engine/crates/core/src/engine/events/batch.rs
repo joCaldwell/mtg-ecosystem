@@ -1610,7 +1610,10 @@ fn apply_leaf(
         replaced.as_ref().unwrap_or(proposed),
         Some(&before),
         authority,
-        MoveContext::for_leaf(batch, path, cause, common),
+        MoveContext {
+            placer: counter_placement::placer(prior, cause, proposed)?,
+            ..MoveContext::for_leaf(batch, path, cause, common)
+        },
     )?;
     if let Some(key) = replaced_by {
         txn.stamp_token_replacement(&actual, key)?;

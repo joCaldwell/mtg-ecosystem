@@ -759,6 +759,9 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
             StaticRule::ActivationCost { .. } => s.activation_costs = true,
             StaticRule::PlayPermission { .. } => s.play_permissions = true,
+            StaticRule::Replacement { replacement } => {
+                s.replaced_events |= 1 << replacement.event.kind() as u16;
+            }
             _ => {}
         },
         _ => {}

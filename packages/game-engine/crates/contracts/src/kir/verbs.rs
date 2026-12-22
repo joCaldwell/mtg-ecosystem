@@ -26,8 +26,8 @@ pub use play::{
     PermissionCost, PermissionMana, PlayAction, PlayCost, PlayZone, SpendAs, TurnUseLimit,
 };
 pub use rules::{
-    DelayedEvent, EventChange, InstallableRule, MoveCause, ReplacedEvent, Replacement,
-    ReplacementUses,
+    DelayedEvent, EventChange, InstallableRule, MoveCause, ReplacedEvent, ReplacedKind,
+    Replacement, ReplacementUses,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
