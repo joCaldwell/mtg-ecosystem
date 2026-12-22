@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, placeAll, placementSteps, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -43,8 +43,8 @@ const COMBINED = PLAY_MANA.filter((c) => c !== "C");
 const STAGED = {
   put: { rows: [{ ...TOP, put: "Put on top" }, BOTTOM], title: (n: number) => `Put back ${n}` },
   look: { rows: [TOP, BOTTOM, HAND, GRAVEYARD, EXILE], title: (n: number) => `Look at ${n}` },
-  scry: { rows: [TOP, BOTTOM], title: (n: number) => `Scry ${n}` },
-  surveil: { rows: [TOP, GRAVEYARD], title: (n: number) => `Surveil ${n}` },
+  scry: { rows: [TOP, { ...BOTTOM, all: "All to the bottom" }], title: (n: number) => `Scry ${n}` },
+  surveil: { rows: [TOP, { ...GRAVEYARD, all: "All to the graveyard" }], title: (n: number) => `Surveil ${n}` },
 } as const;
 type StagedVerb = keyof typeof STAGED;
 const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true, effectMarks: false };
@@ -98,7 +98,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
     // A look, scry or surveil on the centred stage: its cards top first,
     // their draft rows, and whether the stage is set aside to view the table.
-    [scry, setScry] = useState<{ verb: StagedVerb; looked: string[]; placement: LibraryPlacement; hidden: boolean } | null>(null),
+    [scry, setScry] = useState<{ verb: StagedVerb; looked: string[]; placement: LibraryPlacement; past: readonly LibraryPlacement[]; hidden: boolean } | null>(null),
     // The seat whose token search is open under its token button (0 is you).
     [tokenSeat, setTokenSeat] = useState<number | null>(null),
     // A stack dropped on a seat: how many of it attack.
@@ -333,7 +333,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
   const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
-    putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
+    putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, past: [], hidden: false }); },
     addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);
   // The standing offers: a lost commander's "Command zone", a search's "Shuffle".
   const actNow = useRef(act);
@@ -547,7 +547,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     if (verb === "look" || verb === "scry" || verb === "surveil") {
       setBrowse(null);
       const looked = library.slice(0, n);
-      setScry({ verb, looked, placement: { top: looked }, hidden: false });
+      setScry({ verb, looked, placement: { top: looked }, past: [], hidden: false });
     } else {
       act({ type: verb, count: n, ...mine });
       returnFocus();
@@ -579,6 +579,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     count={galleryOrder.length} selected={galleryOrder.filter((id) => selectedIds.includes(id)).length}
     open={browse.open} onToggle={galleryToggle} onClose={() => setBrowse(null)} />;
   const scryToggle = () => scrying && setScry({ ...scrying, hidden: !scrying.hidden });
+  const scryAll = scrying && staging ? placeAll(staging.rows, scrying.placement) : null;
+  const scryPlace = (placement: LibraryPlacement) => scrying && setScry({ ...scrying, placement, past: scryAll ? placementSteps(scrying.past, scrying.placement, placement) : [] });
+  // Esc and Undo take the last step back; with none left, Esc sets the stage aside.
+  const scryUndo = scrying?.past.length ? () => setScry({ ...scrying, placement: scrying.past.at(-1)!, past: scrying.past.slice(0, -1) }) : null;
   const scryBar = scrying && staging && (() => {
     const { looked, placement, hidden } = scrying, rows: readonly LibraryRow[] = staging.rows;
     const title = staging.title(looked.length);
@@ -588,6 +592,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       options={<TableAction tone="quiet" onClick={scryToggle}>{hidden ? "Show cards" : "View table"}</TableAction>}
       commits={<>
         <TableAction tone="quiet" onClick={() => { setScry(null); returnFocus(); }}>Cancel</TableAction>
+        {scryAll && <TableAction tone="quiet" disabled={busy || !scryUndo} onClick={() => scryUndo?.()}>Undo</TableAction>}
+        {scryAll && <TableAction tone="quiet" disabled={busy || !scryAll.next} onClick={() => scryAll.next && scryPlace(scryAll.next)}>{scryAll.label}</TableAction>}
         {direct ? rows.slice().reverse().map((row) => <TableAction key={row.id} tone={row.id === "top" ? "go" : "quiet"} disabled={busy}
           onClick={() => scryDone(Object.fromEntries(rows.map((to) => [to.id, to === row ? looked : []])))}>{row.put}</TableAction>)
           : <TableAction tone="go" disabled={busy} onClick={() => scryDone(placement)}>{scrying.verb === "look" || scrying.verb === "put" ? "Done" : "Confirm"}</TableAction>}
@@ -623,9 +629,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
           prompt={scrying || viewer ? null : prompt}
-          stage={scrying && staging ? { open: !scrying.hidden, onToggle: scryToggle, bar: scryBar,
+          stage={scrying && staging ? { open: !scrying.hidden, onToggle: !scrying.hidden && scryUndo || scryToggle, bar: scryBar,
             content: <CenterStage key={`${scrying.verb} ${scrying.looked.join(" ")}`} title={staging.title(scrying.looked.length)} card={card} rows={staging.rows}
-              placement={scrying.placement} busy={busy} onChange={(placement) => setScry({ ...scrying, placement })} /> }
+              placement={scrying.placement} busy={busy} onChange={scryPlace} /> }
             : browse && viewer ? { open: browse.open, onToggle: () => setBrowse(null), origin: viewer, bar: galleryBar,
               content: <Gallery key={`${side} ${viewer}`} title={galleryTitle} cards={galleryCards} zone={viewZone!} ordered={viewZone === "library" && cut < 0} search={viewZone === "library"}
                 display={display} onDisplay={setDisplay} onView={() => setBrowse({ ...browse, open: false })} /> } : null}

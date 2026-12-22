@@ -21,7 +21,7 @@ import { useBoardFocus, useDecisionBoard } from './board-focus.ts';
 import { LIVE_HOTKEYS } from './live-hotkeys.ts';
 import { LiveBar, type LiveBack } from './LiveBar.tsx';
 import { useLiveDecisionBand } from './LiveDecisionBand.tsx';
-import { clickable, handByName, MOVES, NO_CARDS, NO_RULES, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
+import { clickable, handByName, MOVES, NO_CARDS, NO_RULES, partnerBoard, sourceName, tableCards, withHandOrder, type BrowseState, type DraftState, type DraftStep, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import { useStackDecision } from './StackDecision.tsx';
 import { useLiveAdapter } from './use-live-adapter.ts';
 import { useLiveAutopilot } from './use-live-autopilot.ts';
@@ -158,7 +158,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const next = mine >= 0 ? liveOrder.length > 1 ? liveOrder[(mine + 1) % liveOrder.length] : undefined
     : [...liveOrder].sort((a, b) => after(a) - after(b))[0];
   const boardFocus = useBoardFocus({ turn: view.turn.number, active: view.turn_owner, viewer: view.viewer, out: !!model.player.out, next, ended, winner });
-  const { focus, setFocus } = boardFocus;
+  const { focus, since, setFocus } = boardFocus;
   // A spell's object handle finds the stack card that shows it.
   const aliases = useMemo(() => stackAliases(view), [view]);
   const cardAt = (id: string) => cards.get(id) ?? cards.get(aliases.get(id) ?? '');
@@ -234,9 +234,13 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // A seat switch remounts the table, so it never carries over.
   const state = local.identity === identity ? local : fresh();
   if (state !== local && identity) setLocal(state);
-  /** One local step of the draft; Esc takes the last one back. */
-  const draftStep = (next: Partial<DraftStep>) =>
-    setLocal({ ...state, ...next, past: [...state.past, { picks: state.picks, focus: state.focus, armed: state.armed }] });
+  /** One local step of the draft; Esc takes the last one back. A step to
+   * where the draft already stood, such as un-choosing, takes back those after it. */
+  const draftStep = (next: Partial<DraftStep>) => {
+    const { picks, focus, armed } = state, to = { picks, focus, armed, ...next };
+    const stood = state.past.findIndex((was) => was.picks === to.picks && was.focus === to.focus && was.armed === to.armed);
+    setLocal({ ...state, ...to, past: stood < 0 ? [...state.past, { picks, focus, armed }] : state.past.slice(0, stood) });
+  };
   const stepBack = (): boolean => {
     const last = state.past.at(-1);
     if (!last) return false;
@@ -250,7 +254,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // Back can take back steps from before the board opened.
   shownAt.current.steps = Math.min(shownAt.current.steps, state.past.length);
   // An answered draft outlives its question; Esc is the table's again.
-  const pickedHere = current && state.past.length > shownAt.current.steps;
+  const shownSince = Math.min(since ?? Infinity, shownAt.current.steps);
+  const pickedHere = current && state.past.length > shownSince;
 
   const [browse, setBrowse] = useState<BrowseState | null>(null);
   const [moved, setMoved] = useState<Move | null>(null);
@@ -381,7 +386,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const handles = pickBoards ? pick!.options.flatMap((o) => o.handle ? [o.handle] : []) : [];
   const boardPick = handles.some((handle) => ownField.has(handle) || opponentCards.has(handle));
   const ownBoard = !model.player.out && (!!payment.payment || current && asked?.shape.shape === 'pay' || handles.length > 0 && handles.every((handle) => ownField.has(handle)));
-  useDecisionBoard(identity, form.splitBoard, pickBoard, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
+  useDecisionBoard(identity, form.splitBoard, pickBoard, partnerBoard(pairing, state.armed, opponentCards), state.past.length, shownSince, ownBoard, catching || inFlight, !current && request?.player !== view.viewer, boardFocus);
 
   // A Space pressed while catching up, for that decision's key; `unseen`
   // when its bar had not shown yet.

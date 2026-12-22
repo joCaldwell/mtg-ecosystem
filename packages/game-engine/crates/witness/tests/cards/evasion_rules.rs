@@ -139,14 +139,31 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     assert!(matches!(&d.shape, Shape::Distribute { total, .. } if *total == 5.into()));
     exec(&mut g, "dmg_dist 1=2,2=3; req; chk dmg 0=4");
 
-    // Assign combat damage as though unblocked (Siege Behemoth).
-    mtg_witness::run_cases(&[(
-        "each attacking creature chooses separately",
-        &[SIEGE_BEHEMOTH],
-        "any; unstarted; 0B Siege Behemoth; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
-        "atk 0->1,1->1; blk 2->0,3->1; to_choice; flag n; req; recover; flag y; req",
-        "life 1=38; zone 2=G1; zone 3=B; zone 1=G0",
-    )]);
+    // Siege Behemoth assigns as though unblocked. CR 510.1c-d, 702.19b: in the
+    // others, one damage answer is saved while the next question waits.
+    mtg_witness::run_cases(&[
+        (
+            "each attacking creature chooses separately",
+            &[SIEGE_BEHEMOTH],
+            "any; unstarted; 0B Siege Behemoth; 0B Grizzly Bears; 1B Grizzly Bears*2; libs Island*8",
+            "atk 0->1,1->1; blk 2->0,3->1; to_choice; flag n; req; recover; flag y; req",
+            "life 1=38; zone 2=G1; zone 3=B; zone 1=G0",
+        ),
+        (
+            "two attackers, each blocked by two creatures",
+            &[],
+            "any; unstarted; 0B Grizzly Bears*2; 1B Grizzly Bears*4; libs Island*8",
+            "atk 0->1,1->1; blk 2->0,3->0,4->1,5->1; to_choice; dmg_dist 2=2,3=0; req; recover; dmg_dist 4=0,5=2; req",
+            "zone 2=G1; zone 3=B; zone 4=B; zone 5=G1",
+        ),
+        (
+            "one creature blocks a trampler and another attacker",
+            &[PALACE_GUARD],
+            "any; unstarted; 0B Colossal Dreadmaw; 0B Grizzly Bears; 1B Palace Guard; libs Island*8",
+            "atk 0->1,1->1; blk 2->0,2->1; to_choice; div =; req; recover; dmg_dist 0=1,1=0; req",
+            "life 1=36; zone 2=G1; dmg 0=1; dmg 1=0",
+        ),
+    ]);
 
     // Palace Guard unlimited blocking + joint trample CombatDistribute.
     let mut g = setup(

@@ -3,8 +3,9 @@ import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayT
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, allTablePicks, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
+import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
@@ -62,6 +63,8 @@ export interface RowAction {
   readonly owner?: number;
   /** The card it names that the table no longer shows, for its preview. */
   readonly card?: PlayCard;
+  /** The permanent it names, lit while the button is pointed at or focused. */
+  readonly lights?: string;
   /** Said before it, over the options from it on. */
   readonly heading?: string;
   /** A cast short on mana: quieter, still clickable, as its card is. */
@@ -107,8 +110,8 @@ export interface Row {
   readonly trayed?: boolean;
   /** The tray's toggle, such as the slot's name: "Modes". */
   readonly trayLabel?: string;
-  /** A find field before the options, filtering a long list of them. */
-  readonly find?: { readonly text: string; readonly count: number; readonly onChange: (text: string) => void };
+  /** A find field before the options, filtering a long list of them; `start` puts the cursor in it. */
+  readonly find?: { readonly text: string; readonly count: number; readonly start?: boolean; readonly onChange: (text: string) => void };
   /** The viewer's mulligans, as the pile mark in the progress slot (TableSetAsideMark). */
   readonly aside?: number;
   /** Changes when options arrive mid-decision, so the bar measures again. */
@@ -345,7 +348,7 @@ export function useDecisionRow({
     if (payment.orderAt) return { ...words, options: [], commits: [], busy: !current };
     if (pairing) return pairRow();
     if (stage.onStage && stage.stageAs && stage.shelved && stage.shelfDraft) {
-      const { onStage, stageAs, shelved, shelfDraft, carried, lone, stageSource, toggleStage, libraryDone, setShelf } = stage;
+      const { onStage, stageAs, shelved, shelfDraft, carried, lone, stageSource, toggleStage, allMove, arrange, unarrange, libraryDone, setShelf } = stage;
       const viewAction = { id: 'view', label: shelved.hidden ? 'Show cards' : 'View table', onSelect: toggleStage };
       const rows = onStage.mode === 'arrange' ? onStage.rows : [];
       const moves = lone.length === 1 ? rows.map((r) => ({ id: `put:${r.id}`, label: r.put ?? r.short, disabled: !current || !!carried,
@@ -361,7 +364,8 @@ export function useDecisionRow({
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
         progress: stepProgress(asked, explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [viewAction],
-        commits: moves ?? [{ id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
+        commits: moves ?? [...(allMove ? [{ id: 'undo', label: 'Undo', disabled: !unarrange, onSelect: () => unarrange?.() },
+          { id: 'all', label: allMove.label, disabled: !current || !!carried || !allMove.next, onSelect: () => { if (allMove.next) arrange(allMove.next); } }] : []), { id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
     }
     if (payment.halvesPick) return { ...words, options: [], commits: [], busy: true };
     if (asked.shape.shape === 'pay') return payRow();
@@ -385,6 +389,7 @@ export function useDecisionRow({
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
         ...(quiet.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
+        ...(option.object && view.objects.some((o) => o.handle === option.object && o.zone.zone === 'battlefield') ? { lights: option.object } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option], true) };
     };
     const complete = tableDraftComplete(asked, state.picks);
@@ -411,6 +416,11 @@ export function useDecisionRow({
       return c?.candidate === 'flag' && c.flag === 'decline';
     });
     if (pick.single && decline > 0) visible.unshift(...visible.splice(decline, 1));
+    // The viewer's creatures' types lead the list, most common first.
+    const kindOf = ({ index }: TableOption) => { const c = asked.candidates[index]; return c?.candidate === 'creature_type' ? c.kind : null; };
+    const typed = visible.some((option) => kindOf(option) !== null);
+    const ownTypes = typed ? ownCreatureTypes(view) : null, rank = (option: TableOption) => ownTypes?.get(kindOf(option) ?? '') ?? 0;
+    if (ownTypes) visible.sort((a, b) => rank(b) - rank(a) || a.label.localeCompare(b.label));
     const findable = !focused?.length && visible.length >= FIND_FROM;
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
     const matching = needle ? visible.filter((option) => option.label.toLocaleLowerCase().includes(needle)) : visible;
@@ -473,8 +483,14 @@ export function useDecisionRow({
         </TableChoiceRow>;
       })}
     </> : null;
+    // Where the viewer's own types end and the rest begin.
+    const parted = (row: RowOption, i: number): RowOption => {
+      const mine = !!ownTypes?.size && rank(matching[i]!) > 0;
+      return !ownTypes?.size || (i > 0 && mine === rank(matching[i - 1]!) > 0) ? row : { ...row, heading: mine ? 'Among your creatures' : 'Other types' };
+    };
     const options: RowOption[] = focused?.length ? focused.map(button)
       : choices ? []
+      : typed ? asButtons(matching).map(parted)
       : [
         ...slotButtons,
         ...(stage.galleryShown ? [galleryToggle(stage.galleryShown.noun, stage.galleryOpen, stage.toggleGallery)] : []),
@@ -484,7 +500,7 @@ export function useDecisionRow({
     const empty = state.picks.every((slot) => !slot.length);
     const opening = openingTableDraft(asked);
     const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
-    const back = focused?.length;
+    const back = focused?.length, every = allTablePicks(asked, pick);
     // Looked-at cards offered to cast: the confirm says what it does, and is
     // absent once none may be.
     const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
@@ -494,6 +510,7 @@ export function useDecisionRow({
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
+      ...(every ? [{ id: 'all', label: 'Choose all', disabled: !current || state.picks[0]?.length === every[0]!.length, onSelect: () => draftStep({ picks: every, focus: null, armed: null }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
@@ -504,7 +521,7 @@ export function useDecisionRow({
     return { ...words, progress,
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
-      ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
+      ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
   })();
 

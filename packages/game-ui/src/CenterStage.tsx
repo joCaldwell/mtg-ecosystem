@@ -25,6 +25,8 @@ export interface LibraryRow {
   readonly max?: number | undefined;
   /** A lone card's move into this row, as a bar action: "Put on bottom". */
   readonly put?: string | undefined;
+  /** Every card's move into this row in one step, as a bar action of a larger look (placeAll). */
+  readonly all?: string | undefined;
 }
 /** Each row's cards, in order. */
 export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;

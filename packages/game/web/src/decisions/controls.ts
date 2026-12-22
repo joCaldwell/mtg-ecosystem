@@ -207,7 +207,8 @@ export function candidateOption(
   const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
   const lender = grant?.grant === 'borrowed' ? nameOf(grant.member) : grantor;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
-  const saw = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
+  const told = triggerSaw(label, nameOf);
+  const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   const detail = [toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
   return {
