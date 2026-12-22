@@ -14,6 +14,8 @@ import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
 import styles from "./PlaytestRules.module.css";
 
 const OPENING_HAND = 7;
+/** Past this many answers, such as every creature type, the list finds by name. */
+const LONG_LIST = 20;
 type Unavailable = Parameters<typeof admissionMessage>[0] & { state: "unavailable" };
 
 /** A deck dealt to a seat for this game: shuffled, seven drawn, commanders apart. */
@@ -39,7 +41,7 @@ function Row({ row, n, disabled, onShow, onFix }: { row: FixRow; n?: number; dis
   return <li className={styles.row}>
     {onShow ? <button type="button" className={styles.about} onClick={onShow}>{text}</button> : <div className={styles.about}>{text}</div>}
     {row.fixes.length > 0 && <div className={styles.fix}>
-      {row.ask ? <Select fitLabel aria-label={`${row.title}: ${row.ask}`} placeholder={row.ask} value="" disabled={disabled}
+      {row.ask ? <Select fitLabel find={row.fixes.length > LONG_LIST} aria-label={`${row.title}: ${row.ask}`} placeholder={row.ask} value="" disabled={disabled}
         options={row.fixes.map((fix, i) => ({ value: String(i), label: fix.label }))} onChange={(i) => onFix(row.fixes[Number(i)]!)} />
         : <Button size="sm" disabled={disabled} onClick={() => onFix(row.fixes[0]!)}>{row.fixes[0]!.label}</Button>}
     </div>}
