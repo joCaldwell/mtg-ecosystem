@@ -16,8 +16,7 @@ type At = BoardExport["dropped"][number]["at"];
 type PlayZone = "library" | "hand" | "graveyard" | "exile" | "command";
 
 /** What the playtest can't hold, in the player's words. */
-/** How a card was turned face down is kept on it, so that is never lost. */
-const DROPPED: Readonly<Record<Exclude<DropKind, "face_down_kind">, string>> = {
+const DROPPED: Readonly<Record<DropKind, string>> = {
   temporary_effect: "An effect that would end later is lost.",
   lasting_effect: "An effect that was still going on is lost.",
   delayed_trigger: "Something due to happen later won't.",
@@ -26,6 +25,7 @@ const DROPPED: Readonly<Record<Exclude<DropKind, "face_down_kind">, string>> = {
   remembered_choice: "The choice made for it is lost.",
   remembered_payment: "What was paid for it is lost.",
   face_down_exile: "The playtest won't remember why it is face down.",
+  face_down_kind: "The playtest won't remember how it was turned face down.",
   copied_values: "It becomes an exact copy, without its changes.",
   emblem: "The emblem is lost.",
   added_phase: "An extra phase this turn is lost.",
@@ -170,7 +170,6 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   }
   for (const { at, kind, source, ...rest } of dropped) {
     nothingLeft(rest);
-    if (kind === "face_down_kind") continue;
     const by = typeof at === "object" && "card" in at ? subjects.get(at.card)?.stolenBy : undefined;
     const stays = by !== undefined && (kind === "temporary_effect" || kind === "lasting_effect") ? ` It stays under ${whose(by)} control.` : "";
     lose(at, DROPPED[kind] + stays, source);
