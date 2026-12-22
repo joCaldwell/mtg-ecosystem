@@ -213,6 +213,19 @@ fn joined_named_and_quoted_activation_costs() {
         "chk can_act 0=Exile this: Give indestructible=-; act 0; req; chk stack=1; chk zone 0=E; chk receipt 1={exile:{from:battlefield}}:src; settle",
         "has_kw 1=indestructible; has_kw 2=indestructible; no_kw 3=indestructible",
     );
+    let fountains: String = (1..=13)
+        .map(|c| format!("chk can_act 0.1=n; play {c} pay={} check; ", c + 13))
+        .collect();
+    run(
+        &[
+            record!("3edd6272-20fa-4c3a-bf34-2f253cc8ac9e"),
+            record!("abfa5753-8c02-4e2f-8f98-b0636907293a"),
+        ],
+        "any; 0B Glass-Cast Heart; 0H Blood Fountain*13; 0B Swamp*15",
+        &(fountains
+            + "act 0.1; pay 27,28; pickc T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12; pick 0; req; restore; settle"),
+        "zone 0=G0; tok 0=0; life 0=53; life 1=27; life 3=27",
+    );
     let mut g = setup(
         &[
             record!("739ad367-a4ff-4779-8888-3c27f0f60253"),

@@ -42,6 +42,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             .is_some_and(PermanentFilter::requires_creature))
     }
 
+    // CR 208.3, 301.7b: an announced Vehicle has its own printed stats.
+    pub(super) fn vehicle_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(self.permanent_target(slot)?
+            && self.env.targets[slot as usize]
+                .filter
+                .as_ref()
+                .is_some_and(PermanentFilter::requires_vehicle))
+    }
+
     // CR 109.2, 608.2b: one announced battlefield permanent, its filter
     // checked at both target boundaries.
     pub(super) fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
