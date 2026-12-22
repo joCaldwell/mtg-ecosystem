@@ -13,7 +13,8 @@ const ENTERED = 'Entered this turn';
 /** The live table plus the public piles behind each pile chip. */
 export interface LiveTableModel extends PlayTableModel {
   /** Every card in a graveyard or exile pile, by pile id, newest first where
-   * core gives an order (graveyards); exile comes in core's handle order.
+   * core gives an order (graveyards); exile comes in core's handle order,
+   * oldest first.
    * A moved card gets a newly issued handle (CR 400.7), so the exile pile
    * shows its last-issued card face up, as the playtester's does. */
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
@@ -380,10 +381,8 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     const yard = graveyards.get(player.player) ?? [];
     const exiled = inZone('exile', player.player);
     const top = yard.at(-1), known = knownAt(player.player, 1);
-    // Core lists handles in lexical decimal order (o10 before o9); a viewer's
-    // handles share one prefix, so the longest, then greatest, was issued last.
-    const newest = exiled.reduce<VisibleObject | undefined>((a, o) => !a || o.handle.length > a.handle.length
-      || (o.handle.length === a.handle.length && o.handle > a.handle) ? o : a, undefined);
+    // Core lists handles in the order it issued them, so the newest is last.
+    const newest = exiled.at(-1);
     // A library with any known card opens in library order, top first: the
     // known cards face up where they lie, the rest backs.
     if (view.known_library_positions?.some((row) => row.library_owner === player.player)) {
