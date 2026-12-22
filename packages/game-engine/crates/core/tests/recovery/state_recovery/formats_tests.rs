@@ -876,11 +876,10 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         g
     };
     let mut g = sol("tap", 2);
-    for c in [0, 1] {
-        assert!(matches!(g.req().reason, Reason::ChosenObjectCost { .. }));
-        push_r(&mut out, g.fork());
-        pick_obj(&mut g, c);
-    }
+    assert!(matches!(g.req().reason, Reason::ChosenObjectCost { .. }));
+    push_r(&mut out, g.fork());
+    let picks = vec![vec![0, 1]];
+    ans(&mut g, Answer::Pick { picks });
     assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
     push_r(&mut out, g);
     let mut g = sol("sacrifice", 1);

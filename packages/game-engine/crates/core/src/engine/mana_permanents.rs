@@ -78,8 +78,6 @@ pub struct ManaActivation {
     pub(super) children: Vec<PendingTrigger>,
     decision_id: u64,
     pub stage: ManaStage,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    chosen_prefix: Vec<ObjectId>,
     /// The announced alternative of each printed hybrid symbol, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hybrid: Vec<HybridPayment>,
@@ -105,13 +103,6 @@ impl ManaActivation {
     /// CR 605.3: bind the selected subjects and announced quantities at the order choice.
     pub(super) fn order_payment(&self, txn: &RulesTxn) -> Result<BoundPayment, String> {
         txn.bound_mana_payment(self, self.order.as_ref().ok_or("missing mana cost order")?)
-    }
-
-    /// CR 601.2h: objects chosen of the locked count, only at the tap stage.
-    pub(super) fn tap_progress(&self) -> Option<(usize, u32)> {
-        let cost = self.ability.costs.chosen()?;
-        (self.stage == ManaStage::TapObject).then_some(())?;
-        Some((self.chosen_prefix.len(), cost.locked_count().ok()?))
     }
 
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid

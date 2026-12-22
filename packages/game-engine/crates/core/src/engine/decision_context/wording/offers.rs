@@ -4,8 +4,8 @@ use super::*;
 use mtg_contracts::{
     CostCardZone, CostTerm, OptionalCostDeclaration,
     kir::{
-        Amount, ChoiceBy, EntryChoiceSpec, FaceDownEntry, KeywordAction, PlayAction, PlayCost,
-        PlayerExpr, Ref, SelectionZone, ZoneExpr,
+        Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, FaceDownEntry, KeywordAction,
+        PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
     },
 };
 use replacement::ReplacementChoice;
@@ -149,6 +149,101 @@ pub(super) fn fate(node: &Node) -> Option<VisiblePickFate> {
     moves_chosen(what, *var).then_some(fate)
 }
 
+/// CR 608.2c: what a keeping choice's instruction does to what is not chosen.
+pub(super) fn rest(node: &Node) -> Option<String> {
+    Some(match node.rest_verb()? {
+        Verb::Sacrifice { .. } => "The rest are sacrificed".into(),
+        Verb::Destroy { .. } => "The rest are destroyed".into(),
+        Verb::Move { to, .. } => format!("The rest: {}", destination(to)),
+        _ => return None,
+    })
+}
+
+/// CR 608.2c-d: "Untap up to 3 lands": how many of what your choice's own
+/// action takes, when the filter has words and the whole question fits. The
+/// words say "you" for the controller, so another player's choice has none.
+pub(super) fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { player },
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                ..
+            },
+        body,
+    } = node
+    else {
+        return None;
+    };
+    let (action, what) = match first_step(body).verb()? {
+        Verb::Untap { what } => ("Untap", what),
+        Verb::Tap { what } => ("Tap", what),
+        Verb::Destroy { what, .. } => ("Destroy", what),
+        Verb::Sacrifice { what, .. } => ("Sacrifice", what),
+        _ => return None,
+    };
+    if !player.is_you() || !moves_chosen(what, *var) {
+        return None;
+    }
+    let noun = object_noun(filter, "permanent")?;
+    Some(format!("{action} {}", noun.between(min, max)))
+        .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
+/// CR 601.2d, 608.2d: "Divide 4 damage", "Divide 4 +1/+1 counters": the total
+/// and the one thing every share in `nodes` is.
+pub(super) fn divided<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    shape: &Shape<Viewer>,
+) -> Option<String> {
+    let Shape::Distribute { total, .. } = shape else {
+        return None;
+    };
+    let shared = |amount: &Amount| {
+        matches!(
+            amount,
+            Amount::Share { .. }
+                | Amount::Var {
+                    of: Ref::DividedShare { .. }
+                }
+        )
+    };
+    let mut kinds = vec![];
+    for node in nodes {
+        mtg_contracts::kir::visit_verbs(node, &mut |verb| match verb {
+            Verb::Damage { hits, .. } if hits.iter().any(|hit| shared(&hit.amount)) => {
+                kinds.push(Some("damage".to_owned()));
+            }
+            Verb::PutCounters { parts } => kinds.extend(
+                (parts.iter().filter(|part| shared(&part.amount)))
+                    .map(|part| Some(counter_name(&part.counter))),
+            ),
+            Verb::TransferCounters {
+                counter, amount, ..
+            } if shared(amount) => kinds.push(match counter {
+                CounterSelection::Named(counter) => Some(counter_name(counter)),
+                CounterSelection::Chosen { .. } => None,
+            }),
+            _ => {}
+        });
+    }
+    kinds.dedup();
+    let [Some(kind)] = kinds.as_slice() else {
+        return None;
+    };
+    let plural = if *total == Quantity::from(1) { "" } else { "s" };
+    Some(match kind.as_str() {
+        "damage" => format!("Divide {total} damage"),
+        kind => format!("Divide {total} {kind} counter{plural}"),
+    })
+    .filter(|words| words.chars().count() <= PROMPT_LIMIT)
+}
+
 /// The choice's domain holds only permanents on the battlefield.
 fn from_battlefield(node: Option<&Node>) -> bool {
     matches!(
@@ -183,6 +278,31 @@ fn from_graveyard(node: Option<&Node>) -> bool {
         ),
         None => false,
     }
+}
+
+/// CR 601.2g-h: how many of a mana ability's picks may be objects the outer
+/// payment still needs, where that limits them.
+pub(super) fn outer_payment_limit(txn: &RulesTxn, frame: &Frame, shape: &Shape) -> Option<String> {
+    let Shape::Pick { rules, .. } = shape else {
+        return None;
+    };
+    let (Frame::ManaAbility { .. }, [JointRule::WeightAtLeast { min, .. }]) =
+        (frame, rules.as_slice())
+    else {
+        return None;
+    };
+    let mut most = Quantity::zero();
+    most.subtract(min);
+    let cast = txn.underlying_mana_frame(frame).ok()?.announcement()?;
+    let outer = if cast.origin.is_spell() {
+        "spell"
+    } else {
+        "ability"
+    };
+    let one = if most == 1.into() { "one" } else { "ones" };
+    Some(format!(
+        "At most {most} may be {one} the {outer} still needs"
+    ))
 }
 
 /// The owner of the one graveyard every offered card is in.
@@ -453,7 +573,10 @@ pub(super) fn chosen<C: PartialEq>(
             }
             return (object_cost_name(&cost), "Tap", None);
         }
-        let count = if matches!(frame, Frame::ChosenObjectCost { .. }) {
+        let count = if matches!(
+            frame,
+            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. }
+        ) {
             cost.locked_count().unwrap_or(1)
         } else {
             1
@@ -596,6 +719,26 @@ pub(super) fn arranging(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Opti
         }
     };
     Some(mover().unwrap_or_else(|| zone(*to).into()))
+}
+
+/// CR 614.12, 707.5: what an entry question is headed by: the entering card
+/// where it still is, only when it is face up and `viewer` may identify it.
+pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<String> {
+    let Frame::ReplacementOrder { order } = frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let (ReplacementChoice::EntryCopy { .. } | ReplacementChoice::Entry { .. }) = &request.choice
+    else {
+        return None;
+    };
+    let id = request.object()?;
+    let entrant = identified_candidate_object(txn, viewer, id)?;
+    if entrant.face_down.is_some() || entrant.exiled_face_down.is_some() {
+        return None;
+    }
+    let handle = txn.handle_for(viewer, id).ok()?;
+    Some(object_candidate_text(txn, viewer, &handle, false))
 }
 
 /// CR 702.140c: the question where the resolving spell merges, naming the

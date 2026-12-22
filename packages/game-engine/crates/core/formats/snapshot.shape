@@ -170,7 +170,6 @@ $.state.frame {placement,stage}
 $.state.frame {player,remaining,stage}
 $.state.frame {stage,task}
 $.state.frame {stage}
-$.state.frame.activation {ability,chosen_prefix,decision_id,paid,player,receipts,resume,source,stage}
 $.state.frame.activation {ability,counter_count,decision_id,order,paid,player,receipts,resume,source,stage}
 $.state.frame.activation {ability,decision_id,order,paid,player,receipts,resume,source,stage}
 $.state.frame.activation {ability,decision_id,paid,player,receipts,resume,slot,source,stage}
@@ -268,9 +267,6 @@ $.state.frame.activation.ability.riders[].do.source {ref}
 $.state.frame.activation.ability.riders[].do.source.ref: string
 $.state.frame.activation.ability.riders[].do.verb: string
 $.state.frame.activation.ability.source_block: number
-$.state.frame.activation.chosen_prefix[] {card,incarnation}
-$.state.frame.activation.chosen_prefix[].card: number
-$.state.frame.activation.chosen_prefix[].incarnation: number
 $.state.frame.activation.counter_count: string
 $.state.frame.activation.decision_id: number
 $.state.frame.activation.order {order,restricted,selected,spending}

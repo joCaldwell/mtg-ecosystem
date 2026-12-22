@@ -842,18 +842,35 @@ impl Node {
     /// CR 608.2c: whether a choice's instruction acts on what was not chosen
     /// ("the rest"), so that what was chosen is kept.
     pub fn keeps_chosen(&self) -> bool {
+        self.rest_verb().is_some()
+    }
+
+    /// CR 608.2c: the verb of a choice's instruction that acts on the rest.
+    pub fn rest_verb(&self) -> Option<&Verb> {
         let Self::Choose { var, body, .. } = self else {
-            return false;
+            return None;
         };
         let unchosen = Atom::IsNot {
             object: Ref::BoundVar { id: *var },
         };
-        body.any_verb(&mut |verb| {
-            matches!(verb, Verb::Destroy { what: SetExpr::Matching { filter, .. }, .. }
-                | Verb::Sacrifice { what: SetExpr::Matching { filter, .. }, .. }
-                | Verb::Move { what: SetExpr::Matching { filter, .. }, .. }
-                if filter.0.contains(&unchosen))
+        body.try_walk(Edges::ALL, &mut |node| match node {
+            Self::Do(
+                verb @ (Verb::Destroy {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }
+                | Verb::Sacrifice {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }
+                | Verb::Move {
+                    what: SetExpr::Matching { filter, .. },
+                    ..
+                }),
+            ) if filter.0.contains(&unchosen) => Err(verb),
+            _ => Ok(()),
         })
+        .err()
     }
 
     /// CR 705.2: a called flip with no branches produces a numeric win indicator.

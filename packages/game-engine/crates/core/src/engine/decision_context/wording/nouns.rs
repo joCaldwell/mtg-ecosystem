@@ -45,6 +45,19 @@ impl Noun {
         format!("{number} {other}{}", self.many)
     }
 
+    /// "3 lands", "up to 3 other lands", "up to one land", "1 to 3 lands".
+    pub(super) fn between(&self, min: u32, max: u32) -> String {
+        match min {
+            _ if min == max => self.counted(Some(max), false),
+            0 if max == 1 => {
+                let other = if self.another { "other " } else { "" };
+                format!("up to one {other}{}", self.one)
+            }
+            0 => format!("up to {}", self.counted(Some(max), false)),
+            _ => format!("{min} to {}", self.counted(Some(max), false)),
+        }
+    }
+
     /// A matching set without a count ("other creatures you control").
     pub(super) fn plural(self) -> String {
         if self.another {
@@ -180,7 +193,7 @@ fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
         }
         match filter.types.as_slice() {
             [] => {}
-            [kind] => parts.kinds.push(kind_name(kind)),
+            [kind] => parts.kind(kind),
             kinds => parts.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect())?,
         }
         for kind in &filter.non_types {
@@ -280,6 +293,14 @@ impl Parts {
         self
     }
 
+    /// A type the target's domain already names is said once.
+    fn kind(&mut self, kind: &CardKind) {
+        let kind = kind_name(kind);
+        if !self.kinds.contains(&kind) {
+            self.kinds.push(kind);
+        }
+    }
+
     fn union(&mut self, names: Vec<String>) -> Option<()> {
         if self.union.is_some() {
             return None;
@@ -297,7 +318,7 @@ impl Parts {
         let before = |words: String| Some(words);
         let word = match atom {
             Atom::Type { kind } => {
-                self.kinds.push(kind_name(kind));
+                self.kind(kind);
                 return Some(());
             }
             Atom::AnyType { kinds } => {
