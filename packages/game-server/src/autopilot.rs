@@ -511,6 +511,7 @@ pub fn plan(
         return None;
     };
     let unpicked = ManaRun::unpicked(Some(pool));
+    let made = surely_made(catalog, observation);
     if let Some(SeatPlan {
         plan,
         taps,
@@ -535,7 +536,6 @@ pub fn plan(
         if !open {
             return None;
         }
-        let made = surely_made(catalog, observation);
         let mana = match Staging::new(decision, &plan, &taps, reserve.as_deref(), &made) {
             Some(staging) => ManaRun::new(&staging),
             None if reserve.is_none() && plan.iter().all(|step| step.pays.is_none()) => unpicked,
@@ -555,7 +555,10 @@ pub fn plan(
             taps,
         ),
     };
-    Some(Paying::new(anchor, plan, taps, unpicked, observation))
+    // It pays as the preview of the same plan shows.
+    let mana = Staging::new(decision, &plan, &taps, None, &made)
+        .map_or(unpicked, |staging| ManaRun::new(&staging));
+    Some(Paying::new(anchor, plan, taps, mana, observation))
 }
 
 /// Mana the seat would lose as this step ends, as the view states it: the
