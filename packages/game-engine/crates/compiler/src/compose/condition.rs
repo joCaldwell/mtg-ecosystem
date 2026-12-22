@@ -612,13 +612,16 @@ fn lower_clause(
         }
         C::IsFilter(is) => {
             let ast::ConditionIsFilter { what, filter, time } = is.as_ref();
-            // CR 611.2c: a duration binds its captured recipient only as an
-            // attachment host ([`attached`]); its own facts stay unread.
-            let Some(object) = site.object.filter(|_| site.at != ReadAt::Duration) else {
+            let object = site.object.ok_or_else(|| reject("is_filter"))?;
+            let object = object(&format!("{path}/what"), what, time.is_some())?;
+            // CR 611.2c: a duration reads a fact only of its [`Ref::Recipient`]
+            // (the checker admits which); an announced target binds it only as
+            // an attachment host ([`attached`]).
+            if site.at == ReadAt::Duration && object != Ref::Recipient {
                 return Err(reject("is_filter"));
-            };
+            }
             Cond::Satisfies {
-                object: object(&format!("{path}/what"), what, time.is_some())?,
+                object,
                 filter: match filter.cls {
                     Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
                     _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
