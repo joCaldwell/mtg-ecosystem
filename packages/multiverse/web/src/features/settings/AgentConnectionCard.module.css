@@ -3,7 +3,7 @@
   overflow-wrap: anywhere;
 }
 
-.links a {
+.links a, .guideBody a {
   text-decoration: underline;
   text-underline-offset: var(--s-1);
 }
@@ -55,3 +55,16 @@
 @media (max-width: 1099px) {
   .permissions > summary, .instructions > summary { min-height: var(--tap); align-content: center; }
 }
+
+.guide {
+  background: var(--surface);
+  border-radius: var(--r-lg);
+}
+.guideBody {
+  max-width: var(--measure);
+  padding: var(--s-6) var(--s-7) var(--s-7);
+  color: var(--text-soft);
+  line-height: var(--leading-prose);
+}
+.guideBody :is(h3, strong), .prompt { color: var(--text); }
+.prompt { justify-content: space-between; padding-inline-start: var(--s-5); border-inline-start: var(--s-1) solid var(--brand); }

@@ -487,7 +487,7 @@ pub(super) fn lower_move_exile(
                 cause: None,
             },
             kir::EventChange::Destination {
-                to: Destination::Exile { counters: vec![] },
+                to: Destination::exile(),
             },
         ),
         until: kir::Until::EndOfTurn,

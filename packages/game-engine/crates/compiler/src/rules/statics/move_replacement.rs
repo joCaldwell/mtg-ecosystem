@@ -124,7 +124,7 @@ pub(super) fn move_replacement(
                     cause: None,
                 },
                 kir::EventChange::Destination {
-                    to: kir::Destination::Exile { counters: vec![] },
+                    to: kir::Destination::exile(),
                 },
             ),
         },

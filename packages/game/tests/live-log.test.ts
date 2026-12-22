@@ -646,4 +646,5 @@ test('rounds keep counting passes around the table after the first player leaves
   const owners = [0, 1, 2, 1, 2, 1];
   const log = readDraws(owners.map((o) => [o, 1]), at(1, 0), ...owners.map((o, i) => at(i + 1, o)));
   assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.map((row) => [row.label, row.turns?.length]), [['Round 1', 3], ['Round 2', 2], ['Round 3', 1]]);
+  assert.match(liveLogPanel(read(at(8, 1)), at(8, 1), metadata).totals.label, /round 3/, 'a log that starts mid-game says the round, not the engine turn');
 });

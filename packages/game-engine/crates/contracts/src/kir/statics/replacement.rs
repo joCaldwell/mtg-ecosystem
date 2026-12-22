@@ -106,7 +106,10 @@ pub(super) fn validate_replacement(
                 cause,
             },
             EventChange::Destination {
-                to: instead @ Destination::Exile { .. },
+                to:
+                    instead @ Destination::Exile {
+                        face_down: false, ..
+                    },
             },
         ) => {
             instead.entry_counters().is_empty()

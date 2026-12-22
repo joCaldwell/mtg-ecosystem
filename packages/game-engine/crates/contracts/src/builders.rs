@@ -669,7 +669,7 @@ impl StaticAbility {
                             cause: Some(kir::MoveCause::Discard),
                         },
                         kir::EventChange::Destination {
-                            to: kir::Destination::Exile { counters: vec![] },
+                            to: kir::Destination::exile(),
                         },
                     ),
                 },
@@ -734,7 +734,7 @@ impl ActivatedAbility {
                 kir::PlayerExpr::EachPlayer,
                 false,
             ),
-            kir::Destination::Exile { counters: vec![] },
+            kir::Destination::exile(),
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
             unreachable!();

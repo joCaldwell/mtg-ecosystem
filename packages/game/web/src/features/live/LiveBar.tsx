@@ -24,7 +24,7 @@ export interface LiveBack {
   readonly go: () => void;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
-  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: number | null) => void } | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: () => number | null) => void } | undefined;
   readonly playtest?: (() => void) | undefined;
 }
 
@@ -240,6 +240,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
   const settings = useTableMenu();
   const more = useTableMenu();
+  // The dialog stays open while the game goes on: it reads the round when it reads the board.
+  const roundNow = useRef(round);
+  roundNow.current = round;
   const keepBoard = back?.keepBoard, asksKeep = !!keepBoard && more.trigger['aria-expanded'], notNow = useRef(keepBoard?.notNow);
   notNow.current = keepBoard?.notNow;
   // The engine says each time the menu opens; undefined until it has.
@@ -316,8 +319,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         need.current = { name: label.textContent ?? '', width: base + label.scrollWidth, short: base + probe.scrollWidth };
         probe.remove();
       } else if (need.current.name !== passedName) return setForm('name');
-      const cap = parseFloat(getComputedStyle(chip).maxInlineSize);
-      const room = Math.min(notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0), Number.isNaN(cap) ? Infinity : cap) + 0.5;
+      const room = notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0) + 0.5;
       setForm(need.current.width <= room ? 'name' : need.current.short <= room ? 'short' : 'bare');
     };
     fit();
@@ -419,7 +421,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End game…', onSelect: back.end } as const] : []),
       ...(back?.rulesOff ? [{ kind: 'separator', id: 'rules-off-rule' } as const,
         ...(keepBoard ? [{ kind: 'action', id: 'keep-board', label: 'Switch rules off, keep this board', disabled: refused !== null,
-          sub: refused ?? 'The game ends. You edit this board by hand.', onSelect: () => keepBoard.ask(round) } as const] : []),
+          sub: refused ?? 'The game ends. You edit this board by hand.', onSelect: () => keepBoard.ask(() => roundNow.current) } as const] : []),
         { kind: 'action', id: 'rules-off', label: 'Switch rules off, go back',
         sub: 'Returns to the board you started from.', onSelect: back.rulesOff } as const] : []),
     ]} />

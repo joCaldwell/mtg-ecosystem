@@ -284,6 +284,9 @@ export interface PlayPile {
   readonly count: number;
   /** Shown face up when present; otherwise the pile shows a card back. */
   readonly top?: PlayCard | null;
+  /** Right-click and the menu key open the top card's own menu, as on any
+   * card; a press still opens the pile. */
+  readonly topMenu?: boolean;
   /** The top card is revealed in place, as a library's can be: the pile
    * keeps its back and the card peeks out from it. */
   readonly revealed?: boolean;
@@ -426,6 +429,9 @@ export interface PlayPlace {
   readonly seat?: string;
   /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
   readonly card?: string;
+  /** The pointer is on that card's left or right edge, not its middle: a host
+   * may leave the drop to the lane, which places the cards beside it. */
+  readonly edge?: boolean;
   /** The drop lands in the zone's own order (the Gallery): its cards reorder. */
   readonly ordered?: boolean;
 }

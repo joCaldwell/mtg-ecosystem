@@ -372,7 +372,10 @@ fn build(
             over,
             ..
         }) => match covered {
-            Some(origin) => face_down(*origin)?,
+            Some(origin) => {
+                let host = CopiedValues::while_face_down(host.as_deref(), *origin);
+                build(txn, own, Some(&host))?
+            }
             None => build(txn, own, host.as_deref())?,
         }
         .with(printed(*component)?, *over),
@@ -409,8 +412,40 @@ impl CopiedValues {
         }
     }
 
+    /// CR 702.140e, 708.2: the values `host` gives a permanent that is face
+    /// down as `origin`: its own are the face-down ones, and each card merged
+    /// under it, all face up, keeps its abilities. Only the first card over
+    /// it covers it, as nothing turns a permanent in play face down, so no
+    /// merge in `host` has `covered` set.
+    fn while_face_down(host: Option<&Self>, origin: FaceDown) -> Self {
+        match host {
+            Some(Self::Merged {
+                host,
+                component,
+                over,
+                timestamp,
+                ..
+            }) => Self::Merged {
+                host: Some(Box::new(Self::while_face_down(host.as_deref(), origin))),
+                covered: None,
+                component: *component,
+                over: *over,
+                timestamp: *timestamp,
+                gained: vec![],
+                changes: vec![],
+            },
+            _ => Self::FaceDown {
+                origin,
+                gained: vec![],
+                changes: vec![],
+            },
+        }
+    }
+
     /// CR 613.2a, 613.7: these values with a copy effect of `timestamp`
     /// applied: under every later merge, in place of everything earlier.
+    /// Under a card that covered a face-down one, that one's face-down
+    /// values take the effect's place (CR 708.10).
     pub(in crate::engine) fn under_effect(
         copy: Option<&Self>,
         effect: &Self,
@@ -426,6 +461,8 @@ impl CopiedValues {
                 changes,
                 ..
             }) if *at > timestamp => {
+                let face_down = covered.map(|origin| Self::while_face_down(None, origin));
+                let effect = face_down.as_ref().unwrap_or(effect);
                 let host = Self::under_effect(host.as_deref(), effect, timestamp);
                 Self::Merged {
                     gained: match covered {
@@ -525,11 +562,7 @@ impl CopiedValues {
             return self.clone();
         };
         let host = match (covered, host) {
-            (Some(origin), _) => Self::FaceDown {
-                origin: *origin,
-                gained: vec![],
-                changes: vec![],
-            },
+            (Some(origin), host) => Self::while_face_down(host.as_deref(), *origin),
             (None, Some(host)) => host.frozen(own),
             (None, None) => Self::Card {
                 key: own,

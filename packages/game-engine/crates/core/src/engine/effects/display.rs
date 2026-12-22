@@ -1185,6 +1185,18 @@ pub(in crate::engine) fn viewer_object_name(
             return Some(token.generated_definition().ok()?.name.clone());
         }
     }
+    // CR 709.5, 707.2: a Room, or a copy of one, has its open doors' names.
+    if object.zone == Zone::Battlefield {
+        let values = txn.copiable_values(CopiableView::Live(object.id)).ok()?;
+        if let Some(lock) = values.lock() {
+            let doors = lock.names(values.definition);
+            return Some(if doors.is_empty() {
+                "Locked Room".into()
+            } else {
+                doors.join(" // ")
+            });
+        }
+    }
     let physical = txn.physical_definition(object.top().card).ok()?;
     let copied = txn.object_copied_oracle_id(object).ok()?;
     let card_def = copied
@@ -1235,24 +1247,6 @@ pub(in crate::engine) fn viewer_object_name(
         && (f.active_face == Some(mtg_view::ViewCardFace::Fused)
             || (f.active_face.is_none() && object.zone != Zone::Stack))
     {
-        if object.zone == Zone::Battlefield
-            && object.face_down.is_none()
-            && txn
-                .characteristics(object.id)
-                .ok()
-                .is_some_and(|c| c.subtypes.iter().any(|s| s == "Room"))
-        {
-            let doors: Vec<&str> = card_faces
-                .iter()
-                .copied()
-                .filter(|name| published_names.contains(name))
-                .collect();
-            return Some(if doors.is_empty() {
-                "Locked Room".into()
-            } else {
-                doors.join(" // ")
-            });
-        }
         return Some(card_faces.join(" // "));
     }
     Some(face_name.to_owned())

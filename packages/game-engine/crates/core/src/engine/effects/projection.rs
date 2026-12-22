@@ -607,7 +607,7 @@ fn visible_damage_effect_candidate(
         } else {
             txn.fact_definition(&facts)
                 .ok()
-                .map(|d| rooms::label(txn, facts.object.card, &d.name))
+                .map(|d| rooms::label(txn, facts.object, &d.name))
         }
     } else {
         None

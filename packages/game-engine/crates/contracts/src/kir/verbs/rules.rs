@@ -243,7 +243,11 @@ impl Replacement {
                     },
                 change:
                     EventChange::Destination {
-                        to: Destination::Exile { counters },
+                        to:
+                            Destination::Exile {
+                                counters,
+                                face_down: false,
+                            },
                     },
                 then: None,
                 uses: ReplacementUses::Each,
