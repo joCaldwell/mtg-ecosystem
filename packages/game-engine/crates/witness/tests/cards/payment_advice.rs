@@ -40,16 +40,6 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
     g.submit(rcpt).unwrap();
 }
 
-/// An advised activation as the seat stages it.
-fn planned(step: &ActivationAdvice) -> PlannedMana {
-    PlannedMana {
-        source: step.source.clone(),
-        option: step.option,
-        output: step.output,
-        hybrid: step.hybrid.clone(),
-    }
-}
-
 fn staged(
     g: &Game,
     view: &Observation,
@@ -59,7 +49,8 @@ fn staged(
 ) -> mtg_core::StagedPayment {
     let made = surely_made(&g.prepared.catalog, view);
     let decision = view.decision.as_ref().unwrap();
-    mtg_core::staged_payment(decision, plan, advice, taps, &made).unwrap()
+    let staging = mtg_core::Staging::new(decision, plan, &[], None, &made).unwrap();
+    staging.judge(advice, taps).unwrap()
 }
 
 fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
@@ -519,7 +510,7 @@ fn payment_advice_pays_what_it_names() {
                     activations, taps, ..
                 } => {
                     // The preview counts the plan's mana as the advice does.
-                    let plan: Vec<_> = activations.iter().map(planned).collect();
+                    let plan: Vec<_> = activations.iter().map(|step| step.clone().into()).collect();
                     let staged = staged(&g, &view, &plan, &[], &taps);
                     let after = staged.projected.unwrap_or(staged.paid);
                     assert!(after.covered, "{board}: {after:?}");
@@ -556,6 +547,7 @@ fn payment_advice_pays_what_it_names() {
         option,
         output,
         hybrid: vec![],
+        pays: None,
     };
     for (other, kept) in [("Forest", 2), ("Mana Confluence", 1)] {
         let mut g = setup(
@@ -571,7 +563,8 @@ fn payment_advice_pays_what_it_names() {
             panic!("expected plan")
         };
         let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
-        let advised: Vec<_> = activations.iter().map(planned).collect();
+        let advised: Vec<PlannedMana> =
+            activations.iter().map(|step| step.clone().into()).collect();
         for n in [1, 2] {
             assert!(advised.iter().any(|row| row.source == handle(n)), "{other}");
         }

@@ -530,6 +530,7 @@ mod broker {
                 expected_revision: resume.next,
                 token: observation.decision.unwrap().id,
                 staged: vec![],
+                reserve: None,
             }
         };
         let opening = request_at(fixture.worker.resume(0).unwrap());
@@ -681,6 +682,7 @@ mod broker {
             option: activations[0].option,
             output: activations[0].output,
             hybrid: vec![],
+            pays: None,
         };
         assert_eq!(staged.fill, std::slice::from_ref(&plains));
         let staging = PaymentAdviceRequest {
@@ -2705,6 +2707,7 @@ mod worker {
                         token: decision.id,
                         taps: vec![],
                         plan: None,
+                        reserve: None,
                     }),
                 );
                 assert!(paying);
