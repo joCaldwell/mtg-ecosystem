@@ -1,7 +1,7 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
-use mtg_core::mana_advice::{ActivationAdvice, PaymentAdvice, payment_advice};
+use mtg_core::mana_advice::{ActivationAdvice, PaymentAdvice, payment_advice, surely_made};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -38,6 +38,28 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
         panic!("public answer refused");
     };
     g.submit(rcpt).unwrap();
+}
+
+/// An advised activation as the seat stages it.
+fn planned(step: &ActivationAdvice) -> PlannedMana {
+    PlannedMana {
+        source: step.source.clone(),
+        option: step.option,
+        output: step.output,
+        hybrid: step.hybrid.clone(),
+    }
+}
+
+fn staged(
+    g: &Game,
+    view: &Observation,
+    plan: &[PlannedMana],
+    advice: &[PlannedMana],
+    taps: &[TapPick],
+) -> mtg_core::StagedPayment {
+    let made = surely_made(&g.prepared.catalog, view);
+    let decision = view.decision.as_ref().unwrap();
+    mtg_core::staged_payment(decision, plan, advice, taps, &made).unwrap()
 }
 
 fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
@@ -502,6 +524,11 @@ fn payment_advice_pays_what_it_names() {
                 PaymentAdvice::Plan {
                     activations, taps, ..
                 } => {
+                    // The preview counts the plan's mana as the advice does.
+                    let plan: Vec<_> = activations.iter().map(planned).collect();
+                    let staged = staged(&g, &view, &plan, &[], &taps);
+                    let after = staged.projected.unwrap_or(staged.paid);
+                    assert!(after.covered, "{board}: {after:?}");
                     if !taps.is_empty() {
                         let pay = PayAnswer::Tap { picks: taps };
                         answer(&mut g, &view, Answer::Pay { pay });
@@ -550,16 +577,13 @@ fn payment_advice_pays_what_it_names() {
             panic!("expected plan")
         };
         let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
-        let advised: Vec<_> = (activations.into_iter())
-            .map(|row| step(row.source, row.option, row.output))
-            .collect();
+        let advised: Vec<_> = activations.iter().map(planned).collect();
         for n in [1, 2] {
             assert!(advised.iter().any(|row| row.source == handle(n)), "{other}");
         }
         // It makes {G}, so either advised source can pay the rest.
         let hand = [step(handle(3), 0, Some(4))];
-        let decision = view.decision.as_ref().unwrap();
-        let staged = mtg_core::staged_payment(decision, &hand, &advised, &taps).unwrap();
+        let staged = staged(&g, &view, &hand, &advised, &taps);
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
     }

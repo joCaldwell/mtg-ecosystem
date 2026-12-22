@@ -69,13 +69,19 @@ pub struct StagedPayment {
     pub recommended: Vec<PlannedMana>,
 }
 
+/// What an activation surely makes where that isn't just its listed output,
+/// by the source's candidate, the option and the output.
+pub type MadeMana = BTreeMap<(u32, u32, u32), Vec<Color>>;
+
 /// The staged plan's progress, fill and per-source recommendation for the
 /// viewer's producing decision; none for another step or an unknown step.
+/// `made` holds what core counts beyond the listed outputs.
 pub fn staged_payment(
     decision: &Decision<Viewer>,
     staged: &[PlannedMana],
     advice: &[PlannedMana],
     advised_taps: &[TapPick],
+    made: &MadeMana,
 ) -> Option<StagedPayment> {
     let Shape::Pay {
         cost,
@@ -109,6 +115,7 @@ pub fn staged_payment(
         any_symbol: any_mana.is_some(),
         pool,
         offers,
+        made,
         tap_payers,
     };
     let paid = payment.progress(staged, &[])?;
@@ -216,6 +223,7 @@ struct Payment<'a> {
     any_symbol: bool,
     pool: &'a ManaPool,
     offers: Vec<(&'a ObjectHandle, &'a ManaSource)>,
+    made: &'a MadeMana,
     tap_payers: &'a [TapPayer],
 }
 
@@ -243,6 +251,8 @@ fn prune<T>(
 struct Production<'a> {
     option: &'a ManaOption,
     mana: &'a [Color],
+    /// The mana it surely makes while every other permanent stays.
+    made: &'a [Color],
     /// The option's own mana cost with the step's hybrid announcement.
     cost: Option<ManaCost>,
 }
@@ -251,6 +261,17 @@ impl Production<'_> {
     /// Damage, life, a sacrifice or other rider, or an irreversible activation.
     fn harmful(&self) -> bool {
         !self.option.effects.is_empty() || !self.option.reversible
+    }
+
+    /// Whether it may give up a permanent other than its source, and with it
+    /// a multiplier or tap trigger.
+    fn gives_up_another(&self) -> bool {
+        (self.option.effects.iter()).any(|e| {
+            matches!(
+                e,
+                ManaEffect::Sacrifice { source: false } | ManaEffect::Other
+            )
+        })
     }
 
     /// What the step costs beyond the tap, the dearest first: a counter, a
@@ -268,6 +289,19 @@ impl Production<'_> {
 }
 
 impl<'a> Payment<'a> {
+    /// What the activation surely makes, else its listed `mana`.
+    fn made(
+        &self,
+        offer: &ManaSource,
+        option: u32,
+        output: Option<u32>,
+        mana: &'a [Color],
+    ) -> &'a [Color] {
+        output
+            .and_then(|output| self.made.get(&(offer.candidate, option, output)))
+            .map_or(mana, Vec::as_slice)
+    }
+
     fn production(&self, step: &PlannedMana) -> Option<Production<'a>> {
         let (_, offer) = self
             .offers
@@ -281,6 +315,7 @@ impl<'a> Payment<'a> {
         Some(Production {
             option,
             mana,
+            made: self.made(offer, step.option, step.output, mana),
             cost: announced(option, &step.hybrid)?,
         })
     }
@@ -382,8 +417,11 @@ impl<'a> Payment<'a> {
             scoped.entry(bucket.color).or_default().add(&bucket.amount);
         }
         let mut pending = Vec::new();
+        let mut steady = true;
         for step in plan {
-            pending.push(self.production(step)?);
+            let production = self.production(step)?;
+            steady &= !production.gives_up_another();
+            pending.push(production);
             while let Some(top) = pending.last() {
                 if let Some(cost) = &top.cost {
                     let Some(used) = spend(cost, &general) else {
@@ -399,7 +437,7 @@ impl<'a> Payment<'a> {
                     (true, false) => None,
                 };
                 if let Some(into) = into {
-                    for color in top.mana {
+                    for color in if steady { top.made } else { top.mana } {
                         into.entry(*color).or_default().add(&1.into());
                     }
                 }
@@ -461,7 +499,7 @@ impl<'a> Payment<'a> {
             !p.option.restricted || (p.option.eligible && paid.funding.is_none())
         };
         let rank = |p: &Production<'_>| {
-            let useful = spendable(p) && p.mana.iter().any(|color| need.contains(color));
+            let useful = spendable(p) && p.made.iter().any(|color| need.contains(color));
             (if useful { 0 } else { 4 })
                 + (if p.harmful() { 2 } else { 0 })
                 + (if p.cost.is_some() || p.option.restricted {
@@ -494,6 +532,7 @@ impl<'a> Payment<'a> {
                             let production = Production {
                                 option: ability,
                                 mana,
+                                made: self.made(offer, option, output, mana),
                                 cost,
                             };
                             (step, production)
@@ -507,7 +546,7 @@ impl<'a> Payment<'a> {
                 continue;
             };
             let tie = choices.get(1).is_some_and(|(next, ..)| next <= best);
-            if spendable(production) && !production.harmful() && !production.mana.is_empty() && !tie
+            if spendable(production) && !production.harmful() && !production.made.is_empty() && !tie
             {
                 picks.push(step.clone());
             }
