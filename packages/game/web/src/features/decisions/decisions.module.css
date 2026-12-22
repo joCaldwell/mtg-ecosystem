@@ -12,4 +12,3 @@
 .receipt { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--game-soft); font-size: var(--game-text-small); }
 .labs { display: grid; gap: var(--game-space-4); }
 .hand { padding: var(--game-space-2) 0 var(--game-space-4); font-size: var(--game-text-body); }.hand summary { color: var(--game-accent); padding: var(--game-space-2) 0; }.hand ul { display: flex; flex-wrap: nowrap; gap: var(--game-space-2); overflow-x: auto; list-style: none; padding: 3px 3px 10px; }.hand li { flex: 0 0 160px; min-width: 0; }.hand li > button { width: 100%; }.hand li > small { margin-top: var(--game-space-2); overflow-wrap: anywhere; }.hand small { display: block; color: var(--game-muted); font-family: var(--game-mono); }
-@media (max-width: 959px) { .galleryLayout { grid-template-columns: minmax(0, 1fr); }.gallerySide { position: static; max-height: none; border-left: 0; border-top: 1px solid var(--game-line); } }
