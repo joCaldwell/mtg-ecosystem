@@ -144,13 +144,18 @@ export function useLiveStage({
     const home = homes.size === 1 ? [...homes][0]! : '';
     const pile = home ? allPiles.find((p) => p.id === home) : undefined;
     const hand = home.endsWith(':hand') ? home.slice(0, -':hand'.length) : null;
-    const shown = !pile && !hand ? galleryIds.map((id) => cardAt(id)!)
+    // From several piles, yours first and each card marked with whose, or which, pile it is in.
+    const from = homes.size > 1 ? allPiles.filter((p) => homes.has(p.id)) : [], seats = new Set(from.map((p) => p.seat)).size > 1;
+    const inPile = (p: PlayPile, card: PlayCard): PlayCard => ({ ...card, marks: [...card.marks ?? [], { key: 'pile', label: pileTitle(p), choice: true,
+      short: !seats ? p.label : p.seat ? chipNames.get(p.seat) ?? 'Seat' : 'You', seat: model.opponents?.find((x) => x.id === p.seat)?.tone ?? 0 }] });
+    const shown = !pile && !hand ? [...galleryIds].map((id) => ({ card: cardAt(id)!, at: from.findIndex((p) => p.id === homeOf(view.objects.find((x) => x.handle === id)!)) }))
+      .sort((a, b) => a.at - b.at).map(({ card, at }) => at < 0 ? card : inPile(from[at]!, card))
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
     if (!searching && !pooled.length && galleryIds.length < GALLERY_FROM && !(home.endsWith('library') && shown.length >= GALLERY_FROM)) return null;
     const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
     const looked = pooled.length > 0 && home.endsWith('library');
-    return { title: looked ? 'Cards you looked at' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : 'Cards', noun: pile && !looked ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+    return { title: looked ? 'Cards you looked at' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : from.length && from.every((p) => p.label === 'Graveyard') ? 'Graveyards' : 'Cards', noun: pile && !looked ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
   }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
