@@ -67,13 +67,22 @@ fn rooms() {
     check(&g, "life 1=19; life 2=19; life 3=19; zone 0=B");
     g.checked_recoverable();
 
-    mtg_witness::run_cases(&[(
-        "Shattered Yard unlocks on entry; Glassworks can be unlocked from the right door",
-        &cards,
-        "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
-        "cast_back 0; pay 2..=6; settle; to End; settle; chk life 1=19; to_main 0; unlock_left 0; pay 2,3,4; to_choice; t 1; settle; chk zone 1=G1",
-        "life 1=19; life 2=19; life 3=19; zone 0=B",
-    )]);
+    mtg_witness::run_cases(&[
+        (
+            "Shattered Yard unlocks on entry; Glassworks can be unlocked from the right door",
+            &cards,
+            "any; 0H Glassworks; 1B Yoked Ox; 0B Mountain*5; life 1=20; life 2=20; life 3=20",
+            "cast_back 0; pay 2..=6; settle; to End; settle; chk life 1=19; to_main 0; unlock_left 0; pay 2,3,4; to_choice; t 1; settle; chk zone 1=G1",
+            "life 1=19; life 2=19; life 3=19; zone 0=B",
+        ),
+        (
+            "Copy Enchantment enters as a Room with both doors locked",
+            &[cards[0], cards[1], record!("87bc0b1f-49ef-4c06-9049-2c148b467882")],
+            "any; 0B Glassworks; 0H Copy Enchantment; 1B Yoked Ox; 0B Island*3; 0B Mountain*3; life 1=20",
+            "play 1 pay=3,4,5 prio; choice; pickc 0; settle; chk zone 2=B; unlock_left 1; pay 6,7,8; to_choice; t 2; settle; chk zone 2=G1; to End; settle",
+            "life 1=20; zone 1=B",
+        ),
+    ]);
 }
 
 /// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
