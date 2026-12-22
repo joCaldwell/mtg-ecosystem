@@ -411,6 +411,9 @@ export interface PlayTableModel {
   /** `full` shows every hand card whole, such as while choosing a mulligan;
    * otherwise each card shows through its type line and rises on hover. */
   readonly handReveal?: 'peek' | 'full';
+  /** Every player's chip stays while `handReveal` is full, as where one player
+   * plays every seat; otherwise only the viewer's own does. */
+  readonly openingSeats?: boolean;
   /** Ongoing effects the rules host reports, in its order. */
   readonly effects?: readonly PlayEffect[];
 }

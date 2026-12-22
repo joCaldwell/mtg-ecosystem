@@ -190,6 +190,8 @@ export interface ModelOptions {
   /** The seat whose side the table shows: its hand, piles and panel. You
    * (0) by default; a seat playing a deck when it has the focus. */
   side?: number;
+  /** The battlefield is needed, so an opening hand keeps its usual place. */
+  tableShown?: boolean;
 }
 
 /** Builds the display card for any table object, with its tucked attachments. */
@@ -536,7 +538,10 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   const battlefield = lanes(side);
   const mine = (zone: Zone) => ownedIds(view, zone, side);
   const me = playerState(view, side);
+  // An opening hand is chosen large, in the middle, until a permanent needs the battlefield.
+  const choosing = !options.tableShown && openingOf(view, side)?.stage === "choosing" && battlefield.flat().every((lane) => !lane.cards.length);
   return withPlayerAttachments({
+    ...(choosing ? { handReveal: "full" as const, openingSeats: true } : {}),
     player: {
       id: seatId(side),
       hint: String(side),

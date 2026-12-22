@@ -250,11 +250,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = scry !== null;
-  const options: ModelOptions = { drawn, looking, side };
+  const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
+  // The table itself shows under a look or a Gallery, and for another seat's board.
+  const tableShown = looking || viewer !== null || boardShown;
+  const options: ModelOptions = { drawn, looking, side, tableShown };
   const picking = livePick(v, pickState);
   // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
   useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
-  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side, tableShown]); // eslint-disable-line react-hooks/exhaustive-deps
   // A pick's source wears the accent ring while it lasts, and a card the rules
   // panel lists its number, apart from the stack it would join.
   const model = useMemo(() => {
@@ -321,7 +324,6 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const askAttack = (ids: readonly string[], seat: number) => { setDialog(null); setSplitting({ ids, seat, value: String(ids.length) }); };
   const chooseDeck = (seat: number) => setDeckSeat(seat);
   // A seat that left the game (or an undo that removed it) shows your side again.
-  const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
   const focusValid = focusSeat > 0 && (side === focusSeat || boardShown);
   useEffect(() => { if (focus !== null && !focusValid) setFocus(null); }, [focus, focusValid]);
   // A seat that left the game (or an undo that removed it) makes no tokens.
@@ -597,7 +599,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onSelectionChange={setSelection}
           onHoverChange={(id) => { hovered.current = id; }}
           alternate={alternate}
-          prompt={prompt}
+          prompt={scrying || viewer ? null : prompt}
           stage={scrying && staging ? { open: !scrying.hidden, onToggle: scryToggle, bar: scryBar,
             content: <CenterStage key={`${scrying.verb} ${scrying.looked.join(" ")}`} title={staging.title(scrying.looked.length)} card={card} rows={staging.rows}
               placement={scrying.placement} busy={busy} onChange={(placement) => setScry({ ...scrying, placement })} /> }

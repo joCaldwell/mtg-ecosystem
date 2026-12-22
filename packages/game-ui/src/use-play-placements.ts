@@ -185,8 +185,8 @@ export function useOverlayBox({ layout, overlayRef, promptRef, overlay, overlayA
       return;
     }
     const right = rail ? outer.right - rail.left + gap : gap;
-    // It stays on the board, above the hand.
-    const hand = frame.querySelector('[data-play-hand]')?.getBoundingClientRect();
+    // It stays on the board, above the hand; an opening hand in the middle leaves it the whole height.
+    const hand = frame.querySelector('[data-play-hand]:not([data-reveal="full"] *)')?.getBoundingClientRect();
     const handTop = hand ? outer.bottom - hand.top + FIT.rowGap : FIT.inset;
     const bottom = Math.max(pile ? outer.bottom - pile.bottom : FIT.inset, handTop);
     if (overlayPlacement === 'dock') {
