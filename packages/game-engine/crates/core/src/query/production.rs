@@ -117,7 +117,8 @@ pub(crate) fn static_interference(
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
                         charge(keywords.len())?;
-                        reaches_source
+                        // CR 611.3a: a sacrificed holder takes its haste along.
+                        (reaches_source || holder == Holder::Source { leaves: true })
                             && board.haste_matters
                             && keywords.contains(&KeywordAbility::Haste)
                     }
@@ -293,8 +294,9 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         // place none (`kir::mana_rider`), and a mana-tap trigger does nothing
         // but add mana before the payment ends (CR 603.3, 605.4a).
         Atom::Counters { .. } => !counters_move,
-        // A filtered player set can read life totals that mana abilities change.
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
+        // CR 903.3: no payment changes which card is a commander. A filtered
+        // player set can read life totals that mana abilities change.
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
             matches!(player, PlayerExpr::Is { .. } | PlayerExpr::EachPlayer)
                 || player.is_opponents_of_you()
         }
@@ -313,7 +315,6 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         Atom::History { .. }
         | Atom::ManaValue { .. }
         | Atom::SharesValue { .. }
-        | Atom::CommanderOf { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }

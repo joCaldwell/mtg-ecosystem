@@ -12,7 +12,7 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement,
+    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement, Scope,
     StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, spend};
@@ -25,7 +25,7 @@ use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
     ManaOption, ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
     PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TokenManaText, Viewer,
-    VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -179,18 +179,13 @@ fn advice(
     if first == Limit::Refuse {
         return None;
     }
-    // CR 107.3a: an X of 0 taps nothing.
-    let x = entry.and_then(|entry| entry.x.as_ref());
-    let due = taps.iter().filter_map(|cost| cost.locked(x).transpose());
-    let taps = due.collect::<Result<Vec<_>, _>>().ok()?;
+    let taps = due_taps(entry, &taps)?;
     let payment = Payment {
         catalog,
         view,
         decision,
         objects: &objects,
-        own: entry
-            .and_then(|entry| entry.ability.as_ref())
-            .and_then(|ability| ability.source.current.as_ref()),
+        own: entry.and_then(ability_source),
         taps: &taps,
         picked,
     };
@@ -221,6 +216,20 @@ fn advice(
         return None;
     }
     plan(&payment, last, true, &mut work)?
+}
+
+/// CR 107.3a: `taps` with the announced X; one of 0 taps nothing.
+fn due_taps(
+    entry: Option<&VisibleStackEntry>,
+    taps: &[ChosenObjectCost],
+) -> Option<Vec<ChosenObjectCost>> {
+    let x = entry.and_then(|entry| entry.x.as_ref());
+    let due = taps.iter().filter_map(|cost| cost.locked(x).transpose());
+    due.collect::<Result<_, _>>().ok()
+}
+
+fn ability_source(entry: &VisibleStackEntry) -> Option<&ObjectHandle> {
+    entry.ability.as_ref()?.source.current.as_ref()
 }
 
 type Objects<'a> = BTreeMap<&'a String, (usize, &'a VisibleObject)>;
@@ -337,6 +346,23 @@ impl Payment<'_> {
     /// CR 118.3, 601.2h: whether each of `taps` surely has enough untapped
     /// permanents left. The seat may have tapped or reserved one already.
     fn taps_left(&self, work: &mut Work) -> Option<bool> {
+        let steps = self.picked.iter().flat_map(|p| p.staging.steps());
+        let gone = steps.map(|step| &step.source).collect();
+        let fits = |cost: &_, o: &VisibleObject| {
+            o.controller == self.view.viewer && self.fits(cost, o).is_yes()
+        };
+        let mut left = self.left(gone, fits, work)?.into_iter();
+        Some(left.all(|(left, due)| due.is_some_and(|due| left >= due as usize)))
+    }
+
+    /// For each of `taps`, how many untapped permanents that `fits` accepts
+    /// neither are `gone` nor reserved, and how many it takes.
+    fn left<'v>(
+        &'v self,
+        mut gone: BTreeSet<&'v ObjectHandle>,
+        fits: impl Fn(&ChosenObjectCost, &VisibleObject) -> bool,
+        work: &mut Work,
+    ) -> Option<Vec<(usize, Option<u32>)>> {
         let reserved = match &self.decision.shape {
             Shape::Pay {
                 step: PayStep::Produce { tapped, .. },
@@ -345,25 +371,23 @@ impl Payment<'_> {
             // Only a spell reserves permanents, and this step doesn't name them.
             _ => self.own.map(|_| &[][..])?,
         };
-        let steps = self.picked.iter().flat_map(|p| p.staging.steps());
-        let mut gone: BTreeSet<_> = steps.map(|step| &step.source).collect();
-        let candidates = &self.decision.candidates;
         for pick in reserved {
-            if let Candidate::Object { object } = candidates.get(pick.candidate as usize)? {
+            let candidate = self.decision.candidates.get(pick.candidate as usize)?;
+            if let Candidate::Object { object } = candidate {
                 gone.insert(object);
             }
         }
         work.charge(gone.len() + self.taps.len() * self.view.objects.len())?;
-        Some(self.taps.iter().all(|cost| {
+        let left = |cost: &ChosenObjectCost| {
             let left = self.view.objects.iter().filter(|o| {
-                o.controller == self.view.viewer
-                    && !o.tapped
+                !o.tapped
                     && !gone.contains(&o.handle)
                     && !(cost.another && Some(&o.handle) == self.own)
-                    && self.fits(cost, o).is_yes()
+                    && fits(cost, o)
             });
-            (cost.fixed_count()).is_some_and(|due| left.count() >= due as usize)
-        }))
+            (left.count(), cost.fixed_count())
+        };
+        Some(self.taps.iter().map(left).collect())
     }
 
     fn fits(&self, cost: &ChosenObjectCost, object: &VisibleObject) -> Tri {
@@ -371,6 +395,85 @@ impl Payment<'_> {
         let you = self.view.viewer;
         query::matches_zone_pred(&object, you, &ZoneExpr::Battlefield, &cost.filter)
     }
+}
+
+/// CR 118.3, 601.2h: whether activating `steps` surely leaves too few untapped
+/// permanents for a cost still due that taps ones the seat chooses. `None`
+/// when the view can't tell.
+pub fn starves_taps(
+    catalog: &Catalog,
+    observation: &Observation,
+    steps: &[mtg_view::PlannedMana],
+) -> Option<bool> {
+    let work = &mut Work {
+        remaining: Some(MAX_STEPS),
+    };
+    let (view, decision) = (&observation.view, observation.decision.as_ref()?);
+    let Shape::Pay {
+        step: PayStep::Produce { sources, .. },
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    work.charge(view.objects.len() + sources.len() * (1 + steps.len()))?;
+    let (entry, objects) = (view.stack.last()?, objects_by_handle(view)?);
+    let offers = offered_sources(decision, sources, &objects)?;
+    let picked = (steps.iter())
+        .map(|step| {
+            let (_, object, offer) = offers.iter().find(|(_, o, _)| o.handle == step.source)?;
+            Some((*object, offer.options.get(step.option as usize)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let any = |effect| (picked.iter()).any(|(_, option)| option.effects.contains(&effect));
+    let (counters, mut taps) = (any(ManaEffect::RemoveCounters), vec![]);
+    let limit = entry_limit(catalog, view, &objects, entry, counters, &mut taps, work)?;
+    if limit == Limit::Refuse || taps.is_empty() || picked.is_empty() || any(ManaEffect::Other) {
+        return None;
+    }
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
+    // Beyond this screen, only a permanent's own static may change what it is.
+    unsteady_sources(&taps_for_mana, &offers, counters, work)?;
+    let (mut gone, mut may_fit) = (BTreeSet::new(), BTreeSet::new());
+    for (object, option) in picked {
+        if sacrifices_itself(option) || taps_for_mana.always_taps(object, work)? {
+            gone.insert(&object.handle);
+        }
+    }
+    for object in view.objects.iter().filter(|o| o.zone == Zone::Battlefield) {
+        if taps_for_mana.held_by_departing(object, work)? || changes_itself(catalog, object) {
+            may_fit.insert(&object.handle);
+        }
+    }
+    let payment = Payment {
+        catalog,
+        view,
+        decision,
+        objects: &objects,
+        own: ability_source(entry),
+        taps: &due_taps(Some(entry), &taps)?,
+        picked: None,
+    };
+    let may_fit = |cost: &_, o: &VisibleObject| {
+        let own = o.controller == view.viewer;
+        may_fit.contains(&o.handle) || own && payment.fits(cost, o) != Tri::No
+    };
+    let mut left = payment.left(gone, may_fit, work)?.into_iter();
+    Some(left.any(|(left, due)| due.is_some_and(|due| left < due as usize)))
+}
+
+/// Whether a static of the permanent's own may start or stop changing it.
+fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
+    let changes = |effect: &StaticEffect| match effect {
+        StaticEffect::Continuous {
+            affects, condition, ..
+        } => *affects == Scope::Source && condition.is_some(),
+        _ => false,
+    };
+    !no_mana_text(object)
+        && object_rows(catalog, object).is_none_or(|rows| {
+            (rows.possible()).any(|rows| rows.statics.iter().any(|row| changes(&row.effect)))
+        })
 }
 
 /// One pass over the offered sources, with the options that remove counters
@@ -458,15 +561,28 @@ fn plan(
     // CR 609.4b: under `any_mana` every tap is a generic credit, so offer
     // only taps that fit the owed symbols together.
     let joint = decision.shape.joint_taps();
-    for payer in tap_payers {
-        if reserved.contains(&payer.candidate) {
-            continue;
+    // CR 611.2b: what the payment still needs of the seat's own picks must stay.
+    let mut held_picks = false;
+    if picked.is_some_and(|picked| !picked.debts.is_empty()) {
+        for (source, _) in &offered.picked {
+            held_picks |= taps_for_mana.held_by_departing(objects.get(&source.0)?.1, work)?;
         }
+    }
+    for payer in tap_payers {
         let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
         else {
             return None;
         };
         let (object_index, object) = *objects.get(&object.0)?;
+        // CR 601.2h: a payer is tapped only after the mana window.
+        let held = taps_for_mana.held_by_departing(object, work)?;
+        if reserved.contains(&payer.candidate) {
+            held_picks |= held;
+            continue;
+        }
+        if held {
+            continue;
+        }
         (offered.creatures).extend(payer.creature.map(|creature| (object_index, creature)));
         work.charge(payer.pays.len())?;
         // One source per symbol: the first offered way pays it (an artifact
@@ -518,6 +634,12 @@ fn plan(
                 harm: false,
             });
         }
+    }
+    if held_picks {
+        if !departed.is_empty() {
+            return None;
+        }
+        proved.retain(|source| !source.sacrifices);
     }
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
@@ -1260,7 +1382,8 @@ fn source<'a>(
         !(abilities.iter()).all(|ability| {
             ability.condition.is_some() || departure_stable(ability, false, &may_leave)
         })
-    }) && stable_after_departure;
+    }) && stable_after_departure
+        || taps_for_mana.held_by_departing(object, work)?;
     let always_taps = taps_for_mana.always_taps(object, work)?;
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
@@ -1417,7 +1540,7 @@ impl<'a> ManaTaps<'a> {
                         && functions_in(ability.functioning_zone, &holder.zone)
                         && holder.controller == view.viewer
                         && one_text
-                        && taps.lasts(holder)
+                        && taps.lasts(holder, work)?
                     {
                         taps.factors.extend(factor.to_usize());
                     }
@@ -1622,12 +1745,33 @@ impl<'a> ManaTaps<'a> {
         )
     }
 
-    /// Whether `holder` surely has its printed text for the whole payment.
-    fn lasts(&self, holder: &VisibleObject) -> bool {
-        !(self.departing.iter()).any(|object| object.handle == holder.handle)
-            && (self.loss)
-                .get_or_init(|| possible_ability_loss(self.catalog, self.view))
-                .printed_is_proved(holder)
+    /// CR 611.2b: whether an effect on `object` may end as another permanent
+    /// departs, as control of what it stole does. The view tells what a "for
+    /// as long as" reads only in words, so each one counts.
+    fn held_by_departing(&self, object: &VisibleObject, work: &mut Work) -> Option<bool> {
+        if self.departing.is_empty() {
+            return Some(false);
+        }
+        work.charge(self.view.effects.len())?;
+        Some(self.view.effects.iter().any(|effect| {
+            let source = (effect.origin.source.as_ref()).and_then(|source| source.current.as_ref());
+            matches!(effect.duration, VisibleDuration::AsLongAs { .. })
+                && effect.cards.contains(&object.handle)
+                && source != Some(&object.handle)
+                && (self.departing.iter()).any(|o| Some(&o.handle) == source)
+        }))
+    }
+
+    /// Whether the viewer's `holder` surely stays, with its printed text, for
+    /// the whole payment.
+    fn lasts(&self, holder: &VisibleObject, work: &mut Work) -> Option<bool> {
+        Some(
+            !(self.departing.iter()).any(|object| object.handle == holder.handle)
+                && !self.held_by_departing(holder, work)?
+                && (self.loss)
+                    .get_or_init(|| possible_ability_loss(self.catalog, self.view))
+                    .printed_is_proved(holder),
+        )
     }
 
     /// All the mana sure to be made as `object` is tapped for `symbols`, and
@@ -1671,7 +1815,7 @@ impl<'a> ManaTaps<'a> {
                 && matched.is_yes()
                 && (!player.is_you() || trigger.holder.controller == self.view.viewer)
                 && trigger.always_triggers()
-                && self.lasts(trigger.holder)
+                && self.lasts(trigger.holder, work)?
             {
                 made.extend(extra);
             }
@@ -1856,7 +2000,8 @@ fn emblem_rows<'a>(
 }
 
 /// The offered sources whose mana may change before the payment ends because
-/// power may: those that read it. `None` when any other source's may.
+/// power may, those that read it, or because haste may, those that need it.
+/// `None` when any other source's may.
 /// CR 605.3b, 608.2h, 611.3a: each mana ability reads the board as it resolves.
 fn unsteady_sources<'a>(
     taps_for_mana: &ManaTaps<'a>,
@@ -1872,23 +2017,33 @@ fn unsteady_sources<'a>(
     // CR 122.1: a counter may be a source's cost.
     board.counters_move |= counters;
     // CR 302.6: a creature that isn't offered can only become a source.
-    board.haste_matters = view.objects.iter().any(|object| {
-        offered.contains_key(&object.handle.0)
-            && !object.attack_ready
+    let hasty = |object: &VisibleObject| {
+        !object.attack_ready
             && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
-    });
+    };
+    board.haste_matters = offers.iter().any(|(_, object, _)| hasty(object));
+    let mut haste_moves = false;
     let mut power_moves = view.objects.iter().any(|object| {
         let text = object.token.as_ref().and_then(|token| token.mana_text);
         text == Some(TokenManaText::PowerOnly) && !object.phased_out
     });
     let mut judge = |rows: &AbilityRows<'_>, object: Option<&_>, holder, work: &mut Work| {
+        let steady = BoardReads {
+            haste_matters: false,
+            ..board
+        };
         if rows_interfere(taps_for_mana, rows, object, holder, board, work)? {
-            return None;
+            if !board.haste_matters
+                || rows_interfere(taps_for_mana, rows, object, holder, steady, work)?
+            {
+                return None;
+            }
+            haste_moves = true;
         }
         if !readers.is_empty() && !power_moves {
             let board = BoardReads {
                 reads_pt: true,
-                ..board
+                ..steady
             };
             // CR 611.3a: a permanent's own power may move though no plan uses
             // it. Defined power functions in every zone (CR 604.3), where it
@@ -1939,6 +2094,10 @@ fn unsteady_sources<'a>(
     }
     if !power_moves {
         readers.clear();
+    }
+    if haste_moves {
+        let hasty = offers.iter().filter(|(_, object, _)| hasty(object));
+        readers.extend(hasty.map(|(_, object, _)| &object.handle.0));
     }
     Some(readers)
 }
