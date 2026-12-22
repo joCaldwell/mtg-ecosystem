@@ -39,6 +39,8 @@ export function App() {
     const fragment = hash ? document.getElementById(hash.slice(1)) : null;
     const target = fragment ?? main?.querySelector<HTMLElement>('h1') ?? main;
     if (!target) return;
+    // A page that arrives ready to type (a library search) keeps its field.
+    if (!fragment && main?.contains(document.activeElement) && document.activeElement?.matches('input, textarea')) return;
     target.tabIndex = -1;
     if (fragment) fragment.scrollIntoView({ block: 'start' });
     else main?.scrollTo({ top: 0 });

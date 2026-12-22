@@ -539,6 +539,11 @@ impl Walk<'_, '_> {
                 if own {
                     self.own_library.push(*var);
                 }
+                let looked = matches!(from, SetExpr::Revealed { var: pool, .. }
+                    if self.looked.contains(pool));
+                if looked {
+                    self.looked.push(*var);
+                }
                 // A single attachment choice only binds an operand of
                 // this action. Its host can read the enclosing token step.
                 let outer = std::mem::replace(&mut self.partition, partition);
@@ -550,6 +555,9 @@ impl Walk<'_, '_> {
                 self.partition = outer;
                 if own {
                     self.own_library.pop();
+                }
+                if looked {
+                    self.looked.pop();
                 }
                 if binding_attachment {
                     self.attachment_choices.pop();

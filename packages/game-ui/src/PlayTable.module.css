@@ -199,6 +199,7 @@
 }
 /* Between lanes the host picks the row: the field shows only a faint gold outline. */
 .field[data-target] { outline-color: #ffd28b66; }
+.opening[data-target] { outline: 1px solid #ffd28b66; outline-offset: -1px; }
 .box {
   position: absolute;
   border: 1px solid var(--game-accent);

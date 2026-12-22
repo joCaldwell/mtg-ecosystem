@@ -10,7 +10,7 @@ import { fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.t
 import { boardStart, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { ByOwner } from "./ByOwner.tsx";
 import { FixAllList } from "./FixAll.tsx";
-import { playerState, seatName } from "./playModel.ts";
+import { ownedIds, playerState, seatName } from "./playModel.ts";
 import { recalled, toRemember } from "./rulesMemory.ts";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
@@ -165,7 +165,9 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
     try {
       const { admission, game, opening } = await api.launchBoard(board, modes, s.deck_id, request.current, server);
       if (!mounted.current) return;
-      if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game);
+      // The rules game opens with the hand in the order it has here.
+      const hand = ownedIds(view, "hand", 0).map((id) => s.cards[f.objects[id]!.oracle_id]!.name);
+      if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game, hand);
       request.current = null;
       check.answer(check.key, admission);
       if (game) games.reload();

@@ -161,7 +161,10 @@ fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
         _ => return Ok(()),
     };
     match to {
-        kir::Destination::Exile { counters } if counters.is_empty() => {
+        kir::Destination::Exile {
+            counters,
+            face_down: false,
+        } if counters.is_empty() => {
             *to = kir::Destination::ExileLinkedToSource { face_down: false };
             *marked = true;
         }

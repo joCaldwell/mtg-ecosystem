@@ -160,14 +160,19 @@ pub(super) enum Produced {
 }
 
 /// CR 400.7, 608.2c: a later pronoun can name what the step moved, made or
-/// looked at. A public library-prefix reveal, a revealed hand and a choice
-/// among a hand's cards produce cards in place (CR 701.20a–b, e, 608.2d).
+/// looked at. A revealed or looked-at library prefix, a revealed hand and a
+/// choice among a hand's cards produce cards in place (CR 701.20a–b, e, 608.2d).
 pub(super) fn produced(effect: &Effect) -> Option<Produced> {
     match effect {
         Effect::MoveZone(effect) if effect.to.zone == ast::Zone::Battlefield => {
             Some(Produced::Battlefield)
         }
         Effect::Reveal(effect) if matches!(effect.what.as_ref(), ObjectRef::LibraryCards(_)) => {
+            Some(Produced::InPlace)
+        }
+        Effect::LookAt(effect)
+            if matches!(effect.what.as_ref(), ast::EffectLookAtWhat::LookTop(_)) =>
+        {
             Some(Produced::InPlace)
         }
         // CR 402.3, 701.20a, e: a revealed or looked-at hand stays where it

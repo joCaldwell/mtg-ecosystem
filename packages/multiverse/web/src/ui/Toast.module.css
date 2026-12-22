@@ -82,6 +82,8 @@
   }
   :global(body:has([data-toast-rail])) .toast {
     max-width: 9.375rem;
+    /* The mana pool's corner, right below it (PlayMana.module.css .pool). */
+    border-radius: .625rem;
   }
   /* An offer that stays covers nothing: small, between the rail's piles and the
      mana pool (5.875rem), and beside an open drawer (PlayTable.module.css .drawer). */
