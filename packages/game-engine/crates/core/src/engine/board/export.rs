@@ -493,7 +493,7 @@ impl Export<'_> {
             let face_down = face_down.filter(|_| first);
             let down = face_down.is_some();
             let shown = match down {
-                true => face_down::face_down_definition(),
+                true => crate::query::face_down_definition(),
                 false => values.current()?,
             };
             let back_face = !down && values.key().is_ok_and(|key| key.face() == CardFace::Back);

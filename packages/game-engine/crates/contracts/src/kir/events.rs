@@ -1348,8 +1348,9 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         }
         Atom::ControlledBy { player } => event_players(player),
         Atom::OwnedBy { player } => {
-            (reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered))
-                || (reads.token_owner && *player == PlayerExpr::you(Context::Triggered))
+            let you = *player == PlayerExpr::you(Context::Triggered);
+            (reads.graveyard_owner && (you || *player == PlayerExpr::opponents(Context::Triggered)))
+                || (reads.token_owner && you)
         }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
