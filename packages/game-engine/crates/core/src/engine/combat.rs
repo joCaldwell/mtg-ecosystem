@@ -522,14 +522,29 @@ fn assigns(txn: &RulesTxn, source: ObjectId, wanted: DamageAssignment) -> Result
         .flat_map(|live| &live.rules)
         .any(|rule| matches!(rule, CombatRule::Assign { damage } if *damage == wanted)))
 }
-/// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice.
+/// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice,
+/// and only while the answer can change what it is dealt to.
 fn offers_unblocked(txn: &RulesTxn, attack: &Attacker) -> Result<bool, String> {
     let source = attack.attacker;
     Ok(attack.blocked
         && unblocked_choice(txn, source).is_none()
         && txn.assigns_in_damage_step(source)?
         && assigns(txn, source, DamageAssignment::AsThoughUnblocked)?
+        && !assigns_only_to_defender(txn, attack)
         && txn.combat_damage_amount(source)? > Quantity::zero())
+}
+/// CR 510.1c, 702.19d-e: whether a blocked attacker's damage all goes where it
+/// would unblocked: with no blocker left, or blocked by what it attacks alone.
+fn assigns_only_to_defender(txn: &RulesTxn, attack: &Attacker) -> bool {
+    let defender = txn.combat_defender(attack);
+    match (
+        attack.blockers.as_slice(),
+        txn.trample_defender(attack.attacker),
+    ) {
+        ([], assigned) => assigned == defender,
+        (&[object], None) => defender == Some(DamageRecipient::Permanent { object }),
+        _ => false,
+    }
 }
 /// A damage choice may instead be a distribution, including one for a blocker.
 fn is_unblocked_offer(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {

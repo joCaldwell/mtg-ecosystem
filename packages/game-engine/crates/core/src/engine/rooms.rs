@@ -183,13 +183,16 @@ pub(super) fn unlock_batch(cause: &BatchCause, events: &[&ProposedEvent]) -> boo
 }
 
 /// A display label for a name: a locked Room has no name (CR 709.5, 201.2a),
-/// so labels show both its [`door`]s instead.
+/// so labels show both its doors instead, or those of the physical card once
+/// the permanent is gone.
 pub(crate) fn label(txn: &RulesTxn, object: ObjectId, name: &str) -> String {
-    match (
-        door(txn, object, SplitHalf::Left),
-        door(txn, object, SplitHalf::Right),
-    ) {
-        (Ok(left), Ok(right)) if name.is_empty() => format!("{} // {}", left.name, right.name),
-        _ => name.to_owned(),
+    if !name.is_empty() {
+        return name.to_owned();
     }
+    let root = match txn.copiable_values(CopiableView::Live(object)) {
+        Ok(values) => values.room(txn).map(|room| room.map(|(root, _)| root)),
+        Err(_) => txn.physical_definition(object.card).map(Some),
+    };
+    let names = root.ok().flatten().filter(|root| root.room.is_some());
+    names.map_or_else(String::new, |root| LockState::Both.names(root).join(" // "))
 }

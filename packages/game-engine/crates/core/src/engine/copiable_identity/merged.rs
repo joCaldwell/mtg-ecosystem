@@ -20,7 +20,7 @@ pub(crate) enum ComponentValues {
 #[derive(Clone, Debug)]
 pub(crate) struct MergedDefinition {
     pub(crate) definition: Definition,
-    top: Option<CardId>,
+    top: Option<ValuesKey>,
     triggered: Vec<(ComponentValues, u32)>,
     activated: Vec<(ComponentValues, u32)>,
     mana: Vec<(ComponentValues, u32)>,
@@ -37,8 +37,8 @@ pub(crate) enum AbilityList {
 }
 
 impl MergedDefinition {
-    /// CR 731.2a: the card whose values are on top; none while face down.
-    pub(super) fn top(&self) -> Option<CardId> {
+    /// CR 731.2a: the key of the values on top; none while face down.
+    pub(super) fn top(&self) -> Option<ValuesKey> {
         self.top
     }
 
@@ -68,7 +68,7 @@ impl MergedDefinition {
         let own = |count: usize| (0..count as u32).map(|index| (values, index)).collect();
         Self {
             top: match values {
-                ComponentValues::Printed(key) => Some(key.card()),
+                ComponentValues::Printed(key) => Some(key),
                 ComponentValues::FaceDown(_) => None,
             },
             triggered: own(definition.triggered.len()),

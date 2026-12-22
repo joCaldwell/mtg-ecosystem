@@ -87,6 +87,53 @@ fn rooms() {
             "life 1=20; zone 1=B",
         ),
     ]);
+
+    // CR 707.2, 709.5, 731.2a: an animated Room has its open doors' names on top
+    // of a mutated card, and only the other card's name as a copy or under one.
+    let mut g = setup(
+        &[
+            cards[0],
+            record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5"),
+            record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b"),
+            record!("a9b08567-398a-46ba-b0e8-ade65fec83c6"),
+        ],
+        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Mountain*5; 0B Swamp*9; 0B Island*6",
+    );
+    for (script, room, names) in [
+        (
+            "cast 4; add_cost mutate; t 2; pay 14..=16; choice; inst 1; settle_order",
+            2,
+            vec![],
+        ),
+        (
+            "cast_back 3; pay 9..=13; settle; cast 5; add_cost mutate; t 3; pay 17..=19; choice; inst 1; settle_order",
+            3,
+            vec!["Shattered Yard"],
+        ),
+        (
+            "act_grant 3; t 8; pay 23..=25; settle",
+            3,
+            vec!["Grizzly Bears"],
+        ),
+        (
+            "cast 6; add_cost mutate; t 3; pay 20..=22; choice; inst 0; settle_order",
+            3,
+            vec!["Insatiable Hemophage"],
+        ),
+    ] {
+        exec(&mut g, script);
+        let handle = g.handle_for(PlayerId(0), g.obj(room)).unwrap();
+        let objects = g.observe_seat(0).view.objects;
+        let room = objects.into_iter().find(|o| o.handle == handle).unwrap();
+        assert_eq!(room.names.unwrap(), names);
+    }
+    exec(&mut g, "act_grant 3; req");
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    assert!(
+        labels
+            .iter()
+            .any(|c| c.text == "Glassworks // Shattered Yard")
+    );
 }
 
 /// CR 702.102a-d: fused from hand, one spell pays both costs, keeps its face
