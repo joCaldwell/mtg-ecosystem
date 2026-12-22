@@ -57,6 +57,19 @@ impl PendingInput {
             })
             .collect()
     }
+    /// The objects picked for each slot.
+    pub(in crate::engine) fn objects_by_slot(&self) -> Result<Vec<Vec<ObjectId>>, String> {
+        let Answer::Pick { picks } = &self.answer else {
+            return Err("expected a pick".into());
+        };
+        let object = |i: &u32| match self.decision.candidate(*i)? {
+            Candidate::Object { object } => Ok(*object),
+            _ => Err("expected an object".into()),
+        };
+        (picks.iter())
+            .map(|slot| slot.iter().map(object).collect())
+            .collect()
+    }
     /// CR 601.2c: the player each picked target was picked for, in pick
     /// order; empty when no target slot names a player.
     pub(in crate::engine) fn pick_players(&self) -> Result<Vec<PlayerId>, String> {
@@ -244,6 +257,12 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_public_object_choice());
     if object_choice && (!unchanged || original.id != pending.decision_id) {
         return Err("resolution object choice offer changed".into());
+    }
+    // CR 608.2d, 800.4a: a type's slot can go while every pick stays offered.
+    let each_choice =
+        matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_each_choice());
+    if each_choice && !unchanged {
+        return Err("choice for each player offer changed".into());
     }
     if !unchanged
         && matches!(
