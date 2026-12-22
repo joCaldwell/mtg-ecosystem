@@ -73,7 +73,16 @@ impl Stated for &StaticSite<'_> {
         replacement: Replacement,
         sentences: &[ast::Sentence],
     ) -> Result<Replacement, Failure> {
-        with_body(replacement, sentences, self.block, self.vars, false)
+        if sentences.len() == 1 {
+            plain_steps(sentences).ok_or_else(|| gap("replacement:body:control"))?;
+            return with_body(replacement, sentences, self.block, self.vars, false);
+        }
+        let lower = body_program(&replacement, self.block, self.vars, false);
+        let body = body_node((self.sentences)(sentences, &lower)?);
+        Ok(Replacement {
+            then: Some(Box::new(body)),
+            ..replacement
+        })
     }
 }
 
@@ -356,7 +365,6 @@ fn quantity_replacement(
     let Some(sentences) = body else {
         return Ok(replacement);
     };
-    plain_steps(sentences).ok_or_else(|| reject("replace"))?;
     by.body(replacement, sentences)
 }
 

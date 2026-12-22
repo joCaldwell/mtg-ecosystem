@@ -179,6 +179,7 @@ fn quoted_static(
             block: site.block as u32,
             vars: site.vars,
             cause: &cause,
+            sentences: &|_, _| Err(unsupported("static", "static:quoted:replacement-sentences")),
         },
     )
 }
@@ -407,6 +408,34 @@ fn quoted_trigger(
         return Err(reject("delayed"));
     }
     Ok(lowered)
+}
+
+/// CR 608.2c, 614.6: the sentences a static performs in place of a draw,
+/// nested under their printed control as a triggered ability's are.
+pub(super) fn replaced_draw(
+    site: &QuotedSite<'_>,
+    sentences: &[ast::Sentence],
+    lower: &dyn Fn(&[ast::Sentence]) -> Result<SpellProgram, Failure>,
+) -> Result<SpellProgram, Failure> {
+    let peeled = control::peel_at(sentences, "/effect/replacement/replace")?;
+    let mut program = lower(&peeled.sentences)?;
+    let control_site = control::Site {
+        resolution: site.resolution,
+        index: site.block,
+        typed: site.typed,
+        context: Context::Triggered,
+        optional_placement: None,
+        vars: site.vars,
+        trigger: None,
+    };
+    control::apply(
+        &peeled,
+        &control_site,
+        (&mut program.instructions, &program.targets),
+        0,
+        |prefix| Ok(lower(prefix)?.instructions),
+    )?;
+    Ok(program)
 }
 
 /// CR 113.10, 702.1: a keyword a static grants that is a triggered or

@@ -156,7 +156,7 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
                     effect: key,
                     damage: d.id,
                 };
-                if !handles.contains(&key) && txn.damage_application(tx, &candidate).is_ok() {
+                if !handles.contains(&key) && txn.damage_application(tx, &candidate)?.is_some() {
                     handles.push(key);
                 }
             }
@@ -519,7 +519,9 @@ fn visible_damage_effect_candidate(
     pair: &DamageEffectCandidate,
 ) -> Result<VisibleDamageEffectCandidate, String> {
     let tx = txn.pending_damage()?;
-    let a = txn.damage_application(tx, pair)?;
+    let a = txn
+        .damage_application(tx, pair)?
+        .ok_or("offered damage effect no longer applies")?;
     let d = tx
         .entries
         .iter()

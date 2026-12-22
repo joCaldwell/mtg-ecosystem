@@ -109,7 +109,7 @@ impl RulesTxn {
         d: &PreparedDamage,
         source: ObjectId,
         ability: u32,
-    ) -> Result<DamageChange, String> {
+    ) -> Result<Option<DamageChange>, String> {
         static_damage_application(self, kind, d, source, ability)
     }
 
@@ -120,7 +120,7 @@ impl RulesTxn {
         tx: &DamageGroup,
         d: &PreparedDamage,
         effect: &ResolvedEffect,
-    ) -> Result<DamageChange, String> {
+    ) -> Result<Option<DamageChange>, String> {
         installed_damage_application(self, tx, d, effect)
     }
 
@@ -375,8 +375,8 @@ fn damage_unpreventable(
 /// new recipient if that changes.
 pub(super) type DamageChange = (Quantity, Quantity, Option<DamageRecipient>);
 
-/// CR 614.1a, 614.9, 615.1: what `replacement` makes of `d`, or an error when
-/// it doesn't apply. `left` is what remains of a shield (CR 615.7).
+/// CR 614.1a, 614.9, 615.1: what `replacement` makes of `d`; None when it
+/// doesn't apply. `left` is what remains of a shield (CR 615.7).
 fn damage_change(
     txn: &RulesTxn,
     replacement: &Replacement,
@@ -384,49 +384,50 @@ fn damage_change(
     left: Option<Quantity>,
     kind: DamageKind,
     d: &PreparedDamage,
-) -> Result<DamageChange, String> {
+) -> Result<Option<DamageChange>, String> {
     let ReplacedEvent::Damage(event) = &replacement.event else {
-        return Err("not a damage candidate".into());
+        return Ok(None);
     };
     if !damage_event_matches(txn, event, reader, kind, d)? {
-        return Err("damage effect does not match".into());
+        return Ok(None);
     }
     match &replacement.change {
         EventChange::Redirect { to } => {
             // CR 614.9: an impossible redirect has no effect and is not
             // offered.
-            let recipient = (reader.destination(to)).ok_or("redirect has no recipient")?;
+            let Some(recipient) = reader.destination(to) else {
+                return Ok(None);
+            };
             if recipient == d.recipient
                 || !txn
                     .recipient_chooser(&recipient)?
                     .is_some_and(|player| txn.is_live(player))
             {
-                return Err("redirect recipient cannot receive damage".into());
+                return Ok(None);
             }
-            Ok((d.amount.clone(), Quantity::zero(), Some(recipient)))
+            Ok(Some((d.amount.clone(), Quantity::zero(), Some(recipient))))
         }
         change => {
-            let (after, prevented) = changed_amounts(change, &d.amount, left)?;
+            let Some((after, prevented)) = changed_amounts(change, &d.amount, left)? else {
+                return Ok(None);
+            };
             // CR 615.12: only what else a prevention does happens.
             if prevented > Quantity::zero() && txn.damage_unpreventable(kind, d)? {
-                return if replacement.then.is_some() {
-                    Ok((d.amount.clone(), Quantity::zero(), None))
-                } else {
-                    Err("damage can't be prevented".into())
-                };
+                let applies = replacement.then.is_some();
+                return Ok(applies.then(|| (d.amount.clone(), Quantity::zero(), None)));
             }
-            Ok((after, prevented, None))
+            Ok(Some((after, prevented, None)))
         }
     }
 }
 
 /// The `(after, prevented)` pair of a change that deals the damage to the
-/// same recipient. `left` is what remains of a shield (CR 615.7).
+/// same recipient; None for a prevention that prevents nothing. `left` is what remains of a shield (CR 615.7).
 pub(super) fn changed_amounts(
     change: &EventChange,
     before: &Quantity,
     left: Option<Quantity>,
-) -> Result<(Quantity, Quantity), String> {
+) -> Result<Option<(Quantity, Quantity)>, String> {
     match change {
         EventChange::Prevent { amount } => {
             let mut prevented = static_prevented(amount, before)?;
@@ -434,14 +435,14 @@ pub(super) fn changed_amounts(
                 prevented = prevented.min(left);
             }
             if prevented <= Quantity::zero() {
-                return Err("prevention prevents nothing".into());
+                return Ok(None);
             }
             let mut after = before.clone();
             after.subtract(&prevented);
-            Ok((after, prevented))
+            Ok(Some((after, prevented)))
         }
-        EventChange::Amount { change } => Ok((change.apply(before), Quantity::zero())),
-        _ => Err("not a damage candidate".into()),
+        EventChange::Amount { change } => Ok(Some((change.apply(before), Quantity::zero()))),
+        _ => Err("damage has no such change".into()),
     }
 }
 
@@ -488,10 +489,10 @@ fn static_damage_application(
     d: &PreparedDamage,
     source: ObjectId,
     ability: u32,
-) -> Result<DamageChange, String> {
-    let (holder, replacement) = txn
-        .live_damage_rule(source, ability)?
-        .ok_or("static damage rule no longer applies")?;
+) -> Result<Option<DamageChange>, String> {
+    let Some((holder, replacement)) = txn.live_damage_rule(source, ability)? else {
+        return Ok(None);
+    };
     damage_change(txn, replacement, Reader::Static(holder), None, kind, d)
 }
 fn installed_damage_application(
@@ -499,7 +500,7 @@ fn installed_damage_application(
     tx: &DamageGroup,
     d: &PreparedDamage,
     effect: &ResolvedEffect,
-) -> Result<DamageChange, String> {
+) -> Result<Option<DamageChange>, String> {
     let ResolvedEffectKind::Replacement {
         replacement,
         bound,

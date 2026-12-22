@@ -58,6 +58,7 @@ use abilities::{
 use face::compose_face;
 use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
+    replaced_draw,
 };
 pub(crate) use quoted::{resolving_quoted, token_labels};
 

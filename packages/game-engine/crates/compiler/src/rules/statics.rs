@@ -27,8 +27,8 @@ mod scope;
 mod spell_grants;
 mod turn_steps;
 
-pub(super) use body::with_body;
 use body::*;
+pub(super) use body::{plain_steps, with_body};
 pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
@@ -82,6 +82,13 @@ pub(crate) enum QuotedAbility {
 type KeywordHook<'a> =
     &'a dyn Fn(&ast::GainedAbility, &Scope) -> Result<Option<GrantedAbility>, Failure>;
 
+/// Lowers the sentences a static performs in place of a draw, given how
+/// their instructions lower.
+type SentencesHook<'a> = &'a dyn Fn(
+    &[ast::Sentence],
+    &dyn Fn(&[ast::Sentence]) -> Result<mtg_contracts::SpellProgram, Failure>,
+) -> Result<mtg_contracts::SpellProgram, Failure>;
+
 /// The block-level lowerers a static's leaves need. The shared static
 /// dispatcher calls these hooks for leaves whose source semantics belong
 /// to another lowerer; a new leaf (for example an entry choice) adds a hook
@@ -100,6 +107,8 @@ pub(crate) struct StaticSite<'a> {
     /// Lowers the event an additional-triggers static names (CR 603.2d),
     /// through the one trigger-event lowering.
     pub cause: &'a dyn Fn(&ast::Trigger) -> Result<kir::EventPattern, Failure>,
+    /// Nests a replaced draw's sentences under their printed control.
+    pub sentences: SentencesHook<'a>,
 }
 
 fn ability(functioning_zone: FunctioningZone, effect: StaticEffect) -> StaticAbility {

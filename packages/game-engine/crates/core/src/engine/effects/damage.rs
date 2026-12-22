@@ -97,7 +97,7 @@ impl RulesTxn {
         &self,
         tx: &DamageGroup,
         pair: &DamageEffectCandidate,
-    ) -> Result<DamageApplication, String> {
+    ) -> Result<Option<DamageApplication>, String> {
         damage_application(self, tx, pair)
     }
 
@@ -418,11 +418,13 @@ fn intrinsic_protection_keys(
     Ok(keys)
 }
 
+/// What `pair`'s effect makes of its hit; None when it doesn't apply. A
+/// matching effect this engine cannot carry out is an error, never skipped.
 fn damage_application(
     txn: &RulesTxn,
     tx: &DamageGroup,
     pair: &DamageEffectCandidate,
-) -> Result<DamageApplication, String> {
+) -> Result<Option<DamageApplication>, String> {
     let d = tx
         .entries
         .iter()
@@ -432,7 +434,7 @@ fn damage_application(
         || d.applied.contains(&pair.effect)
         || txn.recipient_chooser(&d.recipient)?.is_none()
     {
-        return Err("damage effect no longer applicable".into());
+        return Ok(None);
     }
     let mut qualification = None;
     let mut recipient_after = None;
@@ -445,7 +447,7 @@ fn damage_application(
                     .is_ok_and(|o| o.present_on_battlefield())
                 || !txn.printed_protection_from_everything(*source)?
             {
-                return Err("wrong intrinsic protection source".into());
+                return Ok(None);
             }
             // CR 615, 702.16e: the protector as it prevented the damage is
             // kept, so a later read never asks the recipient as it is now.
@@ -462,15 +464,17 @@ fn damage_application(
                     .current(*source)
                     .is_ok_and(|o| o.present_on_battlefield())
             {
-                return Err("wrong quality protection recipient".into());
+                return Ok(None);
             }
             // CR 702.16e,g: multiple matching qualities prevent the same damage.
             let damage_source = txn.damage_source_appearance(d)?;
-            let quality = attachments::current_abilities(txn, *source, None)?
+            let Some(quality) = attachments::current_abilities(txn, *source, None)?
                 .qualities
                 .into_iter()
                 .find(|q| q.matches_characteristics(&damage_source.characteristics) == Some(true))
-                .ok_or("damage source outside protection qualities")?;
+            else {
+                return Ok(None);
+            };
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: Some(quality),
                 effect_source: txn.object_before(*source)?,
@@ -487,11 +491,11 @@ fn damage_application(
                     .effective_protection_colors(*source)?
                     .any(|printed| printed == *color)
             {
-                return Err("wrong fixed-color protection source".into());
+                return Ok(None);
             }
             let damage_source = txn.damage_source_appearance(d)?;
             if !damage_source.characteristics.colors.contains(color) {
-                return Err("damage source outside fixed-color protection".into());
+                return Ok(None);
             }
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: None,
@@ -510,14 +514,17 @@ fn damage_application(
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
                 ResolvedEffectKind::Replacement { .. } => {
-                    let (after, prevented, recipient) =
-                        txn.installed_damage_application(tx, d, effect)?;
+                    let Some((after, prevented, recipient)) =
+                        txn.installed_damage_application(tx, d, effect)?
+                    else {
+                        return Ok(None);
+                    };
                     recipient_after = recipient;
                     (after, prevented)
                 }
 
                 kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
-                _ => return Err("resolved effect not applicable".into()),
+                _ => return Ok(None),
             }
         }
         EffectKey::ShieldCounter { object } => {
@@ -527,7 +534,7 @@ fn damage_application(
                     .is_ok_and(|o| o.present_on_battlefield())
                 || txn.current(*object)?.counter_count(&CounterKind::Shield) <= Quantity::zero()
             {
-                return Err("wrong shield counter recipient".into());
+                return Ok(None);
             }
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: None,
@@ -548,8 +555,11 @@ fn damage_application(
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
             }));
-            let (after, prevented, recipient) =
-                txn.static_damage_application(tx.kind, d, *source, *ability)?;
+            let Some((after, prevented, recipient)) =
+                txn.static_damage_application(tx.kind, d, *source, *ability)?
+            else {
+                return Ok(None);
+            };
             recipient_after = recipient;
             (after, prevented)
         }
@@ -557,9 +567,9 @@ fn damage_application(
     // CR 615.12: no prevention effect, protection included, prevents
     // damage that can't be prevented; replacements still apply.
     if prevented > Quantity::zero() && txn.damage_unpreventable(tx.kind, d)? {
-        return Err("damage can't be prevented".into());
+        return Ok(None);
     }
-    Ok(DamageApplication {
+    Ok(Some(DamageApplication {
         qualification,
         damage: d.id,
         effect: pair.effect,
@@ -567,7 +577,7 @@ fn damage_application(
         after,
         prevented,
         recipient_after,
-    })
+    }))
 }
 
 fn damage_offer(
@@ -617,20 +627,18 @@ fn damage_offer(
     keys.extend(txn.static_damage_keys()?);
     for (player, recipient) in recipients {
         let intrinsic = txn.intrinsic_protection_keys(&recipient)?;
-        let pairs = tx
-            .entries
-            .iter()
-            .filter(|d| d.recipient == recipient)
-            .flat_map(|d| {
-                keys.iter()
-                    .chain(intrinsic.iter())
-                    .map(move |k| DamageEffectCandidate {
-                        effect: *k,
-                        damage: d.id,
-                    })
-            })
-            .filter(|p| txn.damage_application(tx, p).is_ok())
-            .collect::<Vec<_>>();
+        let mut pairs = vec![];
+        for d in tx.entries.iter().filter(|d| d.recipient == recipient) {
+            for effect in keys.iter().chain(&intrinsic) {
+                let pair = DamageEffectCandidate {
+                    effect: *effect,
+                    damage: d.id,
+                };
+                if txn.damage_application(tx, &pair)?.is_some() {
+                    pairs.push(pair);
+                }
+            }
+        }
         if !pairs.is_empty() {
             return Ok(Some((player, recipient.entity(), pairs)));
         }

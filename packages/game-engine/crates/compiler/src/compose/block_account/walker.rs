@@ -676,6 +676,9 @@ impl<'a> Walker<'a> {
             {
                 return self.quoted(path);
             }
+            if let Some(body) = super::nested::draw_body(self.paths, path) {
+                return self.replaced_draw(path, body);
+            }
             // CR 113.10: a nested ability has its own scope.
             if tree
                 .nodes(path)

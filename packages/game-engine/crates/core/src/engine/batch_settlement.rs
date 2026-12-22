@@ -639,8 +639,7 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
         if automatic
             && txn
                 .damage_application(damage, &pairs[0])?
-                .recipient_after
-                .is_some()
+                .is_some_and(|application| application.recipient_after.is_some())
         {
             // CR 615.7: settle simultaneous redirects together before an
             // ordinary shield at the new destination can select a member.
@@ -670,7 +669,9 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
             pairs = vec![pair];
         }
         for pair in pairs {
-            let application = txn.damage_application(damage, &pair)?;
+            let application = txn
+                .damage_application(damage, &pair)?
+                .ok_or("offered damage effect no longer applies")?;
             let hit = damage
                 .entries
                 .get_mut(pair.damage.0 as usize)

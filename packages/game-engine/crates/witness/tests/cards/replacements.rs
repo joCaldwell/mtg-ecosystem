@@ -85,6 +85,7 @@ fn replacements_that_do_something_else_instead() {
     const FAMILIAR: &str = record!("fbfa8b3f-58a7-44ca-8c22-6747b56fdcb9");
     const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
     const SKEINS: &str = record!("6d42dff5-97ec-4768-b112-84a3584d0b87");
+    const TOMORROW: &str = record!("51d517c9-2812-44ce-ab4d-e5422b5ecf6c");
     const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
     const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
     const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
@@ -123,6 +124,13 @@ fn replacements_that_do_something_else_instead() {
             "any; 0B Wild Cantor; 0H Murder; 1B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 0B Swamp; libs Island*4",
             "cast 1; t 2; mana 0; req; recover; col B; req; recover; pay -; settle",
             "zone 0=E; zone 1=H0; mana 0=B:1; tok 1:Zombie Token=1",
+        ),
+        (
+            "each replaced draw looks at three cards and puts one into the hand",
+            &[TOMORROW, SIGN],
+            "any; empty; 0B Tomorrow, Azami's Familiar; 0H Sign in Blood; 0B Swamp*2; 0L Grizzly Bears; 0L Island*2; 0L Plains*2; 0L Mountain",
+            "play 1 t=p0 pay=2,3 prio; choice; pickc 4; choice; orderc 5,6; choice; pickc 9; choice; orderc 7,8; settle",
+            "zone 4=H0; zone 9=H0; hand 0=2; lib 0=4; life 0=38",
         ),
     ]);
 

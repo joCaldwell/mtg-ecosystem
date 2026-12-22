@@ -63,6 +63,22 @@ fn token_rows_added_and_replaced() {
     };
     check_creator("Angel Token", 7);
     check_creator("Treasure Token", 0);
+
+    // CR 614.5, 616.1f: each token becomes one of each kind, and a second
+    // Manufactor replaces what the first made. Equal rules need no order.
+    for (copies, each) in [(1, 2), (2, 6)] {
+        run(
+            &[
+                RAPACIOUS_DRAGON,
+                record!("f36d1d8b-8303-44a9-ab56-531931641ea2"), // Academy Manufactor
+            ],
+            &format!("any; 0H Rapacious Dragon; 0B Mountain*5; 0B Academy Manufactor*{copies}"),
+            "play 0 pay=1,2,3,4,5 check",
+            &format!(
+                "tok 0:Clue Token={each}; tok 0:Food Token={each}; tok 0:Treasure Token={each}"
+            ),
+        );
+    }
 }
 
 #[test]

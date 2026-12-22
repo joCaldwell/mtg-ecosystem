@@ -71,6 +71,7 @@ pub(super) fn lower_static_block(
                 block: label,
                 vars: block.vars,
                 cause: &cause,
+                sentences: &|sentences, lower| replaced_draw(&site, sentences, lower),
             },
         )?;
         labels.statics.extend(abilities.iter().map(|_| label));

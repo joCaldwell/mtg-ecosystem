@@ -928,7 +928,8 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                                 &replacement.change,
                                 &a.before,
                                 left,
-                            )?;
+                            )?
+                            .ok_or("damage prefix applied a prevention of nothing")?;
                             shields.entry(*id).or_default().add(&prevented);
                             (after, prevented)
                         }
@@ -987,9 +988,9 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                             && txn.recipient_chooser(&destination)?.is_some()
                             && txn.is_live(holder.controller))
                     {
-                        let (_, _, expected) =
+                        let applied =
                             txn.static_damage_application(tx.kind, &d, *source, *ability)?;
-                        if expected != Some(destination) {
+                        if applied.and_then(|(_, _, to)| to) != Some(destination) {
                             return Err(
                                 "redirect prefix destination differs from static rule".into()
                             );
@@ -1001,6 +1002,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     (a.before.clone(), Quantity::zero())
                 } else {
                     damage_rules::changed_amounts(&replacement.change, &a.before, None)?
+                        .ok_or("damage prefix applied a prevention of nothing")?
                 }
             }
         };

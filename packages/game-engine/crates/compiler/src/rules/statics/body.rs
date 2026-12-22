@@ -4,7 +4,7 @@ use super::*;
 use crate::operands::{EventRoles, Scope as Reads};
 
 /// The one plain sentence a replacement prints after "instead", as its steps.
-pub(super) fn plain_steps(sentences: &[ast::Sentence]) -> Option<&[ast::Effect]> {
+pub(in crate::rules) fn plain_steps(sentences: &[ast::Sentence]) -> Option<&[ast::Effect]> {
     match sentences {
         [
             ast::Sentence {
@@ -31,11 +31,37 @@ pub(in crate::rules) fn with_body(
     vars: &crate::compose::vars::VarIds,
     spell_source: bool,
 ) -> Result<kir::Replacement, Failure> {
+    let program = body_program(&replacement, block, vars, spell_source);
+    let lower = |sentences: &[ast::Sentence]| Ok::<_, Failure>(body_node(program(sentences)?));
+    replacement.then = Some(Box::new(match if_prevented(sentences) {
+        Some(steps) => kir::Node::If {
+            condition: Cond::Compare {
+                left: kir::Amount::Var {
+                    of: kir::Ref::EventAmount,
+                },
+                cmp: kir::Cmp::AtLeast,
+                right: kir::Amount::fixed(1),
+            },
+            then: Box::new(lower(&steps)?),
+            otherwise: None,
+        },
+        None => lower(sentences)?,
+    }));
+    Ok(replacement)
+}
+
+/// How the sentences `replacement` performs lower.
+pub(super) fn body_program<'a>(
+    replacement: &kir::Replacement,
+    block: u32,
+    vars: &'a crate::compose::vars::VarIds,
+    spell_source: bool,
+) -> impl Fn(&[ast::Sentence]) -> Result<SpellProgram, Failure> + 'a {
     let event = replacement
         .body_event()
         .map(|event| EventRoles::of(&event))
         .unwrap_or_default();
-    let lower = |sentences: &[ast::Sentence]| {
+    move |sentences| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         super::verbs::append_spell_effects(
             &mut program,
@@ -55,31 +81,21 @@ pub(in crate::rules) fn with_body(
         if !program.targets.is_empty() {
             return Err(gap("replacement:body:target"));
         }
-        let mut nodes: Vec<_> = program
-            .instructions
-            .into_iter()
-            .map(|mtg_contracts::Instruction::Kernel { node, .. }| node)
-            .collect();
-        Ok(match nodes.len() {
-            1 => nodes.remove(0),
-            _ => kir::Node::Seq(nodes),
-        })
-    };
-    replacement.then = Some(Box::new(match if_prevented(sentences) {
-        Some(steps) => kir::Node::If {
-            condition: Cond::Compare {
-                left: kir::Amount::Var {
-                    of: kir::Ref::EventAmount,
-                },
-                cmp: kir::Cmp::AtLeast,
-                right: kir::Amount::fixed(1),
-            },
-            then: Box::new(lower(&steps)?),
-            otherwise: None,
-        },
-        None => lower(sentences)?,
-    }));
-    Ok(replacement)
+        Ok(program)
+    }
+}
+
+/// The lowered instructions as one node.
+pub(super) fn body_node(program: SpellProgram) -> kir::Node {
+    let mut nodes: Vec<_> = program
+        .instructions
+        .into_iter()
+        .map(|mtg_contracts::Instruction::Kernel { node, .. }| node)
+        .collect();
+    match nodes.len() {
+        1 => nodes.remove(0),
+        _ => kir::Node::Seq(nodes),
+    }
 }
 
 /// CR 615.5, 615.12: the one sentence that begins "If damage is prevented
