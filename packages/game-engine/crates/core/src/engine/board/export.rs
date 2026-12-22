@@ -61,7 +61,8 @@ fn ready(txn: &RulesTxn) -> Result<PlayerId, NotNow> {
         && rules.pending_effects.is_empty()
         && rules.pending_concessions.is_empty()
         && rules.linked_returns.is_empty()
-        && rules.detached.is_empty();
+        && rules.detached.is_empty()
+        && rules.interrupted.is_empty();
     settled.then_some(active).ok_or(NotNow::Deciding)
 }
 
@@ -187,6 +188,8 @@ impl Export<'_> {
             pending_concessions: _,
             linked_returns: _,
             detached: _,
+            replacement_bodies: _,
+            interrupted: _,
             // The state-based check before priority clears these (CR 704.3).
             simultaneous_losses: _,
             losing_players: _,

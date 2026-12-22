@@ -173,6 +173,10 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
     pub source_block: u32,
+    /// CR 608.2h: the source as last known, for an effect whose body still
+    /// has to read it ([`ResolvedEffectKind::body`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_facts: Option<Box<ObjectBefore>>,
 }
 impl EffectOrigin {
     /// CR 113.7a, 113.10a: the face whose program created the effect: its
@@ -241,6 +245,14 @@ pub(super) enum EffectObjects<'a> {
     None,
 }
 impl ResolvedEffectKind {
+    /// CR 614.6, 615.5: what the effect does besides changing its event.
+    pub(super) fn body(&self) -> Option<&mtg_contracts::kir::Node> {
+        match self {
+            Self::Replacement { replacement, .. } => replacement.then.as_deref(),
+            _ => None,
+        }
+    }
+
     /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
     fn protects_player(&self, recipient: &DamageRecipient) -> bool {
         matches!((self, recipient), (Self::PlayerKeywords { players, keywords }, DamageRecipient::Player { player })

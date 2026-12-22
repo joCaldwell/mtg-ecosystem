@@ -966,11 +966,11 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                     .any(|n| *n > ORDINAL_LIMIT)
                 || s.random.open.is_some_and(|p| {
                     !s.valid_open_stream(p)
-                        || !match &txn.state.rules.frame {
+                        || !txn.state.rules.levels().any(|(frame, _)| match frame {
                             Frame::Kernel { task } => task.random_stream() == Some(p.stream),
                             Frame::Fault { .. } => true,
                             _ => false,
-                        }
+                        })
                 })
             {
                 return Err("snapshot scenario random identity".into());

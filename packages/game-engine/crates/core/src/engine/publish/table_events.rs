@@ -660,7 +660,6 @@ fn visible_cause(
         | BatchCause::Departure { .. }
         | BatchCause::SpecialAction { .. }
         | BatchCause::ControlReconciliation
-        | BatchCause::PreventionFollowUp { .. }
         | BatchCause::RevealAsDrawn { .. }
         | BatchCause::Fixture => Cause::Other,
     }

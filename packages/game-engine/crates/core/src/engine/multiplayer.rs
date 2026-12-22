@@ -529,6 +529,7 @@ fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
     txn.finish_departure(player)
 }
 fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
+    let bodies = replacement::body::set_aside(txn)?;
     txn.refresh_controllers(player)?;
     txn.grant_ascend()?;
     txn.refresh_action_choice()?;
@@ -645,6 +646,36 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     if !txn.state.rules.simultaneous_losses && txn.finish_if_ended()? {
         return Ok(());
     }
+    revalidate_departed_work(txn, player, &lost_stack, bodies.is_empty())?;
+
+    if !txn.state.rules.simultaneous_losses {
+        txn.revalidate_combat_departure()?;
+    }
+    txn.stabilize()?;
+    // The bodies go back on the work they interrupted, the first started
+    // first, each once its own work holds without the player.
+    for body in bodies {
+        if !replacement::body::put_back(txn, body) {
+            break;
+        }
+        let left = |input: &PendingInput| input.player == player;
+        if txn.state.rules.pending.as_ref().is_some_and(left) {
+            txn.rules_mut().pending = None;
+        }
+        txn.abandon_reveal_as_drawn(player)?;
+        revalidate_departed_work(txn, player, &lost_stack, false)?;
+    }
+    Ok(())
+}
+/// CR 800.4a: brings the installed work to what remains without `player`.
+/// Once every live player has passed, `resolves` starts the next resolution;
+/// that waits while a replacement's body has yet to finish.
+fn revalidate_departed_work(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    lost_stack: &[StackId],
+    resolves: bool,
+) -> Result<(), String> {
     txn.revalidate_pending_batch()?;
     txn.revalidate_mana_departure()?;
     // CR 608.2g/m: discard an unfinished announcement whose source left.
@@ -663,7 +694,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
             txn.rules_mut().passes = if cast.mana_activations.is_empty() {
                 cast.prior_passes
                     .into_iter()
-                    .filter(|p| live.contains(p))
+                    .filter(|p| txn.is_live(*p))
                     .collect()
             } else {
                 SmallPlayers::new()
@@ -758,7 +789,8 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     }
     // Drain boundary-ordered concessions before ordinary rules work:
     // later departures may finish the game or change target legality.
-    if matches!(txn.state.rules.frame, Frame::Priority)
+    if resolves
+        && matches!(txn.state.rules.frame, Frame::Priority)
         && txn.state.rules.pending.is_none()
         && txn.state.rules.pending_concessions.is_empty()
         && txn.all_live_passed()
@@ -769,11 +801,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     txn.revalidate_commander_departure()?;
     txn.revalidate_actions_departure()?;
     txn.revalidate_replacement_departure()?;
-
-    if !txn.state.rules.simultaneous_losses {
-        txn.revalidate_combat_departure()?;
-    }
-    Ok(txn.stabilize()?)
+    Ok(())
 }
 fn finish_committed_player_losses(
     txn: &mut RulesTxn,

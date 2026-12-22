@@ -931,11 +931,12 @@ fn validate_counter_transaction(
     txn.validate_counter_allocations(tx)
 }
 fn counter_placement_charge(txn: &RulesTxn) -> usize {
-    let frame = frame::retained_effect_frame(&txn.state.rules.frames, &txn.state.rules.frame);
-    if !matches!(frame, Frame::CounterPlacement { .. }) {
-        return 0;
-    }
     // The frame names its invocation; the invocation's owner is charged
     // for its cost lock and grant payload.
-    stored_history::payload_charge(frame)
+    (txn.state.rules.levels())
+        .map(|(frame, frames)| frame::retained_effect_frame(frames, frame))
+        .filter(|frame| matches!(frame, Frame::CounterPlacement { .. }))
+        .fold(0, |sum, frame| {
+            sum.saturating_add(stored_history::payload_charge(frame))
+        })
 }

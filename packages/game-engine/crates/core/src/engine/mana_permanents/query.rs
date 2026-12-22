@@ -969,18 +969,25 @@ fn could_produce_table(
 }
 
 fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
-    let mut frame = &txn.state.rules.frame;
+    let levels = txn.state.rules.levels();
+    levels
+        .map(|(frame, frames)| level_mana_charge(frames, frame))
+        .try_fold(0usize, |sum, charge| Ok(sum.saturating_add(charge?)))
+}
+
+fn level_mana_charge(frames: &[Frame], installed: &Frame) -> Result<usize, String> {
+    let mut frame = installed;
     let mut charge = 0usize;
     loop {
         let activation = match frame {
             Frame::ManaSourceChoice { resume, .. } => {
                 charge = charge.saturating_add(stored_history::payload_charge(frame));
-                frame = txn.saved_frame(*resume)?;
+                frame = saved(frames, *resume)?;
                 continue;
             }
             Frame::ManaTrigger { mana } => {
                 charge = charge.saturating_add(stored_history::payload_charge(frame));
-                frame = txn.saved_frame(mana.resume)?;
+                frame = saved(frames, mana.resume)?;
                 continue;
             }
             Frame::ManaAbility { activation } => {
@@ -990,16 +997,13 @@ fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
             // Payment owns the resolution and its nested mana receipts.
             // kernel_charge already accounts for every saved Kernel task.
             Frame::ResolutionPayment { .. } => {
-                return Ok(txn
-                    .state
-                    .rules
-                    .frames
+                return Ok(frames
                     .iter()
                     .filter(|parent| {
                         !matches!(parent, Frame::Kernel { .. } | Frame::SettleBatch { .. })
                     })
                     .fold(
-                        stored_history::payload_charge(&txn.state.rules.frame),
+                        stored_history::payload_charge(installed),
                         |charge, parent| {
                             charge.saturating_add(stored_history::payload_charge(parent))
                         },
@@ -1011,23 +1015,35 @@ fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
             }
             _ => break,
         };
-        frame = txn.saved_frame(activation.resume)?;
+        frame = saved(frames, activation.resume)?;
     }
     Ok(charge)
+}
+
+fn saved(frames: &[Frame], link: FrameLink) -> Result<&Frame, String> {
+    (frames.get(link.0)).ok_or_else(|| "invalid saved frame link".into())
 }
 
 fn activation_settlement_frame<'a>(
     txn: &'a RulesTxn,
     frame: &'a Frame,
 ) -> Result<&'a Frame, String> {
+    settling_frame(&txn.state.rules.frames, frame)
+}
+
+fn underlying_mana_frame<'a>(txn: &'a RulesTxn, frame: &'a Frame) -> Result<&'a Frame, String> {
+    mana_root(&txn.state.rules.frames, frame)
+}
+
+fn settling_frame<'a>(frames: &'a [Frame], frame: &'a Frame) -> Result<&'a Frame, String> {
     let frame = if let Frame::LinkedReturn { group } = frame {
         // CR 610.3c: the return suspends payment but doesn't complete it.
-        txn.saved_frame(group.resume)?
+        saved(frames, group.resume)?
     } else {
         frame
     };
     if let Frame::ReplacementOrder { order } = frame {
-        let resume = txn.saved_frame(order.resume)?;
+        let resume = saved(frames, order.resume)?;
         if matches!(resume, Frame::Payment { order: Some(_), .. })
             || matches!(resume, Frame::ManaAbility { activation } if activation.stage == ManaStage::Order)
         {
@@ -1037,17 +1053,21 @@ fn activation_settlement_frame<'a>(
     Ok(frame)
 }
 
-fn underlying_mana_frame<'a>(txn: &'a RulesTxn, frame: &'a Frame) -> Result<&'a Frame, String> {
-    let mut f = txn.activation_settlement_frame(frame)?;
+/// The frame of `frames` that a mana ability's own frames resume.
+pub(in crate::engine) fn mana_root<'a>(
+    frames: &'a [Frame],
+    frame: &'a Frame,
+) -> Result<&'a Frame, String> {
+    let mut f = settling_frame(frames, frame)?;
     loop {
         f = match f {
-            Frame::ManaAbility { activation } => txn.saved_frame(activation.resume)?,
-            Frame::ManaTrigger { mana } => txn.saved_frame(mana.resume)?,
+            Frame::ManaAbility { activation } => saved(frames, activation.resume)?,
+            Frame::ManaTrigger { mana } => saved(frames, mana.resume)?,
             Frame::SettleBatch { batch } => match &batch.completion {
-                BatchCompletion::Mana { activation } => txn.saved_frame(activation.resume)?,
+                BatchCompletion::Mana { activation } => saved(frames, activation.resume)?,
                 _ => break,
             },
-            Frame::ManaSourceChoice { resume, .. } => txn.saved_frame(*resume)?,
+            Frame::ManaSourceChoice { resume, .. } => saved(frames, *resume)?,
             _ => break,
         };
     }

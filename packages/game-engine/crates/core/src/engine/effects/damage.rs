@@ -866,6 +866,7 @@ fn apply_effect_event(
                 StackKind::Spell => {
                     txn.entry(frame.stack_id)?.effect_source_handles == effect.origin.source_handles
                 }
+                StackKind::Replacement { .. } => false,
             };
             let valid_target_handles = match effect.kind.bound_objects() {
                 EffectObjects::Each(targets) => {

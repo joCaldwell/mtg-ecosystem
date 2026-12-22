@@ -147,7 +147,10 @@ impl Game {
         {
             self.committed_valid = None;
         }
-        self.committed.rules_mut().frames.clear();
+        let rules = self.committed.rules_mut();
+        rules.frames.clear();
+        rules.replacement_bodies.clear();
+        rules.interrupted.clear();
         self.committed.rules_mut().typed_fault = error.fault().cloned();
         let reason = String::from(error);
         self.committed.rules_mut().frame = Frame::Fault {

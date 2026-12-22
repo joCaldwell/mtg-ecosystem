@@ -25,6 +25,7 @@ use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, EventChange, PlayerExpr, ReplacedEvent,
     ReplacementOrigin,
 };
+pub mod body;
 mod bound;
 mod matching;
 mod merged;

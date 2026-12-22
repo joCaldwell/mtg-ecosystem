@@ -130,3 +130,34 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
         check(&g, &format!("life 1={}", 40 - lost));
     }
 }
+
+/// CR 615.5, 601.2h, 800.4a: a prevention effect's life gain asks while another player is paying
+/// for a spell. The game restores there, and either player may leave.
+#[test]
+fn a_prevention_follow_up_interrupts_a_payment() {
+    const ELVES: &str = record!("20347559-95a9-4689-bb79-c5bb3809b719");
+    const ANGEL: &str = record!("635fe908-6f58-4c9e-ac55-0775a7c6f278");
+    const BOON: &str = record!("b86d3142-568a-4eea-b1ae-5fcfc1453533");
+    const RITUAL: &str = record!("53f7c868-b03e-4fc2-8dcf-a75bbfa3272b");
+    for (after, want) in [
+        (
+            "pick 0; finish; settle_stack",
+            "life 0=44; life 1=40; zone 12=G1",
+        ),
+        ("concede 1; pick 0; req", "live 1=n; life 0=44"),
+        (
+            "concede 0; finish; settle_stack",
+            "live 0=n; life 1=40; zone 12=G1",
+        ),
+    ] {
+        let mut g = setup(
+            &[CHANT_OF_VITU_GHAZI, ELVES, ANGEL, BOON, RITUAL],
+            "0H Chant of Vitu-Ghazi; 0B Plains*8; 0B Angel of Vitality; 0B Boon Reflection; 1B Elves of Deep Shadow; 1H Dark Ritual; libs Forest*6",
+        );
+        exec(&mut g, "play 0 pay=1..=8 check; pass; cast 12; mana 11");
+        exec(&mut g, "req; chk reason=0:Replacement; restore; recover");
+        exec(&mut g, after);
+        exec(&mut g, "recover");
+        check(&g, want);
+    }
+}

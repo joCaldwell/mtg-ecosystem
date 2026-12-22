@@ -117,6 +117,15 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("effect origin stack identity invariant".into());
         }
+        let known = e.origin.source_facts.as_deref();
+        if known.is_some() != e.kind.body().is_some()
+            || known.is_some_and(|facts| facts.object != e.origin.source)
+        {
+            return Err("effect origin source facts invariant".into());
+        }
+        if let Some(facts) = known {
+            txn.validate_fact_identity(facts)?;
+        }
         // CR 113.7a, 113.10a: exactly a granted ability's effect names its
         // grant, the same grant its activated identity names, read from a
         // face of the grantor (CR 712.15).
@@ -747,7 +756,7 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
     }
     // CR 611.2b: a pending effect waits only inside the resolution that
     // created it; `finish_spell` discards any whose bound never held.
-    let resolving = |id| rules.frame.holds(&rules.frames, id);
+    let resolving = |id| rules.resumes(id);
     let mut ids: BTreeSet<_> = rules.effects.iter().map(|effect| effect.id).collect();
     if !rules
         .pending_effects

@@ -674,6 +674,60 @@ pub(in crate::engine) struct CounterRemoval {
 }
 
 impl StackInstance {
+    /// An ability that targets nothing and costs nothing, as it is created.
+    pub(in crate::engine) fn ability(
+        id: StackId,
+        controller: PlayerId,
+        source: Option<ObjectId>,
+        kind: StackKind,
+    ) -> Self {
+        let zero = zero_mana_cost();
+        Self {
+            target_update: None,
+            target_triggers: vec![],
+            mode_mask: None,
+            mode_condition: None,
+            alternative_condition: None,
+            hybrid_colors: vec![],
+            cost_lock: None,
+            selected_additional_costs: None,
+            x: None,
+            divided: vec![],
+            counter_removal: None,
+            death_controller: None,
+            chosen_payment: vec![],
+            bound: None,
+            paid_costs: None,
+            convoked_by: vec![],
+            effect_source_handles: vec![],
+            source_facts: None,
+            entity_targets: vec![],
+            announced_entity_targets: vec![],
+            stack_targets: vec![],
+            announced_stack_targets: vec![],
+            source_key: None,
+            source_transforms: 0,
+            kind,
+            player_targets: vec![],
+            target_players: vec![],
+            id,
+            source,
+            controller,
+            copy_of: None,
+            targets: vec![],
+            announced_targets: vec![vec![]; 4],
+            paid: Some(zero.clone()),
+            mana_uncounterable: false,
+            mana_entry_counters: Vec::new(),
+            play_cost: PlayCost::Printed,
+            cast_children: vec![],
+            departure: StackDeparture::Unchanged,
+            total_cost: zero,
+            play_permission: None,
+            cast_from: Zone::Stack,
+        }
+    }
+
     pub(in crate::engine) fn uses_printed_graveyard_route(&self) -> bool {
         matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_none()
     }

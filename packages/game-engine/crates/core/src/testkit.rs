@@ -975,6 +975,7 @@ impl GameTestkit for Game {
                 cursor: 0,
                 path: Vec::new(),
                 source_block: 0,
+                source_facts: None,
             },
             duration: EffectDuration {
                 until: mtg_contracts::kir::Until::Indefinite,

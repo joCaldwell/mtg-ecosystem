@@ -17,6 +17,9 @@ fn update_entry(entry: &mut StackInstance, fact: &ObjectBefore) {
     {
         binding.refresh(witness, fact);
     }
+    if let StackKind::Replacement { binding, .. } = &mut entry.kind {
+        binding.refresh_replaced(fact);
+    }
     if entry.source == Some(fact.object) && entry.source_facts.is_some() {
         entry.source_facts = Some(fact.clone());
     }
@@ -58,6 +61,8 @@ fn reads_last_known(entry: &StackInstance, fact: &ObjectBefore) -> bool {
             .is_some_and(|record| record.facts.object == fact.object)
         || matches!(&entry.kind, StackKind::Triggered { witness, binding, .. }
             if binding.reads_departure(witness, fact))
+        || matches!(&entry.kind, StackKind::Replacement { binding, .. }
+            if binding.reads_replaced(fact))
 }
 fn update_source_appearances(entries: &mut [effects::PreparedDamage], fact: &ObjectBefore) {
     for entry in entries {
@@ -203,12 +208,10 @@ impl RulesTxn {
 
 fn retain_damage_control_facts(txn: &mut RulesTxn, fact: &ObjectBefore) {
     let rules = txn.rules_mut();
-    rules
-        .frame
-        .for_each_held_mut(&mut rules.frames, &mut |held| match held {
-            frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
-            frame::HeldMut::Invocation(_) => {}
-        });
+    rules.for_each_held_mut(&mut |held| match held {
+        frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
+        frame::HeldMut::Invocation(_) => {}
+    });
 }
 fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let o = txn.current(object)?;
@@ -298,6 +301,22 @@ fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
             *facts = fact.clone();
         }
     }
+    // CR 615.5: an effect's body may start after its source has left.
+    let reads = |effect: &effects::ResolvedEffect| {
+        (effect.origin.source_facts.as_ref()).is_some_and(|known| known.object == object)
+    };
+    let refresh = |effect: &mut effects::ResolvedEffect| {
+        effect.origin.source_facts = Some(Box::new(fact.clone()));
+    };
+    if rules.effects.iter().any(reads) {
+        rules
+            .effects
+            .iter_mut()
+            .filter(|e| reads(e))
+            .for_each(refresh);
+    }
+    let pending = rules.pending_effects.iter_mut();
+    pending.filter(|e| reads(e)).for_each(refresh);
     // The stack is shared with the staged copy's origin: write it only
     // when an entry holds facts of this object.
     if rules
@@ -316,12 +335,10 @@ fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
     // holds retains this departure's actual last appearance. The
     // simultaneous event path then replaces appearances with its common
     // prior view. Assigned damage keeps its frozen facts.
-    rules
-        .frame
-        .for_each_held_mut(&mut rules.frames, &mut |held| match held {
-            frame::HeldMut::Invocation(_) => {}
-            frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
-        });
+    rules.for_each_held_mut(&mut |held| match held {
+        frame::HeldMut::Invocation(_) => {}
+        frame::HeldMut::Damage(entries) => update_source_appearances(entries, fact),
+    });
 }
 fn current_source_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore, String> {
     if txn.current(source)?.phased_out.is_some() {

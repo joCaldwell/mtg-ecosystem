@@ -44,6 +44,13 @@ pub enum StackKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<ConditionEvidence>,
     },
+    /// CR 614.6, 615.5: what a replacement or prevention effect does right
+    /// after its event. It is never on the stack.
+    Replacement {
+        program: Box<SpellProgram>,
+        /// The event the effect changed.
+        binding: triggers::EventBinding,
+    },
 }
 impl StackKind {
     pub(super) fn frozen_cast(&self) -> Option<StackId> {
@@ -53,12 +60,13 @@ impl StackKind {
         }
     }
 
-    pub(super) fn target_class(&self) -> mtg_contracts::StackTargetClass {
+    pub(super) fn target_class(&self) -> Option<mtg_contracts::StackTargetClass> {
         use mtg_contracts::StackTargetClass;
         match self {
-            Self::Spell => StackTargetClass::Spell,
-            Self::Activated { .. } => StackTargetClass::ActivatedAbility,
-            Self::Triggered { .. } => StackTargetClass::TriggeredAbility,
+            Self::Spell => Some(StackTargetClass::Spell),
+            Self::Activated { .. } => Some(StackTargetClass::ActivatedAbility),
+            Self::Triggered { .. } => Some(StackTargetClass::TriggeredAbility),
+            Self::Replacement { .. } => None,
         }
     }
 
@@ -105,7 +113,7 @@ impl StackKind {
         match self {
             Self::Activated { grantor, .. } => grantor.as_deref().map(|record| &record.grantor),
             Self::Triggered { grantor, .. } => grantor.as_deref(),
-            Self::Spell => None,
+            Self::Spell | Self::Replacement { .. } => None,
         }
     }
 
@@ -116,7 +124,7 @@ impl StackKind {
             Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
                 source_handles
             }
-            Self::Spell => return false,
+            Self::Spell | Self::Replacement { .. } => return false,
         };
         self.grantor_facts()
             .is_some_and(|grantor| grantor.granted_by(source, handles))
@@ -132,7 +140,7 @@ impl StackKind {
                 ability: EffectiveTriggerAbility::Granted { key, .. },
                 ..
             } => Some(*key),
-            Self::Triggered { .. } | Self::Spell => None,
+            Self::Triggered { .. } | Self::Spell | Self::Replacement { .. } => None,
         }
     }
 }
@@ -1025,7 +1033,7 @@ fn validate_resolving_children(
         {
             return Err("snapshot resolving owner/child binding".into());
         }
-    } else if txn.invocation_lives(entry) {
+    } else if txn.invocation_lives(entry) && !matches!(entry.kind, StackKind::Replacement { .. }) {
         return Err("snapshot detached invocation invariant".into());
     }
     Ok(())

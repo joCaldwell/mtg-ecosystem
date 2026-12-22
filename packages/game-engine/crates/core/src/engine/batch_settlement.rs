@@ -315,8 +315,8 @@ impl PendingBatch {
         authority: Option<SettlementAuthority>,
     ) -> Result<(), String> {
         // CR 615.5: read before the event consumes the shields that apply.
-        let follow_ups = match self.damage() {
-            Some(damage) => game.prevention_follow_ups(damage)?,
+        let bodies = match self.damage() {
+            Some(damage) => replacement::body::damage_bodies(game, damage)?,
             None => vec![],
         };
         let group = if self.damage().is_some() {
@@ -338,11 +338,11 @@ impl PendingBatch {
             let (batch, journal) = game.with_actual_journal(|game| {
                 game.commit_settled_batch(self.cause, group, authority)
             })?;
-            game.run_prevention_follow_ups(follow_ups)?;
+            replacement::body::queue(game, bodies)?;
             self.completion.complete(game, Some(&batch), Some(&journal))
         } else {
             let batch = game.commit_settled_batch(self.cause, group, authority)?;
-            game.run_prevention_follow_ups(follow_ups)?;
+            replacement::body::queue(game, bodies)?;
             self.completion.complete(game, Some(&batch), None)
         }
     }
@@ -613,9 +613,7 @@ fn revalidate_pending_batch(txn: &mut RulesTxn) -> Result<(), String> {
 fn pending_batch_charge(txn: &RulesTxn) -> usize {
     txn.state
         .rules
-        .frames
-        .iter()
-        .chain(std::iter::once(&txn.state.rules.frame))
+        .all_frames()
         .filter(|frame| matches!(frame, Frame::SettleBatch { .. }))
         .map(stored_history::payload_charge)
         .fold(0, usize::saturating_add)

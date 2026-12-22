@@ -62,6 +62,7 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
     // An invocation that left the stack stays owned only while the
     // installed frame still resumes it (CR 608.2m).
     txn.retire_returned_frames()?;
+    replacement::body::start_queued(txn)?;
     txn.release_detached();
     txn.retire_resolution_triggers();
     Ok(())
@@ -368,6 +369,8 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     return Ok(());
                 }
                 return Ok(txn.execute_kernel(frame, node.clone(), instruction.source_block())?);
+            } else if matches!(stack.kind, StackKind::Replacement { .. }) {
+                replacement::body::finish(txn, stack.id)?;
             } else if program.resolution == SpellResolution::Merge {
                 return txn.begin_merge(frame);
             } else {

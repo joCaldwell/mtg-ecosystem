@@ -587,9 +587,56 @@ impl EventObjectBinding {
             Err("one card read from a merged permanent's several".into())
         }
     }
+
+    /// CR 608.2h: a battlefield or stack appearance (the cast spell) keeps
+    /// its last-known facts once it leaves that zone.
+    fn departs(&self, facts: &ObjectBefore) -> bool {
+        self.facts.object == facts.object
+            && matches!(self.facts.zone, Zone::Battlefield | Zone::Stack)
+            && facts.zone == self.facts.zone
+    }
 }
 
 impl EventBinding {
+    /// The event a replacement or prevention effect changed (CR 614.6), as
+    /// its body reads it.
+    pub(super) fn replaced(
+        object: Option<(EventObjectRole, ObjectBefore)>,
+        amount: (EventAmountRole, Quantity),
+    ) -> Self {
+        let row = |(role, facts)| {
+            let row = EventObjectBinding {
+                facts: Box::new(facts),
+                last_known: None,
+                handles: vec![],
+                others: vec![],
+            };
+            (role, row)
+        };
+        Self {
+            players: BTreeMap::new(),
+            objects: object.into_iter().map(row).collect(),
+            amounts: BTreeMap::from([amount]),
+        }
+    }
+
+    pub(super) fn reads_replaced(&self, facts: &ObjectBefore) -> bool {
+        self.objects.values().any(|row| row.departs(facts))
+    }
+
+    pub(super) fn refresh_replaced(&mut self, facts: &ObjectBefore) {
+        for row in self.objects.values_mut().filter(|row| row.departs(facts)) {
+            row.last_known = Some(Box::new(facts.clone()));
+        }
+    }
+
+    pub(super) fn all_facts(&self) -> impl Iterator<Item = &ObjectBefore> {
+        (self.objects.values())
+            .flat_map(|row| [Some(&row.facts), row.last_known.as_ref()])
+            .flatten()
+            .map(|facts| &**facts)
+    }
+
     pub(super) fn from_witness(
         witness: &TriggerEventWitness,
         pattern: Option<&EventPattern>,
@@ -841,11 +888,7 @@ impl EventBinding {
         row: &EventObjectBinding,
         facts: &ObjectBefore,
     ) -> bool {
-        // CR 608.2h: a battlefield or stack appearance (the cast spell)
-        // keeps its last-known facts once it leaves that zone.
-        row.facts.object == facts.object
-            && matches!(row.facts.zone, Zone::Battlefield | Zone::Stack)
-            && facts.zone == row.facts.zone
+        row.departs(facts)
             && (!witness.looks_back() || role == EventObjectRole::ZoneChangeSuccessor)
     }
 
@@ -2543,8 +2586,8 @@ impl StackKind {
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {
         match self {
-            Self::Triggered { binding, .. } => Ok(binding),
-            _ => Err("event binding outside a triggered invocation".into()),
+            Self::Triggered { binding, .. } | Self::Replacement { binding, .. } => Ok(binding),
+            _ => Err("event binding outside an event's invocation".into()),
         }
     }
 }

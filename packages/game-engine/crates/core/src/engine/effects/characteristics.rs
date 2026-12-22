@@ -928,6 +928,9 @@ fn resolved_effect(
         StackKind::Activated { source_handles, .. }
         | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
         StackKind::Spell => txn.entry(frame.stack_id)?.effect_source_handles.clone(),
+        StackKind::Replacement { .. } => {
+            return Err("a replacement's body creates no lasting effect".into());
+        }
     };
     let target_handles = match kind.bound_objects() {
         EffectObjects::Each(targets) => {
@@ -969,6 +972,9 @@ fn resolved_effect(
             cursor: frame.cursor,
             path: path.to_vec(),
             source_block: block,
+            source_facts: (kind.body().is_some())
+                .then(|| txn.source_facts(entry).map(Box::new))
+                .transpose()?,
         },
         duration: EffectDuration {
             until: until.clone(),

@@ -535,6 +535,14 @@ state_layout! {
         /// stack (CR 608.2m). Keyed by identity; empty between resolutions.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         detached: BTreeMap<StackId, StackInstance>,
+        /// CR 614.6, 615.5: bodies whose event happened in this rule step,
+        /// the first to run first. They start as the step ends.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        replacement_bodies: Vec<StackId>,
+        /// The running bodies with the work each interrupted, the first
+        /// started first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        interrupted: Vec<replacement::body::BodyLevel>,
     }
     knowledge {
         visibility: ViewerSlots,

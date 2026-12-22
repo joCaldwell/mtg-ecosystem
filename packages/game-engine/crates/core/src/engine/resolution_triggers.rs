@@ -306,6 +306,9 @@ impl CreatorProgram {
                 }
             },
             StackKind::Triggered { .. } => Err("a resolution trigger cannot create another".into()),
+            StackKind::Replacement { .. } => {
+                Err("a replacement's body creates no delayed trigger".into())
+            }
         }
     }
 
@@ -2096,7 +2099,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 || CreatorProgram::of(txn, entry)? != row.creator_program
                 // CR 707.10: a copy was never cast or activated, so paid nothing.
                 || (entry.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
-                || !rules.frame.holds(&rules.frames, creator))
+                || !rules.resumes(creator))
         {
             return Err("resolution trigger creator invocation invariant".into());
         }

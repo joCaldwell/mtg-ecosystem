@@ -11,6 +11,7 @@ pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
 pub(in crate::engine) use options::{bound_spend_rule, rider_effect};
 mod query;
+pub(in crate::engine) use query::mana_root;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::CounterMana;

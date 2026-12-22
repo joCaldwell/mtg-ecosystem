@@ -1379,11 +1379,5 @@ fn kernel_charge(txn: &RulesTxn) -> usize {
         Frame::Kernel { task } => stored_history::payload_charge(task),
         _ => 0,
     };
-    txn.state
-        .rules
-        .frames
-        .iter()
-        .fold(charge(&txn.state.rules.frame), |sum, f| {
-            sum.saturating_add(charge(f))
-        })
+    (txn.state.rules.all_frames()).fold(0, |sum, f| sum.saturating_add(charge(f)))
 }

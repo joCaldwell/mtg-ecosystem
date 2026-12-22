@@ -254,6 +254,9 @@ impl Published {
             // token only; the departure itself changes players and objects.
             pending_concessions: _,
             detached,
+            // Empty between rule steps.
+            replacement_bodies: _,
+            interrupted,
         } = &**cold;
         Shared::same(effects, &was.effects)
             && *pending_effects == was.pending_effects
@@ -288,6 +291,7 @@ impl Published {
             && *original_seating == was.original_seating
             && *play_permission_uses == was.play_permission_uses
             && *detached == was.detached
+            && *interrupted == was.interrupted
             && *next_effect_id == was.next_effect_id
             && *next_damage_transaction_id == was.next_damage_transaction_id
             && *next_trigger_id == was.next_trigger_id

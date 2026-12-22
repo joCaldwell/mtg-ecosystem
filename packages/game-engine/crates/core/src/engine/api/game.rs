@@ -319,6 +319,8 @@ impl RulesTxn {
                     commander_returns: BTreeSet::new(),
                     pending_concessions: vec![],
                     detached: BTreeMap::new(),
+                    replacement_bodies: vec![],
+                    interrupted: vec![],
                 }),
             }),
             knowledge: KnowledgeState {

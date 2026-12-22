@@ -228,12 +228,6 @@ pub enum BatchCause {
         kind: face_down::SpecialActionKind,
     },
     ControlReconciliation,
-    /// CR 615.5: `player`'s prevention effect from `source` performs its
-    /// follow-up immediately after preventing damage.
-    PreventionFollowUp {
-        player: PlayerId,
-        source: ObjectId,
-    },
     /// CR 702.94a, 701.20a: `player` revealed `object`, the card just drawn,
     /// as its static `ability` allows.
     RevealAsDrawn {
@@ -258,7 +252,6 @@ impl BatchCause {
             | Self::Instruction { player, .. }
             | Self::SpellCompletion { player, .. }
             | Self::SpecialAction { player, .. }
-            | Self::PreventionFollowUp { player, .. }
             | Self::RevealAsDrawn { player, .. } => Some(*player),
             Self::TriggeredMana { controller, .. } => Some(*controller),
             Self::Setup
@@ -303,7 +296,6 @@ impl BatchCause {
             Self::Departure { .. } => &["800.4a"],
             Self::SpecialAction { .. } => &["116.2b", "701.40b", "702.37e", "702.143a", "708.8"],
             Self::ControlReconciliation => &["110.2", "613.1b", "800.4a", "800.4c"],
-            Self::PreventionFollowUp { .. } => &["615.5"],
             Self::RevealAsDrawn { .. } => &["702.94a", "701.20a"],
             Self::Fixture => &["700.1"],
         };
