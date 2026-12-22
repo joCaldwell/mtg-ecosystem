@@ -146,6 +146,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const where = zone === "exile" ? "face-down card in exile" : `card in ${whose(seat)} ${zone}`;
     subjects.set(card.handle, hidden ? { title: `A ${where}`, hidden } : { title: cards[card.oracle_id]?.name ?? "A card" });
   }
+  const told = new Map<LostRow, Set<string>>();
   function lose(at: At, reason: string, source: string | null = null) {
     const subject = typeof at === "object" && "card" in at ? subjects.get(at.card) ?? { title: "A card" } : null;
     const text = subject?.title ?? (typeof at === "object" && "player" in at ? seatNames(seatOf(at.player)) : "The table");
@@ -153,8 +154,10 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     // Before the player agrees, a card they can't see stays unnamed, and so does what named it.
     const named = source && !subject?.hidden ? cards[source]?.name ?? null : null, from = named === title ? null : named;
     const same = rows.find((row) => row.title === title && row.reason === reason && row.source === from);
-    if (same) same.count++;
-    else rows.push({ title, reason, source: from, count: 1 });
+    const row = same ?? { title, reason, source: from, count: 0 }, about = told.get(row) ?? new Set();
+    if (!same) rows.push(row);
+    // Two effects lost on one card are one row of one card.
+    row.count = told.set(row, about.add(JSON.stringify(at))).get(row)!.size;
   }
   for (const { at, kind, source, ...rest } of dropped) {
     nothingLeft(rest);
