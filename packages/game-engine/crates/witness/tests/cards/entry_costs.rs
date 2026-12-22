@@ -7,6 +7,7 @@ const WOODREADERS: &str = record!("a4555bd2-be42-442a-8ead-3398318e91c5");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const GARY: &str = record!("d9af0da0-5e10-40c5-afb2-3f44c016b927");
 const MARSHALS_ANTHEM: &str = record!("41fb2b0e-d0a0-4e47-a6f3-fc9860ade65a");
+const BATROC: &str = record!("ebbea7a7-c990-43fa-8f67-a5da17fbbb10");
 const MOGIS: &str = record!("7a8bfc6b-0a24-42ad-a2c5-ac8d29d4c1b9");
 
 #[test]
@@ -39,6 +40,20 @@ fn linked_entry_payments_copies_and_reanimation() {
             "0H Marshal's Anthem; 0B Plains*4; 0G Grizzly Bears",
             "cast 0; add_cost -; pay 1..=4; pass 4; req; chk reason=0:Priority; chk stack=1; recover; settle_stack",
             "zone 0=B; zone 5=G0",
+        ),
+        (
+            "batroc kicked twice deals his power with the counters to each of two targets",
+            &[BATROC],
+            "any; 0H Batroc the Leaper; 0B Mountain*6; 1B Vampire Nighthawk; libs Island*2",
+            "cast 0; add_cost kicker,kicker; pay 1..=6; to_choice; chk offer_slot 0=0..2; t p1,7; recover; settle",
+            "pt 0=4/4; life 1=36; zone 7=G1",
+        ),
+        (
+            "CR 603.3d: unkicked batroc has no target to choose and deals no damage",
+            &[BATROC],
+            "any; 0H Batroc the Leaper; 0B Mountain*2; 1B Grizzly Bears; libs Island*2",
+            "cast 0; add_cost -; pay 1,2; pass 4; req; chk reason=0:Priority; recover; settle",
+            "pt 0=2/2; life 1=40; zone 3=B",
         ),
         (
             "jin-gitaxias copying kicked skyclave relic creates tapped token copies for both",
