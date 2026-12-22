@@ -202,42 +202,45 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
     const CALLIGRAPHER: &str = record!("ee7ebbc1-2f9e-4867-a522-424869b6d772");
     const VAULT: &str = record!("7acd7ef5-0e26-436d-962a-1a391f81c2e8");
     const RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
-    const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
 
     // Seat 0's Bears attack `at` (seat 1's Jace is `None`), `script` runs over the trigger.
     let combat = |watcher: &str, record, at: [Option<u8>; 2], script: &str| {
         let mut g = setup(
-            &[record, JACE, VAULT, RIPPLE, BOLT],
+            &[record, JACE, VAULT, RIPPLE],
             &format!(
                 "step=BeginCombat; life 2=43; 1B {watcher}; 1B Jace Beleren; 0B Grizzly Bears*2; \
                  0B Perilous Vault; 0H Reality Ripple; 0H Lightning Bolt; 0B Island*5; 0B Mountain; libs Island*6"
             ),
         );
-        let jace = g.obj(1);
+        let [jace, b0, b1] = [1, 2, 3].map(|i| g.obj(i));
         let to = |seat: Option<u8>| match seat {
             Some(n) => Candidate::Player {
                 player: PlayerId(n),
             },
             None => Candidate::Object { object: jace },
         };
-        declare(&mut g, &[(g.obj(2), to(at[0])), (g.obj(3), to(at[1]))]);
+        declare(&mut g, &[(b0, to(at[0])), (b1, to(at[1]))]);
         exec(&mut g, script);
         g
     };
-    let (exile_all, phase_out) = ("use 4 pay=7,8,9,10,11 check", "play 5 t=2 pay=7,8 check");
+    let phase_out = "play 5 t=2 pay=7,8 check";
     let mangara = "Mangara, the Diplomat";
     // The attackers and Jace leave together: each still counts by what it was attacking.
-    combat(
+    let mut g = combat(
         mangara,
         MANGARA,
         [None, Some(1)],
-        &format!("{exile_all}; settle; chk zone 2=E; chk hand 1=1"),
+        "use 4 pay=7,8,9,10,11 prio; pass 4; req; chk zone 1=E; chk zone 2=E; chk stack=1; restore",
     );
+    let mut forgotten = g.fork();
+    forgotten.state.rules.departed_facts.clear();
+    assert!(forgotten.validate_state().is_err());
+    exec(&mut g, "settle; chk hand 1=1");
     combat(
         mangara,
         MANGARA,
         [None, Some(1)],
-        "concede 0; restore; settle; chk hand 1=1",
+        "req; chk stack=1; concede 0; restore; settle; chk hand 1=1",
     );
     combat(
         mangara,
