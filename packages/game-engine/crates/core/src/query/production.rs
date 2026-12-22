@@ -136,6 +136,8 @@ pub(crate) fn static_interference(
                 | ReplacedEvent::Damage(_)
                 | ReplacedEvent::DrawCard { .. }
                 | ReplacedEvent::GainLife { .. }
+                | ReplacedEvent::LoseLife { .. }
+                | ReplacedEvent::Mill { .. }
                 | ReplacedEvent::PutCounters { .. }
                 | ReplacedEvent::CreateTokens { .. } => false,
             },
@@ -240,6 +242,7 @@ pub(crate) fn static_interference(
         | StaticEffect::EntersDesignated { .. }
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
+        | StaticEffect::GiveToEnter { .. }
         | StaticEffect::EntersWithCounters { .. }
         | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
         StaticEffect::DefinePowerToughness { .. } => own && reads_pt,
@@ -658,6 +661,8 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::BecomesBlocked { .. }
         | EventPattern::BlockingPair { .. }
         | EventPattern::IsDealtDamage { .. }
+        | EventPattern::DamagePrevented { .. }
+        | EventPattern::Spared { .. }
         | EventPattern::StepBegins { .. }
         | EventPattern::DealsDamage { .. } => false,
     })

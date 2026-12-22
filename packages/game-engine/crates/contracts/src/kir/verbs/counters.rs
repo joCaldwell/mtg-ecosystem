@@ -222,4 +222,20 @@ impl PlayerCounterKind {
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
+
+    pub fn counter(self) -> CounterKind {
+        CounterKind::Named {
+            name: self.name().into(),
+        }
+    }
+}
+
+impl CounterKind {
+    /// CR 122.1: the kind as one a player gets.
+    pub fn of_player(&self) -> Option<PlayerCounterKind> {
+        match self {
+            Self::Named { name } => PlayerCounterKind::named(name),
+            _ => None,
+        }
+    }
 }

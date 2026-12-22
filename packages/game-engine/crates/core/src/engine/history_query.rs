@@ -1391,8 +1391,11 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
         }
     }
     for (binding, _) in action_placements.values() {
-        if !rules.frames.iter().chain(std::iter::once(&rules.frame)).any(|frame|
-           matches!(frame, Frame::Kernel {task} if task.pending_action()==Some(*binding))) {return Err(invalid());}
+        if !rules.all_frames().any(
+            |frame| matches!(frame, Frame::Kernel {task} if task.pending_action()==Some(*binding)),
+        ) {
+            return Err(invalid());
+        }
     }
     if counter_placements.values().any(|((change, ..), players)| {
         !players.iter().copied().eq(change.placed_by.iter().copied())

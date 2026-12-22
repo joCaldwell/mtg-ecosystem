@@ -1,0 +1,221 @@
+//! CR 614.12a, 614.13: "If this would enter, [discard or sacrifice something]
+//! instead. If you do, put it onto the battlefield. If you don't, put it into
+//! its owner's graveyard." What is given leaves in a batch of its own, right
+//! before the entry it pays for.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use battlefield_entry::{CopyAdditions, EntryCopy, EntryModifiers};
+
+/// An entry whose gift has been given, until the entry itself applies.
+#[derive(Clone)]
+pub struct SettledEntry {
+    /// The moved object, or the token being created.
+    object: ObjectId,
+    /// The entrant as the copy it enters as; that is asked only once.
+    entrant: Object,
+    copied: Option<CopyAdditions>,
+    given: Vec<ObjectId>,
+    /// What gives them, until it is committed.
+    gift: Vec<ProposedEvent>,
+    /// `false`: too little was given, so it goes to the graveyard.
+    pub(in crate::engine) paid: bool,
+}
+
+impl SettledEntry {
+    /// Gives `entering` the copied values it settled with.
+    pub(in crate::engine) fn enter(self, entering: &mut Object) -> Option<CopyAdditions> {
+        entering.copy = self.entrant.copy;
+        entering.copy_ends = self.entrant.copy_ends;
+        if self.entrant.attached_to != entering.attached_to {
+            entering.attached_to = self.entrant.attached_to;
+            entering.attachment_timestamp = entering.battlefield_entry_timestamp;
+        }
+        self.copied
+    }
+}
+
+/// The settled entry of `object`, used up.
+pub(in crate::engine) fn take(txn: &mut RulesTxn, object: ObjectId) -> Option<SettledEntry> {
+    let settled = &mut txn.settled_entries;
+    let index = settled.iter().position(|entry| entry.object == object)?;
+    Some(settled.remove(index))
+}
+
+/// Whether a permanent with these values may be asked for a gift as it
+/// enters, also by what it enters as a copy of.
+pub(in crate::engine) fn may_ask(definition: &Definition) -> bool {
+    definition.static_abilities.iter().any(|ability| {
+        matches!(
+            ability.effect,
+            StaticEffect::GiveToEnter { .. } | StaticEffect::EnterAsCopy { .. }
+        )
+    })
+}
+
+/// Settles `entrant`, already the copy it enters as: what it is given, if it
+/// has such an ability as it would exist on the battlefield (CR 614.12).
+/// Nothing in `leaving` can be given: CR 614.13a excludes the entrant and
+/// each object that enters or leaves with it.
+pub(in crate::engine) fn settle(
+    txn: &RulesTxn,
+    (object, entrant): (ObjectId, &Object),
+    token: Option<&tokens::TokenIdentity>,
+    copied: Option<CopyAdditions>,
+    leaving: &[ObjectId],
+) -> Result<SettledEntry, RuleError> {
+    let mut settled = SettledEntry {
+        object,
+        entrant: entrant.clone(),
+        copied,
+        given: vec![],
+        gift: vec![],
+        paid: true,
+    };
+    let definition = battlefield_entry::entry_definition(txn, entrant, token)?;
+    let Some((cost, optional)) =
+        definition
+            .static_abilities
+            .iter()
+            .find_map(|ability| match &ability.effect {
+                StaticEffect::GiveToEnter { cost, optional } => Some((cost, *optional)),
+                _ => None,
+            })
+    else {
+        return Ok(settled);
+    };
+    let player = entrant.controller;
+    if !txn.is_live(player)
+        || txn
+            .prospective_entry(entrant, token)?
+            .printed_abilities_lost
+    {
+        return Ok(settled);
+    }
+    let required = cost
+        .fixed_count()
+        .ok_or("an entry gift has a fixed count")? as usize;
+    let mut objects = txn.eligible_cost_objects(player, entrant.id, cost, false, true)?;
+    objects.retain(|id| {
+        id.card != object.card
+            && !leaving.contains(id)
+            && !txn.settled_entries.iter().any(|e| e.given.contains(id))
+    });
+    objects.sort();
+    // CR 609.3: a player who must give more than there is gives all of it.
+    // CR 400.2: a "may" is asked even with nothing to give.
+    settled.given = if !optional && objects.len() <= required {
+        objects
+    } else {
+        let question = kir::EntryQuestion::Give {
+            entrant: object,
+            objects,
+            cost: cost.clone(),
+            optional,
+        };
+        match txn.token_entry_answer(object, player, question)? {
+            kir::EntryAnswer::Give { objects } => objects,
+            _ => return Err("expected an entry gift".into()),
+        }
+    };
+    settled.paid = settled.given.len() == required;
+    settled.gift = settled
+        .given
+        .iter()
+        .map(|&id| activation_payment::object_cost_event(txn, player, id, cost.action, None))
+        .collect::<Result<_, _>>()?;
+    Ok(settled)
+}
+
+/// Settles every card `events` moves onto the battlefield and commits what
+/// their controllers give.
+pub(super) fn settle_moves(
+    txn: &mut RulesTxn,
+    cause: &BatchCause,
+    events: &[&ProposedEvent],
+    authority: BatchAuthority<'_>,
+) -> Result<(), String> {
+    let mut entrants = vec![];
+    let mut moving = vec![];
+    for event in events {
+        if let ProposedEvent::Move {
+            object,
+            destination,
+        } = event
+        {
+            moving.push(*object);
+            if *destination == Zone::Battlefield {
+                entrants.push(*object);
+            }
+        }
+    }
+    for object in entrants {
+        let current = txn.current(object)?.clone();
+        let owner = txn.state.rules.cards[&object.card].owner;
+        let (intended, modifiers) = entry_terms(authority, object, Zone::Battlefield);
+        let to = Zone::Battlefield;
+        let mut entrant =
+            move_draft::move_draft(txn, &current, owner, to, (intended, false), &modifiers)?;
+        if !may_ask(battlefield_entry::entry_definition(txn, &entrant, None)?) {
+            continue;
+        }
+        let entered = txn.enter_as_copy(object, &mut entrant, None);
+        let EntryCopy::Entered(copied) = txn.defer_replacement(entered)? else {
+            continue;
+        };
+        let entry = settle(txn, (object, &entrant), None, copied, &moving);
+        let entry = txn.defer_replacement(entry)?;
+        txn.settled_entries.push(entry);
+    }
+    give(txn, cause)
+}
+
+/// Commits the gifts of every settled entry as one event.
+pub(in crate::engine) fn give(txn: &mut RulesTxn, cause: &BatchCause) -> Result<(), String> {
+    let occurrences: Vec<_> = txn
+        .settled_entries
+        .iter_mut()
+        .flat_map(|entry| std::mem::take(&mut entry.gift))
+        .collect();
+    if !occurrences.is_empty() {
+        let group = EventGroup::Simultaneous { occurrences };
+        txn.commit_batch(cause.clone(), group)?;
+    }
+    Ok(())
+}
+
+/// CR 110.2a, 712.8: who a moved object enters under, with which face, and
+/// how its batch changes the entry.
+pub(super) fn entry_terms(
+    authority: BatchAuthority<'_>,
+    object: ObjectId,
+    destination: Zone,
+) -> (Option<(PlayerId, CardFace)>, EntryModifiers<'_>) {
+    let intended = match authority {
+        BatchAuthority::SpellToStack { player, face, .. } => Some((player, face)),
+        BatchAuthority::BattlefieldEntry {
+            land: Some((source, player, face)),
+            ..
+        } if source == object && destination == Zone::Battlefield => Some((player, face)),
+        _ => None,
+    };
+    let entry = if matches!(destination, Zone::Battlefield | Zone::Exile) {
+        entry_override(authority.entry_overrides(), object)
+    } else {
+        EntryOverride::default()
+    };
+    let intended = entry
+        .controller
+        .map(|player| (player, object.face))
+        .or(intended);
+    let modifiers = EntryModifiers {
+        tapped: entry.tapped,
+        counters: entry.counters,
+        accepted: entry.accepted,
+        attached_to: entry.attached_to,
+        resolving_spell: authority.resolving_spell(object),
+        attacking: entry.attacking,
+        face_down: entry.face_down,
+        exiled_face_down: entry.exiled_face_down,
+    };
+    (intended, modifiers)
+}

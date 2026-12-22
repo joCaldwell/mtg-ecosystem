@@ -16,8 +16,9 @@ pub(super) fn counted_set(
         }) => ZoneExpr::Battlefield,
         // CR 402.3: the number of cards in a player's hand is public; the
         // cards' characteristics are not, so only the unfiltered count reads.
+        // CR 401.3: so is the number of cards in a library.
         Some(ast::ZoneRef {
-            zone: ast::Zone::Hand,
+            zone: zone @ (ast::Zone::Hand | ast::Zone::Library),
             depth: None,
             position: None,
             owner,
@@ -30,9 +31,11 @@ pub(super) fn counted_set(
             {
                 return Err(gap("conditional:hand"));
             }
+            let of = PlayerExpr::static_controller();
             return Ok(SetExpr::Matching {
-                zone: ZoneExpr::Hand {
-                    of: PlayerExpr::static_controller(),
+                zone: match zone {
+                    ast::Zone::Hand => ZoneExpr::Hand { of },
+                    _ => ZoneExpr::Library { of },
                 },
                 filter: Pred::default(),
             });

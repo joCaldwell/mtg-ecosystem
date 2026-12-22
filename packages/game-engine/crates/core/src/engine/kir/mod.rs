@@ -344,12 +344,6 @@ fn execute_kernel(
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        Verb::Move {
-            what: SetExpr::One {
-                object: Ref::Source,
-            },
-            to: Destination::BattlefieldWithEffects { .. },
-        } => txn.move_graveyard_source_to_battlefield(frame, source_block),
         _ => Err("kernel verb has no audited executor".into()),
     }
 }
@@ -776,7 +770,7 @@ pub(super) fn frame_history(
                 .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
                 .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
         ),
-        StackKind::Activated { .. } => (None, None, None),
+        StackKind::Activated { .. } | StackKind::Replacement { .. } => (None, None, None),
     };
     txn.read_history(
         query,

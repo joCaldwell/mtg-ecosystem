@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Destination, EventChange, MoveCause, ObjectDesignation, Pred, ReplacedEvent, Replacement,
-    Scope, StaticRule, ZoneExpr,
+    Destination, EventChange, MoveCause, ObjectDesignation, Pred, ReplacedEvent, ReplacedKind,
+    Replacement, Scope, StaticRule, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +39,10 @@ pub struct MoveCandidate {
     pub destination: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     printed: Option<PrintedStatic>,
+    /// CR 614.6: its effect does more than move the object, so no other
+    /// effect with this destination gives the same outcome.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    body: bool,
 }
 
 impl MoveOffer {
@@ -85,9 +89,6 @@ impl MoveOffer {
 pub(super) const COMMANDER: ReplacementKey = ReplacementKey::Rule {
     rule: MoveRule::Commander,
 };
-const EXILE_ON_LEAVE: ReplacementKey = ReplacementKey::Rule {
-    rule: MoveRule::ExileOnLeave,
-};
 const FINALITY: ReplacementKey = ReplacementKey::Rule {
     rule: MoveRule::Finality,
 };
@@ -104,7 +105,7 @@ impl MoveCandidate {
         (group, source, self.printed, self.key)
     }
 
-    pub(super) fn option<S: mtg_view::Space>(self) -> ReplacementOption<S> {
+    pub(super) fn option(self) -> ReplacementOption<Rules> {
         ReplacementOption::Move {
             destination: self.destination,
             grants_play: matches!(
@@ -113,7 +114,24 @@ impl MoveCandidate {
                     rule: MoveRule::Adventure { .. }
                 }
             ),
+            effect: match self.key {
+                ReplacementKey::Effect { effect } => Some(effect),
+                ReplacementKey::Rule { .. } => None,
+            },
         }
+    }
+
+    /// CR 616.1e: whether choosing either gives the same outcome.
+    fn same_outcome(&self, other: &Self) -> bool {
+        let outcome = |candidate: &Self| match candidate.option() {
+            ReplacementOption::Move {
+                destination,
+                grants_play,
+                ..
+            } => Some((destination, grants_play)),
+            _ => None,
+        };
+        !self.body && !other.body && outcome(self) == outcome(other)
     }
 }
 
@@ -149,6 +167,7 @@ pub(super) fn settle_subject(
         entrant,
         |proposed, entrant| move_candidates(txn, subject, owner, proposed, entrant, context),
         |chooser, offer| txn.replacement_answer(request(txn, chooser, subject, offer)),
+        body::lineage(txn),
     )
 }
 
@@ -182,6 +201,7 @@ pub(super) fn commander_consent(
         key: COMMANDER,
         destination: Zone::Command { owner },
         printed: None,
+        body: false,
     }];
     match txn.replacement_answer(request(txn, owner, permanent, offer))? {
         ReplacementAnswer::Move { key } => Ok(key.is_some()),
@@ -293,6 +313,7 @@ fn settle_proposal(
     entry: Option<&Object>,
     mut applicable: impl FnMut(Zone, Option<&Object>) -> Result<Vec<MoveCandidate>, String>,
     mut answer: impl FnMut(PlayerId, MoveOffer) -> Result<ReplacementAnswer, RuleError>,
+    lineage: &[ReplacementKey],
 ) -> Result<Option<ZoneRedirect>, RuleError> {
     loop {
         // CR 614.12: a battlefield proposal reads the incoming draft, not
@@ -309,7 +330,7 @@ fn settle_proposal(
             if candidate.key == COMMANDER {
                 !offer.commander_declined
             } else {
-                !offer.applied.contains(&candidate.key)
+                !offer.applied.contains(&candidate.key) && !lineage.contains(&candidate.key)
             }
         });
         candidates.sort_by_key(MoveCandidate::order);
@@ -320,7 +341,7 @@ fn settle_proposal(
         for candidate in candidates {
             if !options
                 .iter()
-                .any(|other: &MoveCandidate| other.option::<Rules>() == candidate.option::<Rules>())
+                .any(|other: &MoveCandidate| other.same_outcome(&candidate))
             {
                 options.push(candidate);
             }
@@ -402,6 +423,7 @@ fn move_candidates(
             key: ReplacementKey::Rule { rule },
             destination,
             printed: None,
+            body: false,
         });
     };
     let to_graveyard = matches!(destination, Zone::Graveyard { .. });
@@ -451,14 +473,6 @@ fn move_candidates(
             }
         }
     }
-    if subject.zone == Zone::Battlefield
-        && subject.exile_on_leave
-        && !matches!(destination, Zone::Battlefield | Zone::Exile)
-    {
-        // CR 702.84a, 616.2: a proposal redirected to command still
-        // counts as leaving for a destination other than exile.
-        add(MoveRule::ExileOnLeave, Zone::Exile);
-    }
     // CR 122.1h: one or more finality counters create a single effect.
     if subject.zone == Zone::Battlefield
         && to_graveyard
@@ -478,158 +492,293 @@ fn move_candidates(
     {
         add(MoveRule::Commander, Zone::Command { owner });
     }
-    if subject.zone == Zone::Battlefield && to_graveyard {
-        for effect in &txn.state.rules.effects {
-            let moves = matches!(
-                &effect.kind,
-                ResolvedEffectKind::Replacement { replacement, .. }
-                    if matches!(replacement.event, ReplacedEvent::Move { .. })
-            );
-            if moves && {
-                let mut before = txn.object_before(subject.id)?;
-                before.merged.clone_from(&subject.merged);
-                installed_move_matches(txn, effect, &before, destination)?
-            } {
-                rules.push(MoveCandidate {
-                    key: ReplacementKey::Effect {
-                        effect: EffectKey::Resolved { id: effect.id },
-                    },
-                    destination: Zone::Exile,
-                    printed: None,
-                });
-            }
+    let mover = Mover::live(txn, subject, owner, context, entrant);
+    for (effect, replacement, bound) in installed_replacements(txn) {
+        let key = EffectKey::Resolved { id: effect.id };
+        if mover.meets_installed(effect, replacement, bound, destination)? {
+            rules.push(MoveCandidate {
+                key: ReplacementKey::Effect { effect: key },
+                destination: instead(replacement, owner)?,
+                printed: None,
+                body: replacement.then.is_some(),
+            });
         }
     }
-    if destination != Zone::Exile {
-        printed_moves(
-            txn,
-            subject,
-            destination,
-            entrant,
-            context.discard,
-            &mut rules,
-        )?;
-    }
+    printed_moves(&mover, subject, destination, entrant, &mut rules)?;
     Ok(rules)
 }
 
+/// CR 113.6, 614.1a: the static abilities that replace the move, the
+/// object's own first: those may function in any zone.
 fn printed_moves(
-    txn: &RulesTxn,
+    mover: &Mover<'_>,
     subject: &Object,
     destination: Zone,
     entrant: Option<&Object>,
-    discard: bool,
     rules: &mut Vec<MoveCandidate>,
 ) -> Result<(), String> {
-    // CR 113.6, 614.1a: the own-object rule may function in any zone.
-    // The external rules in this slice function only on the battlefield.
-    // Coalesce the two enumerations when the subject is itself a source.
-    let external = matches!(destination, Zone::Graveyard { .. });
-    let sources = std::iter::once(subject).chain(
-        txn.battlefield_static_sources(None)
-            .filter(|source| external && source.id != subject.id),
-    );
-    let token = txn.state.rules.tokens.get(&subject.id.card);
-    let is_token = if subject.zone == Zone::Battlefield {
-        txn.is_token_card(subject.components())
-    } else {
-        token.is_some_and(|token| token.is_token(subject))
+    // The checker admits only a static that replaces a move to a graveyard or
+    // an entry.
+    if !matches!(destination, Zone::Graveyard { .. } | Zone::Battlefield) {
+        return Ok(());
+    }
+    let txn = mover.txn;
+    let mut add = |source: ObjectId, index: u32, replacement: &Replacement| {
+        let (key, ability) = txn.static_origin(source, index)?;
+        rules.push(MoveCandidate {
+            key: ReplacementKey::static_ability(source, index),
+            destination: instead(replacement, mover.owner)?,
+            printed: Some(PrintedStatic { key, ability }),
+            body: replacement.then.is_some(),
+        });
+        Ok::<_, String>(())
     };
-    for source in sources {
-        // CR 614.12, 708.3: the entrant's own rules are those it would
-        // have on the battlefield; a face-down draft has none.
-        let own_entry = entrant.filter(|_| source.id == subject.id);
-        let abilities = &match own_entry {
-            Some(draft) => battlefield_entry::entry_definition(txn, draft, None)?,
-            None => txn.copiable_definition(source.id)?,
-        }
-        .static_abilities;
-        for (index, ability) in abilities.iter().enumerate() {
-            let Some((affects, instead)) =
-                printed_move(ability, subject.zone, destination, discard)
-            else {
-                continue;
-            };
-            let matches = match affects {
-                Scope::Source => source.id == subject.id,
-                Scope::Matching {
-                    filter,
-                    member: None,
-                    zone: ZoneExpr::Battlefield,
-                } if source.present_on_battlefield()
-                    && (token.is_none() || is_token || subject.zone == Zone::Battlefield) =>
-                {
-                    matches_subject(
-                        filter,
-                        &MoveSubjectFacts::Live {
-                            txn,
-                            subject,
-                            token: is_token,
-                        },
-                        source.controller,
-                    )?
-                }
-                _ => false,
-            };
-            if matches
-                && !match own_entry {
-                    Some(draft) => battlefield_entry::entry_preview(txn, draft, None)?
-                        .printed_abilities_lost(draft.id)?,
-                    None => txn.printed_abilities_lost(source.id)?,
-                }
-            {
-                let index = u32::try_from(index).map_err(|_| "static ability index")?;
-                let (key, ability) = txn.static_origin(source.id, index)?;
-                rules.push(MoveCandidate {
-                    key: ReplacementKey::static_ability(source.id, index),
-                    destination: instead,
-                    printed: Some(PrintedStatic { key, ability }),
-                });
+    // CR 614.12, 708.3: the entrant's own rules are those it would have on
+    // the battlefield; a face-down draft has none.
+    let own = match entrant {
+        Some(draft) => battlefield_entry::entry_definition(txn, draft, None)?,
+        None => txn.copiable_definition(subject.id)?,
+    };
+    for (index, ability) in (0u32..).zip(&own.static_abilities) {
+        let StaticEffect::Rule {
+            rule: StaticRule::Replacement { replacement },
+            condition: None,
+        } = &ability.effect
+        else {
+            continue;
+        };
+        let watched = mover.proposed(replacement, Some(subject.controller), destination);
+        if matches!(watched, Some((Scope::Source, _)))
+            && !match entrant {
+                Some(draft) => battlefield_entry::entry_preview(txn, draft, None)?
+                    .printed_abilities_lost(draft.id)?,
+                None => txn.printed_abilities_lost(subject.id)?,
             }
+        {
+            add(subject.id, index, replacement)?;
+        }
+    }
+    for live in live_replacements(txn, &[ReplacedKind::Move])? {
+        let own = matches!(&live.replacement.event, ReplacedEvent::Move { object, .. } if *object == Scope::Source);
+        if !own && mover.meets_static(live.replacement, Some(live.holder), destination)? {
+            add(live.source, live.ability, live.replacement)?;
         }
     }
     Ok(())
 }
 
-fn printed_move(
-    ability: &StaticAbility,
-    origin: Zone,
-    destination: Zone,
+/// Where a move effect puts the object of `owner`.
+fn instead(replacement: &Replacement, owner: PlayerId) -> Result<Zone, String> {
+    let EventChange::Destination { to, .. } = &replacement.change else {
+        return Err("a move replacement changes the destination".into());
+    };
+    Ok(match to {
+        Destination::Exile { .. } => Zone::Exile,
+        Destination::OwnerHand => Zone::Hand { owner },
+        Destination::OwnerLibraryTop => Zone::Library { owner },
+        Destination::Battlefield { .. } => Zone::Battlefield,
+        _ => return Err("unchecked move replacement destination".into()),
+    })
+}
+
+/// The object whose move is proposed, live or as a paid cost froze it.
+struct Mover<'a> {
+    txn: &'a RulesTxn,
+    object: ObjectId,
+    zone: Zone,
+    owner: PlayerId,
     discard: bool,
-) -> Option<(&Scope, Zone)> {
-    let StaticEffect::Rule {
-        rule: StaticRule::Replacement { replacement },
-        condition: None,
-    } = &ability.effect
-    else {
-        return None;
-    };
-    let Replacement {
-        event:
-            ReplacedEvent::Move {
-                object,
-                from,
-                to,
-                cause,
+    /// CR 609.1: whose spell or ability moves it as an effect, not a cost.
+    effect_of: Option<PlayerId>,
+    /// CR 614.12: the permanent it would be, while it would enter.
+    entrant: Option<&'a Object>,
+    facts: MoveSubjectFacts<'a>,
+    /// CR 611.2c, 614.6: the permanent immediately before the move, read
+    /// once an effect asks.
+    before: std::cell::OnceCell<ObjectBefore>,
+}
+
+impl<'a> Mover<'a> {
+    fn live(
+        txn: &'a RulesTxn,
+        subject: &'a Object,
+        owner: PlayerId,
+        context: MoveContext<'_>,
+        entrant: Option<&'a Object>,
+    ) -> Self {
+        Self {
+            txn,
+            object: subject.id,
+            zone: subject.zone,
+            owner,
+            discard: context.discard,
+            effect_of: context.effect_of,
+            entrant,
+            facts: MoveSubjectFacts::live(txn, subject),
+            before: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn paid(txn: &'a RulesTxn, before: &'a ObjectBefore, discard: bool) -> Self {
+        let token = txn.is_token_card(before.components());
+        Self {
+            txn,
+            object: before.object,
+            zone: before.zone,
+            owner: before.owner,
+            discard,
+            effect_of: None,
+            entrant: None,
+            facts: MoveSubjectFacts::Before { before, token },
+            before: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// CR 603.10a: whether the permanent fit `filter` as it last existed.
+    /// CR 731.3e reaches a permanent's cards only through "a card".
+    fn last_existed(&self, filter: &Pred, holder: effects::Holder<'_>) -> Result<bool, String> {
+        let before = match &self.facts {
+            MoveSubjectFacts::Before { before, .. } => before,
+            MoveSubjectFacts::Live { .. } => match self.before.get() {
+                Some(before) => before,
+                None => {
+                    let before = self.txn.object_before(self.object)?;
+                    self.before.get_or_init(|| before)
+                }
             },
-        change: EventChange::Destination {
-            to: Destination::Exile { .. },
-        },
-        ..
-    } = replacement
-    else {
-        return None;
-    };
-    // CR 702.35a: a discard-caused rule functions in hand and replaces only
-    // a discard.
-    let caused = match cause {
-        None => true,
-        Some(MoveCause::Discard) => discard && matches!(origin, Zone::Hand { .. }),
-    };
-    (caused
-        && from.as_ref().is_none_or(|zone| zone_matches(origin, zone))
-        && zone_matches(destination, to))
-    .then_some((object, Zone::Exile))
+        };
+        self.txn.declaration_predicate(
+            filter,
+            holder,
+            &before.restored_object(),
+            &before.characteristics,
+            &before.keywords,
+        )
+    }
+
+    /// CR 614.1a: the objects a move effect watches and where from, if its
+    /// zones and cause fit a move to `to`. `you`: its controller, none once
+    /// its source has left.
+    fn proposed<'r>(
+        &self,
+        replacement: &'r Replacement,
+        you: Option<PlayerId>,
+        to: Zone,
+    ) -> Option<(&'r Scope, Option<&'r ZoneExpr>)> {
+        let ReplacedEvent::Move {
+            object,
+            from,
+            to: watched,
+            cause,
+        } = &replacement.event
+        else {
+            return None;
+        };
+        // CR 702.35a: a discard-caused rule functions in hand and replaces
+        // only a discard.
+        let caused = match cause {
+            None => true,
+            Some(MoveCause::Discard { by }) => {
+                self.discard
+                    && matches!(self.zone, Zone::Hand { .. })
+                    && by.as_ref().is_none_or(|by| {
+                        (self.effect_of).is_some_and(|of| {
+                            you.is_none_or(|you| self.txn.static_player(by, you, of))
+                        })
+                    })
+            }
+            // CR 608.3, 707.10: only a resolving spell enters from the stack,
+            // and a copy of a spell was never cast.
+            Some(MoveCause::NotCast) => {
+                self.zone != Zone::Stack
+                    || (self.txn.state.rules.tokens).contains_key(&self.object.card)
+            }
+        };
+        let fits = |zone, expr: &ZoneExpr| match (zone, expr) {
+            (Zone::Battlefield, ZoneExpr::Battlefield)
+            | (Zone::Exile, ZoneExpr::Exile)
+            | (Zone::Graveyard { .. }, ZoneExpr::Graveyards)
+            | (Zone::Stack, ZoneExpr::Stack) => true,
+            (Zone::Graveyard { owner }, ZoneExpr::Graveyard { of }) => {
+                you.is_none_or(|you| self.txn.static_player(of, you, owner))
+            }
+            _ => false,
+        };
+        let from = from.as_ref();
+        let arrives = match watched {
+            Some(watched) => fits(to, watched),
+            // CR 702.84a, 616.2: "anywhere else", wherever another effect
+            // already sends it.
+            None => !matches!(to, Zone::Battlefield | Zone::Exile),
+        };
+        (caused && from.is_none_or(|from| fits(self.zone, from)) && arrives)
+            .then_some((object, from))
+    }
+
+    /// Whether another permanent's static ability replaces the move to `to`.
+    /// `holder`: that permanent, none if it has left since (CR 113.7a); what
+    /// the ability said about its controller is then taken as read.
+    fn meets_static(
+        &self,
+        replacement: &Replacement,
+        holder: Option<&Object>,
+        to: Zone,
+    ) -> Result<bool, String> {
+        let you = holder.map(|holder| holder.controller);
+        let Some((
+            Scope::Matching {
+                filter,
+                member: None,
+                zone: ZoneExpr::Battlefield,
+            },
+            from,
+        )) = self.proposed(replacement, you, to)
+        else {
+            return Ok(false);
+        };
+        match (from, holder) {
+            (Some(ZoneExpr::Battlefield), None) => Ok(true),
+            (Some(ZoneExpr::Battlefield), Some(holder)) => {
+                self.last_existed(filter, effects::Holder::of(holder))
+            }
+            _ => self.fits(filter),
+        }
+    }
+
+    /// CR 400.6, 614.12: whether the card or token fits `filter`: where it
+    /// is, or as it would be on the battlefield if it would enter.
+    fn fits(&self, filter: &Pred) -> Result<bool, String> {
+        let Some(entrant) = self.entrant else {
+            return Ok(self.facts.card_or_token() && matches_subject(filter, &self.facts)?);
+        };
+        let preview = battlefield_entry::entry_preview(self.txn, entrant, None)?;
+        matches_subject(filter, &MoveSubjectFacts::live(&preview, entrant))
+    }
+
+    /// CR 611.2c: whether an installed effect replaces the move to `to`: of
+    /// the objects its instruction named, then the rest of what it says
+    /// about them.
+    fn meets_installed(
+        &self,
+        effect: &effects::ResolvedEffect,
+        replacement: &Replacement,
+        bound: &Bindings,
+        to: Zone,
+    ) -> Result<bool, String> {
+        let you = effect.origin.controller;
+        let Some((object, from)) = self.proposed(replacement, Some(you), to) else {
+            return Ok(false);
+        };
+        let filter = match object.named() {
+            Some((of, _)) if !bound.names(of, self.object) => return Ok(false),
+            Some((_, rest)) => std::borrow::Cow::Owned(Pred(rest.to_vec())),
+            None => object.filter().ok_or("unbound move replacement")?,
+        };
+        if from.is_none() {
+            return self.fits(&filter);
+        }
+        self.last_existed(&filter, effects::Holder::resolved(you))
+    }
 }
 
 /// CR 614.6, 701.9: the chosen cost retains its settled move. An external
@@ -644,171 +793,98 @@ pub(in crate::engine) fn paid_move_destination(
     let Some(redirect) = &movement.redirect else {
         return Ok(movement.destination == proposed);
     };
-    if redirect.proposed_destination != proposed
-        || redirect.destination == proposed
-        || redirect.destination != movement.destination
-    {
+    if redirect.proposed_destination != proposed || redirect.destination != movement.destination {
         return Ok(false);
-    }
-    // CR 702.84a, 903.9b, 616.2: unearth still replaces a departure
-    // redirected to command. Once redirected to exile neither rule applies.
-    if let Zone::Hand { owner } = proposed {
-        if before.zone != Zone::Battlefield || owner != before.owner {
-            return Ok(false);
-        }
-        let commander = || {
-            txn.state
-                .rules
-                .commanders
-                .history(before.object.card)
-                .is_some()
-        };
-        return Ok(match redirect.applied.as_slice() {
-            [COMMANDER] => {
-                commander()
-                    && !before.exile_on_leave
-                    && movement.destination == Zone::Command { owner }
-            }
-            [prior @ .., EXILE_ON_LEAVE] => {
-                before.exile_on_leave
-                    && movement.destination == Zone::Exile
-                    && (prior.is_empty() || matches!(prior, [COMMANDER] if commander()))
-            }
-            _ => false,
-        });
     }
     // CR 701.9a: every paid move from hand to a graveyard is a discard.
     let discard =
         matches!(before.zone, Zone::Hand { .. }) && matches!(proposed, Zone::Graveyard { .. });
-    // CR 614.5: the admitted rules replace the graveyard move with exile,
-    // where neither another exile redirect nor the commander rule applies.
-    let source = match redirect.applied.as_slice() {
-        [
-            ReplacementKey::Effect {
-                effect: EffectKey::StaticAbility { source, .. },
-            },
-        ] => source,
-        [EXILE_ON_LEAVE]
-            if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
-        {
-            return Ok(before.exile_on_leave && movement.destination == Zone::Exile);
+    let mover = Mover::paid(txn, before, discard);
+    // CR 616.1f: each effect replaced the move the ones before it left.
+    let mut at = proposed;
+    for key in &redirect.applied {
+        match paid_step(&mover, before, redirect, key, at)? {
+            Some(next) if next != at => at = next,
+            _ => return Ok(false),
         }
-        [FINALITY]
-            if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
-        {
-            return Ok(movement.destination == Zone::Exile
-                && before.counters.iter().any(|stack| {
-                    stack.kind == CounterKind::Finality && stack.count > Quantity::zero()
-                }));
-        }
-        [
-            ReplacementKey::Effect {
-                effect: EffectKey::Resolved { id: effect },
-            },
-        ] if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) => {
-            let Some(row) = txn.state.rules.effects.iter().find(|row| row.id == *effect) else {
-                return Ok(false);
-            };
-            return Ok(movement.destination == Zone::Exile
-                && installed_move_matches(txn, row, before, proposed)?);
-        }
-        _ => return Ok(false),
-    };
-    // CR 113.7a, 707.2: the static ability of the values the source had
-    // as it applied, a copied one's included.
-    let Some(PrintedStatic { key, ability }) = redirect.printed else {
-        return Ok(false);
-    };
-    let Some((affects, destination)) = txn
-        .face_definition(key)?
-        .static_abilities
-        .get(ability as usize)
-        .and_then(|ability| printed_move(ability, before.zone, proposed, discard))
-    else {
-        return Ok(false);
-    };
-    if destination != redirect.destination {
-        return Ok(false);
     }
-    Ok(match affects {
-        Scope::Source => *source == before.object,
-        Scope::Matching {
-            member: None,
-            filter,
-            zone: ZoneExpr::Battlefield,
-        } if matches!(proposed, Zone::Graveyard { .. })
-            && (*source != before.object || before.zone == Zone::Battlefield) =>
-        {
-            let token = txn.is_token_card(before.components());
-            matches_subject(
-                filter,
-                &MoveSubjectFacts::Before { before, token },
-                before.controller,
-            )?
-        }
-        _ => false,
-    })
-}
-/// CR 611.2c, 614.6: both live moves and paid-cost replay read the
-/// permanent immediately before the proposed event.
-fn installed_move_matches(
-    txn: &RulesTxn,
-    effect: &effects::ResolvedEffect,
-    before: &ObjectBefore,
-    destination: Zone,
-) -> Result<bool, String> {
-    let ResolvedEffectKind::Replacement {
-        replacement, bound, ..
-    } = &effect.kind
-    else {
-        return Ok(false);
-    };
-    let (
-        ReplacedEvent::Move {
-            object, from, to, ..
-        },
-        EventChange::Destination {
-            to: Destination::Exile { .. },
-        },
-    ) = (&replacement.event, &replacement.change)
-    else {
-        return Ok(false);
-    };
-    if from
-        .as_ref()
-        .is_some_and(|zone| !zone_matches(before.zone, zone))
-        || !zone_matches(destination, to)
-    {
-        return Ok(false);
-    }
-    // CR 611.2c: the objects the instruction named, then the rest of what it
-    // says about them.
-    let filter = match object.named() {
-        Some((of, rest)) => {
-            if !bound.names(of, before.object) {
-                return Ok(false);
-            }
-            std::borrow::Cow::Owned(Pred(rest.to_vec()))
-        }
-        None => object.filter().ok_or("unbound move replacement")?,
-    };
-    txn.declaration_predicate(
-        &filter,
-        effects::Holder::resolved(effect.origin.controller),
-        &before.restored_object(),
-        &before.characteristics,
-        &before.keywords,
-    )
+    Ok(at != proposed && at == redirect.destination)
 }
 
-fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
-    matches!(
-        (proposed, zone),
-        (Zone::Battlefield, ZoneExpr::Battlefield)
-            | (Zone::Exile, ZoneExpr::Exile)
-            | (Zone::Graveyard { .. }, ZoneExpr::Graveyards)
-            | (Zone::Stack, ZoneExpr::Stack)
-    )
+/// Where `key`, one of the effects that changed a paid move, puts an object
+/// that was going to `at`; none if it doesn't replace that move.
+fn paid_step(
+    mover: &Mover<'_>,
+    before: &ObjectBefore,
+    redirect: &ZoneRedirect,
+    key: &ReplacementKey,
+    at: Zone,
+) -> Result<Option<Zone>, String> {
+    let txn = mover.txn;
+    let owner = mover.owner;
+    let left = before.zone == Zone::Battlefield;
+    let replacement =
+        match key {
+            &COMMANDER => {
+                let commander = txn.state.rules.commanders.history(before.object.card);
+                return Ok((commander.is_some()
+                    && [Zone::Hand { owner }, Zone::Library { owner }].contains(&at))
+                .then_some(Zone::Command { owner }));
+            }
+            &FINALITY => {
+                let finality = before.counters.iter().any(|stack| {
+                    stack.kind == CounterKind::Finality && stack.count > Quantity::zero()
+                });
+                return Ok((left && finality && matches!(at, Zone::Graveyard { .. }))
+                    .then_some(Zone::Exile));
+            }
+            ReplacementKey::Effect {
+                effect: EffectKey::Resolved { id },
+            } => match installed_replacements(txn).find(|(effect, ..)| effect.id == *id) {
+                Some((effect, replacement, bound))
+                    if mover.meets_installed(effect, replacement, bound, at)? =>
+                {
+                    replacement
+                }
+                _ => return Ok(None),
+            },
+            ReplacementKey::Effect {
+                effect: EffectKey::StaticAbility { source, .. },
+            } => {
+                // CR 113.7a, 707.2: the static ability of the values the source
+                // had as it applied, a copied one's included.
+                let Some(PrintedStatic { key, ability }) = redirect.printed else {
+                    return Ok(None);
+                };
+                let Some(StaticEffect::Rule {
+                    rule: StaticRule::Replacement { replacement },
+                    ..
+                }) = (txn.face_definition(key)?.static_abilities)
+                    .get(ability as usize)
+                    .map(|ability| &ability.effect)
+                else {
+                    return Ok(None);
+                };
+                let you = Some(before.controller);
+                let own = matches!(
+                    mover.proposed(replacement, you, at),
+                    Some((Scope::Source, _))
+                );
+                let holder =
+                    (txn.current(*source).ok()).filter(|source| source.present_on_battlefield());
+                let met = if own {
+                    *source == before.object
+                } else {
+                    mover.meets_static(replacement, holder, at)?
+                };
+                if !met {
+                    return Ok(None);
+                }
+                replacement
+            }
+            _ => return Ok(None),
+        };
+    instead(replacement, owner).map(Some)
 }
 
 enum MoveSubjectFacts<'a> {
@@ -821,6 +897,38 @@ enum MoveSubjectFacts<'a> {
         before: &'a ObjectBefore,
         token: bool,
     },
+}
+
+impl<'a> MoveSubjectFacts<'a> {
+    fn live(txn: &'a RulesTxn, subject: &'a Object) -> Self {
+        let token = if subject.zone == Zone::Battlefield {
+            txn.is_token_card(subject.components())
+        } else {
+            let row = txn.state.rules.tokens.get(&subject.id.card);
+            row.is_some_and(|token| token.is_token(subject))
+        };
+        Self::Live {
+            txn,
+            subject,
+            token,
+        }
+    }
+
+    /// CR 707.10a: a copy of a spell is neither.
+    fn card_or_token(&self) -> bool {
+        match self {
+            Self::Live {
+                txn,
+                subject,
+                token,
+            } => {
+                *token
+                    || subject.zone == Zone::Battlefield
+                    || !txn.state.rules.tokens.contains_key(&subject.id.card)
+            }
+            Self::Before { .. } => true,
+        }
+    }
 }
 
 impl crate::query::ObjectFacts for MoveSubjectFacts<'_> {
@@ -865,12 +973,10 @@ impl crate::query::TryObjectFacts for MoveSubjectFacts<'_> {
     }
 }
 
-fn matches_subject(
-    filter: &Pred,
-    subject: &MoveSubjectFacts<'_>,
-    you: PlayerId,
-) -> Result<bool, String> {
-    use crate::query::Tri;
+/// The checker admits no filter that reads "you" here.
+fn matches_subject(filter: &Pred, subject: &MoveSubjectFacts<'_>) -> Result<bool, String> {
+    use crate::query::{ObjectFacts, Tri};
+    let you = subject.controller();
     match crate::query::try_matches_pred(subject, you.into(), filter)? {
         Tri::Yes => Ok(true),
         Tri::No => Ok(false),

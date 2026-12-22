@@ -445,7 +445,6 @@ impl SampleBuildWork {
                     copy_ends: None,
                     merged: Vec::new(),
                     deathtouch_damage: false,
-                    exile_on_leave: false,
                     entry_haste: false,
                     id: object,
                     zone: row.zone,

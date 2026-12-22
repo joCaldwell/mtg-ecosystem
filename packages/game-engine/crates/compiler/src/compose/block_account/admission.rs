@@ -74,6 +74,9 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
             return Err(tag("phase"));
         }
         N::Trigger(trigger) if !admitted_trigger(trigger) => return Err(tag("trigger")),
+        // CR 615.5: only a prevention's follow-up asks whether it prevented any.
+        N::Condition(ast::Condition::DamagePrevented(_)) if path.contains("/prevention/after/") => {
+        }
         N::Condition(condition) if !admitted_condition(condition) => {
             return Err(tag("condition"));
         }
@@ -165,7 +168,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | ast::EffectVariant76Effect::Bolster
         ),
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
-        E::CreateReplacement(replacement) => crate::rules::move_exile(replacement).is_ok(),
+        E::CreateReplacement(replacement) => crate::rules::creates_replacement(replacement),
         E::Variant53(status) => matches!(
             status.effect,
             ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
@@ -198,7 +201,6 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::PlayerCombatRule(_)
-                | E::RemoveFromCombat(_)
                 | E::CopyStackObject(_)
                 | E::CopyCard(_)
                 | E::ChooseNewTargets(_)
@@ -243,11 +245,13 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PlayerRule(_)
                 | E::PlayerGainAbilities(_)
                 | E::PreventDamage(_)
+                | E::RedirectDamage(_)
                 | E::Prohibit(_)
                 | E::MultiplyPt(_)
                 | E::Pump(_)
                 | E::PutCounters(_)
                 | E::Regenerate(_)
+                | E::RemoveFromCombat(_)
                 | E::RemoveCounters(_)
                 | E::RepeatProcess(_)
                 | E::ReturnToHand(_)
@@ -451,6 +455,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Draws(_)
                 | T::Enters(_)
                 | T::FirstEachTurn(_)
+                | T::DamageToPlayerPrevented(_)
                 | T::GainsLife(_)
                 | T::IsAttacked(_)
                 | T::IsDealtDamage(_)

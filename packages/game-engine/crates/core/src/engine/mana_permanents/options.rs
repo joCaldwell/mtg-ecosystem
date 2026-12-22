@@ -369,8 +369,8 @@ fn dealt_amount(
                 if hit.amount <= Quantity::zero() {
                     break;
                 }
-                let Ok((after, prevented, moved)) =
-                    txn.static_damage_application(kind, &hit, source, ability)
+                let Some((after, prevented, moved)) =
+                    txn.static_damage_application(kind, &hit, source, ability)?
                 else {
                     continue;
                 };

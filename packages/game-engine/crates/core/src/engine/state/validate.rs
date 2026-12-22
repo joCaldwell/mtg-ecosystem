@@ -299,8 +299,8 @@ pub(in crate::engine) fn validate_object_row(
             }
         }
     }
-    // CR 702.84a: only a battlefield incarnation is exile_on_leave.
-    if (object.exile_on_leave || object.entry_haste) && object.zone != Zone::Battlefield {
+    // CR 702.109a: only a battlefield incarnation is given haste as it enters.
+    if object.entry_haste && object.zone != Zone::Battlefield {
         return Err("battlefield-only rule grant outside the battlefield".into());
     }
     Ok(())
@@ -335,6 +335,24 @@ pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result
     Ok(())
 }
 fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
+    replacement::body::validate(txn)?;
+    match replacement::body::views(txn).split_first() {
+        None => validate_tables(txn),
+        // The stack belongs to the work no body started.
+        Some((base, bodies)) => {
+            for body in bodies.iter().chain([txn]) {
+                validate_tasks(body)?;
+                body.validate_counter_placement_state()?;
+                body.validate_choices_state()?;
+                body.validate_commander_state()?;
+                body.validate_actions_state()?;
+                validate_work(body)?;
+            }
+            validate_tables(base)
+        }
+    }
+}
+fn validate_tasks(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_stack_links()?;
     let rules = &txn.state.rules;
     for (depth, frame) in rules
@@ -347,6 +365,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             txn.validate_kernel_task(task, depth)?;
         }
     }
+    Ok(())
+}
+/// Everything, read with the installed work as the stack's.
+fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
+    validate_tasks(txn)?;
+    let rules = &txn.state.rules;
     txn.validate_match_state()?;
     txn.validate_phasing_state()?;
     txn.validate_random_outcomes()?;
@@ -365,7 +389,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         entry.id != *id
             || id.0 >= s.rules.next_stack_id
             || s.rules.stack.iter().any(|stacked| stacked.id == *id)
-            || !s.rules.frame.holds(&s.rules.frames, *id)
+            || !s.rules.resumes(*id)
     }) {
         return Err("snapshot detached invocation ownership invariant".into());
     }
@@ -375,11 +399,13 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         spell_copy::validate_live_target_update(txn, entry)?;
     }
     let mut unowned = false;
-    s.rules.frame.for_each_held(&s.rules.frames, &mut |held| {
-        if let frame::Held::Invocation(id) = held {
-            unowned |= txn.entry(id).is_err();
-        }
-    });
+    for (frame, frames) in s.rules.levels() {
+        frame.for_each_held(frames, &mut |held| {
+            if let frame::Held::Invocation(id) = held {
+                unowned |= txn.entry(id).is_err();
+            }
+        });
+    }
     if unowned {
         return Err("snapshot frame names an invocation without an owner".into());
     }
@@ -547,6 +573,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_counter_placement_state()?;
     txn.validate_mana_uses()?;
     txn.validate_activation_uses()?;
+    txn.validate_activated_entries()?;
     txn.validate_turn_history()?;
     txn.validate_resolution_triggers()?;
     txn.validate_trigger_state()?;
@@ -710,8 +737,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("snapshot stack/zone invariant".into());
     }
-    txn.validate_battlefield_entry()?;
     txn.validate_linked_returns()?;
+    validate_work(txn)?;
+    Ok(txn.validate_combat_state()?)
+}
+/// The installed work's own frames.
+fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
+    let s = &txn.state;
+    txn.validate_battlefield_entry()?;
     txn.validate_replacement_order()?;
     txn.validate_pending_batch()?;
     txn.validate_sacrifice_state()?;
@@ -914,7 +947,11 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         _ => {}
     }
     if let Some(pending) = &s.rules.pending {
-        if pending.decision_id >= s.rules.revision || s.audit.journal.last() != Some(pending) {
+        // A replacement's body can ask between an input's acceptance and the
+        // end of the work that reads it.
+        let mut journal = s.audit.journal.iter().rev();
+        let accepted = journal.any(|input| *input == pending.input);
+        if pending.decision_id >= s.rules.revision || !accepted {
             return Err("snapshot pending-input invariant".into());
         }
         if !matches!(s.rules.frame, Frame::Fault { .. }) {
@@ -922,6 +959,5 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
     }
     txn.validate_legend_state()?;
-    txn.validate_untap_step_state()?;
-    Ok(txn.validate_combat_state()?)
+    Ok(txn.validate_untap_step_state()?)
 }

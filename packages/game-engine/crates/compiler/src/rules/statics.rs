@@ -7,6 +7,7 @@ use kir::{
     StaticRule, UntapStepRule, ZoneExpr,
 };
 
+mod body;
 mod cda;
 mod combat;
 mod conditions;
@@ -26,6 +27,8 @@ mod scope;
 mod spell_grants;
 mod turn_steps;
 
+use body::*;
+pub(super) use body::{plain_steps, with_body};
 pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
@@ -42,16 +45,18 @@ use grants::{hand_size, keyword};
 pub(super) use modify::bare_keyword;
 pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
-use move_replacement::move_replacement;
-pub(crate) use move_replacement::move_subject;
+use move_replacement::{discard_replacement, move_replacement};
+pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 use permissions::{
     cast_permission, granted_graveyard_flashback, library_top_look, look_permission,
 };
 use prevention::*;
+pub(super) use prevention::{read_apart, source_filter};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{additional_triggers, game_prohibition, player_keywords, player_rule};
 use protection::granted_keywords;
 use replacement::*;
+pub(super) use replacement::{Stated, stated_replacement};
 use scope::{
     and, class_alternatives, graveyard_zone, host_filter_fold, matching, player,
     qualified_condition, scope, static_filter, zoned_scope,
@@ -77,6 +82,13 @@ pub(crate) enum QuotedAbility {
 type KeywordHook<'a> =
     &'a dyn Fn(&ast::GainedAbility, &Scope) -> Result<Option<GrantedAbility>, Failure>;
 
+/// Lowers the sentences a static performs in place of a draw, given how
+/// their instructions lower.
+type SentencesHook<'a> = &'a dyn Fn(
+    &[ast::Sentence],
+    &dyn Fn(&[ast::Sentence]) -> Result<mtg_contracts::SpellProgram, Failure>,
+) -> Result<mtg_contracts::SpellProgram, Failure>;
+
 /// The block-level lowerers a static's leaves need. The shared static
 /// dispatcher calls these hooks for leaves whose source semantics belong
 /// to another lowerer; a new leaf (for example an entry choice) adds a hook
@@ -90,9 +102,13 @@ pub(crate) struct StaticSite<'a> {
     pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
+    /// The binders of the block's own instructions.
+    pub vars: &'a crate::compose::vars::VarIds,
     /// Lowers the event an additional-triggers static names (CR 603.2d),
     /// through the one trigger-event lowering.
     pub cause: &'a dyn Fn(&ast::Trigger) -> Result<kir::EventPattern, Failure>,
+    /// Nests a replaced draw's sentences under their printed control.
+    pub sentences: SentencesHook<'a>,
 }
 
 fn ability(functioning_zone: FunctioningZone, effect: StaticEffect) -> StaticAbility {
@@ -255,6 +271,7 @@ fn lower_conditional(
             }
             StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
+            | StaticEffect::GiveToEnter { .. }
             | StaticEffect::ChooseOnEntry { .. }
             | StaticEffect::EnterAsCopy { .. } => {
                 return Err(gap("entry-choice:conditional"));
@@ -361,23 +378,35 @@ pub(crate) fn lower_static(
         S::LevelBand(_) => return Err(gap("level-band")),
         S::StationBand(_) => return Err(gap("station-band")),
         S::Replacement(x) => match &*x.replacement.event {
-            ast::ReplacementEvent::CreateToken(event) => token_replacement(&x.replacement, event)?,
-            ast::ReplacementEvent::PutCounters(_)
-            | ast::ReplacementEvent::Draw(_)
-            | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
-            ast::ReplacementEvent::MoveZone(event) => move_replacement(&x.replacement, event)?,
+            ast::ReplacementEvent::MoveZone(event) => match entry_gift(&x.replacement) {
+                Some((cost, optional)) => {
+                    let cost = crate::compose::costs::chosen::lower(&cost)?;
+                    ability(Battlefield, StaticEffect::GiveToEnter { cost, optional })
+                }
+                None => move_replacement(&x.replacement, event, site)?,
+            },
             ast::ReplacementEvent::Destroy(event) => {
                 destruction_replacement(&x.replacement, event)?
             }
-            _ => damage_replacement(&x.replacement)?,
+            ast::ReplacementEvent::Discard(event) => discard_replacement(&x.replacement, event)?,
+            _ => {
+                let mut by = site;
+                let replacement = stated_replacement(&x.replacement, &mut by)?;
+                let condition = x.replacement.condition.as_deref().map(condition);
+                rule(
+                    Battlefield,
+                    StaticRule::Replacement { replacement },
+                    condition.transpose()?,
+                )
+            }
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
         S::AsEnters(x) => as_enters(x)?,
         S::AsTurnedFaceUp(_) => return Err(gap("as-turned-face-up")),
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => entry_payment_choice(x)?,
-        S::PreventDamage(x) => static_prevention(&x.prevention)?,
+        S::PreventDamage(x) => static_prevention(&x.prevention, site)?,
         S::RedirectDamage(x) => static_redirect(&x.redirection)?,
         S::Prohibit(x) => game_prohibition(&x.prohibition)?,
         S::CastLimit(_) => return Err(gap("cast-limit")),

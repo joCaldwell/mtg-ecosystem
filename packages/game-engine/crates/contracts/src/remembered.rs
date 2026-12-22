@@ -211,9 +211,12 @@ fn lends_linked(value: &Value) -> bool {
     !linked.is_empty() && any_object(value, &lends)
 }
 
-/// CR 702.84a: unearth returns the card with an exile replacement.
+/// CR 614.1a, 702.84a: whether it returns the card with a replacement
+/// effect that lasts, as unearth does.
 fn unearths(value: &Value) -> bool {
     any_object(value, &|object| {
-        object.get("exile_on_leave") == Some(&Value::Bool(true))
+        object
+            .get("verb")
+            .is_some_and(|verb| verb == "install_replacement")
     })
 }

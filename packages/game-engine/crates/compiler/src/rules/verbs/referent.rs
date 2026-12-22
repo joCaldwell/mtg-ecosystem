@@ -336,6 +336,79 @@ pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr
     })
 }
 
+/// The permanents an instruction acts on together: a board set, the source,
+/// its host, "it", or one announced permanent or group of them.
+pub(super) fn acted_on(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    if is_set(what) {
+        return board_set(cx, what);
+    }
+    if crate::references::names_source(what) && cx.context != Context::Spell {
+        return Ok(SetExpr::source());
+    }
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
+        return Ok(SetExpr::One { object });
+    }
+    if let Some(group) = target_group(cx, what)? {
+        return Ok(group);
+    }
+    if let Some(count) = cx.bind_optional_target_group(what)? {
+        return Ok(SetExpr::Targets {
+            slots: (0..count).collect(),
+        });
+    }
+    match pronoun(cx, what)? {
+        Some(pronoun) => Ok(pronoun),
+        None => printed_set(cx, what, TargetRequirement::Permanent),
+    }
+}
+
+/// `filter` when it describes the objects "dealt damage this way".
+pub(super) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
+    matches!(
+        filter.damage_history.as_deref(),
+        Some(ast::DamageHistoryPredicate::Recipient(hit))
+            if hit.damage.is_none()
+                && hit.source.is_none()
+                && matches!(&*hit.window, ast::PlayerFilterDamageHistoryWindow::Event(_))
+    )
+    .then_some(filter)
+}
+
+/// CR 608.2c: the preceding damage instruction of this block, which alone can
+/// supply an unqualified "this way", and the objects of `filter` it damaged,
+/// read by an instruction that runs right after it.
+pub(super) fn damaged_members(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<(kir::Node, Pred)>, Failure> {
+    let previous = cx
+        .program
+        .instructions
+        .get(cx.floor.instructions..)
+        .and_then(<[Instruction]>::last)
+        .filter(|i| i.source_block() == cx.source_block);
+    if !matches!(
+        previous.and_then(Instruction::verb),
+        Some(Verb::Damage { .. })
+    ) {
+        return Ok(None);
+    }
+    let mut residual = filter.clone();
+    residual.damage_history = None;
+    let mut members = crate::operands::lower_declaration_filter(&residual)?;
+    members.0.insert(
+        0,
+        Atom::Is {
+            object: Ref::StepResult {
+                step: 0,
+                role: kir::StepRole::Objects,
+            },
+        },
+    );
+    let Instruction::Kernel { node, .. } = cx.program.instructions.pop().expect("checked damage");
+    Ok(Some((node, members)))
+}
+
 /// CR 608.2c, 603.7c: the permanent or captured set a pronoun names.
 pub(super) fn pronoun(
     cx: &StepCx<'_>,

@@ -72,6 +72,7 @@ impl CompletedAction {
     }
 }
 
+pub(super) mod entry_gift;
 mod move_draft;
 mod movement;
 mod occurrence;
@@ -94,8 +95,12 @@ pub(super) struct MoveContext<'a> {
     pub(super) face_up: Option<mtg_view::FaceUpRoute>,
     /// CR 701.9a, 702.35a: this move is a discard.
     pub(super) discard: bool,
+    /// CR 122.6: the player who puts the counters this event puts.
+    pub(super) placer: Option<PlayerId>,
     /// CR 731.3b: the player whose instruction, cost or action moves it.
     pub(super) player: Option<PlayerId>,
+    /// CR 609.1: whose spell or ability moves it as an effect.
+    pub(super) effect_of: Option<PlayerId>,
 }
 
 impl MoveContext<'_> {
@@ -137,7 +142,12 @@ impl MoveContext<'_> {
             hand_exile,
             face_up,
             discard: false,
+            placer: None,
             player: cause.player(),
+            effect_of: match cause {
+                BatchCause::Instruction { player, .. } => Some(*player),
+                _ => None,
+            },
         }
     }
 }
@@ -237,12 +247,6 @@ pub enum BatchCause {
         kind: face_down::SpecialActionKind,
     },
     ControlReconciliation,
-    /// CR 615.5: `player`'s prevention effect from `source` performs its
-    /// follow-up immediately after preventing damage.
-    PreventionFollowUp {
-        player: PlayerId,
-        source: ObjectId,
-    },
     /// CR 702.94a, 701.20a: `player` revealed `object`, the card just drawn,
     /// as its static `ability` allows.
     RevealAsDrawn {
@@ -267,7 +271,6 @@ impl BatchCause {
             | Self::Instruction { player, .. }
             | Self::SpellCompletion { player, .. }
             | Self::SpecialAction { player, .. }
-            | Self::PreventionFollowUp { player, .. }
             | Self::RevealAsDrawn { player, .. } => Some(*player),
             Self::TriggeredMana { controller, .. } => Some(*controller),
             Self::Setup
@@ -312,7 +315,6 @@ impl BatchCause {
             Self::Departure { .. } => &["800.4a"],
             Self::SpecialAction { .. } => &["116.2b", "701.40b", "702.37e", "702.143a", "708.8"],
             Self::ControlReconciliation => &["110.2", "613.1b", "800.4a", "800.4c"],
-            Self::PreventionFollowUp { .. } => &["615.5"],
             Self::RevealAsDrawn { .. } => &["702.94a", "701.20a"],
             Self::Fixture => &["700.1"],
         };
@@ -366,9 +368,6 @@ pub struct ObjectBefore {
     /// CR 702.30a: `Object::control_upkeeps` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_upkeeps: Option<u64>,
-    /// CR 702.84a: `Object::exile_on_leave` as last known.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub exile_on_leave: bool,
     /// CR 702.109a: `Object::entry_haste` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entry_haste: bool,
@@ -470,7 +469,6 @@ impl ObjectBefore {
             battlefield_entry_turn,
             battlefield_entry_timestamp,
             control_upkeeps,
-            exile_on_leave,
             entry_haste,
             // Derived from the definition and layers, not stored on `Object`.
             keywords: _,
@@ -520,7 +518,6 @@ impl ObjectBefore {
             merged,
             marked_damage,
             deathtouch_damage,
-            exile_on_leave,
             entry_haste,
             attack_ready,
             id: object,
@@ -774,7 +771,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         face_down: bool,
     },
     Settlement(batch_settlement::SettlementAuthority),
-    CreateRegenerationShield,
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
@@ -795,7 +791,8 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
-        entry_effects: Option<(ObjectId, battlefield_entry::EntryEffects)>,
+        /// Source block of a checked CR 611.2e Move on the current task.
+        entry_effect: Option<(ObjectId, u32)>,
     },
 }
 impl<'a> BatchAuthority<'a> {
@@ -809,13 +806,13 @@ impl<'a> BatchAuthority<'a> {
         }
     }
 
-    fn entry_effects(self, entrant: ObjectId) -> battlefield_entry::EntryEffects {
+    fn entry_effect(self, entrant: ObjectId) -> Option<u32> {
         match self {
             Self::BattlefieldEntry {
-                entry_effects: Some((source, effects)),
+                entry_effect: Some((source, block)),
                 ..
-            } if source == entrant => effects,
-            _ => Default::default(),
+            } if source == entrant => Some(block),
+            _ => None,
         }
     }
 
@@ -1018,6 +1015,12 @@ fn access(
             keys.extend(objects.iter().map(|o| FactKey::Object(o.card)));
             (keys.clone(), keys)
         }
+        // CR 506.4: an "as long as it's attacking" effect ends.
+        ProposedEvent::RemoveFromCombat { objects } => {
+            let mut keys = BTreeSet::from([FactKey::Turn, FactKey::Effects]);
+            keys.extend(objects.iter().map(|o| FactKey::Object(o.card)));
+            (keys.clone(), keys)
+        }
         ProposedEvent::Attach { object, target } => {
             let writes = BTreeSet::from([FactKey::Object(object.card)]);
             let mut reads = writes.clone();
@@ -1088,11 +1091,6 @@ fn access(
                 FactKey::Object(spell.card),
                 FactKey::Effects,
             ]);
-            (keys.clone(), keys)
-        }
-        // CR 506.4: an "as long as it's attacking" effect ends.
-        ProposedEvent::RemoveFromCombat { object } => {
-            let keys = BTreeSet::from([FactKey::Object(object.card), FactKey::Effects]);
             (keys.clone(), keys)
         }
         // CR 702.26d, f, g: every member of the closure changes status, and
@@ -1309,6 +1307,7 @@ fn collect<'a>(
                             | ProposedEvent::ReverseManaActivation { .. }
                             | ProposedEvent::CounterStackObject { .. }
                             | ProposedEvent::ClearDamage { .. }
+                            | ProposedEvent::RemoveFromCombat { .. }
                             | ProposedEvent::TurnTransition { .. }
                             | ProposedEvent::DeclareAttackers { .. }
                             | ProposedEvent::DeclareBlockers { .. }

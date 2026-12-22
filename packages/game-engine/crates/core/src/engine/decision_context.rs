@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::{
     ClauseAt,
-    kir::{EventChange, Ref},
+    kir::{Node, Ref, ReplacedEvent, SetExpr, Verb},
 };
 mod wording;
 #[cfg(feature = "testkit")]
@@ -475,6 +475,12 @@ fn stack_ability_line<'txn>(
     use std::borrow::Cow;
     match entry.kind {
         StackKind::Spell => None,
+        StackKind::Replacement { ref program, .. } => {
+            let Instruction::Kernel { source_block, .. } = program.instructions.first()?;
+            let labels = txn.face_definition(entry.source_key?).ok()?;
+            let labels = labels.source_labels.as_ref()?;
+            (labels.blocks.get(*source_block as usize)).map(|line| Cow::Borrowed(line.as_str()))
+        }
         StackKind::Triggered { ability, .. } => trigger_source_label(
             txn,
             entry.source_key,
@@ -564,6 +570,9 @@ fn stack_description(
             });
         }
         StackKind::Spell => (DecisionSourceKind::Spell, None),
+        StackKind::Replacement { .. } => {
+            return recipient_description(txn, viewer, entry, DecisionSourceKind::Effect);
+        }
         StackKind::Activated {
             ability:
                 ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Exception { .. },
@@ -850,26 +859,6 @@ fn effect_candidate_source(
         ability,
         text,
     })
-}
-
-fn replacement_candidate_source(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    handle: &ObjectHandle,
-) -> Option<DecisionSource> {
-    let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
-        return None;
-    };
-    let replacement::ReplacementChoice::Order { offered, .. } = &order.request.as_ref()?.choice
-    else {
-        return None;
-    };
-    let object = txn.resolve_handle(viewer, handle).ok()?;
-    let (source, ability) = offered
-        .iter()
-        .filter_map(ReplacementKey::as_static)
-        .find(|(source, _)| *source == object)?;
-    effect_candidate_source(txn, viewer, &EffectKey::StaticAbility { source, ability })
 }
 
 fn trigger_candidate_source(
@@ -1357,10 +1346,18 @@ fn candidate_label(
             object_candidate_text(txn, viewer, object, false)
         }
         Candidate::Replacement {
-            choice: ReplacementOption::Source { object },
+            choice:
+                ReplacementOption::Effect {
+                    effect,
+                    source: object,
+                },
         } => {
-            source = replacement_candidate_source(txn, viewer, object);
-            object_candidate_text(txn, viewer, object, false)
+            source = (txn.resolve_effect_handle(viewer, effect).ok())
+                .and_then(|effect| effect_candidate_source(txn, viewer, &effect));
+            match object {
+                Some(object) => object_candidate_text(txn, viewer, object, false),
+                None => source_text(&source, "Replacement effect"),
+            }
         }
         Candidate::Stack { stack } => {
             if let Some(entry) = txn
@@ -1445,19 +1442,33 @@ fn candidate_label(
             }
             Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
                 source = effect_candidate_source(txn, viewer, &effect);
-                match destruction::static_change(txn, &effect) {
-                    Some(EventChange::Survive {
-                        destroy: Some(Ref::Source),
-                        ..
-                    }) => {
+                let key = ReplacementKey::Effect { effect };
+                let applied = replacement::applied_replacement(txn, &key).ok().flatten();
+                let rule = applied.map(|applied| applied.replacement);
+                let destroys_source = |node: &Node| {
+                    matches!(
+                        node,
+                        Node::Do(Verb::Destroy {
+                            what: SetExpr::One {
+                                object: Ref::Source
+                            },
+                            ..
+                        })
+                    )
+                };
+                match rule.and_then(|rule| Some((&rule.event, rule.then.as_deref()?))) {
+                    Some((
+                        ReplacedEvent::Destroy {
+                            regeneration: true, ..
+                        },
+                        _,
+                    )) => "Regenerate".into(),
+                    Some((_, then)) if then.any_node(&mut |node| destroys_source(node)) => {
                         let aura = identified_candidate_object(txn, viewer, holder)
                             .and_then(|o| txn.copiable_definition(o.id).ok())
                             .map_or("this Aura", |d| d.name.as_str());
                         format!("Destroy {aura} instead")
                     }
-                    Some(EventChange::Survive {
-                        regeneration: true, ..
-                    }) => "Regenerate".into(),
                     _ => "Destruction replacement effect".into(),
                 }
             }
@@ -1472,17 +1483,24 @@ fn candidate_label(
                 ReplacementOption::Move {
                     destination,
                     grants_play,
+                    effect,
                 },
-        } => match (destination, grants_play) {
-            (Zone::Exile, true) => "Exile and play".into(),
-            (Zone::Exile, false) => "Exile".into(),
-            (Zone::Hand { .. }, _) => "Put into hand".into(),
-            (Zone::Command { .. }, _) => "Put in the command zone".into(),
-            (Zone::Library { .. }, _) => "Put in the library".into(),
-            (Zone::Graveyard { .. }, _) => "Put in the graveyard".into(),
-            (Zone::Battlefield, _) => "Put onto the battlefield".into(),
-            (Zone::Stack, _) => "Put on the stack".into(),
-        },
+        } => {
+            source = (effect.as_ref())
+                .and_then(|effect| txn.resolve_effect_handle(viewer, effect).ok())
+                .and_then(|effect| effect_candidate_source(txn, viewer, &effect));
+            match (destination, grants_play) {
+                (Zone::Exile, true) => "Exile and play",
+                (Zone::Exile, false) => "Exile",
+                (Zone::Hand { .. }, _) => "Put into hand",
+                (Zone::Command { .. }, _) => "Put in the command zone",
+                (Zone::Library { .. }, _) => "Put in the library",
+                (Zone::Graveyard { .. }, _) => "Put in the graveyard",
+                (Zone::Battlefield, _) => "Put onto the battlefield",
+                (Zone::Stack, _) => "Put on the stack",
+            }
+            .into()
+        }
         Candidate::CreatureType { kind } => kind.clone(),
         Candidate::CounterKind { counter } => {
             if let Some(Candidate::CounterKind { counter }) = rules_candidate {

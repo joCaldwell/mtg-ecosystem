@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, CombatSays, DamageEvent, PlayerExpr, ReplacedEvent,
-    Replacement, ReplacementUses, Stat, ValueDomain,
+    self, ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat,
+    ValueDomain,
 };
 
 impl RulesTxn {
@@ -117,6 +117,15 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("effect origin stack identity invariant".into());
         }
+        let known = e.origin.source_facts.as_deref();
+        if known.is_some() != e.kind.body().is_some()
+            || known.is_some_and(|facts| facts.object != e.origin.source)
+        {
+            return Err("effect origin source facts invariant".into());
+        }
+        if let Some(facts) = known {
+            txn.validate_fact_identity(facts)?;
+        }
         // CR 113.7a, 113.10a: exactly a granted ability's effect names its
         // grant, the same grant its activated identity names, read from a
         // face of the grantor (CR 712.15).
@@ -164,18 +173,19 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                 && matches!(node, Node::Do(verb) if e.kind.produced_by(verb))
                 && match (node, &e.kind) {
                     (
-                        Node::Do(Verb::InstallReplacement {
-                            replacement,
-                            until: Until::EndOfTurn,
-                        }),
+                        Node::Do(Verb::InstallReplacement { replacement, until }),
                         ResolvedEffectKind::Replacement {
                             replacement: saved,
                             bound,
                             remaining,
                         },
                     ) => {
-                        once && e.duration.until == Until::EndOfTurn
-                            && **saved == *replacement
+                        once && e.duration.until == *until
+                            && if replacement.each_destroyed().is_some() {
+                                **saved == replacement.for_recipient()
+                            } else {
+                                **saved == *replacement
+                            }
                             && match (&saved.uses, remaining) {
                                 (ReplacementUses::Amount { amount }, Some(left)) => {
                                     *left > Quantity::zero() && left <= amount
@@ -183,7 +193,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 (ReplacementUses::Each | ReplacementUses::Next, None) => true,
                                 _ => false,
                             }
-                            && valid_bindings(txn, e, saved, bound)
+                            && valid_bindings(txn, e, &saved.event, &saved.named(), bound)
                     }
                     (
                         Node::Do(verb @ Verb::Move { .. }),
@@ -481,6 +491,22 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
                             && values.valid(txn)
                     }
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule:
+                                rule @ mtg_contracts::kir::InstallableRule::CantBeReplaced { event },
+                            until,
+                        }),
+                        ResolvedEffectKind::CantBeReplaced {
+                            event: saved,
+                            bound,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && event == saved
+                            && valid_bindings(txn, e, event, &event.named(), bound)
+                    }
                     // CR 502.3, 400.7: a skip of the incarnation bound as it
                     // was installed; it is dropped as that one leaves. Phasing
                     // out is not leaving (CR 702.26d), so the skip stays.
@@ -646,23 +672,31 @@ fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
 }
 
 /// CR 400.7, 608.2h: each name of an installed replacement effect is bound
-/// to what the instruction could name, with 4 handles for each object. A
-/// view shows one object or one captured set.
+/// to what the instruction could name, with 4 handles for each object.
 fn valid_bindings(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
-    replacement: &Replacement,
+    event: &ReplacedEvent,
+    named: &[Ref],
     bound: &replacement::Bindings,
 ) -> bool {
-    let objects = match bound.objects() {
-        EffectObjects::Each(objects) => objects.len(),
-        EffectObjects::One(_) => 1,
-        EffectObjects::None => 0,
-    };
-    bound.cover(replacement)
-        && effect.target_handles.len() == objects * 4
-        && bound.iter().filter(|binding| binding.object()).count() <= 1
+    // These bind permanents, and a permanent that left is still authentic.
+    let departs = matches!(
+        event,
+        ReplacedEvent::Destroy { .. } | ReplacedEvent::Move { .. }
+    );
+    bound.cover(named)
+        && effect.target_handles.len() == bound.objects().len() * 4
         && bound.iter().all(|binding| match &binding.to {
+            // CR 609.7a: the source a player chose, or what an earlier
+            // instruction affected.
+            replacement::Bound::Objects { objects } if !departs => {
+                matches!(binding.of, Ref::BoundVar { .. } | Ref::StepResult { .. })
+                    && !objects.is_empty()
+                    && objects
+                        .iter()
+                        .all(|id| txn.state.rules.cards.contains_key(&id.card))
+            }
             replacement::Bound::Objects { objects } => {
                 matches!(binding.of, Ref::StepResult { .. })
                     && !objects.is_empty()
@@ -674,18 +708,10 @@ fn valid_bindings(
             }
             replacement::Bound::One {
                 entity: TargetEntity::Player { player },
-            } => {
-                // Only a damage recipient is named as a player.
-                let recipient = match &replacement.event {
-                    ReplacedEvent::Damage(DamageEvent { to: Some(to), .. }) => to.players.as_ref(),
-                    _ => None,
-                };
-                recipient == Some(&PlayerExpr::Is { who: binding.of })
-                    && match binding.of {
-                        Ref::Controller { .. } => *player == effect.origin.controller,
-                        _ => txn.state.rules.original_seating.contains(player),
-                    }
-            }
+            } => match binding.of {
+                Ref::Controller { .. } => *player == effect.origin.controller,
+                _ => txn.state.rules.original_seating.contains(player),
+            },
             replacement::Bound::One {
                 entity: TargetEntity::Object { object },
             } => {
@@ -694,8 +720,8 @@ fn valid_bindings(
                 {
                     return false;
                 }
-                match &replacement.event {
-                    ReplacedEvent::Damage(_) => txn.state.rules.cards.contains_key(&object.card),
+                match event {
+                    _ if !departs => txn.state.rules.cards.contains_key(&object.card),
                     // A regeneration shield ends as its permanent leaves.
                     ReplacedEvent::Destroy { .. } => {
                         txn.zone(*object) == Some(Zone::Battlefield)
@@ -718,16 +744,10 @@ fn valid_move_replacement_target(
     target: ObjectId,
     slot: u32,
 ) -> bool {
-    let origin = &effect.origin;
-    if origin.granted.is_some()
-        || origin.activated_ability.is_some()
-        || txn.entry(origin.stack_id).is_ok_and(|entry| {
-            !entry.kind.is_spell() || txn.bound_object_target(entry, slot as usize) != Some(&target)
-        })
-    {
-        return false;
-    }
-    valid_move_incarnation(txn, effect, target, 0)
+    let announced = txn
+        .entry(effect.origin.stack_id)
+        .map(|entry| txn.bound_object_target(entry, slot as usize) == Some(&target));
+    announced.unwrap_or(true) && valid_move_incarnation(txn, effect, target, 0)
 }
 
 fn valid_move_incarnation(
@@ -745,13 +765,17 @@ fn valid_move_incarnation(
                 == Ok(&effect.target_handles[index * 4 + viewer as usize])
         });
     }
+    // CR 800.4a: what left with its owner made no move.
+    if (txn.state.rules.cards.get(&target.card)).is_some_and(|card| !txn.is_live(card.owner)) {
+        return true;
+    }
     // CR 400.7: the alias persists when its incarnation leaves. The journal
     // replays the installation to authenticate all four retired aliases.
     txn.state.rules.history.records.iter().any(|record| {
         matches!(&record.fact, history_query::HistoryFact::Moved {
             from: Some(Zone::Battlefield), appearance, ..
         } if appearance.object == Some(target))
-            && record.turn == effect.duration.turn
+            && record.turn >= effect.duration.turn
     })
 }
 
@@ -782,7 +806,7 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
     }
     // CR 611.2b: a pending effect waits only inside the resolution that
     // created it; `finish_spell` discards any whose bound never held.
-    let resolving = |id| rules.frame.holds(&rules.frames, id);
+    let resolving = |id| rules.resumes(id);
     let mut ids: BTreeSet<_> = rules.effects.iter().map(|effect| effect.id).collect();
     if !rules
         .pending_effects

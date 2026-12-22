@@ -1,7 +1,89 @@
 //! Quoted granted abilities, reflexive triggers and delayed triggers (CR 113.10, 603.7, 603.12).
 use super::*;
 
+/// The instructions at `path` that a static ability performs in place of a
+/// draw, when they are more than one sentence.
+pub(super) fn draw_body<'a>(paths: &AbilityPaths<'a>, path: &str) -> Option<&'a [ast::Sentence]> {
+    if path != "/effect/replacement/replace" {
+        return None;
+    }
+    let ast::Ability::Static(block) = paths.ability("")? else {
+        return None;
+    };
+    let ast::StaticEffect::Replacement(replacement) = &*block.effect else {
+        return None;
+    };
+    match (
+        &*replacement.replacement.event,
+        &*replacement.replacement.replace,
+    ) {
+        (ast::ReplacementEvent::Draw(_), ast::ReplacementInstructionReplace::Effects(body))
+            if body.effects.len() > 1 =>
+        {
+            Some(&body.effects)
+        }
+        _ => None,
+    }
+}
+
 impl Walker<'_> {
+    /// CR 608.2c, 614.11: a draw names no object, so what replaces it reads
+    /// only its own instructions, in order, as a resolving ability does.
+    pub(super) fn replaced_draw(&mut self, path: &str, body: &[ast::Sentence]) -> Proof<()> {
+        let typed = ast::Ability::Spell(Box::new(ast::AbilitySpell {
+            ability_word: None,
+            effects: body.to_vec(),
+            variable_constraints: None,
+            cleaved: None,
+        }));
+        let starts = self.starts_within(path);
+        let rows = refs(
+            &AbilityPaths::new(&typed),
+            &Tree::new(&typed, None),
+            &starts,
+            self.permanent,
+            false,
+            false,
+            false,
+            &[],
+            &[],
+            None,
+        )?;
+        for mut entry in rows {
+            match &mut entry {
+                RefEntry::Ref(row) => {
+                    reroot(&mut row.r#ref, path);
+                    match &mut *row.r#ref {
+                        ResolvedRef::Controller(you) => you.role = ControllerRole::StaticController,
+                        // CR 601.2c: a replacement effect announces nothing.
+                        ResolvedRef::Target(_) => return Err(no("scope:nested-ability")),
+                        _ => {}
+                    }
+                }
+                RefEntry::Derived(row) => reroot(&mut row.derived.of, path),
+                RefEntry::Evaluated(_) => {}
+            }
+            let (at, scope) = path_and_scope(&mut entry);
+            at.insert_str(0, path);
+            if let Some(scope) = scope {
+                scope.insert_str(0, path);
+            }
+            self.out.push(entry);
+        }
+        Ok(())
+    }
+
+    /// The printed starts of the nodes under `path`, at their paths from it.
+    fn starts_within(&self, path: &str) -> BTreeMap<String, Option<usize>> {
+        self.starts
+            .iter()
+            .filter_map(|(at, start)| {
+                let rest = at.strip_prefix(path)?;
+                (rest.is_empty() || rest.starts_with('/')).then(|| (rest.to_owned(), *start))
+            })
+            .collect()
+    }
+
     /// The references of a quoted ability at `path`, granted by the static
     /// at its parent: its controller, targets, relations, bound values and
     /// selections are scoped to the ability; "this" is the object the grant
@@ -16,14 +98,7 @@ impl Walker<'_> {
             .ok_or_else(|| no("scope:granted-ability"))?;
         let tree = Tree::new(typed, None);
         // Its printed starts, at its own paths.
-        let starts: BTreeMap<String, Option<usize>> = self
-            .starts
-            .iter()
-            .filter_map(|(at, start)| {
-                let rest = at.strip_prefix(path)?;
-                (rest.is_empty() || rest.starts_with('/')).then(|| (rest.to_owned(), *start))
-            })
-            .collect();
+        let starts = self.starts_within(path);
         let inner = AbilityPaths::new(typed);
         let rows = refs(
             &inner,

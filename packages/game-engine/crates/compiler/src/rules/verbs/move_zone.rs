@@ -765,7 +765,14 @@ fn entry_modifiers(
         Some(counters) if !counters.is_empty() => counters,
         _ => return Err(step("move-zone", "entry_modifier")),
     };
-    // `additional` reads the same: one sum with the entrant's own (CR 122.6).
+    Ok((fixed_entry_counters(counters)?, attacking))
+}
+
+/// CR 122.6: a stated number of counters each. `additional` reads the same:
+/// one sum with the entrant's own.
+pub(crate) fn fixed_entry_counters(
+    counters: &[ast::BattlefieldEntryModifiersCountersItem],
+) -> Result<Vec<kir::EntryCounter>, Failure> {
     counters
         .iter()
         .map(|item| {
@@ -780,8 +787,7 @@ fn entry_modifiers(
                 amount: kir::Amount::fixed(i64::from(count)),
             })
         })
-        .collect::<Result<_, _>>()
-        .map(|counters| (counters, attacking))
+        .collect()
 }
 
 // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the

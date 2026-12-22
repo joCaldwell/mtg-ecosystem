@@ -358,7 +358,14 @@ impl Walk<'_, '_> {
 
     /// CR 701.24a: a player shuffles their own library.
     fn audit_shuffle(&self, player: &PlayerExpr) -> Result<(), KirError> {
-        self.library_player(player).map(drop)
+        match player {
+            // CR 108.3, 701.24a: an object put into its owner's library has
+            // that library shuffled, whoever controlled the object.
+            PlayerExpr::OwnerOf {
+                object: Ref::Source,
+            } => self.audit_evaluated_player(player),
+            _ => self.library_player(player).map(drop),
+        }
     }
 
     /// CR 701.20e, 701.22a, 701.25a: the controller privately looks at a

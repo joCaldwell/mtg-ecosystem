@@ -40,13 +40,13 @@ impl RulesTxn {
     /// CR 303.4f–i, 608.3c: either a choice made on entry or the legal
     /// target of a resolving Aura spell establishes its attachment.
     #[inline]
-    pub(super) fn validate_aura_entry(
+    pub(super) fn aura_may_enter(
         &self,
         object: ObjectId,
         target: AttachmentHost,
         controller: PlayerId,
-    ) -> Result<(), String> {
-        validate_aura_entry(self, object, target, controller)
+    ) -> Result<bool, String> {
+        aura_may_enter(self, object, target, controller)
     }
 
     /// CR 303.4a, 702.5a: whether an Aura with `aura`'s values enchants a
@@ -225,26 +225,25 @@ fn finish_spell_aura_entry(
     )?;
     Ok(())
 }
-fn validate_aura_entry(
+fn aura_may_enter(
     txn: &RulesTxn,
     object: ObjectId,
     target: AttachmentHost,
     controller: PlayerId,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let source = txn.current(object)?;
     let characteristics = txn.structural_characteristics(object)?;
     let owner = txn.state.rules.cards[&object.card].owner;
     let chosen = source.zone == Zone::Exile
         || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
-    if !(source.zone == Zone::Stack || chosen)
-        || !characteristics.has_supported_aura_subtypes()
-        || !txn.is_live(source.controller)
-        || !match target {
+    Ok((source.zone == Zone::Stack || chosen)
+        && characteristics.has_supported_aura_subtypes()
+        && txn.is_live(source.controller)
+        && match target {
             AttachmentHost::Object(target) => {
-                txn.enchant_allows(txn.copiable_definition(object)?, target, controller)?
-                    && txn
-                        .current(target)
-                        .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+                txn.current(target)
+                    .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
+                    && txn.enchant_allows(txn.copiable_definition(object)?, target, controller)?
                     && (chosen || txn.targetable_by(target, source.controller)?)
                     && !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
             }
@@ -256,11 +255,7 @@ fn validate_aura_entry(
                         .contains(&KeywordAbility::ProtectionFromEverything)
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
-        }
-    {
-        return Err("invalid attached Aura entry".into());
-    }
-    Ok(())
+        })
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
     definition.characteristics.has_supported_aura_subtypes()

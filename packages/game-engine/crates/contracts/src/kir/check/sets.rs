@@ -91,6 +91,9 @@ impl Walk<'_, '_> {
             // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
             SetExpr::TappedFor { .. } if self.scan => self.reference(&Ref::Source).map(drop),
             SetExpr::TappedFor { .. } => unaudited("permanents tapped for a cost"),
+            // CR 609.7a: only a player's choice reads it.
+            SetExpr::DamageSources { filter } if self.scan => self.pred(filter),
+            SetExpr::DamageSources { .. } => unaudited("sources of damage"),
             SetExpr::One { object } => self
                 .expect(
                     object,

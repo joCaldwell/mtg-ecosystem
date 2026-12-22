@@ -318,7 +318,12 @@ pub(super) fn refs(
         slots: vec![],
         out: vec![],
     };
-    if !decisions_linked(paths) {
+    // CR 614.12a: "if you don't" after "if you do" reads what the entrant's
+    // controller gave, not the sentence before it.
+    let gift = matches!(typed, ast::Ability::Static(block)
+        if matches!(&*block.effect, ast::StaticEffect::Replacement(x)
+            if crate::rules::entry_gift(&x.replacement).is_some()));
+    if !gift && !decisions_linked(paths) {
         return Err(no("decision:unlinked"));
     }
     walker.walk(0, role)?;
@@ -670,6 +675,9 @@ impl<'a> Walker<'a> {
                 && tree.nodes(path).any(|node| ability_node(node).is_some())
             {
                 return self.quoted(path);
+            }
+            if let Some(body) = super::nested::draw_body(self.paths, path) {
+                return self.replaced_draw(path, body);
             }
             // CR 113.10: a nested ability has its own scope.
             if tree

@@ -358,6 +358,7 @@ fn modal_declaration<'txn>(
     let definition = txn.stack_definition(entry)?;
     Ok(match &entry.kind {
         StackKind::Spell => definition.modal_spell.as_ref(),
+        StackKind::Replacement { .. } => None,
         StackKind::Activated { .. } => txn.entry_activated(entry)?.modal.as_ref(),
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::FaceDown { origin, index },

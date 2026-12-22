@@ -101,12 +101,6 @@ fn apply_occurrence_leaf(
     movement: MoveContext<'_>,
 ) -> Result<EventFacts, String> {
     let entry_state = movement.prior;
-    if destruction::creates_shield(proposed)
-        && !matches!(authority, BatchAuthority::CreateRegenerationShield)
-    {
-        return Err("regeneration shield requires authenticated creation".into());
-    }
-
     if matches!(authority, BatchAuthority::TransferCounters) {
         let Frame::CounterPlacement { transaction } = &_txn.state.rules.frame else {
             return Err("transfer outside placement".into());
@@ -272,7 +266,24 @@ fn apply_occurrence_leaf(
             if !matches!(authority, BatchAuthority::PlaceCounters) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            _txn.settle_player_counter_placement(*player, counters)?;
+            if !counters.values().all(Quantity::is_positive) {
+                return Err("invalid player counter placement".into());
+            }
+            for (kind, amount) in counters {
+                let counter = CounterAmount {
+                    counter: kind.counter(),
+                    amount: amount.clone(),
+                };
+                let application = entry_state.unwrap_or(_txn).counter_placement_application(
+                    TargetEntity::Player { player: *player },
+                    &counter,
+                    true,
+                    movement.placer,
+                    None,
+                );
+                let application = _txn.defer_replacement(application)?;
+                _txn.settle_player_counter_placement(application)?;
+            }
             EventFacts::default()
         }
         ProposedEvent::PutCounters { object, counters } => {
@@ -288,7 +299,7 @@ fn apply_occurrence_leaf(
                 authority,
                 BatchAuthority::PlaceCounters | BatchAuthority::TransferCounters
             );
-            _txn.place_counters(*object, counters, effect, entry_state)?;
+            _txn.place_counters(*object, counters, effect, movement.placer, entry_state)?;
             let placement_action = match &_txn.state.rules.frame {
                 Frame::CounterPlacement { transaction } => transaction.action.clone(),
                 _ => None,
@@ -309,6 +320,7 @@ fn apply_occurrence_leaf(
                         *object,
                         std::slice::from_ref(counters),
                         false,
+                        movement.placer,
                         entry_state,
                     )?;
                 }
@@ -320,7 +332,7 @@ fn apply_occurrence_leaf(
                         .pay_counters(&counters.counter, &counters.amount)?;
                 }
                 CounterCost::Loyalty { change } => {
-                    _txn.pay_loyalty_counters(*object, change)?;
+                    _txn.pay_loyalty_counters(*object, change, movement.placer)?;
                     _txn.stamp_loyalty_use(*object)?;
                 }
             }
@@ -406,27 +418,10 @@ fn apply_occurrence_leaf(
                     .replace_life_gain(*player, None, amount);
                 let application = _txn.defer_replacement(application)?;
                 _txn.apply_life_gain(application)?
-            } else if entry_state
-                .unwrap_or(_txn)
-                .player_restricted(*player, PlayerAction::LoseLife)?
-            {
-                // CR 119.8: a player who can't lose life keeps their total.
-                let life = _txn.state.rules.players[player.0 as usize].life.clone();
-                LifeChange {
-                    player: *player,
-                    previous: life.clone(),
-                    current: life,
-                    source: None,
-                }
             } else {
-                let (previous, current) =
-                    _txn.rules_mut().players[player.0 as usize].lose_life(amount);
-                LifeChange {
-                    player: *player,
-                    previous,
-                    current,
-                    source: None,
-                }
+                let application = (entry_state.unwrap_or(_txn)).replace_life_loss(*player, amount);
+                let application = _txn.defer_replacement(application)?;
+                _txn.apply_life_loss(application)?
             };
             EventFacts {
                 life: Some(change),
@@ -551,12 +546,13 @@ fn apply_occurrence_leaf(
             {
                 let result = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
-                        holder: *object,
+                        holder: TargetEntity::Object { object: *object },
                         controller: Some(*player),
-                        creature: true,
+                        placer: Some(*player),
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
                         damage_source: None,
+                        seen: None,
                     },
                     &1.into(),
                     true,
@@ -667,7 +663,7 @@ fn apply_occurrence_leaf(
             else {
                 return Err("library movement invariant".into());
             };
-            // CR 614.1a: a replacement (unearth's exile) can divert the
+            // CR 614.1a: a replacement (an installed exile) can divert the
             // move. CR 731.3a, 903.9c: a merged permanent's cards that
             // reached the library go there together, in their owner's order.
             if movement.destination == (Zone::Library { owner }) {
@@ -795,21 +791,11 @@ fn apply_occurrence_leaf(
             // CR 121.6a-b, 614.11: replace each attempt, even with an
             // empty library. The caller drains child draws before siblings.
             let card = _txn.top_library_card(*player);
-            let rules = &_txn.state.rules;
-            let application = _txn.replace_quantity(
-                replacement::QuantityMember::DrawCard {
-                    player: *player,
-                    first_in_draw_step: rules.turn.step == TurnStep::Draw
-                        && rules.active == Some(*player)
-                        && !rules.history.drew_in_step(*player),
-                    inherited,
-                },
-                &Quantity::from(1),
-                false,
-            );
-            let application = _txn.defer_replacement(application)?;
-            if !application.applied.is_empty() {
-                _txn.record_quantity(application);
+            let settled = replacement::replace_draw(_txn, *player, inherited);
+            let settled = _txn.defer_replacement(settled)?;
+            if !settled.application.applied.is_empty() {
+                _txn.record_quantity(settled.application);
+                replacement::body::queue(_txn, settled.body)?;
                 EventFacts::default()
             } else if let Some(card) = card {
                 let object = _txn.object_id(card).ok_or("missing library object")?;
@@ -852,6 +838,18 @@ fn apply_occurrence_leaf(
             EventFacts {
                 objects: objects.clone(),
                 cleared_damage,
+                ..Default::default()
+            }
+        }
+        ProposedEvent::RemoveFromCombat { objects } => {
+            for object in objects {
+                if !combat::in_combat(_txn, *object) {
+                    return Err("invalid removal from combat".into());
+                }
+                _txn.remove_from_combat(*object);
+            }
+            EventFacts {
+                objects: objects.clone(),
                 ..Default::default()
             }
         }
@@ -1103,13 +1101,13 @@ fn apply_occurrence_leaf(
                     .face_down = None;
                 let application = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
-                        holder: *object,
+                        holder: TargetEntity::Object { object: *object },
                         controller: Some(controller),
-                        // `creature` answers the printed recipient noun (replacement::applies).
-                        creature: face_up.is_battlefield_creature(*object)?,
+                        placer: movement.placer,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
                         damage_source: None,
+                        seen: Some(&face_up),
                     },
                     &Quantity::from(1),
                     true,
@@ -1145,16 +1143,6 @@ fn apply_occurrence_leaf(
         // CR 702.26b: every selected member is a present permanent; the
         // instruction dropped any that were not.
         ProposedEvent::PhaseOut { objects } => _txn.apply_phase_out(objects)?,
-        ProposedEvent::RemoveFromCombat { object } => {
-            if !combat::in_combat(_txn, *object) {
-                return Err("invalid removal from combat".into());
-            }
-            _txn.remove_from_combat(*object);
-            EventFacts {
-                object: Some(*object),
-                ..Default::default()
-            }
-        }
         ProposedEvent::Tap { object } => {
             let o = _txn.current(*object)?;
             if !o.present_on_battlefield() || o.tapped {
@@ -1307,23 +1295,8 @@ fn apply_occurrence_leaf(
             object,
             destination,
         } => {
-            let intended = match authority {
-                BatchAuthority::SpellToStack { player, face, .. } => Some((player, face)),
-                BatchAuthority::BattlefieldEntry {
-                    land: Some((source, player, face)),
-                    ..
-                } if source == *object && *destination == Zone::Battlefield => Some((player, face)),
-                _ => None,
-            };
-            let entry = if matches!(destination, Zone::Battlefield | Zone::Exile) {
-                entry_override(authority.entry_overrides(), *object)
-            } else {
-                EntryOverride::default()
-            };
-            let intended = entry
-                .controller
-                .map(|player| (player, object.face))
-                .or(intended);
+            let (intended, entry) = entry_gift::entry_terms(authority, *object, *destination);
+            let (attached_to, attacking) = (entry.attached_to, entry.attacking);
             let face_down = matches!(
                 authority,
                 BatchAuthority::SpellToStack {
@@ -1331,31 +1304,28 @@ fn apply_occurrence_leaf(
                     ..
                 }
             );
-            if let Some(target) = entry.attached_to {
+            if let Some(target) = attached_to {
                 // CR 110.2a, 303.4e: "you" is the player it enters under.
                 let state = entry_state.unwrap_or(_txn);
                 let you = match intended {
                     Some((player, _)) => player,
                     None => state.current(*object)?.controller,
                 };
-                state.validate_aura_entry(*object, target, you)?;
+                if !state.aura_may_enter(*object, target, you)? {
+                    // CR 303.4g: what was given up for another entrant can
+                    // take the chosen host, or its legality, with it.
+                    if state.zone(*object) == Some(Zone::Stack) {
+                        return Err("invalid attached Aura entry".into());
+                    }
+                    return Ok(EventFacts::default());
+                }
             }
             let movement = _txn.apply_move(
                 *object,
                 *destination,
                 (intended, face_down),
                 movement,
-                battlefield_entry::EntryModifiers {
-                    tapped: entry.tapped,
-                    counters: entry.counters,
-                    accepted: entry.accepted,
-                    attached_to: entry.attached_to,
-                    resolving_spell: authority.resolving_spell(*object),
-                    effects: authority.entry_effects(*object),
-                    attacking: entry.attacking,
-                    face_down: entry.face_down,
-                    exiled_face_down: entry.exiled_face_down,
-                },
+                entry,
             )?;
             // CR 303.4g: a copied Aura with nothing to enchant stays put.
             let Some(movement) = movement else {
@@ -1367,7 +1337,10 @@ fn apply_occurrence_leaf(
                 Zone::Battlefield => _txn.current(movement.successor)?.attached_to,
                 _ => None,
             };
-            if entry.attached_to.is_some() && entered_attached != entry.attached_to {
+            if movement.destination == Zone::Battlefield
+                && attached_to.is_some()
+                && entered_attached != attached_to
+            {
                 return Err("unsupported replaced attached entry".into());
             }
             let attachment = if let Some(target) = entered_attached {
@@ -1386,7 +1359,7 @@ fn apply_occurrence_leaf(
                 None
             };
             // CR 508.4: the defender an entrant attacking attacks.
-            let defender = match (entry.attacking, movement.destination) {
+            let defender = match (attacking, movement.destination) {
                 (Some(_), Zone::Battlefield) => _txn
                     .state
                     .rules
@@ -1402,8 +1375,7 @@ fn apply_occurrence_leaf(
             // CR 611.2e: ETB observers see the effect and the successful
             // entry together. A redirect has no battlefield recipient.
             let effect = authority
-                .entry_effects(*object)
-                .characteristic_block
+                .entry_effect(*object)
                 .filter(|_| movement.destination == Zone::Battlefield)
                 .map(|block| effects::entry_effect(_txn, movement.successor, block))
                 .transpose()?;

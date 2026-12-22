@@ -610,7 +610,6 @@ fn project_sampled_world(
             || object.transforms != 0
             || object.exile_permission.is_some()
             || object.id.face != CardFace::Front
-            || object.exile_on_leave
             || object.entry_haste
             || object.deathtouch_damage
             // CR 514.2: a temporary copy also needs its cleanup transition.

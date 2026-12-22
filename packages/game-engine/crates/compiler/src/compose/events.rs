@@ -1399,6 +1399,17 @@ pub(super) fn pattern(
                 from,
             }))
         }),
+        // CR 615.13: damage that would be dealt to a player is prevented.
+        T::DamageToPlayerPrevented(prevented) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["who"]) {
+                return Ok(None);
+            }
+            Ok(player_match(&prevented.who).map(|player| EventPattern::DamagePrevented {
+                source: None,
+                recipient: Some(player),
+                permanent_recipient: None,
+            }))
+        }),
         T::GainsLife(gains) => tiers(None, Err(unbound()), &|| {
             Ok(gains_life(gains, only(trigger, &["who"])))
         }),

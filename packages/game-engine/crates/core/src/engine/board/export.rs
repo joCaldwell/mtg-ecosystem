@@ -5,7 +5,7 @@ use super::BoardSubject as At;
 use super::*;
 use crate::engine::tokens::{IdentityForm, TokenIdentity, TokenTemplate, token_copy_definition};
 use copiable_identity::ValuesKey;
-use mtg_contracts::kir::{ReplacedEvent, Until};
+use mtg_contracts::kir::Until;
 use mtg_contracts::{PrintedAbilities, RememberedFact};
 
 /// `txn` as a board, in a main phase with an empty stack while a player has
@@ -61,7 +61,8 @@ fn ready(txn: &RulesTxn) -> Result<PlayerId, NotNow> {
         && rules.pending_effects.is_empty()
         && rules.pending_concessions.is_empty()
         && rules.linked_returns.is_empty()
-        && rules.detached.is_empty();
+        && rules.detached.is_empty()
+        && rules.interrupted.is_empty();
     settled.then_some(active).ok_or(NotNow::Deciding)
 }
 
@@ -187,6 +188,8 @@ impl Export<'_> {
             pending_concessions: _,
             linked_returns: _,
             detached: _,
+            replacement_bodies: _,
+            interrupted: _,
             // The state-based check before priority clears these (CR 704.3).
             simultaneous_losses: _,
             losing_players: _,
@@ -403,7 +406,6 @@ impl Export<'_> {
             battlefield_entry_turn,
             transforms,
             marked_damage,
-            exile_on_leave,
             entry_haste,
             attack_ready,
             id,
@@ -534,7 +536,7 @@ impl Export<'_> {
         if entry_selection.is_some() && remembered.is_none() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        if *exile_on_leave || *entry_haste {
+        if *entry_haste {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
         // CR 800.4m: it lasts until that player's turn would have begun.
@@ -890,16 +892,14 @@ impl Export<'_> {
             let rows = players.iter().map(|player| self.player_row(*player));
             rows.flatten().collect()
         };
-        match (effect.kind.bound_objects(), &effect.kind) {
+        match (&*effect.kind.bound_objects(), &effect.kind) {
             // It names no card, only which ones may be played.
-            (EffectObjects::Each([]), Kind::PlayPermission { .. }) => {
-                players(&[effect.origin.controller])
-            }
-            (EffectObjects::Each(objects), _) => {
+            ([], Kind::PlayPermission { .. }) => players(&[effect.origin.controller]),
+            (objects, Kind::Continuous { .. }) => {
                 objects.iter().filter_map(|id| self.row(*id)).collect()
             }
-            (EffectObjects::One(object), _) => self.row(object).into_iter().collect(),
-            (EffectObjects::None, kind) => match kind {
+            (objects @ [_, ..], _) => objects.iter().filter_map(|id| self.row(*id)).collect(),
+            ([], kind) => match kind {
                 Kind::PlayerRestriction { players: named, .. }
                 | Kind::PlayerKeywords { players: named, .. }
                 | Kind::MaximumHandSize { players: named, .. } => players(named),
@@ -907,14 +907,14 @@ impl Export<'_> {
                 Kind::AdditionalLandPlays { .. } => players(&[effect.origin.controller]),
                 Kind::Replacement {
                     replacement, bound, ..
-                } => match &replacement.event {
-                    ReplacedEvent::Damage(event) if event.to.is_some() => {
-                        match damage_rules::bound_recipient(event, bound) {
-                            Some(TargetEntity::Player { player }) => players(&[player]),
-                            _ => players(&self.txn.live_players()),
-                        }
-                    }
-                    _ => vec![At::Board],
+                } => match replacement.event.players().next() {
+                    Some(who) => players(&effects::display::affected_players(
+                        self.txn,
+                        effect.origin.controller,
+                        bound,
+                        who,
+                    )),
+                    None => vec![At::Board],
                 },
                 _ => vec![At::Board],
             },

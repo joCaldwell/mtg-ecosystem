@@ -1191,6 +1191,7 @@ fn settle_mana_ability(
         energy_payment: None,
         ability: a.slot.identity(),
         cost_events: vec![],
+        replaced: false,
         kept: false,
         ledger: LedgerDelta::default(),
     };
@@ -1313,6 +1314,7 @@ fn settle_mana_ability(
     receipt.cost_events = journal.events;
     receipt.cost_events.sort();
     receipt.cost_events.dedup();
+    receipt.replaced = !rules_txn.state.rules.replacement_bodies.is_empty();
     if let Some((member, prior)) = sacrifice {
         receipt.chosen_sacrifice = Some(Box::new(ChosenSacrifice::from_settlement(
             &prior,

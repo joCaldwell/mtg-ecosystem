@@ -42,6 +42,7 @@ fn mark_effect_dirty(
         | ResolvedEffectKind::AdditionalLandPlays { .. }
         | ResolvedEffectKind::DamageCantBePrevented { .. }
         | ResolvedEffectKind::UntapSkip { .. }
+        | ResolvedEffectKind::CantBeReplaced { .. }
         | ResolvedEffectKind::PlayPermission { .. } => false,
     }
 }

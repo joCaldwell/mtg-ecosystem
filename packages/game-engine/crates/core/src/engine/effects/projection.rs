@@ -156,29 +156,23 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
                     effect: key,
                     damage: d.id,
                 };
-                if !handles.contains(&key) && txn.damage_application(tx, &candidate).is_ok() {
+                if !handles.contains(&key) && txn.damage_application(tx, &candidate)?.is_some() {
                     handles.push(key);
                 }
             }
         }
     }
-    // CR 122.1c, 701.19b, 702.89a: a pending destruction choice names the
-    // shield counter's effect and static rules, which have no resolved row,
-    // to the affected controller.
+    // CR 122.1c, 616.1, 701.19b: a pending choice names static abilities and
+    // the shield counter's effect, which have no resolved row, to its chooser.
     if let Frame::ReplacementOrder { order } = &txn.state.rules.frame
         && let Some(request) = &order.request
-        && let replacement::ReplacementChoice::Destroy { offered } = &request.choice
     {
         let handles = intrinsic
             .get_mut(request.chooser.0 as usize)
-            .ok_or("invalid destruction chooser")?;
-        for key in offered {
-            if matches!(
-                key,
-                EffectKey::ShieldCounter { .. } | EffectKey::StaticAbility { .. }
-            ) && !handles.contains(key)
-            {
-                handles.push(*key);
+            .ok_or("invalid replacement chooser")?;
+        for key in request.choice.offered_effects() {
+            if !keys.contains(&key) && !handles.contains(&key) {
+                handles.push(key);
             }
         }
     }
@@ -525,7 +519,9 @@ fn visible_damage_effect_candidate(
     pair: &DamageEffectCandidate,
 ) -> Result<VisibleDamageEffectCandidate, String> {
     let tx = txn.pending_damage()?;
-    let a = txn.damage_application(tx, pair)?;
+    let a = txn
+        .damage_application(tx, pair)?
+        .ok_or("offered damage effect no longer applies")?;
     let d = tx
         .entries
         .iter()
@@ -564,7 +560,10 @@ fn visible_damage_effect_candidate(
                     mtg_contracts::kir::ReplacedEvent::Damage(_)
                 ) =>
             {
-                DamageEffectKind::PreventDamage
+                match replacement.change {
+                    EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
+                    _ => DamageEffectKind::PreventDamage,
+                }
             }
 
             ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,

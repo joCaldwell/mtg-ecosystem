@@ -21,12 +21,8 @@ fn until_choice(g: &mut Game) -> Decision<Rules> {
 }
 
 fn pick_repl(g: &mut Game, d: &Decision<Rules>, card: u32) {
-    let c = Candidate::Replacement {
-        choice: ReplacementOption::Source {
-            object: g.obj(card),
-        },
-    };
-    g.reply(d, d.pick_one(&c).unwrap());
+    let offered = replacement_from(d, g.obj(card)).unwrap();
+    g.reply(d, d.pick_one(offered).unwrap());
 }
 
 #[test]
@@ -72,6 +68,182 @@ fn printed_life_and_draw_replacements() {
             "step=Upkeep; 0B Thought Reflection; 0B Teferi's Ageless Insight; 0B Grizzly Bears; 0H Pressure Point; 0B Plains*2; libs Island*9",
             "to Draw; chk hand 0=4; play 3 t=2 pay=4,5",
             "hand 0=7; lib 0=2",
+        ),
+    ]);
+}
+
+/// CR 614.6, 614.10, 121.6: what an instruction-bearing replacement does
+/// instead of a move, a draw or a gain of life, and when it may be declined.
+#[test]
+fn replacements_that_do_something_else_instead() {
+    const KALITAS: &str = record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71");
+    const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
+    const COLOSSUS: &str = record!("1b09d0cf-403c-4a15-aeee-602a1bdaf0c1");
+    const THIEF: &str = record!("f8dab16e-1d50-443e-9431-8b6f1cf61c9c");
+    const MANIAC: &str = record!("aa286dd5-aa19-446d-9003-684d81eb57ca");
+    const REMEDY: &str = record!("51b114cd-c174-4d74-a854-07c68b41fc9d");
+    const FAMILIAR: &str = record!("fbfa8b3f-58a7-44ca-8c22-6747b56fdcb9");
+    const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+    const SKEINS: &str = record!("6d42dff5-97ec-4768-b112-84a3584d0b87");
+    const TOMORROW: &str = record!("51d517c9-2812-44ce-ab4d-e5422b5ecf6c");
+    const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
+    const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
+    const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
+    const REST: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
+    const GHOUL: &str = record!("67d55b4f-944e-4376-93ed-1a240bca1eae");
+    mtg_witness::run_cases(&[
+        (
+            "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
+            &[KALITAS],
+            "any; 0B Kalitas, Traitor of Ghet; 1B Grizzly Bears; 0B Grizzly Bears; 0H Murder*2; 0B Swamp*6; libs Island*6",
+            "play 3 t=1 pay=5,6,7; settle; chk zone 1=E; chk tok 0:Zombie Token=1; play 4 t=2 pay=8,9,10; settle",
+            "zone 2=G0; tok 0:Zombie Token=1; tok 1=0",
+        ),
+        (
+            "Leyline exiles only what goes to an opponent's graveyard",
+            &[LEYLINE],
+            "any; 0B Leyline of the Void; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*6",
+            "play 2 t=1 pay=3,4,5; settle",
+            "zone 1=E; zone 2=G0",
+        ),
+        (
+            "a milled Colossus is shuffled into its owner's library",
+            &[COLOSSUS, SCOUR],
+            "any; empty; 0H Thought Scour; 0B Island; 0L Darksteel Colossus; 0L Grizzly Bears; 0L Island*3",
+            "play 0 t=p0 pay=1; settle",
+            "lib 0=3; zone 3=G0; shuffles 0=1",
+        ),
+        (
+            "a gain is replaced by losing that much",
+            &[REMEDY, SWORDS],
+            "any; 0B Tainted Remedy; 1B Grizzly Bears; 0H Swords to Plowshares; 0B Plains; libs Island*6",
+            "play 2 t=1 pay=3; settle",
+            "zone 1=E; life 1=38; life 0=40",
+        ),
+        (
+            "a mana cost whose replacement did something else is not undone",
+            &[KALITAS, CANTOR],
+            "any; 0B Wild Cantor; 0H Murder; 1B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 0B Swamp; libs Island*4",
+            "cast 1; t 2; mana 0; req; recover; col B; req; recover; pay -; settle",
+            "zone 0=E; zone 1=H0; mana 0=B:1; tok 1:Zombie Token=1",
+        ),
+        (
+            "an ability's mana source and its own sacrifice each ask which replacement applies",
+            &[KALITAS, REST, GHOUL, CANTOR],
+            "any; 0B Silversmote Ghoul; 0B Wild Cantor; 0B Swamp; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
+            "act 0; mana 1; req; chk reason=0:Replacement; restore; recover; pick 0; col B; mana 2; pay -; req; chk reason=0:Replacement; restore; recover; pick 0; settle",
+            "zone 0=E; zone 1=E; hand 0=1",
+        ),
+        (
+            "a payer who leaves is asked no more, and the ability leaves too",
+            &[KALITAS, REST, GHOUL, CANTOR],
+            "any; 0B Silversmote Ghoul; 0B Wild Cantor; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
+            "act 0; mana 1; req; chk reason=0:Replacement; concede 0; req; recover",
+            "live 0=n; stack=0; tok 1=0",
+        ),
+        (
+            "each replaced draw looks at three cards and puts one into the hand",
+            &[TOMORROW, SIGN],
+            "any; empty; 0B Tomorrow, Azami's Familiar; 0H Sign in Blood; 0B Swamp*2; 0L Grizzly Bears; 0L Island*2; 0L Plains*2; 0L Mountain",
+            "play 1 t=p0 pay=2,3 prio; choice; pickc 4; choice; orderc 5,6; choice; pickc 9; choice; orderc 7,8; settle",
+            "zone 4=H0; zone 9=H0; hand 0=2; lib 0=4; life 0=38",
+        ),
+    ]);
+
+    // CR 121.6b: each draw of an instruction is replaced on its own, and what
+    // replaces one finishes before the next. The Familiar is asked inside the
+    // Thief's draws too, and the Thief leaves its controller's own draws alone.
+    let mut g = setup(
+        &[THIEF, FAMILIAR, SKEINS],
+        "any; 0B Notion Thief; 0B Obstinate Familiar; 0H Vision Skeins; 0B Island*2; libs Island*9",
+    );
+    exec(&mut g, "play 2 pay=3,4 prio");
+    for index in 0..8 {
+        let d = until_choice(&mut g);
+        assert!(
+            matches!(d.reason, Reason::Replacement { .. }),
+            "{index}: {d:?}"
+        );
+        let answer = if index % 2 == 0 {
+            replacement_from(&d, g.obj(1)).unwrap().clone()
+        } else {
+            Candidate::Flag {
+                flag: Flag::Decline,
+            }
+        };
+        g.reply(&d, d.pick_one(&answer).unwrap());
+    }
+    assert_eq!(until_choice(&mut g).reason, Reason::Priority);
+    check(
+        &g,
+        "hand 0=4; hand 1=0; hand 2=0; hand 3=0; lib 0=5; lib 1=9",
+    );
+
+    // CR 121.6a, 104.2b: the second draw finds the library empty and wins.
+    let mut g = setup(
+        &[MANIAC, SIGN],
+        "any; empty; 0B Laboratory Maniac; 0H Sign in Blood; 0B Swamp*2; 0L Island",
+    );
+    exec(&mut g, "play 1 t=p0 pay=2,3 prio; settle_stack");
+    let winner = PlayerId(0);
+    assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
+    check(&g, "hand 0=1");
+}
+
+/// CR 119.3, 122.6, 122.6a, 606.4, 614.1a, 701.17a: how much life a player
+/// loses, how many cards they mill, and who puts how many counters on what.
+#[test]
+fn printed_life_loss_mill_and_counter_replacements() {
+    const BLOODLETTER: &str = record!("469956a2-7cd4-4695-b8f4-c841526f160d");
+    const BRUVAC: &str = record!("274b999f-f193-48fd-9a4a-0fdaf535e6c3");
+    const CONSTRICTOR: &str = record!("c9404d7d-a026-4082-9fcb-1ab571a136b5");
+    const VORINCLEX: &str = record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b");
+    const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
+    const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
+    const ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
+    const WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
+    mtg_witness::run_cases(&[
+        (
+            "an opponent loses twice as much on your turn, to a spell or to damage",
+            &[BLOODLETTER, SIGN],
+            "any; unstarted; 0B Bloodletter of Aclazotz; 0H Sign in Blood*2; 0B Swamp*4; libs Island*9",
+            "play 1 t=p1 pay=3,4; settle; chk life 1=36; play 2 t=p0 pay=5,6; settle; chk life 0=38; atk 0->1; to Main2",
+            "life 1=32",
+        ),
+        (
+            "an opponent mills twice as many, you mill as many",
+            &[BRUVAC, SCOUR],
+            "any; 0B Bruvac the Grandiloquent; 0H Thought Scour*2; 0B Island*2; libs Island*9",
+            "play 1 t=p1 pay=3; settle; chk gy 1=4; play 2 t=p0 pay=4; settle",
+            "gy 0=4; lib 1=5; lib 0=5",
+        ),
+        (
+            "one more counter on your creature and on you, whoever puts it there",
+            &[CONSTRICTOR, BATTLEGROWTH, WHALE],
+            "any; 0B Winding Constrictor; 1H Battlegrowth*2; 1B Forest*2; 1B Grizzly Bears; 0H Aethertide Whale; 0B Island*6",
+            "play 6 pay=7..=12; settle_stack; chk energy 0=7; pass; play 1 t=0 pay=3 prio; settle; to_turn 1; play 2 t=5 pay=4; settle",
+            "ctr 0:+1=2; ctr 5:+1=1",
+        ),
+        (
+            "poison from infect is one more too",
+            &[CONSTRICTOR, ELF],
+            "any; unstarted; 1B Winding Constrictor; 0B Glistener Elf; libs Forest*3",
+            "atk 1->1; blk -; to Main2",
+            "poison 1=2; life 1=40",
+        ),
+        (
+            "you put twice as many, an opponent half as many",
+            &[VORINCLEX, BATTLEGROWTH],
+            "any; 0B Vorinclex, Monstrous Raider; 0H Battlegrowth; 0B Forest; 1H Battlegrowth; 1B Forest; 1B Grizzly Bears; libs Island*6",
+            "play 1 t=5 pay=2; settle; to_turn 1; play 3 t=5 pay=4; settle",
+            "ctr 5:+1=2",
+        ),
+        (
+            "loyalty you enter with and loyalty you pay are both doubled",
+            &[VORINCLEX, super::planeswalker::JACE],
+            "any; 0B Vorinclex, Monstrous Raider; 0H Jace Beleren; 0B Island*3; libs Island*8",
+            "play 1 pay=2,3,4; settle; chk ctr 1:loyalty=6; act 1.0; req; chk ctr 1:loyalty=10; settle",
+            "ctr 1:loyalty=10",
         ),
     ]);
 }

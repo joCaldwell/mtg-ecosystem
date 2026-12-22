@@ -47,6 +47,20 @@ fn disagrees() -> Failure {
     )
 }
 
+fn granted_permission(effect: &ast::Effect) -> Option<&ast::CardPlayInstruction> {
+    match effect {
+        ast::Effect::GrantPlayPermission(x) => Some(&x.permission),
+        _ => None,
+    }
+}
+
+fn static_permission(effect: &ast::StaticEffect) -> Option<&ast::CardPlayInstruction> {
+    match effect {
+        ast::StaticEffect::PlayPermission(x) => Some(&x.permission),
+        _ => None,
+    }
+}
+
 /// The block's own words, lowercased: no reminder text, no quoted ability.
 fn rules_text(line: &str) -> String {
     let mut out = String::new();
@@ -244,19 +258,42 @@ fn printed(text: &str, statics: bool) -> Counts {
     };
     // A replacement or per-event prevention prints its event as "if ...
     // would ..." within one clause. CR 106.12b also permits a static mana
-    // replacement to name the tap event directly in its "if" clause.
-    let would = text
+    // replacement to name the tap event directly in its "if" clause, and
+    // "causes you to discard" names a discard's.
+    let clauses: Vec<Vec<&str>> = text
         .split(['.', ',', ';', ':', '\u{2014}'])
         .map(|clause| {
-            let words: Vec<&str> = clause
+            clause
                 .split(|c: char| !(c.is_alphabetic() || c == '\''))
                 .filter(|w| !w.is_empty())
-                .collect();
+                .collect()
+        })
+        .collect();
+    // CR 614.1a: "if [event] would [happen] while [condition]" and "... and
+    // it wasn't [condition]".
+    let while_would = clauses
+        .iter()
+        .filter(|words| {
+            let would = words.iter().position(|word| *word == "would");
+            would.is_some_and(|at| {
+                let event = &words[at..];
+                (statics && event.contains(&"while"))
+                    || event.windows(3).any(|w| w == ["and", "it", "wasn't"])
+            })
+        })
+        .count();
+    let would = clauses
+        .iter()
+        .map(|words| {
             (0..words.len())
                 .filter(|&i| {
                     let event = &words[i + 1..];
                     words[i] == "if"
                         && (event.contains(&"would")
+                            || (statics
+                                && event
+                                    .windows(4)
+                                    .any(|w| w == ["causes", "you", "to", "discard"]))
                             || (statics
                                 && event.ends_with(&["for", "mana"])
                                 && event.iter().any(|word| matches!(*word, "tap" | "tapped"))))
@@ -264,6 +301,11 @@ fn printed(text: &str, statics: bool) -> Counts {
                 .count()
         })
         .sum::<usize>();
+    // CR 615.8: "the next time [event] would [happen]" prints no "if".
+    let next_would = clauses
+        .iter()
+        .filter(|words| words.starts_with(&["the", "next", "time"]) && words.contains(&"would"))
+        .count();
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
@@ -281,8 +323,9 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
             + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
         .saturating_sub(would)
-        .saturating_sub(phrases(&["or", "if"])),
-        would,
+        .saturating_sub(phrases(&["or", "if"]))
+            + while_would,
+        would: would + next_would,
         unless: words("unless"),
         limit: phrases(&["up", "to"]) + chosen_opponents,
         unbounded_targets: phrases(&["any", "number", "of", "target"]),
@@ -426,6 +469,13 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 614.1a: "you may [Y] instead" prints the choice to apply
+            // the replacement.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Replacement(x)) = node
+                && x.replacement.optional.is_some()
+            {
+                clauses.push((format!("{path}/replacement/optional"), PrintedClause::May));
+            }
             // CR 103.6b: "You may reveal this card from your opening hand.
             // If you do, ..." prints the action's choice and its "if you do".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Reveal(_)) = node {
@@ -434,37 +484,44 @@ impl Carriers {
             }
             // CR 609.4b: the permission's mana spending prints its own "may".
             let permission = match node {
-                ast::AbilityNode::Effect(ast::Effect::GrantPlayPermission(x)) => {
-                    Some(&x.permission)
-                }
-                ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermission(x)) => {
-                    Some(&x.permission)
-                }
+                ast::AbilityNode::Effect(x) => granted_permission(x),
+                ast::AbilityNode::StaticEffect(x) => static_permission(x),
                 _ => None,
             };
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
                 clauses.push((payment, PrintedClause::May));
             }
+            // A fronted "may" applies to the whole group of permissions for
+            // one player from one zone. Keep all other clauses.
+            let (at, group): (_, Vec<_>) = match node {
+                ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) => (
+                    "effects",
+                    (group.effects.iter()).map(static_permission).collect(),
+                ),
+                ast::AbilityNode::Effect(ast::Effect::Simultaneous(group)) => (
+                    "steps",
+                    (group.steps.iter()).map(granted_permission).collect(),
+                ),
+                _ => ("", vec![]),
+            };
+            if let [Some(first), rest @ ..] = group.as_slice()
+                && rest
+                    .iter()
+                    .all(|x| x.is_some_and(|x| x.who == first.who && x.from == first.from))
+            {
+                let repeated: Vec<_> = (1..group.len())
+                    .map(|i| format!("{path}/{at}/{i}/permission"))
+                    .collect();
+                clauses.retain(|(at, clause)| {
+                    !matches!(clause, PrintedClause::May) || !repeated.contains(at)
+                });
+            }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
             // window on each prohibition of the group. It is printed once,
             // so only the first carries it; windows that differ each count.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Group(group)) = node {
-                // A fronted “may” applies to the whole group of permissions
-                // for one player from one zone. Keep all other clauses.
-                if let [ast::StaticEffect::PlayPermission(first), rest @ ..] = group.effects.as_slice()
-                    && !rest.is_empty()
-                    && rest.iter().all(|member| matches!(member, ast::StaticEffect::PlayPermission(x)
-                        if x.permission.who == first.permission.who && x.permission.from == first.permission.from))
-                {
-                    let repeated: Vec<_> = (1..group.effects.len())
-                        .map(|i| format!("{path}/effects/{i}/permission"))
-                        .collect();
-                    clauses.retain(|(at, clause)| {
-                        !matches!(clause, PrintedClause::May) || !repeated.contains(at)
-                    });
-                }
                 let windows: Vec<_> = group
                     .effects
                     .iter()

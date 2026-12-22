@@ -90,7 +90,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             // are not checked while a spell or ability resolves.
             V::RetargetStackObject { .. }
             | V::AddPhases { .. }
-            | V::RemoveFromCombat { .. }
+            | V::ClearStatus { .. }
             | V::SetDesignation { .. }
             | V::GainLife { .. }
             | V::LoseLife { .. }

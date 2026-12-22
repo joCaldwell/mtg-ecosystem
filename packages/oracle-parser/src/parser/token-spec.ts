@@ -12,6 +12,10 @@ type AbilityParser = (c: Cursor) => GainedAbility[] | null;
 type CharacteristicParser = (c: Cursor) => BecomeSpec | null;
 type EntryState = { tapped?: true; attacking?: true; attackingDefender?: PlayerRef | ObjectRef; orPlaneswalkerTheyControl?: true; blocking?: ObjectRef };
 const PREDEFINED: PredefinedTokenName[] = ["Treasure", "Food", "Gold", "Walker", "Shard", "Clue", "Blood", "Powerstone", "Incubator", "Map", "Junk", "Lander", "Mutagen", "Vibranium", "Heartwood"];
+/** The predefined token (CR 111.10) of this name, whatever its case. */
+export function predefinedToken(name: string): PredefinedTokenName | undefined {
+  return PREDEFINED.find(value => value.toLowerCase() === name.toLowerCase());
+}
 
 function parseEntryState(c: Cursor, prefix: boolean): EntryState | null {
   return c.attempt(c => {
@@ -273,7 +277,7 @@ export function parseTokenSpec(c: Cursor, parseAbilities: AbilityParser, parseCh
     if (!prefix) return null;
     const token = parseCopy(c, parseAbilities, parseCharacteristics) ?? c.attempt((c): TokenSpec | null => {
       const name = c.anyWord();
-      const canonical = name && PREDEFINED.find(value => value.toLowerCase() === name.value);
+      const canonical = name && predefinedToken(name.value);
       if (!canonical || c.word("token", "tokens") === null) return null;
       return { predefined: canonical };
     }) ?? parseSpecified(c, parseAbilities);

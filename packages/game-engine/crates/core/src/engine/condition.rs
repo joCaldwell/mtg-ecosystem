@@ -576,7 +576,10 @@ impl<'a> Bound<'a> {
             Amount::Count {
                 set:
                     SetExpr::Matching {
-                        zone: ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of },
+                        zone:
+                            ZoneExpr::Hand { of }
+                            | ZoneExpr::Library { of }
+                            | ZoneExpr::Graveyard { of },
                         ..
                     },
             } => Self::OwnedCards(of.clone()),
@@ -1370,6 +1373,16 @@ impl Walk<'_, '_, '_> {
                     })
                     .count()
             }
+            // CR 401.3: a library's size is public.
+            SetExpr::Matching {
+                zone: ZoneExpr::Library { of },
+                filter,
+            } if filter.0.is_empty() => txn
+                .state
+                .rules
+                .libraries
+                .get(&self.one_player(of)?)
+                .map_or(0, Vec::len),
             // CR 607.2a, 400.7: the cards linked to the activation's source.
             SetExpr::LinkedExile { .. } if matches!(self.ctx, CondCtx::Activation { .. }) => txn
                 .linked_cards(self.source().ok_or("linked exile read has no source")?)

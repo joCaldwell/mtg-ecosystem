@@ -172,6 +172,10 @@ pub struct EffectOrigin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
     pub source_block: u32,
+    /// CR 608.2h: the source as last known, for an effect whose body still
+    /// has to read it ([`ResolvedEffectKind::body`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_facts: Option<Box<ObjectBefore>>,
 }
 impl EffectOrigin {
     /// CR 113.7a, 113.10a: the face whose program created the effect: its
@@ -232,14 +236,15 @@ impl ResolvedEffect {
         }
     }
 }
-/// The captured objects a resolved effect names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EffectObjects<'a> {
-    Each(&'a [ObjectId]),
-    One(ObjectId),
-    None,
-}
 impl ResolvedEffectKind {
+    /// CR 614.6, 615.5: what the effect does besides changing its event.
+    pub(super) fn body(&self) -> Option<&mtg_contracts::kir::Node> {
+        match self {
+            Self::Replacement { replacement, .. } => replacement.then.as_deref(),
+            _ => None,
+        }
+    }
+
     /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
     fn protects_player(&self, recipient: &DamageRecipient) -> bool {
         matches!((self, recipient), (Self::PlayerKeywords { players, keywords }, DamageRecipient::Player { player })
@@ -248,20 +253,22 @@ impl ResolvedEffectKind {
 
     /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;
     /// their handles are captured with it.
-    pub(super) fn bound_objects(&self) -> EffectObjects<'_> {
+    pub(super) fn bound_objects(&self) -> std::borrow::Cow<'_, [ObjectId]> {
         match self {
             Self::Continuous { targets, .. }
             | Self::PlayPermission {
                 objects: targets, ..
-            } => EffectObjects::Each(targets),
-            Self::Replacement { bound, .. } => bound.objects(),
+            } => targets.into(),
+            Self::Replacement { bound, .. } | Self::CantBeReplaced { bound, .. } => {
+                bound.objects().into()
+            }
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
             | Self::Combat {
                 affects: CombatScope::Target { target },
                 ..
-            } => EffectObjects::One(*target),
+            } => std::slice::from_ref(target).into(),
             Self::Combat {
                 affects: CombatScope::Matching { .. },
                 ..
@@ -271,18 +278,18 @@ impl ResolvedEffectKind {
             | Self::PlayerKeywords { .. }
             | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
-            | Self::DamageCantBePrevented { .. } => EffectObjects::None,
+            | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
         }
     }
     /// The objects an effect-creation event's footprint records (`batch.rs`
     /// `facts`). Narrower than [`Self::bound_objects`]: it leaves out play
     /// permissions, move replacements and damage prevention.
-    pub(super) fn footprint_objects(&self) -> EffectObjects<'_> {
+    pub(super) fn footprint_objects(&self) -> std::borrow::Cow<'_, [ObjectId]> {
         match self {
-            Self::Continuous { targets, .. } => EffectObjects::Each(targets),
+            Self::Continuous { targets, .. } => targets.into(),
             Self::Replacement { .. } => match self.shields() {
-                Some(target) => EffectObjects::One(target),
-                None => EffectObjects::None,
+                Some(target) => vec![target].into(),
+                None => std::borrow::Cow::default(),
             },
             Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
@@ -290,7 +297,7 @@ impl ResolvedEffectKind {
             | Self::Combat {
                 affects: CombatScope::Target { target },
                 ..
-            } => EffectObjects::One(*target),
+            } => std::slice::from_ref(target).into(),
             Self::PlayPermission { .. }
             | Self::Combat {
                 affects: CombatScope::Matching { .. },
@@ -301,7 +308,8 @@ impl ResolvedEffectKind {
             | Self::PlayerKeywords { .. }
             | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
-            | Self::DamageCantBePrevented { .. } => EffectObjects::None,
+            | Self::CantBeReplaced { .. }
+            | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
         }
     }
     /// CR 701.19a: the one permanent whose destruction this replaces.
@@ -310,10 +318,7 @@ impl ResolvedEffectKind {
             Self::Replacement {
                 replacement, bound, ..
             } if matches!(replacement.event, ReplacedEvent::Destroy { .. }) => {
-                match bound.objects() {
-                    EffectObjects::One(object) => Some(object),
-                    _ => None,
-                }
+                bound.objects().first().copied()
             }
             _ => None,
         }
@@ -324,6 +329,10 @@ impl ResolvedEffectKind {
         match self {
             Self::Replacement { .. } => self.shields(),
             Self::UntapSkip { target, .. } | Self::Copy { target, .. } => Some(*target),
+            Self::CantBeReplaced { bound, .. } => match bound.objects().as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            },
             Self::Continuous { .. }
             | Self::Combat { .. }
             | Self::AdditionalLandPlays { .. }
@@ -356,6 +365,7 @@ impl ResolvedEffectKind {
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::UntapSkip { .. }
+            | Self::CantBeReplaced { .. }
             | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
         }
     }
@@ -446,6 +456,12 @@ pub enum ResolvedEffectKind {
     UntapSkip {
         target: ObjectId,
         next: bool,
+    },
+    /// CR 614.17, 701.19c: no effect that watches exactly `event` applies
+    /// (`Verb::InstallRule`).
+    CantBeReplaced {
+        event: ReplacedEvent,
+        bound: replacement::Bindings,
     },
     /// CR 113.10, 611.2a, 611.2f, 601.2i: a rule over the spells `caster`
     /// casts from `from` while the effect lasts (`Verb::InstallRule`). A
@@ -550,6 +566,24 @@ pub struct DamageGroup {
 pub struct DamageEffectCandidate {
     pub effect: EffectKey,
     pub damage: DamageId,
+}
+
+impl DamageGroup {
+    /// Each application, with its hit and whom the damage would be dealt to
+    /// as it applied, in order.
+    pub(super) fn received(
+        &self,
+    ) -> impl Iterator<Item = (&PreparedDamage, DamageRecipient, &DamageApplication)> {
+        let mut moved = BTreeMap::new();
+        self.applications.iter().filter_map(move |application| {
+            let hit = self.entries.get(application.damage.0 as usize)?;
+            let to = *moved.get(&hit.id).unwrap_or(&hit.original_recipient);
+            if let Some(recipient) = application.recipient_after {
+                moved.insert(hit.id, recipient);
+            }
+            Some((hit, to, application))
+        })
+    }
 }
 
 impl DamageRecipient {

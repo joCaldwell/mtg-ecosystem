@@ -200,8 +200,12 @@ pub enum Candidate<S: Space> {
     bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema"
 )]
 pub enum ReplacementOption<S: Space> {
-    Source {
-        object: S::Object,
+    /// CR 616.1: the effect that changes a counted event, and the object it
+    /// comes from while that exists.
+    Effect {
+        effect: S::Effect,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<S::Object>,
     },
     Damage {
         effect: S::Effect,
@@ -210,12 +214,13 @@ pub enum ReplacementOption<S: Space> {
     Move {
         destination: Zone,
         grants_play: bool,
+        /// The effect that moves it there; none for a game rule.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<S::Effect>,
     },
     /// CR 616.1: the effect, a regeneration shield or a shield counter's
     /// (CR 122.1c), that replaces the affected permanent's destruction.
-    Destroy {
-        effect: S::Effect,
-    },
+    Destroy { effect: S::Effect },
 }
 
 /// CR 116.2b: which permission turns a face-down permanent face up, named

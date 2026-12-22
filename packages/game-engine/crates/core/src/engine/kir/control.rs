@@ -1176,7 +1176,7 @@ pub(in crate::engine) fn unfinished_temptations(
     use mtg_contracts::kir::KeywordAction;
     let rules = &txn.state.rules;
     let mut players = BTreeSet::new();
-    for frame in rules.frames.iter().chain([&rules.frame]) {
+    for frame in rules.all_frames() {
         if let Frame::Kernel { task } = frame
             && let Stage::FinishPlayerAction { player, .. } = task.stage
             && let (Node::Perform { action, .. }, _) = txn.node_at(task)?

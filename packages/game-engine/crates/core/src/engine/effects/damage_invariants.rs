@@ -709,7 +709,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                                                     keyword: *keyword,
                                                 }
                                         })
-                                        // CR 702.84a, 702.109a: haste granted at entry.
+                                        // CR 702.109a: haste granted at entry.
                                         || (*keyword == KeywordAbility::Haste && d.source.entry_haste))))
                     });
         if !keywords_valid {
@@ -905,26 +905,34 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         else {
                             return Err("applied effect wrong domain".into());
                         };
-                        if !damage_rules::resolved_recipient_matches(event, bound, &d.recipient) {
+                        if !damage_rules::may_watch(event, bound, &d.recipient) {
                             return Err("resolved damage effect names another recipient".into());
                         }
-                        // CR 615.7: the shield's value before this
-                        // transaction less what earlier members used.
-                        let prevented = match remaining {
-                            None => a.before.clone(),
-                            Some(left) => {
-                                let mut left = left.clone();
+                        if let EventChange::Redirect { to } = &replacement.change {
+                            let to = damage_rules::bound_destination(to, bound)
+                                .filter(|to| *to != d.recipient)
+                                .ok_or("redirect prefix has no destination")?;
+                            redirected = Some(to);
+                            (a.before.clone(), Quantity::zero())
+                        } else if unprevented(replacement, a) {
+                            (a.before.clone(), Quantity::zero())
+                        } else {
+                            // CR 615.7: the shield's value before this
+                            // transaction less what earlier members used.
+                            let left = remaining.as_ref().map(|remaining| {
+                                let mut left = remaining.clone();
                                 left.subtract(&shields.get(id).cloned().unwrap_or_default());
-                                left.min(a.before.clone())
-                            }
-                        };
-                        if prevented <= Quantity::zero() {
-                            return Err("overdrawn prevention shield prefix".into());
+                                left
+                            });
+                            let (after, prevented) = damage_rules::changed_amounts(
+                                &replacement.change,
+                                &a.before,
+                                left,
+                            )?
+                            .ok_or("damage prefix applied a prevention of nothing")?;
+                            shields.entry(*id).or_default().add(&prevented);
+                            (after, prevented)
                         }
-                        shields.entry(*id).or_default().add(&prevented);
-                        let mut after = a.before.clone();
-                        after.subtract(&prevented);
-                        (after, prevented)
                     }
 
                     kind if kind.protects_player(&d.recipient) => {
@@ -980,9 +988,9 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                             && txn.recipient_chooser(&destination)?.is_some()
                             && txn.is_live(holder.controller))
                     {
-                        let (_, _, expected) =
+                        let applied =
                             txn.static_damage_application(tx.kind, &d, *source, *ability)?;
-                        if expected != Some(destination) {
+                        if applied.and_then(|(_, _, to)| to) != Some(destination) {
                             return Err(
                                 "redirect prefix destination differs from static rule".into()
                             );
@@ -990,8 +998,11 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     }
                     redirected = Some(destination);
                     (a.before.clone(), Quantity::zero())
+                } else if unprevented(replacement, a) {
+                    (a.before.clone(), Quantity::zero())
                 } else {
-                    RulesTxn::static_rule_amounts(&replacement.change, &a.before)?
+                    damage_rules::changed_amounts(&replacement.change, &a.before, None)?
+                        .ok_or("damage prefix applied a prevention of nothing")?
                 }
             }
         };
@@ -1015,4 +1026,11 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
     }
 
     Ok(())
+}
+
+/// CR 615.12: a prevention that applied only for what else it does.
+fn unprevented(replacement: &mtg_contracts::kir::Replacement, a: &DamageApplication) -> bool {
+    a.prevented == Quantity::zero()
+        && replacement.then.is_some()
+        && matches!(replacement.change, EventChange::Prevent { .. })
 }

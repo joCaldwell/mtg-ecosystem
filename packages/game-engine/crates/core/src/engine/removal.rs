@@ -102,11 +102,6 @@ impl RulesTxn {
         tracks_target_facts(program)
     }
 
-    #[inline]
-    fn target_information_frame(&mut self) -> Option<&mut Resolving> {
-        target_information_frame(self)
-    }
-
     /// CR608.2h: read current information when an effect applies, retaining the
     /// last expected-zone appearance before a move/departure. Refresh on every
     /// atomic step, including concessions between instructions. This never
@@ -203,9 +198,10 @@ fn tracks_target_facts(program: &SpellProgram) -> bool {
         .iter()
         .any(|spec| RulesTxn::tracks_target_slot(&spec.domain))
 }
-fn target_information_frame_ref(rules: &RulesTables) -> Option<&Resolving> {
-    let mut frame = &rules.frame;
-    let mut frames = rules.frames.as_slice();
+fn target_information_frame_ref<'a>(
+    mut frame: &'a Frame,
+    mut frames: &'a [Frame],
+) -> Option<&'a Resolving> {
     loop {
         let resume = match frame {
             Frame::Stabilize { resume, .. }
@@ -245,11 +241,10 @@ fn target_information_frame_ref(rules: &RulesTables) -> Option<&Resolving> {
         _ => None,
     }
 }
-fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
-    target_information_frame_ref(&txn.state.rules)?;
-    let rules = txn.rules_mut();
-    let mut frame = &mut rules.frame;
-    let mut frames = rules.frames.as_mut_slice();
+fn target_information_frame<'a>(
+    mut frame: &'a mut Frame,
+    mut frames: &'a mut [Frame],
+) -> Option<&'a mut Resolving> {
     loop {
         let resume = match frame {
             Frame::Stabilize { resume, .. }
@@ -286,12 +281,24 @@ fn target_information_frame(txn: &mut RulesTxn) -> Option<&mut Resolving> {
     }
 }
 fn refresh_removal_target_facts(txn: &mut RulesTxn) -> Result<(), String> {
-    let (id, legal) = match target_information_frame_ref(&txn.state.rules) {
-        Some(frame) if !frame.target_facts.is_empty() => {
-            (frame.stack_id, frame.legal_targets.clone())
-        }
-        _ => return Ok(()),
-    };
+    let held = (txn.state.rules.levels().enumerate())
+        .filter_map(|(level, (frame, frames))| {
+            Some((level, target_information_frame_ref(frame, frames)?))
+        })
+        .filter(|(_, frame)| !frame.target_facts.is_empty())
+        .map(|(level, frame)| (level, frame.stack_id, frame.legal_targets.clone()))
+        .collect::<Vec<_>>();
+    for (level, id, legal) in held {
+        refresh_target_facts(txn, level, id, &legal)?;
+    }
+    Ok(())
+}
+fn refresh_target_facts(
+    txn: &mut RulesTxn,
+    level: usize,
+    id: StackId,
+    legal: &[bool],
+) -> Result<(), String> {
     let entry = txn.entry(id)?;
     let current = txn
         .program_for(entry)?
@@ -312,9 +319,10 @@ fn refresh_removal_target_facts(txn: &mut RulesTxn) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     let fresh = txn.capture_target_facts(entry, &current)?;
-    let frame = txn
-        .target_information_frame()
-        .ok_or("missing target information frame")?;
+    let (frame, frames) =
+        (txn.rules_mut().level_mut(level)).ok_or("missing target information level")?;
+    let frame =
+        target_information_frame(frame, frames).ok_or("missing target information frame")?;
     for (slot, fact) in fresh.into_iter().enumerate() {
         if fact.is_some() {
             *frame
@@ -450,7 +458,7 @@ fn stack_target_legal(
     };
     txn.stack_entry_complete(entry)
         && target_count.is_none_or(|count| txn.bound_target_count(entry) == count as usize)
-        && classes.contains(&entry.kind.target_class())
+        && (entry.kind.target_class()).is_some_and(|class| classes.contains(&class))
         && predicate.is_none_or(|predicate| {
             if !entry.kind.is_spell() {
                 return crate::query::stack_object_matches_predicate(

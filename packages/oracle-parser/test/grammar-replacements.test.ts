@@ -24,6 +24,13 @@ test("static and temporary replacement effects across zones, counters, tokens, m
     ["If a creature an opponent controls would die, exile it instead.", ([a]) => assert.ok(a.kind === "static" && a.effect.static === "replacement")],
     ["If a card or token would be put into a graveyard from anywhere, exile it instead.", ([a]) => assert.ok(a.kind === "static" && a.effect.static === "replacement")],
     ["If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.", ([a]) => assert.ok(a.kind === "static" && a.effect.static === "replacement")],
+    ["If you would create a Clue, Food, or Treasure token, instead create one of each.", ([a]) => assert.deepEqual(a.kind === "static" && a.effect.static === "replacement" && a.effect.replacement.replace,
+      { replacement: "replace-token-specs", tokens: [{ predefined: "Clue" }, { predefined: "Food" }, { predefined: "Treasure" }] })],
+    ["If you would create a Food token, instead create a Food token and a Treasure token.", ([a]) => assert.deepEqual(a.kind === "static" && a.effect.static === "replacement" && a.effect.replacement.replace,
+      { replacement: "replace-token-specs", tokens: [{ predefined: "Food" }, { predefined: "Treasure" }] })],
+    ["If you would draw a card while your library has no cards in it, skip that draw instead.", ([a]) => assert.deepEqual(a.kind === "static" && a.effect.static === "replacement" && a.effect.replacement.replace, { replacement: "skip" })],
+    ["If you would draw a card, exile the top two cards of your library instead. You may play those cards this turn.", ([a]) => assert.ok(a.kind === "static" && a.effect.static === "replacement"
+      && a.effect.replacement.replace.replacement === "effects" && a.effect.replacement.replace.effects.length === 2)],
     ["If one or more counters would be put on an artifact or creature you control, that many plus one of each of those kinds of counters are put on that permanent instead.", ([a]) => assert.ok(a.kind === "static" && a.effect.static === "replacement")],
     ["If a source would deal damage to an opponent or a permanent an opponent controls, that source deals double that damage to that player or permanent instead.", ([a]) => assert.ok(a.kind === "static" && a.effect.static === "replacement")],
     ["If an opponent would mill one or more cards, they mill twice that many cards instead.", ([a]) => assert.ok(a.kind === "static" && a.effect.static === "replacement")],
@@ -39,6 +46,8 @@ test("static and temporary replacement effects across zones, counters, tokens, m
   ]);
   runRejects([
     ["If you would scry, scry that many cards plus one instead."],
+    ["If you would create one or more artifact tokens, instead create one of each."],
+    ["If you would draw a card, put that card into your graveyard instead. You may play it this turn."],
     ["If a spell cast this way would be put into your graveyard, exile it instead."],
     ["If a source would deal damage to a permanent or player, it deals half that damage to that permanent or player instead."],
     ["If this creature would be destroyed, exile it."],

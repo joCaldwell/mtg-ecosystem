@@ -42,6 +42,48 @@ pub(crate) fn inspect_executable_source<T>(
     executes::validate(d, archive, inspect)
 }
 
+/// CR 614.6, 615.5: a replacement's body is an ordinary instruction program
+/// that reads its event as a trigger would. It announces nothing (CR 601.2c),
+/// and no lasting effect, later trigger or cast takes it as its origin yet.
+pub(crate) fn validate_body(
+    replacement: &Replacement,
+    source_zone: FunctioningZone,
+) -> Result<(), String> {
+    let Some(body) = &replacement.then else {
+        return Ok(());
+    };
+    let lasting = body.any_node(&mut |node| match node {
+        Node::Delayed { .. } | Node::Reflexive { .. } => true,
+        Node::Do(verb) => matches!(
+            verb,
+            Verb::Continuous { .. }
+                | Verb::SetCombatRules { .. }
+                | Verb::InstallReplacement { .. }
+                | Verb::InstallRule { .. }
+                | Verb::GrantPlay { .. }
+                | Verb::AdditionalLandPlays { .. }
+                | Verb::Play { .. }
+                | Verb::CreateEmblem { .. }
+                | Verb::ExchangeLife { .. }
+                | Verb::Move {
+                    to: Destination::BattlefieldWithEffects { .. },
+                    ..
+                }
+        ),
+        _ => false,
+    });
+    if lasting {
+        return Err("lasting effect".into());
+    }
+    executes::program(
+        &SpellProgram::body(Node::clone(body), 0),
+        Context::Triggered,
+        source_zone,
+        replacement.body_event().as_ref(),
+        false,
+    )
+}
+
 /// [`inspect_executable_source`] for a definition detached from its source text.
 pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
     executes::validate_detached(d)
@@ -162,6 +204,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PreparationV1
         | C::TransformSourceV1
         | C::PhaseOutV1
+        | C::ClearStatusV1
         | C::FaceDownCastV1
         | C::GrantedManaAbilitiesV1
         | C::GrantedActivatedAbilitiesV1
@@ -237,6 +280,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ConditionalEntryTappedV1
         | C::EntryLifePaymentV1
         | C::EntryRevealV1
+        | C::EntryGiftV1
         | C::EntersTappedV1
         | C::TypedNonbasicIntrinsicManaV1
         | C::FlashV1
@@ -503,6 +547,28 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 true,
                 a.condition.only_in_combat(),
+                false,
+            )?;
+        }
+    }
+    for s in &d.static_abilities {
+        if let StaticEffect::Rule {
+            rule: StaticRule::Replacement { replacement },
+            ..
+        } = &s.effect
+            && let Some(body) = &replacement.then
+        {
+            add(
+                &SpellProgram::body(Node::clone(body), 0),
+                Context::Triggered,
+                s.functioning_zone,
+                replacement.body_event().as_ref(),
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
                 false,
             )?;
         }

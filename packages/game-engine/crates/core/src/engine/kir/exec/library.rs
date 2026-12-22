@@ -59,6 +59,13 @@ pub enum EntryQuestion {
         entrant: ObjectId,
         cards: Vec<ObjectId>,
     },
+    /// CR 614.12a: what a player gives an entrant so that it enters.
+    Give {
+        entrant: ObjectId,
+        objects: Vec<ObjectId>,
+        cost: mtg_contracts::ChosenObjectCost,
+        optional: bool,
+    },
     /// CR 508.4: what an entrant put onto the battlefield attacking attacks.
     Attack {
         entrant: ObjectId,
@@ -74,6 +81,7 @@ pub enum EntryAnswer {
     Attach { host: AttachmentHost },
     Pay { pays: bool },
     Reveal { card: Option<ObjectId> },
+    Give { objects: Vec<ObjectId> },
     Attack { defender: AttackDefender },
 }
 
@@ -894,6 +902,21 @@ fn entry_question_decision(
         EntryQuestion::Reveal { entrant, cards } => {
             txn.entry_reveal_decision(player, shown.then_some(entrant), &cards)
         }
+        // A "may" gives one object or declines, as a reveal does.
+        EntryQuestion::Give {
+            entrant,
+            objects,
+            optional: true,
+            ..
+        } => txn.entry_reveal_decision(player, shown.then_some(entrant), &objects),
+        EntryQuestion::Give { objects, cost, .. } => {
+            let count = cost.fixed_count().unwrap_or_default() as usize;
+            let reason = match cost.action {
+                mtg_contracts::ChosenCostAction::Discard => Reason::ResolveDiscard,
+                _ => Reason::Sacrifice,
+            };
+            txn.pick_objects(player, reason, objects, count)
+        }
         EntryQuestion::Attack { entrant, defenders } => {
             let subject = shown.then_some(Candidate::Object { object: entrant });
             let first = u32::from(shown);
@@ -949,6 +972,22 @@ fn entry_question_answer(
         EntryQuestion::Reveal { cards, .. } => EntryAnswer::Reveal {
             card: RulesTxn::entry_reveal_answer(input, cards)?,
         },
+        EntryQuestion::Give {
+            objects,
+            optional: true,
+            ..
+        } => EntryAnswer::Give {
+            objects: RulesTxn::entry_reveal_answer(input, objects)?
+                .into_iter()
+                .collect(),
+        },
+        EntryQuestion::Give { objects, .. } => {
+            let given = input.objects()?;
+            if !subset(objects, &given) {
+                return Err("an entry gift that was not offered".into());
+            }
+            EntryAnswer::Give { objects: given }
+        }
         EntryQuestion::Attack { defenders, .. } => {
             let defender = match *input.one()? {
                 Candidate::Object { object } => {
@@ -971,6 +1010,19 @@ fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool 
         (EntryQuestion::Pay { .. }, EntryAnswer::Pay { .. }) => true,
         (EntryQuestion::Reveal { cards, .. }, EntryAnswer::Reveal { card }) => {
             card.is_none_or(|card| cards.contains(&card))
+        }
+        (
+            EntryQuestion::Give {
+                objects,
+                cost,
+                optional,
+                ..
+            },
+            EntryAnswer::Give { objects: given },
+        ) => {
+            subset(objects, given)
+                && (given.len() == cost.fixed_count().unwrap_or_default() as usize
+                    || *optional && given.is_empty())
         }
         (EntryQuestion::Attack { defenders, .. }, EntryAnswer::Attack { defender }) => {
             defenders.contains(defender)

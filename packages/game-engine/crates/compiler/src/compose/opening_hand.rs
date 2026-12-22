@@ -86,6 +86,7 @@ pub(super) fn entry_admitted(definition: &Definition) -> Result<(), Failure> {
                 | StaticEffect::EnterAsCopy { .. }
                 | StaticEffect::PayLifeOrEnterTapped { .. }
                 | StaticEffect::RevealOrEnterTapped { .. }
+                | StaticEffect::GiveToEnter { .. }
         )
     });
     if asks {
