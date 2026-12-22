@@ -325,7 +325,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // so no free-text name can collide with another field.
       stackKey: onField && !obj.covered && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous,
+          // Permanents holding different cards stay apart; the same names may pile, as live.
+          obj.exiled_with?.cards.map((held) => f.objects[held]?.oracle_id).sort() ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
       ...(onField && obj.covered ? { covered: obj.covered.map((under) => covered(under, down)) } : {}),

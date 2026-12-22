@@ -57,6 +57,9 @@ export interface TableObject {
   tapped: boolean;
   face: number;
   face_down: boolean;
+  /** How the player or a rules game said it was turned face down (CR 708), so
+   * the next rules game isn't asked. Only on a face-down permanent's cards. */
+  face_down_kind?: FaceDownKind;
   row: Row;
   /** Known kinds use COUNTER_KINDS keys; any other name is free text. */
   counters: Record<string, number>;
@@ -162,6 +165,8 @@ const rememberedChoice = z.union([
   z.object({ chosen: z.literal("anchor"), word: z.string().min(1).max(60) }).strict(),
 ]);
 export type RememberedChoice = z.infer<typeof rememberedChoice>;
+const faceDownKind = z.enum(["morph", "manifest", "disguise", "cloak"]);
+export type FaceDownKind = z.infer<typeof faceDownKind>;
 export type StackTarget = { id: string } | { seat: number };
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -468,8 +473,10 @@ const moveObject = z.object({
 const faceDownDestination = (a: { zone: string; face_down?: boolean }) => !a.face_down || a.zone === "battlefield" || a.zone === "exile";
 const moveAction = moveObject.refine(faceDownDestination, "Place cards face down on the battlefield or in exile");
 const tapAction = z.object({ type: z.literal("tap"), ids, tapped: z.boolean() });
-/** Morph/manifest style: a battlefield permanent turned face down or up (CR 708). */
-const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: z.boolean() });
+/** Morph/manifest style: a battlefield permanent turned face down or up (CR 708).
+ * `kind` says how, also for a card already face down, one in a pile included. */
+const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: z.boolean(), kind: faceDownKind.optional() })
+  .refine((a) => a.face_down || !a.kind, "A card turned face up has no kind");
 /** Battlefield permanents phase out or in by hand (CR 702.26); nothing phases
  * them in on its own. */
 const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.boolean() });
@@ -899,13 +906,13 @@ function unfield(obj: TableObject) {
   delete obj.timestamp;
 }
 /** What a card brings to a pile; everything else is the permanent's. */
-const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "role", "owner", "face", "face_down", "cast_count"] as const;
+const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "role", "owner", "face", "face_down", "face_down_kind", "cast_count"] as const;
 /** Makes a permanent these cards, top first, keeping its state (CR 731.2).
  * What named the permanent names its new top card. */
 function stack(f: Frame, was: TableObject, ids: readonly string[]) {
   const [first, ...covered] = ids, top = f.objects[first!]!;
   const cardOf = (obj: TableObject) => Object.fromEntries(CARD_FIELDS.flatMap((key) => obj[key] === undefined ? [] : [[key, obj[key]]]));
-  const { copy: _copy, covered: _covered, ...state } = was;
+  const { copy: _copy, covered: _covered, face_down_kind: _kind, ...state } = was;
   const now = { ...state, ...cardOf(top), ...(covered.length ? { covered } : {}) } as TableObject;
   if ((now.control.at(-1) ?? now.owner) !== now.controller) now.control = [...now.control, now.controller];
   if (now.face_down) now.row = "creatures";
@@ -979,6 +986,7 @@ function move(
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
+      delete obj.face_down_kind;
       unfield(obj);
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
@@ -1458,7 +1466,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "face-down": {
       for (const id of action.ids)
-        if (zoneOf(f, id) !== "battlefield")
+        if (!(action.kind && isCovered(f, id) && object(f, id).face_down) && zoneOf(f, id) !== "battlefield")
           throw new ServiceError("Only battlefield permanents turn face down");
       const changed = action.ids.filter((id) => object(f, id).face_down !== action.face_down);
       // Turned up, a permanent is public; turned down, the entry names it
@@ -1467,7 +1475,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const cards = changed.flatMap((id) => [id, ...(object(f, id).covered ?? [])]).filter((id) => object(f, id).face_down !== action.face_down);
       if (changed.length && !action.face_down)
         log.push({ kind: "face-up", cards: named(cards), count: cards.length });
-      for (const id of cards) object(f, id).face_down = action.face_down;
+      for (const id of cards) {
+        object(f, id).face_down = action.face_down;
+        delete object(f, id).face_down_kind;
+      }
+      if (action.kind) for (const id of action.ids) object(f, id).face_down_kind = action.kind;
       for (const id of changed) {
         const obj = object(f, id);
         obj.timestamp = NEW_TIMESTAMP;
@@ -2188,6 +2200,7 @@ const objectSchema = z.object({
   tapped: z.boolean(),
   face: z.number().int().min(0),
   face_down: z.boolean(),
+  face_down_kind: faceDownKind.optional(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   on_adventure: z.literal(true).optional(),
   phased_out: z.literal(true).optional(),

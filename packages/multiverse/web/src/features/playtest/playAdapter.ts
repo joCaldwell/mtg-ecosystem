@@ -762,8 +762,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     cardDrops: true,
     canDrag: () => true,
-    // A token or ability leaving for a hand is gone, and a card goes to its owner's (CR 111.7, 400.3).
-    intoHand: (ids) => dropping(ids, { zone: "hand", before: null }).filter((id) => {
+    // A token or ability leaving for a hand is gone, a card goes to its owner's (CR 111.7, 400.3),
+    // and a merged pile leaves as every card in it (CR 731.3).
+    intoHand: (ids) => dropping(ids, { zone: "hand", before: null }).flatMap((id) => [id, ...f.objects[id].covered ?? []]).filter((id) => {
       const object = f.objects[id];
       return object.owner === side && !object.token && !object.ability;
     }),
