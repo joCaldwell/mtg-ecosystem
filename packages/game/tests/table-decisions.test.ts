@@ -332,6 +332,10 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
     shape: { shape: 'order', items: hs.map((_, i) => i), min: hs.length, max: hs.length } });
   assert.deepEqual(stagedOrder(orderTop(['l1', 'l3']), layout.staged(placed)), { answer: 'order', order: [1, 0] });
   assert.equal(stagedOrder(orderTop(['l1', 'l2']), layout.staged(placed)), null);
+  // CR 401.7: an order that starts below the top (a merged God-Eternal Oketra) is no next draw.
+  const deep = libraryLayout(orderTop(['l1', 'l2']), () => true, () => false, () => true, { depth: 3 } as never)!;
+  assert.ok(deep.mode === 'arrange');
+  assert.deepEqual([deep.rows[0]!.label, deep.rows[0]!.first], ['Third from the top', 'Third from the top']);
 });
 
 test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {

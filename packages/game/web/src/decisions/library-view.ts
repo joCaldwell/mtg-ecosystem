@@ -58,6 +58,14 @@ const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key:
 const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest', put: 'Put on bottom' };
 const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false, put: 'Put in graveyard' };
 const HAND: LibraryRow = { id: 'from', label: 'Hand', short: 'Hand', key: 'h', ordered: false };
+/** CR 401.7: a place from the top of a library (2 or more), worded as the host's prompts word it. */
+export const fromTop = (depth: number): string => `${['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'][depth - 2] ?? `number ${depth}`} from the top`;
+
+/** The order row when its first card goes below the top; no later card claims a place. */
+function deepRow(depth: number): LibraryRow {
+  const place = fromTop(depth), titled = `${place[0]!.toUpperCase()}${place.slice(1)}`;
+  return { ...TOP, label: titled, short: 'Card', first: titled, put: `Keep ${place}` };
+}
 const pileRow = (n: number): LibraryRow => ({ id: `pile${n}`, label: `Pile ${n}`, short: `Pile ${n}`, key: `${n}`, ordered: false });
 const PILE_1 = pileRow(1), PILE_2 = pileRow(2);
 
@@ -129,11 +137,12 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   }
   if ((reason === 'order_library_top' || reason === 'order_library_bottom') && shape.shape === 'order') {
     const items = shape.items.map((i) => ids[i]!);
-    const row = reason === 'order_library_top' ? TOP : BOTTOM;
+    // Core's `depth` comes only with a top order that starts below the top.
+    const row = reason !== 'order_library_top' ? BOTTOM : context?.depth ? deepRow(context.depth) : TOP;
     const draft = (p: LibraryPlacement): TableDraft => [(p[row.id] ?? []).map(index)];
     // Every card goes there: one row in core's order. Fewer (Brainstorm's
     // two of a hand): the rest wait in a row of their own.
-    const label = `${row.short} of your library`;
+    const label = `${context?.depth ? row.label : row.short} of your library`;
     if (shape.min === items.length) return { mode: 'arrange', label, stage: CARDS, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
     const from: LibraryRow = items.every(inHand) ? HAND : { ...HAND, label: 'Cards', short: 'Back' };
     return { mode: 'arrange', label, stage: CARDS, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,

@@ -484,6 +484,10 @@ test('a resolution says the library end core proves, the cards put there it name
     { kind: 'library_placed', owner: 0, end: 'top', count: 2, cards: ['bolt'] }, { kind: 'tap_changed', objects: ['r'], tapped: true }, ended('k', { destination: null })] as Event[];
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events }])), ['You: [Relic] ability resolved · put Bear into the library, put Zap and 1 more on top of the library',
     "  Seat 2's [Bear] was put on the bottom of the library", '  Put [Zap] and 1 more on top of the library', '  Tapped [Relic]']);
+  // CR 401.7: at neither end, cards that went in together read as one line at their shared depth, in no order.
+  const [c, d] = steps(view({ objects: [card('b', 'bear', field, 1), card('e', 'elf', field, 1)] }), view());
+  const deep = ['b', 'e'].map((previous) => ({ kind: 'moved', from: field, to: { zone: 'library', owner: 1 }, previous, depth: 4 })) as Event[];
+  assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: deep }])), ['Seat 2: [Bear], [Elf] were put fourth from the top']);
 });
 
 test('one resolution\'s like moves from hidden zones read in APNAP order, its public results in core\'s, and its shuffles as one line', () => {
