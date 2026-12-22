@@ -88,8 +88,10 @@ impl Part<'_> {
         };
         self.face_down.is_none()
             && match (self.kind, self.kind.token()) {
-                (BoardPermanentKind::Card { oracle_id: id }, _)
-                | (_, Some(BoardTokenIs::CopyOf(id))) => lookup(id).map_or(true, printed),
+                (BoardPermanentKind::Card { oracle_id }, _) => {
+                    lookup(oracle_id).map_or(true, printed)
+                }
+                (_, Some(BoardTokenIs::CopyOf(id))) => lookup(id).map_or(true, printed),
                 (_, Some(BoardTokenIs::Described(_))) => false,
                 (_, None) => true,
             }
