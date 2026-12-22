@@ -390,7 +390,7 @@ impl PaymentAdviceResponse {
         request: PaymentAdviceRequest,
         resume: SeatResume,
     ) -> Option<Self> {
-        use mtg_core::mana_advice::{PaymentAdvice as Core, payment_advice};
+        use mtg_core::mana_advice::{PaymentAdvice as Core, payment_advice, surely_made};
         let revision = request.expected_revision;
         let observation = current_observation(resume, &revision, &request.token)?;
         let decision = observation.decision.as_ref()?;
@@ -438,7 +438,10 @@ impl PaymentAdviceResponse {
         };
         let own = decision.player == observation.view.viewer;
         let staged = own
-            .then(|| mtg_core::staged_payment(decision, &request.staged, &suggested, taps))
+            .then(|| {
+                let made = surely_made(catalog, &observation);
+                mtg_core::staged_payment(decision, &request.staged, &suggested, taps, &made)
+            })
             .flatten();
         Some(Self {
             protocol_version: PROTOCOL_VERSION,

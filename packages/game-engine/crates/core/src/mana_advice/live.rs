@@ -21,9 +21,10 @@ use mtg_contracts::{
     TriggerCondition, TriggeredAbility,
 };
 use mtg_view::{
-    Action, Answer, Candidate, CreaturePayer, Decision, ManaEffect, ManaSource, ObjectHandle,
-    Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick,
-    TapSymbol, Viewer, VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    Action, Answer, Candidate, CreaturePayer, Decision, MadeMana, ManaEffect, ManaOption,
+    ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView,
+    Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind, VisibleObject,
+    VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,12 +103,7 @@ fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<
         return None;
     }
     work.charge(view.stack.len() + view.objects.len())?;
-    let mut objects = BTreeMap::new();
-    for (index, object) in view.objects.iter().enumerate() {
-        if objects.insert(&object.handle.0, (index, object)).is_some() {
-            return None;
-        }
-    }
+    let objects = objects_by_handle(view)?;
     let entry = match anchor {
         // The spell or ability being put on the stack (CR 601.2g-h, 602.2b)
         // or, mid-resolution, the resolving entry (CR 608.2d, 118.12).
@@ -168,12 +164,99 @@ fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<
     plan(&payment, last, true, &mut work)?
 }
 
+type Objects<'a> = BTreeMap<&'a String, (usize, &'a VisibleObject)>;
+
+/// `None` when two objects share a handle.
+fn objects_by_handle(view: &PermittedView) -> Option<Objects<'_>> {
+    let mut objects = BTreeMap::new();
+    for (index, object) in view.objects.iter().enumerate() {
+        if objects.insert(&object.handle.0, (index, object)).is_some() {
+            return None;
+        }
+    }
+    Some(objects)
+}
+
+/// An offered source with its object and that object's index in the view.
+type Offer<'a> = (usize, &'a VisibleObject, &'a ManaSource);
+
+/// `None` when an offered source isn't in the view.
+fn offered_sources<'a>(
+    decision: &'a Decision<Viewer>,
+    sources: &'a [ManaSource],
+    objects: &Objects<'a>,
+) -> Option<Vec<Offer<'a>>> {
+    (sources.iter())
+        .map(
+            |offer| match decision.candidates.get(offer.candidate as usize)? {
+                Candidate::Action {
+                    action: Action::ActivateMana { object },
+                } => {
+                    let (index, object) = *objects.get(&object.0)?;
+                    Some((index, object, offer))
+                }
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+/// The mana each activation offered to the viewer surely makes, multipliers
+/// and tap triggers included, wherever that isn't just its listed output.
+/// Counted as the advice counts it, whether or not there is advice; empty
+/// when the board can't be read or can change what a later tap makes.
+pub fn surely_made(catalog: &Catalog, observation: &Observation) -> MadeMana {
+    let mut work = Work {
+        remaining: Some(MAX_STEPS),
+    };
+    count_made(catalog, observation, &mut work).unwrap_or_default()
+}
+
+fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> Option<MadeMana> {
+    let view = &observation.view;
+    let decision = (observation.decision.as_ref()).filter(|d| d.player == view.viewer)?;
+    let Shape::Pay {
+        step: PayStep::Produce { sources, .. },
+        ..
+    } = &decision.shape
+    else {
+        return None;
+    };
+    work.charge(view.objects.len() + sources.len())?;
+    let offers = offered_sources(decision, sources, &objects_by_handle(view)?)?;
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
+    let mut counted = MadeMana::new();
+    for (_, object, offer) in &offers {
+        let always_taps = taps_for_mana.always_taps(object, work)?;
+        for (option, offered) in (0u32..).zip(&offer.options) {
+            work.charge(1 + offered.outputs.len() + offered.effects.len())?;
+            if !certain(always_taps, offered) {
+                continue;
+            }
+            for (output, symbols) in (0u32..).zip(&offered.outputs) {
+                if !symbols.is_empty()
+                    && let Some((made, _)) = taps_for_mana.made(object, symbols, true, work)?
+                    && made != *symbols
+                {
+                    counted.insert((offer.candidate, option, output), made);
+                }
+            }
+        }
+    }
+    if !counted.is_empty()
+        && !stable_production(catalog, view, &taps_for_mana.leaving(&offers), false, work)?
+    {
+        return None;
+    }
+    Some(counted)
+}
+
 /// A payment offer that the pool alone doesn't pay.
 struct Payment<'a> {
     catalog: &'a Catalog,
     view: &'a PermittedView,
     decision: &'a Decision<Viewer>,
-    objects: &'a BTreeMap<&'a String, (usize, &'a VisibleObject)>,
+    objects: &'a Objects<'a>,
     /// The source of the ability being activated.
     own: Option<&'a ObjectHandle>,
 }
@@ -214,30 +297,16 @@ fn plan(
 
     work.charge(sources.len())?;
     let mut offered = Offers::default();
-    let mut offers = Vec::new();
-    let mut departing = Vec::new();
-    for offer in sources {
-        let Candidate::Action {
-            action: Action::ActivateMana { object },
-        } = decision.candidates.get(offer.candidate as usize)?
-        else {
-            return None;
-        };
-        let (index, object) = *objects.get(&object.0)?;
+    let offers = offered_sources(decision, sources, objects)?;
+    for &(index, object, offer) in &offers {
         if (offered.sources).insert(&object.handle.0, offer).is_some() {
             return None;
         }
-        offers.push((index, object, offer));
         (offered.creatures).extend(offer.creature.map(|creature| (index, creature)));
-        if (offer.options.iter().flat_map(|option| &option.effects))
-            .any(|effect| *effect == ManaEffect::Sacrifice { source: true })
-        {
-            departing.push(object);
-        }
     }
-    let taps_for_mana = ManaTaps::read(catalog, view, departing, work)?;
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
     let mut proved = Vec::new();
-    for (index, object, offer) in offers {
+    for &(index, object, offer) in &offers {
         proved.extend(source(
             &taps_for_mana,
             index,
@@ -319,14 +388,7 @@ fn plan(
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
-    let leaving = (offered.sources.keys())
-        .map(|&handle| {
-            (
-                handle,
-                (taps_for_mana.departing.iter()).any(|o| o.handle.0 == *handle),
-            )
-        })
-        .collect();
+    let leaving = taps_for_mana.leaving(&offers);
     if proved.is_empty() || counters && !proved.iter().any(|source| source.removes_counters) {
         return Some(None);
     }
@@ -892,17 +954,7 @@ fn source<'a>(
             ability.condition.is_some() || departure_stable(ability, false, &may_leave)
         })
     }) && stable_after_departure;
-    // CR 106.12: only an ability with {T} in its cost taps for mana, and an
-    // option doesn't say which ability it is.
-    work.charge(object.granted_abilities.len())?;
-    let always_taps = object.gained_abilities.is_empty()
-        && printed.is_some_and(|abilities| abilities.iter().all(|ability| ability.taps_source()))
-        && (object.granted_abilities.iter())
-            .filter(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
-            .all(|granted| {
-                matches!(granted_ability(catalog, granted),
-                    Some(GrantedRef::Mana(ability)) if ability.taps_source())
-            });
+    let always_taps = taps_for_mana.always_taps(object, work)?;
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
@@ -929,7 +981,7 @@ fn source<'a>(
         let announcements =
             mtg_contracts::mana_announcements(offered.cost.as_ref(), &offered.hybrid);
         work.charge(announcements.len() * offered.outputs.len())?;
-        let certain = always_taps && !offered.restricted && !sacrifices;
+        let certain = certain(always_taps, offered);
         for (output, symbols) in (0u32..).zip(&offered.outputs) {
             if symbols.is_empty() {
                 continue;
@@ -990,6 +1042,16 @@ struct ManaTaps<'a> {
     loss: OnceCell<PossibleAbilityLoss<'a>>,
 }
 
+fn sacrifices_itself(option: &ManaOption) -> bool {
+    (option.effects).contains(&ManaEffect::Sacrifice { source: true })
+}
+
+/// Whether `option` surely taps its source, which stays, for mana anything
+/// may spend. `always_taps`: [`ManaTaps::always_taps`] of the source.
+fn certain(always_taps: bool, option: &ManaOption) -> bool {
+    always_taps && !option.restricted && !sacrifices_itself(option)
+}
+
 struct TapTrigger<'a> {
     holder: &'a VisibleObject,
     ability: &'a TriggeredAbility,
@@ -1002,9 +1064,13 @@ impl<'a> ManaTaps<'a> {
     fn read(
         catalog: &'a Catalog,
         view: &'a PermittedView,
-        departing: Vec<&'a VisibleObject>,
+        offers: &[Offer<'a>],
         work: &mut Work,
     ) -> Option<Self> {
+        let departing = (offers.iter())
+            .filter(|(_, _, offer)| offer.options.iter().any(sacrifices_itself))
+            .map(|(_, object, _)| *object)
+            .collect();
         let mut taps = Self {
             catalog,
             view,
@@ -1069,6 +1135,34 @@ impl<'a> ManaTaps<'a> {
         Some(taps)
     }
 
+    /// Each offered source and whether an option sacrifices it.
+    fn leaving(&self, offers: &[Offer<'a>]) -> BTreeMap<&'a String, bool> {
+        (offers.iter())
+            .map(|(_, object, _)| {
+                let leaves = (self.departing.iter()).any(|o| o.handle == object.handle);
+                (&object.handle.0, leaves)
+            })
+            .collect()
+    }
+
+    /// CR 106.12: only an ability with {T} in its cost taps for mana, and an
+    /// option doesn't say which ability it is.
+    fn always_taps(&self, object: &VisibleObject, work: &mut Work) -> Option<bool> {
+        work.charge(object.granted_abilities.len())?;
+        let printed = object_rows(self.catalog, object).and_then(|rows| rows.mana());
+        Some(
+            object.gained_abilities.is_empty()
+                && printed
+                    .is_some_and(|abilities| abilities.iter().all(|ability| ability.taps_source()))
+                && (object.granted_abilities.iter())
+                    .filter(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
+                    .all(|granted| {
+                        matches!(granted_ability(self.catalog, granted),
+                            Some(GrantedRef::Mana(ability)) if ability.taps_source())
+                    }),
+        )
+    }
+
     /// Whether `holder` surely has its printed text for the whole payment.
     fn lasts(&self, holder: &VisibleObject) -> bool {
         !(self.departing.iter()).any(|object| object.handle == holder.handle)
@@ -1079,8 +1173,8 @@ impl<'a> ManaTaps<'a> {
 
     /// All the mana sure to be made as `object` is tapped for `symbols`, and
     /// whether a trigger then waits for the payment to end (CR 603.3).
-    /// `certain`: this option surely taps the object, which stays, for mana
-    /// anything may spend. `None` inside when a trigger may ask for a color.
+    /// `certain`: the option passes [`certain`]. `None` inside when a trigger
+    /// may ask for a color.
     fn made(
         &self,
         object: &VisibleObject,
