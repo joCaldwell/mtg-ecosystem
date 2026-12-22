@@ -380,14 +380,16 @@ export function useLivePayment({
     for (const color of ask.colors) choices.push({ mana: [color], label: `pays ${symbol}`,
       choose: () => commitHalves({ ...p, plan: { ...p.plan, hybrid: [...p.plan.hybrid ?? [], color] } }) });
   } else if (chooser && shape) {
-    // Core's recommended output first; restricted mana says whether this cost may spend it.
+    // Core's recommended output first; restricted mana says whether this cost may spend it,
+    // unless every output is restricted and this cost may: then it tells none apart.
     // A hybrid cost's halves are the player's here, asked after the output.
     // With a symbol chosen, only the outputs that can pay it; each pays the part a click would.
     const uses = usesOf(chooser), useOf = (p: Production) => uses.find(({ mana }) => mana.from === 'step' && mana.option === p.plan.option && (mana.output ?? null) === (p.plan.output ?? null));
     const all = available.get(chooser) ?? [], able = next ? all.filter(p => has(useOf(p)?.pays ?? [], next.part)) : all, options = able.length ? able : all;
+    const alike = all.every(p => p.ability.restricted && p.ability.eligible);
     const best = options.find(o => staging?.recommended.some(r => r.source === chooser && r.option === o.plan.option && (r.output ?? null) === (o.plan.output ?? null)));
     for (const p of best ? [best, ...options.filter(o => o !== best)] : options) choices.push({ mana: p.mana,
-      label: [optionCostText(p.ability), p.effect, p.ability.restricted && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
+      label: [optionCostText(p.ability), p.effect, p.ability.restricted && !alike && (p.ability.eligible ? 'restricted' : 'restricted · not for this cost'),
         !p.mana.length && 'Choose on activation'].filter(Boolean).join(' · '),
       choose: () => { const use = useOf(p); commitHalves(named(p, use && !(funding && use.funds) ? partFor(use.pays) : null)); } });
   } else if ((follow || orderAt) && pick && asked && !edited) {
