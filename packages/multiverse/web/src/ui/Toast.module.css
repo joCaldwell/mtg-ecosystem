@@ -95,5 +95,7 @@
     line-height: 1.25;
   }
   :global(body:has([data-toast-rail])) .region[data-standing] .mark { display: none; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .actions { width: 100%; justify-content: space-between; gap: 0; }
   :global(body:has([data-toast-rail])) .region[data-standing] .actions > button { min-height: 28px; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .actions > button:first-child { padding-inline: var(--s-3); font-size: inherit; }
 }

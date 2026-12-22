@@ -41,6 +41,8 @@ export interface ToastOptions {
   /** An offer that stays until taken or dismissed. A passing toast shows in
    * its place meanwhile, and so does a later offer. */
   standing?: boolean;
+  /** Also a close button, for a standing offer that can be turned down. */
+  close?: boolean;
   /** Milliseconds before it goes away. Default 6000; 10000 for an error. */
   duration?: number;
   /** The credited art of the one deck or card the toast is about. */
@@ -81,7 +83,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback((message: ReactNode, opts: ToastOptions = {}) => {
     const id = nextId++;
-    setToasts((all) => [...all.filter((t) => t.opts.standing), { id, message, opts }]);
+    // A new offer waits behind an error still being read.
+    setToasts((all) => [...all.filter((t) => t.opts.standing), { id, message, opts }, ...all.filter((t) => opts.standing && !t.opts.standing && t.opts.tone === "error")]);
     return id;
   }, []);
   const dismiss = useCallback((id?: number) => setToasts((all) => id === undefined ? all.slice(0, -1) : all.filter((t) => t.id !== id)), []);

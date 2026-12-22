@@ -598,9 +598,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
-      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel. */}
+      {/* Escape ends picking targets before the table's own Escape (selection, stack list), after an open zone panel or menu. */}
       <div className={styles.area} onKeyDownCapture={(e) => {
-        if (!picking || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
+        if (!picking || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay], [data-play-popup]')) return;
         e.preventDefault();
         endPick();
       }}>

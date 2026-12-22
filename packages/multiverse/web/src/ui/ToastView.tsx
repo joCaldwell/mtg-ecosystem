@@ -2,6 +2,7 @@ import { useEffect, type ReactNode, type RefObject } from "react";
 import { Button } from "./Button.tsx";
 import type { ArtRef } from "./Dialog.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import type { ToastAction, ToastOptions } from "./Toast.tsx";
 import styles from "./Toast.module.css";
 
@@ -49,6 +50,7 @@ export function ToastView({ id, message, opts, region, dismiss }: {
             {action.label}
           </Button>
         ))}
+        {opts.close && <IconButton label="Dismiss" size="sm" onClick={() => dismiss(id)}><Icon name="close" size={12} /></IconButton>}
       </span>}
     </div>
   );

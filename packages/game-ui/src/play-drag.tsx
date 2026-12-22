@@ -582,12 +582,16 @@ function under<T>(element: HTMLElement, vars: Readonly<Record<string, string>> |
 /** How much of a card's visible width is its edge, on each side. */
 const EDGE = .2;
 /** Whether `x` is on the left or right edge of what a lane shows of `card`:
- * the next card may lie over its right. */
+ * the next card may lie over its right, and in a partly tapped stack the
+ * untapped part over the tapped part's left (PlayTable.module.css .split). */
 function atEdge(card: HTMLElement | null, x: number) {
   if (!card) return false;
-  const box = card.getBoundingClientRect(), next = card.closest('[data-play-slot]')?.nextElementSibling?.getBoundingClientRect();
-  const right = next && next.width && next.top < box.bottom && next.left > box.left ? Math.min(box.right, next.left) : box.right;
-  return Math.min(x - box.left, right - x) < (right - box.left) * EDGE;
+  const slot = card.closest<HTMLElement>('[data-play-slot]'), split = slot?.parentElement?.closest('[data-play-slot]');
+  const box = card.getBoundingClientRect(), next = (split ?? slot)?.nextElementSibling?.getBoundingClientRect();
+  const front = split && slot!.dataset.tapped !== undefined ? split.querySelector('[data-play-slot]:not([data-tapped]) [data-play-card]')?.getBoundingClientRect() : null;
+  const left = Math.max(box.left, front?.right ?? 0);
+  const right = next && next.width && next.top < box.bottom && next.left > left ? Math.min(box.right, next.left) : box.right;
+  return Math.min(x - left, right - x) < (right - left) * EDGE;
 }
 
 /** Where `slot` rests: less any slide it is still making (useSlide). */
