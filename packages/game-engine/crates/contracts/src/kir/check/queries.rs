@@ -68,6 +68,16 @@ pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
     }
 }
 
+/// CR 608.2b, 118.12a: whether an instruction does nothing without this
+/// target: every action in it needs the object, and no payment is asked to
+/// prevent an action that can't happen.
+pub fn needs_target(node: &Node, slot: u32) -> bool {
+    match node {
+        Node::UnlessPays { node, .. } => requires_target(node, slot),
+        node => requires_target(node, slot),
+    }
+}
+
 /// CR 608.2b: a batch condition must not depend on an absent target.
 pub(crate) fn target_free_condition(condition: &Cond) -> bool {
     let env = scan_env();

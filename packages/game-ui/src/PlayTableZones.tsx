@@ -103,6 +103,13 @@ export function Battlefield({ children, seat, order }: { children: ReactNode; se
   </div>;
 }
 
+/** Where an opening hand is chosen: with `drops`, a card dropped around the hand
+ * goes to the battlefield it stands in for. */
+export function OpeningField({ drops, children }: { drops: boolean; children: ReactNode }) {
+  const drop = useDrop({ zone: 'battlefield' }, false, false, drops);
+  return <div ref={drop.ref} className={styles.opening} {...drop.state}>{children}</div>;
+}
+
 export function LaneView({ lane, zone = 'battlefield', gap = FIT.slotGap, wrap, seat }: {
   lane: PlayLane; zone?: string;
   /** The shown seat whose board this lane is on. */
