@@ -494,7 +494,11 @@ impl Export<'_> {
             let paid = |fact: &RememberedFact| {
                 matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
             };
-            let lasting = inspect::lasting_faces(values.definition, shown, down);
+            // CR 707.8: a card that is a copy has only the face it copied.
+            let lasting = match kind.copying() {
+                Some(_) => vec![shown],
+                None => inspect::lasting_faces(values.definition, shown, down),
+            };
             lasting.iter().for_each(|face| memory.read(face));
             if (lasting.iter()).any(|face| face.remembered_facts().iter().any(paid)) {
                 let at = At::Card(handle.clone());
@@ -545,15 +549,9 @@ impl Export<'_> {
                 _ => return Err("an attachment's host is not present".into()),
             },
         };
-        let is_copy = |part: &BoardComponent| {
-            matches!(part.kind, BoardPermanentKind::Copy { card: Some(_), .. })
-        };
-        let exiled_with = match memory.kind() {
-            Some(linked_ability) if !parts.iter().any(is_copy) => {
-                Some(self.exiled_with(*id, &memory, linked_ability)?)
-            }
-            _ => None,
-        };
+        let exiled_with = (memory.kind())
+            .map(|linked_ability| self.exiled_with(*id, &memory, linked_ability))
+            .transpose()?;
         let merged = parts.split_off(1);
         let BoardComponent {
             handle,
@@ -659,7 +657,12 @@ impl Export<'_> {
                     Some(token) => self.txn.token_creator_oracle_id(token)?,
                     None => None,
                 };
-                BoardCopyOf::Token(Box::new(token_facts(values, maker)?))
+                // A copying card's text says what its exceptions changed.
+                let mut values = *values;
+                if own.is_some() {
+                    values.changes = &[];
+                }
+                BoardCopyOf::Token(Box::new(token_facts(&values, maker)?))
             }
         };
         Ok(match (of, own) {
@@ -727,27 +730,43 @@ impl Export<'_> {
             Some(TokenTemplate::TokenCopy { original_copy, .. }) => original_copy.as_ref(),
             _ => None,
         };
-        let mut inexact = copied.is_some_and(|copy| !copy.gained().is_empty() || merged(copy))
+        // CR 707.9a-b: what a copying card's own text adds is given with it.
+        let given = match kind.copying() {
+            Some(_) => copied_by(self.txn, part.card, ValuesKey::of_card(part))?,
+            None => CopiedValues::plain(ValuesKey::of_card(part)),
+        };
+        let mut inexact = copied
+            .is_some_and(|copy| copy.gained() != given.gained() || merged(copy))
             || made_from.is_some_and(|copy| !copy.gained().is_empty() || merged(copy));
         // A token's own row gives the facts its exceptions changed.
         if matches!(kind, BoardPermanentKind::Copy { .. }) {
-            inexact |= copied.is_some_and(|copy| !copy.shown_changes().is_empty());
+            inexact |= copied.is_some_and(|copy| copy.shown_changes() != given.changes());
             if let Some((card, token)) = origin {
                 let changes = crate::engine::tokens::token_copy_exceptions(self.txn, card, token)?;
                 inexact |= !changes.is_empty();
             }
         }
         // CR 707.8a: a board's token copy has every face of the card, which
-        // a copy of a card that was itself a copy doesn't.
+        // a copy of a card that was itself a copy doesn't. CR 707.8: a card
+        // that copied such a token has a face the token had alone.
         if let BoardPermanentKind::Copy {
             of: BoardCopyOf::Card { oracle_id },
-            card: None,
+            card,
         } = kind
         {
             let printed = self.txn.prepared.catalog.definition_by_oracle_id(oracle_id);
             let printed = printed.ok_or("a copied card is not in the catalog")?;
-            let own = token_copy_definition(&values.changed_definition(), part.card);
-            inexact |= own != token_copy_definition(printed, part.card);
+            let (own, printed) = match card {
+                None => (values.changed_definition(), Some(printed)),
+                Some(_) => {
+                    let face = values.key().ok().map(ValuesKey::face);
+                    let printed = face.and_then(|face| printed.face(face));
+                    (values.definition.clone(), printed)
+                }
+            };
+            let own = token_copy_definition(&own, part.card);
+            let same = |printed| own == token_copy_definition(printed, part.card);
+            inexact |= !printed.is_some_and(same);
         }
         if !inexact {
             return Ok(None);
