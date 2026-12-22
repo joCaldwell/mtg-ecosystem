@@ -499,6 +499,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             if self.permanent_choices.iter().any(|(var, ..)| var == id))
     }
 
+    /// CR 608.2c, 608.2h: the battlefield snapshot of the enclosing
+    /// [`Node::BindObjects`], never a graveyard one.
+    pub(super) fn counted_permanents(&self, what: &SetExpr) -> bool {
+        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+            if self.counted_pool == Some(*id) && !self.graveyard_pools.contains(id))
+    }
+
     /// CR 109.2, 608.2d, 701.15a: a pool chosen from among creatures.
     pub(super) fn chosen_creatures(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }

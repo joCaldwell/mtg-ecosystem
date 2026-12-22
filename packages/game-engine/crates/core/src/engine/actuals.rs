@@ -959,18 +959,8 @@ fn committed_counter_changes(
     for player in counter_players {
         let previous = &prior.state.rules.players[player.0 as usize];
         let current = &txn.state.rules.players[player.0 as usize];
-        for (kind, before, after) in [
-            (
-                "poison",
-                &previous.poison_counters,
-                &current.poison_counters,
-            ),
-            (
-                "energy",
-                &previous.energy_counters,
-                &current.energy_counters,
-            ),
-        ] {
+        for kind in mtg_contracts::kir::PlayerCounterKind::ALL {
+            let (before, after) = (previous.counter_count(kind), current.counter_count(kind));
             if before != after {
                 let placed_by = if after <= before {
                     vec![]
@@ -987,9 +977,11 @@ fn committed_counter_changes(
                 };
                 changes.push(CounterChange {
                     holder: CounterHolder::Player { player },
-                    counter: CounterKind::Named { name: kind.into() },
-                    previous: before.clone(),
-                    current: after.clone(),
+                    counter: CounterKind::Named {
+                        name: kind.name().into(),
+                    },
+                    previous: before,
+                    current: after,
                     placed_by,
                     timestamp: None,
                     with_entry: None,
@@ -1487,14 +1479,14 @@ fn counter_placement_route(
             BatchCause::Instruction { player, .. },
             ProposedEvent::GivePlayerCounters {
                 player: recipient,
-                poison,
-                energy,
+                counters,
             },
             CounterHolder::Player { player: holder },
         ) if *recipient == holder
             && matches!(&change.counter, CounterKind::Named { name }
-                if (name == "poison" && change.delta() == *poison)
-                    || (name == "energy" && change.delta() == *energy)) =>
+            if counters.iter().any(|(kind, amount)| {
+                name == kind.name() && change.delta() == *amount
+            })) =>
         {
             (Route::Instruction, *player)
         }

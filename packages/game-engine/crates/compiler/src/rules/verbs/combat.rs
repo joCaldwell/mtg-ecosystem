@@ -62,6 +62,10 @@ fn restrict(
     };
     let target = |slot| named(kir::Ref::Target { slot });
     let affects = match what {
+        // CR 608.2c: "those creatures" an earlier step acted on.
+        _ if let Some(target) = card_result::acted_selection(cx, what)? => {
+            CombatScope::Target { target }
+        }
         ast::ObjectRef::Target(_) => {
             target(printed_target(cx, what, TargetRequirement::Permanent)?)
         }

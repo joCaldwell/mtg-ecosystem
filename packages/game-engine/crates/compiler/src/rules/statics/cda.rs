@@ -110,6 +110,10 @@ pub(in crate::rules) fn cda_value(value: &ast::Amount) -> Result<Amount, Failure
             of: Box::new(cda_value(&x.of)?),
         },
         A::Devotion(_) => amount(value)?,
+        // CR 122.1: the counters you or your opponents have.
+        A::CounterCount(count) if matches!(*count.on, ast::AmountCounterCountOn::PlayerRef(_)) => {
+            amount(value)?
+        }
         // CR 119.1, 604.3: your own life total.
         A::LifeTotal(total) if matches!(&*total.of, ast::PlayerRef::You(_)) => Amount::LifeOf {
             player: PlayerExpr::static_controller(),

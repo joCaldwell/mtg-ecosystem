@@ -180,9 +180,10 @@ fn installed_rule_kinds(
             }
         }
         InstallableRule::SpellRule(_) => return Err("unaudited installed spell rule".into()),
-        // CR 608.2b, 400.7, 502.3: an announced permanent still legal, or
-        // the event's object still on the battlefield, binds as installed;
-        // a departed one installs nothing.
+        // CR 608.2b-c, 400.7, 502.3: an announced permanent still legal, or
+        // the event's object or a member of an earlier step's set still on
+        // the battlefield, binds as installed; a departed one installs
+        // nothing.
         InstallableRule::UntapSkip { affects, next } => {
             let objects = match affects {
                 SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
@@ -198,6 +199,15 @@ fn installed_rule_kinds(
                     .live_object(txn, *role)?
                     .into_iter()
                     .collect(),
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { .. },
+                } => {
+                    let task = task.ok_or("missing acted objects")?;
+                    match txn.evaluated_objects(task, affects)? {
+                        mtg_contracts::kir::Resolved::Present(objects) => objects,
+                        mtg_contracts::kir::Resolved::Absent(_) => vec![],
+                    }
+                }
                 _ => return Err("unaudited untap skip scope".into()),
             };
             return Ok(objects

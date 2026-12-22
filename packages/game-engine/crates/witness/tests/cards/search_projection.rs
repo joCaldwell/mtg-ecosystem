@@ -1,4 +1,5 @@
 //! Search world reconstruction witnesses for graveyards, player counters and restricted mana.
+use mtg_contracts::kir::PlayerCounterKind;
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -164,8 +165,8 @@ fn search_projection_mill_join_and_restricted_mana_permissions() {
             };
             let root = obs(&sample);
             for row in &root.view.players {
-                let expected = if row.player == PlayerId(1) { 0 } else { 1 };
-                assert_eq!(row.poison_counters, expected.into());
+                let poison = row.counters.get(&PlayerCounterKind::Poison);
+                assert_eq!(poison.is_some(), row.player != PlayerId(1));
             }
             assert_eq!(
                 root_map.mapped_observation(&root).unwrap(),

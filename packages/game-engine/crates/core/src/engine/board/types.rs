@@ -2,7 +2,7 @@
 //! refuse one. The whole shape is here, including what no loader takes yet.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
-use mtg_contracts::kir::{CreatureType, EntryChoiceSpec, SplitHalf};
+use mtg_contracts::kir::{CreatureType, EntryChoiceSpec, PlayerCounters, SplitHalf};
 use schemars::JsonSchema;
 
 /// The client's own id for a card or permanent; a refusal repeats it.
@@ -43,8 +43,8 @@ pub struct BoardPlayer {
     pub life: Quantity,
     /// CR 103.4.
     pub starting_life: Quantity,
-    pub poison: Quantity,
-    pub energy: Quantity,
+    /// CR 122.1.
+    pub counters: PlayerCounters,
     pub mana: BTreeMap<Color, Quantity>,
     pub citys_blessing: bool,
     pub ring_temptations: Quantity,
@@ -233,8 +233,6 @@ pub enum UnexplainedFact {
     Initiative,
     Dungeon,
     DayNight,
-    Experience,
-    Rad,
 }
 
 /// What a permanent's controller chose as it entered, with every legal

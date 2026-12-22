@@ -480,7 +480,7 @@ fn a_board_is_inspected_against_the_compiled_archive() {
     let board = |top: &str| -> BoardStart {
         let seat = serde_json::json!({"playing": {
             "life": Quantity::from(40), "starting_life": Quantity::from(40),
-            "poison": zero, "energy": zero, "mana": {}, "citys_blessing": false,
+            "counters": {}, "mana": {}, "citys_blessing": false,
             "ring_temptations": zero, "commanders": none, "hand": none,
             "library": [], "graveyard": none, "exile": none, "command": none, "unexplained": none,
         }});

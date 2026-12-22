@@ -1,6 +1,6 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
@@ -140,10 +140,19 @@ function orderOpponents(view: View): View['players'][number][] {
     .map(({ player }) => player);
 }
 
+const PLAYER_COUNTERS: { key: keyof NonNullable<View['players'][number]['counters']> & PlayIconName; short: string; tone?: 'bad' }[] = [
+  { key: 'poison', short: 'Poison', tone: 'bad' },
+  { key: 'rad', short: 'Rad', tone: 'bad' },
+  { key: 'energy', short: 'Energy' },
+  { key: 'experience', short: 'Experience' },
+];
+
 function playerBadges(player: View['players'][number]): PlayBadge[] {
   return [
-    ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
-    ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
+    ...PLAYER_COUNTERS.flatMap(({ key, short, tone }) => {
+      const value = player.counters?.[key];
+      return value ? [{ key, short, label: `${short} counters`, value, icon: key, ...(tone && { tone }) }] : [];
+    }),
     ...(player.temptations && player.temptations !== '0' ? [temptationsBadge(player.temptations)] : []),
     handBadge(player.hand_count),
   ];
