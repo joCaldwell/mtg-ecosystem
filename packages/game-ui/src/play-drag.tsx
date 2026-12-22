@@ -14,6 +14,8 @@ export interface DropTarget {
   readonly drop: (ids: readonly string[], stack: readonly string[] | null, x: number, y: number) => { readonly menu: boolean; readonly before?: string | null };
   /** Cards dropped here rest inside it; a card or a seat sends them elsewhere. */
   readonly holds: boolean;
+  /** A card: the lifted copy shrinks over it, so the card it goes onto shows. */
+  readonly onto: boolean;
 }
 
 export type BeginDrag = (e: ReactPointerEvent<HTMLElement>, ids: readonly string[], stack?: readonly string[] | null) => void;
@@ -206,6 +208,9 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     }
     copy.classList.add(styles.copy!);
     card.append(copy);
+    // Where it was grabbed, from its middle: it shrinks towards the pointer.
+    card.style.setProperty('--grab-x', `${s.x0 - (box.left + box.width / 2)}px`);
+    card.style.setProperty('--grab-y', `${s.y0 - (box.top + box.height / 2)}px`);
     if (s.ids.length > 1) {
       const count = doc.createElement('span');
       count.className = styles.count!;
@@ -238,6 +243,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     if (s.over && s.over.key !== found?.key) s.over.target.leave();
     if (s.over?.key !== found?.key) deps.current.setOver(found?.key ?? null);
     s.over = found;
+    lifted.card.toggleAttribute('data-onto', !!found?.target.onto);
     found?.target.point(s.x, s.y, s.ids);
   }
 
@@ -538,7 +544,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
       openMenu(menu, x, y, card ?? ref.current!);
       return { menu: true };
     },
-    holds: !place.card && !whole,
+    holds: !place.card && !whole, onto: !!place.card,
   };
   const current = useRef(live);
   current.current = live;
@@ -548,7 +554,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
     if (!element || !enabled) return;
     return registerDrop(element, key, {
       takes: (...a) => current.current.takes(...a), point: (...a) => current.current.point(...a),
-      leave: () => current.current.leave(), drop: (...a) => current.current.drop(...a), holds: current.current.holds,
+      leave: () => current.current.leave(), drop: (...a) => current.current.drop(...a), holds: current.current.holds, onto: current.current.onto,
     });
   });
   const target = eligible && over === key;

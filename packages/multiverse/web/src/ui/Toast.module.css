@@ -54,6 +54,9 @@
   gap: var(--s-3);
 }
 
+/* The likely choice, in the table's own light fill: no gold on the felt. */
+.actions .main { --button-bg: var(--text); --button-bg-hover: #fff; color: var(--bg); }
+
 /* Desktop: the bottom centre of the main column, clear of the sidebar.
    Narrower screens have no sidebar and keep the screen's bottom centre. */
 @media not all and (max-width: 1099px) {
@@ -80,4 +83,17 @@
   :global(body:has([data-toast-rail])) .toast {
     max-width: 9.375rem;
   }
+  /* An offer that stays covers nothing: small, between the rail's piles and the
+     mana pool (5.875rem), and beside an open drawer (PlayTable.module.css .drawer). */
+  :global(body:has([data-toast-rail])) .region[data-standing] { bottom: calc(1rem + 5.875rem + .25rem); }
+  :global(body:has([data-toast-rail] [data-drawer])) .region[data-standing] { right: 20rem; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .toast {
+    width: 9.375rem;
+    gap: var(--s-2);
+    padding: var(--s-3) var(--s-4);
+    font-size: var(--text-sm);
+    line-height: 1.25;
+  }
+  :global(body:has([data-toast-rail])) .region[data-standing] .mark { display: none; }
+  :global(body:has([data-toast-rail])) .region[data-standing] .actions > button { min-height: 28px; }
 }

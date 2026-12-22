@@ -29,7 +29,7 @@ function PlainToast({ message }: ComponentProps<typeof View>) {
 export interface ToastAction {
   label: string;
   kbd?: string;
-  /** The likely choice: a filled button. */
+  /** The likely choice: a light filled button. */
   main?: boolean;
   onAction: () => void;
 }
@@ -110,7 +110,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={api}>
       {children}
       {createPortal(
-        <div ref={region} className={styles.region}
+        <div ref={region} className={styles.region} data-standing={standing || undefined}
           onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
           onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
         >

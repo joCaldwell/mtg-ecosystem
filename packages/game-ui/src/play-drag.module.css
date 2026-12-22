@@ -44,6 +44,10 @@
   transform: rotate(-3deg) scale(1.055);
   box-shadow: 0 14px 40px #000, 0 0 0 2px #ffdb94;
 }
+.lift[data-onto] { transform: translate(calc(var(--grab-x) * .5), calc(var(--grab-y) * .5)) rotate(-3deg) scale(.5); }
+@media (prefers-reduced-motion: no-preference) {
+  .lift { transition: transform .12s ease-out; }
+}
 .copy {
   position: absolute;
   inset: 0;
