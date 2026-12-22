@@ -52,6 +52,8 @@ export interface GameBrowserHost {
   backHref: string;
   /** Go to `backHref` in place; without it the page loads it. */
   navigateBack?(): void;
+  /** Open a deck's playtest, where a board game began. */
+  navigatePlaytest(deckId: number): void;
   useSavedGames(): SavedGamesQuery;
   ui: {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary" | "ghost"; size?: "sm"; "aria-describedby"?: string }>;
