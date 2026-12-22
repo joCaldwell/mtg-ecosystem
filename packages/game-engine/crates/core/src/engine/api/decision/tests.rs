@@ -42,6 +42,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         step: PayStep::Produce {
             sources: vec![ManaSource {
                 candidate: 3,
+                creature: None,
                 options: vec![],
             }],
             tap_payers: vec![],
