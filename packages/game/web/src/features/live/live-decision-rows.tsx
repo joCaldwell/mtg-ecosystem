@@ -502,7 +502,7 @@ export function useDecisionRow({
     const progress = ballots ?? (back ? null : stepProgress(asked, explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
-      note: stage.galleryShown ? null : offerNote(asked, explanation), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
+      note: offerNote(asked, explanation, !!stage.galleryShown), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };

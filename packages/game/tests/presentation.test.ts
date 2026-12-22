@@ -183,6 +183,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));
   assert.ok(source.facts?.includes('Exiled: Face-down card'));
   assert.ok(linked.objects.get('linked')?.facts?.includes(`Exiled by ${copy.name}`));
+  // CR 610.3: both ends say when the card comes back.
+  fd.state.observation.view.objects.at(-1)!.exiled_until_it_leaves = true;
+  const held = livePlayModel(fd, metadata, route)!;
+  assert.ok(findCard(held).facts?.includes('Exiled until this leaves the battlefield: Face-down card') && held.objects.get('linked')?.facts?.includes(`Exiled until ${copy.name} leaves the battlefield`));
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
   assert.equal(copy.manaCost, null, 'CR 202.3a: a copy with no mana cost shows none');

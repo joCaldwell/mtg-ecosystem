@@ -105,8 +105,8 @@ export function useLiveStage({
   const allPiles = useMemo(() => [...model.piles, ...(model.opponents ?? []).flatMap((seat) => seat.piles ?? [])], [model]);
   const pileTitle = (pile: PlayPile) => pile.seat ? `${chipNames.get(pile.seat) ?? 'Seat'}, ${pile.label}` : pile.label;
   const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
-  // Cards looked at for an offer to cast open in the Gallery, however few.
-  const pooled = useMemo(() => asked ? castPool(asked, view, (id) => !!cardAt(id)) : [], [asked, view, cards]);
+  // The cards an offer to cast is over open in the Gallery, however few.
+  const pooled = useMemo(() => asked ? castPool(asked, explanation, (id) => reachable.has(id), (id) => !!cardAt(id)) : [], [asked, explanation, reachable, cards]);
   const galleryIds = useMemo(() => {
     if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
     const seen = new Set<string>(emptyLook(asked) ? libraryCards(view, (id) => !!cardAt(id)) : pooled);
@@ -148,14 +148,17 @@ export function useLiveStage({
     const from = homes.size > 1 ? allPiles.filter((p) => homes.has(p.id)) : [], seats = new Set(from.map((p) => p.seat)).size > 1;
     const inPile = (p: PlayPile, card: PlayCard): PlayCard => ({ ...card, marks: [...card.marks ?? [], { key: 'pile', label: pileTitle(p), choice: true,
       short: !seats ? p.label : p.seat ? chipNames.get(p.seat) ?? 'Seat' : 'You', seat: model.opponents?.find((x) => x.id === p.seat)?.tone ?? 0 }] });
-    const shown = !pile && !hand ? [...galleryIds].map((id) => ({ card: cardAt(id)!, at: from.findIndex((p) => p.id === homeOf(view.objects.find((x) => x.handle === id)!)) }))
+    const whole = !pile && !hand ? [...galleryIds].map((id) => ({ card: cardAt(id)!, at: from.findIndex((p) => p.id === homeOf(view.objects.find((x) => x.handle === id)!)) }))
       .sort((a, b) => a.at - b.at).map(({ card, at }) => at < 0 ? card : inPile(from[at]!, card))
       // A library's browse list holds backs; a decision shows core's objects.
       : (home.endsWith('library') ? undefined : pileCards.get(home)) ?? view.objects.flatMap((o) => homeOf(o) === home && cardAt(o.handle) ? [cardAt(o.handle)!] : []);
+    // An offer shows the cards it is over and no others of their zone.
+    const shown = pooled.length ? whole.filter((card) => galleryIds.includes(card.id)) : whole;
     if (!searching && !pooled.length && galleryIds.length < GALLERY_FROM && !(home.endsWith('library') && shown.length >= GALLERY_FROM)) return null;
     const tucked = new Set([...galleryGroups.values()].flatMap((ids) => ids.slice(0, -1)));
     const looked = pooled.length > 0 && home.endsWith('library');
-    return { title: looked ? 'Cards you looked at' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : from.length && from.every((p) => p.label === 'Graveyard') ? 'Graveyards' : 'Cards', noun: pile && !looked ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
+    const part = pooled.length > 0 && shown.length < whole.length;
+    return { title: looked ? 'Cards you looked at' : part ? 'Cards offered' : pile ? pileTitle(pile) : hand ? `${chipNames.get(hand) ?? 'Seat'}, Hand` : from.length && from.every((p) => p.label === 'Graveyard') ? 'Graveyards' : 'Cards', noun: pile && !looked && !part ? pile.label.toLowerCase() : 'cards', origin: pile?.id ?? null,
       cards: tucked.size ? shown.filter((card) => !tucked.has(card.id)) : shown };
   }, [galleryIds, galleryGroups, searching, pileCards, view, chipNames, cards]);
   const galleryOn = !!galleryShown;
