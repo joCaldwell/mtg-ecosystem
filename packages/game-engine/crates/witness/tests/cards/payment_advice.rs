@@ -1,7 +1,9 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
-use mtg_core::mana_advice::{PaymentAdvice, advice_around, payment_advice, surely_made};
+use mtg_core::mana_advice::{
+    PaymentAdvice, advice_around, payment_advice, starves_taps, surely_made,
+};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -723,6 +725,19 @@ fn payment_advice_pays_what_it_names() {
         let staged = staged(&g, &view, &hand, &advised, &taps);
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
+    }
+    // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
+    let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
+    let mut g = setup(&chosen_tap, board);
+    exec(&mut g, "cast 0; mode 0,1; t 7 | 8");
+    let view = read(&mut g, 0);
+    for (sources, starved) in [([1, 2, 4], true), ([1, 4, 5], false)] {
+        let picks = sources.map(|n| step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0)));
+        assert!(staged(&g, &view, &picks, &[], &[]).paid.covered);
+        assert_eq!(
+            starves_taps(&g.prepared.catalog, &view, &picks),
+            Some(starved)
+        );
     }
     // CR 118.3: what a picked sacrifice changes may leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears; 0B Wild Cantor; 0B Plains*2; 1B Colossal Dreadmaw; 1B Glorious Anthem";
