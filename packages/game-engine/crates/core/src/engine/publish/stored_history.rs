@@ -1922,30 +1922,29 @@ impl StoredPermittedView {
         put_u64(writer, &mut meta_len, *number)?;
         put(writer, &mut meta_len, b",\"round\":")?;
         put_u64(writer, &mut meta_len, *round)?;
-        put(writer, &mut meta_len, b",\"schedule\":{\"begun\":[")?;
-        for (i, entry) in begun.iter().enumerate() {
-            if i != 0 {
-                put(writer, &mut meta_len, b",")?;
+        put(writer, &mut meta_len, b",\"schedule\":")?;
+        for (key, entries) in [
+            (b"{\"begun\":[".as_slice(), begun),
+            (b"],\"to_come\":[", to_come),
+        ] {
+            put(writer, &mut meta_len, key)?;
+            for (i, entry) in entries.iter().enumerate() {
+                if i != 0 {
+                    put(writer, &mut meta_len, b",")?;
+                }
+                let mtg_view::TurnPhase { phase, added } = entry;
+                put(
+                    writer,
+                    &mut meta_len,
+                    if *added {
+                        b"{\"added\":true,\"phase\":"
+                    } else {
+                        b"{\"added\":false,\"phase\":"
+                    },
+                )?;
+                put(writer, &mut meta_len, phase_json(*phase))?;
+                put(writer, &mut meta_len, b"}")?;
             }
-            let mtg_view::TurnPhase { phase, added } = entry;
-            put(
-                writer,
-                &mut meta_len,
-                if *added {
-                    b"{\"added\":true,\"phase\":"
-                } else {
-                    b"{\"added\":false,\"phase\":"
-                },
-            )?;
-            put(writer, &mut meta_len, phase_json(*phase))?;
-            put(writer, &mut meta_len, b"}")?;
-        }
-        put(writer, &mut meta_len, b"],\"to_come\":[")?;
-        for (i, phase) in to_come.iter().enumerate() {
-            if i != 0 {
-                put(writer, &mut meta_len, b",")?;
-            }
-            put(writer, &mut meta_len, phase_json(*phase))?;
         }
         put(writer, &mut meta_len, b"]},\"step\":")?;
         put(writer, &mut meta_len, step_json(*step))?;
@@ -2141,21 +2140,17 @@ impl StoredPermittedView {
             .saturating_add(u64_len(u64::from(*lands_played)))
             .saturating_add(u64_len(*number))
             .saturating_add(u64_len(*round));
-        for (i, entry) in begun.iter().enumerate() {
-            if i != 0 {
-                len = len.saturating_add(1);
+        for entries in [begun, to_come] {
+            for (i, entry) in entries.iter().enumerate() {
+                if i != 0 {
+                    len = len.saturating_add(1);
+                }
+                // `{"added":true,"phase":` (22) or `{"added":false,"phase":` (23) + `}` (1)
+                let prefix = if entry.added { 23 } else { 24 };
+                len = len
+                    .saturating_add(prefix)
+                    .saturating_add(phase_len(entry.phase));
             }
-            // `{"added":true,"phase":` (22) or `{"added":false,"phase":` (23) + `}` (1)
-            let prefix = if entry.added { 23 } else { 24 };
-            len = len
-                .saturating_add(prefix)
-                .saturating_add(phase_len(entry.phase));
-        }
-        for (i, phase) in to_come.iter().enumerate() {
-            if i != 0 {
-                len = len.saturating_add(1);
-            }
-            len = len.saturating_add(phase_len(*phase));
         }
         len = len
             .saturating_add(step_len(*step))
@@ -3225,25 +3220,23 @@ fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(),
 fn write_turn_state<W: Write>(out: &mut W, turn: &TurnState) -> Result<(), String> {
     write!(
         out,
-        "{{\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":{{\"begun\":[",
+        "{{\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":",
         turn.lands_played, turn.number, turn.round
     )
     .map_err(|e| e.to_string())?;
-    for (i, tp) in turn.schedule.begun.iter().enumerate() {
-        if i != 0 {
-            out.write_all(b",").map_err(|e| e.to_string())?;
+    for (key, entries) in [
+        ("{\"begun\":[", &turn.schedule.begun),
+        ("],\"to_come\":[", &turn.schedule.to_come),
+    ] {
+        out.write_all(key.as_bytes()).map_err(|e| e.to_string())?;
+        for (i, tp) in entries.iter().enumerate() {
+            if i != 0 {
+                out.write_all(b",").map_err(|e| e.to_string())?;
+            }
+            write!(out, "{{\"added\":{},\"phase\":", tp.added).map_err(|e| e.to_string())?;
+            serde_json::to_writer(&mut *out, &tp.phase).map_err(|e| e.to_string())?;
+            out.write_all(b"}").map_err(|e| e.to_string())?;
         }
-        write!(out, "{{\"added\":{},\"phase\":", tp.added).map_err(|e| e.to_string())?;
-        serde_json::to_writer(&mut *out, &tp.phase).map_err(|e| e.to_string())?;
-        out.write_all(b"}").map_err(|e| e.to_string())?;
-    }
-    out.write_all(b"],\"to_come\":[")
-        .map_err(|e| e.to_string())?;
-    for (i, phase) in turn.schedule.to_come.iter().enumerate() {
-        if i != 0 {
-            out.write_all(b",").map_err(|e| e.to_string())?;
-        }
-        serde_json::to_writer(&mut *out, phase).map_err(|e| e.to_string())?;
     }
     out.write_all(b"]},\"step\":").map_err(|e| e.to_string())?;
     serde_json::to_writer(&mut *out, &turn.step).map_err(|e| e.to_string())?;

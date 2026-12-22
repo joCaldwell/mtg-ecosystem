@@ -135,11 +135,9 @@ pub enum Verb {
         statics: Vec<crate::StaticAbility>,
     },
     /// CR 500.8: `phases`, in order, directly after the current phase.
-    /// With `during`, only while the current phase is of that kind ("after
-    /// this main phase"); otherwise nothing is added.
+    /// "After this main phase" is a [`Cond::CurrentPhase`] around it.
     AddPhases {
-        during: Option<AddedPhase>,
-        phases: Vec<AddedPhase>,
+        phases: Vec<PhaseKind>,
     },
     Fight {
         first: Ref,
@@ -806,11 +804,13 @@ pub enum PlayerResult {
     Loses,
 }
 
-/// A phase kind [`Verb::AddPhases`] adds or anchors to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-pub enum AddedPhase {
-    /// CR 505.1a: an added main phase is a postcombat main phase.
+pub enum PhaseKind {
+    /// CR 505.1a: either main phase; an added one is a postcombat main phase.
     Main,
     Combat,
 }

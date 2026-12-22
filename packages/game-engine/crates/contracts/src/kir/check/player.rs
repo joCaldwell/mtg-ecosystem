@@ -189,7 +189,7 @@ impl VerbDesc for Player {
                     } if walk.env.context != Context::Spell => walk.audit_evaluated_player(player),
                     Verb::ExchangeLife { .. } => unaudited("exchanged value"),
                     // CR 500.8: one or more whole combat or main phases.
-                    Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
+                    Verb::AddPhases { phases } if !phases.is_empty() => Ok(()),
                     Verb::AddPhases { .. } => kind("no phase added"),
                     _ => foreign(verb),
                 }?;

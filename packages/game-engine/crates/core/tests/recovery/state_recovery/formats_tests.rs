@@ -393,7 +393,7 @@ fn suspended_land_play_rejects_rehashed_tampering() {
                 "resume" => f.state.rules.frames[0] = Frame::Transition,
                 "timing" => {
                     f.state.rules.turn.step = TurnStep::Upkeep;
-                    f.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
+                    f.state.rules.turn.schedule = PhaseSchedule::printed_at(TurnStep::Upkeep);
                 }
                 "allowance" => f.state.rules.turn.lands_played = 1,
                 _ => unreachable!(),

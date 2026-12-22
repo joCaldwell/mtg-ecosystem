@@ -387,7 +387,8 @@ impl Walk<'_, '_, '_> {
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
             | Cond::Designated { .. }
-            | Cond::Decision { .. } => self
+            | Cond::Decision { .. }
+            | Cond::CurrentPhase { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
@@ -834,6 +835,7 @@ impl Walk<'_, '_, '_> {
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
+            (_, Cond::CurrentPhase { phase }) => Some(txn.in_phase(*phase)),
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {
                 let denoted = self.read_players(player)?;

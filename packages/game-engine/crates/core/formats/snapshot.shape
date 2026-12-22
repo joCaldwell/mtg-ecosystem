@@ -4346,7 +4346,9 @@ $.state.turn.schedule {begun,to_come}
 $.state.turn.schedule.begun[] {added,phase}
 $.state.turn.schedule.begun[].added: bool
 $.state.turn.schedule.begun[].phase: string
-$.state.turn.schedule.to_come: []
+$.state.turn.schedule.to_come[] {added,phase}
+$.state.turn.schedule.to_come[].added: bool
+$.state.turn.schedule.to_come[].phase: string
 $.state.turn.step: string
 $.state.turn_owner: number
 $.state.visibility[] {ability_handles,damage_handles,decision_key,decision_token,handles,history_len,last_view,next_ability_handle,next_damage_handle,next_decision,next_handle}
@@ -4955,7 +4957,9 @@ $.state.visibility[].last_view.turn.schedule {begun,to_come}
 $.state.visibility[].last_view.turn.schedule.begun[] {added,phase}
 $.state.visibility[].last_view.turn.schedule.begun[].added: bool
 $.state.visibility[].last_view.turn.schedule.begun[].phase: string
-$.state.visibility[].last_view.turn.schedule.to_come: []
+$.state.visibility[].last_view.turn.schedule.to_come[] {added,phase}
+$.state.visibility[].last_view.turn.schedule.to_come[].added: bool
+$.state.visibility[].last_view.turn.schedule.to_come[].phase: string
 $.state.visibility[].last_view.turn.step: string
 $.state.visibility[].last_view.turn_owner: number
 $.state.visibility[].last_view.viewer: number
@@ -5284,6 +5288,9 @@ $.trace.records[].record.batch.before.turn.turn.schedule.begun[] {added,phase}
 $.trace.records[].record.batch.before.turn.turn.schedule.begun[].added: bool
 $.trace.records[].record.batch.before.turn.turn.schedule.begun[].phase: string
 $.trace.records[].record.batch.before.turn.turn.schedule.to_come: []
+$.trace.records[].record.batch.before.turn.turn.schedule.to_come[] {added,phase}
+$.trace.records[].record.batch.before.turn.turn.schedule.to_come[].added: bool
+$.trace.records[].record.batch.before.turn.turn.schedule.to_come[].phase: string
 $.trace.records[].record.batch.before.turn.turn.step: string
 $.trace.records[].record.batch.before.turn: null
 $.trace.records[].record.batch.cause {ability,cause,decision_id,player,source,stack_id}
@@ -5490,6 +5497,9 @@ $.trace.records[].record.batch.group.children[].proposed.next.schedule.begun[] {
 $.trace.records[].record.batch.group.children[].proposed.next.schedule.begun[].added: bool
 $.trace.records[].record.batch.group.children[].proposed.next.schedule.begun[].phase: string
 $.trace.records[].record.batch.group.children[].proposed.next.schedule.to_come: []
+$.trace.records[].record.batch.group.children[].proposed.next.schedule.to_come[] {added,phase}
+$.trace.records[].record.batch.group.children[].proposed.next.schedule.to_come[].added: bool
+$.trace.records[].record.batch.group.children[].proposed.next.schedule.to_come[].phase: string
 $.trace.records[].record.batch.group.children[].proposed.next.step: string
 $.trace.records[].record.batch.group.children[].proposed.object {card,incarnation}
 $.trace.records[].record.batch.group.children[].proposed.object.card: number
@@ -6389,6 +6399,9 @@ $.trace.records[].record.batch.occurrences[].actual.turn.current.schedule.begun[
 $.trace.records[].record.batch.occurrences[].actual.turn.current.schedule.begun[].added: bool
 $.trace.records[].record.batch.occurrences[].actual.turn.current.schedule.begun[].phase: string
 $.trace.records[].record.batch.occurrences[].actual.turn.current.schedule.to_come: []
+$.trace.records[].record.batch.occurrences[].actual.turn.current.schedule.to_come[] {added,phase}
+$.trace.records[].record.batch.occurrences[].actual.turn.current.schedule.to_come[].added: bool
+$.trace.records[].record.batch.occurrences[].actual.turn.current.schedule.to_come[].phase: string
 $.trace.records[].record.batch.occurrences[].actual.turn.current.step: string
 $.trace.records[].record.batch.occurrences[].actual.turn.owner: number
 $.trace.records[].record.batch.occurrences[].actual.turn.phased_in: []
@@ -6401,6 +6414,9 @@ $.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.begun
 $.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.begun[].added: bool
 $.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.begun[].phase: string
 $.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.to_come: []
+$.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.to_come[] {added,phase}
+$.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.to_come[].added: bool
+$.trace.records[].record.batch.occurrences[].actual.turn.previous.schedule.to_come[].phase: string
 $.trace.records[].record.batch.occurrences[].actual.turn.previous.step: string
 $.trace.records[].record.batch.occurrences[].actual.turn.previous_owner: number
 $.trace.records[].record.batch.occurrences[].actual.undestroyed {effect}
@@ -6689,6 +6705,9 @@ $.trace.records[].record.batch.occurrences[].before.turn.turn.schedule.begun[] {
 $.trace.records[].record.batch.occurrences[].before.turn.turn.schedule.begun[].added: bool
 $.trace.records[].record.batch.occurrences[].before.turn.turn.schedule.begun[].phase: string
 $.trace.records[].record.batch.occurrences[].before.turn.turn.schedule.to_come: []
+$.trace.records[].record.batch.occurrences[].before.turn.turn.schedule.to_come[] {added,phase}
+$.trace.records[].record.batch.occurrences[].before.turn.turn.schedule.to_come[].added: bool
+$.trace.records[].record.batch.occurrences[].before.turn.turn.schedule.to_come[].phase: string
 $.trace.records[].record.batch.occurrences[].before.turn.turn.step: string
 $.trace.records[].record.batch.occurrences[].before.turn: null
 $.trace.records[].record.batch.occurrences[].counter_changes[] {counter,current,holder,placed_by,previous,timestamp,with_entry}
@@ -7107,6 +7126,9 @@ $.trace.records[].record.batch.occurrences[].proposed.next.schedule.begun[] {add
 $.trace.records[].record.batch.occurrences[].proposed.next.schedule.begun[].added: bool
 $.trace.records[].record.batch.occurrences[].proposed.next.schedule.begun[].phase: string
 $.trace.records[].record.batch.occurrences[].proposed.next.schedule.to_come: []
+$.trace.records[].record.batch.occurrences[].proposed.next.schedule.to_come[] {added,phase}
+$.trace.records[].record.batch.occurrences[].proposed.next.schedule.to_come[].added: bool
+$.trace.records[].record.batch.occurrences[].proposed.next.schedule.to_come[].phase: string
 $.trace.records[].record.batch.occurrences[].proposed.next.step: string
 $.trace.records[].record.batch.occurrences[].proposed.object {card,incarnation}
 $.trace.records[].record.batch.occurrences[].proposed.object.card: number

@@ -67,6 +67,10 @@ pub enum Cond {
         cmp: Cmp,
         count: u32,
     },
+    /// CR 500.1, 608.2h: whether the current phase is of this kind.
+    CurrentPhase {
+        phase: PhaseKind,
+    },
     Not {
         condition: Box<Cond>,
     },
@@ -95,7 +99,8 @@ impl Cond {
             | Self::Designated { .. }
             | Self::Measured { .. }
             | Self::Decision { .. }
-            | Self::DeclaredAttackers { .. } => Ok(()),
+            | Self::DeclaredAttackers { .. }
+            | Self::CurrentPhase { .. } => Ok(()),
         }
     }
 

@@ -28,12 +28,6 @@ impl Phase {
             Self::Ending => TurnStep::End,
         }
     }
-    /// CR 500.1: the printed phase after this one; the ending phase is
-    /// followed by the next turn's beginning phase.
-    pub fn printed_successor(self) -> Self {
-        let index = Self::PRINTED.iter().position(|phase| *phase == self);
-        Self::PRINTED[index.map_or(0, |index| (index + 1) % Self::PRINTED.len())]
-    }
 }
 
 /// CR 500.8: a phase of the current turn; `added` when an effect created it.
@@ -45,33 +39,27 @@ pub struct TurnPhase {
 }
 
 /// CR 500.1, 500.8: the phases of the current turn that have begun, the
-/// current one last, and the added phases still to come, the next first.
+/// current one last, and all those still to come, the next first. An added
+/// phase goes to the front of `to_come`; an empty one ends the turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseSchedule {
     pub begun: Vec<TurnPhase>,
-    pub to_come: Vec<Phase>,
+    pub to_come: Vec<TurnPhase>,
 }
 
 impl PhaseSchedule {
-    /// The printed phases of a turn through the one that holds `step`.
-    pub fn printed_through(step: TurnStep) -> Self {
-        let last = step.phase();
-        let count = Phase::PRINTED
-            .iter()
-            .position(|phase| *phase == last)
-            .unwrap_or(0)
-            + 1;
-        Self {
-            begun: Phase::PRINTED[..count]
-                .iter()
-                .map(|phase| TurnPhase {
-                    phase: *phase,
-                    added: false,
-                })
-                .collect(),
-            to_come: vec![],
-        }
+    /// The printed phases of a turn that is at `step`.
+    pub fn printed_at(step: TurnStep) -> Self {
+        let mut begun = Phase::PRINTED
+            .map(|phase| TurnPhase {
+                phase,
+                added: false,
+            })
+            .to_vec();
+        let current = begun.iter().position(|entry| entry.phase == step.phase());
+        let to_come = begun.split_off(current.map_or(0, |index| index + 1));
+        Self { begun, to_come }
     }
     /// The index of the current phase in `begun`.
     pub fn current(&self) -> usize {
@@ -169,7 +157,7 @@ impl TurnState {
             round,
             step,
             lands_played: 0,
-            schedule: PhaseSchedule::printed_through(step),
+            schedule: PhaseSchedule::printed_at(step),
         }
     }
     /// Step beginnings in strict game order: turn, phase of the turn, step.

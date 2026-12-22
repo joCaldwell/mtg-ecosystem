@@ -7692,7 +7692,7 @@
     },
     "PhaseSchedule": {
       "additionalProperties": false,
-      "description": "CR 500.1, 500.8: the phases of the current turn that have begun, the\ncurrent one last, and the added phases still to come, the next first.",
+      "description": "CR 500.1, 500.8: the phases of the current turn that have begun, the\ncurrent one last, and all those still to come, the next first. An added\nphase goes to the front of `to_come`; an empty one ends the turn.",
       "properties": {
         "begun": {
           "items": {
@@ -7702,7 +7702,7 @@
         },
         "to_come": {
           "items": {
-            "$ref": "#/$defs/Phase"
+            "$ref": "#/$defs/TurnPhase"
           },
           "type": "array"
         }

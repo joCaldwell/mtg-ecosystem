@@ -339,8 +339,8 @@ fn execute_kernel(
             object,
             stat,
         } => txn.kernel_exchange_life(frame, &player, &object, stat, source_block),
-        Verb::AddPhases { during, phases } => {
-            txn.add_phases(during, &phases);
+        Verb::AddPhases { phases } => {
+            txn.add_phases(&phases);
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),

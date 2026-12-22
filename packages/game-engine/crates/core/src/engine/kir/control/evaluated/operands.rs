@@ -231,10 +231,9 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_add_phases(
         &mut self,
         task: Task,
-        during: Option<mtg_contracts::kir::AddedPhase>,
-        phases: &[mtg_contracts::kir::AddedPhase],
+        phases: &[mtg_contracts::kir::PhaseKind],
     ) -> Result<(), String> {
-        nested_add_phases(self, task, during, phases)
+        nested_add_phases(self, task, phases)
     }
 
     #[inline]
@@ -1469,15 +1468,14 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     txn.complete_evaluated(&task, None, outcomes)
 }
 
-/// CR 500.8: "if you do, ... after this phase, there is an additional
-/// combat phase".
+/// CR 500.8: "if you do, ... after this phase" or "after this main phase,
+/// there is an additional combat phase".
 fn nested_add_phases(
     txn: &mut RulesTxn,
     task: Task,
-    during: Option<mtg_contracts::kir::AddedPhase>,
-    phases: &[mtg_contracts::kir::AddedPhase],
+    phases: &[mtg_contracts::kir::PhaseKind],
 ) -> Result<(), String> {
-    txn.add_phases(during, phases);
+    txn.add_phases(phases);
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 

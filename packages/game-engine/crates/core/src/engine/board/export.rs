@@ -277,7 +277,7 @@ impl Export<'_> {
                 self.drop_fact(at, source, DropKind::UsedThisTurn);
             }
         }
-        for _ in 0..added_phases(*step, schedule) {
+        for _ in 0..lost_phases(*step, schedule) {
             self.drop_fact(At::Board, None, DropKind::AddedPhase);
         }
         Ok(BoardStart {
@@ -1058,17 +1058,10 @@ fn token_facts(
 
 /// CR 500.8: how many phases are still to come this turn that a game started
 /// from `step` won't have.
-fn added_phases(step: TurnStep, schedule: &PhaseSchedule) -> usize {
-    let after = |phase: Phase| {
-        std::iter::successors(Some(phase), |phase| Some(phase.printed_successor()))
-            .skip(1)
-            .take_while(|phase| *phase != Phase::Beginning)
-    };
-    let printed = schedule.begun.iter().rev().find(|entry| !entry.added);
+fn lost_phases(step: TurnStep, schedule: &PhaseSchedule) -> usize {
     let mut lost = schedule.to_come.clone();
-    lost.extend(printed.into_iter().flat_map(|entry| after(entry.phase)));
-    for phase in after(step.phase()) {
-        if let Some(index) = lost.iter().position(|left| *left == phase) {
+    for kept in PhaseSchedule::printed_at(step).to_come {
+        if let Some(index) = lost.iter().position(|left| left.phase == kept.phase) {
             lost.remove(index);
         }
     }

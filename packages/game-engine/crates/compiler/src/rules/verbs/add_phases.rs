@@ -1,6 +1,6 @@
 //! "After this phase, there is an additional combat phase" (CR 500.8).
 use super::*;
-use mtg_contracts::kir::AddedPhase;
+use mtg_contracts::kir::{Cond, PhaseKind};
 
 /// CR 500.8, 505.1a: whole combat or main phases added directly after the
 /// current phase, or after the current main phase. Another anchor, an added
@@ -33,8 +33,8 @@ pub(super) fn lower(
     }
     let during = match after.as_ref() {
         ast::EffectAddPhasesAfter::Current(current) => current.kind.map(|kind| match kind {
-            ast::ConditionCurrentPhasePhase::Main => AddedPhase::Main,
-            ast::ConditionCurrentPhasePhase::Combat => AddedPhase::Combat,
+            ast::ConditionCurrentPhasePhase::Main => PhaseKind::Main,
+            ast::ConditionCurrentPhasePhase::Combat => PhaseKind::Combat,
         }),
         ast::EffectAddPhasesAfter::Ordinal(_) => return Err(step("add-phases", "ordinal phase")),
     };
@@ -45,8 +45,8 @@ pub(super) fn lower(
                 if fixed_count(&item.count) == Some(1) =>
             {
                 match item.phase {
-                    ast::EffectAddPhasesSequenceItemVariant0Phase::Main => Ok(AddedPhase::Main),
-                    ast::EffectAddPhasesSequenceItemVariant0Phase::Combat => Ok(AddedPhase::Combat),
+                    ast::EffectAddPhasesSequenceItemVariant0Phase::Main => Ok(PhaseKind::Main),
+                    ast::EffectAddPhasesSequenceItemVariant0Phase::Combat => Ok(PhaseKind::Combat),
                     ast::EffectAddPhasesSequenceItemVariant0Phase::Beginning => {
                         Err(step("add-phases", "beginning phase"))
                     }
@@ -61,5 +61,16 @@ pub(super) fn lower(
     if phases.is_empty() {
         return Err(step("add-phases", "no phase"));
     }
-    Ok(cx.act(Verb::AddPhases { during, phases }))
+    let add = Verb::AddPhases { phases };
+    let Some(phase) = during else {
+        return Ok(cx.act(add));
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::If {
+            condition: Cond::CurrentPhase { phase },
+            then: Box::new(kir::Node::Do(add)),
+            otherwise: None,
+        },
+    })
 }

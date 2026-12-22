@@ -330,8 +330,8 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
     })
 }
 
-/// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is, so
-/// "it's your turn" keeps its answer. So does whether, or how many, permanents
+/// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is or
+/// which phase, so conditions on them keep their answer. So does whether, or how many, permanents
 /// match a filter that no tap changes while none of them may leave. Any other
 /// condition may read what a mana ability or its cost changes.
 fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
@@ -369,6 +369,7 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
         | Cond::Measured { .. }
         | Cond::Decision { .. }
         | Cond::DeclaredAttackers { .. } => false,
+        Cond::CurrentPhase { .. } => true,
     }
 }
 
@@ -579,7 +580,7 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         } => players_read_pt(players) || cond_reads_pt(condition),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
         Cond::Designated { players, .. } => players_read_pt(players),
-        Cond::Decision { .. } | Cond::DeclaredAttackers { .. } => false,
+        Cond::Decision { .. } | Cond::DeclaredAttackers { .. } | Cond::CurrentPhase { .. } => false,
     }
 }
 

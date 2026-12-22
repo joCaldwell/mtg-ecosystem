@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::PhaseKind;
 
 impl RulesTxn {
     #[inline]
@@ -101,12 +102,13 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn add_phases(
-        &mut self,
-        during: Option<mtg_contracts::kir::AddedPhase>,
-        phases: &[mtg_contracts::kir::AddedPhase],
-    ) {
-        add_phases(self, during, phases)
+    pub(super) fn add_phases(&mut self, phases: &[PhaseKind]) {
+        add_phases(self, phases)
+    }
+
+    #[inline]
+    pub(super) fn in_phase(&self, kind: PhaseKind) -> bool {
+        in_phase(self, kind)
     }
 
     #[inline]
@@ -135,26 +137,25 @@ impl RulesTxn {
 }
 
 /// CR 500.8: the phases come directly after the current phase, before any
-/// added to it earlier. With `during`, only in a phase of that kind.
-fn add_phases(
-    txn: &mut RulesTxn,
-    during: Option<mtg_contracts::kir::AddedPhase>,
-    phases: &[mtg_contracts::kir::AddedPhase],
-) {
-    use mtg_contracts::kir::AddedPhase;
-    let phase = |added: AddedPhase| match added {
-        // CR 505.1a: an added main phase is a postcombat main phase.
-        AddedPhase::Main => Phase::PostcombatMain,
-        AddedPhase::Combat => Phase::Combat,
-    };
-    let current = txn.state.rules.turn.step.phase();
-    let in_kind = during.is_none_or(|kind| match kind {
-        AddedPhase::Main => matches!(current, Phase::PrecombatMain | Phase::PostcombatMain),
-        AddedPhase::Combat => current == Phase::Combat,
+/// added to it earlier.
+fn add_phases(txn: &mut RulesTxn, phases: &[PhaseKind]) {
+    let added = phases.iter().map(|kind| TurnPhase {
+        phase: match kind {
+            // CR 505.1a: an added main phase is a postcombat main phase.
+            PhaseKind::Main => Phase::PostcombatMain,
+            PhaseKind::Combat => Phase::Combat,
+        },
+        added: true,
     });
-    if in_kind {
-        let to_come = &mut txn.rules_mut().turn.schedule.to_come;
-        to_come.splice(0..0, phases.iter().copied().map(phase));
+    let to_come = &mut txn.rules_mut().turn.schedule.to_come;
+    to_come.splice(0..0, added);
+}
+
+/// Whether the current phase is of this kind.
+fn in_phase(txn: &RulesTxn, kind: PhaseKind) -> bool {
+    match (kind, txn.state.rules.turn.step.phase()) {
+        (PhaseKind::Main, phase) => matches!(phase, Phase::PrecombatMain | Phase::PostcombatMain),
+        (PhaseKind::Combat, phase) => phase == Phase::Combat,
     }
 }
 
@@ -335,25 +336,15 @@ fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<(), String> {
     } else if current.next_step().phase() == current.phase() {
         current.next_step()
     } else {
-        // CR 500.8: an added phase follows the phase it was added after,
-        // most recent first. The turn then resumes after its last printed
-        // phase, which only a printed phase's end moves.
         let schedule = &mut next.schedule;
-        let added = !schedule.to_come.is_empty();
-        let phase = if added {
-            schedule.to_come.remove(0)
+        if schedule.to_come.is_empty() {
+            // The next turn begins.
+            TurnStep::Untap
         } else {
-            schedule
-                .begun
-                .iter()
-                .rev()
-                .find(|entry| !entry.added)
-                .ok_or("turn without a printed phase")?
-                .phase
-                .printed_successor()
-        };
-        schedule.begun.push(TurnPhase { phase, added });
-        phase.first_step()
+            let entry = schedule.to_come.remove(0);
+            schedule.begun.push(entry);
+            entry.phase.first_step()
+        }
     };
     Ok(())
 }
