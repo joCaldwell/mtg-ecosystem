@@ -146,6 +146,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
         anchor: PaymentAnchor::Stack { stack },
         activations,
         taps,
+        ..
     }) = advice(&g, &view)
     else {
         panic!("expected plan")
@@ -702,6 +703,23 @@ fn payment_advice_pays_what_it_names() {
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
     }
+    // CR 118.3: what a picked sacrifice changes may leave escalate nothing to tap.
+    let mut g = setup(
+        &[
+            record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+            record!("24472823-d33c-4d96-add1-233116f6f4f7"),
+        ],
+        "any; 0H Collective Effort; 0B Grizzly Bears; 0B Wild Cantor; 0B Plains*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+    );
+    exec(&mut g, "cast 0; mode 0,1; t 5 | 6");
+    let view = read(&mut g, 0);
+    let mut pick = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
+    pick.pays = Some(mtg_core::CostPart::Generic);
+    let (decision, made) = (view.decision.as_ref().unwrap(), Default::default());
+    let staging = mtg_core::Staging::new(decision, std::slice::from_ref(&pick), &[], None, &made);
+    let around =
+        mtg_core::mana_advice::advice_around(&g.prepared.catalog, &view, &staging.unwrap());
+    assert_eq!(around, None);
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
     // seat's to pick.
     for life in [1, 2] {

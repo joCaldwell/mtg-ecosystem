@@ -45,6 +45,9 @@ pub enum PaymentAdvice {
         anchor: PaymentAnchor,
         activations: Vec<ActivationAdvice>,
         taps: Vec<TapPick>,
+        /// A cost still due taps permanents the seat chooses, so what the
+        /// seat stages beside this plan may leave too few.
+        seat_taps: bool,
     },
 }
 
@@ -423,6 +426,10 @@ fn plan(
         let offer = offered.sources.get(&step.source.0)?;
         let effects = &offer.options.get(step.option as usize)?.effects;
         work.charge(1 + effects.len())?;
+        // CR 118.3: more than its own tap may take what a cost still due taps.
+        if !taps.is_empty() && (step.pays.is_none() || !effects.is_empty()) {
+            return None;
+        }
         used[index] = true;
         if effects.contains(&ManaEffect::Sacrifice { source: true }) {
             departed.insert(index);
@@ -568,6 +575,7 @@ fn plan(
     };
     let covered = life_covers(payment, &offered, &first.plan)?;
     let first = covered.then_some(first);
+    let seat_taps = !taps.is_empty();
     let Some(Found { plan, taps, .. }) = spare(planner, payment, &offered, start, first) else {
         return Some(None);
     };
@@ -578,6 +586,7 @@ fn plan(
         anchor: anchor.clone(),
         activations,
         taps,
+        seat_taps,
     }))
 }
 
