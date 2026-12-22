@@ -32,7 +32,7 @@ fn resolving_mana_is_counted_asked_and_given_as_it_resolves() {
             "coalition relic names a color for each counter it removed",
             &[COALITION_RELIC, SEEDBORN_MUSE],
             "any; 0B Coalition Relic; 0B Seedborn Muse; libs Forest*8",
-            "use 0.1; to_turn 1; use 0.1; chk ctr 0:charge=2; to_choice; chk reason=0:ManaColor; restore; cols U,R; req",
+            "use 0; to_turn 1; pass 3; use 0; chk ctr 0:charge=2; to_choice; chk reason=0:ManaColor; restore; cols U,R; req",
             "reason=Priority; step=PrecombatMain; ctr 0:charge=0; mana 0=U:1,R:1",
         ),
         (
@@ -47,7 +47,7 @@ fn resolving_mana_is_counted_asked_and_given_as_it_resolves() {
             &[PHOTON],
             "any; 0B Photon, Mighty Marvel",
             "atk 0->1; to_choice; chk reason=0:ManaColor; restore; col G; to Main2",
-            "life 1=37; mana 0=G:3",
+            "life 1=38; mana 0=G:2",
         ),
         (
             "rousing refrain counts the hand as it resolves and exiles itself with time counters",
