@@ -97,16 +97,17 @@ function toTick(view: PlaytestView, ids: readonly string[]): { id: string; name:
 function wasCopy(s: Subject): Answer | null {
   const { id, obj, view } = s, { frame: f, cards } = view.session;
   if (!id || !obj || obj.token || obj.face_down || commanderIn(f, obj)) return null;
+  const card = obj.owner ? "their" : "your";
   const copy = (label: string, oracle_id: string, at = 0): Fix => ({ label, act: { type: "token-copy", id, oracle_id, face: at } });
   const known = obj.copied === undefined ? undefined : cards[obj.copied], what = /\bcopy of\b([^.]*)/i.exec(face(s).oracle_text ?? "")?.[1];
-  if (known) return { reason: `It was a copy of ${known.name}. The playtest can't keep a card as a copy, but it can hold a token copy: a token, no longer ${s.obj!.owner ? "their" : "your"} card.`,
+  if (known) return { reason: `It was a copy of ${known.name}, which the playtest can't hold. It can be a token copy instead: a token, not ${card} card.`,
     ask: "Choose a fix", question: true, fixes: [copy(`Make it a token copy of ${known.name}`, known.oracle_id), bury(s), leaveOut(id)] };
   if (what === undefined) return null;
   const could = ({ type_line }: { type_line?: string | null }) => /\bpermanent\b/i.test(what) ? !(/\bnonland\b/i.test(what) && /\bLand\b/.test(type_line ?? ""))
     : ["Artifact", "Creature", "Enchantment", "Land", "Planeswalker"].some((type) => new RegExp(`\\b${type}\\b`, "i").test(what) && new RegExp(`\\b${type}\\b`).test(type_line ?? ""));
   const others = f.zones.battlefield.map((other) => f.objects[other]!).filter((o) => !o.face_down && o.oracle_id !== obj.oracle_id && could(faceOf(cards[o.oracle_id]!, o.face)));
   const kinds = new Map(others.map((o) => [faceOf(cards[o.oracle_id]!, o.face).name, o]));
-  return !kinds.size ? null : { reason: `As itself it has toughness 0. What did it copy? The playtest can hold a token copy: a token, no longer ${obj.owner ? "their" : "your"} card.`,
+  return !kinds.size ? null : { reason: `It is ${face(s).power}/0 unless it copies something. It can be a token copy: a token, not ${card} card.`,
     ask: "Choose a fix", question: true, fixes: [...[...kinds].map(([name, o]) => copy(`Make it a token copy of ${name}`, o.oracle_id, o.face)), bury(s), leaveOut(id)] };
 }
 /** Off the battlefield for good: a card to its owner's graveyard, a token gone. */
