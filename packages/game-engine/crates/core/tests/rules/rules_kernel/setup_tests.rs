@@ -6,6 +6,19 @@ fn prepared() -> Prepared {
     Prepared::admit_pod(FixtureCatalog::Match.get().clone(), cfg).unwrap()
 }
 
+/// Every player declines their opening-hand actions, which begins turn 1.
+fn decline_opening_actions(g: &mut Game) {
+    while g.req().reason == Reason::OpeningHandAction {
+        let r = g.req();
+        g.reply(
+            &r,
+            Answer::Pick {
+                picks: vec![vec![]],
+            },
+        );
+    }
+}
+
 #[test]
 fn chacha_substreams_restart_at_zero_and_reject_legacy_or_overflow() {
     let mut rng = MatchRandom::new([0; 32]);
@@ -74,15 +87,7 @@ fn full_mulligan_puts_ordered_bottoms_under_the_library_and_ends_setup() {
             }
         }
     }
-    while g.req().reason == Reason::OpeningHandAction {
-        let r = g.req();
-        g.reply(
-            &r,
-            Answer::Pick {
-                picks: vec![vec![]],
-            },
-        );
-    }
+    decline_opening_actions(&mut g);
     assert!(g.req().reason == Reason::Priority);
     assert!(g.state.rules.match_state.as_ref().unwrap().setup.is_none());
     assert!(
@@ -127,6 +132,7 @@ fn the_round_goes_up_as_the_turn_passes_the_first_players_empty_place() {
     let turns = [1, 1, 1, 1, 2, 2, 2, 3].into_iter().zip(1..);
     let events = g.capture_table_events(|g| {
         (0..4).for_each(|_| pick_flag(g, Flag::Keep));
+        decline_opening_actions(g);
         for (round, number) in turns.clone() {
             g.pass_until(|g, _| g.turn().number == number);
             for seat in 0..4 {
