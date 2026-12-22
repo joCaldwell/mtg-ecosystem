@@ -631,10 +631,10 @@ fn permitted_decision_context(
         .collect();
     wording::describe(txn, decision, rules.as_ref(), &mut context)?;
     context.among = play_pool(txn, viewer);
-    context.progress = cost_step_progress(txn).or_else(|| match &txn.state.rules.frame {
+    context.progress = match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,
-    });
+    };
     Ok(Some(context))
 }
 
@@ -654,19 +654,6 @@ fn play_pool(txn: &RulesTxn, chooser: PlayerId) -> Vec<ObjectHandle> {
     // The step keeps its cards by internal id, which this seat must not learn.
     pool.sort_by(|a, b| a.0.cmp(&b.0));
     pool
-}
-
-/// CR 601.2h: counts for the pending step of a fixed multi-object cost.
-/// Any failure reads as no progress; a context never fails on it.
-fn cost_step_progress(txn: &RulesTxn) -> Option<DecisionProgress> {
-    let Frame::ManaAbility { activation } = &txn.state.rules.frame else {
-        return None;
-    };
-    let (chosen, total) = activation.tap_progress()?;
-    (total > 1).then_some(DecisionProgress {
-        chosen: u32::try_from(chosen).ok()?,
-        total,
-    })
 }
 
 fn identified_candidate_object(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&Object> {
@@ -1726,6 +1713,16 @@ fn provenance(
         (Frame::RevealAsDrawn { player, object, .. }, _) if *player == viewer => {
             return txn
                 .described_source(viewer, *object, DecisionSourceKind::Effect, None)
+                .map(|source| DecisionContext {
+                    source: Some(source),
+                    ..Default::default()
+                });
+        }
+        (Frame::UntapStep { choice }, _) if choice.player == viewer => {
+            let source = untap_step::limit_source(txn)
+                .filter(|&source| identified_candidate_object(txn, viewer, source).is_some())?;
+            return txn
+                .described_source(viewer, source, DecisionSourceKind::Effect, None)
                 .map(|source| DecisionContext {
                     source: Some(source),
                     ..Default::default()

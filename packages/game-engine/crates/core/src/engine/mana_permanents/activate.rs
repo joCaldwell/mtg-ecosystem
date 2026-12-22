@@ -133,11 +133,20 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn next_mana_cost_objects(
+    pub(super) fn mana_cost_request(
         &self,
         activation: &ManaActivation,
+    ) -> Result<Option<Decision<Rules>>, String> {
+        mana_cost_request(self, activation)
+    }
+
+    #[inline]
+    pub(super) fn mana_cost_picks(
+        &self,
+        activation: &ManaActivation,
+        input: &PendingInput,
     ) -> Result<Vec<ObjectId>, String> {
-        next_mana_cost_objects(self, activation)
+        mana_cost_picks(self, activation, input)
     }
 
     #[inline]
@@ -337,13 +346,7 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         match frame {
             Frame::ManaAbility { activation } => {
                 if activation.paid.is_none() {
-                    let terms = &activation.ability.costs;
-                    budget.reserve_source(activation.source, terms);
-                    if let Some(cost) = terms.chosen() {
-                        for &id in &activation.chosen_prefix {
-                            budget.reserve(cost.action, id);
-                        }
-                    }
+                    budget.reserve_source(activation.source, &activation.ability.costs);
                 }
                 frame = txn.saved_frame(activation.resume)?;
             }
@@ -462,12 +465,10 @@ fn validate_permanent_mana_costs(
         if !budget.available() {
             return Err("mana source would consume a reserved payer".into());
         }
-        if let Some(cost) = a.costs.chosen() {
-            let eligible =
-                txn.eligible_cost_objects(player, source, cost, a.taps_source(), true)?;
-            if !can_finish_mana_cohort(&budget, cost, &eligible, &[]) {
-                return Err("mana cost would consume a reserved payer".into());
-            }
+        if let Some(cost) = a.costs.chosen()
+            && mana_cost_offer(txn, player, source, &a.costs, cost, Some(&budget))?.is_none()
+        {
+            return Err("mana cost would consume a reserved payer".into());
         }
     }
     Ok(())
@@ -485,67 +486,87 @@ fn remaining_payment_budget(
     }))
 }
 
-fn can_finish_mana_cohort(
-    budget: &PaymentBudget,
+/// CR 601.2h, 118.3: the objects a mana ability's chosen cost may take at
+/// once, and the rule that keeps enough of them for the outer payment
+/// `budget` describes. None when no selection pays the cost.
+fn mana_cost_offer(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    terms: &ActivationCost,
     cost: &ChosenObjectCost,
-    eligible: &[ObjectId],
-    prefix: &[ObjectId],
-) -> bool {
-    if prefix.iter().any(|id| budget.staged.contains(id)) {
-        return false;
-    }
-    let remaining_budget = budget.eligible.len().saturating_sub(budget.required);
-    let spent = prefix
-        .iter()
-        .filter(|&&id| budget.consumes(cost.action, id))
-        .count();
-    let mut suffix = 0;
-    let mut free = 0;
-    for &id in eligible {
-        if !prefix.contains(&id) && !budget.staged.contains(&id) {
-            suffix += 1;
-            if !budget.consumes(cost.action, id) {
-                free += 1;
-            }
+    budget: Option<&PaymentBudget>,
+) -> Result<Option<(Vec<ObjectId>, Option<JointRule>)>, String> {
+    let count = cost.locked_count()? as usize;
+    let mut objects = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
+    let mut rule = None;
+    if let Some(budget) = budget {
+        if !budget.available() {
+            return Ok(None);
+        }
+        let spare = budget.eligible.len() - budget.required;
+        let needed = |id: &ObjectId| budget.consumes(cost.action, *id);
+        objects.retain(|id| !budget.staged.contains(id) && (spare > 0 || !needed(id)));
+        let shared = objects.iter().filter(|id| needed(id)).count();
+        if objects.len() - shared + shared.min(spare) < count {
+            return Ok(None);
+        }
+        if shared.min(count) > spare {
+            let weight = |id| Quantity::from(-i64::from(needed(id)));
+            rule = Some(JointRule::WeightAtLeast {
+                weights: objects.iter().map(weight).collect(),
+                min: Quantity::from(-(spare as i64)),
+            });
         }
     }
-    let needed = cost.least_count().saturating_sub(prefix.len());
-    suffix >= needed && spent + needed.saturating_sub(free) <= remaining_budget
+    Ok((objects.len() >= count).then_some((objects, rule)))
 }
 
-fn next_mana_cost_objects(
+/// One pick of every object the pending mana ability's cost takes.
+fn mana_cost_request(
     txn: &RulesTxn,
-    activation: &ManaActivation,
-) -> Result<Vec<ObjectId>, String> {
-    let cost = activation
-        .ability
-        .costs
-        .chosen()
-        .ok_or("missing chosen mana cost")?;
-    let tap = activation.ability.taps_source();
-    let mut candidates = txn.next_chosen_objects(
-        activation.player,
-        activation.source,
-        cost,
-        tap,
-        &activation.chosen_prefix,
-    )?;
-    let resume = txn.saved_frame(activation.resume)?;
-    if let Some(budget) =
-        remaining_payment_budget(txn, resume, activation.source, &activation.ability.costs)?
-    {
-        let eligible =
-            txn.eligible_cost_objects(activation.player, activation.source, cost, tap, true)?;
-        let mut prefix = activation.chosen_prefix.clone();
-        candidates.retain(|&id| {
-            prefix.push(id);
-            let possible =
-                budget.available() && can_finish_mana_cohort(&budget, cost, &eligible, &prefix);
-            prefix.pop();
-            possible
-        });
+    a: &ManaActivation,
+) -> Result<Option<Decision<Rules>>, String> {
+    let terms = &a.ability.costs;
+    let cost = terms.chosen().ok_or("missing chosen mana cost")?;
+    let budget = remaining_payment_budget(txn, txn.saved_frame(a.resume)?, a.source, terms)?;
+    let Some((objects, rule)) =
+        mana_cost_offer(txn, a.player, a.source, terms, cost, budget.as_ref())?
+    else {
+        return Ok(None);
+    };
+    let reason = match cost.action {
+        ChosenCostAction::Sacrifice => Reason::SacrificeCost,
+        action => Reason::ChosenObjectCost {
+            action: action.into(),
+        },
+    };
+    let count = cost.locked_count()? as usize;
+    let mut decision = txn.pick_objects(a.player, reason, objects, count);
+    if let Shape::Pick { rules, .. } = &mut decision.shape {
+        rules.extend(rule);
     }
-    Ok(candidates)
+    Ok(Some(decision))
+}
+
+/// The objects `input` picked, ascending, if the current offer admits them.
+fn mana_cost_picks(
+    txn: &RulesTxn,
+    a: &ManaActivation,
+    input: &PendingInput,
+) -> Result<Vec<ObjectId>, String> {
+    let offer = txn
+        .mana_cost_request(a)?
+        .ok_or("chosen mana cost no longer payable")?;
+    let mut objects = input.objects()?;
+    let picks = objects
+        .iter()
+        .map(|&object| offer.index(&Candidate::Object { object }))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("ineligible cost selection")?;
+    offer.check(&Answer::Pick { picks: vec![picks] })?;
+    objects.sort_unstable();
+    Ok(objects)
 }
 
 fn mixed_mana_choices(
@@ -750,7 +771,6 @@ fn start_mana_ability(
             ManaStage::Hybrid
         },
         ability,
-        chosen_prefix: vec![],
         hybrid: vec![],
         counter_count: None,
         cost_lock,
@@ -801,23 +821,7 @@ fn permanent_mana_request(
             activation_payment::counter_removal_offer(txn, a.player, a.source, cost)
         }
         ManaStage::Hybrid => txn.hybrid_pick(a.player, &a.ability.hybrid_mana),
-        ManaStage::TapObject => Ok(txn.pick_objects(
-            a.player,
-            match a
-                .ability
-                .costs
-                .chosen()
-                .ok_or("missing chosen mana term")?
-                .action
-            {
-                ChosenCostAction::Sacrifice => Reason::SacrificeCost,
-                action => Reason::ChosenObjectCost {
-                    action: action.into(),
-                },
-            },
-            txn.next_mana_cost_objects(a)?,
-            1,
-        )),
+        ManaStage::TapObject => return txn.mana_cost_request(a),
         // CR 605.3a: a mana ability's own cost belongs to its source.
         ManaStage::Payment | ManaStage::Spend => txn.payment_decision(
             a.player,
@@ -984,19 +988,8 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             pay_mana_ability(txn, a, unrestricted.clone(), restricted, vec![])?;
         }
         Answer::Pick { .. } if a.stage == ManaStage::TapObject => {
-            let Candidate::Object { object } = *input.one()? else {
-                return Err("invalid mana tap choice".into());
-            };
-            let cost = a.ability.costs.chosen().ok_or("missing chosen mana cost")?;
-            let eligible = txn.next_mana_cost_objects(&a)?;
-            if chosen_cost::extend_chosen_objects(cost, &eligible, &mut a.chosen_prefix, object)? {
-                let selected = std::mem::take(&mut a.chosen_prefix);
-                pay_mana_ability(txn, a, BTreeMap::new(), vec![], selected)?;
-            } else {
-                txn.rules_mut().frame = Frame::ManaAbility {
-                    activation: Box::new(a),
-                };
-            }
+            let selected = txn.mana_cost_picks(&a, &input)?;
+            pay_mana_ability(txn, a, BTreeMap::new(), vec![], selected)?;
         }
         Answer::Pick { .. } if a.stage == ManaStage::Color => {
             txn.resolve_mana_ability(a, Some(input.one()?))?

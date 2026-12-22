@@ -329,7 +329,7 @@ export function useDecisionRow({
       ...(combat && form.damageCheck.pending && built.answer ? { title: 'Checking damage…' } : {}),
       onSelect: () => { if (combat && form.damageCheck.retry) form.damageCheck.retry(); else if (done && built.answer) respond(built.answer); } }];
     if (explanation.empty) commits.unshift({ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) });
-    return { ...words, progress: stepProgress(asked, explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
+    return { ...words, progress: stepProgress(explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
       primary: commits.at(-1)?.id ?? null, busy: !current };
   }
 
@@ -356,13 +356,13 @@ export function useDecisionRow({
       const counted = stageAs.title !== null;
       if (onStage.mode === 'arrange' && onStage.piles) {
         const first = shelved.placement.pile1 ?? [], none = !current || !!carried;
-        return { ...words, prompt: null, progress: stepProgress(asked, explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
+        return { ...words, prompt: null, progress: stepProgress(explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
           { id: 'clear', label: 'Clear', disabled: none || !first.length, onSelect: () => setShelf({ ...shelved, placement: onStage.start }) },
           ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => libraryDone(onStage.start) }] : []),
           { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
       }
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
-        progress: stepProgress(asked, explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
+        progress: stepProgress(explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [viewAction],
         commits: moves ?? [...(allMove ? [{ id: 'undo', label: 'Undo', disabled: !unarrange, onSelect: () => unarrange?.() },
           { id: 'all', label: allMove.label, disabled: !current || !!carried || !allMove.next, onSelect: () => { if (allMove.next) arrange(allMove.next); } }] : []), { id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
@@ -517,7 +517,7 @@ export function useDecisionRow({
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back ? null : stepProgress(asked, explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const progress = ballots ?? (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(unpayable ? { alert: "Can't pay any cost" } : {}),

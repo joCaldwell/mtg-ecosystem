@@ -88,7 +88,7 @@ export function parseBootstrap(value: unknown): ConsumerBootstrap {
 
 /**
  * Use the supplied declaration or take the first minimum picks, adding
- * positive weights in order to reach a threshold. Fail closed on any
+ * weights in order that reach a threshold or keep it met. Fail closed on any
  * remaining joint constraint.
  */
 export function minimumPick(shape: Shape): Answer | undefined {
@@ -102,7 +102,7 @@ export function minimumPick(shape: Shape): Answer | undefined {
     for (const id of slot.allowed) {
       if (picked.length >= slot.max || (picked.length >= slot.min && sum >= BigInt(threshold.min))) break;
       const weight = threshold.weights[id];
-      if (weight === undefined || BigInt(weight) <= 0n) continue;
+      if (weight === undefined || (BigInt(weight) <= 0n && sum + BigInt(weight) < BigInt(threshold.min))) continue;
       picked.push(id);
       sum += BigInt(weight);
     }

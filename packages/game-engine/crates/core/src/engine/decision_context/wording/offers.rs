@@ -185,6 +185,31 @@ fn from_graveyard(node: Option<&Node>) -> bool {
     }
 }
 
+/// CR 601.2g-h: how many of a mana ability's picks may be objects the outer
+/// payment still needs, where that limits them.
+pub(super) fn outer_payment_limit(txn: &RulesTxn, frame: &Frame, shape: &Shape) -> Option<String> {
+    let Shape::Pick { rules, .. } = shape else {
+        return None;
+    };
+    let (Frame::ManaAbility { .. }, [JointRule::WeightAtLeast { min, .. }]) =
+        (frame, rules.as_slice())
+    else {
+        return None;
+    };
+    let mut most = Quantity::zero();
+    most.subtract(min);
+    let cast = txn.underlying_mana_frame(frame).ok()?.announcement()?;
+    let outer = if cast.origin.is_spell() {
+        "spell"
+    } else {
+        "ability"
+    };
+    let one = if most == 1.into() { "one" } else { "ones" };
+    Some(format!(
+        "At most {most} may be {one} the {outer} still needs"
+    ))
+}
+
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
     use Destination::*;
@@ -429,7 +454,10 @@ pub(super) fn chosen<C: PartialEq>(
             }
             return (object_cost_name(&cost), "Tap", None);
         }
-        let count = if matches!(frame, Frame::ChosenObjectCost { .. }) {
+        let count = if matches!(
+            frame,
+            Frame::ChosenObjectCost { .. } | Frame::ManaAbility { .. }
+        ) {
             cost.locked_count().unwrap_or(1)
         } else {
             1
