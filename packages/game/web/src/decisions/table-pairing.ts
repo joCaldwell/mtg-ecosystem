@@ -81,8 +81,8 @@ export function dropTablePairs(request: Decision, pairing: TablePairing, draft: 
     const slot = subjectSlots(pairing, id)[0];
     const at = slot && next[slot.slot];
     if (!slot || !at) continue;
-    // Of several creatures dragged where one may go, the first goes.
-    const room = changed ? next : roomFor(request, next, slot.slot);
+    // Only a creature moved by itself takes another's place.
+    const room = ids.length === 1 ? roomFor(request, next, slot.slot) : next;
     const cleared = room.map((picks, i) => i === slot.slot ? [] : picks);
     if (handle === null) {
       if (at.length) { next = next.map((picks, i) => i === slot.slot ? [] : picks); changed = true; }

@@ -266,6 +266,9 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   assert.deepEqual(pairTablePick(lim, limDraft, 0, 1), [[0, 1], []]);
   // A blocker dropped on another attacker adds it while it has room, else moves there.
   assert.deepEqual(dropTablePairs(lim, tablePairing(lim, labels, null)!, limDraft, ['b-c'], 'h-b'), [[0, 1], []]);
+  // Several creatures moved at once push out none already declared.
+  const limPair = tablePairing(lim, labels, null)!;
+  assert.equal(dropTablePairs(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), null);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 });
 
