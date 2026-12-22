@@ -138,7 +138,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, o
   const pile = card.covered ?? [], under = typeof focus === 'number' ? pile[focus] : undefined;
   const shown = (under ?? current).face;
   const face = !under && alternate && current.otherFace ? current.otherFace : shown;
-  const counters = current.counters ?? [], marks = current.marks ?? [];
+  const counters = current.counters ?? [], marks = (current.marks ?? []).filter((m) => m.key !== 'cost' || current !== card || !offers?.length); // its offer names the cost
   const stats = under ? null : current.liveStats ?? current.manualStats;
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
   // Only rules text and a stack object's modes, X and costs (card and core text)

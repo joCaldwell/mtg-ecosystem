@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbols, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, noneCastable, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
@@ -344,7 +344,7 @@ test('an offer to cast shows the cards core says it is over, never a guess, and 
   const pool = (cards: string[], among?: string[]) => castPool(offer(...cards), { ...among && { among } }, (id) => id.startsWith('hand'), () => true);
   assert.deepEqual([pool(['l2'], ['l1', 'l2']), pool([], ['l1', 'l2'])], [['l1', 'l2'], ['l1', 'l2']]);
   // Rishkar's Expertise with nothing castable: the viewer's hand stays in place, and no other hand opens.
-  assert.deepEqual([pool([], ['hand1', 'hand2']), noneCastable(offer(), { among: ['hand1', 'hand2'] })], [[], 'None of the cards can be played now']);
+  assert.deepEqual([pool([], ['hand1', 'hand2']), offerNote(offer(), { prompt: 'Cast a card?', detail: 'You may cast a spell from your hand.', among: ['hand1', 'hand2'] })], [[], 'None of the cards can be played now. You may cast a spell from your hand.']);
   // A lone card is the bar's button, or shown when that button is missing.
   assert.deepEqual([pool(['x1'], ['x1']), pool([], ['x1'])], [[], ['x1']]);
 });
