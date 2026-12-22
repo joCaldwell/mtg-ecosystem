@@ -11,11 +11,11 @@
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the triggering cast or completing spell |
+//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the triggering cast or completing spell, the attackers of the triggering declaration |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | the activation reader for the caster, with no source | what [`CondSite::Activation`] reads without a source |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12) |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
@@ -62,6 +62,9 @@ pub trait ResolutionScope {
         players: &PlayerExpr,
         negated: bool,
     ) -> Result<(), KirError>;
+    /// CR 508.3d: whether the resolving ability's own trigger event is a
+    /// whole attack declaration, whose attackers its stack entry keeps.
+    fn whole_declaration(&self) -> bool;
 }
 
 impl std::fmt::Debug for dyn ResolutionScope + '_ {
@@ -307,6 +310,16 @@ impl Checker<'_> {
                 }
                 _ => Err(unread("decision")),
             },
+            // CR 508.1m, 603.4: the trigger keeps each declared creature and
+            // its destination, so neither read is ever absent.
+            Cond::DeclaredAttackers { defender, .. } => {
+                let whole = match self.site {
+                    CondSite::Trigger { pattern } => pattern.is_whole_declaration(),
+                    CondSite::Resolution { scope } => scope.whole_declaration(),
+                    _ => false,
+                };
+                require(whole && defender.filter_readable(), "declared_attackers")
+            }
             Cond::Measured {
                 measure,
                 cmp,

@@ -320,11 +320,52 @@ impl Walker<'_> {
         } else if unplaced {
             return Err(no("ref:unplaced"));
         }
+        if let Some(attacked) = self.beside_attacker(anaphor, &candidates) {
+            return Ok(attacked);
+        }
         match candidates.as_slice() {
             [] => Err(no("ref:unbound")),
             [only] => (*only).clone().map_err(no),
             _ => Err(no("ref:ambiguous")),
         }
+    }
+
+    /// CR 508.3e, 608.2c: a trigger names the attacking player and the
+    /// attacked one. When the ability also prints "that attacking player",
+    /// a bare "that player" or "that opponent" is the attacked one.
+    fn beside_attacker(
+        &self,
+        anaphor: &PlayerAnaphor,
+        candidates: &[&Result<Candidate, &'static str>],
+    ) -> Option<Candidate> {
+        use mtg_contracts::kir::EventPlayerRole::{AttackingPlayer, DefendingPlayer};
+        let role = |named: &Result<Candidate, &'static str>| match named {
+            Ok(Candidate::Named(ResolvedRef::EventPlayer(player))) => {
+                resolution::player_role(&player.role)
+            }
+            _ => None,
+        };
+        let [a, b] = candidates else {
+            return None;
+        };
+        let attacked = match (role(a), role(b)) {
+            (Some(AttackingPlayer), Some(DefendingPlayer)) => b,
+            (Some(DefendingPlayer), Some(AttackingPlayer)) => a,
+            _ => return None,
+        };
+        let names_attacker = self.paths.nodes().any(|(path, node)| {
+            !event_mention(path)
+                && matches!(
+                    node,
+                    ast::AbilityNode::Player(ast::PlayerRef::AttackingPlayer(_))
+                )
+        });
+        (matches!(
+            self.paths.player(&anaphor.path),
+            Some(ast::PlayerRef::ThatPlayer(_))
+        ) && names_attacker)
+            .then(|| attacked.as_ref().ok().cloned())
+            .flatten()
     }
 
     /// CR 608.2c: whether the mention at `at` is printed before `path`;

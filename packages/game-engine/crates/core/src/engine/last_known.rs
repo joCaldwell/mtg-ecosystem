@@ -3,32 +3,39 @@
 
 use super::{
     RulesTxn,
+    combat::{Attacker, DamageRecipient},
     events::ObjectBefore,
     state::{ObjectId, PaidPermanent, RulesTables},
-    triggers::{self, TriggerEventWitness},
+    triggers::{self, AttackDestination, DeclaredAttacker, TriggerEventWitness},
 };
+use crate::query::Attacked;
 use std::collections::BTreeSet;
 
-/// CR 707.10: the creatures that convoked each spell something can still
-/// read: a spell that hasn't finished resolving, or one an unresolved
-/// trigger may copy.
-fn convoked_lists(rules: &RulesTables) -> impl Iterator<Item = &[PaidPermanent]> {
-    let entries = || rules.stack.iter().chain(rules.detached.values());
-    let witnesses = rules
+/// The event of every trigger that hasn't finished resolving.
+fn live_witnesses(rules: &RulesTables) -> impl Iterator<Item = &TriggerEventWitness> {
+    let entries = rules.stack.iter().chain(rules.detached.values());
+    rules
         .pending_triggers
         .iter()
         .map(|trigger| &trigger.witness)
-        .chain(entries().filter_map(|entry| entry.trigger_witness()))
+        .chain(entries.filter_map(|entry| entry.trigger_witness()))
         .chain(
             rules
                 .resolution_triggers
                 .values()
                 .flatten()
                 .filter_map(|row| row.live_witness()),
-        );
-    entries()
+        )
+}
+
+/// CR 707.10: the creatures that convoked each spell something can still
+/// read: a spell that hasn't finished resolving, or one an unresolved
+/// trigger may copy.
+fn convoked_lists(rules: &RulesTables) -> impl Iterator<Item = &[PaidPermanent]> {
+    let entries = rules.stack.iter().chain(rules.detached.values());
+    entries
         .map(|entry| entry.convoked_by.as_slice())
-        .chain(witnesses.filter_map(|witness| match witness {
+        .chain(live_witnesses(rules).filter_map(|witness| match witness {
             TriggerEventWitness::SpellCast { cast } => {
                 Some(cast.announcement.as_ref()?.convoked_by.as_slice())
             }
@@ -36,12 +43,51 @@ fn convoked_lists(rules: &RulesTables) -> impl Iterator<Item = &[PaidPermanent]>
         }))
 }
 
-/// Whether pooled trigger mana or a convoked spell still names `object`.
+/// CR 508.6, 608.2h: the creatures of each attack declaration an unresolved
+/// trigger may still read.
+fn declared_attackers(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
+    live_witnesses(rules)
+        .filter_map(|witness| match witness {
+            TriggerEventWitness::AttackDeclared { attackers, .. } => Some(attackers),
+            _ => None,
+        })
+        .flatten()
+        .map(|row| row.attacker.object)
+}
+
+/// Whether pooled trigger mana, a convoked spell or a declaration still
+/// names `object`.
 pub(super) fn is_named(rules: &RulesTables, object: ObjectId) -> bool {
     triggers::pools_mana_from(rules, object)
         || convoked_lists(rules)
             .flatten()
             .any(|row| row.object == object)
+        || declared_attackers(rules).any(|attacker| attacker == object)
+}
+
+/// CR 506.4, 608.2h: whom a declared creature is attacking: its live combat
+/// row, or once it has left the battlefield, that row as it left. A
+/// creature removed from combat attacks nothing.
+pub(super) fn attacked_now(txn: &RulesTxn, row: &DeclaredAttacker) -> Attacked {
+    let attacker = row.attacker.object;
+    if txn.current(attacker).is_ok() {
+        let combat = &txn.state.rules.combat;
+        return (combat.iter().find(|row| row.attacker == attacker))
+            .map_or(Attacked::Nothing, Attacker::attacked);
+    }
+    match departed(txn, attacker).and_then(|facts| facts.attacked) {
+        Some(DamageRecipient::Player { player }) => Attacked::Player(player),
+        // CR 506.4: a planeswalker whose controller changes leaves combat,
+        // so the declared one's controller is as declared.
+        Some(DamageRecipient::Permanent { object }) => match row.defender {
+            AttackDestination::Planeswalker {
+                object: declared,
+                controller,
+            } if declared == object => Attacked::Planeswalker(controller),
+            _ => Attacked::Nothing,
+        },
+        None => Attacked::Nothing,
+    }
 }
 
 /// Keeps one row for each departed object; the last write wins.
@@ -71,12 +117,14 @@ pub(super) fn departed(txn: &RulesTxn, object: ObjectId) -> Option<&ObjectBefore
 }
 
 /// Every listed creature is on the battlefield or has its last-known row.
-pub(super) fn validate_convoked_facts(txn: &RulesTxn) -> Result<(), String> {
-    if convoked_lists(&txn.state.rules)
-        .flatten()
-        .any(|row| txn.current(row.object).is_err() && departed(txn, row.object).is_none())
-    {
+pub(super) fn validate_named_facts(txn: &RulesTxn) -> Result<(), String> {
+    let rules = &txn.state.rules;
+    let unknown = |object| txn.current(object).is_err() && departed(txn, object).is_none();
+    if (convoked_lists(rules).flatten()).any(|row| unknown(row.object)) {
         return Err("a convoking creature has no facts".into());
+    }
+    if declared_attackers(rules).any(unknown) {
+        return Err("a declared attacker has no facts".into());
     }
     Ok(())
 }

@@ -42,8 +42,15 @@ function comparison(degree: Degree, reference: Amount): Comparison {
     : { op: "le", value: { amount: "minus", a: reference, b: degree.margin } };
 }
 
-/** One identified player. A quantified reference ("an opponent", "each other
- * player") would need existential or universal comparison semantics. */
+/** "than another of your opponents": some opponent other than the identified
+ * player whose life total is measured. */
+function parseAnotherOpponent(c: Cursor, subject: PlayerRef | "candidate"): PlayerRef | null {
+  return subject !== "candidate" && subject.player === "that-player" && c.words("than", "another", "of", "your", "opponents")
+    ? { player: "filtered", base: { player: "an-opponent" }, filter: { otherThan: subject } } : null;
+}
+
+/** One identified player. Any other quantified reference ("an opponent", "each
+ * other player") would need its own comparison semantics. */
 function parseReferencePlayer(c: Cursor, g: ComparativeGrammar): PlayerRef | null {
   return c.attempt(c => {
     if (c.word("than") === null) return null;
@@ -103,7 +110,7 @@ function parsePredicate(c: Cursor, g: ComparativeGrammar, subject: PlayerRef | "
     const degree = parseDegree(c, g);
     if (!degree) return null;
     if (c.word("life") !== null) {
-      const reference = parseReferencePlayer(c, g);
+      const reference = parseAnotherOpponent(c, subject) ?? parseReferencePlayer(c, g);
       return reference && { measure: "life", comparison: comparison(degree, { amount: "life-total", of: reference }) };
     }
     if (c.word("cards") === null || c.word("in") === null) return null;
