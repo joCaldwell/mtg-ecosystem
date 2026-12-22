@@ -186,14 +186,14 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
         (
             "Wakka sees a counter an opponent's effect put on him",
             &[WAKKA, BATTLEGROWTH],
-            "0B Wakka, Devoted Guardian; 0B Grizzly Bears; 1H Battlegrowth; 1B Forest; libs Island*8",
+            "any; 0B Wakka, Devoted Guardian; 0B Grizzly Bears; 1H Battlegrowth; 1B Forest; libs Island*8",
             "pass; play 2 t=0 pay=3 check; to End; settle_stack",
             "ctr 0:+1=1; ctr 1:+1=1",
         ),
         (
             "Wakka ignores a counter put on another creature",
             &[WAKKA, BATTLEGROWTH],
-            "0B Wakka, Devoted Guardian; 0B Grizzly Bears; 1H Battlegrowth; 1B Forest; libs Island*8",
+            "any; 0B Wakka, Devoted Guardian; 0B Grizzly Bears; 1H Battlegrowth; 1B Forest; libs Island*8",
             "pass; play 2 t=1 pay=3 check; to End; settle_stack",
             "ctr 0:+1=0; ctr 1:+1=1",
         ),

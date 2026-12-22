@@ -57,7 +57,7 @@ fn player_counts_linked_draws_apnap_order_and_simultaneous_tokens() {
                 RAISE_THE_ALARM,
                 record!("8957f7c2-040c-4048-9f21-efa7c97682b7"),
             ],
-            "0B Gyome, Master Chef; 0H Grizzly Bears; 0H Raise the Alarm; 0H Lightning Bolt; 1H Ambush Viper; 0B Forest*2; 0B Plains*2; 0B Mountain; 1B Forest*2; libs Island*4",
+            "any; 0B Gyome, Master Chef; 0H Grizzly Bears; 0H Raise the Alarm; 0H Lightning Bolt; 1H Ambush Viper; 0B Forest*2; 0B Plains*2; 0B Mountain; 1B Forest*2; libs Island*4",
             "play 1 pay=5,6 check; play 2 pay=7,8 check; play 3 t=1 pay=9 check; pass; play 4 pay=10,11 check; to End; settle_stack",
             "zone 1=G0; zone 4=B; tok 0:Food Token=1",
         ),
@@ -160,13 +160,15 @@ fn a_dead_token_is_still_known_as_one() {
             RAISE_THE_ALARM,
             record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"),
         ],
-        "0B Gadrak, the Crown-Scourge; 0B Grizzly Bears; 0H Raise the Alarm; 0H Pyroclasm; 0B Plains*2; 0B Mountain*2; libs Forest*92",
+        "any; 0B Gadrak, the Crown-Scourge; 0B Grizzly Bears; 0H Raise the Alarm; 0H Pyroclasm; 0B Plains*2; 0B Mountain*2; libs Forest*92",
         "play 2 pay=4,5 check; play 3 pay=6,7 check",
         "zone 0=B; zone 1=G0; tok 0=0",
     );
     let (mut sample, _) = super::search_projection::sampled_root(&live);
     for game in [&mut live, &mut sample] {
-        exec(game, "to End; settle_stack; recover");
+        exec(game, "to End");
+        game.resolve_with(|_, d| panic!("unexpected decision {d:?}"));
         check(game, "tok 0:Treasure Token=1");
     }
+    live.checked_recoverable();
 }
