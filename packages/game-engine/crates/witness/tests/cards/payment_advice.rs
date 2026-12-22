@@ -256,6 +256,10 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
         record!("3d960d33-623a-4415-ae00-f8cffbc15f5a"),
     ];
+    let reads_power = [
+        record!("1d725121-e50c-42f0-9128-56802f07c89e"),
+        record!("75564721-e4e9-463a-b49e-f0c7cd6f53a7"),
+    ];
     for (cards, board, steps, after) in [
         (
             &[
@@ -576,6 +580,19 @@ fn payment_advice_pays_what_it_names() {
             "any; life 0=3; 0H Raise the Alarm; 0B Caves of Koilos; 0B Swamp; 1B Dictate of the Twin Gods",
             "cast 0",
             "chk life 0=1",
+        ),
+        (
+            // CR 605.3b, 611.3a: power that may move changes only mana that reads it.
+            &reads_power[..],
+            "any; 0H Grizzly Bears; 0B Forest*2; 1B Selvala, Heart of the Wilds; 1B Cranial Plating",
+            "cast 0",
+            "",
+        ),
+        (
+            &reads_power[..],
+            "any; 0H Grizzly Bears; 0B Forest*2; 0B Selvala, Heart of the Wilds; 1B Cranial Plating",
+            "cast 0",
+            "chk tap 3=n",
         ),
     ] {
         let mut g = setup(cards, board);

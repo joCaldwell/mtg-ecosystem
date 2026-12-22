@@ -14,7 +14,7 @@ use mtg_contracts::{
 /// What the whole battlefield lets a payment change, read once per query.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BoardReads {
-    /// Some battlefield mana ability may read power or toughness
+    /// A mana ability the caller asks about may read power or toughness
     /// ([`mana_reads_pt`]); otherwise a P/T change cannot change production.
     pub reads_pt: bool,
     /// Something can put counters on an object during a payment
