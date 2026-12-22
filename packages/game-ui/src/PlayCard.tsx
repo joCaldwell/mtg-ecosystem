@@ -261,7 +261,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A card holding an amount stands alone (candidateSplit).
   const amount = play.adapter.amount?.(card.id) ?? null;
   // The parts of a cost its copies pay, and those the host suggests, over the whole stack.
-  // A copy that pays none yet still needs its way back out of a stack.
+  // A land used before the source it will fund pays none yet, and still needs its way back out of a stack.
   const staged = offers.flatMap((o, i) => o?.pays || (o?.pays === null && ids.length > 1) ? [{ ...o, id: ids[i]!, pays: o.pays }] : []);
   // Generic is one numeral however many copies it takes: two side by side would read as another number.
   const suggest = offers.flatMap((o) => o?.suggest ?? []).filter((s, i, all) => !/^\d+$/.test(s) || all.indexOf(s) === i);

@@ -305,8 +305,7 @@ export function useLivePayment({
       const part = partFor(mine.flatMap(u => u.pays)), one = part && mine.find(u => has(u.click, part)), p = one && one.mana.from === 'step' && offeredAs([one.mana])[0];
       if (p) { commitHalves(named(p, part)); return; }
       if (part) { openChooser(id); return; }
-      // Mana that pays nothing owed stays: its menu can still spend it, for a source used later.
-      if (next || told?.covered || mine.every(({ mana }) => mana.from === 'step' && mana.output != null)) return;
+      if (next || told?.covered) return;
     }
     const best = answered ? offeredAs(staging!.recommended.filter(r => r.source === id))[0] : undefined;
     if (best) commitHalves(best);
