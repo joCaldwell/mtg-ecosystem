@@ -873,6 +873,7 @@ pub(crate) fn object_role_label(role: kir::EventObjectRole) -> &'static str {
         Role::Sacrificed => "sacrifices",
         Role::LeftBattlefield => "leaves-battlefield",
         Role::ZoneChangeSuccessor => "zone-change-successor",
+        Role::TurnedFaceUp => "turned-face-up",
     }
 }
 

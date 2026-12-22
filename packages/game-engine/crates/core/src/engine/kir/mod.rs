@@ -279,6 +279,7 @@ fn execute_kernel(
         node,
         Node::Do(
             Verb::Attach { .. }
+                | Verb::AddMana { .. }
                 | Verb::GiveCounters { .. }
                 | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
@@ -336,32 +337,6 @@ fn execute_kernel(
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        Verb::AddMana {
-            production,
-            spend_restriction,
-            kept_until_end_of_turn,
-            ..
-        } => {
-            let entry = txn.entry(frame.stack_id)?;
-            let player = entry.controller;
-            let source = entry.source_id()?;
-            let units = txn.mana_production_units(player, None, &production, None, |count| {
-                txn.kernel_amount(&frame, count)
-            })?;
-            let cause = txn.instruction_cause(&frame, source_block)?;
-            let actual = txn
-                .credit_mana_production(
-                    player,
-                    source,
-                    spend_restriction,
-                    kept_until_end_of_turn,
-                    cause,
-                    units,
-                    None,
-                )?
-                .map(|row| row.actual);
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
-        }
         Verb::Move {
             what: SetExpr::One {
                 object: Ref::Source,

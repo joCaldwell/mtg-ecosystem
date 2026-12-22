@@ -16,6 +16,7 @@ mod each;
 mod execution;
 mod in_turn;
 mod inspect;
+mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
@@ -386,6 +387,14 @@ enum AskKind {
         total: Quantity,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         up_to: bool,
+    },
+    /// CR 106.4, 608.2d: the recipient names one of `colors` for the whole
+    /// `amount`, or with `split` one for each mana.
+    Mana {
+        recipient: PlayerId,
+        colors: Vec<Color>,
+        amount: Quantity,
+        split: bool,
     },
     /// CR 608.2d: any number of the live `candidates`, chosen together.
     #[serde(rename = "choose_players")]
@@ -1001,7 +1010,10 @@ impl Task {
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::PickPlayers { chooser, .. })
-            | Stage::Ask(AskKind::Divide { chooser, .. }) => Some(chooser),
+            | Stage::Ask(AskKind::Divide { chooser, .. })
+            | Stage::Ask(AskKind::Mana {
+                recipient: chooser, ..
+            }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::Each {
