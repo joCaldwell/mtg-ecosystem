@@ -92,6 +92,23 @@ function toTick(view: PlaytestView, ids: readonly string[]): { id: string; name:
   const owned = ids.map((id) => ids.some((other) => name(other) === name(id) && owner(other) !== owner(id)) ? `${name(id)}, ${owner(id) ? seatName(view, owner(id)) : "yours"}` : name(id));
   return ids.map((id, i) => ({ id, name: owned.indexOf(owned[i]!) === owned.lastIndexOf(owned[i]!) ? owned[i]! : `${owned[i]} (${owned.slice(0, i + 1).filter((other) => other === owned[i]).length})` }));
 }
+/** A copy card back as itself, which the table can't hold as the copy it was: a token
+ * copy of what it copied or, when nobody knows, of a permanent its text could name. */
+function wasCopy(s: Subject): Answer | null {
+  const { id, obj, view } = s, { frame: f, cards } = view.session;
+  if (!id || !obj || obj.token || obj.face_down || commanderIn(f, obj)) return null;
+  const copy = (label: string, oracle_id: string, at = 0): Fix => ({ label, act: { type: "token-copy", id, oracle_id, face: at } });
+  const known = obj.copied === undefined ? undefined : cards[obj.copied], what = /\bcopy of\b([^.]*)/i.exec(face(s).oracle_text ?? "")?.[1];
+  if (known) return { reason: `It was a copy of ${known.name}. The playtest can't keep a card as a copy, but it can hold a token copy: a token, no longer ${s.obj!.owner ? "their" : "your"} card.`,
+    ask: "Choose a fix", question: true, fixes: [copy(`Make it a token copy of ${known.name}`, known.oracle_id), bury(s), leaveOut(id)] };
+  if (what === undefined) return null;
+  const could = ({ type_line }: { type_line?: string | null }) => /\bpermanent\b/i.test(what) ? !(/\bnonland\b/i.test(what) && /\bLand\b/.test(type_line ?? ""))
+    : ["Artifact", "Creature", "Enchantment", "Land", "Planeswalker"].some((type) => new RegExp(`\\b${type}\\b`, "i").test(what) && new RegExp(`\\b${type}\\b`).test(type_line ?? ""));
+  const others = f.zones.battlefield.map((other) => f.objects[other]!).filter((o) => !o.face_down && o.oracle_id !== obj.oracle_id && could(faceOf(cards[o.oracle_id]!, o.face)));
+  const kinds = new Map(others.map((o) => [faceOf(cards[o.oracle_id]!, o.face).name, o]));
+  return !kinds.size ? null : { reason: `As itself it has toughness 0. What did it copy? The playtest can hold a token copy: a token, no longer ${obj.owner ? "their" : "your"} card.`,
+    ask: "Choose a fix", question: true, fixes: [...[...kinds].map(([name, o]) => copy(`Make it a token copy of ${name}`, o.oracle_id, o.face)), bury(s), leaveOut(id)] };
+}
 /** Off the battlefield for good: a card to its owner's graveyard, a token gone. */
 const bury = (s: Subject): Fix => s.obj?.token ? { label: "Remove token", act: { type: "remove-token", ids: [s.obj.id] } }
   : s.obj ? { label: "Move to graveyard", act: { type: "move", ids: [s.obj.id], zone: "graveyard" } } : leaveOut(s.id!);
@@ -309,7 +326,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   no_opponent: (s) => ({ reason: "At least one opponent must be in the game.", fixes: [{ label: "Add an opponent", act: { type: "opponents", count: s.view.session.frame.opponents.length + 1 } }] }),
   bad_reference: (s) => s.id ? remove(s, "It points at a player or card that isn't in the game.") : { reason: "Something here points at a player who isn't in the game.", fixes: [] },
   bad_value: (s) => ringTrouble(s) ?? (s.id ? remove(s, "It has a number the rules don't allow.") : lost(s, "Something here has a number the rules don't allow.", null)),
-  would_die: (s, { reason }) => reason === "zero_toughness" ? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
+  would_die: (s, { reason }) => reason === "zero_toughness" ? wasCopy(s) ?? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
     : { reason: "Its damage would destroy it at once.", fixes: s.obj ? [{ label: "Clear damage", act: { type: "damage", ids: [s.obj.id], delta: -(s.obj.damage ?? 0) } }] : [] },
   loses_now: (s, { reason }) => {
     const has = s.seat ? "They have" : "You have", { counters, commander_damage } = state(s);

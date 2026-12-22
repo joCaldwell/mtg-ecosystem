@@ -300,7 +300,7 @@ export function changePlaytest(
     // fresh start seats it.
     const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
     if (action.type === "board")
-      for (const { oracle_id } of Object.values(action.frame.objects))
+      for (const oracle_id of Object.values(action.frame.objects).flatMap((obj) => [obj.oracle_id, ...(obj.copied === undefined ? [] : [obj.copied])]))
         if (oracle_id === FACE_DOWN_COPY.oracle_id) s.cards[oracle_id] ??= structuredClone(FACE_DOWN_COPY);
         else if (!MADE_TOKEN.test(oracle_id)) s.cards[oracle_id] ??= tokenSource(db, actor, oracle_id);
     const changed = applyChange(
