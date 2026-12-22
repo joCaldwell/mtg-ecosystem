@@ -4,7 +4,7 @@ use crate::query;
 use mtg_contracts::kir::{
     Amount, Atom, Change, ChangeOp, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, ZoneExpr,
 };
-use mtg_contracts::mana_spend::spend;
+use mtg_contracts::mana_spend::{Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
     ActivatedAbility, CardKind, Catalog, ChosenCostAction, Color, CostTerm, Definition, FaceLayout,
@@ -146,6 +146,9 @@ struct Planner<'a> {
     holds: bool,
     /// Whether the plan paid for a source around mana set aside.
     held_back: bool,
+    /// Whether whoever follows the plan pays each source's own cost with
+    /// mana the rest doesn't need first. The simulator's policies don't.
+    keeps: bool,
     plan: Vec<PlannedMana>,
     /// One row for each of `plan`.
     flows: Vec<Flow>,
@@ -411,10 +414,11 @@ impl Planner<'_> {
         self.chosen.truncate(saved.chosen);
     }
 
-    /// CR 605.3a: whoever follows a plan pays each source by the fixed rule
-    /// of [`spend`] from all the mana then floating, so mana is set aside
-    /// only by making it later. Orders the plan that way; false when no
-    /// order tried still pays `cost`.
+    /// CR 605.3a: whoever follows a plan pays each source from all the mana
+    /// then floating, by the fixed rule of [`spend`] or, with `keeps`, by that
+    /// of [`spend_keeping`]. Where that spends mana set aside, it has to be
+    /// made later. Orders the plan that way; false when no order tried still
+    /// pays `cost`.
     fn settle_order(
         &mut self,
         start: &BTreeMap<Color, Quantity>,
@@ -423,7 +427,7 @@ impl Planner<'_> {
     ) -> Option<bool> {
         let count = self.flows.len();
         work.charge(count)?;
-        if self.follows((0..count).collect(), start, cost) {
+        if self.follows((0..count).collect(), start, cost, work)? {
             return Some(true);
         }
         if !self.flows.iter().all(|flow| flow.movable) {
@@ -459,7 +463,7 @@ impl Planner<'_> {
         let rest: Vec<_> = (0..count).filter(|i| !order.contains(i)).collect();
         order.extend(rest);
         work.charge(count)?;
-        Some(self.follows(order, start, cost))
+        self.follows(order, start, cost, work)
     }
 
     /// CR 605.3b, 608.2h: a count is read as its mana ability resolves, so
@@ -494,7 +498,7 @@ impl Planner<'_> {
             (flow.sacrifices, !counts(flow))
         });
         work.charge(order.len())?;
-        Some(self.follows(order, start, cost))
+        self.follows(order, start, cost, work)
     }
 
     /// Whether activating the plan in `order` pays every source's cost and
@@ -504,13 +508,32 @@ impl Planner<'_> {
         order: Vec<usize>,
         start: &BTreeMap<Color, Quantity>,
         cost: &ManaCost,
-    ) -> bool {
+        work: &mut Work,
+    ) -> Option<bool> {
+        let mut kept = vec![Kept::default(); order.len()];
+        if self.keeps {
+            work.charge(order.len())?;
+            let mut later = Kept::default();
+            later.owe(cost);
+            let make = |later: &mut Kept, made: &BTreeMap<Color, Quantity>| {
+                (made.iter()).for_each(|(color, amount)| later.make(*color, amount));
+            };
+            make(&mut later, &self.scoped_mana);
+            for (kept, &index) in kept.iter_mut().zip(&order).rev() {
+                let flow = &self.flows[index];
+                make(&mut later, &flow.made);
+                *kept = later.clone();
+                if let Some((cost, _)) = &flow.paid {
+                    later.owe(cost);
+                }
+            }
+        }
         let mut pool = start.clone();
-        for &index in &order {
+        for (&index, kept) in order.iter().zip(&kept) {
             let flow = &self.flows[index];
             if let Some((cost, _)) = &flow.paid {
-                let Some(spent) = spend(cost, &pool) else {
-                    return false;
+                let Some(spent) = spend_keeping(cost, &pool, kept) else {
+                    return Some(false);
                 };
                 for (color, amount) in &spent {
                     if let Some(mana) = pool.get_mut(color) {
@@ -522,13 +545,13 @@ impl Planner<'_> {
         }
         add_mana(&mut pool, &self.scoped_mana);
         if spend(cost, &pool).is_none() {
-            return false;
+            return Some(false);
         }
         self.plan = order
             .iter()
             .map(|&index| self.plan[index].clone())
             .collect();
-        true
+        Some(true)
     }
 
     fn fund(&mut self, cost: &ManaCost, nested: bool, work: &mut Work) -> Option<bool> {
@@ -1968,6 +1991,7 @@ fn plan_quote(
         held: BTreeMap::new(),
         holds: false,
         held_back: false,
+        keeps: false,
         plan: vec![],
         flows: vec![],
         taps: vec![],
