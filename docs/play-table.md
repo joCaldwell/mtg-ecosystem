@@ -86,11 +86,13 @@ format-1 sessions migrate or restart explicitly, never misread).
    resizes and its controls glide, enter and leave over ~200 ms eased
    (instant under reduced motion), never jumping, clipping or overlapping.
    Overflow opens a tray upward at the bar's width when it opened. No draft errors: red only for a refused answer. A pick undoes
-   by clicking it again; Clear only when max ≥ 3. Mana is always the real
+   by clicking it again; a pile's menu picks all it still can, or a count, as one
+   step; Clear only when max ≥ 3. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
    Otherwise the cost strip preselects dotted advice. Choose outputs on
    sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
-   Side effects are labelled before commitment. The board holds still through
+   Side effects, and taps of creatures without mana of their own, are labelled
+   before commitment; Auto-pay lays such a plan out before it pays. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
    library orders, Brainstorm's put-back, inspected sets and picks among cards in
