@@ -734,8 +734,9 @@ pub enum DeclareWhy {
 }
 /// What names a stack entry in the seat's view, kept by a pass as the entry
 /// may have left since: a spell's `oracle_id`, or its ability's own fields
-/// (`VisibleAbility`, `VisibleTriggered`). A token that borrowed the ability
-/// is named by its own name and creator, without `oracle_id`.
+/// (`VisibleAbility`, `VisibleTriggered`). A visible token that copies no card
+/// is named by its own name and creator, a face-down object by `face_down`
+/// alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PilotNamed {
@@ -747,9 +748,11 @@ pub struct PilotNamed {
     pub source_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_oracle_id: Option<String>,
-    /// The active face's name, while the object with that card was visible.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub face: Option<String>,
+    /// CR 201.2: the visible object's names, which tell the faces it showed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_down: bool,
     /// A rule trigger's label, or an anonymous trigger's line (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,

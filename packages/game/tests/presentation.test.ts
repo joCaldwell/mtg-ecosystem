@@ -281,12 +281,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
   // Only an object named by its source says what it is.
   assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger']);
-  // A pass the host logged names the same token once its ability has left, and a borrowed ability's own source, by its active face.
+  // A pass the host logged names the same token once its ability has left, and a borrowed ability's own source, by the face it showed.
   const face = grantor.faces[0]!, twoFaced: typeof grantor = { ...grantor, oracle_id: 'two-faced', faces: [{ ...face, name: 'Day' }, { ...face, name: 'Night' }] };
   const passed = (named: NamedSource) => departedSource(named, printedCards({ ...metadata, cards: [...metadata.cards, twoFaced] }, bloods), route);
   const blood = passed({ oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator });
   assert.deepEqual([blood?.name, blood?.image], ['Blood Token', art]);
-  assert.equal(passed({ oracle_id: grantor.oracle_id, source_oracle_id: 'two-faced', face: 'Night' })?.name, 'Night');
+  assert.equal(passed({ oracle_id: grantor.oracle_id, source_oracle_id: 'two-faced', names: ['Night'] })?.name, 'Night');
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
   // A trigger names the ability its event saw (ward's, CR 702.21a), a Curse's whom it enchants.
   assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Ability: Blood Token', 'Enchanted player: You']);

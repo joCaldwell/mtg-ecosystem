@@ -18,7 +18,7 @@ use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
     Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
     GrantedAbilityId, ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep,
-    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, TapPick, TurnStep, ViewCardFace, Viewer,
+    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, TapPick, TurnStep, Viewer,
     VisibleEffectKind, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
@@ -306,32 +306,14 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
     let mut named = PilotNamed::default();
     let object = if let Some(spell) = &entry.spell {
         let object = row(spell);
-        named.oracle_id = object.map(|o| o.oracle_id.clone());
+        named.oracle_id = object.filter(|o| !o.face_down).map(|o| o.oracle_id.clone());
         object
     } else if let Some(a) = &entry.ability {
-        let object = a.source.current.as_ref().and_then(row);
         named.oracle_id = Some(a.oracle_id.clone());
         named.source_oracle_id = a.source_oracle_id.clone();
         named.source_name = a.source_name.clone();
         named.creator_oracle_id = a.creator_oracle_id.clone();
-        let borrowed = matches!(
-            a.ability,
-            ActivatedAbilityIdentity::Granted {
-                grant: GrantedAbilityId::Borrowed { .. }
-            }
-        );
-        // Core names no source card for a token that copies none.
-        if borrowed
-            && a.source_oracle_id.is_none()
-            && let Some(token) = object
-                .filter(|o| !o.face_down)
-                .and_then(|o| o.token.as_ref())
-        {
-            named.oracle_id = None;
-            named.source_name = Some(token.name.clone());
-            named.creator_oracle_id = token.creator_oracle_id.clone();
-        }
-        object
+        a.source.current.as_ref().and_then(row)
     } else if let Some(t) = &entry.triggered {
         named.oracle_id = t.oracle_id.clone();
         named.source_name = t.source_name.clone();
@@ -344,24 +326,39 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
             }
             _ => {}
         }
-        t.source
-            .as_ref()
+        if named.label.is_some() || named.emblem.is_some() {
+            return named;
+        }
+        (t.source.as_ref())
             .and_then(|s| s.current.as_ref())
             .and_then(row)
     } else {
         None
     };
-    // A source that has become a copy of another card since shows that card's
-    // face, not this one's.
-    let card = (named.source_oracle_id.as_deref()).or(named.oracle_id.as_deref());
-    named.face = object
-        .filter(|o| !o.face_down && Some(o.values_oracle_id()) == card)
-        .and_then(|o| o.faces.as_ref())
-        .and_then(|f| match f.active_face? {
-            ViewCardFace::Front => Some(f.front_name.clone()),
-            ViewCardFace::Back => Some(f.back_name.clone()),
-            ViewCardFace::Fused => None,
-        });
+    // The client's `namedApart`: a source that has turned face down or become
+    // a copy of another card since no longer shows what the entry names.
+    let card = (named.source_oracle_id.as_deref())
+        .or(named.oracle_id.as_deref())
+        .filter(|card| !card.is_empty());
+    let shown = object.filter(|o| {
+        card.is_none_or(|card| {
+            let borrows = o.granted_abilities.iter().any(|g| {
+                matches!(g.id, GrantedAbilityId::Borrowed { .. })
+                    && g.grantor_oracle_id.as_deref() == Some(card)
+            });
+            !o.face_down && (o.values_oracle_id() == card || borrows)
+        })
+    });
+    let Some(object) = shown else { return named };
+    match &object.token {
+        _ if object.face_down => named.face_down = true,
+        Some(token) if object.copied_oracle_id.is_none() => {
+            named.oracle_id = None;
+            named.source_name = Some(token.name.clone());
+            named.creator_oracle_id = token.creator_oracle_id.clone();
+        }
+        _ => named.names = object.names.clone().unwrap_or_default(),
+    }
     named
 }
 

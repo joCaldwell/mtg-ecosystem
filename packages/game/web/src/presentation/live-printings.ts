@@ -179,18 +179,22 @@ export function departedToken(source: TokenNamed, tokens: TokenPrintings, images
 export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly source_oracle_id?: string | null } | null | undefined): string | null | undefined =>
   row?.source_oracle_id ?? row?.oracle_id;
 
-/** What names an ability's source once its object may have left; `face` when
- * its active face is known. */
-export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]> & { readonly face?: string | null };
+/** What names a stack entry once its object may have left: its ability's
+ * source, or what the host kept with a pass (`PilotNamed`). */
+export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>
+  & { readonly names?: readonly string[]; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
 
 /** The face of an ability's source without its object, which may have left:
- * its printed card's known face (else all names of a several-faced card, with
- * no text), or a token by the name and creator its ability kept. */
+ * its printed card's faces by the names it had (all, joined and with no text,
+ * when unknown), or a token by the name and creator its ability kept. */
 export function departedSource(source: NamedSource, printed: Printings, images: CardImages): PlayFace | null {
-  const faces = printed.cards.get(sourceOracle(source) ?? '')?.faces, first = faces?.[0];
-  if (!faces || !first) return departedToken(source, printed.tokens, images);
-  const face = faces.length === 1 ? first : faces.find((f) => f.name === source.face), url = (face ?? first).image_url ?? first.image_url;
-  return { name: face?.name ?? faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: face?.oracle_text ?? null };
+  const bare = source.label ?? (source.emblem ? emblemName(source.emblem) : source.face_down ? 'Face-down' : null);
+  if (bare) return { name: bare };
+  const all = printed.cards.get(sourceOracle(source) ?? '')?.faces ?? [];
+  const known = all.filter((f) => source.names?.includes(f.name)), faces = known.length ? known : all, first = faces[0];
+  if (!first) return departedToken(source, printed.tokens, images);
+  const url = first.image_url ?? all[0]?.image_url;
+  return { name: faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }
 
 /** Whether core names an ability's or effect's source as a card other than
