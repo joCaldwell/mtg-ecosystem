@@ -4405,6 +4405,16 @@
           },
           "type": "array"
         },
+        "depth": {
+          "description": "CR 401.7: the place from the top of the library where the first card\nin the order goes; absent when it is the top.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "detail": {
           "type": [
             "string",
@@ -13626,8 +13636,17 @@
         },
         {
           "additionalProperties": false,
-          "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9). Into a library it names only a\npermanent that was face down, to every seat (CR 708.9), and several at\nonce come in no library order (CR 401.4). The move may then have\nneither handle. `position` is the end a card put into a library went\nto, absent unless proven: never after a shuffle of that library in\nthe same batch, nor when a replacement sent it there.",
+          "description": "`oracle_id` names the card only when it was shown to this viewer as it\nmoved (CR 701.20a, 701.20e, 708.9). Into a library it names only a\npermanent that was face down, to every seat (CR 708.9), and several at\nonce come in no library order (CR 401.4). The move may then have\nneither handle. `position` is the end a card put into a library went\nto, and `depth` its place from the top (2 or more) when it was put at\nneither end (CR 401.7); cards that went in together share it, in no\norder. Both are absent unless proven: never after a shuffle of that\nlibrary in the same batch, nor when a replacement sent it there.",
           "properties": {
+            "depth": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "from": {
               "$ref": "#/$defs/Zone"
             },

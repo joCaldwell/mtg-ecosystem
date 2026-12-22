@@ -206,8 +206,10 @@ pub enum VisibleTableEvent {
     /// permanent that was face down, to every seat (CR 708.9), and several at
     /// once come in no library order (CR 401.4). The move may then have
     /// neither handle. `position` is the end a card put into a library went
-    /// to, absent unless proven: never after a shuffle of that library in
-    /// the same batch, nor when a replacement sent it there.
+    /// to, and `depth` its place from the top (2 or more) when it was put at
+    /// neither end (CR 401.7); cards that went in together share it, in no
+    /// order. Both are absent unless proven: never after a shuffle of that
+    /// library in the same batch, nor when a replacement sent it there.
     Moved {
         from: Zone,
         to: Zone,
@@ -225,6 +227,8 @@ pub enum VisibleTableEvent {
         replaced: Option<VisibleMoveReplacement>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         position: Option<LibraryEnd>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depth: Option<u32>,
     },
     /// CR 401.4: `count` cards already in `owner`'s library were put on its
     /// `end`. `cards` names, by oracle id and sorted, only those this seat
