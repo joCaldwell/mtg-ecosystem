@@ -101,6 +101,7 @@ impl Host {
             .route(protocol::AUTOPILOT_ROUTE, post(autopilot))
             .route(protocol::MANIFEST_ROUTE, get(manifest))
             .route(protocol::RESUME_ROUTE, get(resume))
+            .route(protocol::BOARD_ROUTE, get(board))
             .route(protocol::PRESENTATION_ROUTE, get(presentation))
             .fallback(public_asset)
             .layer(middleware::from_fn_with_state(
@@ -433,6 +434,20 @@ async fn execution(
             execution: Some(execution),
         }) => json(&execution),
         Ok(WorkerReply::Execution { execution: None }) => failure(StatusCode::NOT_FOUND),
+        Ok(WorkerReply::Error { code }) => worker_failure(code),
+        Err(error) => broker_failure(error),
+        _ => failure(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+/// Every hidden card is in the answer, so a seat's bearer gets nothing.
+async fn board(State(host): State<Host>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    let item = match host.authorize(&id, &headers) {
+        Ok((item, Principal::Operator)) => item,
+        Ok((_, Principal::Seat(_))) => return failure(StatusCode::UNAUTHORIZED),
+        Err(status) => return failure(status),
+    };
+    match item.broker.call(WorkerCommand::Board).await {
+        Ok(WorkerReply::Board { answer }) => json(&answer),
         Ok(WorkerReply::Error { code }) => worker_failure(code),
         Err(error) => broker_failure(error),
         _ => failure(StatusCode::SERVICE_UNAVAILABLE),

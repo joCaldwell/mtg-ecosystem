@@ -1,4 +1,4 @@
-import type { BoardAdmission, BoardRefusal, BoardStart, GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NotNow, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -39,7 +39,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, Lean
 // a contract change fails typechecking instead of failing at runtime.
 
 
-export type { BoardAdmission, BoardRefusal, BoardStart, Opponents };
+export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NotNow, Opponents };
 export type { GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
@@ -190,6 +190,12 @@ export const api = {
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
   humanGameSeat: (id: string, signal?: AbortSignal) => request<HumanSeatResult>("POST", `/api/games/${id}/seat`, {}, signal),
+  /** The board of a game begun from a playtest, as it stands, and what it leaves out; the game goes on. */
+  gameBoard: (id: string) => request<{ board: GameBoard }>("GET", `/api/games/${id}/board`),
+  /** Why that board can't be read at this moment, or null. */
+  gameBoardReady: (id: string) => request<{ not_now: NotNow | null }>("GET", `/api/games/${id}/board/ready`),
+  /** The tokens each of these cards makes. */
+  tokensMadeBy: (ids: readonly string[]) => request<{ creators: Record<string, TokenPrinting[]> }>("GET", `/api/token-printings?made_by=${ids.join(",")}`),
   endGame: (id: string) => request<{ game: GameRecord }>("POST", `/api/games/${id}/end`, {}),
   removeGame: (id: string) => request<{ removed: true }>("DELETE", `/api/games/${id}`),
   gameServers: () => request<GameServersView>("GET", "/api/games/servers"),
