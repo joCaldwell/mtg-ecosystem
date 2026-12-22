@@ -261,13 +261,13 @@ export function useLiveBar({
   // a turn can have several combats (CR 500.8), so this keys by combat.
   const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
   const combatKey = `${view.turn.number}:${combats}`;
-  const combatToCome = view.turn.schedule.to_come.some((p) => p.phase === 'combat');
+  const toCome = new Set(view.turn.schedule.to_come.map((p) => p.phase));
   const [firstStrike, setFirstStrike] = useState<string | null>(null);
   if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
 
   return {
     primary, holding, yieldPrimary, acting, notice, passed, ownerLabel, next,
-    combats, combatToCome, firstStrike: firstStrike === combatKey,
+    combats, toCome, firstStrike: firstStrike === combatKey,
     stackMenuAdapter,
     stackMenuOpen: stackMenu !== null,
     stackMenuAnchor: stackMenu?.anchor ?? null,

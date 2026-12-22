@@ -7,6 +7,7 @@ import {
   COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
   type PriorityStops, type PriorityYield, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
+import type { Observation } from '@multiverse/game-server-sdk';
 import { passParts } from '../../presentation/your-move.ts';
 import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
@@ -72,6 +73,12 @@ export interface LivePassed {
 }
 
 const TURN: readonly TurnStep[] = ['untap', 'upkeep', 'draw', 'precombat_main', ...COMBAT_STEPS, 'postcombat_main', 'end', 'cleanup'];
+/** The phases of this turn still to come. An added phase can bring back one
+ * that was over, such as a second beginning phase (CR 500.8). */
+export type PhasesToCome = ReadonlySet<Phase>;
+type Phase = Observation['view']['turn']['schedule']['to_come'][number]['phase'];
+const phaseOf = (s: StopStep): Phase => s === 'upkeep' || s === 'draw' ? 'beginning' : s === 'precombat_main' || s === 'postcombat_main' ? s
+  : s === 'end' ? 'ending' : 'combat';
 const LABELS: Record<StopStep, string> = {
   upkeep: 'Upkeep', draw: 'Draw', precombat_main: 'Main', beginning_combat: 'Begin', declare_attackers: 'Attack',
   declare_blockers: 'Block', first_strike_damage: 'First strike', combat_damage: 'Damage', end_combat: 'End',
@@ -89,13 +96,16 @@ const NOOP_COMBAT_MENU: TableStepMenu = {
 
 function buildTurnSteps(stops: PriorityStops, own: boolean, options: {
   at: number; combat: boolean; combatLabel: string; combatMenu: TableStepMenu;
-  firstStrike: boolean; combatToCome: boolean; disabled?: boolean;
+  firstStrike: boolean; toCome: PhasesToCome; disabled?: boolean;
 }): TableStep[] {
   const side = own ? 'own' as const : 'others' as const;
   const dot = (on: boolean) => on ? <span className={styles.dot} /> : null;
+  const now = options.at < 0 ? null : TURN[options.at]!;
+  const phase = now === null || now === 'untap' ? 'beginning' : now === 'cleanup' ? 'ending' : phaseOf(now);
+  const passed = (s: StopStep) => now !== null && (phaseOf(s) === phase ? TURN.indexOf(s) < options.at : !options.toCome.has(phaseOf(s)));
   const item = (s: StopStep): TableStep => {
     const on = stops[side].includes(s);
-    return { id: s, label: LABELS[s], name: stepName(s), current: TURN.indexOf(s) === options.at, passed: TURN.indexOf(s) < options.at,
+    return { id: s, label: LABELS[s], name: stepName(s), current: TURN.indexOf(s) === options.at, passed: passed(s),
       disabled: options.disabled, marker: dot(on), pressed: on,
       title: `${stepName(s)}: ${on ? 'stop here' : 'pass with an empty stack'} on ${own ? 'your turn' : "others' turns"}. Click to change.` };
   };
@@ -109,7 +119,7 @@ function buildTurnSteps(stops: PriorityStops, own: boolean, options: {
       ...options.combat
         ? { partsLabel: options.combatLabel, parts: COMBAT_STEPS.map((s) => s === 'first_strike_damage' && !options.firstStrike && options.at > TURN.indexOf(s)
           ? { ...item(s), skipped: true } : item(s)) }
-        : { passed: options.at > TURN.indexOf('end_combat') && !options.combatToCome, marker: dot(combatSome) } },
+        : { passed: passed('end_combat'), marker: dot(combatSome) } },
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
   ];
 }
@@ -127,7 +137,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
   readonly back?: LiveBack | undefined;
 }) {
   const steps = buildTurnSteps(stops, true, {
-    at: -1, combat: false, combatLabel: 'Combat', combatMenu: NOOP_COMBAT_MENU, firstStrike: false, combatToCome: true, disabled: true,
+    at: -1, combat: false, combatLabel: 'Combat', combatMenu: NOOP_COMBAT_MENU, firstStrike: false, toCome: new Set(), disabled: true,
   });
   return <TableBar
     start={back && <LiveBackControl back={back} />}
@@ -156,7 +166,7 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * turn and a click toggles it, and Combat ▾ holds combat's stops; the
  * primary command with what was passed; then the stack, Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combats, toCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
   back, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
@@ -176,8 +186,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   readonly firstStrike: boolean;
   /** Combat phases begun this turn; added ones follow the first (CR 500.8). */
   readonly combats: number;
-  /** An added combat phase is still to come this turn. */
-  readonly combatToCome: boolean;
+  readonly toCome: PhasesToCome;
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
   /** The trigger rules, listed and edited in the stops dialog. */
@@ -239,7 +248,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   const combatStops = useTableMenu();
   const combatMenu = { label: `Combat stops: ${own ? 'your turn' : "others' turns"}`, ...combatStops.trigger };
   const combatLabel = combats > 1 ? `Combat ${combats}` : 'Combat';
-  const steps = buildTurnSteps(stops, own, { at, combat, combatLabel, combatMenu, firstStrike, combatToCome });
+  const steps = buildTurnSteps(stops, own, { at, combat, combatLabel, combatMenu, firstStrike, toCome });
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
   const settings = useTableMenu();
   const more = useTableMenu();
