@@ -163,7 +163,15 @@ fn mana_child_output(
                     },
                 }
             } else {
-                production.clone()
+                // CR 113.7a, 607.2d: the color the source had chosen when
+                // this triggered; the source may have left since.
+                production.bind_color(
+                    trigger
+                        .source_facts
+                        .as_ref()
+                        .and_then(|facts| facts.entry_selection.as_ref())
+                        .and_then(EntrySelection::color),
+                )
             };
             Ok((recipient, production))
         })
@@ -181,7 +189,10 @@ fn continue_mana_children(
             .ok_or("unproved immediate mana output")?;
         // CR 800.4a: a departed player's ability or recipient no longer
         // participates. Other frozen matches keep their original order.
-        if txn.is_live(trigger.controller) && txn.is_live(recipient) {
+        // CR 106.5: mana of a color never chosen is no mana.
+        let undefined =
+            matches!(&production, ManaProduction::Fixed { symbols } if symbols.is_empty());
+        if !undefined && txn.is_live(trigger.controller) && txn.is_live(recipient) {
             if !matches!(production, ManaProduction::Fixed { .. }) && chosen.is_none() {
                 txn.rules_mut().frame = Frame::ManaTrigger {
                     mana: Box::new(mana),

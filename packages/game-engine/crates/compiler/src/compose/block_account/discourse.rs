@@ -518,8 +518,16 @@ impl Walker<'_> {
         let grouped = trigger.is_some_and(ast::Trigger::grouped);
         let mut agreement = Agreement::default();
         let mut candidates: Vec<Referent> = vec![];
+        // An elided subject names what it named where it was printed, never
+        // an object its own sentence has since acted on.
+        let elided = self.elided_subject(path);
         for (named, at) in named {
-            if !self.visible(anaphor, named, at)? || !self.agrees(anaphor, named, at, trigger) {
+            if elided
+                .as_ref()
+                .is_some_and(|subject| sentence_of(at) == sentence_of(path) && !within(subject, at))
+                || !self.visible(anaphor, named, at)?
+                || !self.agrees(anaphor, named, at, trigger)
+            {
                 continue;
             }
             let Some(candidate) = self.referent(anaphor, named, at, grouped)? else {
@@ -618,15 +626,8 @@ impl Walker<'_> {
         let latest = sentences.last()?;
         let (pick, _) = ranked.iter().zip(&placed).find(|(_, (_, n))| n == latest)?;
 
-        let path = anaphor.path;
-        if let (Some(player), Some(step)) = (path.strip_suffix("/of"), mode_step(path)) {
-            let first = format!("{}/steps/0", sentence_of(path));
-            if step != first
-                && self.paths.player(player).is_some()
-                && self.paths.player(player) == self.paths.player(&format!("{first}/who"))
-            {
-                return None;
-            }
+        if self.elided_subject(anaphor.path).is_some() {
+            return None;
         }
         let sentence = self.paths.sentence(&sentence_of(&pick.at))?;
         if !matches!(
@@ -651,6 +652,23 @@ impl Walker<'_> {
             return None;
         }
         Some(pick)
+    }
+
+    /// CR 608.2c: the subject an earlier instruction of the sentence
+    /// printed, when `path` lies in a later one's elided repeat of it ("each
+    /// of its controller's opponents draws a card and gains 2 life").
+    fn elided_subject(&self, path: &str) -> Option<String> {
+        let first = format!("{}/steps/0", sentence_of(path));
+        if mode_step(path)? == first {
+            return None;
+        }
+        let subject = format!("{first}/who");
+        let who = self.paths.player(&subject)?;
+        std::iter::successors(path.strip_suffix("/of"), |player| {
+            player.strip_suffix("/of")
+        })
+        .any(|player| self.paths.player(player) == Some(who))
+        .then_some(subject)
     }
 
     /// CR 608.2c, 614.15: the self-replacement at whose condition or

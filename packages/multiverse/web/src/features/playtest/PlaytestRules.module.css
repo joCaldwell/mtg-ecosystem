@@ -40,8 +40,10 @@ button.about:focus-visible { outline: var(--focus-width) solid var(--sel); outli
 .words > span { color: var(--game-muted); font-size: var(--game-panel-meta); }
 .fix { justify-self: end; max-inline-size: 100%; padding: 0 var(--s-4) var(--s-4); }
 
-.seat { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-2) var(--s-4); }
+.seat { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-2) var(--s-4); }
 .pick { max-inline-size: 9rem; }
+/* A line under the whole row. */
+.note { flex-basis: 100%; overflow-wrap: anywhere; color: var(--game-muted); font-size: var(--game-panel-meta); line-height: 1.25rem; }
 
 .foot { display: grid; gap: var(--s-4); padding: var(--s-4) 0 var(--s-3); }
 .go {

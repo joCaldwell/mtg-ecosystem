@@ -1,5 +1,6 @@
 //! Starting a Commander game from a board set up by hand.
 //! CR 111.3-111.4, 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
+use super::mana_production::UTOPIA_SPRAWL;
 use BoardRefusalCode::*;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record, reject_forged, setup};
@@ -1173,6 +1174,21 @@ fn a_card_that_chose_nothing_exports_and_loads() {
     let loaded = start(&cards, &out.board);
     check(&loaded, &format!("pt {walker}=2/3"));
     assert_eq!(exported(&loaded), out);
+
+    // CR 106.5: mana of a color never chosen is no mana.
+    let cards = catalog(&[UTOPIA_SPRAWL]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Forest")
+            .battlefield(2, "Utopia Sprawl")
+            .libraries("Island", 1),
+    );
+    board.battlefield[1].attached_to = host("0");
+    board.battlefield[1].nothing_chosen = true;
+    let mut g = start(&cards, &board);
+    let forest = id(&g, &cards, 2, "Forest");
+    exec(&mut g, &format!("mana {forest}; req; recover"));
+    check(&g, "stack=0; mana 2=G:1");
 }
 
 /// CR 613.7: Anger is younger than the Aura that removes the Bears' abilities.
