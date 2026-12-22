@@ -22,6 +22,7 @@ pub mod search {
 }
 
 pub mod analytics;
+mod announced;
 #[doc(hidden)]
 pub mod cli;
 mod coverage_cli;
