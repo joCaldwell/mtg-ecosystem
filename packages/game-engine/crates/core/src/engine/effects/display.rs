@@ -1753,7 +1753,7 @@ where
                 .map(|(_, cur, _)| cur.and_then(|id| viewer_object_name(txn, viewer, id)))
                 .collect();
             let plural = cards.len() > 1;
-            // CR 113.10a: the one quote the creating step printed, for a seat
+            // CR 113.10: the one quote the creating step printed, for a seat
             // that may know the source.
             let quote = |at: usize, change: &ResolvedChange| {
                 let ResolvedChange::GrantAbility { step } = change else {
