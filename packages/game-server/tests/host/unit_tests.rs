@@ -2854,6 +2854,24 @@ mod worker {
                 true,
                 Some(&[]),
             ),
+            // The {U} is still owed, so the Mountain funds the Signet, which waits
+            // for it when staged first.
+            row(
+                ADEPT,
+                &[(ISLAND, false), (MOUNTAIN, false), (SIGNET, false)],
+                &[(0, None)],
+                None,
+                true,
+                Some(&[]),
+            ),
+            row(
+                ADEPT,
+                &[(ISLAND, false), (MOUNTAIN, false), (SIGNET, false)],
+                &[(0, None), (2, None)],
+                None,
+                true,
+                Some(&[]),
+            ),
             row(
                 CROW,
                 &[(ISLAND, true), (MOUNTAIN, true)],
@@ -2955,7 +2973,7 @@ mod worker {
                 if row.auto {
                     assert!(progress.is_some_and(|paid| !paid.covered), "row {n}");
                     plan.extend(shown.fill);
-                    reserve.as_mut().unwrap().extend(shown.fill_reserve);
+                    reserve.iter_mut().for_each(|r| r.extend(shown.fill_reserve.clone()));
                     progress = shown.projected;
                 }
             }

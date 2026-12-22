@@ -279,6 +279,12 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            &[signet, record!("cc7f290f-ca00-4285-9bdb-4b4402444f30")][..],
+            "any; 0H Lord of Atlantis; 0B Mountain; 0B Izzet Signet*2",
+            "cast 0",
+            "",
+        ),
+        (
             &[signet, record!("d04356f1-0e1a-4689-8e54-f88c4c6dd936")][..],
             "any; 0H Nivix Guildmage; 0B Mountain; 0B Izzet Signet",
             "cast 0",
