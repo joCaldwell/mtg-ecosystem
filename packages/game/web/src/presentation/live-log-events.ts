@@ -164,8 +164,9 @@ export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
  * it was last seen. */
 export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
-    const here = e.kind === 'face_changed' ? now.get(e.object) : undefined, object = here ?? (e.kind === 'face_changed' ? was.get(e.object) : undefined);
-    if (e.kind !== 'face_changed' || !object) continue;
+    if (e.kind !== 'face_changed') continue;
+    const here = now.get(e.object), object = here ?? was.get(e.object);
+    if (!object) continue;
     lines.at = i;
     if (e.change === 'transformed' && here) lines.group(object.controller, 'Transformed into', object, { what: 'turned' });
     else lines.group(object.controller, e.change === 'transformed' ? ' transformed' : ' was turned face up', object, { subject: true, what: 'turned' });

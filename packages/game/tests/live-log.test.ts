@@ -536,6 +536,12 @@ test("core's designations: goaded, monstrous, and a Room's door by its printed h
   assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } })] }])),
     ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2']);
 });
+test('turning face up and transforming read once, by the face the view shows, never a name this seat was not sent', () => {
+  const down = card('m', '', field, 1, { face_down: true, names: [] }), [from, to] = steps(view({ objects: [down, card('w', 'elf', field)] }), view({ objects: [card('m', 'bear', field, 1), card('w', 'alpha', field)] }));
+  const changed = (object: string, change: 'turned_face_up' | 'transformed') => ({ kind: 'face_changed', object, change }) as Event;
+  assert.deepEqual(lines(observeLog(null, 'match', [from!, { ...to!, events: [changed('m', 'turned_face_up'), changed('w', 'transformed')] }])), ['Seat 2: [Bear] was turned face up', 'You: Transformed into [Alpha]']);
+});
+
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
   const merged = [{ oracle_id: 'alpha', name: 'Alpha' }, { oracle_id: 'bear', name: 'Bear' }], aim = { announced: 'b', current: 'b', legal: true, role: null };
   const host = card('b', 'bear', field), cast = [card('s', 'alpha', stack)], pile = card('b', 'alpha', field, 0, { merged });
