@@ -39,7 +39,7 @@ const playersRead = (entry: StackIdentity, view: View): LogPart[] => ('event_rea
 function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, turn?: number): void {
   const trigger = entry.triggered?.ability, about = playersRead(entry, view);
   if (entry.handle && name) lines.called.set(entry.handle, name);
-  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry)], {}, turn).pushes = entry.handle ?? undefined;
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
   else if (trigger?.origin === 'emblem') lines.add(entry.controller, [`Emblem triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered', ...about], {}, turn);

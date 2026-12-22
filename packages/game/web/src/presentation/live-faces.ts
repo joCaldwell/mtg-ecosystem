@@ -141,9 +141,12 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
       manaCost: null, typeLine: typeLine ?? t?.type_line ?? null, text: t?.oracle_text ?? keywordText(object.token.keywords), stats } };
   }
   const card = printed.cards.get(copied ?? object.oracle_id);
-  // CR 707.2: a two-faced card that became a copy still sends its own faces; `names` picks the copied one.
-  const faces = !copied || card?.faces.some((f) => f.name === object.faces?.front_name) ? object.faces ?? null : null;
-  const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
+  const own = object.faces ?? null;
+  const up = own ? (own.active_face === 'back' ? own.back_name : own.front_name) : null;
+  // CR 707.2: a copy still sends its own card's faces, which describe it only
+  // while `names` agrees (a split card's, while it copies that same card).
+  const faces = !copied || (own?.layout === 'split' ? card?.faces.some((f) => f.name === own.front_name) : object.names?.includes(up!)) ? own : null;
+  const active = faces ? up : null;
   const named = card?.faces.filter((f) => object.names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
