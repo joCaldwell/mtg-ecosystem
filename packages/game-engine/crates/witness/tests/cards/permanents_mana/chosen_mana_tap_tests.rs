@@ -1,5 +1,5 @@
 //! Chosen mana tap costs, cohort taps, Relic of Legends written taps, and Baylen reuse.
-//! CR 302.6, 601.2h, 602.2b, 605.3a-b, 734.1.
+//! CR 302.6, 601.2g-h, 602.2b, 605.3a-b, 734.1.
 use super::*;
 use mtg_contracts::ChosenCostAction;
 use mtg_witness::{check, exec, record, setup};
@@ -15,6 +15,8 @@ const BAYLEN: &str = record!("73dc28a7-37ac-4b16-aa00-967c9c44d979");
 const DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const COOKBOOK: &str = record!("37d5c720-d090-44bc-91df-0a7bab79a03e");
 const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
+const ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+const EFFORT: &str = record!("a97e760a-99c8-47ea-a875-451aca913ee7");
 
 fn choose_ability(g: &mut Game, index: u32) {
     let d = g.req();
@@ -41,19 +43,6 @@ fn offer_taps(g: &mut Game, objs: &[ObjectId]) {
     );
 }
 
-fn pick_taps(g: &mut Game, objs: &[ObjectId]) {
-    for &obj in objs {
-        assert_eq!(
-            g.req().reason,
-            Reason::ChosenObjectCost {
-                action: ChosenCostAction::Tap.into()
-            }
-        );
-        assert_restorable(g);
-        Driver::pick_object(g, obj);
-    }
-}
-
 fn forge_activation(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) -> String {
     let mut snap: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
     edit(&mut snap["state"]["frame"]["activation"]);
@@ -65,7 +54,6 @@ fn forge_activation(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) -> Stri
 
 fn forge_order(g: &Game, selected: &[ObjectId]) -> String {
     forge_activation(g, |a| {
-        a.as_object_mut().unwrap().remove("chosen_prefix");
         a["stage"] = serde_json::json!("order");
         a["order"] = serde_json::json!({"spending": {}, "restricted": [], "selected": selected, "order": null});
     })
@@ -170,7 +158,8 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
         exec(&mut g, "recover");
     }
 
-    // Heritage Druid fixed 3-Elf cohort, forged prefix/stage/order rejections, and restart on concession.
+    // Heritage Druid takes its three Elves in one pick, in any order; forged stages and orders
+    // are refused, and a concession asks again.
     let mut g = setup(
         &[HERITAGE],
         "any; 0B Heritage Druid; 1>0B Llanowar Elves; 0B Llanowar Elves; 0H Llanowar Elves; 0B Forest; 2B Llanowar Elves; 0B Llanowar Elves; libs Forest*4",
@@ -180,36 +169,18 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
     assert!(!g.current(new_elf).unwrap().attack_ready);
     exec(&mut g, "mana 0");
     offer_taps(&mut g, &[new_elf, src, stolen, ready]);
-    Driver::pick_object(&mut g, stolen);
-    offer_taps(&mut g, &[new_elf, src, ready]);
-    forge_activation(&g, |a| {
-        a["chosen_prefix"] = serde_json::json!([stolen, ready, new_elf])
-    });
-    forge_activation(&g, |a| a["chosen_prefix"] = serde_json::json!([g.obj(5)]));
-    forge_activation(&g, |a| {
-        a["chosen_prefix"][0]["incarnation"] = serde_json::json!(99)
-    });
     forge_activation(&g, |a| a["stage"] = serde_json::json!("payment"));
-    forge_activation(
-        &g,
-        |a| a["order"] = serde_json::json!({"spending": {}, "restricted": [], "selected": [stolen], "order": null}),
-    );
-    assert!(forge_order(&g, &[stolen]).contains("unpayable chosen mana cost"));
+    for selected in [&[stolen][..], &[ready, stolen, src]] {
+        assert!(forge_order(&g, selected).contains("unpayable chosen mana cost"));
+    }
 
     let mut done = g.fork();
-    exec(&mut done, "pickc 2");
-    offer_taps(&mut done, &[new_elf, src]);
-    exec(&mut done, "pickc 3; req; restore");
+    exec(&mut done, "pickc 2,3,1; req; restore");
     check(&done, "mana 0=G:3; tap 1=y; tap 3=y; tap 0=n");
 
     exec(&mut g, "concede 1");
-    let mut left = vec![new_elf, src, ready];
-    for (o, c) in [(src, 0), (ready, 2), (new_elf, 3)] {
-        offer_taps(&mut g, &left);
-        left.retain(|&x| x != o);
-        exec(&mut g, &format!("pickc {c}"));
-    }
-    exec(&mut g, "req; restore");
+    offer_taps(&mut g, &[new_elf, src, ready]);
+    exec(&mut g, "pickc 0,2,3; req; restore");
     check(&g, "mana 0=G:3; tap 0=y");
 
     // Baylen token taps across draw (3), counters (4), and mana (2+2 + no advice).
@@ -221,15 +192,6 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
         &mut g,
         "act 2; pickc 3; settle; play 1 pay=8,9,10,11,12 check; play 4 pay=5 check",
     );
-    let toks: [ObjectId; 4] = g
-        .state
-        .rules
-        .tokens
-        .keys()
-        .map(|&c| g.object_id(c).unwrap())
-        .collect::<Vec<_>>()
-        .try_into()
-        .unwrap();
 
     let mut draw = g.fork();
     exec(&mut draw, "act 0.0; req; restore; pickc T0,T1,T2; settle");
@@ -243,12 +205,40 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
     check(&ctrs, "ctr 0:+1=3; has_kw 0=trample");
 
     let mut adv = g.fork();
-    exec(&mut adv, "mana 0");
-    pick_taps(&mut adv, &toks[1..3]);
-    exec(&mut adv, "col U; req; cast 6; req");
+    exec(&mut adv, "mana 0; pickc T1,T2; col U; req; cast 6; req");
     crate::payment_advice::assert_no_advice(&adv, PlayerId(0));
-    exec(&mut adv, "mana 0");
-    pick_taps(&mut adv, &[toks[0], toks[3]]);
-    exec(&mut adv, "col G; req; pay -; settle");
+    exec(&mut adv, "mana 0; pickc T0,T3; col G; req; pay -; settle");
     check(&adv, "zone 6=B");
+
+    // CR 601.2g-h: escalating twice still needs two of Baylen and the two Soldiers untapped, so
+    // his mana may tap one Soldier beside the Food, never both.
+    let mut g = setup(
+        &[BAYLEN, COOKBOOK, ALARM, EFFORT],
+        "any; 0B Baylen, the Haymaker; 0H Raise the Alarm; 0B The Underworld Cookbook; 0H Grizzly Bears; 0H Collective Effort; 1B Colossal Dreadmaw; 1B Glorious Anthem; 0B Plains*4; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "act 2; pickc 3; settle; play 1 pay=7,8 check; cast 4; mode 0,1,2; t 5 | 6 | p0; mana 9; mana 10; mana 0; req; restore",
+    );
+    let d = g.req();
+    let Shape::Pick { slots, rules } = &d.shape else {
+        panic!("{:?}", d.shape)
+    };
+    assert_eq!((slots[0].min, slots[0].max), (2, 2));
+    assert_eq!(
+        rules[..],
+        [JointRule::WeightAtLeast {
+            weights: [0, -1, -1].map(Quantity::from).into(),
+            min: Quantity::from(-1),
+        }]
+    );
+    let both = Answer::Pick {
+        picks: vec![vec![1, 2]],
+    };
+    assert!(d.check(&both).is_err());
+    exec(
+        &mut g,
+        "pickc T2,T0; col W; req; finish; pickc 0,T1; settle",
+    );
+    check(&g, "zone 4=G0; zone 5=G1; zone 6=G1");
 }

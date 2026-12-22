@@ -1246,20 +1246,12 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
         }
     }
     // CR 800.4a: a departed permanent no longer pays the written tap
-    // cost. Ask again when another eligible permanent remains.
+    // cost. Ask again unless the whole answer still stands.
     if let Frame::ManaAbility { activation } = &txn.state.rules.frame
         && activation.stage == ManaStage::TapObject
     {
-        let choices = txn.next_mana_cost_objects(activation)?;
-        if choices.is_empty() {
-            let mut activation = ManaActivation::clone(activation);
-            activation.chosen_prefix.clear();
-            let rules = txn.rules_mut();
-            rules.pending = None;
-            rules.frame = Frame::ManaAbility { activation: Box::new(activation) };
-        } else if txn.state.rules.pending.as_ref().is_some_and(|input| {
-            !matches!(input.one(), Ok(Candidate::Object { object }) if choices.contains(object))
-        }) {
+        let pending = txn.state.rules.pending.as_ref();
+        if pending.is_some_and(|input| txn.mana_cost_picks(activation, input).is_err()) {
             txn.rules_mut().pending = None;
         }
     }
@@ -1344,8 +1336,7 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || (a.stage == ManaStage::CounterCount && txn.permanent_mana_request(a)?.is_none())
             || (a.stage == ManaStage::TapObject)
                 != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
-            || (a.stage != ManaStage::TapObject && !a.chosen_prefix.is_empty())
-            || (a.stage == ManaStage::TapObject && txn.next_mana_cost_objects(a)?.is_empty())
+            || (a.stage == ManaStage::TapObject && txn.mana_cost_request(a)?.is_none())
             || (a.stage == ManaStage::Hybrid && !a.receipts.is_empty())
             || a.receipts.iter().any(|r| r.player != a.player)
         {
