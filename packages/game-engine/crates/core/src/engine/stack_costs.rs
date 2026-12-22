@@ -725,6 +725,7 @@ fn announce_ability(
         stack_id: id,
         original_object: object,
         pile_slot: None,
+        before: None,
         prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,

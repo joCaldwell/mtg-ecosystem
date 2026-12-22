@@ -156,6 +156,9 @@ export interface TableObject {
    * permanent showed then (CR 607.2a, 610.3). Recorded, never enforced; only on
    * the battlefield. */
   exiled_with?: { cards: string[]; shown: string };
+  /** The oracle id of what this card was a copy of in the rules game its board
+   * came from; the playtest shows the card itself. Only on the battlefield. */
+  copied?: string;
 }
 /** A choice made as a permanent entered, in the rules engine's own words. */
 const rememberedChoice = z.union([
@@ -165,6 +168,8 @@ const rememberedChoice = z.union([
   z.object({ chosen: z.literal("anchor"), word: z.string().min(1).max(60) }).strict(),
 ]);
 export type RememberedChoice = z.infer<typeof rememberedChoice>;
+const rememberedMark = z.object({ answer: rememberedChoice, shown: z.string().max(100_000) });
+const exiledMark = z.object({ cards: z.array(z.string()).max(1000), shown: z.string().max(100_000) });
 const faceDownKind = z.enum(["morph", "manifest", "disguise", "cloak"]);
 export type FaceDownKind = z.infer<typeof faceDownKind>;
 export type StackTarget = { id: string } | { seat: number };
@@ -348,6 +353,9 @@ export interface PlaytestUi {
     request_id: string;
     deck_revision?: number;
   };
+  /** What the player settled for rules games started from this table, until the
+   * next game on it. Absent when nothing is. */
+  rules?: RulesChoices;
 }
 /** Zones whose cards every player sees. Library and hand are hidden. */
 const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "command", "companion", "graveyard", "exile", "stack"]);
@@ -553,6 +561,9 @@ const tokenAction = z
     (a) => !!a.oracle_id !== !!a.copy_id,
     "Choose a card or an object to copy",
   );
+/** A permanent becomes a token copy of a card, where it is and as it stands: the
+ * table can't hold a card that is a copy. The card itself leaves the playtest. */
+const tokenCopyAction = z.object({ type: z.literal("token-copy"), id: z.string().min(1), oracle_id: z.string().min(1), face: z.number().int().min(0).optional() });
 /** Control of battlefield permanents passes to a player (CR 108.4). */
 const controlAction = z.object({ type: z.literal("control"), ids, seat });
 // Steps a seat's floating mana per colour, never below zero.
@@ -675,6 +686,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   mergeAction,
   z.object({ type: z.literal("split"), id: z.string().min(1) }),
   tokenAction,
+  tokenCopyAction,
   removeTokenAction,
   z.object({
     type: z.literal("effect-add"),
@@ -705,6 +717,34 @@ export const actionSchema = z.discriminatedUnion("type", [
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
+const rulesSchema = z.object({
+  /** The step the game it is about began at (`GameStart`), 0 for the first. */
+  game: z.number().int().min(0),
+  /** The cards left out, by object. */
+  removed: z.array(z.string()).max(1000),
+  /** Whether an Adventure card in exile is on an adventure. */
+  adventure: z.record(z.string(), z.boolean()),
+  remembered: z.record(z.string(), rememberedMark),
+  exiled_with: z.record(z.string(), exiledMark),
+  /** The cards in exile, foretold ones aside, when that was said. */
+  exile: z.array(z.string()).max(1000),
+  /** Who plays each opponent's seat: the deck given to it, shuffled anew for
+   * each game, and that deck's cards left out, by Oracle id, one entry a copy. */
+  seats: z.record(z.string(), z.object({ mode: z.enum(["bot", "passive"]),
+    deck: z.object({ id: z.number().int(), name: z.string().max(500) }).optional(), out: z.array(z.string()).max(1000) })),
+});
+export type RulesChoices = z.infer<typeof rulesSchema>;
+/** The settled choices that still hold: none of an earlier game's, nor those
+ * about a card that has since left the playtest or the zone they are about. */
+export function currentRules(rules: RulesChoices | undefined, f: Frame): RulesChoices | undefined {
+  if (!rules || rules.game !== (f.game?.step ?? 0)) return undefined;
+  const within = <T>(from: Record<string, T>, zone: Zone) => Object.fromEntries(Object.entries(from).filter(([id]) => f.zones[zone].includes(id)));
+  // As `move` keeps the table's own links: one more card in exile may be anyone's, and one that left is a new object there (CR 400.7).
+  const exile = rules.exile.filter((id) => f.zones.exile.includes(id)), whole = f.zones.exile.every((id) => f.objects[id]!.foretold || exile.includes(id));
+  const links = Object.entries(whole ? within(rules.exiled_with, "battlefield") : {}).map(([id, mark]) => [id, { ...mark, cards: mark.cards.filter((card) => exile.includes(card)) }]);
+  return { ...rules, removed: rules.removed.filter((id) => !!f.objects[id]), adventure: within(rules.adventure, "exile"),
+    remembered: within(rules.remembered, "battlefield"), exiled_with: Object.fromEntries(links), exile };
+}
 export const uiSchema = z.object({
   selected: z.array(z.string()).max(1000).optional(),
   pinned: z.string().nullable().optional(),
@@ -717,6 +757,7 @@ export const uiSchema = z.object({
       deck_revision: z.number().int().min(0).optional(),
     })
     .optional(),
+  rules: rulesSchema.optional(),
 });
 export type PlaytestUiPatch = z.infer<typeof uiSchema>;
 
@@ -914,6 +955,7 @@ function unfield(obj: TableObject) {
   delete obj.monstrous;
   delete obj.remembered;
   delete obj.exiled_with;
+  delete obj.copied;
   obj.attached_to = null;
   delete obj.attached_player;
   // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
@@ -926,13 +968,13 @@ function unfield(obj: TableObject) {
   delete obj.timestamp;
 }
 /** What a card brings to a pile; everything else is the permanent's. */
-const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "role", "owner", "face", "face_down", "face_down_kind", "cast_count"] as const;
+const CARD_FIELDS = ["id", "oracle_id", "token", "copy", "copied", "role", "owner", "face", "face_down", "face_down_kind", "cast_count"] as const;
 /** Makes a permanent these cards, top first, keeping its state (CR 731.2).
  * What named the permanent names its new top card. */
 function stack(f: Frame, was: TableObject, ids: readonly string[]) {
   const [first, ...covered] = ids, top = f.objects[first!]!;
   const cardOf = (obj: TableObject) => Object.fromEntries(CARD_FIELDS.flatMap((key) => obj[key] === undefined ? [] : [[key, obj[key]]]));
-  const { copy: _copy, covered: _covered, face_down_kind: _kind, ...state } = was;
+  const { copy: _copy, copied: _copied, covered: _covered, face_down_kind: _kind, ...state } = was;
   const now = { ...state, ...cardOf(top), ...(covered.length ? { covered } : {}) } as TableObject;
   if ((now.control.at(-1) ?? now.owner) !== now.controller) now.control = [...now.control, now.controller];
   if (now.face_down) now.row = "creatures";
@@ -957,6 +999,12 @@ function stack(f: Frame, was: TableObject, ids: readonly string[]) {
     e.cards = e.cards.map(named);
     if (e.source?.id === was.id) e.source.id = now.id;
   }
+}
+/** A planeswalker enters with its printed loyalty (CR 306.5b), unless it has
+ * some, is face down or prints no plain number. */
+function enterLoyal(session: PlaytestSession, obj: TableObject) {
+  const card = session.cards[obj.oracle_id]!, face = faceOf(session, obj), printed = face.loyalty ?? card.loyalty;
+  if (!obj.face_down && !obj.counters.loyalty && /\bPlaneswalker\b/.test(face.type_line ?? "") && /^[1-9]\d*$/.test(printed ?? "")) obj.counters.loyalty = Number(printed);
 }
 /** Takes a pile apart: the top card stays the permanent, and each card under
  * it lies beside it under the same controller, with nothing on it. Returns
@@ -1687,7 +1735,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         move(f, rest, "graveyard");
       }
       log.push(...moveEntries(session, ids, action.zone, action.index, intent, faceDown));
+      const entering = action.zone === "battlefield" ? ids.filter((id) => !f.zones.battlefield.includes(id)) : [];
       move(f, ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
+      // An ability is gone by now.
+      for (const id of entering) if (f.objects[id]) enterLoyal(session, f.objects[id]);
       // A resolved Adventure is its card again (CR 716.4), and on an
       // adventure; a copy has ceased to exist.
       if (intent === "resolve" && action.zone === "exile")
@@ -2057,13 +2108,28 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         obj.owner = obj.controller = seat;
         f.objects[obj.id] = obj;
         const to = session.cards[obj.oracle_id].emblem ? "command" : "battlefield";
-        if (to === "battlefield") Object.assign(obj, { entered: { turn: f.turn, seat: f.active }, timestamp: NEW_TIMESTAMP });
+        if (to === "battlefield") {
+          Object.assign(obj, { entered: { turn: f.turn, seat: f.active }, timestamp: NEW_TIMESTAMP });
+          enterLoyal(session, obj);
+        }
         f.zones[to].push(obj.id);
         // Like tokens made in one step share a line: "Created Warrior ×3".
         const last = log.at(-1);
         if (last?.kind === "token" && last.cards?.[0] === obj.oracle_id && last.to === to && last.target === (seat || undefined)) last.count = (last.count ?? 1) + 1;
         else log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to, ...(seat ? { target: seat } : {}) });
       }
+      break;
+    }
+    case "token-copy": {
+      const obj = object(f, action.id), card = session.cards[action.oracle_id], was = shownName(session, obj);
+      if (zoneOf(f, obj.id) !== "battlefield") throw new ServiceError("Only a permanent becomes a token copy");
+      if (obj.role === "commander") throw new ServiceError("A commander stays a card");
+      if (!card || (action.face ?? 0) >= Math.max(1, card.faces.length)) throw new ServiceError("Choose a card on the table to copy");
+      Object.assign(obj, { oracle_id: action.oracle_id, token: true, role: "card", face: action.face ?? 0, face_down: false, power: null, toughness: null });
+      for (const mark of ["face_down_kind", "copied", "remembered", "exiled_with", "locked", "class_level"] as const) delete obj[mark];
+      obj.row = defaultRow(faceOf(session, obj));
+      enterLoyal(session, obj);
+      log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to: "battlefield", labels: [was], ...(obj.controller ? { target: obj.controller } : {}) });
       break;
     }
     case "effect-add": {
@@ -2269,8 +2335,9 @@ const objectSchema = z.object({
   fused: z.literal(true).optional(),
   goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
   monstrous: z.literal(true).optional(),
-  remembered: z.object({ answer: rememberedChoice, shown: z.string().max(100_000) }).optional(),
-  exiled_with: z.object({ cards: z.array(z.string()).max(1000), shown: z.string().max(100_000) }).optional(),
+  remembered: rememberedMark.optional(),
+  exiled_with: exiledMark.optional(),
+  copied: z.string().optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -2423,5 +2490,5 @@ export const sessionSchema = z.object({
   past: z.array(historyStepSchema).max(100),
   future: z.array(historyStepSchema).max(100),
   log: z.array(logSchema).max(LOG_LIMIT),
-  ui: uiSchema.required(),
+  ui: uiSchema.required().partial({ rules: true }),
 });
