@@ -234,7 +234,8 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
                 continue;
             }
             for (output, symbols) in (0u32..).zip(&offered.outputs) {
-                if let Some((made, _)) = taps_for_mana.made(object, symbols, true, work)?
+                if !symbols.is_empty()
+                    && let Some((made, _)) = taps_for_mana.made(object, symbols, true, work)?
                     && made != *symbols
                 {
                     counted.insert((offer.candidate, option, output), made);
@@ -1172,7 +1173,8 @@ impl<'a> ManaTaps<'a> {
 
     /// All the mana sure to be made as `object` is tapped for `symbols`, and
     /// whether a trigger then waits for the payment to end (CR 603.3).
-    /// `certain`: the option passes [`certain`]. `None` inside when a trigger may ask for a color.
+    /// `certain`: the option passes [`certain`]. `None` inside when a trigger
+    /// may ask for a color.
     fn made(
         &self,
         object: &VisibleObject,
