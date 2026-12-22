@@ -203,7 +203,7 @@ impl RulesTxn {
 
     #[inline]
     pub(super) fn declaration_options_moot(&self, payment: &DeclarationPayment) -> bool {
-        options::moot(self, payment)
+        declaration_options_moot(self, payment)
     }
 
     #[inline]
@@ -250,6 +250,11 @@ impl RulesTxn {
     pub(super) fn revalidate_declaration_payment_departure(&mut self) -> Result<(), String> {
         revalidate_declaration_payment_departure(self)
     }
+}
+
+#[inline]
+fn declaration_options_moot(txn: &RulesTxn, payment: &DeclarationPayment) -> bool {
+    options::moot(txn, payment)
 }
 
 fn declaration_taps(
