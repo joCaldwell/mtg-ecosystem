@@ -14,8 +14,8 @@ type Permanent = BoardStart["battlefield"][number];
 type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
 type Fact = BoardStart["unexplained"][number];
 export type FaceDownKind = Exclude<NonNullable<Permanent["face_down"]>, "unknown">;
-/** What a card remembers being chosen as it entered; the engine never asks for a player. */
-export type Remembered = Exclude<NonNullable<Permanent["remembered"]>, { chosen: "player" }>;
+/** What a card remembers being chosen as it entered, or that nothing was; the engine never asks for a player. */
+export type Remembered = Exclude<NonNullable<Permanent["remembered"]>, { chosen: "player" }> | "nothing";
 
 /** A deck dealt to a seat in the panel: its cards, the library shuffled. */
 export interface Deal {
@@ -163,7 +163,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       : { copy: { of: { card: { oracle_id } }, card: null } };
   }
   function permanent(id: string): Permanent {
-    const obj = f.objects[id]!, printed = cards[obj.oracle_id]!;
+    const obj = f.objects[id]!, printed = cards[obj.oracle_id]!, answer = rememberedBy(f, choices, id);
     const host = obj.attached_to && !choices.removed.has(obj.attached_to) ? { permanent: obj.attached_to } : null;
     return {
       handle: id, kind: kind(obj), owner: at(obj.owner), controller: at(obj.controller),
@@ -172,7 +172,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
       unlocked: !obj.face_down && hasType(printed, "Room") ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
       back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null,
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), remembered: rememberedBy(f, choices, id),
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }),
       unexplained: [...(obj.covered?.length ? ["merged_cards" as const] : []), ...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],
     };

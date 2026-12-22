@@ -78,6 +78,7 @@ function asked(ask: Choice): { reason: string; ask: string; answers: Remembered[
   }
 }
 function answerWords(answer: Remembered): { label: string; what: string } {
+  if (answer === "nothing") return { label: "Nothing was chosen", what: "Nothing was chosen" };
   switch (answer.chosen) {
     case "color": return { label: MANA_NAMES[answer.color], what: `Chosen color: ${MANA_NAMES[answer.color]}` };
     case "creature_type": return { label: answer.kind, what: `Chosen creature type: ${answer.kind}` };
@@ -198,9 +199,10 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   remembers_effect: (s) => remove(s, "It depends on something that happened earlier."),
   remembers_choice: (s, { ask }) => {
     const { id, obj } = s;
-    if (!ask || !id || !obj) return remove(s, "It depends on a choice made as it entered.");
-    const { answers, ...question } = asked(ask);
-    return { ...question, fixes: [...answers.map((answer): Fix => ({ label: answerWords(answer).label,
+    if (!id || !obj) return remove(s, "It depends on a choice made as it entered.");
+    // `nothing_chosen` settles every such row, whatever the engine can list.
+    const { answers, ...question } = ask ? asked(ask) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix", answers: [] };
+    return { ...question, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
       choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, face: obj.face } } }) })), leaveOut(id)] };
   },
   copy_not_loaded: (s) => ({ reason: "The game can't start with a copy yet.", ask: "Choose a fix",

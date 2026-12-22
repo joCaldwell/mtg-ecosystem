@@ -786,11 +786,12 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
 test("a remembered choice is picked from the engine's own answers, one card at a time, and sent only while it fits", () => {
   const view = table([object("a", "land"), object("b", "land")], { battlefield: ["a", "b"] }), at = { card: "a" };
   const row = (ask: object | null, choices = NO_CHOICES) => fixRow(view, choices, { at, code: { remembers_choice: { ask } } } as never);
-  const labels = (ask: object | null) => row(ask).fixes.map((x) => x.label), leave = "Remove from this game";
-  assert.deepEqual([labels({ choose: "word", options: ["Khans", "Dragons"] }), labels({ choose: "creature_type", options: ["Goblin"] }), labels(null)], [["Khans", "Dragons", leave], ["Goblin", leave], [leave]]);
+  const labels = (ask: object | null) => row(ask).fixes.map((x) => x.label), none = "Nothing was chosen", leave = "Remove from this game";
+  assert.deepEqual([labels({ choose: "word", options: ["Khans", "Dragons"] }), labels({ choose: "creature_type", options: ["Goblin"] }), labels(null)], [["Khans", "Dragons", none, leave], ["Goblin", none, leave], [none, leave]]);
   const color = row({ choose: "color", options: ["U", "R"] }), choices = color.fixes.find((x) => x.label === "Red")!.choose!(NO_CHOICES);
-  const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.remembered);
+  const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.nothing_chosen ? none : x.remembered);
   assert.deepEqual([sent(), settled(view, choices).map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[{ chosen: "color", color: "R" }, null], ["a"], [null, null]]);
+  assert.deepEqual(sent(color.fixes.find((x) => x.label === none)!.choose!(choices)), [none, null]);
   for (const change of [{ face: 1 }, { face_down: true }]) {
     const was = structuredClone(view.session.frame.objects.a!);
     Object.assign(view.session.frame.objects.a!, change);
