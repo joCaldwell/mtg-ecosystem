@@ -187,38 +187,29 @@ fn repeated_modes() {
     }
 }
 
-/// CR 601.2b-c: the simulator's bot reads the targets of the announced modes
-/// or alternative cost.
+/// CR 601.2b-c: the bot reads the targets of the announced modes or cost.
 #[test]
 fn the_bot_targets_for_the_announced_program() {
-    for (cards, board, cast, rest, want) in [
+    let cards = [
+        record!("2da232d8-580f-4116-b977-2c59cd21b5a4"),
+        record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+        record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3"),
+    ];
+    let board = "any; 0H Hull Breach; 0H Dreamtail Heron; 0B Forest; 0B Mountain; 0B Island*4; 0B Grizzly Bears; 1B Ornithopter; libs Island*4";
+    for (cast, rest, want) in [
+        ("cast 0", "pay 2,3; settle", "zone 9=G1"),
         (
-            &[
-                record!("2da232d8-580f-4116-b977-2c59cd21b5a4"),
-                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
-            ][..],
-            "any; 0H Hull Breach; 0B Forest; 0B Mountain; 1B Ornithopter",
-            "cast 0",
-            "pay 1,2; settle",
-            "zone 3=G1",
-        ),
-        (
-            &[record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3")],
-            "any; 0H Dreamtail Heron; 0B Grizzly Bears; 0B Island*4; libs Island*4",
-            "cast 0; add_cost mutate",
-            "pay 2..=5; choice; inst 0; settle_order",
-            "pt 1=3/4",
+            "cast 1; add_cost mutate",
+            "pay 4..=7; choice; inst 0; settle_order",
+            "pt 8=3/4",
         ),
     ] {
-        let mut g = setup(cards, board);
-        exec(&mut g, cast);
+        let mut g = setup(&cards, board);
         let catalog = g.prepared.catalog.clone();
         let mut bot = Strategy::new(&catalog, Policy::Develop, [0; 4]);
-        loop {
+        exec(&mut g, cast);
+        while !matches!(g.req().reason, Reason::Mana { .. }) {
             let d = g.req();
-            if !matches!(d.reason, Reason::ChooseModes | Reason::Targets { .. }) {
-                break;
-            }
             let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
             g.reply(&d, answer);
         }
