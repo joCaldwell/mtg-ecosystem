@@ -560,7 +560,7 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     // turning up is no entry, so its card remembers nothing.
     let down = part.face_down.is_some();
     let face = match down {
-        true => face_down::face_down_definition(),
+        true => crate::query::face_down_definition(),
         false => back.unwrap_or(card),
     };
     // CR 304.4, 307.4.

@@ -6394,14 +6394,73 @@
       ],
       "type": "object"
     },
-    "PilotPass": {
+    "PilotNamed": {
       "additionalProperties": false,
-      "description": "One host answer this turn: the stack object on top (its id and card, as\nthe seat saw them) or the step, and how many times.",
+      "description": "What names a stack entry in the seat's view, kept by a pass as the entry\nmay have left since: a spell's `oracle_id`, or its ability's own fields\n(`VisibleAbility`, `VisibleTriggered`). A visible token that copies no card\nis named by its own name and creator, a face-down object by `face_down`\nalone.",
       "properties": {
         "creator_oracle_id": {
           "type": [
             "string",
             "null"
+          ]
+        },
+        "emblem": {
+          "description": "An emblem trigger's label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "face_down": {
+          "type": "boolean"
+        },
+        "label": {
+          "description": "A rule trigger's label, or an anonymous trigger's line (CR 708.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "names": {
+          "description": "CR 201.2: the visible object's names, which tell the faces it showed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PilotPass": {
+      "additionalProperties": false,
+      "description": "One host answer this turn: the stack object on top (its id and what\nnames it) or the step, and how many times. `until` names the object an\nobject yield waits on, which is not always the top.",
+      "properties": {
+        "named": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "object": {
@@ -6410,21 +6469,8 @@
             "null"
           ]
         },
-        "oracle": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "own": {
           "type": "boolean"
-        },
-        "source_name": {
-          "description": "The ability's `source_name` and `creator_oracle_id`: what names a\ntoken source that may have left since (CR 111.4).",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "step": {
           "$ref": "#/$defs/TurnStep"
@@ -6440,6 +6486,16 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "why": {
           "$ref": "#/$defs/PilotWhy"
@@ -6822,6 +6878,25 @@
           "type": "object"
         }
       ]
+    },
+    "PredefinedToken": {
+      "description": "CR 111.10: the table key of a predefined token. KIR carries only the\n[`TokenRecipe`]; this identity is derived from a whole recipe that equals\na row ([`PredefinedToken::of`]).",
+      "enum": [
+        "treasure",
+        "gold",
+        "food",
+        "clue",
+        "blood",
+        "walker",
+        "shard",
+        "powerstone",
+        "junk",
+        "lander",
+        "mutagen",
+        "vibranium",
+        "heartwood"
+      ],
+      "type": "string"
     },
     "PresentationDescriptor": {
       "additionalProperties": false,
@@ -11311,17 +11386,6 @@
       ],
       "type": "object"
     },
-    "VisibleManaTemplate": {
-      "description": "CR 111.10: predefined token templates that print a mana ability.",
-      "enum": [
-        "treasure",
-        "gold",
-        "powerstone",
-        "vibranium",
-        "heartwood"
-      ],
-      "type": "string"
-    },
     "VisibleMoveReason": {
       "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
       "oneOf": [
@@ -13497,19 +13561,19 @@
           "description": "CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a\ncopied card identity has active recipe text with no static abilities,\ntriggers on tapping for mana, or mana abilities that read power or\ntoughness. Keywords and grants are separate. Absence gives no proof.",
           "type": "boolean"
         },
-        "mana_template": {
+        "name": {
+          "type": "string"
+        },
+        "predefined": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VisibleManaTemplate"
+              "$ref": "#/$defs/PredefinedToken"
             },
             {
               "type": "null"
             }
           ],
-          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana abilities,\ncosts and output. Omitted means unproved. Read the object row\nfor usability and the token identity for display."
-        },
-        "name": {
-          "type": "string"
+          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana and activated\nabilities, with their costs. Omitted means unproved, or a recipe with\nneither. Read the object row for usability and the token identity\nfor display."
         }
       },
       "required": [

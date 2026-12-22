@@ -1,52 +1,92 @@
-//! Cast-triggered keyword lowerers: storm, demonstrate, cascade, extort, prowess (CR 702).
+//! Cast-triggered keyword lowerers: storm, gravestorm, replicate, casualty,
+//! demonstrate, cascade, extort, prowess (CR 702).
 use super::*;
 
-/// CR 702.40a: copy the frozen source spell for each spell cast before it.
-fn storm_copies() -> kir::Node {
-    let casts = kir::HistoryQuery::casts(
-        kir::HistoryWindow::EventPrefix,
-        kir::HistoryPlayer::Any,
-        kir::HistoryCast::default(),
-    )
-    .amount();
+/// CR 707.10: `copier` copies the frozen cast spell and may retarget the copies.
+fn cast_copies(copier: PlayerExpr, count: Amount) -> kir::Node {
     kir::Node::Do(kir::Verb::CopyStackObject {
         what: kir::Ref::EventStackObject,
-        copier: PlayerExpr::you(Context::Triggered),
-        count: kir::Amount::Difference {
-            minuend: Box::new(casts),
-            subtrahend: Box::new(kir::Amount::fixed(1)),
-        },
+        copier,
+        count,
         may_retarget: true,
     })
 }
 
+/// CR 702.40a: one copy for each spell cast before it this turn.
+fn storm_count() -> Amount {
+    let casts = kir::HistoryQuery::casts(
+        kir::HistoryWindow::EventPrefix,
+        kir::HistoryPlayer::Any,
+        kir::HistoryCast::default(),
+    );
+    Amount::Difference {
+        minuend: Box::new(casts.amount()),
+        subtrahend: Box::new(Amount::fixed(1)),
+    }
+}
+
+/// CR 702.69a, 608.2h: one copy for each permanent, tokens included, put into a
+/// graveyard from the battlefield this turn, read as the trigger resolves.
+fn gravestorm_count() -> Amount {
+    kir::HistoryQuery::count(
+        kir::HistoryWindow::Turn,
+        kir::HistoryEvent::Move {
+            from: kir::HistoryZone::Battlefield,
+            to: kir::HistoryZone::Graveyard,
+            object: Pred::default(),
+            candidate: false,
+        },
+        kir::HistoryPlayer::Any,
+    )
+    .amount()
+}
+
+/// "When you cast this spell" (CR 601.2i).
+fn own_cast() -> EventPattern {
+    EventPattern::Cast {
+        caster: PlayerExpr::you(Context::Triggered),
+        spell: Pred::source(),
+        targets_source: false,
+        target: Pred::default(),
+        from: None,
+        not_from: None,
+    }
+}
+
+/// CR 702.56a, 702.153a: when you cast this spell, if `cost` was paid, copy
+/// it once for each payment. The count is the cast's, so it stands after the
+/// spell leaves the stack.
+pub(in crate::compose) fn paid_copies(cost: &OptionalCostDeclaration) -> TriggeredAbility {
+    let copies = cast_copies(PlayerExpr::you(Context::Triggered), payments(cost));
+    trigger_on_if(
+        own_cast(),
+        Some(was_paid(cost)),
+        SpellProgram::instructions(SpellTiming::Instant)
+            .with_instructions([kernel(copies, cost.source_block)]),
+    )
+}
+
 /// CR 601.2i, 702.40a, 702.85a: the spell's own cast trigger of a cast
 /// keyword, printed or granted (CR 113.10), which functions on the stack.
-/// Storm is defined for instant and sorcery spells only; `None` for any
-/// other keyword or a permanent spell's storm.
-pub(crate) fn cast_keyword_trigger(
-    keyword: &str,
-    permanent: bool,
-    block: u32,
-) -> Option<TriggeredAbility> {
+/// A copy of a permanent spell becomes a token (CR 608.3f). `None` for any
+/// other keyword.
+pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<TriggeredAbility> {
     use kir::{Atom, Pred, Ref};
     let you = PlayerExpr::you(Context::Triggered);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     match keyword {
-        "storm" if !permanent => program.instructions.push(kernel(storm_copies(), block)),
+        "storm" => program
+            .instructions
+            .push(kernel(cast_copies(you, storm_count()), block)),
+        "gravestorm" => program
+            .instructions
+            .push(kernel(cast_copies(you, gravestorm_count()), block)),
         // CR 702.144a: "When you cast this spell, you may copy it and you may
         // choose new targets for the copy. If you copy the spell, choose an
         // opponent. That player copies the spell and may choose new targets
         // for that copy."
-        "demonstrate" if !permanent => {
-            let copy = |copier| {
-                kir::Node::Do(kir::Verb::CopyStackObject {
-                    what: Ref::EventStackObject,
-                    copier,
-                    count: kir::Amount::fixed(1),
-                    may_retarget: true,
-                })
-            };
+        "demonstrate" => {
+            let copy = |copier| cast_copies(copier, Amount::fixed(1));
             // "If you copy the spell" reads the optional's recorded decision
             // (CR 118.12); the opponent's copy is a separate choice.
             program.instructions.push(kernel(
@@ -117,17 +157,7 @@ pub(crate) fn cast_keyword_trigger(
         }
         _ => return None,
     }
-    Some(trigger_on(
-        EventPattern::Cast {
-            caster: you,
-            spell: Pred::source(),
-            targets_source: false,
-            target: Pred::default(),
-            from: None,
-            not_from: None,
-        },
-        program,
-    ))
+    Some(trigger_on(own_cast(), program))
 }
 
 pub(super) fn lower_cast_trigger(
@@ -140,7 +170,7 @@ pub(super) fn lower_cast_trigger(
         creature,
         permanent,
     } = holder;
-    if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, permanent, block) {
+    if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, block) {
         return Some(trigger);
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);

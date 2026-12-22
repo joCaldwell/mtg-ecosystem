@@ -52,6 +52,41 @@ fn counted_spell_copies() {
 fn storm_disturb_extort_spectacle_and_dualcaster_scenarios() {
     run_cases(&[
         (
+            "changing loyalty's replicated copy becomes an Aura token",
+            &[record!("cdfa9de4-7d7d-4638-8ac4-793ece6372dd")],
+            "0H Changing Loyalty; 0B Swamp*4; 1B Grizzly Bears*2",
+            "cast 0; add_cost replicate; t 5; pay 1..=4; choice; pickc 6; settle",
+            "attach 0=5; tok 0:Changing Loyalty=1; attach T0=6",
+        ),
+        (
+            "exterminate! taps two for two copies, even once countered",
+            &[
+                record!("90b540ab-b05a-4d29-b896-7ff5da0b101d"),
+                record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
+                COUNTER,
+            ],
+            "any; 0H Exterminate!; 0B Swamp*3; 0B Woodland Changeling*2; 1B Grizzly Bears*3; 1H Counterspell; 1B Island*2",
+            "cast 0; chk offer_slot 0=0..2; add_cost replicate,replicate; t 6; pay 1..=3; pickc 4,5; recover; pass; cast 9; t s0; pay 10,11; choice; chk zone 0=G0; pickc 7; choice; pickc 8; settle",
+            "tap 4=y; tap 5=y; zone 6=B; zone 7=G1; zone 8=G1; life 1=34",
+        ),
+        (
+            "a little chat's casualty offers no creature below power 1",
+            &[
+                record!("1167fe30-32b8-4381-8067-a05cd345977b"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            ],
+            "any; 0H A Little Chat; 0B Island*2; 0B Ornithopter; 0B Grizzly Bears; 0L Island*5",
+            "cast 0; add_cost casualty; pay 1,2; req; chk offer_objs=4; pickc 4; choice; pickc 5; choice; pickc 7; settle",
+            "zone 4=G0; hand 0=2; zone 3=B",
+        ),
+        (
+            "follow the bodies counts a death before it and one in response",
+            &[record!("2d6a0d89-7ebd-420e-9892-be1506ab3714")],
+            "0H Follow the Bodies; 0H Lightning Bolt*2; 0B Island*3; 0B Mountain*2; 0B Grizzly Bears; 1B Grizzly Bears",
+            "play 1 t=8 pay=6 check; play 0 pay=3..=5 prio; play 2 t=9 pay=7 check",
+            "tok 0=3",
+        ),
+        (
             "grapeshot storm retargets and weather the storm ignores copies",
             &[GRAPE, WEATHER],
             "any; profile=r4-cost-witness; 0H Lightning Bolt; 0H Grapeshot; 0H Weather the Storm; 0B Mountain*3; 0B Forest*2; 0H Lightning Bolt; 0B Mountain; 2B Grizzly Bears; libs Island*3",

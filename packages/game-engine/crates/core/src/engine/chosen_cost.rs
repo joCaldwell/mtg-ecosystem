@@ -531,13 +531,16 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
     let is_copy = txn.is_spell_copy(entry);
     if !is_copy && let Some(selected) = &entry.selected_additional_costs {
         for cost in txn.optional_cost_declarations(entry)? {
-            if selected.contains(&cost.identity) {
-                terms.extend(
-                    cost.terms
-                        .iter()
-                        .filter(|term| !matches!(term, CostTerm::Mana { .. }))
-                        .cloned(),
-                );
+            let times = selected.iter().filter(|id| **id == cost.identity).count();
+            if times == 0 {
+                continue;
+            }
+            // CR 601.2f, 702.157a: each announced payment is owed in full.
+            let times = u32::try_from(times).map_err(|_| "optional cost payments")?;
+            for term in &cost.terms {
+                if !matches!(term, CostTerm::Mana { .. }) {
+                    terms.push(term.times(times).ok_or("optional cost payments")?);
+                }
             }
         }
     }
