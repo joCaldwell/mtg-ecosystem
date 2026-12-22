@@ -99,6 +99,20 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "hand 0=2; hand 1=0; lib 0=3; lib 1=4; shuffles 0=1; shuffles 1=0",
         ),
         (
+            "a source leaves with its opponents' permanents, on the life total at resolution",
+            &[record!("c3974ec7-7af0-4b65-baf6-4c1c4fe8a5c4"), ELIXIR],
+            "0B Ajani, Strength of the Pride; 0B Elixir of Immortality*3; 0B Grizzly Bears; 0B Island*6; 1B Grizzly Bears; 2B Sol Ring; 1B Forest; libs Island*4",
+            "use 1 pay=5,6; use 2 pay=7,8; use 0.2 prio; use 3 pay=9,10",
+            "life 0=55; zone 0=E; zone 11=E; zone 12=E; zone 4=B; zone 13=B",
+        ),
+        (
+            "each opponent of a dead creature's controller draws and gains",
+            &[record!("e40c66cf-0a4a-4833-98bf-c685d35b9309"), MURDER],
+            "any; 0B Bounty Board; 0H Murder; 0B Swamp*4; 1B Grizzly Bears; libs Island*4",
+            "use 0 t=6 pay=2; play 1 t=6 pay=3..=5",
+            "hand 0=1; hand 1=0; hand 2=1; hand 3=1; life 0=42; life 1=40; life 2=42; life 3=42",
+        ),
+        (
             "each player may search in APNAP order; a departed searcher finds nothing",
             &[VETERAN_EXPLORER, MURDER],
             "any; unstarted; empty; 0B Veteran Explorer; 0H Murder; 0B Swamp*3; 0L Forest; 0L Plains; 0L Grizzly Bears; 1L Grizzly Bears; 2L Island; 3L Mountain",
