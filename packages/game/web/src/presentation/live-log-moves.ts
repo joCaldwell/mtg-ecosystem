@@ -1,5 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { fromTop } from '../decisions/library-view.ts';
+import { fromTop } from './library-words.ts';
 import { drew, END_WORDS, ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
 import { cast } from './live-log-stack.ts';
 import { cardPart, isType, seatOwns, seatWords, type Card, type Did, type LogPart, type VisibleObject } from './log-lines.ts';

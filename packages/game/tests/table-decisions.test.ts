@@ -8,6 +8,7 @@ import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTabl
 import { withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
+import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
 import { shownBoard } from '../web/src/features/live/board-focus.ts';
@@ -333,7 +334,7 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   assert.deepEqual(stagedOrder(orderTop(['l1', 'l3']), layout.staged(placed)), { answer: 'order', order: [1, 0] });
   assert.equal(stagedOrder(orderTop(['l1', 'l2']), layout.staged(placed)), null);
   // CR 401.7: an order that starts below the top (a merged God-Eternal Oketra) is no next draw.
-  const deep = libraryLayout(orderTop(['l1', 'l2']), () => true, () => false, () => true, { depth: 3 } as never)!;
+  const deep = libraryLayout(orderTop(['l1', 'l2']), () => true, () => false, () => true, { depth: 3 } as never, undefined, undefined, fromTop)!;
   assert.ok(deep.mode === 'arrange');
   assert.deepEqual([deep.rows[0]!.label, deep.rows[0]!.first], ['Third from the top', 'Third from the top']);
 });
