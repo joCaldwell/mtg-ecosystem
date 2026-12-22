@@ -84,7 +84,7 @@ fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<
         anchor,
         cost,
         life,
-        tap_cost: _,
+        any_mana: _,
         pool,
         step,
     } = &decision.shape
@@ -253,7 +253,7 @@ fn plan(
     work.charge(tapped.len() + tap_payers.len())?;
     let reserved: BTreeSet<_> = tapped.iter().map(|pick| pick.candidate).collect();
     let allow_generic = !cost.colored.contains(&Color::C) && cost.generic > Quantity::zero();
-    // CR 609.4b: under `tap_cost` every tap is a generic credit, so offer
+    // CR 609.4b: under `any_mana` every tap is a generic credit, so offer
     // only taps that fit the owed symbols together.
     let joint = decision.shape.joint_taps();
     for payer in tap_payers {
