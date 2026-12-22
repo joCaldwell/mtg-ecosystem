@@ -288,8 +288,8 @@ type WeightRule = Extract<PickShape['rules'][number], { rule: 'weight_at_least' 
 
 /** A weight rule no pick can help meet: it caps how many of some candidates
  * are picked, where any other asks for a total such as power. */
-function onlyCosts(rule: PickShape['rules'][number]): rule is WeightRule {
-  return rule.rule === 'weight_at_least' && rule.weights.every((weight) => BigInt(weight) <= 0n);
+function onlyCosts(rule: WeightRule): boolean {
+  return rule.weights.every((weight) => BigInt(weight) <= 0n);
 }
 
 /** Whether adding the option keeps within its slot's room and repeat policy
