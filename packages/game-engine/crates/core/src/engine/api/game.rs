@@ -333,7 +333,7 @@ impl RulesTxn {
         };
         let mut game = Self {
             opening_library_sizes,
-            card_index: Self::card_index(&prepared.catalog, &state.rules.cards),
+            card_index: Self::card_index(&prepared, &state.rules.cards),
             prepared,
             sampled_history_origin: None,
             state,

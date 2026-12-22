@@ -47,9 +47,11 @@ export class Lines {
    * cleanup and the next turn's untap, upkeep and draw; then a line belongs
    * to the earlier turn unless it is a draw, a land, a spell, combat or an
    * ability still on the stack, which pass `now`: no turn ends while the
-   * stack holds anything (CR 500.2). */
+   * stack holds anything (CR 500.2). What follows core's proof that the next
+   * turn began passes `now` too (`nextTurnAt`). */
   readonly now: number;
   readonly earlier: number;
+  readonly #began: number;
   /** The index of core's event the next lines report, if one does. */
   at: number | undefined;
   /** What core says caused each event. */
@@ -64,6 +66,7 @@ export class Lines {
   readonly called: Map<string, LogPart>;
   constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null, open: Resolving | null = null, called: ReadonlyMap<string, LogPart> = new Map()) {
     this.now = now; this.earlier = earlier; this.called = new Map(called);
+    this.#began = before && now === earlier + 1 ? nextTurnAt(before, events) : Infinity;
     // A line from the earlier turn orders from that turn's active player.
     this.#apnap = apnap(view);
     this.#apnapEarlier = before && earlier !== now ? apnap(before) : this.#apnap;
@@ -79,7 +82,9 @@ export class Lines {
     const hidden = ({ zone }: { readonly zone: ZoneName }) => zone === 'hand' || zone === 'library';
     this.#unordered = new Set(events.flatMap((e, i) => (e.kind === 'moved' && (hidden(e.from) || hidden(e.to)) ? [i] : [])));
   }
-  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.earlier): Draft {
+  /** The turn a line at `at` falls in, where nothing else says. */
+  turn(): number { return this.at !== undefined && this.at >= this.#began ? this.now : this.earlier; }
+  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.turn()): Draft {
     const draft = { player, turn, parts, extra, at: this.at };
     this.drafts.push(draft);
     return draft;
@@ -93,7 +98,7 @@ export class Lines {
   /** "Discarded A", then "Discarded 3: A, B, C" as more arrive in the same view;
    * with `subject`, "A was exiled", then "A, B were exiled". `rest`: cards
    * of the group this viewer can't name ("Put 3 …: A and 2 more"). */
-  group(player: number, verb: string, object: Card, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.earlier, rest = 0, what = undefined as Did['what'] | undefined, flat = false } = {}): void {
+  group(player: number, verb: string, object: Card, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.turn(), rest = 0, what = undefined as Did['what'] | undefined, flat = false } = {}): void {
     const key = `${player}|${verb}|${after.map((p) => (typeof p === 'string' ? p : 'object' in p ? p.object.handle : JSON.stringify(p))).join('')}|${subject}|${turn}|${flat ? '' : this.part(this.at)}`;
     const found = this.#groups.get(key);
     // A group reads at its first card's event.
@@ -149,6 +154,19 @@ export class Lines {
     }
     return sorted.map(([entry, i]) => { const { at, departs, pushes, flat } = this.drafts[i]!; return { entry, at, departs, pushes, flat }; });
   }
+}
+
+/** The first event that can only be the next turn's: a phase-in (CR 502.1) or
+ * its draw (CR 504.1), which `before`'s turn has behind it or gives another
+ * player. Core marks no turn's start and sends nothing for the untap step, so
+ * what precedes that event stays unplaced. */
+function nextTurnAt(before: View, events: readonly VisibleTableEvent[]): number {
+  let turnBased = false;
+  for (const [i, e] of events.entries()) {
+    if (e.kind === 'batch') turnBased = e.cause.kind === 'turn';
+    else if (turnBased && (e.kind === 'phased_in' || (e.kind === 'drawn' && (e.player !== before.turn_owner || !['untap', 'upkeep'].includes(before.turn.step))))) return i;
+  }
+  return Infinity;
 }
 
 /** A player's place in APNAP order from the view's active player (CR 101.4). */

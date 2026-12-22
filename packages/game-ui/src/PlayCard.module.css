@@ -38,6 +38,12 @@
    last one a held card leaves, or the gap standing after them (PlayTable.module.css). */
 .slot[data-size='hand']:not(:has(~ :is([data-play-slot]:not([data-lifted]), [data-play-gap]))) { margin-inline-end: 0; }
 .slot[data-size='hand']:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), .slot[data-size='hand']:focus-within { z-index: 5; }
+/* A hand card takes the pointer only on the strip it shows at rest, so the
+   raised one covers its neighbours without taking their strips. */
+.slot[data-size='hand'], .slot[data-size='hand'] > .card { pointer-events: none; }
+.slot[data-size='hand'] > :not(.card, .badges, .plan) { pointer-events: auto; }
+.slot[data-size='hand'] > .card::before { content: ''; position: absolute; inset: 0; pointer-events: auto; }
+.slot[data-size='hand']:has(~ :is([data-play-slot]:not([data-lifted]), [data-play-gap])) > .card::before { clip-path: inset(0 max(0px, 100% - var(--game-hand-step, 100%)) 0 0); }
 .slot[data-tapped][data-size='tucked'] { inline-size: var(--game-h); }
 
 .card {

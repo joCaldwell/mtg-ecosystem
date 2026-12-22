@@ -500,7 +500,9 @@ function place(x: number, y: number, { w, h }: { w: number; h: number }) {
  * ordered targets' direct children; their places are read once as the
  * pointer enters, so the opening gap never moves them. A `whole` target
  * takes every card in a dragged stack, not only its top card. */
-export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whole = false, enabled = true) {
+export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whole = false, enabled = true,
+  /** The sizes the target takes on while `ids` are over it; card places are read under them. */
+  sized?: (ids: readonly string[]) => Readonly<Record<string, string>> | undefined) {
   const { adapter, dragging: picked, draggingStack, over, openMenu, registerDrop } = usePlay();
   const dragging = !enabled ? null : whole && draggingStack ? draggingStack : picked;
   const key = `${place.zone}\u0000${place.lane ?? ''}\u0000${place.seat ?? ''}\u0000${place.card ?? ''}`;
@@ -517,7 +519,8 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
     takes: (ids, stack) => enabled && allowed(whole && stack ? stack : ids),
     point(x, y, ids) {
       if (!ordered || !ref.current) return;
-      slots.current ??= Array.from(ref.current.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => ({ slot, box: resting(slot) }))
+      const element = ref.current;
+      slots.current ??= under(element, sized?.(ids), () => Array.from(element.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => ({ slot, box: resting(slot) })))
         .flatMap((read, i, all) => ids.includes(read.slot.dataset.playFirst ?? '') ? [] : [{ ...read, next: all[i + 1]?.box }]);
       const next = locate(slots.current, x, y);
       latest.current = next.before;
@@ -555,6 +558,16 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
     /** Spread on the target element. */
     state: { 'data-eligible': eligible || undefined, 'data-target': target || undefined },
   };
+}
+
+/** What `read` sees with the custom properties `vars` on `element`, which
+ * then has its own back before anything paints. */
+function under<T>(element: HTMLElement, vars: Readonly<Record<string, string>> | undefined, read: () => T): T {
+  const was = Object.keys(vars ?? {}).map((name) => [name, element.style.getPropertyValue(name)] as const);
+  for (const [name, value] of Object.entries(vars ?? {})) element.style.setProperty(name, value);
+  const seen = read();
+  for (const [name, value] of was) element.style.setProperty(name, value);
+  return seen;
 }
 
 /** Where `slot` rests: less any slide it is still making (useSlide). */
