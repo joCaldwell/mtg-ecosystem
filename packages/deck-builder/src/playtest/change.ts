@@ -2,16 +2,23 @@
 // (the public `./playtest` export): one reducer, so the two never disagree.
 // Browser-safe: no server-only import.
 import { withoutChance } from "./chance.ts";
-import { actionSchema, applyAction, checkSaveRoom, view } from "./model.ts";
+import { actionSchema, applyAction, checkSaveRoom, currentRules, view } from "./model.ts";
 import type { NextGame, PlaytestAction, PlaytestSession, PlaytestView, SeatDeck, TableCard } from "./model.ts";
 export { expandView } from "./lean.ts";
-export { defaultRow, FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent } from "./model.ts";
+export { currentRules, defaultRow, FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent } from "./model.ts";
 
 /** Counts a save, refused before the version would pass what a stored
  * session reads back (a safe integer). */
 export function bump(s: PlaytestSession): void {
   checkSaveRoom(s);
   s.version++;
+}
+
+/** Keeps the choices for a rules game that still hold. */
+export function setRules(s: PlaytestSession, rules = s.ui.rules): void {
+  const held = currentRules(rules, s.frame);
+  if (held) s.ui.rules = held;
+  else delete s.ui.rules;
 }
 
 /** Applies one action as a save does; false when there is nothing to save.
@@ -25,6 +32,10 @@ export function applyChange(s: PlaytestSession, action: PlaytestAction, tokenCar
   const under = new Set(Object.values(s.frame.objects).flatMap((o) => o.covered ?? []));
   s.ui.selected = s.ui.selected.filter((id) => !!s.frame.objects[id] && !under.has(id));
   if (s.ui.pinned && !s.frame.objects[s.ui.pinned]) s.ui.pinned = null;
+  // A kept board says itself what its cards remember; one it can't say is asked about again.
+  if (action.type === "board" && s.ui.rules)
+    s.ui.rules = { ...s.ui.rules, remembered: {}, exiled_with: {}, adventure: Object.fromEntries(Object.entries(s.ui.rules.adventure).filter(([, on]) => !on)) };
+  setRules(s);
   bump(s);
   return true;
 }

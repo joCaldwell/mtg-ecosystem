@@ -5,7 +5,8 @@ import { playtestActions, type TableHost } from "../web/src/features/playtest/pl
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { fixAll, fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
-import { boardStart, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
+import { boardStart, dealtHandle, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
+import { recalled, toRemember } from "../web/src/features/playtest/rulesMemory.ts";
 import { keepBoard } from "../web/src/features/playtest/keepBoard.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { tableOffers } from "../web/src/features/playtest/tableOffers.ts";
@@ -895,6 +896,29 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   assert.deepEqual(tableRow(view)!.fixes.map((x) => x.label), ["You", "Opponent 1", "Opponent 3"], "a monarch who left passes it on");
 });
 
+/** A deck of these cards dealt to Opponent 1, the first two to its hand. */
+const dealt = (round: number, names: readonly string[]) => {
+  const all = names.map((name, n) => ({ handle: dealtHandle(1, 9, round, n), oracle_id: name, name }));
+  return { 1: { deck: { id: 9, name: "Elves" }, commanders: [], hand: all.slice(0, 2), library: all.slice(2) } };
+};
+test("a deck given to an opponent is dealt anew for each game, its left-out cards still out", () => {
+  const f = table([], {}, [opponent(1)]).session.frame, first = dealt(1, ["land", "walker", "land", "creature"]);
+  const choices = { ...NO_CHOICES, modes: { 1: "bot" as const }, deals: first, removed: new Set([first[1].hand[1]!.handle, first[1].library[0]!.handle]) };
+  const saved = toRemember(f, choices, undefined), next = dealt(2, ["walker", "land", "creature", "land"]);
+  assert.deepEqual(recalled(f, saved, first), choices);
+  assert.deepEqual([...recalled(f, saved, next).removed].sort(), [next[1].hand[0]!.handle, next[1].library[1]!.handle].sort());
+  assert.deepEqual(toRemember(f, recalled(f, saved, {}), saved), saved, "a deck not dealt yet is still remembered");
+});
+
+test("a card left out of a bot's dealt hand is replaced from the top of its library, and each row says whose card it is", () => {
+  const view = table([object("mine", "walker"), object("own", "land", { owner: 2, controller: 2 })], { hand: ["mine"], library: ["own"] }, [opponent(1), opponent(2, { deck: { id: 2, name: "Bot" } as never })]);
+  const deals = dealt(1, ["land", "walker", "sorcery", "creature"]), [, out] = deals[1].hand, choices = { ...NO_CHOICES, modes: { 1: "bot" as const }, deals };
+  const cardsOf = (removed: string[]) => { const { hand, library } = (boardStart(view.session, {}, { ...choices, removed: new Set(removed) }).seats[1] as any).playing; return [hand, library].map((zone) => zone.map((c: any) => c.oracle_id)); };
+  assert.deepEqual([cardsOf([out!.handle]), cardsOf([])], [[["land", "sorcery"], ["creature"]], [["land", "walker"], ["sorcery", "creature"]]]);
+  const rows = (picked: Parameters<typeof fixRows>[1]) => fixRows(view, picked, [out!.handle, "own", "mine"].map((card) => ({ at: { card }, code: "card_not_supported" })) as never).map((x) => x.from?.name);
+  assert.deepEqual([rows(choices), rows({ ...choices, modes: {} })], [[undefined, "Opponent 1, Elves", "Opponent 2, Bot"], [undefined, "Opponent 1", "Opponent 2"]], "with the deck once several bots have one");
+});
+
 test("a game's board goes back into the playtest: one just begun there and back is the same, and a played one keeps what it can and names the rest", () => {
   const { view, f } = midGame(), choices = { ...NO_CHOICES, removed: new Set(["spare"]), adventure: { trip: false } };
   Object.assign(f.objects, { heron: object("heron", "creature", { covered: ["king"], timestamp: 10 }), king: object("king", "walker", { role: "commander", cast_count: 1 }), z: object("z", "land"), y: object("y", "land") });
@@ -937,7 +961,8 @@ test("a game's board goes back into the playtest: one just begun there and back 
   assert.notEqual(keep(played).action.frame.objects.gold!.oracle_id, "treasure", "a token that became another of its name isn't the old card");
   assert.equal(at("heron").remembered.color, "R");
   at("heron").kind = { copy: { of: { card: { oracle_id: "walker" } }, card: "creature" } };
-  assert.equal(keep(played).action.frame.objects.heron!.remembered, undefined, "a card that chose as a copy comes back as itself, without the choice");
+  const { remembered, copied } = keep(played).action.frame.objects.heron!;
+  assert.deepEqual([remembered, copied], [undefined, "walker"], "a card that chose as a copy comes back as itself, without the choice, and says what it copied");
   assert.deepEqual(view, before);
 });
 
@@ -975,6 +1000,22 @@ test("Fix all makes every clear fix once, in one step, takes nothing twice, and 
   assert.deepEqual([rows.length, plan.rows, said], [13, 8, ["1 Test Creature: Remove from this game (gone)", "2 Treasure: Remove token (gone)", "1 Test Sorcery: Move to graveyard (gone)", "1 Test Sorcery: Clear effect", "1 Test Creature: Stop attacking"]]);
   assert.deepEqual([[...plan.choose(NO_CHOICES).removed], (plan.act as { actions: object[] }).actions], [["big"], [{ type: "effect-remove", ids: ["e"] }, { type: "remove-token", ids: ["t1"] }, { type: "remove-token", ids: ["t2"] }, { type: "move", ids: ["odd"], zone: "graveyard" },
     { type: "attack", ids: ["lone"], defender: null }]]);
+});
+
+test("a kept Clone is offered as a token copy of what it copied, or of a permanent it could have; Fix all leaves it", () => {
+  const view = table([object("clone", "clone", { copied: "walker" }), object("bear", "creature"), object("land", "land"), object("hidden", "creature", { face_down: true })], { battlefield: ["clone", "bear", "land", "hidden"] });
+  view.session.cards.clone = { oracle_id: "clone", name: "Clone", type_line: "Creature — Shapeshifter", oracle_text: "You may have this creature enter as a copy of any creature on the battlefield.", faces: [] };
+  const refusal = { at: { card: "clone" }, code: { would_die: { reason: "zero_toughness" } } } as never, row = () => fixRow(view, NO_CHOICES, refusal), labels = () => row().fixes.map((x) => x.label);
+  const rest = ["Move to graveyard", "Remove from this game"], [first] = row().fixes;
+  assert.deepEqual([labels(), first!.act, fixAll(view, [row()]).rows], [["Make it a token copy of Test Walker", ...rest], { type: "token-copy", id: "clone", oracle_id: "walker", face: 0 }, 0]);
+  Object.assign(view.session.frame.objects.clone!, { copied: "twoFaced", face: 1 });
+  const back = fixRow(view, NO_CHOICES, { at: { card: "clone" }, code: "status_not_allowed" } as never).fixes[0]!;
+  assert.deepEqual([back.label, back.act], ["Make it a token copy of Back", { type: "token-copy", id: "clone", oracle_id: "twoFaced", face: 1 }], "the side it copied");
+  view.session.frame.objects.clone!.face = 0;
+  delete view.session.frame.objects.clone!.copied;
+  assert.deepEqual(labels(), ["Make it a token copy of Test Creature", ...rest]);
+  view.session.frame.objects.clone!.role = "commander";
+  assert.deepEqual(labels(), rest.slice(0, 1), "a commander stays a card");
 });
 
 test("a remembered choice is picked from the engine's own answers, one card at a time, and sent only while it fits", () => {
