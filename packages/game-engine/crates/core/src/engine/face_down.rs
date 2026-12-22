@@ -17,21 +17,13 @@ static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
     ..face_down_definition().clone()
 });
 
-// CR 708.2: intern only listings in checked programs of this game's
-// cards. Scenario and catalog identity pin their order on recovery.
+// CR 708.2: intern only listings in checked programs of the cards with text
+// in this game. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
 fn listings(txn: &RulesTxn) -> &[Definition] {
     use mtg_contracts::kir::{Destination, FaceDownEntry, Node, Verb};
     txn.prepared.listings.get_or_init(|| {
-        let cards: BTreeSet<_> = txn
-            .prepared
-            .config
-            .cards
-            .iter()
-            .map(|c| &c.oracle_id)
-            .collect();
-        let programs = cards
-            .into_iter()
+        let programs = (txn.prepared.cards_with_text().into_iter())
             .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
             .flat_map(|root| std::iter::once(root).chain(root.back_face.as_deref()))
             .flat_map(Definition::face_programs);

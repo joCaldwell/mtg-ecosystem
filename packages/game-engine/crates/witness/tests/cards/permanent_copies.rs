@@ -4,7 +4,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
-const CACKLING_COUNTERPART: &str = record!("9e2adca5-f39c-4a09-bcce-8238ebac2c4a");
+pub(super) const CACKLING_COUNTERPART: &str = record!("9e2adca5-f39c-4a09-bcce-8238ebac2c4a");
 const BREEDING_POOL: &str = record!("20283c4a-f1f0-42f0-bc08-6da87474426b");
 const EXALTED_ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
 pub(super) const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
