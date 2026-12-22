@@ -120,8 +120,10 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
   // pairs first, so a land drop beside an identical land dying keeps both.
   // A copy of a spell names its original's card but is never that card: it
   // is made on the stack and ceases to exist there (CR 707.10, 707.10a).
+  // A card core names as going into a library is a new object if it shows again (CR 400.7).
+  const shelved = new Set(events.flatMap((e) => (e.kind === 'moved' && e.to.zone === 'library' && e.previous ? [e.previous] : [])));
   const options = new Map(arrived.filter((o) => !source.has(o) && !copy(o, view))
-    .map((o) => [o, [...free].filter((g) => !copy(g, before) && pairs(g, o))] as const));
+    .map((o) => [o, [...free].filter((g) => !copy(g, before) && !shelved.has(g.handle) && pairs(g, o))] as const));
   for (const [o, list] of [...options].sort(([, a], [, b]) => a.length - b.length)) {
     const from = list.find((g) => free.has(g));
     if (from) { free.delete(from); source.set(o, from); }

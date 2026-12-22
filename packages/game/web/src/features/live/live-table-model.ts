@@ -59,10 +59,11 @@ export type LocalState = { readonly picks: TableDraft; readonly armed: number | 
 export type DraftStep = { readonly picks: TableDraft; readonly focus: string | null; readonly armed: number | null };
 export type DraftState = DraftStep & { readonly identity: string; readonly past: readonly DraftStep[] };
 
+/** `pair` is core's only other pick with slot subjects: a target per player. */
 export const PAIR_WORDS = {
-  attack: { subject: 'Attack', partner: 'Attack', one: 'attacker', many: 'attackers' },
-  block: { subject: 'Block', partner: 'Block', one: 'block', many: 'blocks' },
-  pair: { subject: 'Choose', partner: 'Pair', one: 'pair', many: 'pairs' },
+  attack: { subject: 'Attack', partner: 'Attack', with: 'with', one: 'attacker', many: 'attackers' },
+  block: { subject: 'Block', partner: 'Block', with: 'with', one: 'block', many: 'blocks' },
+  pair: { subject: 'Choose', partner: 'Target', with: 'for', one: 'target', many: 'targets' },
 } as const;
 
 /** What a card or seat offers while pairing: with a creature armed, what it
@@ -74,7 +75,7 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
     const ends = armed.allowed.filter((end) => end.handle === id);
     const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
     if (ends.length && (picked || ends.some((end) => admitsTablePick(asked, state.picks, { slot: armed.slot, index: end.index }))))
-      return { label: `${words.partner} with ${armed.subject.label}`, short: words.partner, picked };
+      return { label: `${words.partner} ${words.with} ${armed.subject.label}`, short: words.partner, picked };
   }
   const slots = subjectSlots(pairing, id);
   if (!slots.length) return null;
@@ -134,13 +135,14 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
       // A copy's number ("Saproling · 2") stays where the name does not fit.
       const [name = '', copy] = partner.label.split(' · ');
       at(subject).marks.push({ key: `pair:${partner.index}`, short: pairing.role === 'block' ? 'Blocks' : '→', named: commanderShort(name), ...(copy ? { value: `· ${copy}` } : {}),
-        label: `${pairing.role === 'block' ? 'Will block' : 'Paired with'} ${partner.label}`, tone: 'accent' });
+        label: `${pairing.role === 'block' ? 'Will block' : 'Chose'} ${partner.label}`, tone: 'accent' });
     }
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
   }
   for (const [id, names] of into) {
-    const verb = pairing.role === 'attack' ? 'Attacked' : pairing.role === 'block' ? 'Blocked' : 'Paired';
-    at(id).marks.push({ key: 'paired', short: `${verb} ×${names.length}`, label: `${pairing.role === 'pair' ? verb : `Will be ${verb.toLowerCase()}`} by ${names.join(', ')}`, tone: 'bad' });
+    const verb = pairing.role === 'attack' ? 'Attacked' : 'Blocked';
+    at(id).marks.push({ key: 'paired', tone: 'bad', ...(pairing.role === 'pair' ? { short: 'Target', label: `Target for ${names.join(', ')}` }
+      : { short: `${verb} ×${names.length}`, label: `Will be ${verb.toLowerCase()} by ${names.join(', ')}` }) });
   }
   const card = (c: PlayCard): PlayCard => {
     const e = extra.get(c.id);

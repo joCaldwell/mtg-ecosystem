@@ -648,3 +648,10 @@ test('rounds keep counting passes around the table after the first player leaves
   assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.map((row) => [row.label, row.turns?.length]), [['Round 1', 3], ['Round 2', 2], ['Round 3', 1]]);
   assert.match(liveLogPanel(read(at(8, 1)), at(8, 1), metadata).totals.label, /round 3/, 'a log that starts mid-game says the round, not the engine turn');
 });
+
+test('a card shuffled away and drawn again is drawn, not returned to hand', () => {
+  const [was, now] = steps(view({ objects: [card('g', 'land', yard())] }), view({ objects: [card('n', 'land', hand())] }));
+  const out = lines(observeLog(null, 'match', [was!, { ...now!, events: [by('resolution'), { kind: 'moved', previous: 'g', from: yard(), to: { zone: 'library', owner: 0 } }, { kind: 'shuffled', player: 0 }, { kind: 'drawn', player: 0, count: '1' }] }])).join('\n');
+  assert.match(out, /Drew \[Plain Land\]/);
+  assert.doesNotMatch(out, /to hand/);
+});

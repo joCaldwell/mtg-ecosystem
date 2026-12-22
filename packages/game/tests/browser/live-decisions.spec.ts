@@ -277,6 +277,7 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
   test(`the ${mode} bar shows every control whole and apart`, async ({ page }) => {
     await host(page, mode);
     const bar = page.locator('[data-play-prompt] [data-play-keep], [data-play-opening-prompt] [data-play-keep]');
+    if (mode === 'number') await expect(bar.getByRole('status')).toContainText('3'); // the host's maximum
     for (const width of [1024, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => bar.evaluate((section) => {
