@@ -12,7 +12,7 @@ use mtg_contracts::mana_spend::Kept;
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One planned activation: `option` and `output` index the source's
 /// `ManaSource.options` and that option's `outputs` as last offered.
@@ -112,7 +112,8 @@ pub struct PaymentProgress {
     pub funding: Option<ManaCost>,
     /// Each planned source whose own mana cost is paid.
     pub funded: Vec<FundedSource>,
-    /// The mana still floating once the plan has paid.
+    /// The mana still floating once the plan has paid, except reserve mana
+    /// picked for a source that still waits: such a source isn't in `funded`.
     pub left: Vec<PaidMana>,
     /// Planned sources never activated, because the rest pays without them.
     pub idle: Vec<ObjectHandle>,
@@ -149,8 +150,10 @@ pub struct ManaUses {
     pub pays: Vec<CostPart>,
     /// It can pay into the own cost now waiting (`paid.funding`).
     pub funds: bool,
-    /// The parts of `pays` for which one click picks it: a tie, a side
-    /// effect or mana chosen on activation needs the menu.
+    /// The parts of `pays` for which one click picks it. A side effect, mana
+    /// chosen on activation or a tie needs the menu, but where any mana pays,
+    /// a tie that nothing visible can tell apart goes to a color not
+    /// otherwise owed.
     pub click: Vec<CostPart>,
 }
 
@@ -180,9 +183,16 @@ pub struct StagedPayment {
     pub uses: Vec<ManaUses>,
 }
 
-/// What an activation surely makes where that isn't just its listed output,
-/// by the source's candidate, the option and the output.
-pub type MadeMana = BTreeMap<(u32, u32, u32), Vec<Color>>;
+/// What core tells of the offered activations.
+#[derive(Clone, Debug, Default)]
+pub struct MadeMana {
+    /// What an activation surely makes where that isn't just its listed
+    /// output, by the source's candidate, the option and the output.
+    pub counted: BTreeMap<(u32, u32, u32), Vec<Color>>,
+    /// The candidates of sources whose choice of output nothing visible
+    /// reads, but for the symbols that its colors pay.
+    pub alike: BTreeSet<u32>,
+}
 
 /// CR 601.2h: the Spend answer when the unrestricted pool allows exactly
 /// one: each colored symbol takes its color, and the generic part takes
@@ -969,7 +979,10 @@ impl<'a> Staging<'a> {
         let funding = run.waiting.last().map(|top| unpicked(top, &run.lots));
         let mut floating = vec![];
         for (lot, left) in run.lots.iter().zip(left) {
-            add_row(&mut floating, lot, left);
+            // What is still picked for an own cost is for a waiting source.
+            if !matches!(lot.pick, Some(For::Own(_))) {
+                add_row(&mut floating, lot, left);
+            }
         }
         let progress = PaymentProgress {
             covered: run.covered(),
@@ -1183,7 +1196,7 @@ impl<'a> Staging<'a> {
         mana: &'a [Color],
     ) -> &'a [Color] {
         output
-            .and_then(|output| self.made.get(&(offer.candidate, option, output)))
+            .and_then(|output| self.made.counted.get(&(offer.candidate, option, output)))
             .map_or(mana, Vec::as_slice)
     }
 
@@ -1275,8 +1288,8 @@ impl<'a> Staging<'a> {
         }
     }
 
-    /// Every activation of each unstaged source.
-    fn choices(&self) -> impl Iterator<Item = Vec<(PlannedMana, Production<'a>)>> {
+    /// The candidate of each unstaged source, and its every activation.
+    fn choices(&self) -> impl Iterator<Item = (u32, Vec<(PlannedMana, Production<'a>)>)> {
         let unstaged = |object: &ObjectHandle| !self.staged.iter().any(|s| s.source == *object);
         (self.offers.iter())
             .filter(move |(object, _)| unstaged(object))
@@ -1307,7 +1320,7 @@ impl<'a> Staging<'a> {
                         }));
                     }
                 }
-                choices
+                (offer.candidate, choices)
             })
     }
 
@@ -1320,8 +1333,45 @@ impl<'a> Staging<'a> {
             |p: &Production<'_>| p.spendable() && (funding.is_none() || !p.option.restricted);
         let useful = |p: &Production<'_>| p.made.iter().any(|color| need.contains(color));
         (self.choices())
-            .filter_map(|choices| Some(choices[one_click(&choices, spendable, useful)?].0.clone()))
+            .filter_map(|(_, choices)| match best(&choices, spendable, useful)[..] {
+                [at] => Some(choices[at].0.clone()),
+                _ => None,
+            })
             .collect()
+    }
+
+    /// CR 107.4b: which of the tied activations of the source `candidate`
+    /// pays `part`, that any mana pays, when none can matter more than
+    /// another: the first whose colors aren't owed, else the first.
+    fn either(
+        &self,
+        candidate: u32,
+        choices: &[(PlannedMana, Production<'_>)],
+        tied: &[usize],
+        part: CostPart,
+    ) -> Option<usize> {
+        let made = |at: &usize| choices[*at].1.made;
+        let plain = |p: &Production<'_>| p.cost.is_none() && !p.option.restricted;
+        let first = tied.first()?;
+        let amount = Quantity::from(i64::try_from(made(first).len()).ok()?);
+        // A symbol takes one mana, and none may be left over.
+        let room = match part {
+            CostPart::Generic => {
+                (self.picks.cost.generic.clone()).min(self.picks.owed.generic.clone())
+            }
+            CostPart::Color(_) => 1.into(),
+        };
+        if self.slot(part) != CostPart::Generic
+            || !self.made.alike.contains(&candidate)
+            || amount > room
+            || !(tied.iter())
+                .all(|at| plain(&choices[*at].1) && made(at).len() == made(first).len())
+        {
+            return None;
+        }
+        let owed = &self.picks.cost.colored;
+        let spare = |at: &&usize| !made(at).iter().any(|color| owed.contains(color));
+        Some(*tied.iter().find(spare).unwrap_or(first))
     }
 
     /// What each activation of an unstaged source, and each kind of reserve
@@ -1344,11 +1394,16 @@ impl<'a> Staging<'a> {
             funding.is_some_and(|due| !due.generic.is_zero() || due.colored.contains(color))
         };
         let mut uses = vec![];
-        for choices in self.choices() {
+        for (candidate, choices) in self.choices() {
             let mut click = vec![vec![]; choices.len()];
             for part in &parts {
                 let useful = |p: &Production<'_>| p.made.iter().any(|color| pays(color, *part));
-                if let Some(at) = one_click(&choices, |p| p.spendable(), useful)
+                let tied = best(&choices, |p| p.spendable(), useful);
+                let at = match tied[..] {
+                    [at] => Some(at),
+                    _ => self.either(candidate, &choices, &tied, *part),
+                };
+                if let Some(at) = at
                     && useful(&choices[at].1)
                 {
                     click[at].push(*part);
@@ -1392,26 +1447,28 @@ impl<'a> Staging<'a> {
     }
 }
 
-/// The best of a source's choices, when it is spendable, does no harm and is
-/// better than any other: useful first, then without side effects, then
-/// without a cost or restriction.
-fn one_click(
+/// The best of a source's choices, when they are spendable and do no harm:
+/// useful first, then without side effects, then without a cost or
+/// restriction. One click needs just one, or a tie that nothing breaks.
+fn best(
     choices: &[(PlannedMana, Production<'_>)],
     spendable: impl Fn(&Production<'_>) -> bool,
     useful: impl Fn(&Production<'_>) -> bool,
-) -> Option<usize> {
+) -> Vec<usize> {
     let rank = |p: &Production<'_>| {
         let useful = spendable(p) && useful(p);
         let plain = p.cost.is_none() && !p.option.restricted;
         (!useful, p.harmful(), !plain)
     };
-    let (at, (_, best)) = (choices.iter().enumerate()).min_by_key(|(_, (_, p))| rank(p))?;
-    let alone = choices
-        .iter()
-        .filter(|(_, p)| rank(p) == rank(best))
-        .count()
-        == 1;
-    (alone && spendable(best) && !best.harmful() && !best.made.is_empty()).then_some(at)
+    let least = choices.iter().map(|(_, p)| rank(p)).min();
+    let tied = (choices.iter().enumerate()).filter(|(_, (_, p))| Some(rank(p)) == least);
+    let fits = |p: &Production<'_>| spendable(p) && !p.harmful() && !p.made.is_empty();
+    let tied: Vec<_> = tied.map(|(at, (_, p))| (at, fits(p))).collect();
+    if tied.iter().all(|(_, fits)| *fits) {
+        tied.into_iter().map(|(at, _)| at).collect()
+    } else {
+        vec![]
+    }
 }
 
 /// The owed symbols as they are paid: what pays each, or its color.

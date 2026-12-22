@@ -4,7 +4,8 @@
 use crate::{
     Definition, FaceLayout, FunctioningZone, TriggeredAbility,
     kir::{
-        Amount, Destination, EventPattern, HistoryWindow, SetExpr, StaticRule, TapCost, Until, Verb,
+        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryWindow, SetExpr,
+        StaticRule, TapCost, Until, Verb,
     },
 };
 use crate::{
@@ -109,6 +110,17 @@ fn reads_its_own_event(ability: &TriggeredAbility) -> bool {
         Some(EventPattern::Cast { .. }) => true,
         _ => false,
     }
+}
+
+/// CR 601.2h, 702.44a: whether a rule in `value`, an ability or a whole card,
+/// reads which colors of mana were spent.
+pub fn reads_colors_spent(value: &impl Serialize) -> bool {
+    let value = json(value);
+    let spent = json(&HistoryField::ManaSpent { color: None });
+    has_form(&value, "aggregate", &HistoryAggregate::Colors {})
+        || any_object(&value, &|object| {
+            object.get("field") == spent.get("field") && object.contains_key("color")
+        })
 }
 
 fn json(value: &impl Serialize) -> Value {
