@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; short?: boolean; modes?: string[]; many?: number; nothing?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; short?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -82,6 +82,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
   // The first attacker stands on the battlefield, where its attack requirement's mark shows.
+  // Thirty cards in hand, the fixture's own repeated: each shows only a strip.
+  if (options.full) read.state.observation.view.objects.push(...Array.from({ length: 30 - hand.length }, (_, i) => ({ ...structuredClone(hand[i % hand.length]!), handle: `full-${i}` })));
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
@@ -457,6 +459,21 @@ test('a played land shows on the battlefield before core answers', async ({ page
   // The host never consumes, so only the optimistic overlay can move it.
   await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
   await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
+});
+
+test('in a full hand the card under the pointer is the one whose strip it is on', async ({ page }) => {
+  await host(page, 'priority', { full: true });
+  const hand = page.getByRole('group', { name: /^Hand, 30 cards/ });
+  const cards = hand.locator('[data-play-card]');
+  await expect(cards).toHaveCount(30);
+  await settled(page);
+  // Left to right: the card just pointed at is raised over the next one's strip.
+  for (const i of [3, 4, 5]) {
+    const id = (await cards.nth(i).getAttribute('data-play-id'))!;
+    const box = (await cards.nth(i).boundingBox())!, x = box.x + 4, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-play-card]')?.getAttribute('data-play-id'), [x, y])).toBe(id);
+  }
 });
 
 test('A hand card drags by pointer: Esc cancels, a drop reorders the hand, the land drops onto the field before the host answers', async ({ page }) => {
