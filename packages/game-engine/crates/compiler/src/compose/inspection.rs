@@ -382,7 +382,8 @@ fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
 }
 
 /// Whether `node` moves the cards `chosen` binds into a hidden zone
-/// (CR 400.2).
+/// (CR 400.2). The rest, which the choice left where they were, may stay in
+/// their library.
 fn hides(chosen: u32, node: &Node) -> bool {
     use kir::Destination as D;
     node.any_along(kir::Edges::BODIES, &mut |node| {
@@ -396,8 +397,9 @@ fn hides(chosen: u32, node: &Node) -> bool {
                     | D::OwnerLibraryBottomRandom
                     | D::OwnerLibraryShuffled
                     | D::OneTappedRestOwnerHand,
-                ..
-            })
+                what,
+            }) if !matches!(what, kir::SetExpr::Revealed { var, except, .. }
+                if *var != chosen && *except == Some(chosen))
         ) && kir::bound_reads(node).is_none_or(|reads| reads.contains(&chosen))
     })
 }

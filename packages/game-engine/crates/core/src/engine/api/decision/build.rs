@@ -630,8 +630,10 @@ fn beginning_candidates(
         if priority && (hand || command || graveyard || exile || library_top) {
             let root = txn.card_definition(id.card)?;
             cached_root = Some(root);
-            let check_graveyard_grants = graveyard
-                && (has_external_play_permissions
+            let resolved_grants = exile && !txn.state.rules.effects.is_empty();
+            let check_grants = (graveyard || resolved_grants)
+                && (resolved_grants
+                    || has_external_play_permissions
                     || root.static_abilities.iter().any(|a| {
                         a.functioning_zone == FunctioningZone::Graveyard
                             && matches!(
@@ -655,8 +657,8 @@ fn beginning_candidates(
                 {
                     actions.push(Action::cast(id, face));
                 }
-                if check_graveyard_grants {
-                    for source in txn.graveyard_cast_choices(player, obj, face)? {
+                if check_grants {
+                    for source in txn.granted_cast_choices(player, obj, face)? {
                         actions.push(Action::CastGranted {
                             card: id,
                             face: face.into(),

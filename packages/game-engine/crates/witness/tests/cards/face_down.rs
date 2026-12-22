@@ -20,6 +20,10 @@ const SCROLL: &str = record!("c15c13d2-8db9-4801-a1f0-f087f2551c92");
 const AMALGAM: &str = record!("f60cd1d8-eeb6-41a3-af32-3e2a54937ca2");
 const WEAPON: &str = record!("104565b1-2db8-4c01-ae3d-14087768be45");
 const PIPES: &str = record!("1b8870fd-2d8a-42af-8173-b747d8d4c04f");
+const GONTI: &str = record!("d5be0ff6-39d9-4f9f-a028-e62dc38463f2");
+const EXTRACT: &str = record!("5c30a92b-2e88-4e66-b0a5-fa05304136e7");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const BIOMASS: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
 
 fn seen(view: &Observation, zone: Zone) -> VisibleObject {
     let rows: Vec<_> = view
@@ -423,5 +427,43 @@ fn manifest_from_a_hand_or_another_library() {
         &mut g,
         "play 0 pay=1..=5 prio; choice; pickc 6; choice; restore; pickc 8; settle; \
          chk face_down 6=y; chk face_down 8=y; chk zone 7=G0; chk zone 9=G0; chk hand 0=2; chk lib 0=0",
+    );
+}
+
+#[test]
+fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
+    // CR 406.3, 609.4b: the looker keeps looking after the source leaves, the
+    // owner never may, and {G}{G} is paid with other colors.
+    let mut g = hidden_from_the_table(
+        &[GONTI],
+        "any; 0H Gonti, Lord of Luxury; 0B Swamp*6; 0B Mountain; 0H Lightning Bolt; 1L {a}; 1L {b}; 1L Island*3",
+        ["Grizzly Bears", "Forest"],
+        "play 0 pay=1..=4 prio; to_choice; t p1; choice; chk private 0=4; restore; pickc 9; settle; \
+         play 8 t=0 pay=7; chk zone 0=G0; chk zone 9=E; chk zone 10=L1; recover",
+    );
+    exec(&mut g, "restore");
+    let looked = [0, 1].map(|seat| seen(&g.observe_seat(seat), Zone::Exile).oracle_id);
+    assert!(!looked[0].is_empty() && looked[1].is_empty());
+    exec(
+        &mut g,
+        "to_main 1; chk can_cast 9=n; to_main 0; cast 9; pay 5,6; settle; chk zone 9=B; chk ctrl 9=0; recover",
+    );
+
+    // CR 107.3b, 118.9: a free cast asks for neither X nor hybrid colors.
+    let mut g = hidden_from_the_table(
+        &[EXTRACT, BIOMASS, TWINCAST],
+        "any; empty; 0H Extract Power; 0B Island*6; 0B Grizzly Bears; 0L Forest; 1L Biomass Mutation; 2L {a}; 3L {b}; 0H Twincast; 0B Island*2",
+        ["Lightning Bolt", "Unsummon"],
+        "play 0 pay=1..=6; chk exile=4; recover",
+    );
+    exec(
+        &mut g,
+        "land 8; req; chk zone 8=B; cast 9; req; chk stack=1; recover",
+    );
+    reject_forged(&g, |s| s["stack"][0]["x"] = "3".into(), "announces no X");
+    // CR 707.10: a copy has the same X, and no hybrid choice to repeat.
+    exec(
+        &mut g,
+        "cast 12; t s0; pay 13,14; pass 4; req; chk stack=2; recover; settle; chk zone 7=G0; chk zone 9=G1; chk exile=2",
     );
 }

@@ -11,12 +11,11 @@ pub(super) fn alternative_cost_in_zone<'d>(
     zone: Zone,
     permission: Option<&casting::PlayPermissionId>,
 ) -> Option<&'d OptionalCostDeclaration> {
-    let granted = permission.is_some_and(|id| {
-        txn.permission_cost(id)
-            .is_none_or(|cost| cost.alternative.is_none())
-    });
+    let own = (permission.and_then(|id| txn.permission_cost(id)))
+        .is_some_and(|cost| cost.alternative.is_some());
     if matches!(zone, Zone::Hand { .. } | Zone::Command { .. })
-        || ((zone == Zone::Exile || granted)
+        || ((zone == Zone::Exile || permission.is_some())
+            && !own
             && definition.alternative_cost.as_ref().is_some_and(|cost| {
                 cost.identity == mtg_contracts::SPECTACLE_COST
                     || definition.alternative_spell.is_some()

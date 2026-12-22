@@ -433,6 +433,9 @@ export interface PlayPlace {
   readonly seat?: string;
   /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
   readonly card?: string;
+  /** The pointer is on that card's left or right edge, not its middle: a host
+   * may leave the drop to the lane, which places the cards beside it. */
+  readonly edge?: boolean;
   /** The drop lands in the zone's own order (the Gallery): its cards reorder. */
   readonly ordered?: boolean;
 }
