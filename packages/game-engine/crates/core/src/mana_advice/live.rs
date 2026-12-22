@@ -464,7 +464,12 @@ pub fn starves_taps(
 
 /// Whether a static of the permanent's own may start or stop changing it.
 fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
-    let changes = |effect: &_| matches!(effect, StaticEffect::Continuous { affects: Scope::Source, condition, .. } if condition.is_some());
+    let changes = |effect: &StaticEffect| match effect {
+        StaticEffect::Continuous {
+            affects, condition, ..
+        } => *affects == Scope::Source && condition.is_some(),
+        _ => false,
+    };
     !no_mana_text(object)
         && object_rows(catalog, object).is_none_or(|rows| {
             (rows.possible()).any(|rows| rows.statics.iter().any(|row| changes(&row.effect)))
@@ -556,6 +561,13 @@ fn plan(
     // CR 609.4b: under `any_mana` every tap is a generic credit, so offer
     // only taps that fit the owed symbols together.
     let joint = decision.shape.joint_taps();
+    // CR 611.2b: what the payment still needs of the seat's own picks must stay.
+    let mut held_picks = false;
+    if picked.is_some_and(|picked| !picked.debts.is_empty()) {
+        for (source, _) in &offered.picked {
+            held_picks |= taps_for_mana.held_by_departing(objects.get(&source.0)?.1, work)?;
+        }
+    }
     for payer in tap_payers {
         let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
         else {
@@ -565,7 +577,7 @@ fn plan(
         // CR 601.2h: a payer is tapped only after the mana window.
         let held = taps_for_mana.held_by_departing(object, work)?;
         if reserved.contains(&payer.candidate) {
-            proved.retain(|source| !held || !source.sacrifices);
+            held_picks |= held;
             continue;
         }
         if held {
@@ -622,6 +634,12 @@ fn plan(
                 harm: false,
             });
         }
+    }
+    if held_picks {
+        if !departed.is_empty() {
+            return None;
+        }
+        proved.retain(|source| !source.sacrifices);
     }
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);

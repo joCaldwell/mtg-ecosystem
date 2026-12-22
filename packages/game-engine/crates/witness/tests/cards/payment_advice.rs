@@ -273,7 +273,17 @@ fn payment_advice_pays_what_it_names() {
         record!("90b540ab-b05a-4d29-b896-7ff5da0b101d"),
         record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
     ];
-    let lotus_ring = record!("ca4d3d27-ea3a-44ac-96e9-b52b563129f8");
+    let ring = [
+        record!("ca4d3d27-ea3a-44ac-96e9-b52b563129f8"),
+        record!("a32b8502-7427-48a5-a880-14516ff2fe77"),
+        record!("91d01119-9b3e-4629-8cf0-bbca2c19a7cc"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+        record!("a972630e-651e-439d-9412-5be50da9b934"),
+        record!("a5ec7ccd-d1fe-4ca6-b019-d4616c233771"),
+        record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
+        THINK_TWICE,
+    ];
     for (cards, board, steps, after) in [
         (
             &[
@@ -634,13 +644,7 @@ fn payment_advice_pays_what_it_names() {
         ),
         (
             // CR 611.2b: the stolen Sol Ring goes home once the Thief is sacrificed.
-            &[
-                record!("a32b8502-7427-48a5-a880-14516ff2fe77"),
-                record!("91d01119-9b3e-4629-8cf0-bbca2c19a7cc"),
-                lotus_ring,
-                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
-                record!("6ad8011d-3471-4369-9d68-b264cc027487"),
-            ][..],
+            &ring[..],
             "any; 0H Master Thief; 0H Rampaging Ceratops; 0B Lotus Ring; 0B Lotus Petal*7; 1B Sol Ring",
             "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; \
              act 2; t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; \
@@ -656,7 +660,7 @@ fn payment_advice_pays_what_it_names() {
         ),
         (
             // CR 302.6: only the Elves' mana needs haste.
-            &[record!("a972630e-651e-439d-9412-5be50da9b934"), lotus_ring][..],
+            &ring[..],
             "any; 0H Llanowar Elves; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Lotus Ring; 0B Forest*6",
             "play 0 pay=4; use 3 t=0 pay=5,6,7; cast 1",
             "chk tap 0=n",
@@ -753,16 +757,40 @@ fn payment_advice_pays_what_it_names() {
             Some(starved)
         );
     }
-    // CR 118.3: what a picked sacrifice changes may leave escalate nothing to tap.
-    let board = "any; 0H Collective Effort; 0B Grizzly Bears; 0B Wild Cantor; 0B Plains*2; 1B Colossal Dreadmaw; 1B Glorious Anthem";
-    let mut g = setup(&chosen_tap, board);
-    exec(&mut g, "cast 0; mode 0,1; t 5 | 6");
-    let view = read(&mut g, 0);
-    let mut pick = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
-    pick.pays = Some(mtg_core::CostPart::Generic);
-    let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
-    let staging = mtg_core::Staging::new(d, std::slice::from_ref(&pick), &[], None, &made).unwrap();
-    assert_eq!(advice_around(&g.prepared.catalog, &view, &staging), None);
+    for (cards, board, steps, n, part) in [
+        // CR 118.3: what a picked sacrifice changes may leave escalate nothing to tap.
+        (
+            &chosen_tap[..],
+            "any; 0H Collective Effort; 0B Grizzly Bears; 0B Wild Cantor; 0B Plains*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+            "cast 0; mode 0,1; t 5 | 6",
+            2,
+            mtg_core::CostPart::Generic,
+        ),
+        // CR 611.2b: the Thief can't be sacrificed to fund the Signet it holds.
+        (
+            &ring[..],
+            "any; 0H Master Thief; 0H Think Twice; 0B Lotus Ring; 0B Lotus Petal*7; 1B Izzet Signet",
+            "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; \
+             act 2; t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; \
+             to_turn 0; to_main 0; cast 1",
+            10,
+            mtg_core::CostPart::Color(Color::U),
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        exec(&mut g, steps);
+        let view = read(&mut g, 0);
+        let mut pick = step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0));
+        pick.pays = Some(part);
+        let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
+        let staging =
+            mtg_core::Staging::new(d, std::slice::from_ref(&pick), &[], None, &made).unwrap();
+        assert_eq!(
+            advice_around(&g.prepared.catalog, &view, &staging),
+            None,
+            "{board}"
+        );
+    }
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
     // seat's to pick.
     for life in [1, 2] {
@@ -793,6 +821,12 @@ fn payment_advice_pays_what_it_names() {
             ][..],
             "any; life 0=4; 0H Palace Guard; 0B Caves of Koilos; 0B Raucous Audience; 0B Soul of Eternity",
             "cast 0; req",
+        ),
+        (
+            // CR 302.6: the Steward would take the Elves' haste along.
+            &ring[..],
+            "any; 0B Bloodsworn Steward; 0C! Llanowar Elves; 0B Lotus Ring; 0B Forest*5; 0H Rampaging Ceratops",
+            "play 1 pay=6; use 2 t=0 pay=3,4,5; cast 8; req",
         ),
         // CR 118.3: only a creature could pay, or the last one made mana.
         (

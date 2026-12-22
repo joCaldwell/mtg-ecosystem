@@ -117,7 +117,8 @@ pub(crate) fn static_interference(
                     | Change::RemoveKeywords { keywords }
                     | Change::ForbidKeywords { keywords } => {
                         charge(keywords.len())?;
-                        reaches_source
+                        // CR 611.3a: a sacrificed holder takes its haste along.
+                        (reaches_source || holder == Holder::Source { leaves: true })
                             && board.haste_matters
                             && keywords.contains(&KeywordAbility::Haste)
                     }
