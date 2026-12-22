@@ -2,9 +2,9 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    AbilityRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work, active_face,
-    add_mana, definition_faces, departure_stable, granted_ability, kept_for, no_mana_text,
-    object_rows, possible_ability_loss,
+    AbilityRows, ObjectRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work,
+    active_face, add_mana, definition_faces, departure_stable, granted_ability, granted_mana,
+    kept_for, no_mana_text, object_rows, possible_ability_loss,
 };
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
@@ -12,9 +12,8 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, Change, EventChange, EventPattern, GrantedAbility, Pred, ProducedType, Ref,
-    ReplacedEvent, Replacement, SpellAbilityGrant, SpellRuleGift, StaticEffect, StaticRule, Verb,
-    ZoneExpr,
+    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement,
+    SpellAbilityGrant, SpellRuleGift, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
@@ -296,10 +295,13 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
             }
         }
     }
-    if !counted.is_empty()
-        && !stable_production(&taps_for_mana, &taps_for_mana.leaving(&offers), false, work)?
-    {
-        return None;
+    if !counted.is_empty() {
+        let unsteady = unsteady_sources(&taps_for_mana, &offers, false, work)?;
+        for (_, object, offer) in &offers {
+            if unsteady.contains(&object.handle.0) {
+                counted.retain(|(candidate, ..), _| *candidate != offer.candidate);
+            }
+        }
     }
     let alike = (taps_for_mana.alike(&tapping, work)).unwrap_or_default();
     Some(MadeMana { counted, alike })
@@ -462,14 +464,16 @@ fn plan(
     }
     // What a picked sacrifice takes is gone before a later source counts it.
     proved.retain(|source| departed.is_empty() || !source.counts_departing);
-    let leaving = taps_for_mana.leaving(&offers);
     if proved.is_empty() || counters && !proved.iter().any(|source| source.removes_counters) {
         return Some(None);
     }
     // Production that taps can change is no steadier once counters move.
-    if !stable_production(&taps_for_mana, &leaving, counters || counters_removed, work)? {
+    let unsteady = unsteady_sources(&taps_for_mana, &offers, counters || counters_removed, work)?;
+    if (offered.picked.iter()).any(|(source, _)| unsteady.contains(&source.0)) {
         return None;
     }
+    // A creature tapped to pay (CR 702.51a) uses no mana ability.
+    proved.retain(|source| source.offer.is_none() || !unsteady.contains(&source.handle.0));
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
     for bucket in &pool.restricted {
         scoped_mana
@@ -1464,6 +1468,36 @@ impl<'a> ManaTaps<'a> {
             .collect()
     }
 
+    /// The offered sources with a mana ability that may read power or
+    /// toughness. CR 106.7: one that adds what lands could produce does once
+    /// some land's ability does.
+    fn power_readers(&self, offers: &[Offer<'a>], work: &mut Work) -> Option<BTreeSet<&'a String>> {
+        let Self { catalog, view, .. } = self;
+        let mut readers = BTreeSet::new();
+        for (_, object, _) in offers {
+            work.charge(1)?;
+            let rows = object_rows(catalog, object);
+            let printed = (rows.iter().flat_map(ObjectRows::possible)).flat_map(|rows| rows.mana);
+            let mut abilities = printed.chain(granted_mana(catalog, object).map(|(_, a)| a));
+            let mut reads = reads_power(catalog, object);
+            if !reads
+                && abilities
+                    .any(|a| matches!(a.production, ManaProduction::LandsCouldProduce { .. }))
+            {
+                work.charge(view.objects.len())?;
+                reads = (view.objects.iter().filter(|o| o.zone == Zone::Battlefield))
+                    .filter(|o| {
+                        (o.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Land))
+                    })
+                    .any(|land| reads_power(catalog, land));
+            }
+            if reads {
+                readers.insert(&object.handle.0);
+            }
+        }
+        Some(readers)
+    }
+
     /// Whether a departing object other than `except` may match `filter` on
     /// the battlefield, read for `you`; for `None`, may count for devotion.
     fn may_leave(
@@ -1755,15 +1789,19 @@ fn emblem_rows<'a>(
     Some(rows)
 }
 
-/// `offered` holds each offered source and whether an option sacrifices it.
-fn stable_production(
-    taps_for_mana: &ManaTaps<'_>,
-    offered: &BTreeMap<&String, bool>,
+/// The offered sources whose mana may change before the payment ends because
+/// power may: those that read it. `None` when any other source's may.
+/// CR 605.3b, 608.2h, 611.3a: each mana ability reads the board as it resolves.
+fn unsteady_sources<'a>(
+    taps_for_mana: &ManaTaps<'a>,
+    offers: &[Offer<'a>],
     counters: bool,
     work: &mut Work,
-) -> Option<bool> {
+) -> Option<BTreeSet<&'a String>> {
     let ManaTaps { catalog, view, .. } = *taps_for_mana;
     let emblems = emblem_rows(catalog, view, work)?;
+    let offered = taps_for_mana.leaving(offers);
+    let mut readers = taps_for_mana.power_readers(offers, work)?;
     let mut board = board_reads(catalog, view, &emblems, work)?;
     // CR 122.1: a counter may be a source's cost.
     board.counters_move |= counters;
@@ -1773,10 +1811,22 @@ fn stable_production(
             && !object.attack_ready
             && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
     });
-    for rows in &emblems {
-        if rows_interfere(taps_for_mana, rows, None, Holder::Stays, board, work)? {
-            return Some(false);
+    let mut power_moves = false;
+    let mut judge = |rows: &AbilityRows<'_>, object, holder, work: &mut Work| {
+        if rows_interfere(taps_for_mana, rows, object, holder, board, work)? {
+            return None;
         }
+        if !readers.is_empty() && !power_moves {
+            let board = BoardReads {
+                reads_pt: true,
+                ..board
+            };
+            power_moves = rows_interfere(taps_for_mana, rows, object, holder, board, work)?;
+        }
+        Some(())
+    };
+    for rows in &emblems {
+        judge(rows, None, Holder::Stays, work)?;
     }
     for object in &view.objects {
         work.charge(1)?;
@@ -1792,25 +1842,26 @@ fn stable_production(
                 None => Holder::Stays,
             };
             for rows in object_rows(catalog, object)?.possible() {
-                if rows_interfere(taps_for_mana, &rows, Some(object), holder, board, work)? {
-                    return Some(false);
-                }
+                judge(&rows, Some(object), holder, work)?;
             }
         }
         for grant in &object.granted_abilities {
             work.charge(1)?;
             if grant.mana_tap_trigger && object.zone != Zone::Battlefield {
-                return Some(false);
+                return None;
             }
         }
     }
     for effect in &view.effects {
         work.charge(1)?;
         if effect.tap_unstable_ban {
-            return Some(false);
+            return None;
         }
     }
-    Some(true)
+    if !power_moves {
+        readers.clear();
+    }
+    Some(readers)
 }
 
 /// Whether an ability of one holder can change production mid-payment. An
@@ -1860,8 +1911,19 @@ fn rows_interfere(
     Some(false)
 }
 
-/// What the seat's view lets a payment change: whether any mana ability
-/// there reads power or toughness, and whether anything can put counters.
+/// Whether a mana ability of the object, printed or granted, may read power
+/// or toughness. Text that can't be read may. No ability a copy gains is a
+/// mana ability.
+fn reads_power(catalog: &Catalog, object: &VisibleObject) -> bool {
+    (object.granted_abilities.iter()).any(|grant| grant.mana_reads_pt)
+        || !no_mana_text(object)
+            && object_rows(catalog, object).is_none_or(|rows| {
+                (rows.possible()).any(|rows| rows.mana.iter().any(mana_reads_pt))
+            })
+}
+
+/// What the seat's view lets a payment change: whether anything can put
+/// counters. Which sources read power is [`ManaTaps::power_readers`]' to say.
 fn board_reads(
     catalog: &Catalog,
     view: &PermittedView,
@@ -1880,10 +1942,6 @@ fn board_reads(
                 rows_read(&rows, &mut board, work)?;
             }
         }
-        board.reads_pt |= object
-            .granted_abilities
-            .iter()
-            .any(|grant| grant.mana_reads_pt);
     }
     // CR 615.5: the view doesn't say whether a shield's follow-up puts
     // counters, so any shield may.
@@ -1894,19 +1952,11 @@ fn board_reads(
     Some(board)
 }
 
-/// Adds what one holder's abilities read or can put counters with.
+/// Adds whether one holder's abilities can put counters.
 fn rows_read(rows: &AbilityRows<'_>, board: &mut BoardReads, work: &mut Work) -> Option<()> {
-    board.reads_pt |= rows.mana.iter().any(mana_reads_pt);
     for ability in rows.statics {
         work.charge(1)?;
         board.counters_move |= damage_moves_counters(&ability.effect);
-        if let StaticEffect::Continuous { changes, .. } = &ability.effect {
-            board.reads_pt |= changes.iter().any(|change| {
-                matches!(change, Change::GrantAbility {
-                    ability: GrantedAbility::Mana(mana)
-                } if mana_reads_pt(mana))
-            });
-        }
     }
     Some(())
 }
