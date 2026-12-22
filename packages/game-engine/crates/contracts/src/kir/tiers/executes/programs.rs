@@ -139,7 +139,8 @@ pub(super) fn validate_program(
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
-        || p.instructions.is_empty()
+        // CR 608.2: a spell with only casting keywords resolves doing nothing.
+        || p.instructions.is_empty() && !(context == Context::Spell && !modal && p.targets.is_empty())
         || !spell_costs(p, context)
         // CR 602.5d: only an activated ability may carry sorcery timing.
         || (context == Context::Triggered && p.timing != SpellTiming::Instant)

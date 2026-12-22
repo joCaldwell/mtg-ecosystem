@@ -19,6 +19,10 @@ const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 const ANGELIC_DESTINY: &str = record!("8ba36878-0816-44c7-b543-8ebfc28c2ecd");
 const RIVER_KELPIE: &str = record!("ef5c93ae-91e0-4edb-b8a3-1171a3694bb8");
+const GOD_ETERNAL_OKETRA: &str = record!("3b03358d-f87e-4939-afc9-5ee3f044146a");
+const MURDEROUS_RIDER: &str = record!("1080c5b5-6651-4c6a-93e6-099fbe389e26");
+const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+const DREAMTAIL_HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
 
 #[test]
 fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
@@ -148,6 +152,27 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0H Fungal Fortitude; 0H Lightning Bolt; 0B Forest; 0B Swamp; 0B Mountain; 1B! Isamaru, Hound of Konda; libs Island*6",
             "play 0 t=5 pay=2,3 check; play 1 t=5 pay=4 prio; choice; flag cmd; settle",
             "zone 5=C1",
+        ),
+        (
+            "an exiled God goes third from the top of its owner's library, and a dead one stays if declined (CR 400.7e, 401.7)",
+            &[GOD_ETERNAL_OKETRA, SWORDS],
+            "0B God-Eternal Oketra; 1B God-Eternal Oketra; 0H Murder; 0H Swords to Plowshares; 0B Swamp*3; 0B Plains; libs Island*4",
+            "play 3 t=0 pay=7 prio; choice; opt y; settle; play 2 t=1 pay=4,5,6 prio; choice; opt n; settle",
+            "lib_order 0=8,9,0,10,11; zone 1=G1",
+        ),
+        (
+            "a dead merged God's cards go there together in their owner's order (CR 401.4, 731.3c)",
+            &[GOD_ETERNAL_OKETRA, DREAMTAIL_HERON],
+            "any; 0H Dreamtail Heron; 0H Murder; 0B God-Eternal Oketra; 0B Island*4; 0B Swamp*3; libs Island*4",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7..=9; choice; order 0,1; choice; opt y; choice; chk reason=0:OrderLibraryTop; orderc 2,0; settle",
+            "lib_order 0=11,12,2,0,13",
+        ),
+        (
+            "a dead merged Rider's cards go on the bottom in their owner's order, across restore (CR 401.4, 731.3c)",
+            &[MURDEROUS_RIDER, DREAMTAIL_HERON],
+            "any; 0H Dreamtail Heron; 0H Murder; 0B Murderous Rider; 0B Island*4; 0B Swamp*3; libs Island*3",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7..=9; choice; order 0,1; choice; chk reason=0:OrderLibraryBottom; restore; orderc 2,0; settle",
+            "lib_order 0=11,12,2,0",
         ),
     ]);
 

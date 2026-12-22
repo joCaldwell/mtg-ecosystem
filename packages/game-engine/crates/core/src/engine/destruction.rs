@@ -358,7 +358,7 @@ fn departs(event: &ProposedEvent, permanent: ObjectId) -> bool {
         ProposedEvent::DestroyPermanent { object }
         | ProposedEvent::StateBasedGraveyard { object, .. }
         | ProposedEvent::Sacrifice { object, .. }
-        | ProposedEvent::PutOnTopOwnerLibrary { object }
+        | ProposedEvent::PutInOwnerLibrary { object, .. }
         | ProposedEvent::CeaseToken { object } => *object == permanent,
         ProposedEvent::Move {
             object,

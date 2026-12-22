@@ -135,7 +135,22 @@ pub struct BoardPermanent {
     /// ability that reads the choice does nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nothing_chosen: bool,
+    /// CR 731.2: the cards and tokens under this one, topmost first. This
+    /// row is the top one, with everything the one permanent has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<BoardComponent>,
     pub unexplained: Vec<UnexplainedFact>,
+}
+
+/// A card or token a permanent's topmost one covers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardComponent {
+    pub handle: BoardHandle,
+    pub kind: BoardPermanentKind,
+    pub owner: PlayerId,
+    pub back_face: bool,
+    pub face_down: Option<BoardFaceDown>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -320,6 +335,9 @@ pub enum BoardRefusalCode {
     RemembersNamedCard,
     RemembersEffect,
     CopyNotLoaded,
+    /// CR 702.140a: no game merges this card with the others it is with:
+    /// all but one were mutating spells with that one's owner.
+    CannotMerge,
     TokenNotLoaded,
     TokenSizeUnknown,
     TooManyTokens,
@@ -382,10 +400,6 @@ pub enum DropKind {
     FaceDownKind,
     /// It is not quite what it copies, or stops being a copy.
     CopiedValues,
-    /// CR 731.2: a card under the one listed.
-    MergedCards,
-    /// The casts and damage of a commander that is under another card.
-    CommanderRecord,
     Emblem,
     AddedPhase,
     /// Mana with a limit on its use, or that a step's end doesn't empty.

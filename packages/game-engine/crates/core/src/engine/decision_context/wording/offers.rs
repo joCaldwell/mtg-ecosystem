@@ -45,6 +45,13 @@ pub(super) fn destination(to: &Destination) -> &'static str {
         OwnerHand => "Put into hand",
         OwnerLibraryTop => "Put on top of the library",
         OwnerLibraryBottom | OwnerLibraryBottomRandom => "Put on the bottom of the library",
+        OwnerLibraryNth { depth: 2 } => "Put second from the top of the library",
+        OwnerLibraryNth { depth: 3 } => "Put third from the top of the library",
+        OwnerLibraryNth { depth: 4 } => "Put fourth from the top of the library",
+        OwnerLibraryNth { depth: 5 } => "Put fifth from the top of the library",
+        OwnerLibraryNth { depth: 6 } => "Put sixth from the top of the library",
+        OwnerLibraryNth { depth: 7 } => "Put seventh from the top of the library",
+        OwnerLibraryNth { .. } => "Put into the library",
         OwnerLibraryShuffled => "Shuffle into the library",
         OwnerGraveyard => "Put into the graveyard",
         OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
@@ -580,6 +587,9 @@ pub(in crate::engine::decision_context) fn cost_name(
         KICKER_COST if cost.repeatable => "Multikicker",
         KICKER_COST => "Kicker",
         SQUAD_COST => "Squad",
+        OFFSPRING_COST => "Offspring",
+        REPLICATE_COST => "Replicate",
+        CASUALTY_COST => "Casualty",
         EVOKE_COST => "Evoke",
         DASH_COST => "Dash",
         OVERLOAD_COST => "Overload",
@@ -603,7 +613,13 @@ pub(in crate::engine::decision_context) fn cost_name(
             return Some(words.join(", "));
         }
     };
-    Some(name.into())
+    // CR 601.2b: the mana shows beside the label, so name what else it takes.
+    let words = term_words(&cost.terms)?;
+    Some(if words.is_empty() {
+        name.into()
+    } else {
+        format!("{name} — {}", words.join(", "))
+    })
 }
 
 /// CR 601.2f: nonmana terms in payment text order, each usable as a separate label.

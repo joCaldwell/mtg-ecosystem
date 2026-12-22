@@ -186,6 +186,13 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
   const retry = () => { if (facts.failed) facts.retry(); else if (check.failed || unavailable) check.retry(); else servers.reload(); };
   const ready = !checking && !busy && !rows.length && !failed && !unavailable && check.admission?.state === "supported" && check.admission.launch_ready;
   const active = f.active ? `${seatName(view, f.active)}'s` : "your", conflict = open && (blocked || !rows.length);
+  // The host records an ended game a few seconds late: look again, so the panel offers Start by itself.
+  const inTheWay = !!conflict, { reload } = games;
+  useEffect(() => {
+    if (!inTheWay) return;
+    const timer = setInterval(reload, 2_000);
+    return () => clearInterval(timer);
+  }, [inTheWay, reload]);
 
   return <div className={styles.panel}>
     <header className={styles.head}>

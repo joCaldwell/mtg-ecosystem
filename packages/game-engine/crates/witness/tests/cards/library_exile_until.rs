@@ -91,6 +91,23 @@ fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
             && l[3..].iter().copied().collect::<BTreeSet<_>>() == BTreeSet::from([5, 6, 7])
     );
 
+    // Throes of Chaos has only keywords: it cascades from hand, then again retraced.
+    let mut g = setup(
+        &[r7!("e3444fcf-70ed-4d6e-aea9-030af15cad56")],
+        "0H Throes of Chaos; 0H Island; 0B Mountain*8; 0L Grizzly Bears; 0L Storm Crow",
+    );
+    exec(&mut g, "play 0 pay=2..=5 prio");
+    let pick = offer(&mut g, &[10], Some((10, false)));
+    exec(
+        &mut g,
+        &format!("pick {pick}; settle; chk zone 0=G0; cast 0; pay 6..=9; pickc 1"),
+    );
+    let pick = offer(&mut g, &[11], Some((11, false)));
+    exec(
+        &mut g,
+        &format!("pick {pick}; settle; chk zone 10=B; chk zone 11=B; chk zone 1=G0"),
+    );
+
     // Cascade miss returns all exiled cards to library in random order.
     let g = run(
         &[BLOODBRAID_ELF],

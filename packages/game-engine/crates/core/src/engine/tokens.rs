@@ -907,16 +907,19 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
     if !txn.current(id)?.designations.prepared {
         return Ok(());
     }
-    if entered && prepare_spell(txn, id)?.is_none() {
-        txn.rules_mut()
-            .objects
-            .get_mut(&id.card)
-            .ok_or("missing prepared entrant")?
-            .designations
-            .prepared = false;
-        return Ok(());
+    match prepare_spell(txn, id)? {
+        Some(spell) => create_prepare_copy(txn, id, spell)?,
+        None if entered => {
+            txn.rules_mut()
+                .objects
+                .get_mut(&id.card)
+                .ok_or("missing prepared entrant")?
+                .designations
+                .prepared = false;
+        }
+        None => {}
     }
-    create_prepare_copy(txn, id)
+    Ok(())
 }
 /// CR 723.2b, 723.3c: the inset follows copiable values, without
 /// exceptions to the copying process. Its printing is immutable.
@@ -928,11 +931,13 @@ pub(super) fn prepare_spell(txn: &RulesTxn, source: ObjectId) -> Result<Option<S
     txn.copied_oracle_id(&values)
 }
 
-/// CR 723.3c: gaining prepared and phasing in prepared each create a fresh copy.
-pub(super) fn create_prepare_copy(txn: &mut RulesTxn, source: ObjectId) -> Result<(), String> {
-    let Some(prepare_oracle_id) = prepare_spell(txn, source)? else {
-        return Ok(());
-    };
+/// CR 723.3c: gaining prepared and phasing in prepared each create a fresh
+/// copy, with the [`prepare_spell`] of the card `prepare_oracle_id` names.
+pub(super) fn create_prepare_copy(
+    txn: &mut RulesTxn,
+    source: ObjectId,
+    prepare_oracle_id: String,
+) -> Result<(), String> {
     let controller = txn.current(source)?.controller;
     txn.check_token_capacity(1)?;
     let card = txn.next_token_card()?;

@@ -890,7 +890,7 @@ fn settle_found_cards(
         let occurrences = found
             .iter()
             .rev()
-            .map(|&object| ProposedEvent::PutOnTopOwnerLibrary { object })
+            .map(|&object| ProposedEvent::PutInOwnerLibrary { object, depth: 1 })
             .collect();
         txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?
     } else {

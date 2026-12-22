@@ -1,4 +1,4 @@
-use super::costs::{fixed_sacrifice, printed_alternative_terms};
+use super::costs::printed_alternative_terms;
 use super::{cell, name};
 use crate::*;
 
@@ -140,8 +140,17 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             .iter()
             .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
     };
+    let optional_costs = d
+        .spell
+        .iter()
+        .chain(d.spell_programs())
+        .flat_map(|p| &p.optional_additional_costs)
+        .filter_map(OptionalCostDeclaration::chosen_object);
     if d.delve
-        && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
+        && chosen_costs()
+            .map(|(_, cost)| cost)
+            .chain(optional_costs)
+            .any(|cost| cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }
@@ -180,7 +189,7 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
         && d.spell.iter().chain(d.spell_programs()).any(|p| {
             p.optional_additional_costs
                 .iter()
-                .any(|c| fixed_sacrifice(&c.terms))
+                .any(|c| c.chosen_object().is_some())
         })
     {
         return cell("keyword", "combined-object-cost");

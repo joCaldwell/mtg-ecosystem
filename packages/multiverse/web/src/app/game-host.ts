@@ -177,6 +177,7 @@ export const gameBrowserHost: GameBrowserHost = {
   },
   takeLaunch,
   navigateBack: () => navigate({ page: "play" }),
+  navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
   useSavedGames: () => {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
     return useQuery(() => api.listGames(), [version]);

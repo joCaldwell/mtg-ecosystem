@@ -1587,6 +1587,7 @@ pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryNth { .. }
             | Destination::OwnerLibraryBottomRandom
             | Destination::OwnerLibraryShuffled => ObjectResult::Hidden,
             Destination::OneTappedRestOwnerHand => return None,

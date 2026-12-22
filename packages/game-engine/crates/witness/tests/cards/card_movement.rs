@@ -16,6 +16,11 @@ const TALON_GATES: &str = record!("8c45bf9d-a017-43bf-9e32-67810a8a217b");
 const THRILLING_DISCOVERY: &str = record!("c5f5a234-c751-4976-a3e1-fbd52b3255c9");
 const TREASURED_FIND: &str = record!("e99d6c5c-b029-4cd1-bd7a-6f8ea91eb4a7");
 const PONDER: &str = record!("02090581-61aa-4348-ad57-451be8ee91c2");
+const DREAMTAIL_HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const INSATIABLE_HEMOPHAGE: &str = record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b");
+const TIME_EBB: &str = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
+const LOST_TO_LEGEND: &str = record!("a92edf30-6c7f-481c-855e-2a7dc4963ea7");
+const FORCED_LANDING: &str = record!("a787b18d-d33f-41ea-a0f8-f05e272d06eb");
 
 fn assert_hidden(g: &Game, viewer: u8, zone: Zone) {
     let o = g.observe_seat(viewer);
@@ -90,6 +95,34 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
             exile_board,
             "play 0 t=9 pay=1,2 prio; play 3 pay=4,5 check",
             "zone 3=E; zone 9=E; zone 0=G0",
+        ),
+        (
+            "an artifact goes fourth from the top of its owner's library (CR 401.7)",
+            &[LOST_TO_LEGEND],
+            "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*5",
+            "play 0 t=1 pay=2,3 check",
+            "lib_order 1=9,10,11,1,12,13",
+        ),
+        (
+            "or on the bottom of a library with fewer than three cards (CR 401.7)",
+            &[LOST_TO_LEGEND],
+            "0H Lost to Legend; 1B Isamaru, Hound of Konda; 0B Plains*2; libs Island*2",
+            "play 0 t=1 pay=2,3 check",
+            "lib_order 1=6,7,1",
+        ),
+        (
+            "a merged commander goes to the command zone, its other cards on top in order (CR 731.3a, 903.9c)",
+            &[DREAMTAIL_HERON, INSATIABLE_HEMOPHAGE, TIME_EBB],
+            "any; 0H Dreamtail Heron; 0H Insatiable Hemophage; 0H Time Ebb; 0B! Isamaru, Hound of Konda; 0B Island*7; 0B Swamp*3; libs Island*5",
+            "cast 0; add_cost mutate; t 3; pay 4..=7; choice; inst 0; settle_order; cast 1; add_cost mutate; t 3; pay 11..=13; choice; inst 1; settle_order; cast 2; t 3; pay 8..=10; choice; flag cmd; order 1,0; settle",
+            "zone 3=C0; lib_order 0=1,0,16,17,18",
+        ),
+        (
+            "a merged permanent goes on the bottom in its owner's order (CR 731.3a)",
+            &[DREAMTAIL_HERON, FORCED_LANDING],
+            "any; 0H Dreamtail Heron; 0H Forced Landing; 0B Grizzly Bears; 0B Island*4; 0B Forest*2; libs Island*3",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7,8; choice; order 1,0; settle",
+            "lib_order 0=10,11,2,0",
         ),
     ]);
 
