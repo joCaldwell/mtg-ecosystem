@@ -780,6 +780,33 @@
         }
       ]
     },
+    "AnyMana": {
+      "additionalProperties": false,
+      "description": "The symbols a spell owes and which mana may pay them.",
+      "properties": {
+        "owed": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            }
+          ],
+          "description": "What is left after delve and taps. `tap_payers` pay these symbols, and\neach tap takes one generic off the payment's `cost`."
+        },
+        "spend": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SpendAs"
+            }
+          ],
+          "description": "CR 106.1b: under any color, {C} still needs colorless mana and stays in\n`cost`; under any type it doesn't."
+        }
+      },
+      "required": [
+        "owed",
+        "spend"
+      ],
+      "type": "object"
+    },
     "AutoPay": {
       "additionalProperties": false,
       "properties": {
@@ -9454,6 +9481,17 @@
               ],
               "description": "What this payment is for, derived from the pending payment. Saved\nonly inside a retained issued decision, which restore re-derives and\ncompares. None only for a resolving entry that already left the stack."
             },
+            "any_mana": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnyMana"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 609.4b, 118.14: set in both steps when mana of another kind may\npay symbols this spell owes. `cost` counts those as generic."
+            },
             "cost": {
               "$ref": "#/$defs/ManaCost"
             },
@@ -9477,17 +9515,6 @@
             },
             "step": {
               "$ref": "#/$defs/PayStep"
-            },
-            "tap_cost": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ManaCost"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "CR 609.4b: the symbols `tap_payers` still pay, when mana may be\nspent as though of another kind and `cost` counts them as generic.\nEach tap then takes one generic off `cost`."
             }
           },
           "required": [
@@ -9652,6 +9679,21 @@
             "role"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "SpendAs": {
+      "description": "CR 609.4b, 118.14: how freely mana pays for a spell cast this way.\nWider spending sorts later.",
+      "oneOf": [
+        {
+          "const": "any_color",
+          "description": "\"As though it were mana of any color\": {C} still needs colorless.",
+          "type": "string"
+        },
+        {
+          "const": "any_type",
+          "description": "\"Mana of any type can be spent\": {C} too (CR 106.1b).",
+          "type": "string"
         }
       ]
     },
