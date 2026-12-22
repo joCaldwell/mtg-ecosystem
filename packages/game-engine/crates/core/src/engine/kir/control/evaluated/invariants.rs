@@ -659,8 +659,11 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             } => {
                 scope.insert(*var, kir::RefKind::Pool);
             }
-            // CR 107.3f: a paid body reads the X its payer chose.
-            Node::IfPays { x: Some(var), .. } => {
+            // CR 107.3c, 107.3f: a paid body reads the X its payer paid.
+            Node::IfPays {
+                x: Some(kir::PaidX { var, .. }),
+                ..
+            } => {
                 if !matches!(task.bindings.get(var), Some(Binding::Number(value)) if !value.is_negative())
                 {
                     return Err("invalid payment X binding".into());

@@ -203,6 +203,14 @@ pub(super) fn pilot_amount_relative(
             card_result::counters_removed(cx, removed)
         }
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
+        // CR 603.2: "the amount of life you gained", where the account names
+        // the trigger's own life change.
+        ast::Amount::Variant(event)
+            if matches!(event.as_ref(), ast::AmountVariant::LifeChange(_))
+                && crate::references::amount(amount).is_some() =>
+        {
+            card_result::counted(cx, amount)
+        }
         ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![

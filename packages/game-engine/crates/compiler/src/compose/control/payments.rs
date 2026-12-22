@@ -133,6 +133,70 @@ pub(super) fn reads_x(costs: &[ast::Cost]) -> bool {
     matches!(costs, [ast::Cost::Mana(mana)] if mana.symbols.first().is_some_and(|symbol| symbol == "X"))
 }
 
+/// CR 107.3: the only constraint a payment prints on X, a maximum ("X
+/// can't be greater than ...").
+fn maximum(constraints: &[ast::VariableConstraint]) -> Option<&ast::Amount> {
+    match constraints {
+        [ast::VariableConstraint::Maximum(constraint)] => Some(&constraint.maximum),
+        _ => None,
+    }
+}
+
+/// What fixes the X of the optional payment `pay`, printed in `sentence`:
+/// "pay {X}[, where X is less than or equal to ...]" (CR 107.3f) or "pay X
+/// life, where X is ..." (CR 107.3c). `Ok(None)` when it prints no X, an
+/// error when it prints any other definition or constraint.
+pub(super) fn payment_x<'e>(
+    sentence: &'e ast::Sentence,
+    pay: &'e ast::EffectPayCost,
+) -> Result<Option<PaymentX<&'e ast::Amount>>, ()> {
+    let bindings = sentence.bindings.as_deref().unwrap_or_default();
+    let constraints = pay.variable_constraints.as_deref().unwrap_or_default();
+    match (pay.costs.as_slice(), bindings, constraints) {
+        (costs, [], []) if !reads_x(costs) => Ok(None),
+        (costs, [], constraints) if reads_x(costs) => match (constraints, maximum(constraints)) {
+            ([], _) => Ok(Some(PaymentX::Chosen { maximum: None })),
+            (_, maximum @ Some(_)) => Ok(Some(PaymentX::Chosen { maximum })),
+            _ => Err(()),
+        },
+        ([ast::Cost::PayLife(life)], [binding], [])
+            if life.multiplier.is_none()
+                && matches!(*life.amount, ast::Amount::X(_))
+                && binding.as_of.is_none() =>
+        {
+            Ok(Some(PaymentX::Defined {
+                amount: &binding.value,
+            }))
+        }
+        _ => Err(()),
+    }
+}
+
+/// The one payment of a block whose X its "If you do" sentence reads, by
+/// sentence, with what fixes that X there.
+pub(in super::super) fn sole_payment_x(
+    effects: &[ast::Sentence],
+) -> Option<(usize, PaymentX<&ast::Amount>)> {
+    let mut paying = effects
+        .iter()
+        .enumerate()
+        .filter_map(|(i, sentence)| Some((i, pays_x(sentence, effects.get(i + 1))?)));
+    paying.next().filter(|_| paying.next().is_none())
+}
+
+/// CR 107.3f: the payment, by sentence, whose X the block's own "X can't be
+/// greater than ..." sentence caps, and that maximum. `None` unless the
+/// block prints exactly one such payment and no other constraint.
+pub(in super::super) fn capped_payment(
+    block: &ast::AbilityTriggered,
+) -> Option<(usize, &ast::Amount)> {
+    let maximum = maximum(block.variable_constraints.as_deref()?)?;
+    match sole_payment_x(&block.effects)? {
+        (index, PaymentX::Chosen { maximum: None }) => Some((index, maximum)),
+        _ => None,
+    }
+}
+
 fn generic_mana(symbols: &[String]) -> Result<Quantity, Failure> {
     let mana = crate::ingest::activation_mana(symbols, "compose.control")?;
     if symbols.is_empty() || mana.x > 0 || !mana.hybrid.is_empty() || !mana.base.colored.is_empty()
@@ -164,6 +228,15 @@ pub(in super::super) fn sentence_payment(
             CostTerm::Mana { cost: mana.base }
         }
         ast::Cost::Energy(pay) => crate::compose::costs::energy(pay)?,
+        // CR 107.3c: "pay X life" pays exactly the X the payment defines.
+        ast::Cost::PayLife(life)
+            if life.multiplier.is_none() && matches!(*life.amount, ast::Amount::X(_)) =>
+        {
+            return match x {
+                Some(amount) => Ok(ResolutionCost::PayLife { amount }),
+                None => reject("payment:x_unread"),
+            };
+        }
         ast::Cost::PayLife(life) if life.multiplier.is_none() => CostTerm::PayLife {
             amount: fixed_positive_amount(&life.amount)?,
         },

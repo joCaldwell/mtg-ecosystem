@@ -128,6 +128,17 @@ impl RulesTxn {
         evaluated_players(self, task, player)
     }
 
+    /// CR 800.4i: how many players who have left the game a counted group still
+    /// includes, because its test is something that happened to them this turn.
+    #[inline]
+    pub(in crate::engine::kir::control) fn departed_members(
+        &self,
+        task: &Task,
+        players: &PlayerExpr,
+    ) -> Result<usize, String> {
+        departed_members(self, task, players)
+    }
+
     // CR 608.2b, 800.4i: a reference still denotes a player who was a legal
     // target at resolution start. Information reads can use departure LKI.
     #[inline]
@@ -830,6 +841,34 @@ fn evaluated_players(
         }
     }
     Ok(Resolved::Present(players))
+}
+
+fn departed_members(txn: &RulesTxn, task: &Task, players: &PlayerExpr) -> Result<usize, String> {
+    let mut count = 0;
+    if let PlayerExpr::Where {
+        players: group,
+        var,
+        condition,
+    } = players
+        && let Cond::Compare {
+            left: Amount::History { .. },
+            cmp: mtg_contracts::kir::Cmp::AtLeast,
+            right: Amount::Fixed { value },
+        } = condition.as_ref()
+        && *value > Quantity::default()
+        && (group.is_opponents_of_you() || **group == PlayerExpr::EachPlayer)
+    {
+        let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+        for seat in txn.apnap_seats() {
+            if !txn.is_live(seat)
+                && (seat != you || **group == PlayerExpr::EachPlayer)
+                && txn.condition(&task.with_player(*var, seat)?, condition)?
+            {
+                count += 1;
+            }
+        }
+    }
+    Ok(count)
 }
 
 /// CR 508.4a: a named player that denotes nothing gives no attack. CR
@@ -1865,9 +1904,12 @@ fn evaluated_amount(
         {
             Quantity::from(txn.control_objects(task, set)?.len() as i64)
         }
-        // CR 102.2-102.3, 800.4a: the players of the set still in the game.
+        // CR 102.2-102.3, 800.4a: the players of the set still in the game,
+        // and those who left whom the turn's history still places in it.
         Amount::CountPlayers { players } => match txn.evaluated_players(task, players)? {
-            Resolved::Present(players) => Quantity::from(players.len() as i64),
+            Resolved::Present(live) => {
+                Quantity::from((live.len() + txn.departed_members(task, players)?) as i64)
+            }
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         Amount::LifeOf { player } => {

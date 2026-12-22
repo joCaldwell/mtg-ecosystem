@@ -21,6 +21,8 @@
 .heading .detail { margin: 0; min-inline-size: 0; font-size: .98em; color: #e4e1d7; }
 .gallery .only { font-size: .88em; padding: .48em .85em; border-radius: 20px; background: rgb(255 255 255 / .05); color: #ccc; white-space: nowrap; }
 .gallery .only[aria-pressed='true'] { background: #e4e1d7; color: #111; }
+/* A long detail wraps; it never cuts the header's buttons. */
+.heading button { flex: none; }
 .gallery .peek { margin-inline-start: auto; display: flex; align-items: center; gap: .5em; padding: 6px; color: #c6c6c3; font-size: .96em; white-space: nowrap; }
 .gallery .peek:hover, .gallery .display button:hover { filter: brightness(1.22); }
 
