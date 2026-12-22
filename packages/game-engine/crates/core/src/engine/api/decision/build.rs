@@ -847,16 +847,23 @@ fn payment_decision(
         let mut plain = true;
         let mut sources = Vec::with_capacity(candidates.len());
         for (candidate, row) in (0..candidates.len() as u32).zip(&candidates) {
-            let options = match row {
+            let (creature, options) = match row {
                 Candidate::Action {
                     action: Action::ActivateMana { object },
                 } => {
                     plain &= plain_mana_source(txn, *object)?;
-                    txn.mana_options(player, *object, Some(&use_on))
+                    (
+                        creature_payer(txn, *object)?,
+                        txn.mana_options(player, *object, Some(&use_on)),
+                    )
                 }
-                _ => vec![],
+                _ => (None, vec![]),
             };
-            sources.push(ManaSource { candidate, options });
+            sources.push(ManaSource {
+                candidate,
+                creature,
+                options,
+            });
         }
         // CR 702.51a, 702.66a, 702.126a: tapping or exiling for the cost
         // is another way to pay. Tapping anything but a plain land may
@@ -875,9 +882,10 @@ fn payment_decision(
             tap_cost = Some(txn.mana_owed(entry, cast)?).filter(|owed| *owed != cost);
             // Use local indices until the full-cost domains have excluded
             // impossible payers. Each staged object still gets just one row.
-            for (candidate, (_, pays)) in eligible.iter().enumerate() {
+            for (candidate, (object, pays)) in eligible.iter().enumerate() {
                 tap_payers.push(TapPayer {
                     candidate: candidate as u32,
+                    creature: creature_payer(txn, *object)?,
                     pays: pays.clone(),
                 });
             }
@@ -943,6 +951,17 @@ fn payment_decision(
             step,
         },
     ))
+}
+fn creature_payer(txn: &RulesTxn, object: ObjectId) -> Result<Option<CreaturePayer>, String> {
+    if !txn.characteristics(object)?.has_type(CardKind::Creature) {
+        return Ok(None);
+    }
+    let own = !txn.printed_mana_abilities(object)?.is_empty()
+        || !txn.intrinsic_mana_colors(object)?.is_empty();
+    Ok(Some(match own {
+        true => CreaturePayer::Own,
+        false => CreaturePayer::Other,
+    }))
 }
 /// CR 305.6: a noncreature land whose only mana is from its basic land
 /// types and with no activated or triggered ability, so tapping it changes

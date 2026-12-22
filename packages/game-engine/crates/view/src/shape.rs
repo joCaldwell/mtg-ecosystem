@@ -407,12 +407,26 @@ pub enum PayStep {
     },
 }
 
+/// A payer that is a creature, a land creature too. Automatic payments spare
+/// creatures while anything else pays, and `Other` ones the longest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CreaturePayer {
+    /// It has a mana ability of its own, usable now or not: one of its
+    /// copiable values, or a basic land type's (CR 305.6).
+    Own,
+    /// Any other creature: only a grant or a tap payment lets it pay.
+    Other,
+}
+
 /// A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
     /// Index of an object candidate, independent of its mana abilities.
     pub candidate: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creature: Option<CreaturePayer>,
     pub pays: Vec<TapPay>,
 }
 
@@ -450,6 +464,8 @@ pub enum TapSymbol {
 #[serde(deny_unknown_fields)]
 pub struct ManaSource {
     pub candidate: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creature: Option<CreaturePayer>,
     pub options: Vec<ManaOption>,
 }
 
