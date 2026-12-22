@@ -192,16 +192,14 @@ fn repeated_modes() {
 fn the_bot_targets_for_the_announced_program() {
     let cards = [
         record!("2da232d8-580f-4116-b977-2c59cd21b5a4"),
-        record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
         record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3"),
     ];
-    let board = "any; 0H Hull Breach; 0H Dreamtail Heron; 0B Forest; 0B Mountain; 0B Island*4; 0B Grizzly Bears; 1B Ornithopter; libs Island*4";
-    for (cast, rest, want) in [
-        ("cast 0", "pay 2,3; settle", "zone 9=G1"),
+    let board = "any; 0H Hull Breach; 0H Dreamtail Heron; 0B Forest; 0B Mountain; 0B Island*4; 0B Grizzly Bears; 1B Sol Ring; libs Island*4";
+    for (cast, rest) in [
+        ("cast 0", "pay 2,3; settle; chk zone 9=G1"),
         (
             "cast 1; add_cost mutate",
-            "pay 4..=7; choice; inst 0; settle_order",
-            "pt 8=3/4",
+            "pay 4..=7; choice; inst 0; settle_order; chk pt 8=3/4",
         ),
     ] {
         let mut g = setup(&cards, board);
@@ -214,6 +212,5 @@ fn the_bot_targets_for_the_announced_program() {
             g.reply(&d, answer);
         }
         exec(&mut g, rest);
-        check(&g, want);
     }
 }
