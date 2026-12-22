@@ -374,6 +374,11 @@ test("an Aura cast from the hand asks the same way and arrives attached in one c
   asked.play.cast(["a"]);
   const cast = { type: "move", ids: ["a"], zone: "battlefield", intent: "cast" };
   assert.deepEqual(asked.sent, [{ type: "batch", actions: [cast, { type: "attach", id: "a", host: "bear" }] }, cast]);
+  // A foretold one, face down in exile, asks too.
+  const foretold = table([object("f", "aura", { face_down: true }), object("bear", "creature")], { exile: ["f"], battlefield: ["bear"] });
+  const later = recorder(foretold, 0, 0, { pick });
+  later.play.cast(["f"]);
+  assert.deepEqual([later.sent, picking], [[], { kind: "attach", id: "f", arriving: "exile" }]);
 });
 test("dragging permanents onto a seat marks them attacking it; the table judges no eligibility", () => {
   const view = table([

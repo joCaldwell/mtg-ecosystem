@@ -298,7 +298,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
    * Fortification's (CR 301.5, 301.6): what a drag attaches. */
   function attachment(id: string): "aura" | "gear" | null {
     const obj = f.objects[id];
-    if (!obj || obj.face_down || obj.ability) return null;
+    // Exile turns its face-down card up as it leaves, so that one still shows what it is.
+    if (!obj || (obj.face_down && zoneOf(id) !== "exile") || obj.ability) return null;
     const type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
     return /\bAura\b/.test(type) ? "aura" : /\b(Equipment|Fortification)\b/.test(type) ? "gear" : null;
   }
