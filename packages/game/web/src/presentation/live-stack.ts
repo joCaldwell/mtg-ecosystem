@@ -27,12 +27,13 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   card: (object: VisibleObject) => PlayCard;
 }): PlayZone {
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
+  const labelOf = (entry: View['stack'][number]) => triggerLabel(entry, view.emblems, printed);
   // A stack entry an event names, by what it is: ward's may be an ability (CR 702.21a).
   const stackRead = (handle: string) => {
     const entry = view.stack.find((e) => e.handle === handle);
     if (!entry) return null;
     if (entry.spell) return `Spell: ${byHandle.has(entry.spell) ? named(entry.spell) : 'a spell'}`;
-    const label = triggerLabel(entry) ?? sourceFace(entry, byHandle, printed, images)?.name;
+    const label = labelOf(entry) ?? sourceFace(entry, byHandle, printed, images)?.name;
     return label ? `Ability: ${label}` : 'An ability';
   };
   // A stack target as its stack card names it.
@@ -40,7 +41,7 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     const entry = view.stack.find((e) => e.handle === handle);
     if (!entry) return 'A stack entry';
     if (entry.spell) return named(entry.spell);
-    const label = triggerLabel(entry);
+    const label = labelOf(entry);
     if (label) return label;
     const source = sourceFace(entry, byHandle, printed, images);
     const kind = entry.ability ? 'ability' : 'trigger';
@@ -88,16 +89,16 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
   return {
     id: 'stack', label: 'Stack',
-    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name, stackRead)),
+    cards: view.stack.map((entry, index) => stackCard(entry, index, cursor, byHandle, printed, images, card, stackInfo(entry), name, stackRead, labelOf(entry))),
   };
 }
 
 /** A chosen mode, as the log words it. */
 const modeLine = (label: string) => `Mode: ${label.replace(/\.$/, '')}`;
 
-function triggerLabel(entry: View['stack'][number]) {
+function triggerLabel(entry: View['stack'][number], emblems: View['emblems'], printed: Printings): string | null {
   const ability = entry.triggered?.ability;
-  if (ability?.origin === 'emblem') return emblemName(ability.label);
+  if (ability?.origin === 'emblem') return emblemName(ability.label, emblems, printed);
   return ability?.origin === 'rule' ? ability.label : anonymousTrigger(entry.triggered);
 }
 
@@ -189,7 +190,7 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: Printings, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>, name: (seat: number) => string,
-  stackRead: (stack: string) => string | null): PlayCard {
+  stackRead: (stack: string) => string | null, rule: string | null): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // CR 601.2b: announced choices, including alternative costs, in core's
@@ -253,14 +254,14 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
       facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
-  const rule = triggerLabel(entry), kind = entry.ability ? 'ability' : 'trigger';
+  const kind = entry.ability ? 'ability' : 'trigger', trigger = entry.triggered?.ability;
   const face: PlayFace = {
     name: rule ?? (source ? `${source.name}: ${kind}` : entry.ability ? 'Ability' : 'Trigger'),
     image: source?.image ?? null,
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
-    text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
+    text: entry.ability?.text ?? entry.triggered?.text ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
     onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), lines, run: run(face) } };

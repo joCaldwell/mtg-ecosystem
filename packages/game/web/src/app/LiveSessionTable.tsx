@@ -176,7 +176,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
   const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
-  const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images), [prints, images]);
+  const emblems = view?.emblems;
+  const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.
   const stackAt = useMemo(() => {
     const stacks = new WeakMap<TrailStep, readonly PlayCard[] | null>();

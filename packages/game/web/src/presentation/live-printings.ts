@@ -14,8 +14,6 @@ export function anonymousTrigger(trigger: View['stack'][number]['triggered']): s
   return trigger?.ability.origin === 'intrinsic' && trigger.oracle_id == null ? trigger.text ?? null : null;
 }
 
-/** An emblem's trigger, as the stack and the list of passes name it. */
-export const emblemName = (label: string) => `Emblem — ${label}`;
 
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
@@ -45,6 +43,17 @@ export const NO_TOKENS: TokenPrintings = new Map();
 export interface Printings {
   readonly cards: ReadonlyMap<string, Printed>;
   readonly tokens: TokenPrintings;
+}
+
+/** An emblem by the card that made it, or its own name (CR 114). */
+export const emblemMaker = (emblem: NonNullable<View['emblems']>[number], printed: Printings): string | undefined =>
+  emblem.name ?? (emblem.creator ? printed.cards.get(emblem.creator) : undefined)?.faces[0]?.name;
+
+/** An emblem's trigger, as the stack and the list of passes name it: by the
+ * emblem that has the ability, never by its text. */
+export function emblemName(label: string, emblems: View['emblems'], printed: Printings): string {
+  const emblem = emblems?.find((e) => e.abilities.includes(label)), maker = emblem && emblemMaker(emblem, printed);
+  return maker ? `${maker} emblem` : 'Emblem';
 }
 
 export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): Printings {
@@ -187,8 +196,8 @@ export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracl
 /** The face of an ability's source without its object, which may have left:
  * its printed card's faces by the names it had (all, joined and with no text,
  * when unknown), or a token by the name and creator its ability kept. */
-export function departedSource(source: NamedSource, printed: Printings, images: CardImages): PlayFace | null {
-  const bare = source.label ?? (source.emblem ? emblemName(source.emblem) : source.face_down ? 'Face-down' : null);
+export function departedSource(source: NamedSource, printed: Printings, images: CardImages, emblems?: View['emblems']): PlayFace | null {
+  const bare = source.label ?? (source.emblem ? emblemName(source.emblem, emblems, printed) : source.face_down ? 'Face-down' : null);
   if (bare) return { name: bare };
   const all = printed.cards.get(sourceOracle(source) ?? '')?.faces ?? [];
   const known = all.filter((f) => source.names?.includes(f.name)), faces = known.length ? known : all, first = faces[0];

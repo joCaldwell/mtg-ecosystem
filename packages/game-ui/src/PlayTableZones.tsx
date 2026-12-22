@@ -237,7 +237,7 @@ export function HandView({ hand, scroll, inPlay }: { hand: PlayZone; scroll: boo
   const order = over ? previewOrder(hand.cards.map((card) => card.id), dragging ?? [], drop.before ?? null) : hand.cards.map((card) => card.id);
   const fan = inPlay && order.length < FAN_FLAT;
   useSlide(drop.ref, `${hand.cards.map((card) => lifted(card.id) ? `(${card.id})` : card.id).join(' ')}|${String(drop.before)}`);
-  return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} cards`}
+  return <div ref={drop.ref} className={styles.hand} role="group" data-play-hand="" aria-label={`${hand.label}, ${n} ${n === 1 ? 'card' : 'cards'}`}
     data-scroll={scroll || undefined} data-fan={fan || undefined} style={{ '--game-fan-n': order.length } as CSSProperties}
     {...drop.state}>
     {hand.cards.map((card) => <Fragment key={card.id}>

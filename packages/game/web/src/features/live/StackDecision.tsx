@@ -8,6 +8,12 @@ const ORDER_ROW: LibraryRow = { id: 'order', label: 'Order', short: 'Resolves', 
 /** Triggers in a row that read the same stand as one pile from this many. */
 const PILE = 3;
 const unnumbered = ({ label, ordinal }: TableOption) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
+/** A trigger to order, by its source's card. Core words one whose source has
+ * left by its rules text, which the row says already: its printed card names it. */
+const triggerName = (option: TableOption, printed: ReadonlyMap<string, PrintedSource>): string => {
+  const said = unnumbered(option), card = option.detail.endsWith(said) && option.oracle ? printed.get(option.oracle)?.name : undefined;
+  return card ? option.label.replace(said, card) : option.label;
+};
 /** The shown order with each pile core listed in a row kept as one entry,
  * unless it was `split`; `parted` are the piles no longer together in it. */
 function pilesOf(shown: readonly number[], options: readonly TableOption[], split: ReadonlySet<number>): { readonly entries: readonly (readonly number[])[]; readonly parted: readonly number[] } {
@@ -78,7 +84,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const orderCards = ordering && shown ? shown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
     const from = option.object ? cardAt(option.object) : undefined, image = decisionImage(from, option.oracle ? printed.get(option.oracle) : undefined);
     const text = option.detail || option.label;
-    return { id: `order:${option.index}`, face: { name: option.label, image, art: artOf(image), typeLine: 'Triggered ability', text },
+    return { id: `order:${option.index}`, face: { name: triggerName(option, printed), image, art: artOf(image), typeLine: 'Triggered ability', text },
       onStack: { ability: true, tone: 0, controller: player, source: option.object, lines: [text] } };
   })) : null;
   // On the stage a mass return's many alike triggers are one pile, moved together.
@@ -95,7 +101,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).entries.map((pile) => [`order:${pile[0]}`, pile]) : []);
   const stageCard = (id: string): PlayCard => {
     const card = orderCards!.find((c) => c.id === id)!, pile = piles.get(id);
-    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: unnumbered(ordering!.options.find((option) => option.index === pile[0])!) } } : card;
+    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: unnumbered({ ...ordering!.options.find((option) => option.index === pile[0])!, label: card.face.name }) } } : card;
   };
   // Every candidate a stack object, or a replacement's source on the table;
   // open until a single pick is made.
