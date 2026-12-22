@@ -1104,6 +1104,7 @@ impl EventPattern {
                 }
             ),
             Role::DrawingPlayer => matches!(event, Self::Draws { .. }),
+            Role::GainingPlayer => matches!(event, Self::GainsLife { .. }),
             Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
             Role::DefendingPlayer => matches!(
                 event,

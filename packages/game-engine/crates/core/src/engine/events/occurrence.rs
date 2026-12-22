@@ -788,21 +788,11 @@ fn apply_occurrence_leaf(
             // CR 121.6a-b, 614.11: replace each attempt, even with an
             // empty library. The caller drains child draws before siblings.
             let card = _txn.top_library_card(*player);
-            let rules = &_txn.state.rules;
-            let application = _txn.replace_quantity(
-                replacement::QuantityMember::DrawCard {
-                    player: *player,
-                    first_in_draw_step: rules.turn.step == TurnStep::Draw
-                        && rules.active == Some(*player)
-                        && !rules.history.drew_in_step(*player),
-                    inherited,
-                },
-                &Quantity::from(1),
-                false,
-            );
-            let application = _txn.defer_replacement(application)?;
-            if !application.applied.is_empty() {
-                _txn.record_quantity(application);
+            let settled = replacement::replace_draw(_txn, *player, inherited);
+            let settled = _txn.defer_replacement(settled)?;
+            if !settled.application.applied.is_empty() {
+                _txn.record_quantity(settled.application);
+                replacement::body::queue(_txn, settled.body)?;
                 EventFacts::default()
             } else if let Some(card) = card {
                 let object = _txn.object_id(card).ok_or("missing library object")?;

@@ -145,6 +145,21 @@ pub struct SpellProgram {
 }
 
 impl SpellProgram {
+    /// CR 608.2: one printed instruction that announces nothing.
+    pub fn body(node: kir::Node, source_block: u32) -> Self {
+        Self {
+            optional_additional_costs: vec![],
+            additional_costs: vec![],
+            timing: SpellTiming::Instant,
+            resolution: SpellResolution::Instructions,
+            functioning_zone: FunctioningZone::Stack,
+            variable_target_count: None,
+            division: None,
+            targets: vec![],
+            instructions: vec![Instruction::Kernel { node, source_block }],
+        }
+    }
+
     /// CR 601.2b, 601.2h: the printed additional cost's chosen objects.
     pub fn printed_cost_object(&self) -> Option<&ChosenObjectCost> {
         self.additional_costs

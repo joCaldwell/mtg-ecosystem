@@ -47,6 +47,7 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
                             change:
                                 kir::EventChange::Destination {
                                     to: kir::Destination::Exile { .. },
+                                    ..
                                 },
                             ..
                         },

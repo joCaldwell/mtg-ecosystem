@@ -93,6 +93,8 @@ pub enum EventPlayerRole {
     DamagedPlayer,
     /// CR 121.1: the player who drew one card.
     DrawingPlayer,
+    /// CR 119.9: the player who gained life.
+    GainingPlayer,
     /// CR 509.3g: the player the unblocked creature is attacking.
     DefendingPlayer,
     /// CR 508.1: the player who declared the triggering attack.
@@ -108,11 +110,12 @@ pub enum EventPlayerRole {
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
         Self::DrawingPlayer,
+        Self::GainingPlayer,
         Self::DefendingPlayer,
         Self::AttackingPlayer,
         Self::AttackingOpponent,

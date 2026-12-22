@@ -62,9 +62,14 @@ pub struct Replacement {
     pub event: ReplacedEvent,
     /// What happens instead.
     pub change: EventChange,
-    /// CR 615.5: what the effect does right after the changed event.
+    /// CR 614.6, 615.5: what else the effect does, right after the changed
+    /// event. It reads that event as a trigger would ([`Self::body_event`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub then: Option<Box<Node>>,
+    /// CR 616.1: "you may [do this] instead": its controller, whom the event
+    /// affects, may decline.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
     #[serde(default, skip_serializing_if = "ReplacementUses::is_each")]
     pub uses: ReplacementUses,
 }
@@ -89,9 +94,12 @@ pub enum ReplacedEvent {
     Destroy { object: Scope },
     /// CR 120.1, 609.7: a source would deal damage.
     Damage(DamageEvent),
-    /// CR 121.6, 614.11: one draw of the effect's controller, a child of a
-    /// replaced draw included.
-    DrawCard { except_first_in_draw_step: bool },
+    /// CR 121.6, 614.11: one draw of a player, a child of a replaced draw
+    /// included.
+    DrawCard {
+        player: PlayerExpr,
+        except_first_in_draw_step: bool,
+    },
     /// CR 119.10: positive life one source would cause the player to gain.
     GainLife { player: PlayerExpr },
     /// CR 122.6: counters put on a permanent the effect's controller
@@ -132,7 +140,12 @@ pub enum EventChange {
     /// CR 614.9: the whole event is dealt to the source or its attached host.
     Redirect { to: Ref },
     /// CR 614.1a, 614.6: the object goes somewhere else.
-    Destination { to: Destination },
+    Destination {
+        to: Destination,
+        /// CR 701.20a: it is revealed on the way.
+        #[serde(default, skip_serializing_if = "is_false")]
+        reveal: bool,
+    },
     /// CR 614.16: other or more tokens are created.
     Tokens { change: TokenChange },
     /// CR 701.19a-b, 702.89a: the permanent isn't destroyed. Remove all
@@ -195,7 +208,37 @@ impl Replacement {
             event,
             change,
             then: None,
+            optional: false,
             uses: ReplacementUses::Each,
+        }
+    }
+
+    /// CR 603.2, 614.6: the event a body reads, as the pattern a trigger
+    /// would match it with. None when the body reads nothing of it.
+    pub fn body_event(&self) -> Option<EventPattern> {
+        match (&self.event, &self.change) {
+            (ReplacedEvent::GainLife { player }, _) => Some(EventPattern::GainsLife {
+                player: player.clone(),
+            }),
+            (ReplacedEvent::DrawCard { player, .. }, _) => Some(EventPattern::Draws {
+                player: player.clone(),
+            }),
+            (
+                ReplacedEvent::Move {
+                    object,
+                    from: Some(ZoneExpr::Battlefield),
+                    ..
+                },
+                EventChange::Destination { to, .. },
+            ) => Some(EventPattern::LeavesBattlefield {
+                object: match object {
+                    Scope::Source => Pred::source(),
+                    _ => object.filter()?.into_owned(),
+                },
+                without_dying: false,
+                to: matches!(to, Destination::Exile { .. }).then_some(HistoryZone::Exile),
+            }),
+            _ => None,
         }
     }
 
@@ -218,7 +261,9 @@ impl Replacement {
     pub fn named(&self) -> Vec<Ref> {
         let player = match &self.event {
             ReplacedEvent::Damage(DamageEvent { to: Some(to), .. }) => to.players.as_ref(),
-            ReplacedEvent::GainLife { player } => Some(player),
+            ReplacedEvent::GainLife { player } | ReplacedEvent::DrawCard { player, .. } => {
+                Some(player)
+            }
             _ => None,
         };
         let mut named = vec![];
@@ -280,8 +325,10 @@ impl Replacement {
                                 counters,
                                 face_down: false,
                             },
+                        reveal: false,
                     },
                 then: None,
+                optional: false,
                 uses: ReplacementUses::Each,
             } if counters.is_empty() => Some(object),
             _ => None,

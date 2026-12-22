@@ -113,6 +113,9 @@ fn apply_move(
             battlefield_entry::EntryCopy::Hostless => return Ok(None),
         }
     }
+    // CR 614.6: read before anything of the move is written.
+    let settled = movement.prior.unwrap_or(txn);
+    let bodies = replacement::body::move_bodies(settled, *object, redirect.as_ref())?;
     let destination = &destination;
     let successor = entering.id;
     let face_down_entry = entering.face_down.is_some();
@@ -212,14 +215,16 @@ fn apply_move(
     let cast = resolved_card.then_some(object.face);
     tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast })?;
     show_arrival(txn, *object, &o, o.face_down.is_some(), successor)?;
-    Ok(Some(MoveOutcome {
+    let moved = MoveOutcome {
         previous: *object,
         successor,
         from: o.zone,
         destination: *destination,
         redirect,
         components: vec![],
-    }))
+    };
+    replacement::body::queue_moved(txn, bodies, &moved)?;
+    Ok(Some(moved))
 }
 
 /// CR 731.3: a merged permanent leaves as one permanent; every object it was
@@ -239,6 +244,8 @@ fn leave_merged(
     let settled = super::replacement::settle_merged(prior, o, destination, movement);
     let settled = txn.defer_replacement(settled)?;
     let redirect = settled.redirect;
+    let prior = movement.prior.unwrap_or(txn);
+    let bodies = replacement::body::move_bodies(prior, o.id, redirect.as_ref())?;
     let mut arrivals = Vec::with_capacity(settled.places.len());
     for (previous, zone) in settled.places {
         if txn.state.rules.cards[&previous.card].owner != owner {
@@ -291,14 +298,16 @@ fn leave_merged(
         .iter()
         .find(|part| part.previous == o.id)
         .ok_or("a merged permanent without its own component")?;
-    Ok(MoveOutcome {
+    let moved = MoveOutcome {
         previous: o.id,
         successor: host.successor,
         from: o.zone,
         destination: redirect.as_ref().map_or(destination, |r| r.destination),
         redirect,
         components,
-    })
+    };
+    replacement::body::queue_moved(txn, bodies, &moved)?;
+    Ok(moved)
 }
 
 /// CR 400.7: nothing remembers how often the object that left was used.

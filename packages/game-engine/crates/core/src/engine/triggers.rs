@@ -588,6 +588,15 @@ impl EventObjectBinding {
         }
     }
 
+    fn of(facts: ObjectBefore, others: Vec<ObjectId>) -> Self {
+        Self {
+            facts: Box::new(facts),
+            last_known: None,
+            handles: vec![],
+            others,
+        }
+    }
+
     /// CR 608.2h: a battlefield or stack appearance (the cast spell) keeps
     /// its last-known facts once it leaves that zone.
     fn departs(&self, facts: &ObjectBefore) -> bool {
@@ -601,22 +610,28 @@ impl EventBinding {
     /// The event a replacement or prevention effect changed (CR 614.6), as
     /// its body reads it.
     pub(super) fn replaced(
-        object: Option<(EventObjectRole, ObjectBefore)>,
-        amount: (EventAmountRole, Quantity),
+        player: Option<(kir::EventPlayerRole, PlayerId)>,
+        objects: impl IntoIterator<Item = (EventObjectRole, ObjectBefore)>,
+        amount: Option<Quantity>,
     ) -> Self {
-        let row = |(role, facts)| {
-            let row = EventObjectBinding {
-                facts: Box::new(facts),
-                last_known: None,
-                handles: vec![],
-                others: vec![],
-            };
-            (role, row)
-        };
         Self {
-            players: BTreeMap::new(),
-            objects: object.into_iter().map(row).collect(),
-            amounts: BTreeMap::from([amount]),
+            players: player.into_iter().collect(),
+            objects: (objects.into_iter())
+                .map(|(role, facts)| (role, EventObjectBinding::of(facts, vec![])))
+                .collect(),
+            amounts: amount
+                .into_iter()
+                .map(|amount| (EventAmountRole::Occurrence, amount))
+                .collect(),
+        }
+    }
+
+    /// The object a replaced move made of the permanent that left.
+    pub(super) fn bind_successor(&mut self, facts: ObjectBefore, others: Vec<ObjectId>) {
+        if (self.objects).contains_key(&EventObjectRole::LeftBattlefield) {
+            let row = EventObjectBinding::of(facts, others);
+            self.objects
+                .insert(EventObjectRole::ZoneChangeSuccessor, row);
         }
     }
 
@@ -674,12 +689,7 @@ impl EventBinding {
             }
             binding.objects.insert(
                 role,
-                EventObjectBinding {
-                    facts: Box::new(facts),
-                    last_known: None,
-                    handles: Vec::new(),
-                    others: witness.other_successors(role),
-                },
+                EventObjectBinding::of(facts, witness.other_successors(role)),
             );
         }
         binding.players = witness.player_bindings(binding.frozen_controller(witness));
@@ -1819,7 +1829,8 @@ impl TriggerEventWitness {
                 Some(activation.player)
             }
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
-            (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
+            (Self::CardDrawn { player, .. }, Role::DrawingPlayer)
+            | (Self::LifeGained { player, .. }, Role::GainingPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)

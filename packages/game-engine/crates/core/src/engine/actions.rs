@@ -50,6 +50,9 @@ pub enum StackKind {
         program: Box<SpellProgram>,
         /// The event the effect changed.
         binding: triggers::EventBinding,
+        /// CR 614.5: the effects that changed that event, this one last.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        applied: Vec<ReplacementKey>,
     },
 }
 impl StackKind {

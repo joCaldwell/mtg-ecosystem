@@ -5,7 +5,8 @@
 //! waits in [`BodyLevel`]s, so its own saved frames keep their links.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
-use mtg_contracts::kir::{EventAmountRole, EventObjectRole, Node};
+use super::matching::{AppliedReplacement, applied_replacement};
+use mtg_contracts::kir::{EventObjectRole, EventPlayerRole, Node, ReplacedEvent};
 
 /// The frames of one run of work, with the input accepted for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,41 +90,57 @@ impl RulesTables {
     }
 }
 
-/// A body of `source` read against `binding`, as an entry without its
-/// identity.
-fn prepare(
+/// CR 614.5: the effects that already changed the event the running body
+/// stands for, in the order they applied. None gets a second chance at what
+/// the body does.
+pub(in crate::engine) fn lineage(txn: &RulesTxn) -> &[ReplacementKey] {
+    let running = txn.state.rules.interrupted.last();
+    match running.and_then(|level| txn.entry(level.body).ok()) {
+        Some(StackInstance {
+            kind: StackKind::Replacement { applied, .. },
+            ..
+        }) => applied,
+        _ => &[],
+    }
+}
+
+/// CR 614.5: the effects a body inherits from an event that `before` had
+/// already changed.
+pub(in crate::engine) fn descent(txn: &RulesTxn, before: &[ReplacementKey]) -> Vec<ReplacementKey> {
+    let effect = |key: &&ReplacementKey| matches!(key, ReplacementKey::Effect { .. });
+    let inherited = lineage(txn).iter().chain(before.iter().filter(effect));
+    inherited.copied().collect()
+}
+
+/// The body of the effect `key`, which applied in `txn`, read against the
+/// event `bind` describes: an entry without its identity. `spent` are the
+/// other effects that get no chance at what it does.
+pub(in crate::engine) fn of_effect(
     txn: &RulesTxn,
-    controller: PlayerId,
-    source: ObjectId,
-    last_known: Option<&ObjectBefore>,
-    key: Option<copiable_identity::ValuesKey>,
-    line: (Node, u32),
-    binding: triggers::EventBinding,
-) -> StackInstance {
-    let current = txn.current_source_facts(source).ok();
-    let facts = current.or_else(|| last_known.cloned());
-    let (node, source_block) = line;
-    let program = SpellProgram {
-        optional_additional_costs: vec![],
-        additional_costs: vec![],
-        timing: SpellTiming::Instant,
-        resolution: SpellResolution::Instructions,
-        functioning_zone: FunctioningZone::Any,
-        variable_target_count: None,
-        division: None,
-        targets: vec![],
-        instructions: vec![Instruction::Kernel { node, source_block }],
+    key: &ReplacementKey,
+    mut spent: Vec<ReplacementKey>,
+    bind: impl FnOnce(&AppliedReplacement<'_>) -> Result<triggers::EventBinding, String>,
+) -> Result<Option<StackInstance>, String> {
+    let Some(effect) = applied_replacement(txn, key)? else {
+        return Ok(None);
     };
+    let Some(then) = &effect.replacement.then else {
+        return Ok(None);
+    };
+    let current = txn.current_source_facts(effect.source).ok();
+    let facts = current.or_else(|| effect.source_facts.cloned());
+    spent.push(*key);
     let kind = StackKind::Replacement {
-        program: Box::new(program),
-        binding,
+        program: Box::new(SpellProgram::body(Node::clone(then), effect.source_block)),
+        binding: bind(&effect)?,
+        applied: spent,
     };
-    StackInstance {
+    Ok(Some(StackInstance {
         source_transforms: facts.as_ref().map_or(0, |facts| facts.transforms),
         source_facts: facts,
-        source_key: key,
-        ..StackInstance::ability(StackId(0), controller, Some(source), kind)
-    }
+        source_key: effect.values,
+        ..StackInstance::ability(StackId(0), effect.controller, Some(effect.source), kind)
+    }))
 }
 
 /// CR 615.5, 615.13: the bodies of the prevention effects applied to one
@@ -134,7 +151,6 @@ pub(in crate::engine) fn damage_bodies(
     txn: &RulesTxn,
     group: &effects::DamageGroup,
 ) -> Result<Vec<StackInstance>, String> {
-    use mtg_contracts::kir::{EventChange, ReplacedEvent, Replacement};
     let mut totals: Vec<(EffectKey, Quantity)> = Vec::new();
     for a in group
         .applications
@@ -147,84 +163,77 @@ pub(in crate::engine) fn damage_bodies(
         }
     }
     let mut bodies = Vec::new();
-    for (key, prevented) in totals {
-        let bind = |recipient: Option<ObjectId>| {
+    for (effect, prevented) in totals {
+        let key = ReplacementKey::Effect { effect };
+        bodies.extend(of_effect(txn, &key, vec![], |applied| {
+            let recipient = match (&applied.replacement.event, applied.bound) {
+                (ReplacedEvent::Damage(event), Some(bound)) => {
+                    match damage_rules::bound_recipient(event, bound) {
+                        Some(TargetEntity::Object { object }) => Some(object),
+                        _ => None,
+                    }
+                }
+                _ => Some(applied.source),
+            };
             let facts = recipient.and_then(|object| txn.current_source_facts(object).ok());
-            triggers::EventBinding::replaced(
+            Ok(triggers::EventBinding::replaced(
+                None,
                 facts.map(|facts| (EventObjectRole::Damaged, facts)),
-                (EventAmountRole::Occurrence, prevented.clone()),
-            )
-        };
-        bodies.push(match key {
-            EffectKey::Resolved { id } => {
-                let effect = txn
-                    .state
-                    .rules
-                    .effects
-                    .iter()
-                    .find(|e| e.id == id)
-                    .ok_or("missing applied prevention effect")?;
-                let ResolvedEffectKind::Replacement {
-                    replacement, bound, ..
-                } = &effect.kind
-                else {
-                    continue;
-                };
-                let (ReplacedEvent::Damage(event), Some(then)) =
-                    (&replacement.event, &replacement.then)
-                else {
-                    continue;
-                };
-                let recipient = match damage_rules::bound_recipient(event, bound) {
-                    Some(TargetEntity::Object { object }) => Some(object),
-                    _ => None,
-                };
-                let origin = &effect.origin;
-                prepare(
-                    txn,
-                    origin.controller,
-                    origin.source,
-                    origin.source_facts.as_deref(),
-                    Some(origin.face_key()),
-                    (Node::clone(then), origin.source_block),
-                    bind(recipient),
-                )
-            }
-            EffectKey::StaticAbility { source, ability } => {
-                let Some((
-                    holder,
-                    Replacement {
-                        change: EventChange::Prevent { .. },
-                        then: Some(then),
-                        ..
-                    },
-                )) = txn.live_damage_rule(source, ability)?
-                else {
-                    continue;
-                };
-                let labels = txn.copiable_definition(source)?.source_labels.as_ref();
-                let block = labels.and_then(|labels| labels.statics.get(ability as usize));
-                prepare(
-                    txn,
-                    holder.controller,
-                    source,
-                    None,
-                    txn.values_key(source).ok(),
-                    (Node::clone(then), block.copied().unwrap_or(0)),
-                    bind(Some(source)),
-                )
-            }
-            _ => continue,
-        });
+                Some(prevented),
+            ))
+        })?);
     }
     Ok(bodies)
+}
+
+/// CR 614.6: the bodies of the effects that replaced one object's move, in
+/// the order they applied, read in `txn`, the state the move was settled in.
+pub(in crate::engine) fn move_bodies(
+    txn: &RulesTxn,
+    moved: ObjectId,
+    redirect: Option<&ZoneRedirect>,
+) -> Result<Vec<StackInstance>, String> {
+    let applied = redirect.map_or(&[][..], |redirect| &redirect.applied);
+    let mut bodies = Vec::new();
+    for (index, key) in applied.iter().enumerate() {
+        bodies.extend(of_effect(txn, key, descent(txn, &applied[..index]), |_| {
+            let facts = txn.object_before(moved)?;
+            let left = facts.zone == Zone::Battlefield;
+            Ok(triggers::EventBinding::replaced(
+                left.then_some((EventPlayerRole::ControllerOfEventObject, facts.controller)),
+                left.then_some((EventObjectRole::LeftBattlefield, facts)),
+                None,
+            ))
+        })?);
+    }
+    Ok(bodies)
+}
+
+/// [`queue`] for [`move_bodies`] once the move has happened. CR 400.7j,
+/// 731.3c: a body can find every public object a permanent became.
+pub(in crate::engine) fn queue_moved(
+    txn: &mut RulesTxn,
+    mut bodies: Vec<StackInstance>,
+    moved: &MoveOutcome,
+) -> Result<(), String> {
+    for body in &mut bodies {
+        let facts = txn.object_before(moved.successor)?;
+        if let StackKind::Replacement { binding, .. } = &mut body.kind
+            && facts.zone == Zone::Exile
+            && facts.exiled_face_down.is_none()
+        {
+            let others = moved.landed().filter(|id| *id != moved.successor);
+            binding.bind_successor(facts, others.collect());
+        }
+    }
+    queue(txn, bodies)
 }
 
 /// Queues bodies whose event has just happened. They start as this rule step
 /// ends.
 pub(in crate::engine) fn queue(
     txn: &mut RulesTxn,
-    bodies: Vec<StackInstance>,
+    bodies: impl IntoIterator<Item = StackInstance>,
 ) -> Result<(), String> {
     for body in bodies {
         let id = StackId(txn.state.rules.next_stack_id);

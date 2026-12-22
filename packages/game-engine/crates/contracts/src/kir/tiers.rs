@@ -43,6 +43,43 @@ pub(crate) fn inspect_executable_source<T>(
 }
 
 /// [`inspect_executable_source`] for a definition detached from its source text.
+/// CR 614.6, 615.5: a replacement's body is an ordinary instruction program
+/// that reads its event as a trigger would. It announces nothing (CR 601.2c),
+/// and no lasting effect, later trigger or cast takes it as its origin yet.
+pub(crate) fn validate_body(
+    replacement: &Replacement,
+    source_zone: FunctioningZone,
+) -> Result<(), String> {
+    let Some(body) = &replacement.then else {
+        return Ok(());
+    };
+    let lasting = body.any_node(&mut |node| match node {
+        Node::Delayed { .. } | Node::Reflexive { .. } => true,
+        Node::Do(verb) => matches!(
+            verb,
+            Verb::Continuous { .. }
+                | Verb::RestrictCombat { .. }
+                | Verb::InstallReplacement { .. }
+                | Verb::InstallRule { .. }
+                | Verb::GrantPlay { .. }
+                | Verb::AdditionalLandPlays { .. }
+                | Verb::Play { .. }
+                | Verb::CreateEmblem { .. }
+        ),
+        _ => false,
+    });
+    if lasting {
+        return Err("lasting effect".into());
+    }
+    executes::program(
+        &SpellProgram::body(Node::clone(body), 0),
+        Context::Triggered,
+        source_zone,
+        replacement.body_event().as_ref(),
+        false,
+    )
+}
+
 pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
     executes::validate_detached(d)
 }
@@ -506,6 +543,28 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 true,
                 a.condition.only_in_combat(),
+                false,
+            )?;
+        }
+    }
+    for s in &d.static_abilities {
+        if let StaticEffect::Rule {
+            rule: StaticRule::Replacement { replacement },
+            ..
+        } = &s.effect
+            && let Some(body) = &replacement.then
+        {
+            add(
+                &SpellProgram::body(Node::clone(body), 0),
+                Context::Triggered,
+                s.functioning_zone,
+                replacement.body_event().as_ref(),
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
                 false,
             )?;
         }

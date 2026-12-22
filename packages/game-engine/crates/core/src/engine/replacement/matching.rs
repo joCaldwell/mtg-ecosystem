@@ -1,57 +1,177 @@
-//! CR 604.1, 611.3a, 614.1: the static replacements of destruction, counted
-//! events and tokens. Moves (`movement`) and damage (`damage_rules`) read
-//! theirs at the proposed event.
+//! CR 604.1, 611.2a, 611.3a, 614.1: which replacement effects exist. Every
+//! kind of event reads its static and installed effects here.
 use super::*;
 use mtg_contracts::kir::{Replacement, StaticRule};
+
+/// One functioning static rule of a permanent.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct LiveRule<'a> {
+    pub(in crate::engine) holder: &'a Object,
+    pub(in crate::engine) ability: u32,
+    pub(in crate::engine) rule: &'a StaticRule,
+}
 
 /// One functioning static replacement, and who controls its source.
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct LiveReplacement<'a> {
     pub(in crate::engine) key: ReplacementKey,
+    pub(in crate::engine) holder: &'a Object,
     pub(in crate::engine) source: ObjectId,
     pub(in crate::engine) ability: u32,
     pub(in crate::engine) controller: PlayerId,
     pub(in crate::engine) replacement: &'a Replacement,
 }
 
-/// The functioning battlefield replacements of the events `watches` selects,
-/// in instance order. Their rules have no condition.
-pub(in crate::engine) fn live_replacements<'t>(
+impl<'a> LiveReplacement<'a> {
+    fn of(live: LiveRule<'a>) -> Option<Self> {
+        let StaticRule::Replacement { replacement } = live.rule else {
+            return None;
+        };
+        Some(Self {
+            key: ReplacementKey::static_ability(live.holder.id, live.ability),
+            holder: live.holder,
+            source: live.holder.id,
+            ability: live.ability,
+            controller: live.holder.controller,
+            replacement,
+        })
+    }
+}
+
+/// The battlefield statics `watches` selects whose condition holds, by
+/// source and printed order.
+pub(in crate::engine) fn live_rules<'t>(
     txn: &'t RulesTxn,
-    watches: impl Fn(&ReplacedEvent) -> bool,
-) -> Result<Vec<LiveReplacement<'t>>, String> {
-    let watched = |ability: &'t StaticAbility| match &ability.effect {
-        StaticEffect::Rule {
-            rule: StaticRule::Replacement { replacement },
-            condition: None,
-        } if ability.functioning_zone == FunctioningZone::Battlefield
-            && watches(&replacement.event) =>
-        {
-            Some(replacement)
-        }
-        _ => None,
-    };
+    watches: impl Fn(&StaticRule) -> bool,
+) -> Result<Vec<LiveRule<'t>>, String> {
     let mut rules = vec![];
     for holder in txn.battlefield_static_sources(None) {
-        let abilities = &txn.copiable_definition(holder.id)?.static_abilities;
-        if !abilities.iter().any(|ability| watched(ability).is_some())
-            || txn.printed_abilities_lost(holder.id)?
+        let mut functions = None;
+        for (index, ability) in (0u32..).zip(&txn.copiable_definition(holder.id)?.static_abilities)
         {
-            continue;
-        }
-        for (index, ability) in abilities.iter().enumerate() {
-            if let Some(replacement) = watched(ability) {
-                let ability = u32::try_from(index).map_err(|_| "static ability index")?;
-                rules.push(LiveReplacement {
-                    key: ReplacementKey::static_ability(holder.id, ability),
-                    source: holder.id,
-                    ability,
-                    controller: holder.controller,
-                    replacement,
+            let StaticEffect::Rule { rule, condition } = &ability.effect else {
+                continue;
+            };
+            if ability.functioning_zone != FunctioningZone::Battlefield || !watches(rule) {
+                continue;
+            }
+            let functions = match functions {
+                Some(functions) => functions,
+                None => *functions.insert(!txn.printed_abilities_lost(holder.id)?),
+            };
+            if functions && txn.rule_holds(holder, condition.as_ref())? {
+                rules.push(LiveRule {
+                    holder,
+                    ability: index,
+                    rule,
                 });
             }
         }
     }
-    rules.sort_by_key(|rule| rule.key);
+    rules.sort_by_key(|live| (live.holder.id, live.ability));
     Ok(rules)
+}
+
+/// The functioning battlefield replacements of the events `watches` selects,
+/// in instance order.
+pub(in crate::engine) fn live_replacements<'t>(
+    txn: &'t RulesTxn,
+    watches: impl Fn(&ReplacedEvent) -> bool,
+) -> Result<Vec<LiveReplacement<'t>>, String> {
+    let rules = live_rules(txn, |rule| {
+        matches!(rule, StaticRule::Replacement { replacement } if watches(&replacement.event))
+    })?;
+    Ok(rules
+        .into_iter()
+        .filter_map(LiveReplacement::of)
+        .collect())
+}
+
+/// The replacement effects instructions installed, by age, with what each
+/// one's names meant.
+pub(in crate::engine) fn installed_replacements(
+    txn: &RulesTxn,
+) -> impl Iterator<Item = (&effects::ResolvedEffect, &Replacement, &Bindings)> {
+    txn.state.rules.effects.iter().filter_map(|effect| {
+        let ResolvedEffectKind::Replacement {
+            replacement, bound, ..
+        } = &effect.kind
+        else {
+            return None;
+        };
+        Some((effect, &**replacement, bound))
+    })
+}
+
+/// An effect as it applies: what it says, who controls it and where its
+/// instructions are printed.
+pub(in crate::engine) struct AppliedReplacement<'a> {
+    pub(in crate::engine) replacement: &'a Replacement,
+    pub(in crate::engine) controller: PlayerId,
+    pub(in crate::engine) source: ObjectId,
+    pub(in crate::engine) source_facts: Option<&'a ObjectBefore>,
+    pub(in crate::engine) values: Option<copiable_identity::ValuesKey>,
+    pub(in crate::engine) source_block: u32,
+    /// What an installed effect's names meant.
+    pub(in crate::engine) bound: Option<&'a Bindings>,
+}
+
+/// The effect `key` names in the state it applied to; none for a game rule
+/// or an intrinsic one.
+pub(in crate::engine) fn applied_replacement<'t>(
+    txn: &'t RulesTxn,
+    key: &ReplacementKey,
+) -> Result<Option<AppliedReplacement<'t>>, String> {
+    match key {
+        ReplacementKey::Effect {
+            effect: EffectKey::Resolved { id },
+        } => {
+            let installed = installed_replacements(txn).find(|(effect, ..)| effect.id == *id);
+            Ok(installed.map(|(effect, replacement, bound)| {
+                let origin = &effect.origin;
+                AppliedReplacement {
+                    replacement,
+                    controller: origin.controller,
+                    source: origin.source,
+                    source_facts: origin.source_facts.as_deref(),
+                    values: Some(origin.face_key()),
+                    source_block: origin.source_block,
+                    bound: Some(bound),
+                }
+            }))
+        }
+        ReplacementKey::Effect {
+            effect: EffectKey::StaticAbility { source, ability },
+        } => {
+            let definition = txn.copiable_definition(*source)?;
+            let index = *ability as usize;
+            let Some(StaticEffect::Rule {
+                rule: StaticRule::Replacement { replacement },
+                ..
+            }) = (definition.static_abilities.get(index)).map(|ability| &ability.effect)
+            else {
+                return Err("an applied replacement is not a static ability".into());
+            };
+            let blocks = definition.source_labels.as_ref();
+            let holder = txn.current(*source)?;
+            Ok(Some(AppliedReplacement {
+                replacement,
+                // CR 108.4a, 109.5: a card outside the battlefield and the
+                // stack has no controller; its owner is "you".
+                controller: match holder.zone {
+                    Zone::Battlefield | Zone::Stack => holder.controller,
+                    _ => txn.state.rules.cards[&source.card].owner,
+                },
+                source: *source,
+                source_facts: None,
+                values: txn.values_key(*source).ok(),
+                source_block: blocks
+                    .and_then(|labels| labels.statics.get(index))
+                    .copied()
+                    .unwrap_or(0),
+                bound: None,
+            }))
+        }
+        _ => Ok(None),
+    }
 }

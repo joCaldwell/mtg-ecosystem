@@ -721,6 +721,7 @@ impl StaticAbility {
                         },
                         kir::EventChange::Destination {
                             to: kir::Destination::exile(),
+                            reveal: false,
                         },
                     ),
                 },

@@ -74,11 +74,15 @@ pub(super) fn validate_replacement(
         event,
         change,
         then,
+        optional,
         uses: ReplacementUses::Each,
     } = replacement
     else {
         return Ok(false);
     };
+    if *optional && !offered_to_controller(event) {
+        return Ok(false);
+    }
     if let ReplacedEvent::Damage(event) = event {
         return Ok(super::damage::validate_damage_replacement(
             event,
@@ -105,31 +109,46 @@ pub(super) fn validate_replacement(
                 to,
                 cause,
             },
-            EventChange::Destination {
-                to:
-                    instead @ Destination::Exile {
-                        face_down: false, ..
-                    },
-            },
+            EventChange::Destination { to: instead, .. },
         ) => {
-            instead.entry_counters().is_empty()
-                && move_functions(object, from.as_ref(), to, *cause, functioning_zone)
+            matches!(
+                instead,
+                Destination::Exile {
+                    face_down: false,
+                    ..
+                } | Destination::OwnerHand
+                    | Destination::OwnerLibraryTop
+            ) && instead.entry_counters().is_empty()
+                && move_functions(
+                    object,
+                    from.as_ref(),
+                    to,
+                    *cause,
+                    functioning_zone,
+                    definition,
+                )
         }
         (ReplacedEvent::Destroy { .. }, _) => {
             on_battlefield && replacement.static_destruction(&definition.characteristics.subtypes)
         }
-        (
-            ReplacedEvent::DrawCard { .. } | ReplacedEvent::ProduceMana,
-            EventChange::Amount { change },
-        ) => on_battlefield && change.validate().is_ok() && matches!(change, Q::Multiply { .. }),
-        (ReplacedEvent::GainLife { player }, EventChange::Nothing) => {
-            on_battlefield && *player == PlayerExpr::EachPlayer
+        (ReplacedEvent::DrawCard { player, .. }, EventChange::Amount { change }) => {
+            on_battlefield
+                && player_is_bound(player)
+                && change.validate().is_ok()
+                && matches!(change, Q::Multiply { .. })
         }
+        (ReplacedEvent::ProduceMana, EventChange::Amount { change }) => {
+            on_battlefield && change.validate().is_ok() && matches!(change, Q::Multiply { .. })
+        }
+        (
+            ReplacedEvent::GainLife { player } | ReplacedEvent::DrawCard { player, .. },
+            EventChange::Nothing,
+        ) => on_battlefield && player_is_bound(player),
         (ReplacedEvent::GainLife { player }, EventChange::Amount { change }) => {
             on_battlefield
                 && change.validate().is_ok()
                 && !matches!(change, Q::Subtract { .. })
-                && *player == PlayerExpr::static_controller()
+                && player_is_bound(player)
         }
         // Counter kinds are object counters (CR 122.1).
         (ReplacedEvent::PutCounters { counter, .. }, EventChange::Amount { change }) => {
@@ -148,16 +167,46 @@ pub(super) fn validate_replacement(
         }
         _ => false,
     };
-    Ok(valid && condition.is_none() && then.is_none())
+    if !valid || (condition.is_some() && !on_battlefield) {
+        return Ok(false);
+    }
+    match (then, event, change) {
+        (None, ..) => Ok(true),
+        (
+            Some(_),
+            ReplacedEvent::Move { .. },
+            EventChange::Destination { .. },
+        )
+        | (
+            Some(_),
+            ReplacedEvent::DrawCard { .. } | ReplacedEvent::GainLife { .. },
+            EventChange::Nothing,
+        ) => {
+            super::super::tiers::validate_body(replacement, functioning_zone)
+                .map_err(|e| format!("cell:static:replacement:body:{e}"))?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
-/// CR 113.6, 614.12, 702.35a: where a static move replacement functions.
+/// CR 616.1: whether the player `event` affects is always the effect's
+/// controller, who alone says whether an optional replacement applies.
+fn offered_to_controller(event: &ReplacedEvent) -> bool {
+    matches!(event, ReplacedEvent::DrawCard { player, .. } | ReplacedEvent::GainLife { player }
+        if *player == PlayerExpr::static_controller())
+}
+
+/// CR 113.6, 614.12, 702.35a: where a static move replacement functions. It
+/// only ever replaces a move to a graveyard with one elsewhere, so at most
+/// one of them applies to a move (CR 616.1f).
 fn move_functions(
     object: &Scope,
     from: Option<&ZoneExpr>,
     to: &ZoneExpr,
     cause: Option<MoveCause>,
     zone: crate::FunctioningZone,
+    definition: &crate::Definition,
 ) -> bool {
     let public = |zone: &ZoneExpr| {
         matches!(
@@ -165,14 +214,20 @@ fn move_functions(
             ZoneExpr::Battlefield | ZoneExpr::Exile | ZoneExpr::Graveyards | ZoneExpr::Stack
         )
     };
+    // CR 404.1: "a graveyard", or the graveyard of a player the static names.
+    let graveyard = match to {
+        ZoneExpr::Graveyards => true,
+        ZoneExpr::Graveyard { of } => player_is_bound(of),
+        _ => false,
+    };
     match (object, cause) {
         (Scope::Source, None) => {
-            zone == crate::FunctioningZone::Any && from.is_none_or(public) && public(to)
+            zone == crate::FunctioningZone::Any && from.is_none_or(public) && graveyard
         }
         // CR 702.35a: madness's discard replacement functions while the card
         // is in hand.
         (Scope::Source, Some(MoveCause::Discard)) => {
-            zone == crate::FunctioningZone::Hand && from.is_none() && *to == ZoneExpr::Graveyards
+            zone == crate::FunctioningZone::Hand && from.is_none() && graveyard
         }
         (
             Scope::Matching {
@@ -183,9 +238,13 @@ fn move_functions(
             None,
         ) => {
             zone == crate::FunctioningZone::Battlefield
-                && from.is_none_or(|from| *from == ZoneExpr::Battlefield)
-                && *to == ZoneExpr::Graveyards
-                && move_subject(filter)
+                && graveyard
+                && match from {
+                    // CR 603.10a: a permanent is read as it last existed.
+                    Some(ZoneExpr::Battlefield) => action_scope_valid(object, definition),
+                    None => move_subject(filter),
+                    Some(_) => false,
+                }
         }
         _ => false,
     }

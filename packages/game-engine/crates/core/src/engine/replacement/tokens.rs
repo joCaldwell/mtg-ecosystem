@@ -212,13 +212,15 @@ fn settle_creator(
     rows: &mut Vec<Row>,
     creator: PlayerId,
 ) -> Result<Vec<ReplacementKey>, RuleError> {
+    let lineage = body::lineage(txn);
     let mut applied: Vec<ReplacementKey> = vec![];
     loop {
         // CR 111.1: every creation is an effect's, so an effect-only clause
         // (CR 614.16) always applies.
         let mut eligible = vec![];
         for rule in rules {
-            if rule.live.controller != creator || applied.contains(&rule.live.key) {
+            let key = &rule.live.key;
+            if rule.live.controller != creator || applied.contains(key) || lineage.contains(key) {
                 continue;
             }
             for row in rows.iter().filter(|row| row.controller == creator) {
@@ -252,8 +254,9 @@ fn settle_creator(
                     shown: None,
                     choice: ReplacementChoice::Order {
                         detail: QuantityOrder::Tokens,
-                        applied: applied.clone(),
+                        applied: lineage.iter().chain(&applied).copied().collect(),
                         offered: eligible.iter().map(|rule| rule.live.key).collect(),
+                        optional: false,
                     },
                 };
                 let ReplacementAnswer::Order { key } = txn.replacement_answer(request)? else {
@@ -261,7 +264,7 @@ fn settle_creator(
                 };
                 eligible
                     .iter()
-                    .position(|rule| rule.live.key == key)
+                    .position(|rule| Some(rule.live.key) == key)
                     .ok_or_else(|| "replacement answer outside its offer".into())
             },
         )?;
