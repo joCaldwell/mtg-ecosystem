@@ -888,6 +888,18 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H Exterminate!; 0B Woodland Changeling*2; 0B Cryptolith Rite; 0B Swamp*3",
             "cast 0; add_cost replicate,replicate; t 1; mana 1; col B; req",
         ),
+        // CR 603.3, 704.5a: the damage of an earlier tap still waits for the
+        // spell, or is on the stack.
+        (
+            &[manabarbs][..],
+            "any; life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+            "cast 0; mana 1; req",
+        ),
+        (
+            &[manabarbs, doubled[1]][..],
+            "any; life 0=2; 0H Raise the Alarm; 0B Plains*2; 1B Manabarbs",
+            "mana 1; req; cast 0; req",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
