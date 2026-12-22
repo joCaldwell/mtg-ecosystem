@@ -57,7 +57,7 @@ export function Select({ options: all, value, onChange, placeholder, fitLabel = 
   const optionId = (index: number) => `${id}-option-${index}`;
   // Names that start with it come first, so Enter on "rat" picks Rat, not Pirate.
   const matches = (text: string) => {
-    const word = text.trim().toLocaleLowerCase(), at = (option: SelectOption) => option.label.toLocaleLowerCase().indexOf(word);
+    const plain = (name: string) => name.toLocaleLowerCase().replaceAll("’", "'"), word = plain(text.trim()), at = (option: SelectOption) => plain(option.label).indexOf(word);
     return word ? all.filter((option) => at(option) >= 0).sort((a, b) => Number(at(a) > 0) - Number(at(b) > 0)) : all;
   };
   const options = matches(query), chosen = all.find((option) => option.value === value);
@@ -69,7 +69,7 @@ export function Select({ options: all, value, onChange, placeholder, fitLabel = 
 
   useLayoutEffect(() => {
     if (shown && active >= 0) document.getElementById(optionId(active))?.scrollIntoView({ block: "nearest" });
-  }, [shown, active]);
+  }, [shown, active, query]);
   useLayoutEffect(() => { if (shown && find) field.current?.focus(); }, [shown, find, anchor]);
 
   function show(index: number, keyboard: boolean, text = "") {
