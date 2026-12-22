@@ -301,7 +301,8 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
             set: crate::operands::lower_board_set(&each.among, kir::Context::Activated, false)?,
         },
         M::ScaledSymbol(scaled) => {
-            let count = source_counter_amount(&scaled.amount)?;
+            let count =
+                source_counter_amount(&scaled.amount, &PlayerExpr::you(kir::Context::Activated))?;
             ManaProduction::Repeated {
                 symbols: vec![mana_symbol(&scaled.symbol)?],
                 count: Box::new(count),

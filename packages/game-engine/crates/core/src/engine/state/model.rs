@@ -1,6 +1,7 @@
 //! The objects a rules state is made of: identities, zones, players,
 //! physical cards, object rows and stack entries.
 use crate::engine::*;
+use mtg_contracts::kir::{PlayerCounterKind, PlayerCounters};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,10 +41,8 @@ impl AttachmentHost {
 pub struct Player {
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub temptations: Quantity,
-    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
-    pub poison_counters: Quantity,
-    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
-    pub energy_counters: Quantity,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counters: PlayerCounters,
     /// CR 503.1a, 702.30a: how many of this player's upkeep steps have begun.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub upkeeps: u64,
@@ -61,6 +60,26 @@ pub struct Player {
     pub last_known: Option<PlayerLastKnown>,
 }
 impl Player {
+    pub(in crate::engine) fn counter_count(&self, counter: PlayerCounterKind) -> Quantity {
+        self.counters.get(&counter).cloned().unwrap_or_default()
+    }
+
+    /// CR 122.1: the caller checked that the player has this many. A kind
+    /// with none left has no entry.
+    pub(in crate::engine) fn remove_counters(
+        &mut self,
+        counter: PlayerCounterKind,
+        amount: &Quantity,
+    ) {
+        let mut left = self.counter_count(counter);
+        left.subtract(amount);
+        if left.is_positive() {
+            self.counters.insert(counter, left);
+        } else {
+            self.counters.remove(&counter);
+        }
+    }
+
     /// CR 106.4, 500.5, 514.2: the unrestricted mana the next `ClearMana`
     /// empties as `ending` ends: every unit as a cleanup step ends, otherwise
     /// the units beyond the kept mark. Restricted mana always empties.

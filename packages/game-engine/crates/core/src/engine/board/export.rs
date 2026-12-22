@@ -291,8 +291,7 @@ impl Export<'_> {
         let txn = self.txn;
         let Player {
             temptations,
-            poison_counters,
-            energy_counters,
+            counters,
             life,
             mana,
             kept_mana,
@@ -348,8 +347,7 @@ impl Export<'_> {
         Ok(BoardPlayer {
             life: life.clone(),
             starting_life: txn.prepared.config.initial_life(seat),
-            poison: poison_counters.clone(),
-            energy: energy_counters.clone(),
+            counters: counters.clone(),
             mana,
             citys_blessing: rules.citys_blessing.contains(&seat),
             ring_temptations: temptations.clone(),

@@ -122,8 +122,7 @@ pub enum ProposedEvent {
     },
     GivePlayerCounters {
         player: PlayerId,
-        poison: Quantity,
-        energy: Quantity,
+        counters: mtg_contracts::kir::PlayerCounters,
     },
     /// CR 122.1, 701.34a: one atomic placement of one or more kinds on a
     /// permanent, in strictly increasing kind order.

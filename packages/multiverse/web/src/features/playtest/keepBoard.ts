@@ -320,7 +320,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const dealt = new Map<number, number>();
   for (const { handle, owner } of battlefield.flatMap(parts)) if (dealtDeck(handle)) dealt.set(seatOf(owner), dealtDeck(handle));
   function playerOf(at: number, player: Playing): Frame["player"] & { life: number } {
-    const { life, starting_life: _forty, poison, energy, mana, citys_blessing, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
+    const { life, starting_life: _forty, counters, mana, citys_blessing, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
     nothingLeft(rest);
     const seat = seatOf(at), zones = { library, hand, graveyard, exile, command }, on = { player: at };
     for (const zone of PLAY_ZONES) for (const card of arranged(zone) ? [...zones[zone]].sort((a, b) => place(zone, idOf(a.handle)) - place(zone, idOf(b.handle))) : zones[zone]) {
@@ -333,7 +333,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const damage = [...commanders.values()].flatMap((c) => { const n = amount(c.damage[at] ?? "0", on); return n && !added(c.card) ? [[idOf(c.card), n]] : []; });
     const bearer = bearers.get(seat) ?? (was?.ring_bearer && oldest.includes(was.ring_bearer) ? was.ring_bearer : undefined);
     return {
-      life: amount(life, on), counters: some({ poison, energy }), monarch: monarch === at, initiative: false, top_revealed: false,
+      life: amount(life, on), counters: some(counters), monarch: monarch === at, initiative: false, top_revealed: false,
       ...(Object.keys(floating).length ? { mana: floating } : {}), ...(citys_blessing ? { citys_blessing } : {}), ...(temptations ? { temptations } : {}), ...(bearer ? { ring_bearer: bearer } : {}),
       commander_damage: { ...Object.fromEntries(Object.entries(was?.commander_damage ?? {}).filter(([id]) => sameTable && !played(id) && tops.some((top) => top.id === id))), ...Object.fromEntries(damage) },
     };
