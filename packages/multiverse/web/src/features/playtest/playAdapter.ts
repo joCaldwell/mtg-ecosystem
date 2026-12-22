@@ -1,6 +1,7 @@
 import type { PlayAdapter, PlayManaChoice, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableRow, TokenPrinting, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
+import { playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
@@ -384,7 +385,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function flip(ids: readonly string[]) {
     later((lf, latest) => {
       const edits = ids.filter((id) => lf.objects[id] && !lf.objects[id].fused && !(lf.objects[id].face_down && lf.zones.battlefield.includes(id))).flatMap((id) => {
-        const obj = lf.objects[id], faces = latest.session.cards[obj.oracle_id].faces.length;
+        const obj = lf.objects[id], faces = playedCard(latest.session.cards, obj).faces.length;
         return faces > 1 ? [{ type: "edit" as const, id, face: (obj.face + 1) % faces }] : [];
       });
       return edits.length > 1 ? { type: "batch", actions: edits } : edits[0] ?? null;
@@ -459,8 +460,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     // nonland without a mana ability) waits under More.
     const more: PlayMenuItem[] = [];
     const printedText = (id: string) => { const c = s.cards[f.objects[id].oracle_id]; return [c?.oracle_text, ...(c?.faces ?? []).map((x) => x.oracle_text)].join("\n"); };
-    const flipItem = (): PlayMenuItem | null => single && card && card.faces.length > 1 && !single.fused && !(single.face_down && zone === "battlefield")
-      ? { id: "flip", label: `Turn to ${faceOf(card, (single.face + 1) % card.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
+    const turns = single && playedCard(s.cards, single);
+    const flipItem = (): PlayMenuItem | null => single && turns && turns.faces.length > 1 && !single.fused && !(single.face_down && zone === "battlefield")
+      ? { id: "flip", label: `Turn to ${faceOf(turns, (single.face + 1) % turns.faces.length).name}`, hint: "F", onSelect: () => flip([single.id]) }
       : null;
     if (single && zone === "hand" && opening?.stage === "choosing") {
       items.push({ id: "bottom", label: opening.bottom.includes(single.id) ? "Keep in hand" : "Put on the bottom",

@@ -1,5 +1,6 @@
 import { EXILED_FACE_DOWN, attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, fusedHalves, goadedBadge, MONSTROUS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayCovered, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
+import { ownFace, playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -62,6 +63,13 @@ const FACE_DOWN_STATS = { power: "2", toughness: "2" };
 /** A copy of a face-down permanent copies only its 2/2 values (CR 707.2,
  * 708.2a), so it has no name. */
 const NAMELESS = "Nameless 2/2";
+/** The name of what a permanent plays as: the card it copies (CR 707.2), or its own. */
+export const playedName = (cards: PlaytestView["session"]["cards"], obj: TableObject): string => faceOf(playedCard(cards, obj), obj.face).name || NAMELESS;
+const copyOf = (cards: PlaytestView["session"]["cards"], obj: TableObject): PlayBadge | null => {
+  if (obj.copied === undefined) return null;
+  const named = playedName(cards, obj);
+  return { key: "copy", short: "Copy of", named, label: `Copy of ${named}` };
+};
 
 /** The name other players can use for each battlefield object: a face-down
  * permanent is "Face-down 1", "Face-down 2"… in battlefield order, so two can
@@ -75,7 +83,7 @@ export function publicNames(view: PlaytestView): (id: string) => string {
     if (!o) return "a card";
     const n = down.get(id);
     if (n) return `Face-down ${n}`;
-    return o.fused ? shownFaces(s.cards[o.oracle_id], o).face.name : faceOf(s.cards[o.oracle_id], o.face).name || NAMELESS;
+    return o.fused ? shownFaces(s.cards[o.oracle_id], o).face.name : faceOf(s.cards[o.oracle_id], ownFace(o)).name || NAMELESS;
   };
 }
 
@@ -94,8 +102,8 @@ function playFace(card: TableCard, face: number): PlayFace {
 const playFaces = (card: TableCard): PlayFace[] => (card.faces.length ? card.faces : [card]).map((_, i) => playFace(card, i));
 /** The face an object shows and the one its preview turns to: a fused spell
  * shows both halves (CR 702.102b) and has none left to turn to. */
-export function shownFaces(card: TableCard, obj: Pick<TableObject, "face" | "fused">): ReturnType<typeof facePair> {
-  const faces = playFaces(card), pair = facePair(faces, obj.face);
+export function shownFaces(card: TableCard, obj: Pick<TableObject, "copied" | "face" | "fused">): ReturnType<typeof facePair> {
+  const faces = playFaces(card), pair = facePair(faces, ownFace(obj));
   return obj.fused ? { face: { ...pair.face, ...fusedHalves(faces) }, otherFace: null } : pair;
 }
 /** Repeated lines once each, counted: "Multikicker {1} ×2". */
@@ -226,8 +234,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   /** A card merged under a permanent (CR 731.2): what everyone sees of it, and
    * its real face if face down. A face-down permanent has no text (CR 708.2). */
   function covered(id: string, bare: boolean): PlayCovered {
-    const o = f.objects[id]!, face = playFace(s.cards[o.oracle_id]!, o.face);
-    const tag = o.role === "commander" ? { tag: "Commander" } : {};
+    const o = f.objects[id]!, face = playFace(s.cards[o.oracle_id]!, ownFace(o));
+    const tags = [o.role === "commander" ? "Commander" : null, o.face_down ? null : copyOf(s.cards, o)?.label].filter((x) => !!x), tag = tags.length ? { tag: tags.join(" · ") } : {};
     return o.face_down ? { face: EXILED_FACE_DOWN, faceDown: true, hiddenFace: face, ...tag }
       : { face, ...tag, ...(bare || !face.text ? {} : { rules: face.text.split("\n") }) };
   }
@@ -251,6 +259,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (onField && obj.prepared) marks.push(PREPARED);
     const goaded = onField && obj.goaded ? goadedBadge(obj.goaded.map((seat) => seatName(view, seat))) : null;
     if (goaded) marks.push(goaded);
+    const copy = onField && !obj.face_down ? copyOf(s.cards, obj) : null;
+    if (copy) marks.push(copy);
     // Last, so it folds first.
     const commander = commanderIn(f, obj);
     const tax = commander ? commanderTaxMark(commanderTax(commander)) : null;
@@ -279,6 +289,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       onField && obj.monstrous ? MONSTROUS.label : null,
       bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
+      copy ? copy.label : null,
       owned ? `Owned by ${obj.owner ? seatName(view, obj.owner) : "you"}` : null,
       host ? `Attached to ${nameOf(host)}` : null,
       enchants !== undefined ? `Attached to ${seatName(view, enchants)}` : null,
@@ -290,14 +301,14 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const manual = obj.power != null || obj.toughness != null ? `${obj.power ?? "—"}/${obj.toughness ?? "—"}` : null;
     // A face-down permanent reads as a 2/2 with no name; its real face is the
     // owner's, shown only in the preview.
-    const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, obj.face), obj) : null;
+    const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, ownFace(obj)), obj) : null;
     // The planeswalker it attacks, named on its mark.
     const at = obj.attacking_permanent?.id ? f.objects[obj.attacking_permanent.id] : undefined;
     const walker = at && !at.face_down ? attackedShort(playFace(s.cards[at.oracle_id], at.face).typeLine) : undefined;
     const shown: PlayCard = {
       id,
       face: faces?.face ?? { ...FACE_DOWN, name: nameOf(id) },
-      hiddenFace: down ? playFace(tc, obj.face) : null,
+      hiddenFace: down ? playFace(tc, ownFace(obj)) : null,
       otherFace: faces?.otherFace ?? null,
       tapped: onField && obj.tapped,
       token: obj.token,
@@ -327,7 +338,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // so no free-text name can collide with another field.
       stackKey: onField && !obj.covered && !bearer && !host && enchants === undefined && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous,
+          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, !!obj.prepared, obj.class_level ?? 1, obj.locked ?? [], obj.goaded ?? [], !!obj.monstrous, obj.copied ?? null,
           // Permanents holding different cards stay apart; the same names may pile, as live.
           obj.exiled_with?.cards.map((held) => f.objects[held]?.oracle_id).sort() ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,

@@ -1,10 +1,10 @@
-import { predict } from "@mtg-ecosystem/deck-builder/playtest";
+import { playedCard, predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
 import { dealtCards, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, seatMode, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
-import { commanderIn, counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
+import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
 
 // What the rules engine refuses of a table, in the player's words, each with
 // what settles it: an edit of the playtest, or a choice for this game alone.
@@ -60,7 +60,9 @@ const zoneOf = (s: Subject): Zone | null => {
   const zones = s.view.session.frame.zones;
   return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(permanentOf(s.view.session.frame, s.id!))) ?? null;
 };
-const face = (s: Subject) => faceOf(s.view.session.cards[s.obj!.oracle_id]!, s.obj!.face);
+/** What it plays as: every question about a permanent is about the card it copies, if any. */
+const played = (s: Subject) => playedCard(s.view.session.cards, s.obj!);
+const face = (s: Subject) => faceOf(played(s), s.obj!.face);
 const remove = (s: Subject, reason: string): Answer => ({ reason, fixes: s.id ? [leaveOut(s.id)] : [] });
 /** A pile settles whole: taken apart, its cards are asked about one by one. */
 const apart = (id: string, reason: string): Answer => ({ reason, ask: "Choose a fix", question: true, fixes: [{ label: "Split pile", act: { type: "split", id } }, leaveOut(id)] });
@@ -92,24 +94,20 @@ function toTick(view: PlaytestView, ids: readonly string[]): { id: string; name:
   const owned = ids.map((id) => ids.some((other) => name(other) === name(id) && owner(other) !== owner(id)) ? `${name(id)}, ${owner(id) ? seatName(view, owner(id)) : "yours"}` : name(id));
   return ids.map((id, i) => ({ id, name: owned.indexOf(owned[i]!) === owned.lastIndexOf(owned[i]!) ? owned[i]! : `${owned[i]} (${owned.slice(0, i + 1).filter((other) => other === owned[i]).length})` }));
 }
-/** A copy card back as itself, which the table can't hold as the copy it was: a token
- * copy of what it copied or, when nobody knows, of a permanent its text could name. */
-function wasCopy(s: Subject): Answer | null {
+/** A card put down by hand whose own text makes it a copy: of a permanent that
+ * text could name, which only the player knows. */
+function whatCopied(s: Subject): Answer | null {
   const { id, obj, view } = s, { frame: f, cards } = view.session;
-  if (!id || !obj || obj.token || obj.face_down || commanderIn(f, obj)) return null;
-  const card = obj.owner ? "their" : "your";
-  const copy = (label: string, oracle_id: string, at = 0): Fix => ({ label, act: { type: "token-copy", id, oracle_id, face: at } });
-  const known = obj.copied === undefined ? undefined : cards[obj.copied], what = /\bcopy of\b([^.]*)/i.exec(face(s).oracle_text ?? "")?.[1];
-  const at = known?.faces[obj.face] ? obj.face : 0, name = known && faceOf(known, at).name;
-  if (known) return { reason: `It was a copy of ${name}, which the playtest can't hold. It can be a token copy instead: a token, not ${card} card.`,
-    ask: "Choose a fix", question: true, fixes: [copy(`Make it a token copy of ${name}`, known.oracle_id, at), bury(s), leaveOut(id)] };
+  if (!id || !obj || obj.token || obj.face_down || obj.copied !== undefined || obj.covered) return null;
+  const what = /\bcopy of\b([^.]*)/i.exec(face(s).oracle_text ?? "")?.[1];
   if (what === undefined) return null;
   const could = ({ type_line }: { type_line?: string | null }) => /\bpermanent\b/i.test(what) ? !(/\bnonland\b/i.test(what) && /\bLand\b/.test(type_line ?? ""))
     : ["Artifact", "Creature", "Enchantment", "Land", "Planeswalker"].some((type) => new RegExp(`\\b${type}\\b`, "i").test(what) && new RegExp(`\\b${type}\\b`).test(type_line ?? ""));
-  const others = f.zones.battlefield.map((other) => f.objects[other]!).filter((o) => !o.face_down && o.oracle_id !== obj.oracle_id && could(faceOf(cards[o.oracle_id]!, o.face)));
-  const kinds = new Map(others.map((o) => [faceOf(cards[o.oracle_id]!, o.face).name, o]));
-  return !kinds.size ? null : { reason: `It is ${face(s).power}/0 unless it copies something. It can be a token copy: a token, not ${card} card.`,
-    ask: "Choose a fix", question: true, fixes: [...[...kinds].map(([name, o]) => copy(`Make it a token copy of ${name}`, o.oracle_id, o.face)), bury(s), leaveOut(id)] };
+  // A copy of a copy is a copy of what that one copies (CR 707.3).
+  const others = f.zones.battlefield.map((other) => f.objects[other]!).filter((o) => !o.face_down && playedCard(cards, o).oracle_id !== obj.oracle_id && could(faceOf(playedCard(cards, o), o.face)));
+  const kinds = new Map(others.map((o) => [playedName(cards, o), o]));
+  return !kinds.size ? null : { reason: `It is ${face(s).power}/0 unless it copied something.`, ask: "Choose a fix", question: true,
+    fixes: [...[...kinds].map(([name, o]): Fix => ({ label: `It copied ${name}`, act: { type: "copied", id, oracle_id: playedCard(cards, o).oracle_id, face: o.face } })), bury(s), leaveOut(id)] };
 }
 /** Off the battlefield for good: a card to its owner's graveyard, a token gone. */
 const bury = (s: Subject): Fix => s.obj?.token ? { label: "Remove token", act: { type: "remove-token", ids: [s.obj.id] } }
@@ -123,10 +121,14 @@ const seatArg = (s: Subject) => s.seat ? { seat: s.seat } : {};
 const state = (s: Subject) => playerState(s.view, s.seat ?? 0);
 const whose = (s: Subject) => s.seat ? "Their" : "Your";
 const tokenGone = (s: Subject, reason: string): Answer => ({ reason, fixes: s.obj ? [bury(s)] : [] });
+const turnUp = (obj: TableObject): Fix => ({ label: "Turn face up", act: { type: "face-down", ids: [obj.id], face_down: false } });
+const asItself = (obj: TableObject): Fix => ({ label: "Play it as itself", act: { type: "copied", id: obj.id, oracle_id: null } });
 const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token ? {
   // CR 111.6: a token isn't a card, so nothing the game knows turns one down.
   reason: "The game can't start with a face-down token.", ask: "Choose a fix",
-  fixes: [{ label: "Turn face up", act: { type: "face-down", ids: [s.obj.id], face_down: false } }, bury(s)],
+  fixes: [turnUp(s.obj), bury(s)],
+} : s.obj?.copied !== undefined ? {
+  reason: "The game can't start with a face-down copy.", ask: "Choose a fix", fixes: [turnUp(s.obj), asItself(s.obj), leaveOut(s.obj.id)],
 } : ({
   // Said once: the playtest keeps it on the card.
   reason, ask: "Choose how", fixes: turnedDown(s.id!),
@@ -160,7 +162,7 @@ const lost = (s: Subject, reason: string, back: Fix | null): Answer => ({
 function wrongMark(s: Subject): Answer {
   const { obj, view } = s;
   if (!obj) return remove(s, "It has something the rules don't allow.");
-  const f = view.session.frame, card = view.session.cards[obj.oracle_id]!, zone = zoneOf(s), ids = [obj.id];
+  const f = view.session.frame, card = played(s), zone = zoneOf(s), ids = [obj.id];
   const counters = Object.keys(obj.counters);
   if (zone !== "battlefield") {
     if (obj.foretold) return { reason: "This card can't be foretold.", fixes: [faceUp(obj)] };
@@ -168,9 +170,7 @@ function wrongMark(s: Subject): Answer {
     return loose.length ? { reason: "It can't have these counters here.", fixes: [{ label: "Remove counters", act: dropCounters(obj, loose) }] }
       : remove(s, "It has a mark this card can't have.");
   }
-  // A copy of a card's back: the copy card itself has none.
-  const copy = obj.face > 0 && obj.copied !== undefined ? wasCopy(s) : null;
-  if (copy) return copy;
+  if (obj.face_down && obj.copied !== undefined) return askFaceDown(s, "");
   const marks: Answer[] = [];
   if (obj.face > 0) marks.push({ reason: "It can't be on this face.", fixes: [{ label: "Turn to its front", act: { type: "edit", id: obj.id, face: 0 } }] });
   if ((obj.attached_to || obj.attached_player !== undefined) && (obj.face_down || !["Aura", "Equipment"].some((type) => hasType(card, type))))
@@ -283,7 +283,11 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return { ...question, question: true, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
       choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) })), leaveOut(id)] };
   },
-  copy_not_loaded: (s) => remove(s, "The game can't start with a card that is a copy yet."),
+  copy_not_loaded: (s) => {
+    const { obj, view } = s, f = view.session.frame, pile = obj && f.objects[permanentOf(f, obj.id)]?.covered;
+    if (!obj || obj.copied === undefined) return remove(s, "The game can't start with it as a copy.");
+    return { reason: `The game can't start with it as a copy of ${playedName(view.session.cards, obj)}${pile ? " in a pile" : ""}.`, ask: "Choose a fix", fixes: [asItself(obj), leaveOut(obj.id)] };
+  },
   cannot_merge: (s) => apart(s.id!, "The game can't merge these cards."),
   token_not_loaded: (s) => tokenGone(s, "The game can't make this token yet."),
   token_size_unknown: (s) => tokenGone(s, "This token's size isn't a fixed number."),
@@ -304,9 +308,9 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return { reason: `One player can have ${OWNED} cards.`, ask: "Remove a card", fixes: [...own].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => leaveOut(id, name)) };
   },
   illegal_attachment: (s) => ({ reason: "It can't be attached there.",
-    fixes: [s.obj && !hasType(s.view.session.cards[s.obj.oracle_id]!, "Aura") ? { label: "Detach", act: { type: "attach", id: s.obj.id, host: null } } : bury(s)] }),
+    fixes: [s.obj && !hasType(played(s), "Aura") ? { label: "Detach", act: { type: "attach", id: s.obj.id, host: null } } : bury(s)] }),
   no_loyalty: (s) => {
-    const start = s.obj ? (face(s).loyalty ?? s.view.session.cards[s.obj.oracle_id]!.loyalty) : null;
+    const start = s.obj ? (face(s).loyalty ?? played(s).loyalty) : null;
     return { reason: "It has no loyalty, so it would be put away at once.",
       fixes: [s.obj && start && /^[1-9]\d*$/.test(start) ? { label: `Set loyalty to ${start}`, act: { type: "counter", ids: [s.obj.id], name: "loyalty", delta: Number(start) } } : bury(s)] };
   },
@@ -330,7 +334,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   no_opponent: (s) => ({ reason: "At least one opponent must be in the game.", fixes: [{ label: "Add an opponent", act: { type: "opponents", count: s.view.session.frame.opponents.length + 1 } }] }),
   bad_reference: (s) => s.id ? remove(s, "It points at a player or card that isn't in the game.") : { reason: "Something here points at a player who isn't in the game.", fixes: [] },
   bad_value: (s) => ringTrouble(s) ?? (s.id ? remove(s, "It has a number the rules don't allow.") : lost(s, "Something here has a number the rules don't allow.", null)),
-  would_die: (s, { reason }) => reason === "zero_toughness" ? wasCopy(s) ?? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
+  would_die: (s, { reason }) => reason === "zero_toughness" ? whatCopied(s) ?? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
     : { reason: "Its damage would destroy it at once.", fixes: s.obj ? [{ label: "Clear damage", act: { type: "damage", ids: [s.obj.id], delta: -(s.obj.damage ?? 0) } }] : [] },
   loses_now: (s, { reason }) => {
     const has = s.seat ? "They have" : "You have", { counters, commander_damage } = state(s);
