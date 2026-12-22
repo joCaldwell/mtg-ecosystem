@@ -3,7 +3,7 @@ import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayT
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, noneCastable, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -500,7 +500,7 @@ export function useDecisionRow({
     const progress = ballots ?? (back ? null : stepProgress(asked, explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
-      note: stage.galleryShown ? null : offerNote(asked, explanation), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
+      note: noneCastable(asked, explanation) ?? (stage.galleryShown ? null : offerNote(asked, explanation)), ...(unpayable ? { alert: "Can't pay any cost" } : {}),
       ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.view ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };

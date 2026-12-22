@@ -159,6 +159,19 @@ export function copied(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
   }
 }
 
+/** Each permanent turned face up (CR 702.37e) or transformed (CR 701.27a), at
+ * its event, by the face the view shows now; one that has since left reads as
+ * it was last seen. */
+export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    const here = e.kind === 'face_changed' ? now.get(e.object) : undefined, object = here ?? (e.kind === 'face_changed' ? was.get(e.object) : undefined);
+    if (e.kind !== 'face_changed' || !object) continue;
+    lines.at = i;
+    if (e.change === 'transformed' && here) lines.group(object.controller, 'Transformed into', object, { what: 'turned' });
+    else lines.group(object.controller, e.change === 'transformed' ? ' transformed' : ' was turned face up', object, { subject: true, what: 'turned' });
+  }
+}
+
 /** Each keyword action core says was completed (CR 701), at its event, holding
  * the moves it made: "Milled 4 cards: …", "Bears explored, got 1 +1/+1 counter".
  * Surveil and manifest dread say no more than the moves this seat saw. */

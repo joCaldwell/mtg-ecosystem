@@ -1,4 +1,4 @@
-import { commanderShort } from '@multiverse/game-ui/badges';
+import { castCostMark, commanderShort } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -260,6 +260,15 @@ export function withReasons(model: PlayTableModel, view: View | null, answered: 
     const why = [...reasons.get(card.id) ?? []].sort();
     return why.length && card.stackKey ? { ...card, stackKey: JSON.stringify([card.stackKey, why]), facts: [...card.facts ?? [], ...why] } : card;
   }) : model;
+}
+
+/** The table with what casting costs now on the viewer's cards in hand and in
+ * the command zone, for those `costs` names (`castCosts`). */
+export function withCosts(model: PlayTableModel, costs: ReadonlyMap<string, string>): PlayTableModel {
+  if (!costs.size) return model;
+  const card = (c: PlayCard): PlayCard => { const cost = costs.get(c.id); return cost ? { ...c, marks: [castCostMark(cost), ...c.marks ?? []] } : c; };
+  return { ...model, hand: { ...model.hand, cards: model.hand.cards.map(card) },
+    player: { ...model.player, zones: model.player.zones.map((zone) => ({ ...zone, cards: zone.cards.map(card) })) } };
 }
 
 /** Every card in play and in hand, opponents' included, through `card`. */

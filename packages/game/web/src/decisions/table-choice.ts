@@ -1,5 +1,6 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
 import { candidateObject, candidateOption, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
+import { costText } from './payment.ts';
 
 export { seatHandle };
 
@@ -153,6 +154,12 @@ export function offerNote(request: Decision, context: Pick<DecisionContext, 'pro
   return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
 }
 
+/** Why an offer to cast has only its decline: core offers none of the cards it is over. */
+export function noneCastable(request: Decision, context: Pick<DecisionContext, 'among'>): string | null {
+  const over = context.among?.length ?? 0;
+  return !over || request.candidates.some((c) => c.candidate === 'action') ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now';
+}
+
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
 export function saysName(prompt: string, name: string): boolean {
   return ` ${plain(prompt)} `.includes(` ${plain(name)} `);
@@ -205,6 +212,19 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
   return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
       options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
     offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
+}
+
+/** What each card costs to cast now where core says so (CR 601.2f): from hand or
+ * the command zone only when that is not its printed cost. A card core names no
+ * cost for, or two, has none here: it may be unknown (X, hybrid symbols). */
+export function castCosts(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<string, string> {
+  const said = new Map<string, Set<string>>();
+  if (request.reason.reason === 'priority') for (const [i, c] of request.candidates.entries()) {
+    if (c.candidate !== 'action' || c.action.action !== 'cast') continue;
+    const mana = context?.candidates?.[i]?.mana;
+    said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(mana ? costText(mana) : ''));
+  }
+  return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
 }
 
 /** The options that play or cast a card from hand, one per candidate:
