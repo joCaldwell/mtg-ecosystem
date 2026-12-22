@@ -665,7 +665,7 @@ fn play_pool(txn: &RulesTxn, chooser: PlayerId) -> Vec<ObjectHandle> {
         .filter_map(|&id| txn.handle_for(chooser, id).ok())
         .collect();
     // The step keeps its cards by internal id, which this seat must not learn.
-    pool.sort_by(|a, b| a.0.cmp(&b.0));
+    pool.sort();
     pool
 }
 
