@@ -1,5 +1,5 @@
 /* Where dragged cards will land: a faint card-sized preview in the gap. Over
-   the hand the gap is a card's step wide; in a lane it takes no room, so a
+   the hand the gap takes the dragged cards' room; in a lane it takes none, so a
    full lane never rewraps, and the preview lies over the cards beside it. */
 .gap {
   position: relative;

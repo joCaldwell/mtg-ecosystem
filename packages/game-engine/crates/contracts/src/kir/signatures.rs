@@ -38,6 +38,9 @@ pub enum EvaluatedVerb {
     /// CR 611.2c: a resolved continuous effect. Its step result is the set
     /// it captured; the evaluator does not perform it.
     Continuous,
+    /// CR 122.1, 609.3: counters taken off one object. Its step result is
+    /// the number removed; the evaluator does not perform it.
+    RemoveCounters,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,6 +563,13 @@ const CONTINUOUS: VerbSignature = VerbSignature {
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[StepRole::Objects],
+};
+/// CR 608.2c, 609.3: how many counters of one kind one object lost.
+const REMOVE_COUNTERS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::RemoveCounters,
+    distribution: Distribution::Single,
+    projections: &[StepRole::Amount],
+    ..CONTINUOUS
 };
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
@@ -1420,10 +1430,16 @@ fn settled_player_quantity(amount: &Amount) -> bool {
 }
 
 /// The signature whose projections a step of `verb` records: an evaluated
-/// verb's, or a continuous effect's captured set.
+/// verb's, a continuous effect's captured set, or the counters of one kind
+/// one object lost.
 pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
     match verb {
         Verb::Continuous { .. } => Some(&CONTINUOUS),
+        Verb::RemoveCounters {
+            from: SetExpr::One { .. },
+            counter: Some(_),
+            ..
+        } => Some(&REMOVE_COUNTERS),
         verb => Some(verb.evaluated()?.0),
     }
 }

@@ -1179,21 +1179,15 @@ fn commit_batch_inner(
         }) {
             // CR 113.7a, 608.2h: a departed producer is still the exact
             // source of this resolving instruction.
-            let (frame, node, block) = match &txn.state.rules.frame {
-                Frame::Resolve { frame } => {
-                    let (node, block) = txn.resolving_node(frame)?;
-                    (frame, node, block)
-                }
-                _ => txn.active_kernel_node()?,
-            };
-            let BatchCause::Instruction { player, source: Some(source), .. } = cause else {
+            let (frame, _, block) = txn.active_kernel_node()?;
+            let BatchCause::Instruction { source: Some(source), .. } = cause else {
                 return Err("departed mana producer requires an instruction cause".into());
             };
-            if !matches!(node, mtg_contracts::kir::Node::Do(mtg_contracts::kir::Verb::AddMana { .. }))
-                || cause != txn.instruction_cause(frame, block)?
+            let recipient = txn.resolving_mana_recipient()?;
+            if cause != txn.instruction_cause(frame, block)?
                 || events.iter().any(|event| {
-                    !matches!(event, ProposedEvent::AddMana { player: recipient, source: producer, .. }
-                        if *recipient == player && *producer == source)
+                    !matches!(event, ProposedEvent::AddMana { player, source: producer, .. }
+                        if *player == recipient && *producer == source)
                 })
             {
                 return Err("mana occurrence does not match its resolving instruction".into());

@@ -232,13 +232,19 @@
   border-radius: .625rem;
 }
 .hand[data-scroll] { overflow: auto hidden; scrollbar-width: thin; }
-/* Over the hand the gap is a card's step wide, so the cards beside it slide
-   apart (PlayTable.tsx HandView); a hand card held there leaves its place. */
-.hand > [data-play-gap] { inline-size: var(--game-hand-step, calc(var(--game-hand-w) + .375rem)); }
+/* Over the hand the gap takes the room the dragged cards will take (PlayTable.tsx
+   HandView), so a held hand card's move shifts no other card unless the drop
+   would reorder them. It counts as cards: a step for each it stands for, and
+   only a card's width for the one it ends the hand with. */
+.hand > [data-play-gap] { inline-size: calc(var(--game-held, 1) * var(--game-hand-step, calc(var(--game-hand-w) + .375rem))); }
+.hand > [data-play-gap]:not(:has(~ [data-play-slot]:not([data-lifted]))) {
+  inline-size: calc((var(--game-held, 1) - 1) * var(--game-hand-step, calc(var(--game-hand-w) + .375rem)) + var(--game-hand-w));
+}
 .hand > [data-play-slot][data-lifted] { inline-size: 0; margin-inline-end: 0; visibility: hidden; }
-/* While a dropped card lands it takes its place at once, so no neighbour slides back and forth
+/* While a card is held or lands, hand cards give up and take back their places
+   at once, as the gap does: a width still easing would move every other card
    (play-drag.tsx); `:hover:where(:not([data-drag-quiet], [data-drag-quiet] *))` waits for the pointer to move. */
-[data-drag-settling] .hand > [data-play-slot] { transition: none; }
+:is([data-dragging], [data-drag-settling]) .hand > [data-play-slot] { transition: none; }
 /* In play the hand is held in a gentle fan: each card turns about its foot
    (6° at the ends of seven, the arc's own spacing for fewer) and the ends sit
    3.5% of a card lower. The cards rise over the rim onto the felt by at most

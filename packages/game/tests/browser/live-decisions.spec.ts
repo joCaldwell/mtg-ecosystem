@@ -465,6 +465,19 @@ test('A hand card drags by pointer: Esc cancels, a drop reorders the hand, the l
   await expect(hand.locator(`[data-play-id="${proof.handle}"][data-drag]`)).toBeVisible();
   await settled(page);
   const before = await order(), [moved] = before.filter((id) => id !== proof.handle);
+  // Held over its own place or off the hand, a card leaves every other card where it was.
+  const others = () => hand.locator(`[data-play-card]:not([data-play-id="${moved}"])`).evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().x)));
+  const rest = await others(), held = (await hand.locator(`[data-play-id="${moved}"]`).boundingBox())!;
+  await page.mouse.move(held.x + held.width / 2, held.y + held.height / 2);
+  await page.mouse.down();
+  for (const [up, gap] of [[12, 1], [300, 0], [12, 1]] as const) {
+    await page.mouse.move(held.x + held.width / 2, held.y + held.height / 2 - up);
+    await expect(hand.locator('[data-play-gap]')).toHaveCount(gap);
+    expect(await others()).toEqual(rest);
+  }
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await settled(page);
   await drag(moved!, hand.locator(`[data-play-id="${before.at(-1)}"]`), () => page.mouse.up());
   await expect.poll(order).toEqual([...before.filter((id) => id !== moved), moved]);
   // Esc cancels: the release is no click that plays it.
