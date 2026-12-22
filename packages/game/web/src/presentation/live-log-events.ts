@@ -1,7 +1,7 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { COLOR_WORDS } from './live-faces.ts';
-import { apnap, causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
+import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { madeBy, type Under } from './log-causes.ts';
 import { amount, list, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
@@ -135,15 +135,14 @@ export function kept(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now:
 }
 
 /** Each permanent core phased out or in (CR 702.26b-c), at its event. A
- * phase-in happens in its controller's untap step (CR 502.1), so it files
- * under the new turn. */
+ * phase-in happens in its controller's untap step (CR 502.1). */
 export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'phased_out' && e.kind !== 'phased_in') continue;
     lines.at = i;
     for (const object of e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? [])) {
       const words = [e.kind === 'phased_out' ? ' phased out' : ' phased in'];
-      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : undefined);
+      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } });
     }
   }
 }
@@ -273,7 +272,7 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
       const o = object(b.blocker), attacker = object(b.attacker);
       if (o && attacker) add(`b|${b.attacker}|${o.controller}`, o.controller, ['Blocked ', { object: attacker }], o);
     }
-    for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.now);
+    for (const { player, head, objects } of groups.values()) lines.add(player, [...head, ' with ', ...list(objects)], {}, lines.latest());
   };
   if (!events.length) {
     const prior = new Map(before.combat.map((attack) => [attack.attacker, attack]));
@@ -374,7 +373,7 @@ function shuffles(lines: Lines, before: View, view: View, events: readonly Visib
   for (const { at, players: shuffled } of groups.values()) {
     lines.at = at;
     if (shuffled.length === 1) { lines.add(shuffled[0]!, ['Shuffled the library'], SHUFFLED); continue; }
-    const place = apnap(lines.turn() === lines.now ? view : before), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
+    const place = lines.place(lines.turn()), names = [...shuffled].sort((a, b) => place(a) - place(b)).map((p) => seatWords(view, p));
     const all = shuffled.length === view.players.filter((p) => p.status !== 'left').length;
     const who = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
     const said = all ? 'each player shuffled their library' : `${who} shuffled their libraries`;

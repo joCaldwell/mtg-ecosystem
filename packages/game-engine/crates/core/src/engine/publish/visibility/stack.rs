@@ -317,6 +317,21 @@ fn borrowing_oracle_id(
         .filter(|card| card != ability))
 }
 
+/// CR 603.2: a trigger's event operands, as this viewer may read them.
+pub(in crate::engine::publish) fn event_reads<
+    H: for<'a> From<&'a HandleId<b's'>>,
+    O: for<'a> From<&'a HandleId<b'o'>>,
+>(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    instance: &StackInstance,
+) -> Vec<TriggerEventRead<H, O>> {
+    match instance.bound.as_deref() {
+        Some(publish::StackBound::Trigger(reads)) => reads.project(txn, viewer),
+        _ => vec![],
+    }
+}
+
 /// CR 602.2a, 603.3: the viewer's stack identity is available before targets and costs are chosen.
 pub(in crate::engine::publish) fn stack_identity<
     H: for<'a> From<&'a HandleId<b's'>>,
@@ -584,10 +599,7 @@ fn project_stack_entry<
             .as_deref()
             .and_then(publish::StackBound::payment)
             .and_then(|bound| bound.project(txn, viewer, instance)),
-        event_reads: match instance.bound.as_deref() {
-            Some(publish::StackBound::Trigger(reads)) => reads.project(txn, viewer),
-            _ => vec![],
-        },
+        event_reads: event_reads(txn, viewer, instance),
         base_cost: costs::stack_base_cost(txn, instance)?,
         cost_changes,
         tax,

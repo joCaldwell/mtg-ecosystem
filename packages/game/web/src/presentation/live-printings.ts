@@ -198,6 +198,11 @@ export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly
 export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>
   & { readonly names?: readonly string[]; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
 
+/** A Room with neither door unlocked has no name (CR 709.5). */
+export const LOCKED_ROOM = 'Locked Room';
+/** Whether a card's printed faces are a Room's two halves. */
+export const isRoom = (faces: Printed['faces']) => faces.length === 2 && faces.every((half) => half.type_line?.includes('Room'));
+
 /** The face of an ability's source without its object, which may have left:
  * its printed card's faces by the names it had (all, joined and with no text,
  * when unknown), or a token by the name and creator its ability kept. */
@@ -208,7 +213,8 @@ export function departedSource(source: NamedSource, printed: Printings, images: 
   const known = all.filter((f) => source.names?.includes(f.name)), faces = known.length ? known : all, first = faces[0];
   if (!first) return departedToken(source, printed.tokens, images);
   const url = first.image_url ?? all[0]?.image_url;
-  return { name: faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
+  const locked = source.names?.length === 0 && isRoom(all);
+  return { name: locked ? LOCKED_ROOM : faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }
 
 /** Whether core names an ability's or effect's source as a card other than
