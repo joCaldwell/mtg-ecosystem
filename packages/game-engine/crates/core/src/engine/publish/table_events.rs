@@ -127,6 +127,9 @@ pub(in crate::engine) fn commit_set_life(
     cause: BatchCause,
     group: EventGroup,
 ) -> Result<CommittedBatch, String> {
+    let Some(from) = txn.table_events.as_ref().map(|e| e.pending.len()) else {
+        return txn.commit_batch(cause, group);
+    };
     let proposed = match &group {
         EventGroup::Occurrence { proposed } => std::slice::from_ref(proposed),
         EventGroup::Simultaneous { occurrences } => occurrences,
@@ -148,7 +151,6 @@ pub(in crate::engine) fn commit_set_life(
         }
         set.push((player, previous, total));
     }
-    let from = txn.table_events.as_ref().map_or(0, |e| e.pending.len());
     let batch = txn.commit_batch(cause, group)?;
     for queued in txn
         .table_events
