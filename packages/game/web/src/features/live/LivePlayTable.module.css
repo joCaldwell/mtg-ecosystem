@@ -9,6 +9,8 @@
   vertical-align: middle;
 }
 
+/* A cast short on mana, beside one that is not: as quiet as its card. */
+button.short[data-tone="quiet"] { color: var(--game-muted); }
 /* A card in another seat's pile: its owner's colour along the button's foot,
    so the label keeps its length. */
 .owned { position: relative; }

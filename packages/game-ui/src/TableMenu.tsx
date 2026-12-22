@@ -159,14 +159,22 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
     e.preventDefault(); finish('command'); item.onSelect();
     return true;
   }
-  // Opened by pointer, focus stays on the anchor: its keys still choose.
+  // Opened by pointer, focus stays on the anchor, or nowhere once the table
+  // lets go of a clicked button (useSpaceAction): its keys still choose,
+  // and the arrows still enter.
   const keyedRef = useRef(keyed);
   keyedRef.current = keyed;
   useEffect(() => {
     if (!open || !anchor) return;
-    const down = (e: KeyboardEvent<HTMLElement>['nativeEvent']) => { if (!e.defaultPrevented && !e.isComposing) keyedRef.current(e); };
-    anchor.addEventListener('keydown', down);
-    return () => anchor.removeEventListener('keydown', down);
+    const page = anchor.ownerDocument;
+    const down = (e: KeyboardEvent<HTMLElement>['nativeEvent']) => {
+      if (e.target !== anchor && e.target !== page.body || e.defaultPrevented || e.isComposing || keyedRef.current(e)) return;
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      enabledItems(list.current).at(e.key === 'ArrowUp' ? -1 : 0)?.focus({ preventScroll: true });
+    };
+    page.addEventListener('keydown', down);
+    return () => page.removeEventListener('keydown', down);
   }, [open, anchor]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
