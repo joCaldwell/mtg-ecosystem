@@ -5,12 +5,26 @@ use super::execution::{capped, ordered};
 use super::*;
 use mtg_contracts::kir::CardTypeName;
 
-/// One member's question: the objects it may keep and its count bounds.
-struct Slot {
+/// One part of a member's question: the objects it may keep and its count
+/// bounds, for one type when the domain names types.
+struct Part {
     kind: Option<CardTypeName>,
     candidates: Vec<ObjectId>,
     minimum: usize,
     maximum: usize,
+}
+
+impl Part {
+    /// Nothing is left to choose: none may be taken, or all must be.
+    fn forced(&self) -> bool {
+        self.maximum == 0 || self.candidates.len() <= self.minimum
+    }
+
+    fn admits(&self, objects: &[ObjectId]) -> bool {
+        (self.minimum..=self.maximum).contains(&objects.len())
+            && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
+            && objects.iter().all(|o| self.candidates.contains(o))
+    }
 }
 
 struct EachNode<'n> {
@@ -47,50 +61,43 @@ fn each_node(node: &Node) -> Result<EachNode<'_>, String> {
     })
 }
 
-fn slot_count(domain: &ChoiceDomain) -> Result<usize, String> {
-    match domain {
-        ChoiceDomain::PerType { types, .. } => Ok(types.len()),
-        ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. } => Ok(1),
-        _ => Err("invalid choice for each player".into()),
-    }
-}
-
-/// The candidates `member` chooses among for `slot`, in `asked`'s handle
-/// order (CR 101.4c: the slots are answered in printed order).
-fn slot(
+/// The parts of `member`'s one question that have a candidate, in printed
+/// order (CR 101.4c), each with its candidates in `asked`'s handle order.
+fn parts(
     txn: &RulesTxn,
     task: &Task,
     each: &EachNode<'_>,
     member: PlayerId,
-    slot: usize,
     asked: PlayerId,
-) -> Result<Slot, String> {
+) -> Result<Vec<Part>, String> {
     let mut probe = task.clone();
     probe
         .bindings
         .insert(each.member, Binding::Players(vec![member]));
-    let (kind, candidates, minimum, maximum) = match each.domain {
+    let mut parts = Vec::new();
+    match each.domain {
         ChoiceDomain::PerType { set, types } => {
-            let kind = *types.get(slot).ok_or("missing per-type slot")?;
             let SetExpr::Matching { zone, filter } = set else {
                 return Err("invalid per-type set".into());
             };
-            // CR 110.4: a type no admitted object has (battle) offers nothing.
-            let candidates = match kind.card_kind() {
-                Some(card) => {
-                    let mut filter = filter.clone();
-                    filter.0.push(Atom::Type { kind: card });
-                    txn.control_objects(
-                        &probe,
-                        &SetExpr::Matching {
-                            zone: zone.clone(),
-                            filter,
-                        },
-                    )?
-                }
-                None => Vec::new(),
-            };
-            (Some(kind), candidates, 1, 1)
+            for &kind in types {
+                // CR 110.4: a type no admitted object has (battle) offers nothing.
+                let Some(card) = kind.card_kind() else {
+                    continue;
+                };
+                let mut filter = filter.clone();
+                filter.0.push(Atom::Type { kind: card });
+                let set = SetExpr::Matching {
+                    zone: zone.clone(),
+                    filter,
+                };
+                parts.push(Part {
+                    kind: Some(kind),
+                    candidates: txn.control_objects(&probe, &set)?,
+                    minimum: 1,
+                    maximum: 1,
+                });
+            }
         }
         ChoiceDomain::Objects {
             set,
@@ -103,20 +110,20 @@ fn slot(
             if min.is_negative() || max < min {
                 return Err("invalid kernel choice bounds".into());
             }
-            let (min, max) = (
-                capped(&min, candidates.len()),
-                capped(&max, candidates.len()),
-            );
-            (None, candidates, min, max)
+            parts.push(Part {
+                kind: None,
+                minimum: capped(&min, candidates.len()),
+                maximum: capped(&max, candidates.len()),
+                candidates,
+            });
         }
         _ => return Err("invalid choice for each player".into()),
-    };
-    Ok(Slot {
-        kind,
-        candidates: ordered(txn, asked, candidates)?,
-        minimum,
-        maximum,
-    })
+    }
+    parts.retain(|part| !part.candidates.is_empty());
+    for part in &mut parts {
+        part.candidates = ordered(txn, asked, std::mem::take(&mut part.candidates))?;
+    }
+    Ok(parts)
 }
 
 /// CR 608.2d: each member says yes or no ("each player may").
@@ -124,11 +131,9 @@ fn yes_or_no(domain: &ChoiceDomain) -> bool {
     matches!(domain, ChoiceDomain::Players { .. })
 }
 
-/// The members still to choose, the open slot, the picks so far and the
-/// answers so far.
+/// The members still to choose, the picks so far and the answers so far.
 type Progress<'t> = (
     &'t mut Vec<PlayerId>,
-    &'t mut usize,
     &'t mut Vec<(PlayerId, ObjectId)>,
     &'t mut Vec<(PlayerId, bool)>,
 );
@@ -136,7 +141,6 @@ type Progress<'t> = (
 fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
     let Stage::Ask(AskKind::Each {
         remaining,
-        slot,
         picks,
         answers,
         ..
@@ -144,10 +148,10 @@ fn progress(task: &mut Task) -> Result<Progress<'_>, String> {
     else {
         return Err("missing choice for each player".into());
     };
-    Ok((remaining, slot, picks, answers))
+    Ok((remaining, picks, answers))
 }
 
-/// CR 101.4c: one permanent can fill several slots but is kept only once.
+/// CR 205.2b: one permanent can fill several types' slots but is kept only once.
 fn record_kept(picks: &mut Vec<Pick>, member: PlayerId, objects: Vec<ObjectId>) {
     for object in objects {
         if !picks.iter().any(|&(_, kept)| kept == object) {
@@ -156,23 +160,21 @@ fn record_kept(picks: &mut Vec<Pick>, member: PlayerId, objects: Vec<ObjectId>) 
     }
 }
 
-/// Answers forced or empty slots and asks the next open one; once every
-/// member is done, binds the kept objects for the body.
+/// Keeps what a member with no real choice must keep and asks the next member
+/// who has one; once every member is done, binds the kept objects for the body.
 fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
     let each = each_node(node)?;
-    let slots = slot_count(each.domain)?;
     let Stage::Ask(AskKind::Each { decider, .. }) = task.stage else {
         return Err("missing choice for each player".into());
     };
     loop {
-        let (remaining, at, ..) = progress(&mut task)?;
+        let (remaining, ..) = progress(&mut task)?;
         let Some(&member) = remaining.first() else {
             break;
         };
         // CR 800.4a: a member who left the game is skipped.
-        if *at >= slots || !txn.is_live(member) {
+        if !txn.is_live(member) {
             remaining.remove(0);
-            *at = 0;
             continue;
         }
         if yes_or_no(each.domain) {
@@ -185,26 +187,24 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
                 txn.install_kernel(task);
                 return Ok(());
             }
-            *progress(&mut task)?.1 += 1;
+            progress(&mut task)?.0.remove(0);
             continue;
         }
-        let at = *at;
-        let open = slot(txn, &task, &each, member, at, decider.unwrap_or(member))?;
-        let (_, at, picks, _) = progress(&mut task)?;
-        if open.maximum == 0 || open.candidates.is_empty() {
-            *at += 1;
-        } else if open.candidates.len() <= open.minimum {
-            record_kept(picks, member, open.candidates);
-            *at += 1;
-        } else {
+        let parts = parts(txn, &task, &each, member, decider.unwrap_or(member))?;
+        if !parts.iter().all(Part::forced) {
             txn.install_kernel(task);
             return Ok(());
         }
+        let (remaining, picks, _) = progress(&mut task)?;
+        for part in parts.into_iter().filter(|part| part.maximum > 0) {
+            record_kept(picks, member, part.candidates);
+        }
+        remaining.remove(0);
     }
     if yes_or_no(each.domain) {
         // CR 608.2f, 800.4a: the members still in the game who said yes act
         // together, once; "who does" reads them.
-        let accepted: Vec<_> = std::mem::take(progress(&mut task)?.3)
+        let accepted: Vec<_> = std::mem::take(progress(&mut task)?.2)
             .into_iter()
             .filter_map(|(player, yes)| (yes && txn.is_live(player)).then_some(player))
             .collect();
@@ -217,7 +217,7 @@ fn advance(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String
         txn.install_kernel(child);
         return Ok(());
     }
-    let (_, _, picks, _) = progress(&mut task)?;
+    let (_, picks, _) = progress(&mut task)?;
     // Restored picks are checked for seat order only and may contain repeats.
     let mut kept = Vec::new();
     for (_, object) in picks.drain(..) {
@@ -254,8 +254,7 @@ impl RulesTxn {
     }
 
     /// The saved progress names the node's decider, its members left in
-    /// APNAP order, a slot of the node, and picks only by earlier members
-    /// or by the current member for earlier slots.
+    /// APNAP order, and picks only by earlier members.
     #[inline]
     pub(super) fn validate_each_stage(&self, task: &Task, node: &Node) -> Result<(), String> {
         validate_each_stage(self, task, node)
@@ -279,7 +278,6 @@ fn begin_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<
     task.stage = Stage::Ask(AskKind::Each {
         decider,
         remaining,
-        slot: 0,
         picks: Vec::new(),
         answers: Vec::new(),
     });
@@ -290,7 +288,6 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
     let Stage::Ask(AskKind::Each {
         decider,
         ref remaining,
-        slot: at,
         ..
     }) = task.stage
     else {
@@ -307,22 +304,23 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
         let yes = input
             .ok_or("missing choice for each player")?
             .flag(Flag::Accept)?;
-        progress(&mut task)?.3.push((member, yes));
+        progress(&mut task)?.2.push((member, yes));
         optional_answered(txn, &task, node, member, yes)?;
     } else {
-        let open = slot(txn, &task, &each, member, at, decider.unwrap_or(member))?;
-        if !open.candidates.is_empty() {
-            let objects = input.ok_or("missing choice for each player")?.objects()?;
-            if !(open.minimum..=open.maximum).contains(&objects.len())
-                || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
-                || objects.iter().any(|o| !open.candidates.contains(o))
+        let parts = parts(txn, &task, &each, member, decider.unwrap_or(member))?;
+        if !parts.is_empty() {
+            let picks = input
+                .ok_or("missing choice for each player")?
+                .objects_by_slot()?;
+            if picks.len() != parts.len()
+                || !parts.iter().zip(&picks).all(|(part, o)| part.admits(o))
             {
                 return Err("invalid choice for each player".into());
             }
-            record_kept(progress(&mut task)?.2, member, objects);
+            record_kept(progress(&mut task)?.1, member, picks.concat());
         }
     }
-    *progress(&mut task)?.1 += 1;
+    progress(&mut task)?.0.remove(0);
     advance(txn, task, node)
 }
 fn each_request(
@@ -330,12 +328,7 @@ fn each_request(
     task: &Task,
     player: PlayerId,
 ) -> Result<Option<Decision<Rules>>, String> {
-    let Stage::Ask(AskKind::Each {
-        remaining,
-        slot: at,
-        ..
-    }) = &task.stage
-    else {
+    let Stage::Ask(AskKind::Each { remaining, .. }) = &task.stage else {
         return Err("missing choice for each player".into());
     };
     let member = *remaining.first().ok_or("missing member")?;
@@ -348,24 +341,46 @@ fn each_request(
             &[Flag::Accept, Flag::Decline],
         )));
     }
-    let open = slot(txn, task, &each, member, *at, player)?;
-    if open.candidates.is_empty() {
+    let parts = parts(txn, task, &each, member, player)?;
+    if parts.is_empty() {
         return Ok(None);
     }
+    // CR 205.2b: a permanent of several types is one candidate, allowed in
+    // each of their slots.
+    let offered: BTreeSet<_> = parts.iter().flat_map(|part| &part.candidates).collect();
+    let offered = ordered(txn, player, offered.into_iter().copied().collect())?;
     let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
+    let slots = parts
+        .iter()
+        .map(|part| {
+            Ok(Slot {
+                role: SlotRole::Choice,
+                subject: None,
+                allowed: (0..)
+                    .zip(&offered)
+                    .filter_map(|(i, object)| part.candidates.contains(object).then_some(i))
+                    .collect(),
+                min: bound(part.minimum)?,
+                max: bound(part.maximum)?,
+                repeat: false,
+            })
+        })
+        .collect::<Result<_, String>>()?;
     Ok(Some(
-        txn.pick(
+        txn.decision(
             player,
             Reason::ChooseForEach {
                 member,
-                slot: open.kind,
+                types: parts.iter().filter_map(|part| part.kind).collect(),
             },
-            open.candidates
+            offered
                 .into_iter()
                 .map(|object| Candidate::Object { object })
                 .collect(),
-            bound(open.minimum)?,
-            bound(open.maximum)?,
+            Shape::Pick {
+                slots,
+                rules: vec![],
+            },
         ),
     ))
 }
@@ -374,7 +389,6 @@ fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
     let Stage::Ask(AskKind::Each {
         decider,
         remaining,
-        slot: at,
         picks,
         answers,
     }) = &task.stage
@@ -389,7 +403,7 @@ fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         Some(expression) => Some(txn.control_players(task, expression)?),
         None => None,
     };
-    if named != decider.map(|player| vec![player]) || *at >= slot_count(each.domain)? {
+    if named != decider.map(|player| vec![player]) {
         return Err("invalid choice-for-each progress".into());
     }
     // CR 800.4a: a member who has left since the choice began keeps
@@ -416,11 +430,7 @@ fn validate_each_stage(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
     let mut earlier = None;
     for (player, _) in picks {
         match position(player) {
-            Some(seat)
-                if seat <= current
-                    && (seat < current || *at > 0)
-                    && earlier.is_none_or(|earlier| seat >= earlier) =>
-            {
+            Some(seat) if seat < current && earlier.is_none_or(|earlier| seat >= earlier) => {
                 earlier = Some(seat)
             }
             _ => return Err("invalid choice-for-each progress".into()),

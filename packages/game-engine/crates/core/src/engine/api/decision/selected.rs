@@ -57,6 +57,19 @@ impl PendingInput {
             })
             .collect()
     }
+    /// The objects picked for each slot.
+    pub(in crate::engine) fn objects_by_slot(&self) -> Result<Vec<Vec<ObjectId>>, String> {
+        let Answer::Pick { picks } = &self.answer else {
+            return Err("expected a pick".into());
+        };
+        let object = |i: &u32| match self.decision.candidate(*i)? {
+            Candidate::Object { object } => Ok(*object),
+            _ => Err("expected an object".into()),
+        };
+        (picks.iter())
+            .map(|slot| slot.iter().map(object).collect())
+            .collect()
+    }
     /// CR 601.2c: the player each picked target was picked for, in pick
     /// order; empty when no target slot names a player.
     pub(in crate::engine) fn pick_players(&self) -> Result<Vec<PlayerId>, String> {

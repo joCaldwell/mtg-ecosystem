@@ -322,7 +322,11 @@ fn slot_labels(
             SlotRole::Choice if matches!(d.reason, Reason::ChosenObjectCost { .. }) => {
                 subject.cloned().unwrap_or_else(|| "Generic".into())
             }
-            SlotRole::Choice => format!("Choice {}", i + 1),
+            SlotRole::Choice => match &d.reason {
+                Reason::ChooseForEach { types, .. } => types.get(i).cloned(),
+                _ => None,
+            }
+            .unwrap_or_else(|| format!("Choice {}", i + 1)),
         };
         let empty = (slot.min == 0).then(|| {
             match d.reason {
@@ -1120,7 +1124,7 @@ pub(super) fn describe(
             )
         }
         // CR 101.4: chosen permanents stay when the rest are acted on.
-        ChooseForEach { slot, member } => {
+        ChooseForEach { types, member } => {
             let (verb, none) = if node.is_some_and(Node::keeps_chosen) {
                 ("Keep", "Keep none")
             } else {
@@ -1133,8 +1137,8 @@ pub(super) fn describe(
             } else {
                 player_name(*member)
             };
-            let what = match slot {
-                Some(kind) => {
+            let what = match types.as_slice() {
+                [kind] => {
                     let name = kind.to_lowercase();
                     let article = if name.starts_with(['a', 'e']) {
                         "an"
@@ -1143,7 +1147,8 @@ pub(super) fn describe(
                     };
                     format!("{article} {name}")
                 }
-                None => chosen_kinds(node, n == 1),
+                [] => chosen_kinds(node, n == 1),
+                _ => "one of each type".into(),
             };
             // Everyone chooses their own; only a keep says for whom.
             let prompt = if *member == d.player && verb == "Choose" {

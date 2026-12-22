@@ -359,8 +359,8 @@ enum AskKind {
     ObjectPayment {
         payer: PlayerId,
     },
-    /// CR 101.4, 101.4c: the members still to choose, in APNAP order, the
-    /// current member's slot, and every object kept so far, once (CR 101.4b).
+    /// CR 101.4: the members still to choose, in APNAP order, and every object
+    /// kept so far by the members before them, once (CR 101.4b).
     /// A `decider` answers for every member. For a yes or no of each member
     /// (CR 608.2d), `answers` holds earlier answers in APNAP order instead of picks.
     #[serde(rename = "choose_for_each")]
@@ -368,7 +368,6 @@ enum AskKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         decider: Option<PlayerId>,
         remaining: Vec<PlayerId>,
-        slot: usize,
         picks: Vec<(PlayerId, ObjectId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         answers: Vec<(PlayerId, bool)>,
