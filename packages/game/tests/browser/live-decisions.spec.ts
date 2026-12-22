@@ -495,6 +495,7 @@ test('by hand, each click pays the symbol chosen or next, reserve mana only when
   await expect(black).toHaveCount(0);
   await expect(generic(2)).toHaveAttribute('aria-current', 'step');
   await expect(page.getByRole('button', { name: 'Black mana, 0 in reserve' })).toBeDisabled();
+  await expect(page.getByRole('group', { name: /mana pool$/ }).getByRole('img', { name: '0 Black mana' })).toBeAttached();
   await expect(page.getByRole('status').filter({ hasText: '2 generic left to pay' })).toBeAttached();
   await page.getByRole('button', { name: /^Choosable: Activate mana ability, 4 × / }).click();
   await expect(page.getByRole('button', { name: /^Undo .*, pays generic$/ })).toBeVisible();

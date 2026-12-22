@@ -84,8 +84,9 @@ export function useLiveTableView({
         return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
       })();
     const marked = withSlotMarks(withReasons(base, choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
-    return withTapped(withMove(marked, move), new Set([...payment.used, ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
-  }, [current, fronted, pairing, asked, picks, bottoming, pick, payment.tapKey, move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
+    const paying = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
+    return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapReserved.keys()]), payment.payment?.tapped ?? null);
+  }, [current, fronted, pairing, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify(payment.poolLeft), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {

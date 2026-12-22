@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MANA_NAMES, PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayReserveMana } from '@multiverse/game-ui';
+import { MANA_NAMES, PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, mergeReserve, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, productions, reservePicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type Pilot, type PlannedMana, type Production, type ReservePick } from '../../decisions/payment.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
@@ -193,9 +193,10 @@ export function useLivePayment({
     const via = tapReserved.get(id)?.pay?.via ?? tapVia.get(id);
     return via && new Set(tapPayers.get(id)?.pays.map(p => p.via)).size > 1 ? (via === 'convoke' ? 'Convoke' : 'Improvise') : alternative ?? 'Tap';
   };
-  /** `named` keeps each tap on the symbol it pays; otherwise core assigns them all anew. */
+  /** `named` keeps each tap on the symbol it pays; otherwise core assigns them all anew.
+   * A tap is a pick by hand like any other, until the last is taken back. */
   const reserveTaps = (taps: NonNullable<typeof produce>['tapped'], named = false) => {
-    if (picks.length && carryKey) setEdit({ key: carryKey, picks, chooser: null, pool: edited?.pool, from: identity });
+    if (carryKey && (picks.length || taps.length)) setEdit({ key: carryKey, picks, chooser: null, pool: edited?.pool, from: identity });
     respond({ answer: 'pay', pay: { step: 'tap', picks: taps.map(({ candidate, pay }) => ({ candidate, ...(named && pay && { pay }) })) } });
   };
   const tapFor = (id: string) => {
@@ -203,8 +204,8 @@ export function useLivePayment({
     const held = tapReserved.get(id), candidate = tapPayers.get(id);
     if (held) { reserveTaps(produce.tapped.filter(p => p !== held)); return; }
     if (!candidate) return;
-    // Paying by hand, the creature or artifact pays the next symbol it can.
-    const part = edited?.picks ? partFor(candidate.pays.map(p => p.symbol)) : null, pays = part && candidate.pays.find(p => samePart(p.symbol, part));
+    // The creature or artifact pays the next symbol it can.
+    const part = handed ? partFor(candidate.pays.map(p => p.symbol)) : null, pays = part && candidate.pays.find(p => samePart(p.symbol, part));
     reserveTaps([...produce.tapped, { candidate: candidate.candidate, ...(pays && { pay: pays }) }], !!pays);
   };
   // A source with mana abilities keeps its click for mana; tapping it for
@@ -430,6 +431,10 @@ export function useLivePayment({
       return { ...kind, pays: pays ?? null };
     });
   })();
+  /** The viewer's pool while they pay by hand or a run pays: the reserve's own count, so the table never shows two. */
+  const poolLeft: PlayManaPool | null = told && reserveMana.length ? {
+    mana: Object.fromEntries(reserveMana.flatMap(({ color, amount, label }) => label ? [] : [[color, amount]])),
+    restricted: reserveMana.flatMap(({ color, amount, label }) => label && amount !== '0' ? [{ color, amount, label }] : []) } : null;
   function poolUse(kind: { readonly color: PlayManaColor; readonly label?: string | undefined; readonly bucket?: number | undefined }) {
     return kind.label && kind.bucket === undefined ? undefined
       : uses.find(({ mana }) => mana.from === 'pool' && mana.color === kind.color && (mana.bucket ?? undefined) === kind.bucket);
@@ -467,7 +472,7 @@ export function useLivePayment({
   return {
     sources, production, payStack, payResolving, payment, running, shape, produce, ready, nameOf, available,
     edited, manual, chooser, stage, openChooser, resetEdit, equivalent, readNow, staging, answered, advised, suggested, fill, plan, payLabel, auto, laid, unseen, creatures,
-    paid, symbols, links, markOf, reserveMana, takeReserve, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tapFor, tapsOnClick, alternative,
+    paid, symbols, links, markOf, reserveMana, takeReserve, poolLeft, dark, handed, tapPayers, tapReserved, tapSuggest, tapVerb, tapFor, tapsOnClick, alternative,
     insufficient, undo, cancel, runPlan, chooseSource, choices, manaAmount, follow, orderAt, activate, halvesPick,
     pay, finishing, continuing, proceed, payable, paySpace, staged, used, tapKey, attention, retryAdvice,
   };
