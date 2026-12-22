@@ -6,8 +6,8 @@ impl Walk<'_, '_> {
     /// ([`member_amount`]): "you" for an actor or defender that is the
     /// controller or their opponents and for "during your turn", the event's
     /// caster for the event player, an object an appearance names ("other
-    /// than this spell") and the source whose own cast a window names. Any player and the counted candidate's
-    /// controller are no fixed reference.
+    /// than this spell") and the source whose own cast a window names. Any
+    /// player and the counted candidate's controller are no fixed reference.
     pub(super) fn history_reads(&mut self, query: &HistoryQuery) {
         fn named(pred: &Pred, out: &mut BTreeSet<Ref>) {
             for atom in &pred.0 {

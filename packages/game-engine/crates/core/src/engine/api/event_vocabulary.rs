@@ -185,8 +185,10 @@ pub enum ProposedEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         restricted: Vec<RestrictedMana>,
     },
-    PutOnTopOwnerLibrary {
+    /// CR 401.7: `depth` 1 is the top.
+    PutInOwnerLibrary {
         object: ObjectId,
+        depth: u32,
     },
 
     Lose {
