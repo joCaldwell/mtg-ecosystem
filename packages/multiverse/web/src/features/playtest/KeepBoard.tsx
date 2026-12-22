@@ -19,7 +19,7 @@ export async function notNow(gameId: string): Promise<string | null> {
 }
 
 /** The game's board as the playtest would take it now, or why it can't. */
-async function plan(gameId: string, deckId: number, round: number | null): Promise<Plan | string> {
+async function plan(gameId: string, deckId: number, round: () => number | null): Promise<Plan | string> {
   const [{ board }, held] = await Promise.all([api.gameBoard(gameId), api.getPlaytest(deckId)]);
   if (board.state === "not_now") return NOT_NOW[board.reason];
   const playtest = "playtest" in held ? held.playtest : null;
@@ -33,7 +33,7 @@ async function plan(gameId: string, deckId: number, round: number | null): Promi
   const printings: Record<string, TokenPrinting[]> = Object.assign({}, ...made.map(({ creators }) => creators));
   const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export,
     // The log's round may be past a board from before the error.
-    round: board.before_error ? null : round, cards: Object.fromEntries(cards), printings,
+    round: board.before_error ? null : round(), cards: Object.fromEntries(cards), printings,
     decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), game: gameId, newId: () => crypto.randomUUID() });
   return { board, playtest, ...kept };
 }
@@ -48,8 +48,8 @@ const landed = ({ session: { frame } }: PlaytestView, kept: BoardAction["frame"]
  * playtest takes the board, and only then the game ends. */
 export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
   gameId: string; deckId: number;
-  /** The round being played, as the game's log numbers it. */
-  round: number | null;
+  /** The round being played now, as the game's log numbers it. */
+  round: () => number | null;
   end: () => Promise<void>; onDone: () => void; onClose: () => void;
 }) {
   const [shown, setShown] = useState<Plan | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
