@@ -16,7 +16,8 @@ type At = BoardExport["dropped"][number]["at"];
 type PlayZone = "library" | "hand" | "graveyard" | "exile" | "command";
 
 /** What the playtest can't hold, in the player's words. */
-const DROPPED: Readonly<Record<DropKind, string>> = {
+/** How a card was turned face down is kept on it, so that is never lost. */
+const DROPPED: Readonly<Record<Exclude<DropKind, "face_down_kind">, string>> = {
   temporary_effect: "An effect that would end later is lost.",
   lasting_effect: "An effect that was still going on is lost.",
   delayed_trigger: "Something due to happen later won't.",
@@ -25,7 +26,6 @@ const DROPPED: Readonly<Record<DropKind, string>> = {
   remembered_choice: "The choice made for it is lost.",
   remembered_payment: "What was paid for it is lost.",
   face_down_exile: "The playtest won't remember why it is face down.",
-  face_down_kind: "The playtest won't remember how it was turned face down.",
   copied_values: "It becomes an exact copy, without its changes.",
   emblem: "The emblem is lost.",
   added_phase: "An extra phase this turn is lost.",
@@ -170,6 +170,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   }
   for (const { at, kind, source, ...rest } of dropped) {
     nothingLeft(rest);
+    if (kind === "face_down_kind") continue;
     const by = typeof at === "object" && "card" in at ? subjects.get(at.card)?.stolenBy : undefined;
     const stays = by !== undefined && (kind === "temporary_effect" || kind === "lasting_effect") ? ` It stays under ${whose(by)} control.` : "";
     lose(at, DROPPED[kind] + stays, source);
@@ -233,10 +234,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     return id;
   }
   const faceNow = (handle: string, back: boolean) => back ? wasOf(handle)?.face || 1 : 0;
-  function faceDown(part: Permanent | Component): boolean {
-    if (part.face_down !== null) lose({ card: part.handle }, DROPPED.face_down_kind);
-    return part.face_down !== null;
-  }
+  const faceDown = ({ face_down }: Permanent | Component) => ({ face_down: face_down !== null,
+    ...(face_down !== null && face_down !== "unknown" ? { face_down_kind: face_down } : {}) });
   /** When it entered and changed hands: as the playtest had it while that
    * still says what the game does, or else the latest that does. */
   function since(id: string, controller: number, p: Permanent): Pick<TableObject, "entered" | "control_changed"> {
@@ -274,14 +273,14 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       return { part, card: cardOf(part), down: faceDown(part) };
     });
     const answer = nothing_chosen ? "nothing" as const : remembered?.chosen === "player" ? lose(at, DROPPED.remembered_choice) : remembered;
-    const locked = [{ card, down }, ...under].some((part) => !part.down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
+    const locked = [{ card, down }, ...under].some((part) => !part.down.face_down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
     const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);
     const chain = was?.control.filter((seat) => !gone.has(seat)) ?? [];
-    const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), face_down: down }));
+    const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), ...down }));
     const host = attached_to && "permanent" in attached_to ? idOf(attached_to.permanent) : null;
     put(handle, owner, card, {
       controller, control: was && (chain.at(-1) ?? owner) === controller ? chain : controller === owner ? [] : [controller],
-      tapped, face, face_down: down, ...(down ? { row: "creatures" as const } : {}), counters: countersOf(counters, at),
+      tapped, face, ...down, ...(down.face_down ? { row: "creatures" as const } : {}), counters: countersOf(counters, at),
       attached_to: host && onField.has(host) ? host : null, ...(attached_to && "player" in attached_to ? { attached_player: seatOf(attached_to.player) } : {}),
       timestamp: oldest.length + n + 1, ...since(id, controller, p), ...(covered.length ? { covered } : {}),
       ...(hurt ? { damage: hurt } : {}), ...(class_level === 2 || class_level === 3 ? { class_level } : {}), ...(locked.length ? { locked } : {}),

@@ -84,7 +84,8 @@ const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token && !s.c
   reason: "The game can't start with a face-down token.", ask: "Choose a fix",
   fixes: [{ label: "Turn face up", act: { type: "face-down", ids: [s.obj.id], face_down: false } }, bury(s)],
 } : ({
-  reason, ask: "Choose how", fixes: FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, choose: (c) => ({ ...c, faceDown: { ...c.faceDown, [s.id!]: kind } }) })),
+  // Said once: the playtest keeps it on the card.
+  reason, ask: "Choose how", fixes: FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, act: { type: "face-down", ids: [s.id!], face_down: true, kind } })),
 });
 /** The engine's question about a remembered choice, and its answers. A new kind
  * of question or answer fails the typecheck in these two. */
@@ -320,8 +321,9 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
   const [name, detail] = typeof code === "string" ? [code, null] : Object.entries(code)[0]!;
   const dealt = id && !obj ? Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).find((c) => c.handle === id)?.name : undefined;
   const answer = (ANSWERS[name as keyof typeof ANSWERS] as (s: Subject, detail: unknown) => Answer)(s, detail), { fixes } = answer;
-  // The table can't edit a card under another, and leaving any card out takes its pile along.
-  const whole = top && f.objects[top]?.covered && (top !== id && fixes.some((fix) => fix.act) || fixes.length === 1 && fixes[0]!.choose);
+  // The table can't edit a card under another, save to say how it was turned face down, and leaving any card out takes its pile along.
+  const edits = fixes.some(({ act }) => act && !(act.type === "face-down" && act.kind));
+  const whole = top && f.objects[top]?.covered && (top !== id && edits || fixes.length === 1 && fixes[0]!.choose);
   return {
     key: JSON.stringify([id ?? at, code]), title: id ? obj ? nameIn(view)(id) : dealt ?? "A card" : seat !== null ? seatName(view, seat) : "This table",
     ...(obj ? { card: top! } : {}), ...(seat !== null ? { seat } : {}),
@@ -360,7 +362,6 @@ export function settled(view: PlaytestView, choices: BoardChoices): { id: string
     ...[...new Set([...choices.removed].map((id) => permanentOf(f, id)))].map((id) => ({ id, what: "Not in this game",
       undo: (c: BoardChoices) => ({ ...c, removed: new Set([...c.removed].filter((x) => permanentOf(f, x) !== id)) }) })),
     ...[...choices.printed].map((id) => ({ id, what: "Plays as the printed card", undo: (c: BoardChoices) => ({ ...c, printed: less(c.printed, id) }) })),
-    ...Object.entries(choices.faceDown).map(([id, kind]) => ({ id, what: `Face down: ${FACE_DOWN_KINDS.find((k) => k.kind === kind)!.label}`, undo: (c: BoardChoices) => ({ ...c, faceDown: omit(c.faceDown, id) }) })),
     ...Object.entries(choices.adventure).map(([id, on]) => ({ id, what: on ? "On an adventure" : "Not on an adventure", undo: (c: BoardChoices) => ({ ...c, adventure: omit(c.adventure, id) }) })),
     ...Object.keys(choices.remembered).flatMap((id) => {
       const answer = rememberedBy(f, choices, id);
