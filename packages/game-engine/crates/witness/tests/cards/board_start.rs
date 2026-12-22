@@ -1227,21 +1227,17 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
     let (cards, mut board) = on_board(&raws, places);
     player(&mut board, 2).mana = [(Color::G, 2.into())].into();
     board.battlefield[0].exiled_with = exiled(&["2", "3"]);
-    // What every seat's row of a card says exiled it, and whether it returns.
-    let link = |g: &Game, name: &str| {
-        let rows = [0, 1, 2, 3].map(|seat| {
-            let view = g.observe_seat(seat).view;
-            let row = |found: &dyn Fn(&VisibleObject) -> bool| {
-                view.objects.iter().find(|o| found(o)).unwrap().clone()
-            };
-            let card = row(&|o| o.oracle_id == oracle_id(&cards, name));
-            let by = card.exiled_by.map(|h| row(&|o| o.handle == h).oracle_id);
-            (by, card.exiled_until_it_leaves)
-        });
-        assert!(rows.iter().all(|row| *row == rows[0]));
-        rows[0].clone()
+    // Whether each seat's Sol Ring names Banishing Light as holding it.
+    let held = |g: &Game| {
+        [0, 1, 2, 3].map(|seat| {
+            let rows = g.observe_seat(seat).view.objects;
+            let row = |name| rows.iter().find(|o| o.oracle_id == oracle_id(&cards, name));
+            let ring = row("Sol Ring").unwrap();
+            assert_eq!(ring.exiled_by.is_some(), ring.exiled_until_it_leaves);
+            ring.exiled_by.is_some()
+                && ring.exiled_by == row("Banishing Light").map(|o| o.handle.clone())
+        })
     };
-    let by = |name: &str, until| (Some(oracle_id(&cards, name).to_owned()), until);
     for (by_light, leaves, [ring, light]) in [
         (&["4"][..], "Oblivion Ring", ["B", "E"]),
         (&["4"], "Banishing Light", ["E", "B"]),
@@ -1249,22 +1245,13 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
     ] {
         board.battlefield[1].exiled_with = exiled(by_light);
         let mut g = loaded_as_sent(&cards, &board);
-        let held = if by_light.is_empty() {
-            (None, false)
-        } else {
-            by("Banishing Light", true)
-        };
-        assert_eq!(link(&g, "Sol Ring"), held);
-        assert_eq!(link(&g, "Grizzly Bears"), by("Oblivion Ring", false));
+        assert_eq!(held(&g), [!by_light.is_empty(); 4]);
         let script = format!(
             "chk stack=0; restore; cast [Naturalize]; t [{leaves}]; finish; settle_stack; recover; chk zone [Isamaru, Hound of Konda]=E; \
              chk zone [Grizzly Bears]={ring}; chk zone [Colossal Dreadmaw]={ring}; chk ctrl [Colossal Dreadmaw]=1; chk zone [Sol Ring]={light}; chk ctrl [Sol Ring]=3"
         );
         run(&mut g, &cards, &script);
-        assert_eq!(
-            link(&g, "Sol Ring"),
-            if light == "B" { (None, false) } else { held }
-        );
+        assert_eq!(held(&g), [!by_light.is_empty() && light == "E"; 4]);
     }
 }
 

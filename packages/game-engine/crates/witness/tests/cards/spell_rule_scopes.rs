@@ -15,39 +15,25 @@ const SAGE_OF_THE_BEYOND: &str = record!("fc74f6a6-9064-4e1b-8dc1-446192bbc448")
 const MOROPHON: &str = record!("bf418a2f-e639-4e52-9cad-5a0713a1829b");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 
-fn hand_card(g: &Game, card: u32) -> ObjectHandle {
+fn quote(g: &Game, card: u32) -> ManaCost {
     let oid = &g.state.rules.cards[&CardId(card)].oracle_id;
     let obs = g.observe_seat(0);
-    let row = obs
+    let handle = &obs
         .view
         .objects
         .iter()
         .find(|o| o.zone == Zone::Hand { owner: PlayerId(0) } && &o.oracle_id == oid)
-        .unwrap();
-    row.handle.clone()
-}
-
-fn quote(g: &Game, card: u32) -> ManaCost {
-    g.quote_cast_cost(PlayerId(0), &hand_card(g, card), None)
         .unwrap()
+        .handle;
+    g.quote_cast_cost(PlayerId(0), handle, None).unwrap()
 }
 
-/// The cost the offer to cast a card in hand carries.
+/// The cost the offer to cast a card carries.
 fn offered_cost(g: &Game, card: u32) -> Option<ManaCost> {
-    let mut asked = g.fork();
-    asked.req();
-    let card = hand_card(&asked, card);
-    let action = Action::Cast { card };
-    let seen = asked.observe_seat(0);
-    let offers = seen.decision.unwrap().candidates;
-    let at = (offers.iter()).position(|c| {
-        *c == Candidate::Action {
-            action: action.clone(),
-        }
-    });
-    seen.decision_context.unwrap().candidates[at.unwrap()]
-        .mana
-        .clone()
+    let oid = &g.state.rules.cards[&CardId(card)].oracle_id;
+    let mut labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    labels.retain(|l| l.source.as_ref().is_some_and(|s| s.oracle_id == *oid));
+    labels.remove(0).mana
 }
 
 /// CR 208.2a, 601.2f, 611.3a: cost reductions (power + CDA, dual-subtype deduplication, chosen

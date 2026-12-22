@@ -125,19 +125,6 @@ fn forbidden_alchemy_and_diabolic_vision_hide_private_choices() {
     }
     assert_eq!(vis[0], vis[1], "Diabolic Vision leaked top order");
 
-    // CR 701.20e: the offer names every card looked at, though none can be cast.
-    let mut g = setup(
-        &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
-        "any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L Forest*6; 0L Plains",
-    );
-    exec(
-        &mut g,
-        "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk offer_count=1",
-    );
-    let mut looked = g.observe_seat(0).view.objects;
-    looked.retain(|o| matches!(o.zone, Zone::Library { .. }));
-    assert_eq!((crate::offered_among(&g), looked.len()), (looked, 6));
-
     // CR 701.20e: seat 0 is asked whatever Marvel shows, so nobody learns whether it could cast.
     crate::assert_pool_hidden(
         &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],

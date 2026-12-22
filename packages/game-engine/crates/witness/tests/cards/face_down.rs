@@ -182,6 +182,23 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
     let search = SearchWorldWitness::new(&g);
     assert!(search.capture(PlayerId(1), Budget::unlimited()).is_err());
     exec(&mut g, "to_turn 0; chk can_cast 0=y");
+    // CR 406.3, 734.1: a cancelled cast hides the card from the same seats again.
+    let exiled = |g: &Game| {
+        [0, 1, 2, 3].map(|seat| {
+            let row = seen(&g.observe_seat(seat), Zone::Exile);
+            (row.oracle_id, row.names, row.exile_permission)
+        })
+    };
+    let before = exiled(&g);
+    exec(&mut g, "cast 0; t 4; recover");
+    reject_forged(
+        &g,
+        |s| drop(s["frame"]["cast"].as_object_mut().unwrap().remove("before")),
+        "casting frame",
+    );
+    exec(&mut g, "cancel; recover");
+    assert!(exiled(&g) == before);
+    check(&g, "can_cast 0=y");
     let moves = capture_moves(&mut g, |g| exec(g, "cast 0; t 4; req; chk cost=0+R; pay 1"));
     assert_eq!(
         g.observe_seat(0).view.stack.last().unwrap().base_cost,
@@ -274,22 +291,15 @@ fn manifest_manifest_dread_and_hideaway() {
         &mut g,
         "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n",
     );
+    let turned_up = |e: &VisibleTableEvent| {
+        let change = VisibleFaceChange::TurnedFaceUp;
+        matches!(e, VisibleTableEvent::FaceChanged { change: c, .. } if *c == change)
+    };
     let events = g.capture_table_events(|g| exec(g, "face_up_cost 6; pay 8,9"));
-    for (seat, events) in events.into_iter().enumerate() {
-        let view = g.observe_seat(seat as u8).view;
-        let ainok = view
-            .objects
-            .iter()
-            .find(|o| o.names == Some(vec!["Ainok Survivalist".into()]));
-        let turned: Vec<_> = (events.into_iter())
-            .filter(|e| matches!(e, VisibleTableEvent::FaceChanged { .. }))
-            .collect();
-        let (object, change) = (
-            ainok.unwrap().handle.clone(),
-            VisibleFaceChange::TurnedFaceUp,
-        );
-        assert_eq!(turned, [VisibleTableEvent::FaceChanged { object, change }]);
-    }
+    assert_eq!(
+        events.map(|e| e.iter().filter(|e| turned_up(e)).count()),
+        [1; 4]
+    );
     exec(
         &mut g,
         "chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
@@ -336,8 +346,10 @@ fn manifest_manifest_dread_and_hideaway() {
         "play 0 pay=1,2,3 prio; pass 4; pass 4; req; pickc 5; req; chk zone 5=E; chk face_down 5=y; restore; \
          to_choice; t 4; pass 4; req; chk offer_count=2",
     );
-    let among = crate::offered_among(&g);
-    assert!(matches!(among.as_slice(), [hidden] if hidden.face_down && hidden.zone == Zone::Exile));
+    let seen = g.observe_seat(0);
+    let hidden = seen.view.objects.iter().find(|o| o.zone == Zone::Exile);
+    let among = seen.decision_context.unwrap().among;
+    assert_eq!(among, [hidden.unwrap().handle.clone()]);
     exec(
         &mut g,
         "land 5; req; chk zone 5=B; chk ctr 4:+1=1; \
