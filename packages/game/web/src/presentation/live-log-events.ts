@@ -326,7 +326,7 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
   lines.at = undefined;
 }
 
-/** Life, counters, the monarch, the city's blessing, emblems, shuffles and leaving the game, by player. */
+/** Life, counters, the monarch, the city's blessing, emblems, shuffles, leaving the game and what that revealed, by player. */
 export function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   shuffles(lines, before, view, events);
   for (const player of view.players) {
@@ -374,6 +374,10 @@ export function players(lines: Lines, before: View, view: View, events: readonly
     const removed = gone?.kind === 'player_left' && gone.permanents ? `\u00a0· ${gone.permanents} permanent${gone.permanents === 1 ? '' : 's'} removed` : '';
     lines.at = left < 0 ? undefined : left;
     if (player.status === 'left' && prior.status !== 'left') lines.add(id, [`Left the game${removed}`]);
+    // CR 708.9: its face-down cards were revealed as they left; a face-down token has no printed card to name.
+    const revealed = ({ revealed_face_down = [] }: View) => revealed_face_down.filter((r) => r.owner === id);
+    const rows = revealed(view).slice(revealed(before).length), cards = rows.flatMap(({ oracle_id }) => (oracle_id.startsWith('token:') ? [] : [{ oracle_id }]));
+    if (cards.length) lines.add(id, [`Revealed ${rows.length === 1 ? 'a face-down card' : 'face-down cards'}: `, ...list(cards, rows.length - cards.length)], { did: { what: 'revealed', cards } });
   }
 }
 
