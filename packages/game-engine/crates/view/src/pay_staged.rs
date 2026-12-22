@@ -79,7 +79,7 @@ pub fn staged_payment(
 ) -> Option<StagedPayment> {
     let Shape::Pay {
         cost,
-        tap_cost,
+        any_mana,
         pool,
         step:
             PayStep::Produce {
@@ -106,7 +106,7 @@ pub fn staged_payment(
         .collect::<Vec<_>>();
     let payment = Payment {
         cost,
-        any_symbol: tap_cost.is_some(),
+        any_symbol: any_mana.is_some(),
         pool,
         offers,
         tap_payers,
