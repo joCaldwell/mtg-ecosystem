@@ -6,7 +6,6 @@ use super::{
     definition_faces, departure_stable, granted_ability, no_mana_text, object_rows,
     possible_ability_loss,
 };
-use crate::PlayerId;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
     triggers_on_mana_tap,
@@ -24,8 +23,8 @@ use mtg_contracts::{
 use mtg_view::{
     Action, Answer, Candidate, CreaturePayer, Decision, MadeMana, ManaEffect, ManaOption,
     ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView,
-    Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind, VisibleObject,
-    VisibleStackEntry, Zone,
+    PlayerId, Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind,
+    VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
