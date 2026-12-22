@@ -124,11 +124,11 @@ pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
 /// 400.7d, 903.8: a cast history is the mana or the colours spent on the
 /// entrant's own cast, or the controller's commander casts from the command
 /// zone; any other history is one read once.
-fn entry_amount(amount: &Amount, costs: &[crate::OptionalCostDeclaration]) -> bool {
+fn entry_amount(amount: &Amount, own: &[crate::CastOption]) -> bool {
     let counted = |a: &Amount| {
         matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
         if cost_amount(a) && !graveyard_other(set))
-            || matches!(a, Amount::CostPayments { identity } if costs.iter().any(|cost| cost.identity == *identity && cost.repeatable))
+            || matches!(a, Amount::CostPayments { options } if counts_repeatable(own, options))
             || matches!(a, Amount::History { query }
                 if **query == HistoryQuery::colors_spent()
                     || **query == HistoryQuery::mana_spent(None)
@@ -317,19 +317,14 @@ pub(super) fn validate_entry(
             amount,
             condition,
         } => {
-            let costs = definition
-                .spell
-                .as_ref()
-                .map_or(&[][..], |p| &p.optional_additional_costs);
             let fixed = matches!(amount, Amount::Fixed { .. });
             let scope = match affects {
                 Scope::Source => condition.as_ref().is_none_or(|c| {
                     fixed
                         && c.entry_cast_test().is_some_and(|(query, _)| {
-                            query.paid_identity().is_none_or(|id| {
-                                costs.iter().any(|cost| cost.identity == id)
-                                    || definition.declares_paid_cost(id)
-                            })
+                            query
+                                .paid_options()
+                                .is_none_or(|paid| definition.declares_paid(paid))
                         })
                 }),
                 Scope::Matching {
@@ -342,7 +337,7 @@ pub(super) fn validate_entry(
             if on_battlefield
                 && scope
                 && entry_counter_kind(kind, affects)
-                && entry_amount(amount, costs)
+                && entry_amount(amount, &definition.cast_options)
             {
                 Ok(())
             } else {

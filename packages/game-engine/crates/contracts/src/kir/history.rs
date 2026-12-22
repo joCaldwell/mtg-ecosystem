@@ -115,7 +115,7 @@ pub struct HistoryCast {
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub own_turn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paid_cost: Option<String>,
+    pub paid_cost: Option<PaidOptions>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub exclude_invocation: bool,
 }
@@ -410,12 +410,12 @@ impl HistoryQuery {
             if *self == Self::mana_spent(color))
     }
 
-    pub fn paid_cost(identity: impl Into<String>) -> Self {
+    pub fn paid_cost(paid: PaidOptions) -> Self {
         Self::casts(
             HistoryWindow::CommittedCast,
             HistoryPlayer::Any,
             HistoryCast {
-                paid_cost: Some(identity.into()),
+                paid_cost: Some(paid),
                 ..HistoryCast::default()
             },
         )
@@ -432,10 +432,10 @@ impl HistoryQuery {
         }
     }
 
-    pub fn paid_identity(&self) -> Option<&str> {
+    pub fn paid_options(&self) -> Option<&PaidOptions> {
         match &self.event {
             HistoryEvent::Cast { filter } if self.window == HistoryWindow::CommittedCast => {
-                filter.paid_cost.as_deref()
+                filter.paid_cost.as_ref()
             }
             _ => None,
         }
@@ -647,7 +647,7 @@ impl HistoryQuery {
         }
         let appearance = match &self.event {
             Cast { filter } => {
-                if filter.paid_cost.as_ref().is_some_and(String::is_empty)
+                if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
                 {

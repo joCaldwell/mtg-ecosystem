@@ -123,7 +123,7 @@ fn validate_resolution_followups(p: &SpellProgram, context: Context) -> Result<(
 }
 
 pub(super) fn validate_program(
-    linked_costs: &[crate::OptionalCostDeclaration],
+    own: &[CastOption],
     p: &SpellProgram,
     context: Context,
     source_zone: FunctioningZone,
@@ -141,7 +141,6 @@ pub(super) fn validate_program(
         || p.resolution != SpellResolution::Instructions
         // CR 608.2: a spell with only casting keywords resolves doing nothing.
         || p.instructions.is_empty() && !(context == Context::Spell && !modal && p.targets.is_empty())
-        || !spell_costs(p, context)
         // CR 602.5d: only an activated ability may carry sorcery timing.
         || (context == Context::Triggered && p.timing != SpellTiming::Instant)
     {
@@ -159,11 +158,9 @@ pub(super) fn validate_program(
     }
     // CR 702.33d: a triggered program reads its card's costs; `triggered` checks those.
     if context != Context::Triggered
-        && paid.iter().any(|id| {
-            !p.optional_additional_costs
-                .iter()
-                .any(|c| c.identity == **id)
-        })
+        && paid
+            .iter()
+            .any(|paid| context == Context::Activated || modal || !names_extras(own, paid))
     {
         return cell("program", "undeclared_cost_condition");
     }
@@ -198,11 +195,12 @@ pub(super) fn validate_program(
     // CR 601.2c, 603.3d: a computed count is read once, as the targets are
     // announced; it may read nothing that exists only later.
     if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count() {
-        let costs = match context {
-            Context::Spell => &p.optional_additional_costs,
-            Context::Activated | Context::Triggered => linked_costs,
+        let own = if modal && context == Context::Spell {
+            &[]
+        } else {
+            own
         };
-        if !count.announcement_readable(context, costs) {
+        if !count.announcement_readable(context, own) {
             return cell("target", "computed_count_reads_resolution");
         }
         // An exact count is checked against the payments the spell keeps, so
@@ -218,7 +216,7 @@ pub(super) fn validate_program(
     }
     validate_target_bindings(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
-        linked_costs,
+        cast_options: own,
         in_combat,
         linked_type,
         aura,
@@ -279,6 +277,7 @@ pub(super) fn check_spell_programs(
                 modal,
                 Context::Spell,
             )?;
+            modal_costs(d, modal)?;
             for &mask in modal.selections.keys() {
                 if modal
                     .selected_cost_terms(mask, false)?
@@ -290,17 +289,20 @@ pub(super) fn check_spell_programs(
                 }
             }
         }
+        if d.modal_spell.is_none() && !spell_costs(d) {
+            return cell("program", "extra_costs_or_resolution");
+        }
         for variant in d.spell_programs() {
             if d.modal_spell.as_ref().and_then(|m| m.selections.get(&0)) != Some(variant) {
                 validate_program(
-                    &[],
+                    &d.cast_options,
                     variant,
                     Context::Spell,
                     FunctioningZone::Stack,
                     None,
                     d.cost_announces_x(),
                     d.modal_spell.is_some(),
-                    super::super::spell_cost_object(variant),
+                    super::super::spell_cost_object(d),
                     false,
                     false,
                     false,
@@ -309,6 +311,59 @@ pub(super) fn check_spell_programs(
                 )?;
             }
         }
+    }
+    Ok(())
+}
+
+/// CR 607.2i, 702.33d: `paid` names additional costs the spell's caster may
+/// announce, of a card with these cast options.
+fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
+    matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
+    && keys.iter().all(|CastOptionKey::Printed(index)| {
+        own.get(usize::from(*index)).is_some_and(CastOption::optional)
+    }))
+}
+
+/// CR 601.2b, 700.2a: a modal spell takes additional costs only as one
+/// optional cost that sets how many modes its caster chooses.
+fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
+    let extras: Vec<_> = d
+        .keyed_cast_options()
+        .filter(|(_, option)| option.optional() || option.required())
+        .collect();
+    let Some((range, keys)) =
+        modal
+            .conditional_count
+            .as_ref()
+            .and_then(|range| match &range.condition {
+                ModalCountCondition::ChosenOption { chosen_options } => {
+                    Some((range, chosen_options))
+                }
+                ModalCountCondition::Board(_) => None,
+            })
+    else {
+        return if extras.is_empty() {
+            Ok(())
+        } else {
+            cell("modal", "announcement_shape")
+        };
+    };
+    let valid = matches!(extras.as_slice(), [(key, option)]
+    if keys.as_slice() == [*key]
+        && option.optional()
+        && if option.keyword == Some(CastKeyword::Kicker) {
+            // This engine offers the kicker before the modes, so paying
+            // it must keep every choice that made the spell castable.
+            range.min <= modal.min && range.max >= modal.max
+        } else {
+            (modal.min, modal.max) == (1, 1)
+                && (range.min, range.max) == (2, 2)
+                && modal.labels.len() == 2
+                && matches!(option.terms.as_slice(), [term]
+                    if term.chosen_counter_placement().is_some())
+        });
+    if !valid || !spell_costs(d) {
+        return cell("modal", "conditional-count-cost");
     }
     Ok(())
 }
@@ -369,28 +424,13 @@ pub(super) fn modal_shape(
             return cell("modal", "conditional-count-shape");
         }
         match &range.condition {
-            crate::ModalCountCondition::Board(condition) => {
+            ModalCountCondition::Board(condition) => {
                 kir::check_cond(kir::CondSite::SpellAnnouncement, condition)
                     .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
             }
-            crate::ModalCountCondition::SelectedOptionalCost { optional_cost }
-                if context == Context::Spell
-                    && matches!(base.optional_additional_costs.as_slice(), [declaration]
-                    if declaration.identity == *optional_cost
-                        && if declaration.identity == crate::KICKER_COST {
-                            // This engine offers the kicker before the
-                            // modes, so paying it must keep every
-                            // choice that made the spell castable.
-                            range.min <= modal.min && range.max >= modal.max
-                        } else {
-                            (modal.min, modal.max) == (1, 1)
-                                && (range.min, range.max) == (2, 2)
-                                && count == 2
-                                && matches!(declaration.terms.as_slice(), [term]
-                                    if term.chosen_counter_placement().is_some())
-                        })
-                    && spell_costs(base, Context::Spell) => {}
-            crate::ModalCountCondition::SelectedOptionalCost { .. } => {
+            // CR 607.2i: only a spell declares the option (`modal_costs`).
+            ModalCountCondition::ChosenOption { .. } if context == Context::Spell => {}
+            ModalCountCondition::ChosenOption { .. } => {
                 return cell("modal", "conditional-count-cost");
             }
         }
@@ -409,14 +449,6 @@ pub(super) fn modal_shape(
         || !base.targets.is_empty()
         || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
-        || !base.additional_costs.is_empty()
-        || (!base.optional_additional_costs.is_empty()
-            && !modal.conditional_count.as_ref().is_some_and(|range| {
-                matches!(
-                    range.condition,
-                    crate::ModalCountCondition::SelectedOptionalCost { .. }
-                )
-            }))
     {
         return cell("modal", "announcement_shape");
     }
@@ -433,20 +465,13 @@ pub(super) fn modal_shape(
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {
-            // CR 601.2b: only the base program declares the optional costs.
-            let bare = SpellProgram {
-                optional_additional_costs: vec![],
-                ..base.clone()
-            };
-            if *variant != bare {
+            if variant != base {
                 return cell("modal", "zero_selection_shape");
             }
             continue;
         }
         if variant.instructions.is_empty()
             || variant.timing != base.timing
-            || !variant.additional_costs.is_empty()
-            || !variant.optional_additional_costs.is_empty()
             || variant
                 .instructions
                 .iter()

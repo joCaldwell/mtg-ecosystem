@@ -1,0 +1,293 @@
+//! CR 118.8-9, 601.2b: the ways to cast a card besides its printed mana
+//! cost, and the costs its cast may or must add, as one list.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use crate::{
+    CardFace, ChosenCostAction, ChosenObjectCost, CostQuantity, CostTerm, ManaCost, SpellCostTerm,
+    SpellProgram, kir,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// CR 702: the keyword that prints a [`CastOption`]. Only a condition about
+/// another spell ("if that spell was kicked", [`PaidOptions::Keyword`])
+/// reads it as a rule; a card's own rules name [`CastOptionKey`]s.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CastKeyword {
+    /// CR 702.33a, c: kicker, and multikicker as its repeatable form.
+    Kicker,
+    Buyback,
+    Squad,
+    Replicate,
+    Casualty,
+    Offspring,
+    Evoke,
+    Dash,
+    Overload,
+    Mutate,
+    Spectacle,
+    Disturb,
+    Flashback,
+    JumpStart,
+    Retrace,
+    Escape,
+    Foretell,
+}
+
+impl CastKeyword {
+    /// The name the wire and target selections use, and the printed word.
+    const fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Kicker => ("kicker", "Kicker"),
+            Self::Buyback => ("buyback", "Buyback"),
+            Self::Squad => ("squad", "Squad"),
+            Self::Replicate => ("replicate", "Replicate"),
+            Self::Casualty => ("casualty", "Casualty"),
+            Self::Offspring => ("offspring", "Offspring"),
+            Self::Evoke => ("evoke", "Evoke"),
+            Self::Dash => ("dash", "Dash"),
+            Self::Overload => ("overload", "Overload"),
+            Self::Mutate => ("mutate", "Mutate"),
+            Self::Spectacle => ("spectacle", "Spectacle"),
+            Self::Disturb => ("disturb", "Disturb"),
+            Self::Flashback => ("flashback", "Flashback"),
+            Self::JumpStart => ("jump_start", "Jump-start"),
+            Self::Retrace => ("retrace", "Retrace"),
+            Self::Escape => ("escape", "Escape"),
+            Self::Foretell => ("foretell", "Foretell"),
+        }
+    }
+
+    pub const fn wire_name(self) -> &'static str {
+        self.names().0
+    }
+
+    /// CR 702.33c: multikicker is the repeatable kicker.
+    pub const fn label(self, repeat: bool) -> &'static str {
+        match self {
+            Self::Kicker if repeat => "Multikicker",
+            _ => self.names().1,
+        }
+    }
+}
+
+/// Which of a face's [`CastOption`]s: a stored choice, and a card's own
+/// condition on it (CR 607.2i, 702.33f).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CastOptionKey {
+    /// The index in the face's finished `cast_options` list. The list holds
+    /// the optional extras, the required extras, the alternatives to
+    /// announce and the options that open a zone, in that order and each
+    /// group in printed order, so an index is not a printed line number.
+    Printed(u8),
+}
+
+/// The paid options a condition asks about.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PaidOptions {
+    /// CR 607.2i, 702.33d-f: any of these options of the card itself.
+    Own(Vec<CastOptionKey>),
+    /// CR 702.33d: any option with this keyword, of another spell.
+    Keyword(CastKeyword),
+}
+
+/// Whether an option replaces the mana cost or adds to the total.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CastRole {
+    /// CR 118.9: an alternative cost.
+    Instead,
+    /// CR 118.8: an additional cost.
+    Extra {
+        #[serde(default, skip_serializing_if = "crate::is_false")]
+        required: bool,
+        /// CR 601.2b, 702.33c: the caster may announce it more than once.
+        #[serde(default, skip_serializing_if = "crate::is_false")]
+        repeat: bool,
+    },
+}
+
+/// A zone a card can be cast from.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CastZone {
+    Hand,
+    Command,
+    /// The caster's own graveyard.
+    Graveyard,
+    /// CR 702.143c: exile, for a card its own special action put there.
+    Exile,
+}
+
+/// What the spell is when it is cast with an option.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CastForm {
+    /// CR 612, 702.96a, 702.140a: the same spell with this program.
+    Program(Box<SpellProgram>),
+    /// CR 702.146a: another face of the card.
+    Face(CardFace),
+}
+
+/// Where a spell cast with an option goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CastDeparture {
+    /// CR 702.34a, 702.133a: exiled any time it would leave the stack.
+    Exile,
+    /// CR 702.27a: to its owner's hand as it resolves.
+    OwnerHand,
+}
+
+/// CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PermanentCompletion {
+    pub grant_haste: bool,
+    pub delayed: kir::Node,
+}
+
+/// CR 118.8-9, 601.2b: one way to cast the card, or one extra cost of it.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CastOption {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<CastKeyword>,
+    /// The words shown for this option; no rule reads them. Empty when its
+    /// terms alone describe it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub role: CastRole,
+    /// CR 601.3b: the zones this option lets the card be cast from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<CastZone>,
+    /// The zones the option can be chosen in; empty for every zone the card
+    /// is cast from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usable_from: Vec<CastZone>,
+    /// CR 601.2b: offered only if this holds as the cast begins, read once
+    /// at [`kir::CondSite::SpellAnnouncement`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<kir::Cond>,
+    /// CR 118.5: absent for an option that pays no mana, present for {0}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaCost>,
+    /// CR 601.2h: what it pays beside `mana`; never a mana term.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<SpellCostTerm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub becomes: Option<CastForm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<CastDeparture>,
+    /// CR 702.109a: an effect of resolving the permanent spell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<PermanentCompletion>,
+}
+
+impl CastOption {
+    /// An option with this role and nothing else yet.
+    pub fn new(keyword: Option<CastKeyword>, role: CastRole) -> Self {
+        let repeat = matches!(role, CastRole::Extra { repeat: true, .. });
+        Self {
+            keyword,
+            label: keyword.map_or_else(String::new, |k| k.label(repeat).into()),
+            role,
+            opens: vec![],
+            usable_from: vec![],
+            when: None,
+            mana: None,
+            terms: vec![],
+            becomes: None,
+            then: None,
+            completion: None,
+        }
+    }
+
+    /// CR 601.2b: an additional cost the caster may announce.
+    pub fn optional(&self) -> bool {
+        matches!(
+            self.role,
+            CastRole::Extra {
+                required: false,
+                ..
+            }
+        )
+    }
+
+    /// CR 601.2f-h: an additional cost of every cast of the card.
+    pub fn required(&self) -> bool {
+        matches!(self.role, CastRole::Extra { required: true, .. }) && self.opens.is_empty()
+    }
+
+    /// CR 118.9, 601.2b: an alternative cost the caster may announce where
+    /// the card can already be cast.
+    pub fn alternative(&self) -> bool {
+        self.role == CastRole::Instead && self.opens.is_empty()
+    }
+
+    /// CR 702.33c: this option can be announced more than once.
+    pub fn repeats(&self) -> bool {
+        matches!(self.role, CastRole::Extra { repeat: true, .. })
+    }
+
+    /// The program the spell has when it is cast with this option.
+    pub fn program(&self) -> Option<&SpellProgram> {
+        match &self.becomes {
+            Some(CastForm::Program(program)) => Some(program),
+            _ => None,
+        }
+    }
+
+    /// The mana cost, when the option pays nothing else.
+    pub fn mana_only(&self) -> Option<&ManaCost> {
+        self.mana.as_ref().filter(|_| self.terms.is_empty())
+    }
+
+    /// CR 601.2b: the cohort one payment of this cost chooses.
+    pub fn chosen_object(&self) -> Option<&ChosenObjectCost> {
+        self.terms.iter().find_map(CostTerm::chosen_object)
+    }
+
+    /// The nonmana terms of an option that announces no X.
+    pub fn fixed_terms(&self) -> Vec<CostTerm> {
+        self.terms
+            .iter()
+            .filter_map(|term| term.locked(None).ok().flatten())
+            .collect()
+    }
+
+    /// Every fixed term, the mana first.
+    pub fn cost_terms(&self) -> Vec<CostTerm> {
+        self.mana
+            .iter()
+            .map(|cost| CostTerm::Mana { cost: cost.clone() })
+            .chain(self.fixed_terms())
+            .collect()
+    }
+
+    /// CR 702.133a: this route discards one card of any kind.
+    pub(crate) fn discards_any_card(&self) -> bool {
+        matches!(self.terms.as_slice(), [term] if term.chosen_object().is_some_and(|cost| {
+            cost.action == ChosenCostAction::Discard && cost.filter.is_empty()
+        }))
+    }
+}
+
+impl SpellCostTerm {
+    /// The same fixed term as a spell's own cost states it.
+    pub fn from_fixed(term: &CostTerm) -> Self {
+        term.map_life(|amount| CostQuantity::Fixed(amount.clone()))
+    }
+}

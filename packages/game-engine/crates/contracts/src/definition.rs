@@ -1,10 +1,10 @@
 use crate::{
-    AcceptedArchive, ActivatedAbility, Capability, CardFace, CardKind, Characteristics,
-    ChosenCostAction, CostTerm, DISTURB_COST, ESCAPE_COST, EscapeCost, FaceDownCast, FaceLayout,
-    FunctioningZone, HandExileAction, Instruction, KeywordAbility, ManaAbility, ManaCost,
-    ModalSpell, OpeningHandAction, OptionalCostDeclaration, RoomStates, SourceLabels,
-    SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility, TriggeredAbility,
-    grant_step_abilities, is_grant_step, kir, step_grants,
+    AcceptedArchive, ActivatedAbility, Capability, CardFace, CardKind, CastForm, CastOption,
+    CastOptionKey, CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost,
+    CostTerm, FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction,
+    KeywordAbility, ManaAbility, ManaCost, ModalSpell, OpeningHandAction, PaidOptions, RoomStates,
+    SourceLabels, SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility,
+    TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -36,28 +36,18 @@ pub struct Definition {
     /// Offline compiler-owned labels; absent on historical IR and synthetic definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_labels: Option<SourceLabels>,
-    /// CR 702.34a: "Flashback [cost]": this instant or sorcery may be cast
-    /// from its owner's graveyard for this mana instead of its mana cost,
-    /// and is exiled whenever it would leave the stack.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flashback: Option<ManaCost>,
-    /// CR 601.2h, 702.34a, 702.133a: nonmana costs of the printed graveyard route.
+    /// CR 118.8-9, 601.2b: every way to cast this face besides its printed
+    /// mana cost and every additional cost of its cast ([`CastOptionKey`]
+    /// states the order).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub graveyard_costs: Vec<CostTerm>,
+    pub cast_options: Vec<CastOption>,
+    /// CR 702.127a: this split half may be cast from its owner's graveyard
+    /// and only from there. That cast is exiled as it leaves the stack.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub only_from_graveyard: bool,
     /// CR 702.37a-b, 702.168a: the morph, megamorph or disguise ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
-    /// CR 702.81a: this instant or sorcery may also be cast from its owner's
-    /// graveyard by discarding a land card as an additional cost.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub retrace: bool,
-    /// CR 702.127a: this split half may be cast from its owner's graveyard
-    /// and only from a graveyard. A graveyard cast is exiled on stack departure.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub aftermath: bool,
-    /// CR 702.138a: the escape cost of a cast from its owner's graveyard.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub escape: Option<EscapeCost>,
     /// CR 702.88a: rebound's stack-functioning static ability. When this
     /// spell, cast from its controller's hand, would go to the graveyard as
     /// it resolves, it is exiled instead and creates this delayed trigger,
@@ -70,16 +60,6 @@ pub struct Definition {
     pub convoke: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub improvise: bool,
-    /// CR 118.9, 601.2b: a printed alternative cost (evoke, CR 702.74a) the
-    /// caster may announce instead of the mana cost when casting from hand
-    /// or the command zone, or under a normal exile-cast permission when the
-    /// alternative changes the program. Its identity names the keyword.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alternative_cost: Option<OptionalCostDeclaration>,
-    /// Instructions and targets for the same spell when its alternative
-    /// casting cost changes the rules text (CR 612, 702.96a).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alternative_spell: Option<SpellProgram>,
     /// CR 103.6: the action this card lets its owner take with it from
     /// their opening hand once the mulligans are done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,14 +92,58 @@ pub struct Definition {
 }
 
 impl Definition {
-    /// CR 702.33d, 702.137a, 702.138b: a paid-cost identity this card's own casts can record.
-    pub fn declares_paid_cost(&self, id: &str) -> bool {
-        self.spell
+    /// Each option with the key a stored choice or a condition names it by.
+    pub fn keyed_cast_options(&self) -> impl Iterator<Item = (CastOptionKey, &CastOption)> {
+        (0u8..).map(CastOptionKey::Printed).zip(&self.cast_options)
+    }
+
+    pub fn cast_option(&self, key: CastOptionKey) -> Option<&CastOption> {
+        let CastOptionKey::Printed(index) = key;
+        self.cast_options.get(usize::from(index))
+    }
+
+    /// CR 601.2f-h: the terms every cast of this face pays beside its mana.
+    pub fn required_terms(&self) -> impl Iterator<Item = &SpellCostTerm> {
+        self.cast_options
             .iter()
-            .flat_map(|s| &s.optional_additional_costs)
-            .chain(&self.alternative_cost)
-            .any(|c| c.identity == id)
-            || (id == ESCAPE_COST && self.escape.is_some())
+            .filter(|option| option.required())
+            .flat_map(|option| &option.terms)
+    }
+
+    /// CR 601.2b, 601.2h: the required additional cost's chosen objects.
+    pub fn printed_cost_object(&self) -> Option<&ChosenObjectCost> {
+        self.required_terms().find_map(CostTerm::chosen_object)
+    }
+
+    pub fn printed_sacrifice(&self) -> Option<&ChosenObjectCost> {
+        self.printed_cost_object()
+            .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
+    }
+
+    /// CR 118.9, 601.2b: the alternative cost the caster may announce where
+    /// this card can already be cast (a face has at most one).
+    pub fn alternative(&self) -> Option<(CastOptionKey, &CastOption)> {
+        self.keyed_cast_options()
+            .find(|(_, option)| option.alternative())
+    }
+
+    /// CR 601.3b: the option that lets this face be cast from `zone` (a face
+    /// has at most one a zone). One that casts another face is
+    /// [`Self::transformed_cast`].
+    pub fn opening(&self, zone: CastZone) -> Option<(CastOptionKey, &CastOption)> {
+        self.keyed_cast_options().find(|(_, option)| {
+            option.opens.contains(&zone) && !matches!(option.becomes, Some(CastForm::Face(_)))
+        })
+    }
+
+    /// CR 607.2i, 702.33d, 702.137a, 702.138b: whether these are options of
+    /// this face that its own cast records as paid.
+    pub fn declares_paid(&self, paid: &PaidOptions) -> bool {
+        matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
+        && keys.windows(2).all(|pair| pair[0] < pair[1])
+        && keys.iter().all(|key| self.cast_option(*key).is_some_and(|option| {
+            option.optional() || option.role == CastRole::Instead
+        })))
     }
 
     /// CR 107.3, 601.2b: casting this card announces X: its mana cost has
@@ -131,13 +155,7 @@ impl Definition {
     /// CR 107.3a, 601.2b: casting this card announces an X for any of its
     /// costs: its mana cost or a required additional cost.
     pub fn cost_announces_x(&self) -> bool {
-        self.announces_x()
-            || self.spell.as_ref().is_some_and(|spell| {
-                spell
-                    .additional_costs
-                    .iter()
-                    .any(SpellCostTerm::announces_x)
-            })
+        self.announces_x() || self.required_terms().any(SpellCostTerm::announces_x)
     }
 
     /// CR 107.3a, 107.3e, 601.2b: a cast trigger reads the X announced for
@@ -165,11 +183,7 @@ impl Definition {
     }
 
     pub fn can_cast_from_graveyard(&self) -> bool {
-        self.flashback.is_some()
-            || self.retrace
-            || self.aftermath
-            || self.escape.is_some()
-            || self.has_graveyard_discard()
+        self.only_from_graveyard || self.opening(CastZone::Graveyard).is_some()
     }
 
     /// CR 118.9, 601.2f-h: the cost a play permission of this face states
@@ -184,13 +198,6 @@ impl Definition {
                 } => cost.as_ref(),
                 _ => None,
             })
-    }
-
-    /// CR 702.133a: this route uses printed mana and one unrestricted discard.
-    pub fn has_graveyard_discard(&self) -> bool {
-        self.flashback.is_none()
-            && matches!(self.graveyard_costs.as_slice(), [term]
-                if term.chosen_object().is_some_and(|cost| cost.action == ChosenCostAction::Discard))
     }
 
     #[inline]
@@ -211,7 +218,7 @@ impl Definition {
             self.layout,
             FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
         ) && self.back_face.is_some()
-            || self.transformed_cast_cost().is_some();
+            || self.transformed_cast().is_some();
         std::iter::once(CardFace::Front).chain(back.then_some(CardFace::Back))
     }
 
@@ -265,11 +272,15 @@ impl Definition {
             })
     }
 
-    pub fn transformed_cast_cost(&self) -> Option<&ManaCost> {
-        self.alternative_cost
-            .as_ref()
-            .filter(|cost| cost.identity == DISTURB_COST && self.transforms())
-            .and_then(OptionalCostDeclaration::mana_only)
+    /// CR 702.146a: the option that casts this transforming card as its back
+    /// face, and the mana it pays.
+    pub fn transformed_cast(&self) -> Option<(&CastOption, &ManaCost)> {
+        self.cast_options
+            .iter()
+            .filter(|option| {
+                self.transforms() && option.becomes == Some(CastForm::Face(CardFace::Back))
+            })
+            .find_map(|option| Some((option, option.mana_only()?)))
     }
 
     /// Executable versions of the spell program. For a modal spell the base
@@ -283,7 +294,7 @@ impl Definition {
                     .iter()
                     .flat_map(|modal| modal.selections.values()),
             )
-            .chain(&self.alternative_spell)
+            .chain(self.cast_options.iter().filter_map(CastOption::program))
     }
 
     /// CR 113.10a, 611.2a: every resolving instruction of this face that
