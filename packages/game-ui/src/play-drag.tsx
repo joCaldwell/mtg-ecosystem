@@ -209,8 +209,8 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     copy.classList.add(styles.copy!);
     card.append(copy);
     // Where it was grabbed, from its middle: it shrinks towards the pointer.
-    card.style.setProperty('--grab-x', `${s.x0 - (box.left + box.width / 2)}px`);
-    card.style.setProperty('--grab-y', `${s.y0 - (box.top + box.height / 2)}px`);
+    card.style.setProperty('--game-grab-x', `${s.x0 - (box.left + box.width / 2)}px`);
+    card.style.setProperty('--game-grab-y', `${s.y0 - (box.top + box.height / 2)}px`);
     if (s.ids.length > 1) {
       const count = doc.createElement('span');
       count.className = styles.count!;

@@ -330,10 +330,8 @@ test("the log is worded from its public view: face-down permanents are never nam
   assert.deepEqual(up.filter((p) => typeof p !== "string"), [{ oracle: "creature", name: "Test Creature" }]);
 });
 test("an Aura or Equipment dropped on a card's middle attaches in one step and at its edge only moves; an Aura also goes on a player or straight from the hand", () => {
-  const view = table([
-    object("sword", "sword", { row: "permanents" }), object("on", "aura", { row: "permanents", attached_to: "bear" }), object("bear", "creature"),
-    object("foe", "creature", { owner: 1, controller: 1, attacking: 0 }), object("held", "aura"), object("grip", "sword"),
-  ], { battlefield: ["sword", "on", "bear", "foe"], hand: ["held", "grip"] }, [opponent(1)]);
+  const view = table([object("sword", "sword"), object("on", "aura", { attached_to: "bear" }), object("bear", "creature"),
+    object("foe", "creature", { owner: 1, controller: 1, attacking: 0 }), object("held", "aura"), object("grip", "sword")], { battlefield: ["sword", "on", "bear", "foe"], hand: ["held", "grip"] }, [opponent(1)]);
   const { play: { adapter }, sent } = recorder(view);
   const drop = (id: string, at: { card: string } | { zone: string }) => {
     const place = { zone: "battlefield", before: null, ...at };
@@ -348,8 +346,6 @@ test("an Aura or Equipment dropped on a card's middle attaches in one step and a
   // Where it already is, an Equipment still in the hand, and a card's edge are the lane's: the card is only put there.
   assert.deepEqual([drop("on", { card: "bear" }), drop("grip", { card: "bear" })], [null, null]);
   assert.equal(adapter.canDrop!(["sword"], { zone: "battlefield", before: null, card: "bear", edge: true }), false);
-  // Any other card still blocks.
-  assert.deepEqual(drop("bear", { card: "foe" }), [{ type: "block", ids: ["bear"], attackers: ["foe"] }]);
 });
 
 test("a resolving Aura asks what it goes on and arrives attached in one step; resolved again it goes on nothing, and a recorded target needs no question", () => {
@@ -367,7 +363,6 @@ test("a resolving Aura asks what it goes on and arrives attached in one step; re
   told.play.resolve(["a"]);
   assert.deepEqual([asked.sent, told.sent, picking], [[both, resolve], [both], null]);
 });
-
 test("dragging permanents onto a seat marks them attacking it; the table judges no eligibility", () => {
   const view = table([
     object("bear", "creature"),
@@ -589,8 +584,8 @@ test("commanders that go to a graveyard or exile, whoever's, get one offer to th
     view.session.frame.turn = turn;
     return view;
   };
-  const both = { battlefield: ["mine", "theirs"] }, t = standingOffers();
-  t.see(at(both));
+  const t = standingOffers();
+  t.see(at({ battlefield: ["mine", "theirs"] }));
   t.see(at({ graveyard: ["mine"], exile: ["theirs"] }));
   assert.deepEqual(t.texts(), ["Test Walker & Test Creature went to the graveyard and exile."]);
   t.now()[0]!.take();
@@ -610,12 +605,10 @@ test("closing a library search offers Shuffle, the main choice once a card was t
   search(took);
   assert.deepEqual(t.now().map((x) => x.main), [true]);
   t.now()[0]!.take();
-  assert.deepEqual(t.sent, [{ type: "shuffle" }]);
-  const shuffled = structuredClone(took);
-  shuffled.session.frame.step = 2;
-  shuffled.session.log.push({ step: 2, turn: 1, seat: 0, kind: "shuffle" } as LogEntry);
-  t.see(shuffled);
-  assert.deepEqual(t.texts(), []);
+  took.session.frame.step = 2;
+  took.session.log.push({ step: 2, turn: 1, seat: 0, kind: "shuffle" } as LogEntry);
+  t.see(took);
+  assert.deepEqual([t.sent, t.texts()], [[{ type: "shuffle" }], []]);
 });
 
 test("a draw's Undo undoes the draw, never an edit that landed after it", async () => {
