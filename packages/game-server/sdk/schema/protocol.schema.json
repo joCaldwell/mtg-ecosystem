@@ -15032,6 +15032,10 @@
             },
             "previous": {
               "$ref": "#/$defs/ExactQuantity"
+            },
+            "set": {
+              "description": "CR 119.5, 701.12a: an effect set or exchanged the total, and\n`current` is what it set.",
+              "type": "boolean"
             }
           },
           "required": [
