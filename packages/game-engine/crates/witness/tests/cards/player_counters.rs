@@ -78,7 +78,7 @@ fn rad_counters_mill_and_cost_life() {
             "a doubled mill counts every card it milled",
             &[RADGULL, BRUVAC],
             "any; 0B Vexing Radgull; 0B Bruvac the Grandiloquent; 1L Forest*2; 1L Grizzly Bears; 1L Forest*9; libs Forest*20",
-            "atk 0->1; settle_stack; chk rad 1=2; chk life 1=39; to_main 1; settle_stack",
+            "atk 0->1; settle_stack; to_main 1; chk rad 1=2; chk life 1=39; settle_stack",
             "gy 1=4; life 1=38; rad 1=1",
         ),
     ]);
