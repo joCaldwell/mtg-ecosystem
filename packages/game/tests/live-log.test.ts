@@ -179,6 +179,13 @@ test('core\'s phasing reads where it happened: out before the spell resolves, in
   assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in', 'You: [Alpha] triggered']);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4]);
 });
+test('a trigger passed in the update that crosses a turn files under the new one once its draw came first', () => {
+  const triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
+  const passed = (handle: string): Event[] => [{ kind: 'pushed', handle, controller: 0, triggered }, ended(handle)];
+  const [a, b] = steps(view({ step: 'end' }), view({ turn: 4, turn_owner: 1, active: 1 }));
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), by('turn'), { kind: 'drawn', player: 1, count: '1' }, ...passed('new')] }]);
+  assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
+});
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
   const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }] });
   const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });

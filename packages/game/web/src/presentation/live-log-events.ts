@@ -143,7 +143,7 @@ export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     lines.at = i;
     for (const object of e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? [])) {
       const words = [e.kind === 'phased_out' ? ' phased out' : ' phased in'];
-      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : lines.earlier);
+      lines.add(object.controller, [{ object }, ...words], { did: { what: 'phased', cards: [object], words } }, e.kind === 'phased_in' ? lines.now : undefined);
     }
   }
 }
