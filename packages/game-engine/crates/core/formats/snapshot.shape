@@ -65,7 +65,7 @@ $.state.effects[].duration.turn: number
 $.state.effects[].duration.until: string
 $.state.effects[].id: number
 $.state.effects[].kind {affects,bound,effect,replacement}
-$.state.effects[].kind {affects,effect,restriction}
+$.state.effects[].kind {affects,effect,rules}
 $.state.effects[].kind {bound,effect,replacement}
 $.state.effects[].kind.affects {filter,objects,scope}
 $.state.effects[].kind.affects {filter,scope}
@@ -118,9 +118,15 @@ $.state.effects[].kind.replacement.event.to {zone}
 $.state.effects[].kind.replacement.event.to.zone: string
 $.state.effects[].kind.replacement.uses {uses}
 $.state.effects[].kind.replacement.uses.uses: string
-$.state.effects[].kind.restriction {attack_player}
-$.state.effects[].kind.restriction.attack_player {player}
-$.state.effects[].kind.restriction.attack_player.player: number
+$.state.effects[].kind.rules[] {act,combat,other,says}
+$.state.effects[].kind.rules[].act: string
+$.state.effects[].kind.rules[].combat: string
+$.state.effects[].kind.rules[].other {kind,player}
+$.state.effects[].kind.rules[].other.kind: string
+$.state.effects[].kind.rules[].other.player {is}
+$.state.effects[].kind.rules[].other.player.is: number
+$.state.effects[].kind.rules[].says {says}
+$.state.effects[].kind.rules[].says.says: string
 $.state.effects[].origin {controller,cursor,source,source_block,source_handles,source_key,stack_id}
 $.state.effects[].origin.controller: number
 $.state.effects[].origin.cursor: number

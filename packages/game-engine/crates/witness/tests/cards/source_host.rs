@@ -1,7 +1,7 @@
 //! Source & attachment-host mentions: last-known host/source LKI, combat restrictions, regeneration,
 //! equipment self-sacrifice, and Mark of Eviction (destroyed, moved, flickered).
 //! CR 113.7a, 301.5f, 303.4m, 400.7, 608.2h, 611.2c, 700.7, 701.19a, 704.5m.
-use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement};
+use mtg_contracts::kir::{CombatAct, CombatRule, CombatScope};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -51,7 +51,7 @@ fn source_and_host_lki_regeneration_sacrifice_and_combat_restriction() {
         ),
     ]);
 
-    // Manacles of Decay installs CombatProhibition::CantBlock on enchanted creature.
+    // Manacles of Decay installs "can't block" on enchanted creature.
     let mut g = setup(
         &[MANACLES_OF_DECAY],
         "0H Manacles of Decay; 1B Grizzly Bears; 0B Plains*2; 0B Mountain",
@@ -62,10 +62,10 @@ fn source_and_host_lki_regeneration_sacrifice_and_combat_restriction() {
     exec(&mut g, &format!("use 0.{last_abil} pay=4 check"));
     assert!(g.state.rules.effects.iter().any(|e| matches!(
         &e.kind,
-        ResolvedEffectKind::CombatProhibition {
-            affects: CombatProhibitionScope::Target { target },
-            restriction: CombatRequirement::CantBlock,
-        } if *target == bears
+        ResolvedEffectKind::Combat {
+            affects: CombatScope::Target { target },
+            rules,
+        } if *target == bears && *rules == [CombatRule::cant(CombatAct::Block)]
     )));
 
     // Two Lightning Spears: activating the second sacrifices only the second.

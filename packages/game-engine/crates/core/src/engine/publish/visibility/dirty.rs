@@ -22,16 +22,16 @@ fn mark_effect_dirty(
             true
         }
         ResolvedEffectKind::ActivationProhibition { target, .. }
-        | ResolvedEffectKind::CombatProhibition {
-            affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
+        | ResolvedEffectKind::Combat {
+            affects: mtg_contracts::kir::CombatScope::Target { target },
             ..
         } => {
             dirty.insert(target.card);
             effect_dirty.insert(target.card);
             false
         }
-        ResolvedEffectKind::CombatProhibition {
-            affects: mtg_contracts::kir::CombatProhibitionScope::Matching { .. },
+        ResolvedEffectKind::Combat {
+            affects: mtg_contracts::kir::CombatScope::Matching { .. },
             ..
         }
         | ResolvedEffectKind::PlayerRestriction { .. }
@@ -139,8 +139,8 @@ pub(super) fn compute_board_clean(
     let mut matching_combat_reads_pt = false;
     let mut matching_combat_reads_board = false;
     for effect in rules.effects.iter().chain(old.rules.effects.iter()) {
-        if let ResolvedEffectKind::CombatProhibition {
-            affects: mtg_contracts::kir::CombatProhibitionScope::Matching { filter },
+        if let ResolvedEffectKind::Combat {
+            affects: mtg_contracts::kir::CombatScope::Matching { filter },
             ..
         } = &effect.kind
         {
@@ -166,8 +166,8 @@ pub(super) fn compute_board_clean(
         || rules.effects.iter().any(|effect| {
             matches!(
                 effect.kind,
-                ResolvedEffectKind::CombatProhibition {
-                    affects: mtg_contracts::kir::CombatProhibitionScope::Matching { .. },
+                ResolvedEffectKind::Combat {
+                    affects: mtg_contracts::kir::CombatScope::Matching { .. },
                     ..
                 }
             )
