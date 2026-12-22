@@ -84,7 +84,6 @@ static_atom
 declaration_matches
 declaration_predicate
 declaration_scope
-static_declaration_rules
 static_matches
 objects_for_static_counts
 static_count
@@ -103,7 +102,6 @@ live_static_rules
 static_changes_by_source
 static_changes_keyed
 static_changes_bound
-combat_statics
 static_land_allowance
 static_hand_size
 spell_static_rules

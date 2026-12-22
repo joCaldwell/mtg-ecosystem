@@ -456,7 +456,7 @@ pub fn refusal_reason(
     answer: &Answer,
 ) -> Option<String> {
     if let (Shape::Declare(problem), Some(broken)) = (shape, shape.broken_restriction(answer)) {
-        return restriction_reason(context, problem.act, &broken);
+        return restriction_reason(context, problem, &broken);
     }
     let unmet = shape.unmet_requirements(answer)?;
     Some(requirement_reason(context, &unmet))
@@ -464,7 +464,7 @@ pub fn refusal_reason(
 
 fn restriction_reason(
     context: &DecisionContext,
-    act: Declaration,
+    problem: &Declare,
     broken: &Broken,
 ) -> Option<String> {
     let number = |n: u32| match n {
@@ -474,8 +474,9 @@ fn restriction_reason(
         n => n.to_string(),
     };
     let creatures = |n| if n == 1 { "creature" } else { "creatures" };
-    let row = |at: u32| Some(context.slots.get(at as usize)?.name.as_str());
+    let act = problem.act;
     let candidate = |at: u32| Some(context.candidates.get(at as usize)?.text.as_str());
+    let row = |at: u32| candidate(problem.rows.get(at as usize)?.subject);
     let verb = match act {
         Declaration::Attack => "attack",
         Declaration::Block => "block",

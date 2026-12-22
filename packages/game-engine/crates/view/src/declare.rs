@@ -23,7 +23,7 @@ pub(super) fn check(problem: &Declare, picks: &[Vec<u32>]) -> Result<(), String>
     {
         return Err("invalid declaration selection".into());
     }
-    if !board.permits(&board.picks) {
+    if broken(problem, picks).is_some() {
         return Err("declaration breaks a restriction".into());
     }
     if board.best_above(board.score(&board.picks)).is_some() {
@@ -116,6 +116,7 @@ pub fn repair(problem: &Declare, draft: &[Vec<u32>]) -> Vec<Vec<u32>> {
 
 /// CR 508.1c, 509.1b: the first restriction a draft breaks, in row order.
 pub fn broken(problem: &Declare, draft: &[Vec<u32>]) -> Option<Broken> {
+    let all = draft.iter().filter(|picks| !picks.is_empty()).count() as u32;
     let creatures = |named: &dyn Fn(u32) -> bool| {
         let declared = draft.iter().filter(|p| p.iter().any(|c| named(*c)));
         declared.count() as u32
@@ -129,7 +130,7 @@ pub fn broken(problem: &Declare, draft: &[Vec<u32>]) -> Option<Broken> {
                     most: row.most,
                 });
             }
-            if creatures(&|_| true) <= row.others {
+            if all <= row.others {
                 return Some(Broken::Alone {
                     row: at,
                     others: row.others,
