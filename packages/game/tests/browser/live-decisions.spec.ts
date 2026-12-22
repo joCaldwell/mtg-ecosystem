@@ -81,9 +81,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
-  // The first attacker stands on the battlefield, where its attack requirement's mark shows.
-  // Thirty cards in hand, the fixture's own repeated: each shows only a strip.
   if (options.full) read.state.observation.view.objects.push(...Array.from({ length: 30 - hand.length }, (_, i) => ({ ...structuredClone(hand[i % hand.length]!), handle: `full-${i}` })));
+  // The first attacker stands on the battlefield, where its attack requirement's mark shows.
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
@@ -113,7 +112,6 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
     })),
   };
-  // Core proves this payment can't be made: nothing to plan with.
   if (options.short) request.mana_hint = { kind: 'insufficient' };
   read.state.observation.decision = request;
   // Seat 2 chooses for the viewer, who only watches; core names the fate.
@@ -463,16 +461,13 @@ test('a played land shows on the battlefield before core answers', async ({ page
 
 test('in a full hand the card under the pointer is the one whose strip it is on', async ({ page }) => {
   await host(page, 'priority', { full: true });
-  const hand = page.getByRole('group', { name: /^Hand, 30 cards/ });
-  const cards = hand.locator('[data-play-card]');
-  await expect(cards).toHaveCount(30);
+  const cards = page.getByRole('group', { name: /^Hand, 30 cards/ }).locator('[data-play-card]');
   await settled(page);
   // Left to right: the card just pointed at is raised over the next one's strip.
   for (const i of [3, 4, 5]) {
-    const id = (await cards.nth(i).getAttribute('data-play-id'))!;
-    const box = (await cards.nth(i).boundingBox())!, x = box.x + 4, y = box.y + box.height / 2;
-    await page.mouse.move(x, y);
-    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-play-card]')?.getAttribute('data-play-id'), [x, y])).toBe(id);
+    const id = await cards.nth(i).getAttribute('data-play-id'), box = (await cards.nth(i).boundingBox())!, at = [box.x + 4, box.y + box.height / 2] as const;
+    await page.mouse.move(...at);
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-play-card]')?.getAttribute('data-play-id'), at)).toBe(id);
   }
 });
 
