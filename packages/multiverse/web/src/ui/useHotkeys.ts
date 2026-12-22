@@ -81,8 +81,9 @@ export function useHotkeys(bindings: Record<string, Handler>, opts: HotkeyOption
       if (document.querySelector('dialog:modal, [aria-modal="true"]')) return;
       // Native popover Escape runs as the browser's default action, after this
       // listener. Leave it to that layer rather than also closing its inspector.
-      // A list only peeked at (`data-play-peek`) is no layer: shortcuts go on.
-      if (Object.hasOwn(HTMLElement.prototype, "popover") && document.querySelector("[popover]:popover-open:not([data-play-peek])")) return;
+      // A list only peeked at (`data-play-peek`) and a dropped card still
+      // landing (`data-play-landing`) are no layers: shortcuts go on.
+      if (Object.hasOwn(HTMLElement.prototype, "popover") && document.querySelector("[popover]:popover-open:not([data-play-peek], [data-play-landing])")) return;
       for (const [combo, handler] of Object.entries(ref.current)) {
         if (matches(parse(combo), e)) {
           handler(e);

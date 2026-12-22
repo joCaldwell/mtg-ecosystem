@@ -6,8 +6,9 @@ import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
-import { tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
+import { fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, dealtHandle, liveSeats, NO_CHOICES, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import { FixAllList } from "./FixAll.tsx";
 import { playerState, seatName } from "./playModel.ts";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { useBoardCheck, useBoardTokens } from "./useBoardCheck.ts";
@@ -57,9 +58,9 @@ function Row({ row, n, disabled, onShow, onFix }: { row: FixRow; n?: number; dis
     </div>}
   </li>;
 }
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
-  return <section className={styles.group} aria-labelledby={id}><h3 id={id}>{title}</h3>{children}</section>;
+  return <section className={styles.group} aria-labelledby={id}><div className={styles.title}><h3 id={id}>{title}</h3>{action}</div>{children}</section>;
 }
 
 /** "Play on with rules…": what keeps this table from a rules game, one fix a
@@ -114,6 +115,20 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
     setPressed((keys) => new Set([...keys, row.key]));
     if (choose) setHeld(choose);
     if (edit) act(edit);
+  };
+  // "Fix all": its changes are listed first, and one press of Apply makes them.
+  const plan = useMemo(() => fixAll(view, rows), [view, rows]);
+  const [listing, setListing] = useState(false), fixAllButton = useRef<HTMLButtonElement>(null), body = useRef<HTMLDivElement>(null);
+  const planned = plan.rows > 1, listed = listing && planned, fixAllLabel = plan.rows < rows.length ? `Fix ${plan.rows} of ${rows.length}` : "Fix all";
+  useEffect(() => { if (!planned) setListing(false); }, [planned]);
+  const cancelled = useRef(false);
+  useEffect(() => { if (!listing && cancelled.current) { cancelled.current = false; fixAllButton.current?.focus(); } }, [listing]);
+  const applyAll = () => {
+    setPressed(new Set(rows.map((row) => row.key)));
+    setListing(false);
+    setHeld(plan.choose);
+    if (plan.act) act(plan.act);
+    body.current?.focus({ preventScroll: true });
   };
 
   // Launching: one request id per board, kept while its outcome is unknown.
@@ -211,8 +226,11 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       <IconButton label="Close" onClick={onClose}><Icon name="close" size={16} /></IconButton>
       <p>Starts from {active} {f.phase === "main2" ? "second main phase" : "main phase"}, turn {Math.max(1, f.turn)}.</p>
     </header>
-    <div className={styles.body}>
-      {rows.length > 0 && <Group title="Fix first"><ol className={styles.list}>
+    <div ref={body} className={styles.body} tabIndex={-1}>
+      {listed ? <Group title={fixAllLabel}>
+        <FixAllList plan={plan} disabled={busy || launching || checking} onApply={applyAll} onCancel={() => { cancelled.current = true; setListing(false); }} />
+      </Group> : rows.length > 0 && <Group title="Fix first" action={planned &&
+        <Button ref={fixAllButton} size="sm" disabled={busy || launching || checking} onClick={() => setListing(true)}>{fixAllLabel}</Button>}><ol className={styles.list}>
         {rows.map((row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
           onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)} />)}
       </ol></Group>}
