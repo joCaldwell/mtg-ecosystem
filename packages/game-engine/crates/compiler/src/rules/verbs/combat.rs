@@ -115,7 +115,11 @@ pub(super) fn player_rule(
 ) -> Result<Instruction, Failure> {
     let who = pilot_player(cx, who)?;
     let rules = vec![declared_by_players(cx, rule)?];
-    let (filter, of) = if who.is_group() {
+    let (filter, of) = if who == PlayerExpr::opponents_of(cx.you()) {
+        // A class's "you" is the saved controller, read at each declaration.
+        let you = PlayerExpr::static_controller();
+        (creatures_of(PlayerExpr::opponents_of(you)), None)
+    } else if who.is_group() {
         (creatures_of(who), None)
     } else {
         (kir::Pred::creature(), Some(who))

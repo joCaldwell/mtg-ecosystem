@@ -1320,7 +1320,14 @@ impl Walk<'_, '_> {
                 named.push(object);
             }
         }
-        let named = |object: &Ref| named.contains(&object);
+        // CR 509.1a: no creature blocks itself.
+        let own = match affects {
+            CombatScope::Target {
+                target: SetExpr::One { object },
+            } => Some(object),
+            _ => None,
+        };
+        let named = |object: &Ref| named.contains(&object) && own != Some(object);
         let valid = |rule: &CombatRule| {
             rule.valid(bound, named, |filter| !names_object(filter))
                 && !matches!(
