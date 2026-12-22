@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::BoardSubject as At;
 use super::*;
-use crate::engine::tokens::{IdentityForm, TokenTemplate};
+use crate::engine::tokens::{IdentityForm, TokenIdentity, TokenTemplate};
 use copiable_identity::ValuesKey;
 use mtg_contracts::kir::Until;
 use mtg_contracts::{PrintedAbilities, RememberedFact};
@@ -59,11 +59,6 @@ fn ready(txn: &RulesTxn) -> Result<PlayerId, NotNow> {
     settled.then_some(active).ok_or(NotNow::Deciding)
 }
 
-/// CR 731.2: the card a permanent is listed as, the top one of a merged one.
-fn listed(object: &Object) -> ObjectId {
-    object.merged.first().copied().unwrap_or(object.id)
-}
-
 /// CR 723.3c: a prepared permanent's copy, which `prepared` stands for.
 fn prepare_copy(txn: &RulesTxn, object: &Object) -> bool {
     let token = txn.state.rules.tokens.get(&object.id.card);
@@ -78,10 +73,10 @@ fn handles(txn: &RulesTxn) -> BTreeMap<CardId, BoardHandle> {
     let started = started.into_iter().flatten();
     let old: BTreeMap<_, _> = started.map(|(handle, card)| (*card, handle)).collect();
     let objects = txn.state.rules.objects.values();
-    let cards = objects.filter(|object| !prepare_copy(txn, object));
+    let objects = objects.filter(|object| !prepare_copy(txn, object));
+    let cards = objects.flat_map(Object::components).map(|id| id.card);
     cards
-        .map(|object| {
-            let card = listed(object).card;
+        .map(|card| {
             let handle = old.get(&card).map(|handle| (*handle).clone());
             let handle = handle.unwrap_or_else(|| {
                 let mut new = BoardHandle(format!("c{}", card.0));
@@ -97,7 +92,6 @@ fn handles(txn: &RulesTxn) -> BTreeMap<CardId, BoardHandle> {
 
 struct Export<'t> {
     txn: &'t RulesTxn,
-    /// By [`listed`] card.
     handles: BTreeMap<CardId, BoardHandle>,
     dropped: Vec<BoardDrop>,
 }
@@ -111,7 +105,7 @@ impl Export<'_> {
     fn row(&self, id: ObjectId) -> Option<At> {
         let object = self.txn.state.rules.objects.get(&id.card)?;
         let present = object.id.incarnation == id.incarnation;
-        let handle = self.handles.get(&listed(object).card);
+        let handle = self.handles.get(&object.top().card);
         Some(At::Card(handle.filter(|_| present)?.clone()))
     }
 
@@ -324,11 +318,7 @@ impl Export<'_> {
             if *owner != seat {
                 continue;
             }
-            let Some(handle) = self.handles.get(card) else {
-                let source = self.oracle_id(*card)?;
-                self.drop_fact(At::Player(seat), source, DropKind::CommanderRecord);
-                continue;
-            };
+            let handle = self.handles.get(card).ok_or("commander has no handle")?;
             let mut damage = combat_damage.clone();
             damage.retain(|hit, amount| txn.is_live(*hit) && *amount > Quantity::zero());
             commanders.push(BoardCommander {
@@ -423,8 +413,6 @@ impl Export<'_> {
             attached_to,
             battlefield_entry_turn,
             transforms,
-            face_down,
-            merged,
             marked_damage,
             exile_on_leave,
             entry_haste,
@@ -452,7 +440,10 @@ impl Export<'_> {
             loyalty_used_turn: _,
             // `RememberedPayment` stands for it.
             completion_costs: _,
-            // By `effective_copy` and `inexact_copy`.
+            // By `component_face_down` and `components`.
+            face_down: _,
+            merged: _,
+            // By `effective_copy` and `inexact_values`.
             copy: _,
             copy_ends: _,
             // The check before priority reads it (CR 704.5h).
@@ -471,66 +462,90 @@ impl Export<'_> {
             unlocked,
         } = designations;
 
-        let top = listed(object);
-        let handle = self.handles.get(&top.card).ok_or("no permanent handle")?;
-        let handle = handle.clone();
-        let at = At::Card(handle.clone());
+        let top = object.top();
+        let row = self.handles.get(&top.card).ok_or("no permanent handle")?;
+        let at = At::Card(row.clone());
         let own_id = self.oracle_id(top.card)?;
-        for component in merged.iter().filter(|component| **component != top) {
-            let source = self.oracle_id(component.card)?;
-            self.drop_fact(at.clone(), source, DropKind::MergedCards);
-        }
+        let copy = txn.effective_copy(object);
+        let face_down = object.component_face_down();
+        let mut inexact = self.inexact_values(object, copy)?;
+        let mut chosen = None;
+        let mut parts = vec![];
+        for &part in object.components() {
+            let first = part == *id;
+            let handle = self.handles.get(&part.card).ok_or("no component handle")?;
+            let handle = handle.clone();
+            let part_id = self.oracle_id(part.card)?;
+            // As if face up: a face-down permanent is still a card or a copy.
+            let copied = copy_of(object, copy, part);
+            let values = txn.copiable_values(copiable_identity::CopiableView::Fact {
+                source: part,
+                transforms: if first { *transforms } else { 0 },
+                face_down: None,
+                copy: copied,
+                lock: Some(rooms::LockState::of(designations)),
+            })?;
+            let kind = self.kind(part, copied, &values)?;
+            if inexact.is_none() {
+                inexact = self.inexact_copy(part, copied, &values, &kind)?;
+            }
 
-        // As if face up: a face-down permanent is still a card or a copy.
-        let copied = without_merging(object, txn.effective_copy(object), top);
-        let values = txn.copiable_values(copiable_identity::CopiableView::Fact {
-            source: top,
-            transforms: if top.card == id.card { *transforms } else { 0 },
-            face_down: None,
-            copy: copied,
-            lock: Some(rooms::LockState::of(designations)),
-        })?;
-        let kind = self.kind(top, copied, &values)?;
-        if let Some(source) = self.inexact_copy(object, copied, &values, &kind)? {
+            let face_down = face_down.filter(|_| first);
+            let down = face_down.is_some();
+            let shown = match down {
+                true => crate::query::face_down_definition(),
+                false => values.current()?,
+            };
+            let back_face = !down && values.key().is_ok_and(|key| key.face() == CardFace::Back);
+            if first {
+                let entered = inspect::entered_face(values.definition, shown, back_face, down);
+                chosen = entered.entry_choice().map(ChoiceAsk::of);
+            }
+            let paid = |fact: &RememberedFact| {
+                matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
+            };
+            if inspect::lasting_faces(values.definition, shown, down)
+                .iter()
+                .any(|face| face.remembered_facts().iter().any(paid))
+            {
+                let at = At::Card(handle.clone());
+                self.drop_fact(at, part_id, DropKind::RememberedPayment);
+            }
+            if let Some(FaceDown::Listed(_)) = face_down {
+                self.drop_fact(At::Card(handle.clone()), None, DropKind::FaceDownKind);
+            }
+            let owner = txn.state.rules.cards.get(&part.card);
+            parts.push(BoardComponent {
+                handle,
+                kind,
+                owner: owner.ok_or("permanent has no owner")?.owner,
+                back_face,
+                face_down: face_down.map(|down| match down {
+                    FaceDown::Cast => BoardFaceDown::Morph,
+                    FaceDown::Disguised => BoardFaceDown::Disguise,
+                    FaceDown::Cloaked => BoardFaceDown::Cloak,
+                    FaceDown::Manifested => BoardFaceDown::Manifest,
+                    FaceDown::Listed(_) => BoardFaceDown::Unknown,
+                }),
+            });
+        }
+        if let Some(source) = inexact {
             let source = source.or_else(|| own_id.clone());
             self.drop_fact(at.clone(), source, DropKind::CopiedValues);
         }
-
-        let down = face_down.is_some();
-        let shown = match down {
-            true => crate::query::face_down_definition(),
-            false => values.current()?,
-        };
-        let back_face = !down && values.key().is_ok_and(|key| key.face() == CardFace::Back);
-        let entered = inspect::entered_face(values.definition, shown, back_face, down);
-        let ask = entered.entry_choice();
-        let options = ask.and_then(ChoiceAsk::of);
+        let options = chosen.as_ref().and_then(Option::as_ref);
         let remembered = entry_selection
             .clone()
             .filter(|answer| options.is_some_and(|ask| ask.admits(answer)));
         if entry_selection.is_some() && remembered.is_none() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        let paid =
-            |fact: &RememberedFact| matches!(fact, RememberedFact::PaidCost | RememberedFact::X);
-        if inspect::lasting_faces(values.definition, shown, down)
-            .iter()
-            .any(|face| face.remembered_facts().iter().any(paid))
-        {
-            self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedPayment);
-        }
-
-        if let Some(FaceDown::Listed(_)) = face_down {
-            self.drop_fact(at.clone(), None, DropKind::FaceDownKind);
-        }
         if *exile_on_leave || *entry_haste {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
-        let owner = txn.state.rules.cards.get(&top.card);
-        let owner = owner.ok_or("permanent has no owner")?.owner;
         // CR 800.4m: it lasts until that player's turn would have begun.
         if goaders.iter().any(|goader| !txn.is_live(*goader)) {
-            self.drop_fact(At::Card(handle.clone()), None, DropKind::TemporaryEffect);
+            self.drop_fact(at, None, DropKind::TemporaryEffect);
         }
         let attached_to = match attached_to {
             Some(_) if txn.lost_host(object) => None,
@@ -541,6 +556,14 @@ impl Export<'_> {
                 _ => return Err("an attachment's host is not present".into()),
             },
         };
+        let merged = parts.split_off(1);
+        let BoardComponent {
+            handle,
+            kind,
+            owner,
+            back_face,
+            face_down,
+        } = parts.remove(0);
         Ok(BoardPermanent {
             handle,
             kind,
@@ -554,7 +577,7 @@ impl Export<'_> {
             attached_to,
             class_level: *class_level,
             unlocked: unlocked.iter().map(|&half| half.into()).collect(),
-            prepared: *prepared,
+            prepared: *prepared && (phased_out.is_some() || self.has_prepare_copy(*id)),
             monstrous: Some(*monstrous),
             goaded_by: goaders
                 .iter()
@@ -562,25 +585,32 @@ impl Export<'_> {
                 .filter(|goader| txn.is_live(*goader))
                 .collect(),
             back_face,
-            face_down: face_down.map(|down| match down {
-                FaceDown::Cast => BoardFaceDown::Morph,
-                FaceDown::Disguised => BoardFaceDown::Disguise,
-                FaceDown::Cloaked => BoardFaceDown::Cloak,
-                FaceDown::Manifested => BoardFaceDown::Manifest,
-                FaceDown::Listed(_) => BoardFaceDown::Unknown,
-            }),
+            face_down,
             phased_out: phased_out.is_some(),
             ring_bearer: *ring_bearer,
             remembered,
-            nothing_chosen: ask.is_some() && entry_selection.is_none(),
+            nothing_chosen: chosen.is_some() && entry_selection.is_none(),
+            merged,
             unexplained: vec![],
+        })
+    }
+
+    /// CR 723.3a, 723.3c: whether `source`'s mark still keeps a copy in
+    /// exile. A merged permanent that phased in has the mark alone, which
+    /// does nothing and which it can't be given again.
+    fn has_prepare_copy(&self, source: ObjectId) -> bool {
+        let rules = &self.txn.state.rules;
+        rules.objects.values().any(|object| {
+            let token = rules.tokens.get(&object.id.card);
+            object.zone == Zone::Exile
+                && token.and_then(TokenIdentity::prepare_source) == Some(source)
         })
     }
 
     /// CR 707.2: a card, a token with its own values, or a copy of either.
     fn kind(
         &self,
-        top: ObjectId,
+        part: ObjectId,
         copied: Option<&CopiedValues>,
         values: &copiable_identity::CopiableValues<'_, '_>,
     ) -> Result<BoardPermanentKind, String> {
@@ -589,7 +619,7 @@ impl Export<'_> {
             true => None,
             false => rules.cards.get(&card).map(|card| card.oracle_id.clone()),
         };
-        let own = printed(top.card);
+        let own = printed(part.card);
         let origin = values.card.and_then(|card| rules.tokens.get(&card));
         let copied_id = match origin {
             Some(token) => token.spec.copied_oracle_id().map(str::to_owned),
@@ -616,14 +646,13 @@ impl Export<'_> {
         })
     }
 
-    /// Whether `object` is not just what `kind` says or stops being it, with
-    /// what caused that, if it isn't the object itself.
-    fn inexact_copy(
+    /// Whether `object`'s values, as `copy` gives them, are not just its
+    /// cards' own or stop being them, with what caused that, if it isn't the
+    /// object itself.
+    fn inexact_values(
         &self,
         object: &Object,
-        copied: Option<&CopiedValues>,
-        values: &copiable_identity::CopiableValues<'_, '_>,
-        kind: &BoardPermanentKind,
+        mut copy: Option<&CopiedValues>,
     ) -> Result<Option<Option<String>>, String> {
         let rules = &self.txn.state.rules;
         let ending = rules.effects.iter().find(|effect| {
@@ -633,8 +662,42 @@ impl Export<'_> {
         if let Some(effect) = ending {
             return self.key_id(effect.origin.face_key()).map(Some);
         }
+        let mut inexact = object.copy_ends.is_some();
+        for _ in 1..object.components().len() {
+            // CR 613.7: a later copy effect took a merge's place.
+            let Some(CopiedValues::Merged {
+                host,
+                covered,
+                gained,
+                changes,
+                ..
+            }) = copy
+            else {
+                return Ok(Some(None));
+            };
+            copy = host.as_deref();
+            // What merged under a card while it was face down gives nothing
+            // once another covers it, though it does on a board.
+            let hidden = covered.is_some() && copy.is_some();
+            inexact |= hidden || !gained.is_empty() || !changes.is_empty();
+        }
+        // CR 707.2: the first card entered as a copy.
+        inexact |= !object.merged.is_empty() && copy.is_some();
+        Ok(inexact.then_some(None))
+    }
+
+    /// Whether `part` is not just what `kind` says it is, with what caused
+    /// that, if it isn't the part itself.
+    fn inexact_copy(
+        &self,
+        part: ObjectId,
+        copied: Option<&CopiedValues>,
+        values: &copiable_identity::CopiableValues<'_, '_>,
+        kind: &BoardPermanentKind,
+    ) -> Result<Option<Option<String>>, String> {
+        let rules = &self.txn.state.rules;
         let merged = |copy: &CopiedValues| matches!(copy, CopiedValues::Merged { .. });
-        let own_token = rules.tokens.get(&listed(object).card);
+        let own_token = rules.tokens.get(&part.card);
         let origin = values
             .card
             .and_then(|card| Some((card, rules.tokens.get(&card)?)));
@@ -643,10 +706,7 @@ impl Export<'_> {
             Some(TokenTemplate::TokenCopy { original_copy, .. }) => original_copy.as_ref(),
             _ => None,
         };
-        let mut inexact = object.copy_ends.is_some()
-            || copied.is_some_and(|copy| {
-                !copy.gained().is_empty() || object.merged.is_empty() && merged(copy)
-            })
+        let mut inexact = copied.is_some_and(|copy| !copy.gained().is_empty() || merged(copy))
             || made_from.is_some_and(|copy| !copy.gained().is_empty() || merged(copy));
         // A token's own row gives the facts its exceptions changed.
         if matches!(kind, BoardPermanentKind::Copy { .. }) {
@@ -738,7 +798,7 @@ impl Export<'_> {
             });
             let then = loaded.current(object.id)?.default_controller;
             if !taken && object.default_controller != then {
-                let source = self.oracle_id(listed(object).card)?;
+                let source = self.oracle_id(object.top().card)?;
                 self.drop_fact(at.clone(), source, DropKind::LastingEffect);
             }
             if phases_in_with(txn, object.id)? != phases_in_with(&loaded, object.id)? {
@@ -852,29 +912,22 @@ fn phases_in_with(txn: &RulesTxn, mut id: ObjectId) -> Result<Option<PlayerId>, 
     })
 }
 
-/// CR 731.2a: what the top card of a merged permanent is a copy of. Merging
-/// by itself copies nothing.
-fn without_merging<'a>(
+/// CR 731.2a: what `part` of `object`, whose values `copy` gives, is a copy
+/// of. Merging by itself copies nothing.
+fn copy_of<'a>(
     object: &Object,
     mut copy: Option<&'a CopiedValues>,
-    top: ObjectId,
+    part: ObjectId,
 ) -> Option<&'a CopiedValues> {
-    if object.merged.is_empty() {
-        return copy;
-    }
-    while let Some(CopiedValues::Merged {
-        host,
-        component,
-        over,
-        gained,
-        changes,
-        ..
-    }) = copy
-        && gained.is_empty()
-        && changes.is_empty()
-        && (!over || component.card() == top.card)
-    {
-        copy = host.as_deref().filter(|_| !over);
+    for _ in 1..object.components().len() {
+        match copy {
+            Some(CopiedValues::Merged { component, .. }) if component.card() == part.card => {
+                return None;
+            }
+            Some(CopiedValues::Merged { host, .. }) => copy = host.as_deref(),
+            // CR 613.7: a later copy effect, which the top card shows.
+            _ => return copy.filter(|_| part == object.top()),
+        }
     }
     copy
 }

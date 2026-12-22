@@ -24,15 +24,28 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.monarch = board.monarch;
     load_tokens(txn, loaded)?;
     // An attachment names its host by the face that host entered with.
+    let mut prepare_spells = vec![];
     for permanent in &board.battlefield {
-        load_face(txn, loaded.card(&permanent.handle)?, permanent)?;
+        for part in permanent.parts() {
+            load_face(txn, loaded.card(part.handle)?, part)?;
+        }
+        if permanent.prepared {
+            // CR 723.3c: merged values have no prepare spell.
+            for part in permanent.parts() {
+                let id = battlefield_object(txn, loaded.card(part.handle)?)?.id;
+                if let Some(spell) = crate::engine::tokens::prepare_spell(txn, id)? {
+                    prepare_spells.push((loaded.row(&permanent.handle)?, spell));
+                }
+            }
+        }
+        load_merges(txn, loaded, permanent)?;
     }
     for permanent in &board.battlefield {
         load_permanent(txn, loaded, permanent)?;
     }
     let held = board.battlefield.iter().map(|permanent| {
         Ok(Held {
-            id: battlefield_object(txn, loaded.card(&permanent.handle)?)?.id,
+            id: battlefield_object(txn, loaded.row(&permanent.handle)?)?.id,
             owner: permanent.owner,
             controller: permanent.controller,
             phased_out: permanent.phased_out,
@@ -40,12 +53,12 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     });
     let held = held.collect::<Result<Vec<_>, String>>()?;
     load_held(txn, &held)?;
-    for permanent in board.battlefield.iter().filter(|p| p.prepared) {
-        let object = battlefield_object(txn, loaded.card(&permanent.handle)?)?;
+    for (card, spell) in prepare_spells {
+        let object = battlefield_object(txn, card)?;
         // CR 723.3c: phasing in makes a new copy.
         if object.phased_out.is_none() {
             let id = object.id;
-            crate::engine::tokens::create_prepare_copy(txn, id)?;
+            crate::engine::tokens::create_prepare_copy(txn, id, spell)?;
         }
     }
     let resume = txn.save_frame(Frame::Priority);
@@ -160,8 +173,34 @@ fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     Ok(())
 }
 
-/// CR 702.146b, 708.2, 712.10: which face of its card a permanent shows.
-fn load_face(txn: &mut RulesTxn, card: CardId, facts: &BoardPermanent) -> Result<(), String> {
+/// CR 731.2: the cards and tokens of one permanent become one object, the
+/// one its first was. Those over it go first: what merged under a face-down
+/// one keeps its abilities once the permanent is face up (CR 702.140e).
+fn load_merges(
+    txn: &mut RulesTxn,
+    loaded: &LoadedBoard,
+    permanent: &BoardPermanent,
+) -> Result<(), String> {
+    if permanent.merged.is_empty() {
+        return Ok(());
+    }
+    let ids = permanent
+        .parts()
+        .map(|part| Ok(battlefield_object(txn, loaded.card(part.handle)?)?.id))
+        .collect::<Result<Vec<_>, String>>()?;
+    let row = loaded.row(&permanent.handle)?;
+    let first = ids.iter().position(|id| id.card == row);
+    let first = first.ok_or("board permanent has no first card")?;
+    let over = ids[..first].iter().rev().map(|id| (*id, true));
+    let under = ids[first + 1..].iter().map(|id| (*id, false));
+    for (part, over) in over.chain(under) {
+        merge::join(txn, ids[first], part, over, None)?;
+    }
+    Ok(())
+}
+
+/// CR 702.146b, 708.2, 712.10: which face of itself a card or token shows.
+fn load_face(txn: &mut RulesTxn, card: CardId, facts: Part<'_>) -> Result<(), String> {
     let back_up = facts.back_face && enters_back_up(txn.physical_definition(card)?);
     let object = object_mut(txn, card)?;
     if back_up {
@@ -185,12 +224,12 @@ fn load_permanent(
     loaded: &LoadedBoard,
     facts: &BoardPermanent,
 ) -> Result<(), String> {
-    let card = loaded.card(&facts.handle)?;
+    let card = loaded.row(&facts.handle)?;
     let host = match &facts.attached_to {
         None => None,
         Some(BoardHost::Player(player)) => Some(AttachmentHost::Player { player: *player }),
         Some(BoardHost::Permanent(host)) => Some(AttachmentHost::Object(
-            battlefield_object(txn, loaded.card(host)?)?.id,
+            battlefield_object(txn, loaded.row(host)?)?.id,
         )),
     };
     let time = txn.allocate_timestamp(None)?;
