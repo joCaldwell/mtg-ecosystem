@@ -1,13 +1,15 @@
 //! CR 406.3, 611.2a-b: "you may play/cast [the exiled card(s)] this turn"
-//! after an instruction exiled them face up, whoever owns them (CR 108.3),
-//! or a permission on cards in your graveyard. Mana may be spent as though
-//! of any color or type on exiled cards (CR 609.4b, 118.14).
+//! after an instruction exiled them face up, or face down once you looked at
+//! them, whoever owns them (CR 108.3), or a permission on cards in your
+//! graveyard. Exiled cards may be played "without paying their mana costs"
+//! (CR 118.9), or mana may be spent on them as though of any color or type
+//! (CR 609.4b, 118.14).
 //! A grant on an object ends when it changes zones
 //! (CR 400.7), so "for as long as it remains exiled" is an indefinite
 //! permission on that object.
 //! Playing a land this way is still a land play and casting still follows
 //! the card's timing and costs (CR 305.2, 601.2, 601.3).
-//! Other permission holders, alternative or extra costs, timing riders,
+//! Other permission holders, other alternative or extra costs, timing riders,
 //! use limits and other durations reject by name.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
@@ -60,7 +62,6 @@ pub(super) fn lower(
         riders,
     } = &**permission;
     for (field, present) in [
-        ("alternative_cost", alternative_cost.is_some()),
         (
             "optional_alternative_cost",
             optional_alternative_cost.is_some(),
@@ -80,6 +81,13 @@ pub(super) fn lower(
             return Err(operand("play_permission", field));
         }
     }
+    let cost = match alternative_cost.as_deref() {
+        None => None,
+        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => {
+            Some(kir::PermissionCost::free())
+        }
+        Some(_) => return Err(operand("play_permission", "alternative_cost")),
+    };
     let ast::PlayerRef::You(_) = **who else {
         return Err(operand("play_permission_holder", variant(&**who)));
     };
@@ -111,13 +119,17 @@ pub(super) fn lower(
         None => card_result::step_result(cx, subject)?,
     };
     let Some((set, _)) = result else {
+        if cost.is_some() {
+            return Err(operand("play_permission", "alternative_cost"));
+        }
         if from_among.is_some() || spend.is_some() {
             return Err(operand("play_permission_subject", variant(subject)));
         }
         return from_graveyard(cx, what, from.as_deref(), action, until);
     };
-    // CR 406.3: each of these exiles face up.
-    let face_up = cx.result_from.is_some_and(|index| {
+    // CR 406.3: each of these exiles face up, or face down only cards you
+    // looked at, which you may go on looking at.
+    let known = cx.result_from.is_some_and(|index| {
         matches!(
             cx.program.instructions[index].verb(),
             Some(
@@ -129,8 +141,8 @@ pub(super) fn lower(
             )
         )
     });
-    if !face_up {
-        return Err(operand("play_permission_subject", "not_exiled_face_up"));
+    if !known {
+        return Err(operand("play_permission_subject", "not_exiled_in_view"));
     }
     if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
         && let ast::Condition::Remains(remains) = &*bound.condition
@@ -141,7 +153,7 @@ pub(super) fn lower(
     Ok(cx.act(Verb::GrantPlay {
         what: set,
         action,
-        cost: None,
+        cost,
         spend,
         until,
     }))

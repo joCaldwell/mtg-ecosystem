@@ -30,7 +30,8 @@
 }
 
 /* The viewer's pool: six fixed slots on the shelf right of the hand, under
-   the rail, where the hand leaves room (PlayTable.module.css .handRow). */
+   the rail, where the hand leaves room (PlayTable.module.css .handRow). A host
+   that keeps something over it sets --game-shelf-below to 0px: it sits low. */
 .shelf {
   grid-area: hand;
   position: absolute;
@@ -38,7 +39,7 @@
   inset-block: 0;
   inline-size: 9.375rem;
   block-size: fit-content;
-  margin-block: auto;
+  margin-block: auto var(--game-shelf-below, auto);
   z-index: 2;
 }
 .pool {
