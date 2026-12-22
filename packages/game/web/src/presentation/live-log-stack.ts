@@ -29,6 +29,10 @@ export function stackName(entry: StackIdentity | undefined, was: ReadonlyMap<str
   return trigger?.origin === 'emblem' || trigger?.origin === 'rule' ? trigger.label : undefined;
 }
 
+/** CR 707.5: what a permanent that enters as a copy copied. One an effect made a copy since has a line for that. */
+export const copying = (to: VisibleObject | undefined, events: readonly VisibleTableEvent[]): LogPart[] => (to?.copied_oracle_id && to.oracle_id && !to.token && !to.face_down
+  && !events.some((e) => e.kind === 'became_copy' && e.object === to.handle) ? [' as a copy of ', { oracle_id: to.copied_oracle_id }] : []);
+
 /** A row's name from the one view it was in. */
 export const rowName = (row: StackIdentity, view: View) => { const objects = new Map(view.objects.map((o) => [o.handle, o])); return stackName(row, objects, objects); };
 
@@ -86,7 +90,7 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
     const word = { word: OUTCOME_WORDS[e.outcome.result], player: entry.controller };
     // CR 702.34a: a card that leaves the stack for exile, not its graveyard, says so.
     const to = e.outcome.result === 'removed' && e.destination ? [` for ${ZONE_WORDS[e.destination.zone]}`]
-      : entry.spell && !entry.copy && e.destination?.zone === 'exile' ? [', then exiled'] : [];
+      : entry.spell && !entry.copy && e.destination?.zone === 'exile' ? [', then exiled'] : entry.spell && e.successor ? copying(now.get(e.successor), events) : [];
     const by = e.outcome.result === 'countered'
       ? [' by ', nameOf(prior.get(e.outcome.by) ?? pushes.get(e.outcome.by)?.entry) ?? 'An ability'] : [];
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
