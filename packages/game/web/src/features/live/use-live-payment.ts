@@ -109,7 +109,7 @@ export function useLivePayment({
   const stagedNow = stagedKey(stagedPlan);
   const adviceFor = current && (payKey || produce) && draft && advise && !run && !equivalent ? draft.context : null;
   const adviceKey = adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token, stagedNow, retries]) : '';
-  useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token, staged: stagedPlan },
+  useEffect(() => adviceFor && asked && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token, staged: stagedPlan }, asked,
     // What core's count leaves out holds for every staged plan of one decision.
     (read) => setAdviceRead((last) => last?.uncounted && last.token === read.token && last.revision === read.revision ? { ...read, uncounted: true } : read)) : undefined, [adviceKey]);
   // Advice for exactly this decision and revision: pending (null), failed,

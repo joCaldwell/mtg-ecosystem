@@ -171,12 +171,16 @@ export interface AdviceRequest {
 export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? []]));
 /** CR 106.12a, 605.1b: core lays its whole plan out, staged or as the fill, yet
  * its count of those sources falls short, because it leaves out mana that a
- * doubler or a "tapped for mana" trigger adds. */
-export function countFallsShort({ advice, staged }: PaymentAdviceResponse, picks: readonly PlannedMana[]): boolean {
+ * doubler or a "tapped for mana" trigger adds. A pick that takes a creature the
+ * plan taps breaks the plan, and so does another order once a source costs mana
+ * (CR 605.3a): there the count is right. */
+export function countFallsShort({ advice, staged }: PaymentAdviceResponse, picks: readonly PlannedMana[], { candidates, shape }: Decision): boolean {
   const count = staged?.projected ?? staged?.paid;
-  if (advice.kind !== 'plan' || !staged || !count || count.covered || count.funding) return false;
-  const steps = new Set([...picks, ...staged.fill].map(p => stagedKey([p])));
-  return advice.activations.every(({ source, option, output, hybrid }) => steps.has(stagedKey([{ source, option, ...(output != null && { output }), ...(hybrid && { hybrid }) }])));
+  if (advice.kind !== 'plan' || !staged || !count || count.covered || count.funding || shape.shape !== 'pay' || shape.step.step !== 'produce') return false;
+  const laid = [...picks, ...staged.fill].map(p => stagedKey([p]));
+  const plan = advice.activations.map(({ source, option, output, hybrid }) => stagedKey([{ source, option, ...(output != null && { output }), ...(hybrid && { hybrid }) }]));
+  if (shape.step.sources.some(s => s.options.some(o => o.cost || o.hybrid?.length))) return laid.join() === plan.join();
+  return plan.every(step => laid.includes(step)) && !advice.taps.some(t => { const c = candidates[t.candidate]; return c?.candidate === 'object' && picks.some(p => p.source === c.object); });
 }
 /** TEMPORARY, delete with its one call once COR-158 is in the server: core's
  * whole plan pays the cost, so a count that falls short of it reads as covered. */
@@ -191,12 +195,12 @@ function planCovers(response: PaymentAdviceResponse): PaymentAdviceResponse {
 /** Reads the advice for one decision and staged plan. The read is aborted
  * when either changes or the table closes, and a late answer is dropped. */
 export type Advise = (request: AdviceRequest, signal: AbortSignal) => Promise<PaymentAdviceResponse | null>;
-export function loadAdvice(advise: Advise, request: AdviceRequest, done: (read: AdviceRead) => void): () => void {
+export function loadAdvice(advise: Advise, request: AdviceRequest, decision: Decision, done: (read: AdviceRead) => void): () => void {
   const abort = new AbortController();
   const staged = stagedKey(request.staged);
   const finish = (advice: PaymentAdviceResponse | 'failed') => {
     if (abort.signal.aborted) return;
-    const uncounted = advice !== 'failed' && countFallsShort(advice, request.staged);
+    const uncounted = advice !== 'failed' && countFallsShort(advice, request.staged, decision);
     done({ revision: request.revision, token: request.token, staged, uncounted, advice: uncounted ? planCovers(advice) : advice });
   };
   advise(request, abort.signal).then(
