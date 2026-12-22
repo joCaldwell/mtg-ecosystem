@@ -260,21 +260,15 @@ pub(super) fn frozen_copy(
     view: CopiableView<'_>,
     copy: &CopiedValues,
 ) -> Result<CopiedValues, String> {
-    let (card, face, lock) = match view {
-        CopiableView::Live(id) => {
-            let live = txn.current(id)?;
-            let lock = rooms::LockState::of(&live.designations);
-            (id.card, live.face(), Some(lock))
-        }
+    let (card, face) = match view {
+        CopiableView::Live(id) => (id.card, txn.current(id)?.face()),
         CopiableView::Fact {
-            source,
-            transforms,
-            lock,
-            ..
-        } => (source.card, face_after(source.face, transforms), lock),
+            source, transforms, ..
+        } => (source.card, face_after(source.face, transforms)),
         _ => return Err("a spell has no copy effect".into()),
     };
-    Ok(copy.frozen(ValuesKey::own(txn, card, face, lock)?))
+    // CR 709.5b-c: which doors of a Room are open is not copied.
+    Ok(copy.frozen(ValuesKey::printed(card, face)))
 }
 
 /// Every merged definition this state has read, each built once. A token's

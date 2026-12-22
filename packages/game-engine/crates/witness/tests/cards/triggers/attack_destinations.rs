@@ -286,3 +286,23 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
     let token = g.state.rules.combat.last().unwrap();
     assert_eq!(token.defender, PlayerId(2));
 }
+
+/// CR 510.1c, 704.5g, 704.5i: it takes damage as a blocker only, and dies once.
+#[test]
+fn an_attacked_planeswalker_blocks() {
+    const COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
+    const ENSOUL: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
+    const BEHEMOTH: &str = record!("cadf7be1-4a74-4163-bb2f-6bfbbb557973");
+    let split = "blk 1->0,6->0; to_choice; dmg_dist 1=3,6=3; settle; chk zone 6=G1";
+    let alone = "blk 1->0; to Main2";
+    for (attacker, script) in [("Colossal Dreadmaw", split), ("Siege Behemoth", alone)] {
+        let board = format!(
+            "any; 0B {attacker}; 1B Jace Beleren; 0B Liquimetal Coating; 0H Ensoul Artifact; 0B Island*2; 1B Grizzly Bears; libs Forest*6"
+        );
+        let mut g = setup(&[JACE, COATING, ENSOUL, BEHEMOTH], &board);
+        exec(&mut g, "use 2 t=1 check; play 3 t=1 pay=4,5 check");
+        let attack = (g.obj(0), Candidate::Object { object: g.obj(1) });
+        declare(&mut g, &[attack]);
+        exec(&mut g, &format!("{script}; chk zone 1=G1; recover"));
+    }
+}

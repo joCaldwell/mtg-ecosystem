@@ -184,7 +184,7 @@ pub(super) fn unlock_batch(cause: &BatchCause, events: &[&ProposedEvent]) -> boo
 
 /// A display label for a name: a locked Room has no name (CR 709.5, 201.2a),
 /// so labels show both its doors instead, or those of the physical card once
-/// the permanent is gone.
+/// the permanent is gone. No label is empty: a nameless token has no doors.
 pub(crate) fn label(txn: &RulesTxn, object: ObjectId, name: &str) -> String {
     if !name.is_empty() {
         return name.to_owned();
@@ -194,5 +194,8 @@ pub(crate) fn label(txn: &RulesTxn, object: ObjectId, name: &str) -> String {
         Err(_) => txn.physical_definition(object.card).map(Some),
     };
     let names = root.ok().flatten().filter(|root| root.room.is_some());
-    names.map_or_else(String::new, |root| LockState::Both.names(root).join(" // "))
+    names.map_or_else(
+        || "Unnamed permanent".into(),
+        |root| LockState::Both.names(root).join(" // "),
+    )
 }

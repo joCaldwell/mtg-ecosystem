@@ -1457,6 +1457,9 @@ fn copiable_values<'txn: 'c, 'c>(
         ));
     }
     if let Some(values @ CopiedValues::Merged { .. }) = copy {
+        // CR 709.5b-d: merged values keep no whole Room to read, so apart from
+        // a permanent with doors of its own both are locked.
+        let lock = Some(lock.unwrap_or(rooms::LockState::Locked));
         let merged = merged::definition(txn, ValuesKey::own(txn, card, face, lock)?, lock, values)?;
         return Ok(CopiableValues {
             copied_face: false,
