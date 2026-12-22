@@ -106,11 +106,17 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
 export function cast(lines: Lines, entry: StackIdentity, object: VisibleObject, source: ZoneName | null): void {
   const permission = 'permission_oracle_id' in entry ? entry.permission_oracle_id : null;
   const via = permission ? [' (', { oracle_id: permission }, ')'] : [];
-  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry)], { counts: { spells: 1 }, played: object }, lines.latest()).pushes = entry.handle ?? undefined;
+  lines.add(entry.controller, ['Cast ', ...(object.copied_oracle_id ? ['a copy of '] : []), { object }, ...(source && source !== 'hand' ? [` from ${ZONE_WORDS[source]}`] : []), ...via, ...paidX(entry), ...chosenCosts(entry)], { counts: { spells: 1 }, played: object }, lines.latest()).pushes = entry.handle ?? undefined;
 }
 
 /** CR 107.3a: the X a spell or ability was put on the stack with, as its stack row shows it; only on the Cast or Activated line. */
 const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != null ? [`\u00a0· X = ${entry.x}`] : []);
+
+/** CR 601.2b: the mana costs a spell was cast for, such as kicker or overload, once each with how often; what others took reads under the line. */
+function chosenCosts(entry: StackIdentity): LogPart[] {
+  const said = ('selected_additional_costs' in entry ? entry.selected_additional_costs ?? [] : []).flatMap((cost) => cost.mana ? [cost.text] : []);
+  return [...new Set(said)].map((text) => { const n = said.filter((other) => other === text).length; return `\u00a0· ${text}${n > 1 ? ` ×${n}` : ''}`; });
+}
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */
 export function abilities(lines: Lines, prior: PreviousStack, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
