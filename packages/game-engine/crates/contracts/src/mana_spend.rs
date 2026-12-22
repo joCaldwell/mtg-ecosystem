@@ -390,11 +390,55 @@ pub fn payable(cost: &ManaCost, spend: Option<SpendAs>) -> ManaCost {
     due
 }
 
+/// CR 601.2g-h, 605.3a: the colored mana that the rest of a payment plan
+/// still needs, worked out from the plan's end back to one of its costs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept(BTreeMap<Color, Quantity>);
+
+impl Kept {
+    /// Going back over a cost: its colored symbols are needed too.
+    pub fn owe(&mut self, cost: &ManaCost) {
+        for color in &cost.colored {
+            self.0.entry(*color).or_default().add(&1.into());
+        }
+    }
+
+    /// Going back over mana that is made: it is there without being kept.
+    pub fn make(&mut self, color: Color, amount: &Quantity) {
+        if let Some(kept) = self.0.get_mut(&color) {
+            let amount = amount.clone().min(kept.clone());
+            kept.subtract(&amount);
+        }
+    }
+
+    /// Whether paying `spent` from `available` leaves less than is kept.
+    pub fn touched_by(
+        &self,
+        spent: &BTreeMap<Color, Quantity>,
+        available: &BTreeMap<Color, Quantity>,
+    ) -> bool {
+        spent.iter().any(|(color, spent)| {
+            let mut need = self.0.get(color).cloned().unwrap_or_default();
+            need.add(spent);
+            available.get(color).is_none_or(|have| *have < need)
+        })
+    }
+}
+
 pub fn spend(
     cost: &ManaCost,
     available: &BTreeMap<Color, Quantity>,
 ) -> Option<BTreeMap<Color, Quantity>> {
-    let used = payment(cost, available)?;
+    spend_keeping(cost, available, &Kept::default())
+}
+
+/// [`spend`], but generic takes the mana over `kept` before any of it.
+pub fn spend_keeping(
+    cost: &ManaCost,
+    available: &BTreeMap<Color, Quantity>,
+    kept: &Kept,
+) -> Option<BTreeMap<Color, Quantity>> {
+    let used = payment_keeping(cost, available, kept)?;
     Some(
         PAYMENT_ORDER
             .into_iter()
@@ -409,6 +453,14 @@ pub fn spend(
 pub const PAYMENT_ORDER: [Color; 6] = [Color::C, Color::B, Color::G, Color::W, Color::U, Color::R];
 
 pub fn payment(cost: &ManaCost, available: &BTreeMap<Color, Quantity>) -> Option<[Quantity; 6]> {
+    payment_keeping(cost, available, &Kept::default())
+}
+
+fn payment_keeping(
+    cost: &ManaCost,
+    available: &BTreeMap<Color, Quantity>,
+    kept: &Kept,
+) -> Option<[Quantity; 6]> {
     let mut used: [Quantity; 6] = Default::default();
     let one = Quantity::from(1);
     for c in &cost.colored {
@@ -427,18 +479,23 @@ pub fn payment(cost: &ManaCost, available: &BTreeMap<Color, Quantity>) -> Option
         }
     }
     let mut rest = cost.generic.clone();
-    for (c, already) in PAYMENT_ORDER.into_iter().zip(&mut used) {
-        if rest == Quantity::zero() {
-            break;
-        }
-        let Some(mut n) = available.get(&c).cloned() else {
-            continue;
-        };
-        n.subtract(already);
-        let n = n.min(rest.clone());
-        if n > Quantity::zero() {
-            rest.subtract(&n);
-            already.add(&n);
+    for keep in [Some(&kept.0), None] {
+        for (c, already) in PAYMENT_ORDER.into_iter().zip(&mut used) {
+            if rest == Quantity::zero() {
+                break;
+            }
+            let Some(mut n) = available.get(&c).cloned() else {
+                continue;
+            };
+            n.subtract(already);
+            if let Some(keep) = keep.and_then(|keep| keep.get(&c)) {
+                n.subtract(keep);
+            }
+            let n = n.min(rest.clone());
+            if n > Quantity::zero() {
+                rest.subtract(&n);
+                already.add(&n);
+            }
         }
     }
     (rest == Quantity::zero()).then_some(used)

@@ -210,10 +210,8 @@ fn emblem_line<'txn>(
     let Some(labels) = &definition.source_labels else {
         return Ok(&definition.name);
     };
-    labels
-        .blocks
-        .get(block as usize)
-        .map(String::as_str)
+    let quote = mtg_contracts::ClauseAt::Step { step, change: 0 };
+    decision_context::block_line(labels, Some(quote), block)
         .ok_or_else(|| "emblem line has no label".into())
 }
 
