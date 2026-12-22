@@ -232,6 +232,10 @@ test('an activation completing between views is named once unless withdrawn', ()
   const bears = view({ objects: [card('r', 'relic', field, 1, { copied_oracle_id: 'bear' })] }), became = { kind: 'became_copy', object: 'r', copied_oracle_id: 'bear' } as const;
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...steps(view(), bears)[1]!, events: [push, by('resolution'), became, end] }])),
     [expected[0], `${expected[1]} · Relic became a copy of Bear`, '  [Relic] became a copy of [Bear]']);
+  // CR 111.4, 707.2: a copied token has no printed card, so the view's name for the copy says what it became, while one copy leaves no doubt.
+  const treasure = view({ objects: [card('r', 'relic', field, 1, { names: ['Treasure Token'] })] }), unnamed = { kind: 'became_copy', object: 'r' } as const;
+  for (const [copies, now, name] of [[[unnamed], treasure, 'Treasure Token'], [[unnamed, unnamed], treasure, 'another permanent'], [[unnamed], view(), 'another permanent']] as const)
+    assert.equal(lines(observeLog(null, 'match', [first!, { ...steps(now)[0]!, events: [push, by('resolution'), ...copies, end] }])).find((line) => line.startsWith('  [Relic]') && line.includes('copy')), `  [Relic]${copies.length > 1 ? ' ×2' : ''} became a copy of ${name}`);
   // CR 607.2a, 113.7a: a borrowed ability is printed on the exiled card; its source keeps the name.
   const borrowed = view({ objects: [card('r', 'relic', field, 1, { granted_abilities: [{ grantor_oracle_id: 'bear', kind: 'activated', text: 'From Bear: {T}', id: { grant: 'borrowed', grantor: 'r', member: 'x', change: 0, static_ability: 0, position: { kind: 'activated', index: 0 } } }] })] });
   const [lent, used] = steps(borrowed, borrowed);
@@ -477,6 +481,13 @@ test('attacks, blocks, life and dice', () => {
   ]);
 });
 
+test('a life total an effect set reads as what it became and was, never as a loss or a gain (CR 119.5)', () => {
+  const [a, b] = steps(view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k' })] }), view({ objects: [card('g', 'bolt', yard())], players: [seat(0), seat(1, { life: '17' })] }));
+  const life = (previous: string, current: string, more = {}): Event => ({ kind: 'life_changed', player: 1, previous, current, ...more });
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [by('resolution'), life('33', '20', { set: true }), ended('k', { successor: 'g' }), by('turn'), life('20', '17')] }])),
+    ['You: [Zap] resolved · Seat 2 went to 20 life', '  Seat 2 went to 20 life (was 33)', 'Seat 2: Lost 3 life (17)']);
+});
+
 test('triggers about different players or creatures read apart, each naming what it is about, going on the stack and resolving', () => {
   const about = (handle: string, player: number) => spell('', 0, { spell: null, handle, triggered: { ability: { origin: 'intrinsic', index: 0 }, handle, oracle_id: 'alpha', source: { announced: 'gone', current: null } },
     event_reads: [{ kind: 'player', label: 'Defending player', player, role: 'defending' }] });
@@ -670,6 +681,12 @@ test('a player leaving reads after the life it cost, with the permanents removed
   const [a, b] = steps(view({ objects, players: [seat(0), seat(1, { life: '3' })] }), view({ players: [seat(0), seat(1, { life: '-2', status: 'left' })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
     { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game\u00a0· 2 permanents removed']);
+});
+test('a player leaving reveals their face-down cards by name, once (CR 708.9)', () => {
+  const earlier = { owner: 2, oracle_id: 'elf' }, shown = { owner: 1, oracle_id: 'bear' }, gone = [seat(0), seat(1, { status: 'left' }), seat(2, { status: 'left' })];
+  const [a, b, c] = steps(view({ players: [seat(0), seat(1), gone[2]!], revealed_face_down: [earlier] }), view({ players: gone, revealed_face_down: [earlier, shown, shown] }), view({ players: gone, revealed_face_down: [earlier, shown, shown] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'player_left', player: 1, objects: ['f1', 'f2'], permanents: 2 }] }, c!])),
+    ['Seat 2: Left the game\u00a0· 2 permanents removed', 'Seat 2: Revealed face-down cards: [Bear] ×2']);
 });
 test('the monarch, the city\'s blessing and an emblem read once gained', () => {
   const emblems = [{ owner: 0, creator: 'alpha', abilities: ['Fly.'] }, { owner: 0, name: 'The Ring', abilities: ['Tempt.'] }], players = [seat(0, { monarch: true, citys_blessing: true }), seat(1)];
