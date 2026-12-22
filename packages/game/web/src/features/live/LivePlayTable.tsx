@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
 import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
@@ -56,7 +56,7 @@ const NO_TRAIL: readonly TrailStep[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats, departed, startHand }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats, departed, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -138,12 +138,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly departed?: ((handle: string, oracle?: string | null, name?: string) => PlayCard | undefined) | undefined;
   /** The opening hand's card names, in the order the viewer had them. */
   readonly startHand?: readonly string[] | undefined;
+  /** The hand's card ids as this tab last had them, and where each new order goes. */
+  readonly keptHand?: readonly string[] | null | undefined;
+  readonly onHandOrder?: ((order: readonly string[]) => void) | undefined;
 }) {
   const scope = useRef<HTMLDivElement>(null);
   const own = seatHandle(view.viewer);
   // The hand's order is the player's own: a drag reorders it here, as in
   // the playtester; cards that arrive join at the end.
-  const [handOrder, setHandOrder] = useState<readonly string[]>(() => handByName(model.hand.cards, startHand ?? []));
+  const [handOrder, setHandOrder] = useState<readonly string[]>(() => keptHand ?? handByName(model.hand.cards, startHand ?? []));
+  useEffect(() => { onHandOrder?.(handOrder); }, [handOrder, onHandOrder]);
   const ordered = useMemo(() => withHandOrder(model, handOrder), [model, handOrder]);
   const handIds = ordered.hand.cards.map((card) => card.id);
   const cards = useMemo(() => tableCards(model), [model]);

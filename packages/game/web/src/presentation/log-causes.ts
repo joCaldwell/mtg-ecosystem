@@ -35,6 +35,8 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
       } else cause = null;
       return null;
     }
+    // What a turn holds follows from nothing in the turn before it.
+    if (e.kind === 'turn_began') return last = cause = null;
     if (!ALONE.has(e.kind)) {
       last = cause && /^[rd]/.test(cause) ? cause : null;
       return cause;

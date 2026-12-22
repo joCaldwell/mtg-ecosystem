@@ -909,6 +909,9 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             txn.rules_mut().priority = player;
             let number = txn.state.rules.turn.number;
             txn.rules_mut().turn = Shared::new(TurnState::new(number, TurnStep::Untap));
+            if let Some(events) = &mut txn.table_events {
+                events.push(publish::table_events::Beat::TurnBegan(player, number));
+            }
             txn.rules_mut().frame = Frame::EnterStep;
             txn.rules_mut()
                 .match_state

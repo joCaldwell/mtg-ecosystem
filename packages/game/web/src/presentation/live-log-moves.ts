@@ -73,7 +73,7 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
     // Name the copy in exile when this viewer sees it, else the permanent.
     const named = now.get(e.object) ?? now.get(e.source) ?? was.get(e.source) ?? ended(events, e.source, now);
     lines.at = i;
-    lines.add(e.creator, ['Created a prepare copy of ', named ? { object: named } : 'a permanent'], {}, lines.now);
+    lines.add(e.creator, ['Created a prepare copy of ', named ? { object: named } : 'a permanent']);
   }
   lines.at = undefined;
   const arrived = view.objects.filter((o) => {
@@ -165,6 +165,13 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
     // library to hand may be a search, so it reads as neutral.
     const draws = events.flatMap((e, at) => (e.kind === 'drawn' && e.player === player.player ? [{ at, n: Number(e.count) }] : []));
     const drawing = draws.reduce((n, d) => n + d.n, 0), apart = new Set(draws.map((d) => lines.whole(d.at))).size > 1;
+    const unnamed = () => {
+      for (const whole of new Set(draws.map((d) => lines.whole(d.at)))) {
+        const some = draws.filter((d) => lines.whole(d.at) === whole);
+        lines.at = some[0]!.at;
+        drew(lines, player.player, some.reduce((n, d) => n + d.n, 0));
+      }
+    };
     lines.at = draws[0]?.at;
     const arrivals = moves.filter((m) => !m.from && m.to && m.to.owner === player.player && !m.to.token && !copy(m.to, view) && m.to.zone.zone !== 'library');
     const departures = moves.filter((m) => m.from && !m.to && m.from.owner === player.player && !m.from.token && !copy(m.from, before));
@@ -182,15 +189,16 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       }
       let intoLibrary = Math.max(0, fromLibrary + fromDraws - libraryLoss);
       for (const m of departures) if (intoLibrary > 0 && m.from!.zone.zone !== 'stack') { destination.set(m.from!, 'library'); intoLibrary--; }
-      const drawnAt = lines.at;
+      const drawnAt = lines.at, crosses = new Set(draws.map((d) => lines.turn(d.at))).size > 1;
       // Core names no move for a draw, so a card it names moving was put there.
       const put = new Map(toHand.map((o) => [o, eventAt(events, (e) => e.kind === 'moved' && e.successor === o.handle)]));
       toHand.sort((a, b) => Number(put.get(a) !== undefined) - Number(put.get(b) !== undefined)).forEach((o, i) => {
-        // Core never says which of your cards came with which of several draws.
-        if (i < drawing) { lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.now, what: 'drew', flat: apart }); return; }
+        // Core never says which of your cards came with which of several draws, so draws in two turns name none.
+        if (i < drawing) { if (!crosses) lines.group(viewer, 'Drew', o, { drawn: true, turn: lines.latest(), what: 'drew', flat: apart }); return; }
         lines.at = put.get(o) ?? drawnAt;
-        lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.now, what: 'hand' });
+        lines.group(viewer, 'Put', o, { after: [FROM_LIBRARY], turn: lines.latest(), what: 'hand' });
       });
+      if (crosses) { unnamed(); continue; }
       lines.at = drawnAt;
       // Draws no longer in hand (drawn, then put back or cast) still count.
       drew(lines, viewer, drawing - Math.min(drawing, toHand.length));
@@ -234,16 +242,12 @@ export function accountHidden(lines: Lines, before: View, view: View, moves: rea
       else if (intoLibrary > 0) { destination.set(m.from!, 'library'); intoLibrary--; }
     }
     const put = toHand - Math.min(drawing, toHand);
-    for (const whole of new Set(draws.map((d) => lines.whole(d.at)))) {
-      const some = draws.filter((d) => lines.whole(d.at) === whole);
-      lines.at = some[0]!.at;
-      drew(lines, player.player, some.reduce((n, d) => n + d.n, 0));
-    }
+    unnamed();
     named.forEach(({ at, oracle_id }, i) => {
       lines.at = at;
-      lines.group(player.player, 'Put', { oracle_id }, { after: [FROM_LIBRARY], turn: lines.now, rest: i ? 0 : Math.max(0, put - named.length), what: 'hand' });
+      lines.group(player.player, 'Put', { oracle_id }, { after: [FROM_LIBRARY], turn: lines.latest(), rest: i ? 0 : Math.max(0, put - named.length), what: 'hand' });
     });
-    if (put && !named.length) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], { did: { what: 'hand', n: put } }, lines.now);
+    if (put && !named.length) lines.add(player.player, [`Put ${put === 1 ? 'a card' : `${put} cards`}${FROM_LIBRARY}`], { did: { what: 'hand', n: put } }, lines.latest());
   }
   lines.at = undefined;
   return { destination, unseen, landDrop, elsewhere };
@@ -339,7 +343,7 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
         else if (to.token && !from) tokens.push(to);
         // CR 305.1: a land played from hand, or from another zone a permission names (CR 305.2a).
         else if (source && landDrop(to) && (source === 'hand' || elsewhere-- > 0)) {
-          lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to }, lines.now);
+          lines.add(to.controller, ['Played ', { object: to }, ...(source !== 'hand' && words ? [words] : [])], { counts: { lands: 1 }, played: to });
         }
         else {
           const exiled = through.has(to);
