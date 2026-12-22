@@ -405,6 +405,14 @@ fn a_repaired_draft_keeps_what_it_can() {
     let fixed = repair(&p, &draft);
     let kept = fixed.iter().zip(&draft).filter(|(f, d)| f == d).count();
     assert_eq!(kept, 2, "{fixed:?}");
+    // An altered save may price a row that isn't there.
+    p.pairs.push(DeclarePair {
+        row: 9,
+        candidate: 0,
+        wants: 1,
+        charge: 1,
+    });
+    assert_eq!(repair(&p, &draft), fixed);
 }
 
 /// CR 508.1d: any one of three will do where only one may attack.

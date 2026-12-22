@@ -258,17 +258,21 @@ impl<'a> Board<'a> {
                 picked
             })
             .collect();
-        let place = |c: &u32| places.get(c).copied();
-        // CR 509.1c-d: what one payment buys is every pair it covers.
-        let elected: BTreeSet<(u32, u32)> = (problem.pairs.iter())
-            .filter(|p| place(&p.candidate).is_some_and(|c| picks[p.row as usize].contains(&c)))
-            .map(|p| (p.row, p.charge))
+        // A pair no row offers (an altered save) says nothing.
+        let pairs: Vec<_> = (problem.pairs.iter())
+            .filter_map(|p| {
+                let (row, c) = (p.row as usize, *places.get(&p.candidate)?);
+                worth.get(row)?[c].map(|_| (p, row, c))
+            })
             .collect();
-        for pair in &problem.pairs {
-            if let Some(c) = place(&pair.candidate) {
-                let open = pair.charge == 0 || elected.contains(&(pair.row, pair.charge));
-                worth[pair.row as usize][c] = open.then_some(i64::from(pair.wants));
-            }
+        // CR 509.1c-d: what one payment buys is every pair it covers.
+        let elected: BTreeSet<(u32, u32)> = (pairs.iter())
+            .filter(|(_, row, c)| picks[*row].contains(c))
+            .map(|(p, ..)| (p.row, p.charge))
+            .collect();
+        for (pair, row, c) in pairs {
+            let open = pair.charge == 0 || elected.contains(&(pair.row, pair.charge));
+            worth[row][c] = open.then_some(i64::from(pair.wants));
         }
         let most = (problem.rows.iter().zip(&worth))
             .map(|(r, w)| (r.most as usize).min(w.iter().flatten().count()))
