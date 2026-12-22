@@ -79,6 +79,7 @@ pub(super) fn compose_face(
         CardKind::Land => "land",
         CardKind::Instant | CardKind::Sorcery => "spell",
     };
+    let _options = cast_options::install(&typed_blocks);
     let canonical = resolution.canonical_blocks(&typed_blocks, noun)?;
     if typed_blocks.len() != result.lines.len() {
         return Err(invalid("lines", "unaccounted archived ability block"));
@@ -226,20 +227,19 @@ pub(super) fn compose_face(
             "keyword:mode-cost:missing-modal-spell",
         ));
     }
-    match definition
-        .alternative_cost
-        .as_ref()
-        .map(|cost| cost.identity.as_str())
-    {
-        Some(mtg_contracts::OVERLOAD_COST) => {
-            definition.alternative_spell =
-                Some(alternate_spell::replace_target_with_each(&definition)?);
+    let changed = if cast_options::has_keyword(&definition, CastKeyword::Overload) {
+        Some(alternate_spell::replace_target_with_each(&definition)?)
+    } else if cast_options::has_keyword(&definition, CastKeyword::Mutate) {
+        definition.spell.as_ref().map(SpellProgram::mutating)
+    } else {
+        None
+    };
+    for option in &mut definition.cast_options {
+        if let Some(CastKeyword::Overload | CastKeyword::Mutate) = option.keyword {
+            option.becomes = changed.clone().map(Box::new).map(CastForm::Program);
         }
-        Some(mtg_contracts::MUTATE_COST) => {
-            definition.alternative_spell = definition.spell.as_ref().map(SpellProgram::mutating);
-        }
-        _ => {}
     }
+    cast_options::finish(&mut definition)?;
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.
     let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
