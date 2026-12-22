@@ -374,9 +374,6 @@ pub(super) fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, F
 /// CR 603.2c: a grouped event capped at once each turn has the same first
 /// occurrence as its per-object form. A condition or an event subject read
 /// can distinguish the occurrences and precludes that fold.
-/// CR 603.2h: "Do this only once each turn" limits the trigger's one
-/// optional action; a payment ("you may pay ... If you do") is not yet an
-/// indicated action.
 pub(super) fn finish_printed_trigger(
     ability: &mut TriggeredAbility,
     (once, action_once): (bool, bool),
@@ -409,17 +406,6 @@ pub(super) fn finish_printed_trigger(
             "compose.block",
             "trigger:grouping:event-reference",
         ));
-    }
-    if action_once
-        && ability
-            .programs()
-            .flat_map(|program| &program.instructions)
-            .any(|instruction| {
-                let Instruction::Kernel { node, .. } = instruction;
-                node.any_node(&mut |node| matches!(node, kir::Node::IfPays { .. }))
-            })
-    {
-        return Err(unsupported("compose.block", "trigger:action_limit:if_pays"));
     }
     let TriggerCondition::Event {
         once_each_turn,

@@ -137,7 +137,12 @@ pub(super) fn lower_triggered_block(
     } = ability;
     let idx = block.block;
     let label = block.label;
-    check_block_fields(&[("variableConstraints", variable_constraints.is_some())])?;
+    // CR 107.3f: the block's one constraint is the maximum of its one
+    // payment's X, which `control::peel_triggered` gives that payment.
+    check_block_fields(&[(
+        "variableConstraints",
+        variable_constraints.is_some() && control::capped_payment(ability).is_none(),
+    )])?;
     // CR 603.2h: the AST admits only "Do this only once each
     // turn" (maximum 1, period turn).
     let action_once = action_limit.is_some();
@@ -196,7 +201,7 @@ pub(super) fn lower_triggered_block(
         } else {
             // Read the original payment and body before peeling
             // control.
-            let peeled = control::peel(effects)?;
+            let peeled = control::peel_triggered(ability)?;
             let mut ability = lower(&peeled.sentences)?;
             // CR 603.2, 608.2c: a resolving "if" may read the
             // source this lowered event proves.

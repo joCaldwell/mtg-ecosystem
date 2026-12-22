@@ -924,8 +924,8 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         // CR 608.2c: the players the control expression denotes now, as the
         // choice over them reads them.
         Amount::CountPlayers { players } => Ok(Quantity::from(
-            i64::try_from(txn.control_players(task, players)?.len())
-                .map_err(|_| "player count limit")?,
+            (txn.control_players(task, players)?.len() + txn.departed_members(task, players)?)
+                as i64,
         )),
         _ => txn.kernel_amount(txn.kernel_root()?, amount),
     }

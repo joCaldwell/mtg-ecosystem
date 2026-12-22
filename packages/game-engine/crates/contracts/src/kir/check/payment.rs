@@ -58,6 +58,38 @@ impl Walk<'_, '_> {
         self.decider(payer, true)
     }
 
+    /// CR 107.3c, 107.3f, 608.2h: a payment X's definition or maximum, read
+    /// outside the X's own scope. A maximum is read again while the payer
+    /// pays, so only one that cannot fall meanwhile is admitted: the
+    /// triggering event's amount, or the life the payer lost this turn.
+    fn paid_x_value(&mut self, value: &PaidXValue) -> Result<(), KirError> {
+        let amount = match value {
+            PaidXValue::Chosen { maximum: None } => return Ok(()),
+            PaidXValue::Chosen {
+                maximum: Some(maximum),
+            } => {
+                let lost =
+                    HistoryQuery::life(HistoryWindow::Turn, HistoryPlayer::Controller, false);
+                if !matches!(
+                    maximum,
+                    Amount::Var {
+                        of: Ref::EventAmount
+                    }
+                ) && !matches!(maximum, Amount::History { query } if **query == lost)
+                {
+                    return unaudited("resolution payment X maximum");
+                }
+                maximum
+            }
+            PaidXValue::Defined { amount } => amount,
+        };
+        self.amount(amount)?;
+        if self.scan {
+            return Ok(());
+        }
+        self.audit_quantity(amount)
+    }
+
     /// Check `Node::UnlessPays` and `Node::IfPays`, including reflexive
     /// payment triggers (CR 603.12) and chosen X mana payments (CR 107.3f).
     pub(super) fn payment(
@@ -73,6 +105,13 @@ impl Walk<'_, '_> {
         // Both ordinary and counter payments read the payer, any variable
         // price and the child. Reflexive children keep their own event scope.
         if self.scan {
+            if let Node::IfPays {
+                x: Some(PaidX { value, .. }),
+                ..
+            } = node
+            {
+                self.paid_x_value(value)?;
+            }
             match payment {
                 ResolutionCost::Mana { cost } => self.amount(&cost.generic)?,
                 ResolutionCost::PayLife { amount } => self.amount(amount)?,
@@ -121,34 +160,45 @@ impl Walk<'_, '_> {
             _ => None,
         };
         // CR 107.3f: an X nothing else defines is chosen by the
-        // controller as they start an optional mana payment. The
-        // price is a fixed amount plus that X, and only the payment
-        // and its body read it.
-        if let Node::IfPays { x: Some(var), .. } = node {
+        // controller as they start an optional mana payment, whose
+        // price is a fixed amount plus that X. CR 107.3c: an X the text
+        // defines is the whole of an optional life payment. Only the
+        // payment and its body read either.
+        if let Node::IfPays {
+            x: Some(PaidX { var, value }),
+            ..
+        } = node
+        {
             let reads_x = |amount: &Amount| matches!(amount, Amount::Var { of: Ref::BoundVar { id } } if id == var);
-            let priced = match payment {
-                ResolutionCost::Mana { cost } if cost.hybrid_mana.is_empty() => {
+            let price = match (value, payment) {
+                (PaidXValue::Chosen { .. }, ResolutionCost::Mana { cost })
+                    if cost.hybrid_mana.is_empty() =>
+                {
                     match &cost.generic {
                         Amount::Sum { terms } => matches!(terms.as_slice(),
                             [Amount::Fixed { .. }, x] if reads_x(x)),
                         generic => reads_x(generic),
                     }
+                    .then_some(&cost.generic)
                 }
-                _ => false,
+                (PaidXValue::Defined { .. }, ResolutionCost::PayLife { amount }) => {
+                    reads_x(amount).then_some(amount)
+                }
+                _ => None,
             };
-            if !priced
-                || !payer.is_you()
+            let Some(price) = price else {
+                return unaudited("resolution payment X");
+            };
+            if !payer.is_you()
                 || reflexive.is_some()
                 || matches!(node, Node::IfPays { required: true, .. })
             {
                 return unaudited("resolution payment X");
             }
-            let ResolutionCost::Mana { cost } = payment else {
-                unreachable!("priced above");
-            };
+            self.paid_x_value(value)?;
             self.bind(*var, RefKind::Number)?;
             let result = self
-                .nonnegative_control_amount(&cost.generic)
+                .nonnegative_control_amount(price)
                 .and_then(|()| self.control_body(body, true));
             self.bound.pop();
             return result;
