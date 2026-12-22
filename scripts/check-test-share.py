@@ -5,8 +5,9 @@ Usage: check-test-share.py [BASE]   (default: the merge base with origin/main)
 
 Counts added lines in Rust, TypeScript and Python source between BASE and HEAD.
 A line is test code when its file is test code (a `tests/` directory, the
-witness crate, `*.test.*`/`*.spec.*`, `test-*.py`) or it sits at or below the
-first inline `#[cfg(test)] mod name {` in a Rust file. Generated data (JSON,
+witness crate, `*.test.*`/`*.spec.*`, `test-*.py`, or a Rust module declared
+`#[cfg(test)] mod name;`, with its submodules) or it sits at or below the first
+inline `#[cfg(test)] mod name {` in a Rust file. Generated data (JSON,
 snapshots) is not counted. Test lines are net (added minus deleted, at least 0), so folding
 duplicated test helpers never fails. Net test lines may be at most 25% of the
 added code plus net test lines, or 30 lines, whichever is larger, so a small
@@ -23,11 +24,29 @@ SOURCE = ("*.rs", "*.ts", "*.tsx", "*.mts", "*.mjs", "*.js", "*.py")
 TEST_FILE = re.compile(
     r"(?:^|/)tests?/|packages/game-engine/crates/witness/|\.(?:test|spec)\.[a-z]+$|(?:^|/)test[-_][^/]*\.py$"
 )
+GATED_MOD = re.compile(r"^#\[cfg\(test\)\]\n(?:#\[.*\]\n)*(?:pub(?:\([^)]*\))? )?mod (\w+);", re.M)
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+def gated_modules(rev: str) -> tuple[str, ...]:
+    """Paths (`x.rs` and `x/`) of the modules `rev` declares `#[cfg(test)] mod x;`."""
+    found: list[str] = []
+    for path in git("ls-tree", "-r", "--name-only", rev, "--", "packages/game-engine/crates").splitlines():
+        if not path.endswith(".rs") or TEST_FILE.search(path):
+            continue
+        stem = path.removesuffix(".rs")
+        folder = stem.rsplit("/", 1)[0] if stem.endswith(("/lib", "/main", "/mod")) else stem
+        for name in GATED_MOD.findall(git("show", f"{rev}:{path}")):
+            found += [f"{folder}/{name}.rs", f"{folder}/{name}/"]
+    return tuple(found)
+
+
+def is_gated(path: str, gated: tuple[str, ...]) -> bool:
+    return any(path == entry or (entry.endswith("/") and path.startswith(entry)) for entry in gated)
 
 
 def first_test_line(rev: str, path: str) -> float:
@@ -53,6 +72,7 @@ def main() -> int:
     added_test = deleted_test = code = 0
     per_file: dict[str, int] = {}
     old = new = None
+    old_gated, new_gated = gated_modules(base), gated_modules("HEAD")
     # Keep fixture cards and per-card provenance out of the source diff.
     for line in git("diff", "-U0", "--no-renames", base, "HEAD", "--", *SOURCE).splitlines():
         if line.startswith("--- "):
@@ -62,8 +82,8 @@ def main() -> int:
         if line.startswith("+++ "):
             name = line[4:].removeprefix("b/")
             new = name if name != "/dev/null" else None
-            old_whole = bool(old and TEST_FILE.search(old))
-            new_whole = bool(new and TEST_FILE.search(new))
+            old_whole = bool(old and (TEST_FILE.search(old) or is_gated(old, old_gated)))
+            new_whole = bool(new and (TEST_FILE.search(new) or is_gated(new, new_gated)))
             old_cut = first_test_line(base, old) if old and not old_whole else float("inf")
             new_cut = first_test_line("HEAD", new) if new and not new_whole else float("inf")
             continue
