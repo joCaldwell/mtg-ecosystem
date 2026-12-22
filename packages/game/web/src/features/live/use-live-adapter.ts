@@ -136,7 +136,7 @@ export function useLiveAdapter({
       const all = attacking.slots.filter((slot) => slot.subject.handle).map((slot) => slot.subject.handle!);
       const on = attacking.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === seat))
         .map((slot) => slot.subject.handle!);
-      const picks = dropPairs(all.filter((id) => !on.includes(id)), seat);
+      const picks = dropPairs(all, seat);
       return [
         { id: 'attack-all', label: 'Attack with every creature that can', disabled: !picks, onSelect: () => setPairs(picks) },
         ...(on.length ? [{ id: 'attack-clear', label: 'Remove its attackers from combat', onSelect: () => setPairs(dropPairs(on, null)) }] : []),

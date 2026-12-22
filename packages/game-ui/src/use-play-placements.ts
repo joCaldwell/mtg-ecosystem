@@ -143,7 +143,8 @@ export function useOverlayBox({ layout, overlayRef, promptRef, overlay, overlayA
       const above = Math.min(card?.top ?? floor, floor) - gap - height;
       const sides = [above, ...(card ? [card.bottom + gap] : [])];
       const fits = (y: number) => y >= field.top && y + height <= floor;
-      const stacked = sides.find(y => clear(y) !== undefined) ?? (card ? sides.find(fits) : undefined);
+      // So does opening over the prompt when its source lies nowhere on the table (a spell adding mana).
+      const stacked = sides.find(y => clear(y) !== undefined) ?? sides.find(fits);
       // Too tall for above or below: beside the source, right then left,
       // clear felt first, before its face.
       const besideTop = card ? Math.max(field.top, Math.min(card.top + card.height / 2 - height / 2, floor - height)) : 0;
