@@ -1,5 +1,6 @@
+import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { engineCounter, engineSeats, hasType, liveSeats, looseEffect, type BoardChoices, type FaceDownKind } from "./boardStart.ts";
+import { engineCounter, engineSeats, hasType, liveSeats, looseEffect, rememberedBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
 import { counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
@@ -12,6 +13,7 @@ type Detailed = Exclude<Code, string>;
 type KeyOf<T> = T extends unknown ? keyof T : never;
 type DetailOf<K extends PropertyKey> = Detailed extends infer T ? T extends Record<K, infer D> ? D : never : never;
 type Fact = DetailOf<"unexplained">["fact"];
+type Choice = NonNullable<DetailOf<"remembers_choice">["ask"]>;
 
 export interface Fix {
   label: string;
@@ -66,6 +68,22 @@ const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token && !s.c
 } : ({
   reason, ask: "Choose how", fixes: FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, choose: (c) => ({ ...c, faceDown: { ...c.faceDown, [s.id!]: kind } }) })),
 });
+/** The engine's question about a remembered choice, and its answers. A new kind
+ * of question or answer fails the typecheck in these two. */
+function asked(ask: Choice): { reason: string; ask: string; answers: Remembered[] } {
+  switch (ask.choose) {
+    case "color": return { reason: "Which color was chosen?", ask: "Choose a color", answers: ask.options.map((color) => ({ chosen: "color", color })) };
+    case "creature_type": return { reason: "Which creature type was chosen?", ask: "Choose a type", answers: ask.options.map((kind) => ({ chosen: "creature_type", kind })) };
+    case "word": return { reason: "Which was chosen?", ask: "Choose one", answers: ask.options.map((word) => ({ chosen: "anchor", word })) };
+  }
+}
+function answerWords(answer: Remembered): { label: string; what: string } {
+  switch (answer.chosen) {
+    case "color": return { label: MANA_NAMES[answer.color], what: `Chosen color: ${MANA_NAMES[answer.color]}` };
+    case "creature_type": return { label: answer.kind, what: `Chosen creature type: ${answer.kind}` };
+    case "anchor": return { label: answer.word, what: `Chosen: ${answer.word}` };
+  }
+}
 /** A player who is out of the game at once: an opponent may simply be out. */
 const lost = (s: Subject, reason: string, back: Fix | null): Answer => ({
   reason, ask: "Choose a fix",
@@ -178,7 +196,13 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   remembers_x: (s) => remove(s, "It depends on the X chosen for it."),
   remembers_named_card: (s) => remove(s, "It depends on a card name chosen for it."),
   remembers_effect: (s) => remove(s, "It depends on something that happened earlier."),
-  remembers_choice: (s) => remove(s, "It depends on a choice made as it entered."),
+  remembers_choice: (s, { ask }) => {
+    const { id, obj } = s;
+    if (!ask || !id || !obj) return remove(s, "It depends on a choice made as it entered.");
+    const { answers, ...question } = asked(ask);
+    return { ...question, fixes: [...answers.map((answer): Fix => ({ label: answerWords(answer).label,
+      choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, face: obj.face } } }) })), leaveOut(id)] };
+  },
   copy_not_loaded: (s) => ({ reason: "The game can't start with a copy yet.", ask: "Choose a fix",
     fixes: s.obj ? [{ label: "Use the printed card", choose: (c) => ({ ...c, printed: plus(c.printed, s.id!) }) }, leaveOut(s.id!)] : [] }),
   token_not_loaded: (s) => tokenGone(s, "The game can't make this token yet."),
@@ -291,5 +315,9 @@ export function settled(view: PlaytestView, choices: BoardChoices): { id: string
     ...[...choices.printed].map((id) => ({ id, what: "Plays as the printed card", undo: (c: BoardChoices) => ({ ...c, printed: less(c.printed, id) }) })),
     ...Object.entries(choices.faceDown).map(([id, kind]) => ({ id, what: `Face down: ${FACE_DOWN_KINDS.find((k) => k.kind === kind)!.label}`, undo: (c: BoardChoices) => ({ ...c, faceDown: omit(c.faceDown, id) }) })),
     ...Object.entries(choices.adventure).map(([id, on]) => ({ id, what: on ? "On an adventure" : "Not on an adventure", undo: (c: BoardChoices) => ({ ...c, adventure: omit(c.adventure, id) }) })),
+    ...Object.keys(choices.remembered).flatMap((id) => {
+      const answer = rememberedBy(view.session.frame, choices, id);
+      return answer ? [{ id, what: answerWords(answer).what, undo: (c: BoardChoices) => ({ ...c, remembered: omit(c.remembered, id) }) }] : [];
+    }),
   ].flatMap((x) => objects[x.id] || dealt.has(x.id) ? [{ ...x, name: objects[x.id] ? name(x.id) : dealt.get(x.id)! }] : []);
 }

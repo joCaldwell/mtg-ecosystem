@@ -14,6 +14,8 @@ type Permanent = BoardStart["battlefield"][number];
 type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
 type Fact = BoardStart["unexplained"][number];
 export type FaceDownKind = Exclude<NonNullable<Permanent["face_down"]>, "unknown">;
+/** What a card remembers being chosen as it entered; the engine never asks for a player. */
+export type Remembered = Exclude<NonNullable<Permanent["remembered"]>, { chosen: "player" }>;
 
 /** A deck dealt to a seat in the panel: its cards, the library shuffled. */
 export interface Deal {
@@ -32,11 +34,13 @@ export interface BoardChoices {
   faceDown: Readonly<Record<string, FaceDownKind>>;
   /** Whether an Adventure card in exile is on an adventure. */
   adventure: Readonly<Record<string, boolean>>;
+  /** What a permanent remembers, and the face the engine asked about. */
+  remembered: Readonly<Record<string, { answer: Remembered; face: number }>>;
   lands?: number;
   modes: Readonly<Record<number, Opponents[number]>>;
   deals: Readonly<Record<number, Deal>>;
 }
-export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), faceDown: {}, adventure: {}, modes: {}, deals: {} };
+export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), faceDown: {}, adventure: {}, remembered: {}, modes: {}, deals: {} };
 
 /** Wastes (Scryfall oracle id): a basic land with no colour identity, so any
  * deck may hold it. */
@@ -112,6 +116,12 @@ export function looseEffect(f: Frame, choices: BoardChoices, { cards, seats }: N
   if (seats.some((seat) => liveSeats(f).includes(seat)) || cards.some((id) => f.zones.battlefield.includes(id) && !choices.removed.has(id))) return false;
   return !cards.length || !cards.every((id) => choices.removed.has(id));
 }
+/** The answer picked for a permanent, while it still fits: the engine refuses
+ * one on a card that asks nothing, as a face-down or turned one may not. */
+export function rememberedBy(f: Frame, { remembered }: BoardChoices, id: string): Remembered | null {
+  const obj = f.objects[id], pick = remembered[id];
+  return obj && pick && f.zones.battlefield.includes(id) && !obj.face_down && obj.face === pick.face ? pick.answer : null;
+}
 /** The tokens whose facts a board needs: any it does not name is a copy. */
 export const tokenIds = (f: Frame): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => f.objects[id]!.token && f.objects[id]!.oracle_id !== FACE_DOWN_COPY ? [f.objects[id]!.oracle_id] : []))].sort();
@@ -162,7 +172,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
       unlocked: !obj.face_down && hasType(printed, "Room") ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
       back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null,
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id),
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), remembered: rememberedBy(f, choices, id),
       unexplained: [...(obj.covered?.length ? ["merged_cards" as const] : []), ...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],
     };
