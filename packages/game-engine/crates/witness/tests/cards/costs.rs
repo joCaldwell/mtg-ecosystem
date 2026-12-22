@@ -82,6 +82,31 @@ fn core_cost_mechanics_table() {
             "pt 2=3/3; zone 9=H1",
         ),
         (
+            "CR 601.2h: one card can't pay for discarding two",
+            &[record!(witness_only "52e92296-7af9-4e68-8045-40b6d6b73910")],
+            "any; 0G Rona, Sheoldred's Faithful; 0B Swamp*2; 0B Island*2; 0H Island*1",
+            "",
+            "can_cast 0=n",
+        ),
+        (
+            "two cards can",
+            &[record!(witness_only "52e92296-7af9-4e68-8045-40b6d6b73910")],
+            "any; 0G Rona, Sheoldred's Faithful; 0B Swamp*2; 0B Island*2; 0H Island*2",
+            "",
+            "can_cast 0=y",
+        ),
+        (
+            "CR 707.10: a flashed-back spell is copied after it was countered",
+            &[
+                record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e"),
+                record!("c51ed6e3-813b-49c4-b1de-7f92a77f8f6e"),
+                record!("cc187110-1148-4090-bbb8-e205694a39f5"),
+            ],
+            "any; 0B Jin-Gitaxias, Progress Tyrant; 0G Galvanic Iteration; 0H Counterspell; 0B Island*4; 0B Mountain",
+            "cast 1; pay 3,4,7; req; cast 2; t s0; pay 5,6; pass 4; req; restore; chk zone 1=E; pass 4; req",
+            "stack=1",
+        ),
+        (
             "disaster radius reveals Dreadmaw to all and deals its mana value",
             &[DISASTER_RADIUS],
             "empty; 0H Disaster Radius; 0H Colossal Dreadmaw; 1B Grizzly Bears; 1B Colossal Dreadmaw; 0B Mountain*7",
