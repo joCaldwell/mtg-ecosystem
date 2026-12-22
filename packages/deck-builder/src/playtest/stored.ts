@@ -48,6 +48,8 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.on_adventure && (o.face_down || !f.zones.exile.includes(id))) ||
       // Only a permanent phases out (CR 702.26b).
       (o.phased_out && !onField) ||
+      // Only a face-down permanent says how it was turned (CR 708).
+      (o.face_down_kind !== undefined && (!o.face_down || !(onField || covered.has(id)))) ||
       ((o.entered !== undefined || o.control_changed !== undefined || o.timestamp !== undefined) && !onField) ||
       (o.damage !== undefined && !onField) ||
       // A blocker is on the battlefield, not attacking, and blocks attackers there.

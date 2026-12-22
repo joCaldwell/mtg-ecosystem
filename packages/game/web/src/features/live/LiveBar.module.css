@@ -25,6 +25,7 @@
    small above one line. The chip grows within the bar's height. */
 .notes > .notice:is(span, button) { block-size: auto; min-block-size: var(--game-step-height); padding-block: 3px; white-space: normal; }
 .notice .clip { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; overflow-wrap: anywhere; }
+.notice .oneLine { display: block; white-space: nowrap; }
 .noticeLines { display: grid; gap: 1px; min-inline-size: 0; }
 .noticeLines > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .noticeLines > span { line-height: 1.15; }
