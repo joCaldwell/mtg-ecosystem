@@ -905,60 +905,109 @@ fn what_outlasts_its_host_or_its_player_exports() {
 
 /// CR 702.26a, 702.26g, 702.26n: Boots that phased out before their host come
 /// back without it, and a stolen creature when its departed thief's turn would
-/// have begun. CR 702.26d: one whose theft ended goes home as it phases in.
+/// have begun. CR 613.1b: one whose theft ended goes home as it phases in, and
+/// one an Aura holds goes to whoever had it before the Aura.
 #[test]
-fn a_permanent_that_phases_in_otherwise_is_named() {
-    let cards = catalog(&[SWIFTFOOT_BOOTS, REALITY_RIPPLE, BLIND_WITH_ANGER]);
-    let mut board = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .battlefield(2, "Swiftfoot Boots")
-            .battlefield(2, "Colossal Dreadmaw")
-            .battlefield(3, "Grizzly Bears")
-            .hand(2, "Reality Ripple")
-            .hand(3, "Reality Ripple")
-            .hand(0, "Blind with Anger")
-            .libraries("Island", 3),
-    );
+fn a_phased_out_permanent_that_returns_otherwise_is_named() {
+    let cards = catalog(&[
+        SWIFTFOOT_BOOTS,
+        REALITY_RIPPLE,
+        BLIND_WITH_ANGER,
+        MIND_CONTROL,
+        NATURALIZE,
+    ]);
+    let named = [
+        ("BOOTS", 2, "Swiftfoot Boots"),
+        ("DREADMAW", 2, "Colossal Dreadmaw"),
+        ("BEARS", 3, "Grizzly Bears"),
+        ("GIVEN", 0, "Isamaru, Hound of Konda"),
+        ("OWN", 0, "Grizzly Bears"),
+        ("BLIND", 0, "Blind with Anger"),
+        ("RIPPLE", 2, "Reality Ripple"),
+        ("OTHER", 3, "Reality Ripple"),
+        ("CONTROL", 2, "Mind Control"),
+        ("NATURALIZE", 2, "Naturalize"),
+    ];
+    let mut built = Board::from_catalog(cards.clone(), "board");
+    for (_, owner, name) in &named[..5] {
+        let given = *name == "Isamaru, Hound of Konda";
+        let controller = if given { 2 } else { *owner };
+        built = built.card(name, *owner, controller, Zone::Battlefield);
+    }
+    for (_, owner, name) in &named[5..] {
+        built = built.hand(*owner, name);
+    }
+    let mut board = sent(built.battlefield_n(2, "Forest", 2).libraries("Island", 3));
     board.battlefield[0].attached_to = host("2");
     for seat in [0, 2, 3] {
-        player(&mut board, seat).mana = [(Color::U, 2.into()), (Color::R, 4.into())].into();
+        player(&mut board, seat).mana = [(Color::U, 3.into()), (Color::R, 4.into())].into();
     }
-    let start = || start(&cards, &board);
-    let find = |seat, name| id(&start(), &cards, seat, name);
-    let (boots, dreadmaw) = (find(2, "Swiftfoot Boots"), find(2, "Colossal Dreadmaw"));
-    let (bears, blind) = (find(3, "Grizzly Bears"), find(0, "Blind with Anger"));
-    let [ripple, other] = [2, 3].map(|seat| find(seat, "Reality Ripple"));
-    let cast = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack");
-    let apart = format!("{}; pass; {}", cast(ripple, boots), cast(other, bears));
+    let run = |game: &mut Game, script: &str| {
+        let used = named.iter().filter(|(tag, ..)| script.contains(tag));
+        let script = used.fold(script.to_owned(), |script, (tag, seat, name)| {
+            script.replace(tag, &id(game, &cards, *seat, name).to_string())
+        });
+        exec(game, &script);
+    };
+    let play = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack");
+    let ripple = |target| play("RIPPLE", target);
+    let apart = format!("{}; pass; {}", ripple("BOOTS"), play("OTHER", "BEARS"));
     let stolen = format!(
         "pass 2; {}; {}",
-        cast(blind, dreadmaw),
-        cast(ripple, dreadmaw)
+        play("BLIND", "DREADMAW"),
+        ripple("DREADMAW")
     );
-    let left = format!("{stolen}; concede 0; req");
-    let ended = format!("{stolen}; to_turn 3; to Main");
-    let phased = |permanent, here, loaded| {
-        [here, loaded].map(|phased| format!("phased {permanent}={phased}"))
+    let held = |target| format!("{}; {}", play("CONTROL", target), ripple(target));
+    let freed = |target| {
+        format!(
+            "to_turn 3; to_turn 2; to Main; play NATURALIZE t=CONTROL check; chk ctrl {target}="
+        )
     };
-    let owned = ["2", "0"].map(|seat| format!("phased {dreadmaw}=n; ctrl {dreadmaw}={seat}"));
-    for (script, handle, kind, turn, seen) in [
-        (apart, "0", DropKind::PhaseIn, 3, phased(boots, "y", "n")),
-        (left, "1", DropKind::PhaseIn, 1, phased(dreadmaw, "n", "y")),
-        (ended, "1", DropKind::LastingEffect, 0, owned),
+    let (gone, ended) = ("; concede 0; req", "; to_turn 3; to Main");
+    let theirs = "to_turn 0; chk phased DREADMAW=n; chk ctrl DREADMAW=".to_owned();
+    use DropKind::{LastingEffect, PhaseIn};
+    for (script, row, then, [here, loaded]) in [
+        (
+            apart,
+            Some(("0", PhaseIn)),
+            "to_turn 3; chk phased BOOTS=".into(),
+            ["y", "n"],
+        ),
+        (
+            stolen.clone() + gone,
+            Some(("1", PhaseIn)),
+            "to_turn 1; chk phased DREADMAW=".into(),
+            ["n", "y"],
+        ),
+        (
+            stolen + ended,
+            Some(("1", LastingEffect)),
+            theirs,
+            ["2", "0"],
+        ),
+        (
+            held("GIVEN"),
+            Some(("3", LastingEffect)),
+            freed("GIVEN"),
+            ["2", "0"],
+        ),
+        (held("OWN"), None, freed("OWN"), ["0", "0"]),
     ] {
-        let mut g = start();
-        exec(&mut g, &script);
+        let mut g = start(&cards, &board);
+        run(&mut g, &script);
         let out = exported(&g);
-        let mut rows = out.dropped.iter().filter(|row| row.kind == kind);
+        let rows = out
+            .dropped
+            .iter()
+            .filter(|row| [LastingEffect, PhaseIn].contains(&row.kind));
+        let rows: Vec<_> = rows.map(|row| (row.at.clone(), row.kind)).collect();
         assert_eq!(
-            (rows.next().map(|row| &row.at), rows.next()),
-            (Some(&card(handle)), None)
+            rows,
+            Vec::from_iter(row.map(|(at, kind)| (card(at), kind))),
+            "{script}"
         );
-        let games = [g, self::start(&cards, &out.board)];
-        for (mut game, seen) in games.into_iter().zip(seen) {
-            exec(&mut game, &format!("to_turn {turn}"));
-            check(&game, &seen);
-        }
+        run(&mut g, &format!("{then}{here}"));
+        run(&mut start(&cards, &out.board), &format!("{then}{loaded}"));
     }
 }
 

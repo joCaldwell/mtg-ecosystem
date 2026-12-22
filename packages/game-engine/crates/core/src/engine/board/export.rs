@@ -233,7 +233,7 @@ impl Export<'_> {
             .map(|object| self.permanent(object))
             .collect::<Result<Vec<_>, _>>()?;
         self.ability_order(&permanents)?;
-        self.phase_in(&permanents)?;
+        self.held(&permanents)?;
         let mut seats = [const { BoardSeat::Unused }; 4];
         for (seat, (player, facts)) in (0..4).map(PlayerId).zip(seats.iter_mut().zip(&**players)) {
             if txn.is_live(seat) {
@@ -431,7 +431,8 @@ impl Export<'_> {
             attack_ready,
             id,
             controller,
-            default_controller,
+            // By `held`.
+            default_controller: _,
             designations,
             tapped,
             // By `counters`.
@@ -527,12 +528,6 @@ impl Export<'_> {
         }
         let owner = txn.state.rules.cards.get(&top.card);
         let owner = owner.ok_or("permanent has no owner")?.owner;
-        // Phased out, it keeps a controller nothing explains until it phases in
-        // (CR 702.26d); loaded, for good.
-        let kept = phased_out.is_some() && *controller != owner;
-        if (*default_controller != owner || kept) && self.returns_elsewhere(object, owner)? {
-            self.drop_fact(at, own_id, DropKind::LastingEffect);
-        }
         // CR 800.4m: it lasts until that player's turn would have begun.
         if goaders.iter().any(|goader| !txn.is_live(*goader)) {
             self.drop_fact(At::Card(handle.clone()), None, DropKind::TemporaryEffect);
@@ -668,28 +663,6 @@ impl Export<'_> {
         maker.map_or(Ok(Some(None)), |origin| self.key_id(origin.key).map(Some))
     }
 
-    /// CR 613.1b: whether a permanent that entered under neither its owner's
-    /// control nor, by a static ability, its present controller's would go
-    /// to another player once loaded. A resolved control change is dropped
-    /// by its own kind.
-    fn returns_elsewhere(&self, object: &Object, owner: PlayerId) -> Result<bool, String> {
-        let taken = self.txn.state.rules.effects.iter().any(|effect| {
-            let change = effect.kind.control_change();
-            change.is_some_and(|(objects, _)| objects.contains(&object.id))
-        });
-        if taken || object.controller == owner || object.default_controller != object.controller {
-            return Ok(!taken);
-        }
-        let mut loaded = self.txn.fork();
-        let rules = loaded.rules_mut();
-        rules.effects.clear();
-        if let Some(object) = rules.objects.get_mut(&object.id.card) {
-            object.default_controller = owner;
-        }
-        let kept = loaded.derived_controllers()?;
-        Ok(kept.get(&object.id) == Some(&object.controller))
-    }
-
     /// CR 613.7: loading gives a keyword counter its permanent's time, and a
     /// card that grants from a graveyard one before every permanent's.
     fn ability_order(&mut self, permanents: &[&Object]) -> Result<(), String> {
@@ -733,55 +706,46 @@ impl Export<'_> {
         Ok(())
     }
 
-    /// CR 702.26a, 702.26g, 702.26n: what phases in with another player's
-    /// untap step once loaded, or never does here.
-    fn phase_in(&mut self, permanents: &[&Object]) -> Result<(), String> {
-        let phased = permanents.iter().filter(|o| o.phased_out.is_some());
-        let phased: Vec<_> = phased.map(|object| object.id).collect();
-        if phased.is_empty() {
-            return Ok(());
-        }
+    /// CR 613.1b, 702.26: what would go to another player once loaded when
+    /// nothing else holds it, or phase in at another time. A resolved control
+    /// change is dropped by its own kind.
+    fn held(&mut self, permanents: &[&Object]) -> Result<(), String> {
         let txn = self.txn;
+        let rules = &txn.state.rules;
+        let held = permanents.iter().map(|object| load::Held {
+            id: object.id,
+            owner: rules.cards[&object.id.card].owner,
+            controller: object.controller,
+            phased_out: object.phased_out.is_some(),
+        });
+        let held: Vec<_> = held.collect();
         let mut loaded = txn.fork();
-        for object in loaded.rules_mut().objects.values_mut() {
+        let state = loaded.rules_mut();
+        state.effects.clear();
+        for object in state.objects.values_mut() {
             if txn.lost_host(object) {
                 object.attached_to = None;
             }
-            object.phased_out = None;
         }
-        let loaded = loaded.phase_out_members(&phased)?;
-        let loaded: BTreeMap<_, _> = loaded.into_iter().collect();
-        let here = |id: ObjectId| Ok(txn.current(id)?.phased_out);
-        for id in phased {
-            let then = self.phases_in_with(id, |id| Ok(loaded.get(&id).copied()))?;
-            if let (true, Some(at)) = (self.phases_in_with(id, here)? != then, self.row(id)) {
+        load::load_held(&mut loaded, &held)?;
+        for object in permanents {
+            let Some(at) = self.row(object.id) else {
+                continue;
+            };
+            let taken = rules.effects.iter().any(|effect| {
+                let change = effect.kind.control_change();
+                change.is_some_and(|(objects, _)| objects.contains(&object.id))
+            });
+            let then = loaded.current(object.id)?.default_controller;
+            if !taken && object.default_controller != then {
+                let source = self.oracle_id(listed(object).card)?;
+                self.drop_fact(at.clone(), source, DropKind::LastingEffect);
+            }
+            if phases_in_with(txn, object.id)? != phases_in_with(&loaded, object.id)? {
                 self.drop_fact(at, None, DropKind::PhaseIn);
             }
         }
         Ok(())
-    }
-
-    /// Whose untap step `id` phases in with, by each phased-out permanent's
-    /// `status`. A departed player's is the next player's.
-    fn phases_in_with(
-        &self,
-        mut id: ObjectId,
-        status: impl Fn(ObjectId) -> Result<Option<PhaseReturn>, String>,
-    ) -> Result<Option<PlayerId>, String> {
-        loop {
-            match status(id)?.ok_or("a phased-out permanent has no status")? {
-                PhaseReturn::Indirect { attached_to } => id = attached_to,
-                PhaseReturn::Stranded => return Ok(None),
-                PhaseReturn::Direct {
-                    controller_at_phase_out: player,
-                } => {
-                    return Ok(match self.txn.is_live(player) {
-                        true => Some(player),
-                        false => self.txn.next_live(player),
-                    });
-                }
-            }
-        }
     }
 
     fn effect(&mut self, effect: &ResolvedEffect) -> Result<(), String> {
@@ -869,6 +833,23 @@ impl Export<'_> {
         }
         Ok(())
     }
+}
+
+/// CR 702.26a, 702.26g, 702.26n: whose untap step a phased-out permanent phases
+/// in with, if any. A departed player's is the next player's.
+fn phases_in_with(txn: &RulesTxn, mut id: ObjectId) -> Result<Option<PlayerId>, String> {
+    while let Some(PhaseReturn::Indirect { attached_to }) = txn.current(id)?.phased_out {
+        id = attached_to;
+    }
+    Ok(match txn.current(id)?.phased_out {
+        Some(PhaseReturn::Direct {
+            controller_at_phase_out: player,
+        }) if !txn.is_live(player) => txn.next_live(player),
+        Some(PhaseReturn::Direct {
+            controller_at_phase_out,
+        }) => Some(controller_at_phase_out),
+        _ => None,
+    })
 }
 
 /// CR 731.2a: what the top card of a merged permanent is a copy of. Merging
