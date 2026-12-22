@@ -52,17 +52,19 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
             use VisibleTableEvent::{Drawn, PhasedIn, Pushed, TurnBegan};
             let told: Vec<_> = (seat.iter())
                 .filter_map(|e| match e {
-                    TurnBegan { player, number, .. } => {
-                        Some(format!("turn {number} of {}", player.0))
-                    }
+                    TurnBegan {
+                        player,
+                        number,
+                        round,
+                    } => Some(format!("turn {number}/{round} of {}", player.0)),
                     PhasedIn { .. } => Some("in".into()),
                     Pushed { .. } => Some("pushed".into()),
                     Drawn { .. } => Some("drawn".into()),
                     _ => None,
                 })
                 .collect();
-            let number = g.state.rules.turn.number;
-            let began = format!("turn {number} of 1");
+            let turn = &g.state.rules.turn;
+            let began = format!("turn {}/{} of 1", turn.number, turn.round);
             assert_eq!(told, [began.as_str(), "in", "pushed", "drawn"]);
         }
         assert_eq!((status(&g, target), g.obj(target)), (None, id));

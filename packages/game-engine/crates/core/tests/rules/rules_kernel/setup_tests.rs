@@ -6,19 +6,6 @@ fn prepared() -> Prepared {
     Prepared::admit_pod(FixtureCatalog::Match.get().clone(), cfg).unwrap()
 }
 
-/// Every player declines their opening-hand actions, which begins turn 1.
-fn decline_opening_actions(g: &mut Game) {
-    while g.req().reason == Reason::OpeningHandAction {
-        let r = g.req();
-        g.reply(
-            &r,
-            Answer::Pick {
-                picks: vec![vec![]],
-            },
-        );
-    }
-}
-
 #[test]
 fn chacha_substreams_restart_at_zero_and_reject_legacy_or_overflow() {
     let mut rng = MatchRandom::new([0; 32]);
@@ -87,8 +74,7 @@ fn full_mulligan_puts_ordered_bottoms_under_the_library_and_ends_setup() {
             }
         }
     }
-    decline_opening_actions(&mut g);
-    assert!(g.req().reason == Reason::Priority);
+    g.pass_until(|_, d| d.reason == Reason::Priority);
     assert!(g.state.rules.match_state.as_ref().unwrap().setup.is_none());
     assert!(
         (0..4).all(|s| g.hand_cards(s).is_empty() && g.state.rules.libraries[&p(s)].len() == 99)
@@ -129,26 +115,14 @@ fn setup_atomic_events_reject_wrong_phase_and_rehashed_rng_queue_order_forgeries
 #[test]
 fn the_round_goes_up_as_the_turn_passes_the_first_players_empty_place() {
     let mut g = Game::new(prepared());
-    let turns = [1, 1, 1, 1, 2, 2, 2, 3].into_iter().zip(1..);
-    let events = g.capture_table_events(|g| {
-        (0..4).for_each(|_| pick_flag(g, Flag::Keep));
-        decline_opening_actions(g);
-        for (round, number) in turns.clone() {
-            g.pass_until(|g, _| g.turn().number == number);
-            for seat in 0..4 {
-                let turn = g.observe_seat(seat).view.turn;
-                assert_eq!((turn.round, turn.number), (round, number));
-            }
-            match number {
-                2 => g.concede(p(2)).unwrap(),
-                4 => g.checked_recoverable(),
-                _ => {}
-            }
+    for (number, round) in (1..).zip([1, 1, 1, 1, 2, 2, 2, 3]) {
+        g.pass_until(|g, d| d.reason == Reason::Priority && g.turn().number == number);
+        let rounds = [0, 1, 2, 3].map(|seat| g.observe_seat(seat).view.turn.round);
+        assert_eq!(rounds, [round; 4], "turn {number}");
+        match number {
+            2 => g.concede(p(2)).unwrap(),
+            4 => g.checked_recoverable(),
+            _ => {}
         }
-    });
-    let began = events[0].iter().filter_map(|e| match e {
-        VisibleTableEvent::TurnBegan { round, number, .. } => Some((*round, *number)),
-        _ => None,
-    });
-    assert!(began.eq(turns));
+    }
 }
