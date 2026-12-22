@@ -350,6 +350,7 @@ fn public_candidate_order(
                     *candidate = m(candidate);
                 }
             }
+            (problem.limits).sort_by(|a, b| a.candidates.cmp(&b.candidates));
             Shape::Declare(problem)
         }
         Shape::Order { items, min, max } => {

@@ -145,8 +145,8 @@ impl Composer {
                 Answer::Pick { picks }
             }
             // The masks hold only the row, end and limit maximums; `repair`
-            // makes the finished draft legal. Training records the steps of
-            // the answer returned here, not the ones taken.
+            // makes the finished draft legal. A trainer must record the steps
+            // of the answer returned here, not the ones taken.
             Shape::Declare(problem) => {
                 let mut picks = vec![vec![]; problem.rows.len()];
                 for (i, row) in problem.rows.iter().enumerate() {
