@@ -330,30 +330,27 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
-            // CR 101.2, 500.1: rules that hold on your turn change no payment.
             &[
                 record!(witness_only "9aace0d3-89e6-4254-b96f-ee3a878f2f91"),
                 record!("c749f23c-40c0-4159-b84c-a70cbb062c14"),
             ][..],
             "any; 0B Conqueror's Flail; 0B Grand Abolisher; 0H Grizzly Bears; 0B Forest*4",
-            "use 0 t=1 pay=3,4; chk attach 0=1; cast 2",
+            "use 0 t=1 pay=3,4; chk attach 0=1; cast 2", // CR 101.2, 500.1
             "",
         ),
         (
-            // CR 702.37c: a face-down cast costs {3}, not the hidden card's cost.
             &[record!("7a5dae5f-29ab-4996-b236-c754de8769bc")][..],
             "any; 0H Ainok Survivalist; 0B Mountain*3",
-            "cast_down 0",
+            "cast_down 0", // CR 702.37c: {3}, not the hidden card's cost.
             "",
         ),
         (
-            // CR 111.10b: a Food's own ability; the lands pay before the Petal.
             &[
                 record!("37d5c720-d090-44bc-91df-0a7bab79a03e"),
                 record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
             ][..],
             "any; 0B The Underworld Cookbook; 0H Grizzly Bears; 0B Island*2; 0B Lotus Petal",
-            "act 0; pickc 1; settle; act T0",
+            "act 0; pickc 1; settle; act T0", // CR 111.10b
             "chk tap 2=y; chk tap 3=y; chk zone 4=B; chk tok 0=0",
         ),
     ] {
