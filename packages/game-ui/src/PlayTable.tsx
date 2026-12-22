@@ -146,7 +146,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { layout, overlayRef, box, tableWidth, prompted, promptRef, band, promptRow, revealRoom, setRevealRoom, setNoticeRoom, noticeRow } = useTableLayout({
     root, overlay: Boolean(overlay), onOverlayDismiss, opening, prompt: Boolean(prompt), revealShown,
   });
-  const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, plain, sizing } = useTableSeats({
+  const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, fitted, plain, sizing } = useTableSeats({
     model, view, adapter, settings, access, cards, selected, focusId, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
@@ -178,7 +178,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setShown(null);
   }, [covered]);
   const counterCard = counters ? cards.get(counters.id) : undefined;
-  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
+  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} fitted={opening ? undefined : fitted} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={aside || undefined} data-highlight={highlight ? '' : undefined}

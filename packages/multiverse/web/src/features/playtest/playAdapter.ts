@@ -762,6 +762,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     },
     cardDrops: true,
     canDrag: () => true,
+    // A token or ability leaving for a hand is gone, and a card goes to its owner's (CR 111.7, 400.3).
+    intoHand: (ids) => dropping(ids, { zone: "hand", before: null }).filter((id) => {
+      const object = f.objects[id];
+      return object.owner === side && !object.token && !object.ability;
+    }),
     canDrop(ids, place) {
       const moving = dropping(ids, place);
       if (!moving.length) return false;
