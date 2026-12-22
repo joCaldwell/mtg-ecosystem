@@ -284,6 +284,9 @@ export interface PlayPile {
   readonly count: number;
   /** Shown face up when present; otherwise the pile shows a card back. */
   readonly top?: PlayCard | null;
+  /** Right-click and the menu key open the top card's own menu, as on any
+   * card; a press still opens the pile. */
+  readonly topMenu?: boolean;
   /** The top card is revealed in place, as a library's can be: the pile
    * keeps its back and the card peeks out from it. */
   readonly revealed?: boolean;

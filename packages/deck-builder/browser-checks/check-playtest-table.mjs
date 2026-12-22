@@ -56,7 +56,7 @@ const fieldCards = (page) => page.evaluate(() => {
 });
 /** An optimistic table update can appear before the saved version advances. */
 const savedAction = page => page.waitForResponse(r => r.url().endsWith("/playtest/actions") && r.ok());
-async function dragFromHand(page, id, x, y) {
+async function dragFromHand(page, id, x, y, key) {
   const from = await page.locator(`[data-play-hand] [data-play-id="${id}"]`).first().boundingBox();
   assert.ok(from, `hand card ${id}`);
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -65,7 +65,7 @@ async function dragFromHand(page, id, x, y) {
   await page.mouse.move(x, y, { steps: 10 });
   await page.mouse.move(x + 2, y, { steps: 2 });
   await page.waitForTimeout(80);
-  await Promise.all([savedAction(page), page.mouse.up()]);
+  await Promise.all([savedAction(page), page.mouse.up().then(() => key && page.keyboard.press(key))]);
   await page.locator(`[data-play-field] [data-play-id="${id}"]`).waitFor({ timeout: 5000 });
 }
 
@@ -287,8 +287,27 @@ try {
     assert.deepEqual((await api("GET")).session.frame.zones.graveyard, [stray], "the playtest stays as it was");
   }
 
+  // ---- 6. Keys: the graveyard's top card, and a draw as a dropped card still lands ----
+  {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await resetGame();
+    const [dropped, ...rest] = view.session.frame.zones.hand;
+    await act({ type: "move", ids: rest.slice(0, 3), zone: "graveyard" });
+    await openTable();
+    const top = page.locator('[data-play-pile="graveyard"] button');
+    await top.hover();
+    for (let n = 0; n < 2; n++) await Promise.all([savedAction(page), page.keyboard.press("h")]);
+    assert.equal((await api("GET")).session.frame.zones.graveyard.length, 1, "each H takes the card then on top");
+    await top.click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Move to/ }).waitFor();
+    await page.keyboard.press("Escape");
+    const drew = page.waitForResponse((r) => r.request().postData()?.includes('"draw"') && r.ok(), { timeout: 5000 });
+    await dragFromHand(page, dropped, 700, 380, "d");
+    await drew;
+  }
+
   assert.deepEqual(errors, []);
-  console.log("PASS: playtest table (counters, library look, crowded board, drops, the stack, play on with rules).");
+  console.log("PASS: playtest table (counters, library look, crowded board, drops, the stack, play on with rules, keys).");
 } finally {
   await closeBrowser(browser);
 }

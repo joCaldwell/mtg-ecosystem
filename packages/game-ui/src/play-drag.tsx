@@ -254,6 +254,8 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     const [transform, shadow] = [painted.transform, painted.boxShadow];
     for (const a of card.getAnimations()) a.cancel();
     Object.assign(card.style, { transform, boxShadow: shadow });
+    // Let go: the copy still in the top layer is no layer that takes the keys.
+    s.lift!.fly.setAttribute('data-play-landing', '');
     quiet(s);
     const id = s.source.dataset.playId ?? s.ids[0]!;
     const l: Landing = { s, id, from: find(root.current, id), to: undefined, at: { x: s.x, y: s.y }, phase: 'show', timer: undefined };

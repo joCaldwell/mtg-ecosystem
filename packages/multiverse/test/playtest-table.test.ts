@@ -187,8 +187,9 @@ test("any hand card can be exiled face down with or without a Foretell mark", ()
     { hand: ["i"], exile: ["x"] });
   const { play, sent } = recorder(view);
   const menu = play.adapter.menu({ id: "i", ids: ["i"], group: ["i"], zone: "hand" });
-  // Without printed foretell, Foretell waits under More.
-  for (const id of ["foretell", "exile-down"]) [...menu, ...menu.find((item) => item.id === "more")!.items!].find((item) => item.id === id)!.onSelect!();
+  // Without printed foretell, Foretell waits under More; exiling face down is one of the moves.
+  const rows = menu.flatMap((item) => item.id === "more" || item.id === "move" ? item.items! : [item]);
+  for (const id of ["foretell", "exile-down"]) rows.find((item) => item.id === id)!.onSelect!();
   const move = { type: "move", ids: ["i"], zone: "exile", row: undefined, index: undefined };
   assert.deepEqual(sent, [{ ...move, intent: "foretell" }, { ...move, face_down: true }]);
   const x = cardMaker(view, options)("x");
