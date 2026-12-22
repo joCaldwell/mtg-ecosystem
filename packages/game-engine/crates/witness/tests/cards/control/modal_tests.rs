@@ -129,6 +129,23 @@ fn one_mode_with_several_targets() {
     }
 }
 
+/// CR 608.2b: a mode of several steps does nothing without its target; the other mode still acts.
+#[test]
+fn a_mode_of_several_steps_loses_its_target() {
+    let mut g = setup(
+        &[
+            record!("f4a73cde-58bf-4719-8eb0-e039fdde4f62"),
+            record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+        ],
+        "any; 0H Against All Odds; 0B Grizzly Bears; 0G Ornithopter; 1H Lightning Bolt; 1B Mountain; 0B Plains*4",
+    );
+    exec(
+        &mut g,
+        "cast 0; mode 0,1; t 1 | 2; pay 5..=8; pass; cast 3; t 1; pay 4; pass 4; recover; settle; chk zone 1=G0; chk zone 2=B; chk exile=0",
+    );
+}
+
 #[test]
 fn repeated_modes() {
     let fiery = record!("3c22e031-4804-4c31-bd3c-c3f29d456b34");
