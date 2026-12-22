@@ -309,6 +309,76 @@ fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
         )?)
 }
 
+/// CR 406.2, 608.2c: the cards this block's one exile put in exile that a
+/// cast among them left there ("the rest", "the exiled cards that weren't
+/// cast this way"), and whether they came from your own library. The cast
+/// is the step lowered just before, and names that exile. `None` for any
+/// other object.
+pub(super) fn uncast_exiled(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<(SetExpr, bool)>, Failure> {
+    if crate::references::remainder(what).is_none() && !exile::uncast_cards(what) {
+        return Ok(None);
+    }
+    let Some((index, last)) = cx.program.instructions.iter().enumerate().next_back() else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || last.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let Instruction::Kernel {
+        node: kir::Node::Seq(nodes),
+        ..
+    } = last
+    else {
+        return Ok(None);
+    };
+    let Some(kir::Node::Do(Verb::Play {
+        what:
+            SetExpr::LiveResult {
+                step,
+                zone: kir::ResultZone::Exile,
+                ..
+            },
+        ..
+    })) = nodes.last()
+    else {
+        return Ok(None);
+    };
+    let step = *step;
+    // "This way" and "the rest" name every card exiled, so the cast's exile
+    // must be the block's only one.
+    let mut exiles = 0;
+    for Instruction::Kernel { node, source_block } in
+        &cx.program.instructions[cx.floor.instructions..]
+    {
+        if *source_block == cx.source_block {
+            kir::visit_verbs(node, &mut |verb| {
+                exiles += usize::from(ResultFamily::Exile.produces(verb));
+            });
+        }
+    }
+    if exiles != 1 {
+        return Err(operand("result", "ambiguous_event_result"));
+    }
+    let own = matches!(
+        nodes.get(step as usize).and_then(kir::Node::verb),
+        Some(Verb::ExileLibraryTop { player, .. }) if player.is_you()
+    );
+    if !claim(cx, index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    Ok(Some((
+        SetExpr::LiveResult {
+            step,
+            zone: kir::ResultZone::Exile,
+            filter: kir::Pred::default(),
+        },
+        own,
+    )))
+}
+
 /// CR 406.2, 608.2c: "each player puts ... all cards they exiled this way":
 /// the cards still in exile that this block's one exile moved there, when
 /// "they" names `who` and that exile was "each player" exiling their own

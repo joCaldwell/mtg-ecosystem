@@ -492,6 +492,7 @@ const PLAY: VerbSignature = VerbSignature {
             OperandClass::Target,
             OperandClass::Measure,
             OperandClass::ObjectRelation,
+            OperandClass::Bound,
         ],
         quantity: None,
         absent: Absent::SkipVerb,
@@ -826,6 +827,7 @@ pub enum Evaluated<'a> {
     Play {
         what: &'a SetExpr,
         action: PlayAction,
+        spell: &'a Pred,
         cost: &'a PlayCost,
         any_number: bool,
     },
@@ -1114,6 +1116,7 @@ impl Verb {
             Self::Play {
                 what,
                 action,
+                spell,
                 cost,
                 any_number,
                 ..
@@ -1122,6 +1125,7 @@ impl Verb {
                 Evaluated::Play {
                     what,
                     action: *action,
+                    spell,
                     cost,
                     any_number: *any_number,
                 },
