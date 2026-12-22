@@ -968,27 +968,30 @@ impl EventPattern {
     /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
     /// appearance in this role.
     pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
-        self.alternatives().all(|event| {
-            match event {
-                Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
-                // CR 508.1m: the whole declaration, without partitioning
-                // or filtering the attackers by controller or destination.
-                Self::AttackDeclaration {
-                    attackers,
-                    defender: None,
-                    per_defender: false,
-                    ..
-                } => {
-                    role == EventObjectRole::Attacked
-                        && matches!(
-                            attackers.0.as_slice(),
-                            [] | [Atom::Type {
-                                kind: CardKind::Creature
-                            }]
-                        )
-                }
-                _ => false,
+        self.alternatives().all(|event| match event {
+            Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
+            Self::AttackDeclaration { .. } => {
+                role == EventObjectRole::Attacked && event.is_whole_declaration()
             }
+            _ => false,
+        })
+    }
+
+    /// CR 508.1m: every alternative is the whole declaration, without
+    /// partitioning or filtering the attackers by controller or destination.
+    pub(super) fn is_whole_declaration(&self) -> bool {
+        self.alternatives().all(|event| {
+            matches!(event, Self::AttackDeclaration {
+                attackers,
+                defender: None,
+                per_defender: false,
+                ..
+            } if matches!(
+                attackers.0.as_slice(),
+                [] | [Atom::Type {
+                    kind: CardKind::Creature
+                }]
+            ))
         })
     }
 
@@ -1006,7 +1009,9 @@ impl EventPattern {
         self.alternatives().all(|event| match role {
             Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
             Role::ControllerOfEventObject if at_match => matches!(event, Self::Enters { .. }),
-            _ if at_match => false,
+            _ if at_match && !matches!(role, Role::AttackingPlayer | Role::DefendingPlayer) => {
+                false
+            }
             Role::Caster => matches!(
                 event,
                 Self::Cast { .. } | Self::Copy { .. } | Self::LandPlayed { .. }

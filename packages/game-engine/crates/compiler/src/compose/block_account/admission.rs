@@ -483,6 +483,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlsSubset(_)
             | C::Count(_)
             | C::DamageHistory(_)
+            | C::DeclaredAttackers(_)
             | C::RingTempted(_)
             | C::RingBearerChoice(_)
             | C::StrictAttributeExtremum(_)
