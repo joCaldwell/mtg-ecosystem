@@ -3,7 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Definition, FaceLayout, FunctioningZone, TriggeredAbility,
-    kir::{Amount, Destination, EventPattern, HistoryWindow, SetExpr, StaticRule, TapCost, Verb},
+    kir::{
+        Amount, Destination, EventPattern, HistoryWindow, SetExpr, StaticRule, TapCost, Until, Verb,
+    },
 };
 use crate::{
     StaticEffect,
@@ -16,8 +18,10 @@ use std::collections::BTreeSet;
 /// One kind of fact a permanent carries from its earlier play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RememberedFact {
-    /// CR 607.2a, 610.3: the cards its linked ability exiled.
-    ExiledCard,
+    /// CR 610.3: the cards it exiled until it leaves the battlefield.
+    ExiledUntilItLeaves,
+    /// CR 607.2a: the cards its linked ability exiled.
+    LinkedExile,
     /// CR 601.2h, 607.2: how the spell it was had been paid for, read later
     /// than its own entry.
     PaidCost,
@@ -76,6 +80,7 @@ impl Definition {
                 collect_paid(&value, facts);
             }
             if keeps_effect(&value)
+                || lends_linked(&value)
                 || ability.functioning_zone == FunctioningZone::Graveyard && unearths(&value)
             {
                 facts.insert(RememberedFact::Effect);
@@ -89,7 +94,7 @@ impl Definition {
                     collect_cast(&value, facts);
                 }
             }
-            if keeps_effect(&value) {
+            if keeps_effect(&value) || lends_linked(&value) {
                 facts.insert(RememberedFact::Effect);
             }
         }
@@ -130,23 +135,23 @@ fn has_form(value: &Value, tag: &str, form: &impl Serialize) -> bool {
 }
 
 fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
-    if has_form(value, "to", &Destination::ExileUntilSourceLeaves)
-        || has_form(
-            value,
-            "to",
-            &Destination::ExileLinkedToSource { face_down: false },
-        )
-        || has_form(
-            value,
-            "set",
-            &SetExpr::LinkedExile {
-                filter: Pred::default(),
-            },
-        )
-        || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
+    if has_form(value, "to", &Destination::ExileUntilSourceLeaves) {
+        facts.insert(RememberedFact::ExiledUntilItLeaves);
+    }
+    if has_form(
+        value,
+        "to",
+        &Destination::ExileLinkedToSource { face_down: false },
+    ) || has_form(
+        value,
+        "set",
+        &SetExpr::LinkedExile {
+            filter: Pred::default(),
+        },
+    ) || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
         || has_form(value, "rule", &StaticRule::LinkedExileLook)
     {
-        facts.insert(RememberedFact::ExiledCard);
+        facts.insert(RememberedFact::LinkedExile);
     }
 }
 
@@ -185,6 +190,19 @@ fn collect_cast(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
 /// CR 611.2b: "for as long as".
 fn keeps_effect(value: &Value) -> bool {
     any_object(value, &|object| object.contains_key("as_long_as"))
+}
+
+/// CR 611.2b, 400.7: whether the cards it exiles as its own may be played for
+/// as long as they stay there.
+fn lends_linked(value: &Value) -> bool {
+    let mut linked = BTreeSet::new();
+    collect_linked(value, &mut linked);
+    let until = json(&Until::Indefinite);
+    let lends = |object: &serde_json::Map<String, Value>| {
+        object.get("verb").is_some_and(|verb| verb == "grant_play")
+            && object.get("until") == Some(&until)
+    };
+    !linked.is_empty() && any_object(value, &lends)
 }
 
 /// CR 702.84a: unearth returns the card with an exile replacement.
