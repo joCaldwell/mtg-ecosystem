@@ -213,7 +213,6 @@ fn joined_named_and_quoted_activation_costs() {
         "chk can_act 0=Exile this: Give indestructible=-; act 0; req; chk stack=1; chk zone 0=E; chk receipt 1={exile:{from:battlefield}}:src; settle",
         "has_kw 1=indestructible; has_kw 2=indestructible; no_kw 3=indestructible",
     );
-    // Glass-Cast Heart is no Blood token, so it needs thirteen beside itself.
     let fountains: String = (1..=13)
         .map(|c| format!("chk can_act 0.1=n; play {c} pay={} check; ", c + 13))
         .collect();
