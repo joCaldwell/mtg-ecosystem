@@ -477,7 +477,7 @@ pub(crate) fn until_put(
                         enters
                     }
                 }
-                Put::FoundExile => put(found.id(), None, Destination::Exile { counters: vec![] }),
+                Put::FoundExile => put(found.id(), None, Destination::exile()),
                 Put::CastExiled => exile::cast_exiled(kir::Pred::default()),
                 Put::AllHand => put(shown.id(), None, Destination::OwnerHand),
                 Put::AllGraveyard => put(shown.id(), None, Destination::OwnerGraveyard),

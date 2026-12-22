@@ -28,7 +28,11 @@ impl VerbDesc for MoveZone {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: Destination::OwnerLibraryShuffled | Destination::Exile { .. },
+                to:
+                    Destination::OwnerLibraryShuffled
+                    | Destination::Exile {
+                        face_down: false, ..
+                    },
             } if !walk.scan && walk.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
@@ -202,9 +206,18 @@ impl Walk<'_, '_> {
                     .iter()
                     .try_for_each(|entry| self.amount(&entry.amount))
             }
-            Destination::Exile { counters } => counters
-                .iter()
-                .try_for_each(|entry| self.amount(&entry.amount)),
+            Destination::Exile {
+                counters,
+                face_down,
+            } => {
+                // CR 406.3: `audit_move` admits the one set that goes there.
+                if *face_down && !self.scan && self.looked.is_empty() {
+                    return unaudited("face-down exile");
+                }
+                counters
+                    .iter()
+                    .try_for_each(|entry| self.amount(&entry.amount))
+            }
             // CR 401.7: the first card from the top is the top.
             Destination::OwnerLibraryNth { depth: 0 | 1 } => unaudited("library depth"),
             Destination::ExileUntilSourceLeaves
@@ -266,6 +279,22 @@ impl Walk<'_, '_> {
                 return unaudited("source exile linked to itself");
             }
             return self.audit_move(what, &plain);
+        }
+        // CR 406.3: only cards the controller alone looked at in a library
+        // are exiled face down, so exactly that player may look at them.
+        if let Destination::Exile {
+            face_down: true,
+            counters,
+        } = to
+        {
+            return match what {
+                SetExpr::Revealed { var, .. }
+                    if counters.is_empty() && self.looked.contains(var) =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
+                _ => unaudited("face-down exile"),
+            };
         }
         if let Destination::Battlefield { attacking, .. } = to {
             self.audit_attack_entry(attacking.as_ref())?;
@@ -847,7 +876,7 @@ impl Walk<'_, '_> {
     pub(super) fn linked_as_plain(&self, to: &Destination) -> Option<Destination> {
         (*to == Destination::ExileLinkedToSource { face_down: false }
             && matches!(self.env.context, Context::Triggered | Context::Activated))
-        .then(|| Destination::Exile { counters: vec![] })
+        .then(|| Destination::exile())
     }
 
     /// CR 108.3, 608.2h: the owner of a target off the stack, or the

@@ -310,7 +310,7 @@ pub(super) fn lower(
                 return Ok(None);
             };
             reads_only(s, &["what", "optional"])?;
-            let to = Destination::Exile { counters: vec![] };
+            let to = Destination::exile();
             let chosen = cx.vars.bind().hold();
             crate::references::selected(&exile.what, chosen, PlayerExpr::you(cx.context));
             Ok(Some(vec![

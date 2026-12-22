@@ -656,7 +656,7 @@ impl StaticAbility {
                         affects: kir::Scope::Source,
                         from: None,
                         to: kir::ZoneExpr::Graveyards,
-                        instead: kir::Destination::Exile { counters: vec![] },
+                        instead: kir::Destination::exile(),
                         cause: Some(kir::MoveCause::Discard),
                     },
                 },
@@ -718,7 +718,7 @@ impl ActivatedAbility {
                 kir::PlayerExpr::EachPlayer,
                 false,
             ),
-            kir::Destination::Exile { counters: vec![] },
+            kir::Destination::exile(),
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
             unreachable!();

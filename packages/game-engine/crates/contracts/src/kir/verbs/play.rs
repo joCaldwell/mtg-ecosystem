@@ -36,8 +36,8 @@ pub enum PermissionMana {
     Cost(crate::ManaCost),
 }
 
-/// CR 118.9, 601.2f-h: what a cast from its owner's graveyard under a play
-/// permission pays. An `alternative` replaces the mana cost; without one,
+/// CR 118.9, 601.2f-h: what a cast from its owner's graveyard, or a free one
+/// from exile ([`PermissionCost::free`]), pays under a play permission. An `alternative` replaces the mana cost; without one,
 /// `terms` are paid in addition to it. CR 702.34a: `exile_on_leave` exiles
 /// the spell whenever it would leave the stack.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -94,6 +94,23 @@ impl PermissionCost {
             terms: vec![],
             exile_on_leave: true,
         }
+    }
+
+    /// CR 118.9: "without paying its mana cost", the one cost a permission to
+    /// play an exiled card states.
+    pub fn free() -> Self {
+        Self {
+            alternative: Some(PermissionMana::Cost(crate::ManaCost {
+                generic: crate::Quantity::zero(),
+                colored: vec![],
+            })),
+            terms: vec![],
+            exile_on_leave: false,
+        }
+    }
+
+    pub fn is_free(&self) -> bool {
+        *self == Self::free()
     }
 
     /// CR 702.34a: the granted flashback, "equal to that card's mana cost".

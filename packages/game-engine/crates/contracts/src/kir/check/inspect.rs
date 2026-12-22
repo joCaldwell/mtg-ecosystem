@@ -52,14 +52,33 @@ impl Walk<'_, '_> {
                 count,
                 until,
             } => {
-                // CR 608.2e: opponents reveal "until" as one action,
-                // whose cards all move at once.
-                let group = player.is_opponents_of_you();
+                // CR 608.2e: opponents reveal "until" as one action, or you
+                // look at the top of each library; the cards all move at once.
+                let looked = *player == PlayerExpr::EachPlayer
+                    && visibility == InspectVisibility::Private;
+                let group = player.is_opponents_of_you() || looked;
                 if group {
-                    if visibility != InspectVisibility::Public
-                        || until.is_none()
-                        || !library::moves_every_revealed_card(var, body)
-                    {
+                    let admitted = if looked {
+                        until.is_none()
+                            && fixed_count(count).is_some()
+                            && library::moves_every_revealed_card(
+                                var,
+                                body,
+                                &Destination::Exile {
+                                    counters: vec![],
+                                    face_down: true,
+                                },
+                            )
+                    } else {
+                        visibility == InspectVisibility::Public
+                            && until.is_some()
+                            && library::moves_every_revealed_card(
+                                var,
+                                body,
+                                &Destination::OwnerGraveyard,
+                            )
+                    };
+                    if !admitted {
                         return unaudited("inspected library group");
                     }
                     self.player(player)?;
@@ -112,6 +131,12 @@ impl Walk<'_, '_> {
             self.own_library.push(var);
             self.own_library.extend(until.map(|until| until.found));
         }
+        let looked = visibility == InspectVisibility::Private
+            && viewer.is_you()
+            && matches!(source, InspectSource::LibraryTop { .. });
+        if looked {
+            self.looked.push(var);
+        }
         let previous = self.public_prefix;
         if own
             && visibility == InspectVisibility::Public
@@ -124,6 +149,9 @@ impl Walk<'_, '_> {
         }
         let result = self.nested(body, true);
         self.public_prefix = previous;
+        if looked {
+            self.looked.pop();
+        }
         if own {
             self.own_library
                 .truncate(self.own_library.len() - 1 - usize::from(until.is_some()));

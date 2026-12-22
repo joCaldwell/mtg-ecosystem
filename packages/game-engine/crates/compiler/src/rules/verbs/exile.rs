@@ -115,7 +115,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
                 group: None,
                 filter: chosen.filter,
                 maximum: Amount::fixed(i64::from(chosen.count)),
-                to: Destination::Exile { counters: vec![] },
+                to: Destination::exile(),
                 reveal: false,
                 from: chosen.from,
                 optional: chosen.up_to || optional.is_some(),
@@ -180,7 +180,7 @@ fn exile_object(
     {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let Some((owner, count)) = library_prefix(what)? {
@@ -210,7 +210,7 @@ fn exile_object(
         };
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let ast::ObjectRef::ZoneCards(zone) = what {
@@ -248,7 +248,7 @@ fn exile_object(
                             zone: kir::ZoneExpr::Graveyards,
                             filter: Pred(vec![kir::Atom::OwnedBy { player: of }]),
                         },
-                        to: Destination::Exile { counters: vec![] },
+                        to: Destination::exile(),
                     }));
                 }
                 of => kir::ZoneExpr::Graveyard { of },
@@ -259,7 +259,7 @@ fn exile_object(
                 zone,
                 filter: Pred::default(),
             },
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if is_set(what) {
@@ -269,13 +269,13 @@ fn exile_object(
         };
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
-    if let Some(object) = referent::successor(cx, what, &Destination::Exile { counters: vec![] })? {
+    if let Some(object) = referent::successor(cx, what, &Destination::exile())? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     // CR 113.7a, 400.7: an ability's source exiles itself while it is still
@@ -283,25 +283,25 @@ fn exile_object(
     if cx.context != Context::Spell && crate::references::names_source(what) {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile { counters: vec![] },
+            to: Destination::exile(),
         }));
     }
     let what = zoned_target(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move {
         what,
-        to: Destination::Exile { counters: vec![] },
+        to: Destination::exile(),
     }))
 }
 
