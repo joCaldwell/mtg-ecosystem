@@ -448,6 +448,15 @@ impl Verb {
         }
     }
 
+    /// CR 108.3, 111.2: the owners of the objects bound to `var` create
+    /// tokens.
+    pub(crate) fn creates_for_owners_of(&self, var: u32) -> bool {
+        matches!(self, Self::CreateTokens {
+            controller: PlayerExpr::OwnerOf { object: Ref::BoundVar { id } },
+            ..
+        } if *id == var)
+    }
+
     /// CR 111.1, 111.4: the controller creates tokens whose counts and
     /// characteristics are all printed, reading no binding.
     pub fn fixed_token_recipe(&self) -> bool {

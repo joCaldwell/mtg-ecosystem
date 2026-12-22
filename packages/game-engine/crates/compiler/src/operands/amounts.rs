@@ -265,8 +265,9 @@ pub(crate) fn lower_x_binding(
         }
         ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
         // CR 208.3, 202.3: the source's own power, toughness or mana value
-        // as the reading step is performed.
+        // as the reading step is performed; or CR 607.2a: the exiled card's.
         amount @ ast::Amount::Attribute(_) => source_stat(amount)
+            .or_else(|| crate::compose::linked_exile::measured(amount))
             .map(Some)
             .ok_or_else(|| operand("bindings", "attribute")),
         amount @ (ast::Amount::CastCount(_)

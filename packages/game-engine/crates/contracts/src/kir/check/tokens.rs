@@ -43,7 +43,9 @@ impl VerbDesc for Tokens {
                         "token creation needs recipes or a sole copy".into(),
                     ));
                 }
-                walk.player(controller)?;
+                if !walk.linked_owners(controller) {
+                    walk.player(controller)?;
+                }
                 for TokenPart { count, token } in parts {
                     walk.amount(count)?;
                     match token {
@@ -150,6 +152,14 @@ impl VerbDesc for Tokens {
 }
 
 impl Walk<'_, '_> {
+    /// CR 108.3, 111.2, 608.2f: the owners of the linked exiled cards an
+    /// enclosing [`Node::BindObjects`] holds, each creating once. Only a
+    /// creation names them, so no reader of one player meets the group.
+    fn linked_owners(&self, player: &PlayerExpr) -> bool {
+        matches!(player, PlayerExpr::OwnerOf { object: Ref::BoundVar { id } }
+            if self.linked_pool == Some(*id))
+    }
+
     /// CR 508.4: a named defender is a player; "the same as" names an
     /// object whose attack is read.
     pub(super) fn attack_entry(&mut self, attacking: Option<&AttackEntry>) -> Result<(), KirError> {
@@ -241,6 +251,7 @@ impl Walk<'_, '_> {
                 who: Ref::BoundVar { id },
             } if self.player_group == Some(*id) => {}
 
+            player if self.linked_owners(player) => {}
             player if self.supplies_event_player(player) => {}
             // The type check has proved the slot a player target.
             PlayerExpr::Is {

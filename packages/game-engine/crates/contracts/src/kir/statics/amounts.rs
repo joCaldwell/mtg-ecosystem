@@ -354,6 +354,12 @@ pub fn pt_modifier_amount(amount: &Amount) -> bool {
         Amount::History { query } => query.static_read() && !query.counts_arrivals(),
         source @ Amount::CountersOn { .. } => condition_amount(source),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
+        // CR 607.2a, 613.4c, 613.8a: an exiled card's stats read no other
+        // permanent's layer-7 result.
+        Amount::Total {
+            set: SetExpr::LinkedExile { filter },
+            ..
+        } => filter.is_empty(),
         other => counted_amount(other),
     }
 }

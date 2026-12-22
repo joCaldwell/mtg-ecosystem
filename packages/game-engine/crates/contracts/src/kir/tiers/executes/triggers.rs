@@ -338,34 +338,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 chapters.push(program);
             }
         }
-        for node in nodes() {
-            node.each_node(&mut |node| match node {
-                kir::Node::Do(
-                    kir::Verb::ReturnFromLinkedExile
-                    | kir::Verb::Move {
-                        what: kir::SetExpr::LinkedExile { .. },
-                        ..
-                    }
-                    | kir::Verb::CopyCard {
-                        what: kir::SetExpr::LinkedExile { .. },
-                        ..
-                    }
-                    | kir::Verb::Play {
-                        what: kir::SetExpr::LinkedExile { .. },
-                        ..
-                    },
-                )
-                // CR 110.2a: an owner return of the linked cards.
-                | kir::Node::ForEach {
-                    over:
-                        kir::Domain::Objects {
-                            set: kir::SetExpr::LinkedExile { .. },
-                        },
-                    ..
-                } => linked_reads += 1,
-                _ => {}
-            });
-        }
+        linked_reads += nodes().filter(|node| kir::reads_linked_cards(node)).count();
     }
     let conditions = d
         .mana_abilities
@@ -394,7 +367,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
             _ => None,
         })
         .flatten()
-        .filter(|change| matches!(change, kir::Change::AbilitiesOf { .. }))
+        .filter(|change| kir::statics::change_reads_linked(change))
         .count();
     for ability in &d.triggered {
         if let Some(kir::EventPattern::BecomesTapped { object, .. }) = ability.condition.event()

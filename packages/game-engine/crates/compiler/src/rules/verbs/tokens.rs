@@ -1,5 +1,6 @@
 //! "Create tokens" (CR 111).
 use super::*;
+use crate::compose::linked_exile;
 
 /// CR 111.1-111.4, 111.10, 608.2f, 608.2h: the resolving controller, or the
 /// players the step names, create tokens of one exact recipe: a
@@ -21,16 +22,23 @@ pub(super) fn lower(
     }
     let count = amount(cx, count, for_each)?;
     let (token, tapped, attacking) = recipe(cx, token)?;
-    let controller = match who {
-        None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
-        Some(who) => pilot_player(cx, who)?,
-    };
-    Ok(cx.act(Verb::CreateTokens {
+    let create = |controller| Verb::CreateTokens {
         controller,
         parts: vec![kir::TokenPart { count, token }],
         tapped,
         attacking,
-    }))
+    };
+    let controller = match who {
+        None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
+        Some(who) if linked_exile::owner_is_read(who) => {
+            return Ok(Instruction::Kernel {
+                node: linked_exile::owner_acts(cx.vars, create),
+                source_block: cx.source_block,
+            });
+        }
+        Some(who) => pilot_player(cx, who)?,
+    };
+    Ok(cx.act(create(controller)))
 }
 
 /// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target

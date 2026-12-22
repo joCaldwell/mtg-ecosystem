@@ -765,19 +765,15 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
             else {
                 return Err("missing owner binding".into());
             };
-            let [object] = objects.as_slice() else {
-                return Err("expected one owned object".into());
-            };
             // CR 108.3: the card's owner is fixed even if the object leaves
             // during an entry choice. Move membership is checked separately.
-            vec![
-                txn.state
-                    .rules
-                    .cards
-                    .get(&object.card)
-                    .ok_or("missing owned card")?
-                    .owner,
-            ]
+            // CR 608.2f: an owner of several bound cards acts once.
+            let owners = objects
+                .iter()
+                .map(|object| txn.state.rules.cards.get(&object.card).map(|c| c.owner))
+                .collect::<Option<BTreeSet<_>>>()
+                .ok_or("missing owned card")?;
+            txn.apnap_seats().filter(|p| owners.contains(p)).collect()
         }
         PlayerExpr::OwnerOf {
             object: Ref::EventObject { role },
