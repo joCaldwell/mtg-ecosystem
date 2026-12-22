@@ -64,7 +64,8 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   live in a default-closed drawer.
 - **Large windows (Josh, 2026-12-21).** Past 1080p, board cards, hand and preview grow
   with the window; the hand only into height the rows can spare, so no board card shrinks for it:
-  an attackers' row, stacked attachments or a reveal can take that growth back. The
+  stacked attachments or a reveal can take that growth back. Through another player's whole
+  combat the live hand leaves room for an attackers' row, so attackers never resize it (Josh, 2026-12-22). The
   playtester's opening hand is large, with every player's chip, until kept.
 - **Width (Josh, 2026-12-13).** No phones or portrait: both tables need a
   landscape window at least 64rem (1024 px, a medium iPad held sideways).
@@ -118,7 +119,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    error, its last main phase before that) taken as one undo step once the
    player has seen all it can't hold. While rules are on nothing is placed or
    cast by hand. Free-text counters load. Hand-set power/toughness and any other
-   fact the engine can't take are refused, all at once, never guessed.
+   fact the engine can't take are refused, all at once, never guessed. Cards left
+   out and opponents' decks are remembered with that playtest only. The player,
+   never "Fix all", decides that a kept copy becomes a token.
 
 ## Working method
 

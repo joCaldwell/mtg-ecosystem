@@ -182,3 +182,24 @@ test('the totals of a log begun mid-game show their whole label', async ({ page 
   await expect(label).toBeVisible();
   expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test('the hand holds still from the start of an opponent\'s combat as attackers land', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const { publish, last } = await host(page);
+  const width = () => page.getByRole('group', { name: /^Hand, / }).locator('[data-play-card]').first().evaluate((card) => (card as HTMLElement).offsetWidth);
+  const show = (step: 'beginning_combat' | 'declare_attackers', attackers: string[]) => {
+    const next = structuredClone(last().observation);
+    next.view.active = next.view.turn_owner = 1;
+    next.view.turn.step = step;
+    next.view.combat = attackers.map((attacker) => ({ attacker, defender: 0, blocked: false, blockers: [] }));
+    publish(next);
+  };
+  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
+  const grown = await width();
+  show('beginning_combat', []);
+  await expect.poll(width).toBeLessThan(grown);
+  const held = await width();
+  show('declare_attackers', ['g-y2']);
+  await expect(page.getByRole('group', { name: /^Attacking you/ })).toBeVisible();
+  expect(await width()).toBe(held);
+});
