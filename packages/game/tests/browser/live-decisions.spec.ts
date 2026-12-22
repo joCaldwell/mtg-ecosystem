@@ -87,6 +87,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
   if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept', answers: [[1, true]] };
+  if (mode === 'number') read.state.observation.view.choosing = { chooser: 0, member: 0, picks: [], answers: [[1, true]] };
   if (mode === 'aim') read.state.observation.view.stack = hand.slice(1, 3).map(object => (object.zone = { zone: 'stack' } as never, { handle: object.handle, spell: object.handle, controller: 1, cast_complete: true, targets: [] })) as never;
   // Another seat's triggered ability on top of the stack, from a hand object's card.
   // `aimed`: it targets the viewer, so the safety valve stops for it.
@@ -281,6 +282,7 @@ for (const mode of ['opening', 'discard', 'attack', 'block', 'number', 'type', '
   test(`the ${mode} bar shows every control whole and apart`, async ({ page }) => {
     await host(page, mode);
     const bar = page.locator('[data-play-prompt] [data-play-keep], [data-play-opening-prompt] [data-play-keep]');
+    if (mode === 'number') await expect(bar.getByRole('status')).toContainText(/Seat 2 → yes.*3/); // earlier answers, then the host's maximum
     for (const width of [1024, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => bar.evaluate((section) => {

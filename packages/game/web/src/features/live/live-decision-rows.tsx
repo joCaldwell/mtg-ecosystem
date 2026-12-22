@@ -508,7 +508,9 @@ export function useDecisionRow({
   const manyModes = (explanation?.slots?.filter((slot) => slot.mode).length ?? 0) > 1;
   const shownRow = ownRow && mode && !stage.browsed
     ? { ...ownRow, note: mode, steadyNote: manyModes } : ownRow;
-  const row: Row | null = shownRow ? answers && !shownRow.progress && !stage.browsed ? { ...shownRow, progress: answers } : shownRow
+  // A "draw up to N" chooser reads the earlier answers beside its maximum.
+  const row: Row | null = shownRow ? answers && (!shownRow.progress || asked?.shape.shape === 'number') && !stage.browsed
+    ? { ...shownRow, progress: shownRow.progress ? <>{answers} · {shownRow.progress}</> : answers } : shownRow
     : answers && !request && over === null ? { name: sourceName(autopilot.topCard?.face.name) ?? 'Choosing', progress: answers, prompt: waitingTitle(view, chipNames), options: [], commits: [], busy: false } : null;
 
   return { row, refusal, stepNote };
