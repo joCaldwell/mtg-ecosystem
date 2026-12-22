@@ -12,21 +12,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Cond, DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, DamageTo,
-    PlayerExpr, Pred, PreventionAmount, PreventionShield, PreventionSources, Ref,
-    ResolvedPrevention, Scope, StaticRule,
+    Cond, DamageEvent, DamageKindFilter, DamageRecipients, EventChange, PlayerExpr, Pred,
+    PreventionAmount, Ref, ReplacedEvent, Replacement, Scope, StaticRule,
 };
-
-/// CR 609.7a, 615.1: the sources whose damage a resolved prevention
-/// prevents: one announced incarnation, or every source matching `filter`
-/// when the damage would be dealt.
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "sources", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PreventedSources {
-    One { object: ObjectId },
-    Matching { filter: Pred },
-}
+use replacement::{Bindings, Bound};
 
 fn kind_matches(filter: DamageKindFilter, kind: DamageKind) -> bool {
     match filter {
@@ -52,30 +41,21 @@ pub(super) fn static_prevented(
     })
 }
 
-/// CR 614.1a: the replaced amount of one damage event.
-pub(super) fn modified_damage(change: &DamageModification, before: &Quantity) -> Quantity {
-    let mut after = before.clone();
-    match change {
-        DamageModification::Multiply { factor } => after.multiply(factor),
-        DamageModification::Add { amount } => after.add(amount),
-    }
-    after
-}
-
 impl RulesTxn {
-    /// The live static damage rule at `index` of a battlefield permanent's
-    /// static abilities, if its condition holds (CR 604.1, 611.3a).
     #[inline]
     fn damage_rule(ability: &StaticAbility) -> Option<(&StaticRule, Option<&Cond>)> {
         damage_rule(ability)
     }
 
+    /// The live static damage replacement at `index` of a battlefield
+    /// permanent's static abilities, if its condition holds (CR 604.1,
+    /// 611.3a).
     #[inline]
     pub(super) fn live_damage_rule(
         &self,
         source: ObjectId,
         index: u32,
-    ) -> Result<Option<(&Object, &StaticRule)>, String> {
+    ) -> Result<Option<(&Object, &Replacement)>, String> {
         live_damage_rule(self, source, index)
     }
 
@@ -163,10 +143,10 @@ impl RulesTxn {
     /// The `(after, prevented)` pair a matching static damage rule yields.
     #[inline]
     pub(super) fn static_rule_amounts(
-        rule: &StaticRule,
+        change: &EventChange,
         before: &Quantity,
     ) -> Result<(Quantity, Quantity), String> {
-        static_rule_amounts(rule, before)
+        static_rule_amounts(change, before)
     }
 
     /// CR 615.7: the shield's damage this transaction has already used.
@@ -187,29 +167,6 @@ impl RulesTxn {
         resolved_prevention_application(self, tx, d, effect)
     }
 
-    /// CR 615.1, 615.7, 608.2b: the prevention effect a resolving
-    /// instruction creates, or none when its announced target is no longer
-    /// legal. The slot's own domain is the only recipient or source test:
-    /// a legal "any target" is a live player or a battlefield creature,
-    /// planeswalker or battle (CR 115.4, 120.1), and a legal "target
-    /// creature" is a battlefield creature. No rule narrows a shielded
-    /// recipient or a prevented source by card type.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    #[inline]
-    pub(super) fn prevention_kind(
-        &self,
-        frame: &Resolving,
-        prevention: &ResolvedPrevention,
-    ) -> Result<Option<ResolvedEffectKind>, String> {
-        prevention_kind(self, frame, prevention)
-    }
-
-    /// The announced object a prevention effect records handles for.
-    #[inline]
-    pub(super) fn prevention_object(kind: &ResolvedEffectKind) -> Option<ObjectId> {
-        prevention_object(kind)
-    }
-
     /// CR 615.7: committed damage reduces each shield by what it prevented;
     /// a shield reduced to 0 is used up.
     #[inline]
@@ -225,10 +182,12 @@ fn damage_rule(ability: &StaticAbility) -> Option<(&StaticRule, Option<&Cond>)> 
     (ability.functioning_zone == FunctioningZone::Battlefield
         && matches!(
             rule,
-            StaticRule::PreventDamage { .. }
-                | StaticRule::RedirectDamage { .. }
-                | StaticRule::ModifyDamage { .. }
-                | StaticRule::DamageCantBePrevented { .. }
+            StaticRule::Replacement {
+                replacement: Replacement {
+                    event: ReplacedEvent::Damage(_),
+                    ..
+                }
+            } | StaticRule::DamageCantBePrevented { .. }
         ))
     .then_some((rule, condition.as_ref()))
 }
@@ -236,14 +195,14 @@ fn live_damage_rule(
     txn: &RulesTxn,
     source: ObjectId,
     index: u32,
-) -> Result<Option<(&Object, &StaticRule)>, String> {
+) -> Result<Option<(&Object, &Replacement)>, String> {
     let Some(holder) = txn
         .battlefield_static_sources(None)
         .find(|o| o.id == source)
     else {
         return Ok(None);
     };
-    let Some((rule, condition)) = txn
+    let Some((StaticRule::Replacement { replacement }, condition)) = txn
         .copiable_definition(source)?
         .static_abilities
         .get(index as usize)
@@ -253,7 +212,7 @@ fn live_damage_rule(
     };
     Ok(
         (!txn.printed_abilities_lost(source)? && txn.rule_holds(holder, condition)?)
-            .then_some((holder, rule)),
+            .then_some((holder, replacement)),
     )
 }
 fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<(ObjectId, u32, &Object, &StaticRule)>, String> {
@@ -279,14 +238,7 @@ fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
     Ok(txn
         .live_damage_rules()?
         .into_iter()
-        .filter(|(.., rule)| {
-            matches!(
-                rule,
-                StaticRule::PreventDamage { .. }
-                    | StaticRule::RedirectDamage { .. }
-                    | StaticRule::ModifyDamage { .. }
-            )
-        })
+        .filter(|(.., rule)| matches!(rule, StaticRule::Replacement { .. }))
         .map(|(source, ability, ..)| EffectKey::StaticAbility { source, ability })
         .collect())
 }
@@ -393,19 +345,16 @@ fn static_damage_application(
     source: ObjectId,
     ability: u32,
 ) -> Result<(Quantity, Quantity, Option<DamageRecipient>), String> {
-    let (holder, rule) = txn
+    let (holder, replacement) = txn
         .live_damage_rule(source, ability)?
         .ok_or("static damage rule no longer applies")?;
-    let event = match rule {
-        StaticRule::PreventDamage { event, .. }
-        | StaticRule::RedirectDamage { event, .. }
-        | StaticRule::ModifyDamage { event, .. } => event,
-        _ => return Err("not a damage candidate".into()),
+    let ReplacedEvent::Damage(event) = &replacement.event else {
+        return Err("not a damage candidate".into());
     };
     if !txn.damage_event_matches(event, holder, kind, d)? {
         return Err("static damage rule does not match".into());
     }
-    if let StaticRule::RedirectDamage { to, .. } = rule {
+    if let EventChange::Redirect { to } = &replacement.change {
         let recipient = redirect_recipient(to, holder.id, holder.attached_to)
             .ok_or("redirect has no recipient")?;
         // CR 614.9: an impossible redirect has no effect and is not offered.
@@ -418,7 +367,7 @@ fn static_damage_application(
         }
         return Ok((d.amount.clone(), Quantity::zero(), Some(recipient)));
     }
-    let (after, prevented) = RulesTxn::static_rule_amounts(rule, &d.amount)?;
+    let (after, prevented) = RulesTxn::static_rule_amounts(&replacement.change, &d.amount)?;
     Ok((after, prevented, None))
 }
 
@@ -437,12 +386,12 @@ pub(super) fn redirect_recipient(
 }
 
 fn static_rule_amounts(
-    rule: &StaticRule,
+    change: &EventChange,
     before: &Quantity,
 ) -> Result<(Quantity, Quantity), String> {
-    match rule {
-        StaticRule::PreventDamage { prevent, .. } => {
-            let prevented = static_prevented(prevent, before)?;
+    match change {
+        EventChange::Prevent { amount } => {
+            let prevented = static_prevented(amount, before)?;
             if prevented <= Quantity::zero() {
                 return Err("static prevention prevents nothing".into());
             }
@@ -450,9 +399,7 @@ fn static_rule_amounts(
             after.subtract(&prevented);
             Ok((after, prevented))
         }
-        StaticRule::ModifyDamage { change, .. } => {
-            Ok((modified_damage(change, before), Quantity::zero()))
-        }
+        EventChange::Amount { change } => Ok((change.apply(before), Quantity::zero())),
         _ => Err("not a damage candidate".into()),
     }
 }
@@ -469,32 +416,41 @@ fn resolved_prevention_application(
     d: &PreparedDamage,
     effect: &ResolvedEffect,
 ) -> Result<(Quantity, Quantity), String> {
-    let ResolvedEffectKind::PreventDamage {
-        kind,
-        to,
-        by,
+    let ResolvedEffectKind::Replacement {
+        replacement,
+        bound,
         remaining,
-        ..
     } = &effect.kind
     else {
         return Err("not a prevention effect".into());
     };
-    if !kind_matches(*kind, tx.kind)
-        || to
-            .as_ref()
-            .is_some_and(|to| !to.contains(&d.recipient.entity()))
+    let (
+        ReplacedEvent::Damage(event),
+        EventChange::Prevent {
+            amount: PreventionAmount::All,
+        },
+    ) = (&replacement.event, &replacement.change)
+    else {
+        return Err("not a prevention effect".into());
+    };
+    if !kind_matches(event.kind, tx.kind) || !resolved_recipient_matches(event, bound, &d.recipient)
     {
         return Err("prevention does not match".into());
     }
-    let source = match by {
+    let source = match event.by.as_ref().map(|by| (by, by.named())) {
         None => true,
-        Some(PreventedSources::One { object }) => same_incarnation(*object, d.source.object),
-        Some(PreventedSources::Matching { filter }) => txn.damage_fact_matches(
+        Some((_, Some((of, [])))) => matches!(
+            bound.get(of),
+            Some(Bound::One { entity: TargetEntity::Object { object } })
+                if same_incarnation(*object, d.source.object)
+        ),
+        Some((Scope::Matching { filter, .. }, None)) => txn.damage_fact_matches(
             filter,
             effect.origin.controller,
             None,
             &txn.damage_source_appearance(d)?,
         ),
+        Some(_) => return Err("unchecked prevented source".into()),
     };
     if !source {
         return Err("prevention does not apply".into());
@@ -517,88 +473,34 @@ fn resolved_prevention_application(
     after.subtract(&prevented);
     Ok((after, prevented))
 }
-fn prevention_kind(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    prevention: &ResolvedPrevention,
-) -> Result<Option<ResolvedEffectKind>, String> {
-    let entry = txn.entry(frame.stack_id)?;
-    let legal = |slot: u32| frame.legal_targets.get(slot as usize) == Some(&true);
-    let to = match &prevention.to {
-        None => None,
-        Some(DamageTo::Ref {
-            who: Ref::Target { slot },
-        }) => {
-            if !legal(*slot) {
-                return Ok(None);
-            }
-            Some(vec![txn.directed_damage_target(entry, *slot)?])
-        }
-        Some(
-            to @ (DamageTo::Players {
-                players: PlayerExpr::EachPlayer,
-            }
-            | DamageTo::Ref {
-                who: Ref::Controller { .. },
-            }),
-        ) => {
-            let mut seats = match to {
-                DamageTo::Ref { .. } => vec![entry.controller],
-                _ => txn.live_players(),
-            };
-            seats.retain(|player| txn.is_live(*player));
-            seats.sort_unstable();
-            Some(
-                seats
-                    .into_iter()
-                    .map(|player| TargetEntity::Player { player })
-                    .collect(),
-            )
-        }
-        Some(DamageTo::Attacked { .. }) => return Err("attacked prevention recipient".into()),
-        Some(_) => return Err("unaudited shielded recipient".into()),
+/// The entity an installed damage effect's recipients name, if one.
+pub(super) fn bound_recipient(event: &DamageEvent, bound: &Bindings) -> Option<TargetEntity> {
+    let to = event.to.as_ref()?;
+    let of = match (&to.players, &to.permanents) {
+        (Some(PlayerExpr::Is { who }), _) => who,
+        (_, Some(scope)) => scope.named()?.0,
+        _ => return None,
     };
-    let by = match &prevention.by {
-        None => None,
-        Some(PreventionSources::One {
-            object: Ref::Target { slot },
-        }) => {
-            let object = *entry
-                .targets
-                .get(*slot as usize)
-                .ok_or("missing prevented source target")?;
-            if !legal(*slot) {
-                return Ok(None);
-            }
-            Some(PreventedSources::One { object })
-        }
-        Some(PreventionSources::Matching { filter }) => Some(PreventedSources::Matching {
-            filter: filter.clone(),
-        }),
-        Some(_) => return Err("unaudited prevented source".into()),
-    };
-    Ok(Some(ResolvedEffectKind::PreventDamage {
-        kind: prevention.kind,
-        to,
-        by,
-        remaining: match &prevention.shield {
-            PreventionShield::All => None,
-            PreventionShield::Next { amount } => Some(amount.clone()),
-        },
-        after: prevention.after.clone(),
-    }))
+    match bound.get(of)? {
+        Bound::One { entity } => Some(*entity),
+        Bound::Objects { .. } => None,
+    }
 }
-fn prevention_object(kind: &ResolvedEffectKind) -> Option<ObjectId> {
-    match kind {
-        ResolvedEffectKind::PreventDamage {
-            to: Some(recipients),
+
+/// CR 615.1: whether an installed damage effect watches damage to
+/// `recipient`: every player, or the one player or permanent it bound.
+pub(super) fn resolved_recipient_matches(
+    event: &DamageEvent,
+    bound: &Bindings,
+    recipient: &DamageRecipient,
+) -> bool {
+    match &event.to {
+        None => true,
+        Some(DamageRecipients {
+            players: Some(PlayerExpr::EachPlayer),
             ..
-        } if let [TargetEntity::Object { object }] = recipients.as_slice() => Some(*object),
-        ResolvedEffectKind::PreventDamage {
-            by: Some(PreventedSources::One { object }),
-            ..
-        } => Some(*object),
-        _ => None,
+        }) if matches!(recipient, DamageRecipient::Player { .. }) => true,
+        Some(_) => bound_recipient(event, bound) == Some(recipient.entity()),
     }
 }
 fn consume_prevention_shields(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<(), String> {
@@ -629,7 +531,7 @@ fn consume_prevention_shields(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<()
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or("missing applied prevention effect")?;
-        if let ResolvedEffectKind::PreventDamage {
+        if let ResolvedEffectKind::Replacement {
             remaining: Some(remaining),
             ..
         } = &mut effect.kind
@@ -641,7 +543,7 @@ fn consume_prevention_shields(txn: &mut RulesTxn, tx: &DamageGroup) -> Result<()
         }
     }
     txn.rules_mut().effects.retain(|e| {
-        !matches!(&e.kind, ResolvedEffectKind::PreventDamage { remaining: Some(r), .. }
+        !matches!(&e.kind, ResolvedEffectKind::Replacement { remaining: Some(r), .. }
                 if *r == Quantity::zero())
     });
     Ok(())

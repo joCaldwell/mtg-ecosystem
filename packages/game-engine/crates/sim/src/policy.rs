@@ -685,9 +685,17 @@ impl Strategy<'_> {
                                 matches!(
                                     &a.effect,
                                     mtg_contracts::kir::StaticEffect::Rule {
-                                        rule: mtg_contracts::kir::StaticRule::ModifyQuantity {
-                                            change: mtg_contracts::QuantityModification::Add { .. },
-                                            ..
+                                        rule: mtg_contracts::kir::StaticRule::Replacement {
+                                            replacement: mtg_contracts::kir::Replacement {
+                                                change: mtg_contracts::kir::EventChange::Amount {
+                                                    change: mtg_contracts::QuantityModification::Add { .. },
+                                                },
+                                                event: mtg_contracts::kir::ReplacedEvent::DrawCard { .. }
+                                                    | mtg_contracts::kir::ReplacedEvent::GainLife { .. }
+                                                    | mtg_contracts::kir::ReplacedEvent::PutCounters { .. }
+                                                    | mtg_contracts::kir::ReplacedEvent::ProduceMana,
+                                                ..
+                                            },
                                         },
                                         ..
                                     }

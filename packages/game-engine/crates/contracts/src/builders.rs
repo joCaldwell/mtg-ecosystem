@@ -712,13 +712,17 @@ impl StaticAbility {
             functioning_zone: FunctioningZone::Hand,
             effect: kir::StaticEffect::Rule {
                 rule: kir::StaticRule::Replacement {
-                    effect: kir::ReplacementRule::Move {
-                        affects: kir::Scope::Source,
-                        from: None,
-                        to: kir::ZoneExpr::Graveyards,
-                        instead: kir::Destination::exile(),
-                        cause: Some(kir::MoveCause::Discard),
-                    },
+                    replacement: kir::Replacement::each(
+                        kir::ReplacedEvent::Move {
+                            object: kir::Scope::Source,
+                            from: None,
+                            to: kir::ZoneExpr::Graveyards,
+                            cause: Some(kir::MoveCause::Discard),
+                        },
+                        kir::EventChange::Destination {
+                            to: kir::Destination::exile(),
+                        },
+                    ),
                 },
                 condition: None,
             },
@@ -730,21 +734,37 @@ impl StaticAbility {
     pub fn umbra_armor() -> Self {
         Self::destruction_replacement(
             kir::Scope::attached(kir::Pred(vec![])),
-            kir::DestroyedInstead::DestroySource,
+            kir::EventChange::Survive {
+                tap: false,
+                leave_combat: false,
+                destroy: Some(kir::Ref::Source),
+                regeneration: false,
+            },
         )
     }
 
     /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
     pub fn static_regeneration() -> Self {
-        Self::destruction_replacement(kir::Scope::Source, kir::DestroyedInstead::Regenerate)
+        Self::destruction_replacement(
+            kir::Scope::Source,
+            kir::EventChange::Survive {
+                tap: true,
+                leave_combat: true,
+                destroy: None,
+                regeneration: true,
+            },
+        )
     }
 
-    fn destruction_replacement(affects: kir::Scope, instead: kir::DestroyedInstead) -> Self {
+    fn destruction_replacement(object: kir::Scope, change: kir::EventChange) -> Self {
         Self {
             functioning_zone: FunctioningZone::Battlefield,
             effect: kir::StaticEffect::Rule {
                 rule: kir::StaticRule::Replacement {
-                    effect: kir::ReplacementRule::Destroyed { affects, instead },
+                    replacement: kir::Replacement::each(
+                        kir::ReplacedEvent::Destroy { object },
+                        change,
+                    ),
                 },
                 condition: None,
             },

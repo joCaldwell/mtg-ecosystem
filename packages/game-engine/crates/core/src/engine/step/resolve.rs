@@ -112,9 +112,9 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
             let departed = match movement.destination {
                 Zone::Battlefield => true,
                 Zone::Exile => movement.redirect.as_ref().is_some_and(|redirect| {
-                    redirect
-                        .applied
-                        .contains(&MoveReplacementKey::Rebound { stack: id })
+                    redirect.applied.contains(&ReplacementKey::Rule {
+                        rule: MoveRule::Rebound { stack: id },
+                    })
                 }),
                 _ => false,
             };

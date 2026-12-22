@@ -23,8 +23,7 @@ pub(in crate::engine) struct TokenRow {
 }
 
 struct TokenRule<'a> {
-    key: ReplacementKey,
-    controller: PlayerId,
+    live: LiveReplacement<'a>,
     tokens: &'a [Atom],
     change: &'a TokenChange,
 }
@@ -42,25 +41,30 @@ struct Row {
 }
 
 fn live_token_rules(txn: &RulesTxn) -> Result<Vec<TokenRule<'_>>, String> {
-    Ok(live_rules(txn, |rule| match rule {
-        StaticRule::ModifyTokens { tokens, change, .. } => Some((tokens, change)),
-        _ => None,
+    live_replacements(txn, |event| {
+        matches!(event, ReplacedEvent::CreateTokens { .. })
     })?
     .into_iter()
-    .map(|(key, controller, (tokens, change))| TokenRule {
-        key,
-        controller,
-        tokens,
-        change,
-    })
-    .collect())
+    .map(
+        |live| match (&live.replacement.event, &live.replacement.change) {
+            (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
+                Ok(TokenRule {
+                    live,
+                    tokens,
+                    change,
+                })
+            }
+            _ => Err("a token replacement changes its tokens".into()),
+        },
+    )
+    .collect()
 }
 
 /// The live token replacement instances, which a saved order may name.
 pub(super) fn live_token_keys(txn: &RulesTxn) -> Result<Vec<ReplacementKey>, String> {
     Ok(live_token_rules(txn)?
         .into_iter()
-        .map(|rule| rule.key)
+        .map(|rule| rule.live.key)
         .collect())
 }
 
@@ -214,7 +218,7 @@ fn settle_creator(
         // (CR 614.16) always applies.
         let mut eligible = vec![];
         for rule in rules {
-            if rule.controller != creator || applied.contains(&rule.key) {
+            if rule.live.controller != creator || applied.contains(&rule.live.key) {
                 continue;
             }
             for row in rows.iter().filter(|row| row.controller == creator) {
@@ -231,7 +235,7 @@ fn settle_creator(
         let chosen = next_replacement(
             eligible,
             &applied,
-            |rule| rule.key,
+            |rule| rule.live.key,
             |eligible| {
                 let mut commuting = true;
                 for (i, a) in eligible.iter().enumerate() {
@@ -249,7 +253,7 @@ fn settle_creator(
                     choice: ReplacementChoice::Order {
                         detail: QuantityOrder::Tokens,
                         applied: applied.clone(),
-                        offered: eligible.iter().map(|rule| rule.key).collect(),
+                        offered: eligible.iter().map(|rule| rule.live.key).collect(),
                     },
                 };
                 let ReplacementAnswer::Order { key } = txn.replacement_answer(request)? else {
@@ -257,7 +261,7 @@ fn settle_creator(
                 };
                 eligible
                     .iter()
-                    .position(|rule| rule.key == key)
+                    .position(|rule| rule.live.key == key)
                     .ok_or_else(|| "replacement answer outside its offer".into())
             },
         )?;
@@ -270,6 +274,12 @@ fn settle_creator(
                 matching.push(index);
             }
         }
+        let LiveReplacement {
+            key,
+            source,
+            ability,
+            ..
+        } = chosen.live;
         match chosen.change {
             TokenChange::Multiply { factor } => {
                 for &index in &matching {
@@ -277,7 +287,7 @@ fn settle_creator(
                 }
             }
             TokenChange::Substitute { recipe } => {
-                let replaced_by = Some(txn.static_origin(chosen.key.source, chosen.key.ability)?.0);
+                let replaced_by = Some(txn.static_origin(source, ability)?.0);
                 for &index in &matching {
                     rows[index].spec = TokenCreationSpec::Recipe {
                         token: recipe.clone(),
@@ -311,10 +321,10 @@ fn settle_creator(
                     count,
                     tapped: false,
                     attacking: None,
-                    replaced_by: Some(txn.static_origin(chosen.key.source, chosen.key.ability)?.0),
+                    replaced_by: Some(txn.static_origin(source, ability)?.0),
                 });
             }
         }
-        applied.push(chosen.key);
+        applied.push(key);
     }
 }

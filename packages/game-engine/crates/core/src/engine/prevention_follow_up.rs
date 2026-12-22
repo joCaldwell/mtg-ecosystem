@@ -7,7 +7,9 @@
 //! which commute, so no ordering choice exists.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{CounterPart, Node, Ref, SetExpr, StaticRule, Verb};
+use mtg_contracts::kir::{
+    CounterPart, EventChange, Node, Ref, ReplacedEvent, Replacement, SetExpr, Verb,
+};
 
 /// One effect's follow-up for one damage event, read before the event
 /// consumes its shields.
@@ -62,16 +64,19 @@ fn prevention_follow_ups(
                     .iter()
                     .find(|e| e.id == id)
                     .ok_or("missing applied prevention effect")?;
-                let ResolvedEffectKind::PreventDamage {
-                    to,
-                    after: Some(body),
-                    ..
+                let ResolvedEffectKind::Replacement {
+                    replacement, bound, ..
                 } = &effect.kind
                 else {
                     continue;
                 };
-                let recipient = match to.as_deref() {
-                    Some([TargetEntity::Object { object }]) => Some(*object),
+                let (ReplacedEvent::Damage(event), Some(body)) =
+                    (&replacement.event, &replacement.then)
+                else {
+                    continue;
+                };
+                let recipient = match damage_rules::bound_recipient(event, bound) {
+                    Some(TargetEntity::Object { object }) => Some(object),
                     _ => None,
                 };
                 FollowUp {
@@ -86,8 +91,10 @@ fn prevention_follow_ups(
             EffectKey::StaticAbility { source, ability } => {
                 let Some((
                     holder,
-                    StaticRule::PreventDamage {
-                        after: Some(body), ..
+                    Replacement {
+                        change: EventChange::Prevent { .. },
+                        then: Some(body),
+                        ..
                     },
                 )) = txn.live_damage_rule(source, ability)?
                 else {
