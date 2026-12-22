@@ -1,4 +1,4 @@
-import { heldSinceTurnBegan } from "@mtg-ecosystem/deck-builder/playtest";
+import { FACE_DOWN_COPY, heldSinceTurnBegan } from "@mtg-ecosystem/deck-builder/playtest";
 import type { BoardStart, KnownToken, Opponents, PlaytestView, TableCard, TableObject, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
 
@@ -6,12 +6,12 @@ import { faceOf } from "../../domain/table.ts";
 // `BoardStart`). Every field is what the playtest recorded; a fact with no
 // field goes in `unexplained`, and one the table doesn't know is sent as
 // unknown, so the engine refuses it and the player settles it.
-type Session = Pick<PlaytestView["session"], "frame" | "cards">;
-type Frame = Session["frame"];
-type Playing = Exclude<BoardStart["seats"][number], string>["playing"];
-type Card = Playing["hand"][number];
-type Permanent = BoardStart["battlefield"][number];
-type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
+export type Session = Pick<PlaytestView["session"], "frame" | "cards">;
+export type Frame = Session["frame"];
+export type Playing = Exclude<BoardStart["seats"][number], string>["playing"];
+export type Card = Playing["hand"][number];
+export type Permanent = BoardStart["battlefield"][number];
+export type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
 type Fact = BoardStart["unexplained"][number];
 export type FaceDownKind = Exclude<NonNullable<Permanent["face_down"]>, "unknown">;
 /** What a card remembers being chosen as it entered, or that nothing was; the engine never asks for a player. */
@@ -48,16 +48,20 @@ const WASTES = "05d24b0c-904a-46b6-b42a-96a4d91a0dd4";
 /** Handles of the Wastes added to a seat with no library; the board carries
  * the mark, so the game's end can take them out again. */
 export const ADDED_WASTES = "added-wastes:";
+/** Handles of a dealt deck's cards; the deck's id comes back with them, so a
+ * seat keeps the deck it played. `round` tells two deals of one deck apart. */
+export const dealtHandle = (seat: number, deck: number, round: number, n: number) => `dealt:${seat}:${deck}:${round}:${n}`;
+export const dealtDeck = (handle: string) => Number(/^dealt:\d+:(\d+):/.exec(handle)?.[1] ?? 0);
 /** The engine's most makers, and keywords, a token may send. */
 const TOKEN_LIST = 16;
 /** The engine's most cards one player owns (`OWNED_LIMIT`). */
 const OWNED_LIMIT = 100;
 
-const STEPS: Record<Frame["phase"], BoardStart["step"]> = {
+export const STEPS: Record<Frame["phase"], BoardStart["step"]> = {
   untap: "untap", upkeep: "upkeep", draw: "draw", main: "precombat_main", combat: "beginning_combat", main2: "postcombat_main", end: "end",
 };
 /** The engine's counter names (`CounterKind::printed`) for the table's keys. */
-const COUNTERS: Record<string, string> = { p1p1: "+1/+1", m1m1: "-1/-1" };
+export const COUNTERS: Record<string, string> = { p1p1: "+1/+1", m1m1: "-1/-1" };
 export const engineCounter = (key: string) => Object.hasOwn(COUNTERS, key) ? COUNTERS[key]! : key;
 const TYPES: readonly string[] = ["land", "creature", "instant", "sorcery", "enchantment", "artifact", "planeswalker", "kindred"] satisfies Token["types"];
 
@@ -90,7 +94,7 @@ export const hasType = (card: TableCard, type: string) => [card, ...card.faces].
 /** A catalog token's facts. `keywords` are absent for a two-faced token, whose
  * front they can't vouch for; the engine then reads the text, which is always
  * known and so never null. */
-function tokenFacts(token: KnownToken): Token {
+export function tokenFacts(token: KnownToken): Token {
   const front = (text: string) => text.split(" // ")[0]!;
   const [types = "", subtypes = ""] = front(token.type_line).split(" — ");
   const words = types.split(" "), twoFaced = token.oracle_text.includes("\n//\n");
@@ -107,24 +111,34 @@ function tokenFacts(token: KnownToken): Token {
     makers: token.makers.slice(0, TOKEN_LIST),
   };
 }
+/** A token kept from a rules game that no catalog has, with the facts that game gave. */
+function madeFacts(card: TableCard): Token | null {
+  if (!card.made) return null;
+  const { colors, keywords, makers, text_unknown } = card.made, { oracle_id, name, type_line = "", oracle_text = "", power = null, toughness = null, image_normal = null } = card;
+  const facts = tokenFacts({ oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords: keywords as string[], image_normal, makers });
+  return text_unknown ? { ...facts, text: null } : facts;
+}
 /** A copy of a face-down permanent: a nameless 2/2 (CR 707.2, 708.2a). */
 const NAMELESS: Token = { name: "", legendary: false, snow: false, types: ["creature"], subtypes: [], colors: [], power: "2", toughness: "2", keywords: [], text: "", makers: [] };
-const FACE_DOWN_COPY = "playtest:face-down-copy";
 /** An effect no permanent or player in this game carries: it named none, or
  * those it named left. One on cards left out of this game goes with them. */
 export function looseEffect(f: Frame, choices: BoardChoices, { cards, seats }: NonNullable<Frame["effects"]>[number]): boolean {
   if (seats.some((seat) => liveSeats(f).includes(seat)) || cards.some((id) => f.zones.battlefield.includes(id) && !choices.removed.has(id))) return false;
   return !cards.length || !cards.every((id) => choices.removed.has(id));
 }
-/** The answer picked for a permanent, while it still fits: the engine refuses
- * one on a card that asks nothing, as a face-down or turned one may not. */
+/** The answer picked for a permanent, or else kept from the last rules game,
+ * while it still fits: the engine refuses one on a card that asks nothing, as a
+ * face-down or turned one may not. */
 export function rememberedBy(f: Frame, { remembered }: BoardChoices, id: string): Remembered | null {
-  const obj = f.objects[id], pick = remembered[id];
+  const obj = f.objects[id], pick = remembered[id] ?? obj?.remembered;
   return obj && pick && f.zones.battlefield.includes(id) && !obj.face_down && obj.face === pick.face ? pick.answer : null;
 }
 /** The tokens whose facts a board needs: any it does not name is a copy. */
-export const tokenIds = (f: Frame): string[] =>
-  [...new Set(f.zones.battlefield.flatMap((id) => f.objects[id]!.token && f.objects[id]!.oracle_id !== FACE_DOWN_COPY ? [f.objects[id]!.oracle_id] : []))].sort();
+export const tokenIds = ({ frame: f, cards }: Session): string[] =>
+  [...new Set(f.zones.battlefield.flatMap((id) => {
+    const { token, oracle_id } = f.objects[id]!;
+    return token && oracle_id !== FACE_DOWN_COPY.oracle_id && !cards[oracle_id]?.made ? [oracle_id] : [];
+  }))].sort();
 
 /** `tokens`: the catalog's facts for `tokenIds`, their best makers first. */
 export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
@@ -157,9 +171,9 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
   function kind(obj: TableObject): Permanent["kind"] {
     const { oracle_id } = obj;
     if (!obj.token || choices.printed.has(obj.id) || dealtOut.has(obj.id)) return { card: { oracle_id } };
-    if (oracle_id === FACE_DOWN_COPY) return { token: NAMELESS };
-    const known = Object.hasOwn(tokens, oracle_id) ? tokens[oracle_id]! : null;
-    return known ? { token: tokenFacts(known) }
+    if (oracle_id === FACE_DOWN_COPY.oracle_id) return { token: NAMELESS };
+    const known = Object.hasOwn(tokens, oracle_id) ? tokenFacts(tokens[oracle_id]!) : madeFacts(cards[oracle_id]!);
+    return known ? { token: known }
       : { copy: { of: { card: { oracle_id } }, card: null } };
   }
   function permanent(id: string): Permanent {

@@ -1125,6 +1125,45 @@
       ],
       "type": "object"
     },
+    "BoardComponentOutbound": {
+      "additionalProperties": false,
+      "description": "A card or token a permanent's topmost one covers.",
+      "properties": {
+        "back_face": {
+          "type": "boolean"
+        },
+        "face_down": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardFaceDown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handle": {
+          "$ref": "#/$defs/BoardHandle"
+        },
+        "kind": {
+          "$ref": "#/$defs/BoardPermanentKindOutbound"
+        },
+        "owner": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "handle",
+        "kind",
+        "owner",
+        "back_face",
+        "face_down"
+      ],
+      "type": "object"
+    },
     "BoardCopyOf": {
       "oneOf": [
         {
@@ -1721,6 +1760,13 @@
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKindOutbound"
+        },
+        "merged": {
+          "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
+          "items": {
+            "$ref": "#/$defs/BoardComponentOutbound"
+          },
+          "type": "array"
         },
         "monstrous": {
           "description": "`None`: the sender does not know.",
@@ -4715,16 +4761,6 @@
         {
           "const": "copied_values",
           "description": "It is not quite what it copies, or stops being a copy.",
-          "type": "string"
-        },
-        {
-          "const": "merged_cards",
-          "description": "CR 731.2: a card under the one listed.",
-          "type": "string"
-        },
-        {
-          "const": "commander_record",
-          "description": "The casts and damage of a commander that is under another card.",
           "type": "string"
         },
         {

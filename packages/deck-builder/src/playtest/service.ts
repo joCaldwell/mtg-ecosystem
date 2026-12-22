@@ -15,6 +15,8 @@ import { applyChange, bump } from "./change.ts";
 import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
 import {
   actionSchema,
+  FACE_DOWN_COPY,
+  MADE_TOKEN,
   newGameFrame,
   MAX_OPPONENTS,
   UNREADABLE,
@@ -36,6 +38,7 @@ export type {
   PlayerState,
   Opponent,
   Opening,
+  RememberedChoice,
   PlayerCounter,
   CounterKind,
   DayNight,
@@ -295,6 +298,10 @@ export function changePlaytest(
     // A new game is dealt from the deck as it is saved now, seated as a
     // fresh start seats it.
     const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
+    if (action.type === "board")
+      for (const { oracle_id } of Object.values(action.frame.objects))
+        if (oracle_id === FACE_DOWN_COPY.oracle_id) s.cards[oracle_id] ??= structuredClone(FACE_DOWN_COPY);
+        else if (!MADE_TOKEN.test(oracle_id)) s.cards[oracle_id] ??= tokenSource(db, actor, oracle_id);
     const changed = applyChange(
       s,
       action,
@@ -311,6 +318,12 @@ export function changePlaytest(
         checkFrame(s, s.frame);
       } catch {
         throw new ServiceError(UNREADABLE, 422);
+      }
+    if (action.type === "board")
+      try {
+        checkFrame(s, s.frame);
+      } catch {
+        throw new ServiceError("That board does not hold together");
       }
     if (own) s.deck_name = own.deck.name;
     // The count is the player's choice for the next game, even when it seats no one.

@@ -37,6 +37,10 @@ export interface TableCard extends CardFace {
   image_back?: string | null;
   oracle_id: string;
   faces: CardFace[];
+  /** A token a rules game made that no catalog token matches (`playtest:token:…`):
+   * what a card alone doesn't say. `text` marks rules text the game couldn't
+   * give. */
+  made?: { colors: ManaColor[]; keywords: string[] | null; makers: string[]; text_unknown?: true };
 }
 /** One table object. The fields an engine import would need (zone, owner,
  * controller, tapped, face, face-down, when it entered, counter kinds,
@@ -141,7 +145,19 @@ export interface TableObject {
   /** Marked monstrous by hand (CR 701.37b). Absent unless monstrous, and only
    * on the battlefield. */
   monstrous?: true;
+  /** What a rules game knew was chosen as it entered, and the face that asked
+   * (CR 614.12a), so the next one isn't told again. Recorded, never enforced;
+   * only on the battlefield. */
+  remembered?: { answer: RememberedChoice; face: number };
 }
+/** A choice made as a permanent entered, in the rules engine's own words. */
+const rememberedChoice = z.union([
+  z.literal("nothing"),
+  z.object({ chosen: z.literal("color"), color: z.enum(["W", "U", "B", "R", "G"]) }).strict(),
+  z.object({ chosen: z.literal("creature_type"), kind: z.string().min(1).max(60) }).strict(),
+  z.object({ chosen: z.literal("anchor"), word: z.string().min(1).max(60) }).strict(),
+]);
+export type RememberedChoice = z.infer<typeof rememberedChoice>;
 export type StackTarget = { id: string } | { seat: number };
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -248,6 +264,8 @@ export const FACE_DOWN_COPY: TableCard = {
   image_back: null,
   faces: [],
 };
+/** The ids of tokens a rules game made that no catalog has (`TableCard.made`). */
+export const MADE_TOKEN = /^playtest:token:[0-9a-f-]{36}$/;
 /** A counter's value, reading only the map's own keys, so names such as
  * "constructor" are ordinary counters. */
 export function counterValue(counters: Record<string, number>, key: string): number {
@@ -333,7 +351,7 @@ export const LOG_KINDS = [
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
-  "x", "cost", "fuse", "goad", "monstrous", "merge", "split",
+  "x", "cost", "fuse", "goad", "monstrous", "merge", "split", "board",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -651,6 +669,9 @@ export const actionSchema = z.discriminatedUnion("type", [
   /** `by`: the player who goaded them. */
   z.object({ type: z.literal("goad"), ids, by: seat, goaded: z.boolean() }),
   z.object({ type: z.literal("monstrous"), ids, monstrous: z.boolean() }),
+  /** The board a rules game ended on, in place of this one. The service checks
+   * it and loads the cards it names; `made` are tokens no catalog has. */
+  z.object({ type: z.literal("board"), frame: z.lazy(() => boardSchema), made: z.array(z.lazy(() => cardSchema.extend({ oracle_id: z.string().regex(MADE_TOKEN) }))).max(300) }),
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
@@ -860,6 +881,7 @@ function unfield(obj: TableObject) {
   delete obj.locked;
   delete obj.goaded;
   delete obj.monstrous;
+  delete obj.remembered;
   obj.attached_to = null;
   delete obj.attached_player;
   // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
@@ -1483,6 +1505,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Only battlefield permanents are goaded");
       const changed = action.ids.filter((id) => setGoaded(object(f, id), action.by, action.goaded));
       log.push(...byVisibility(f, changed, unknown, { kind: "goad", on: action.goaded, ...(action.by ? { seat: action.by } : {}) }));
+      break;
+    }
+    case "board": {
+      for (const card of action.made) session.cards[card.oracle_id] = card;
+      delete f.lands_played;
+      delete f.effects;
+      // A game runs from a kept hand, and holds no day or night.
+      Object.assign(f, action.frame, { day_night: "neither", fired: { untap: true, draw: true }, opening: { ...f.opening, stage: "playing", bottom: [] } });
+      log.push({ kind: "board" });
       break;
     }
     case "monstrous": {
@@ -2162,6 +2193,7 @@ const objectSchema = z.object({
   fused: z.literal(true).optional(),
   goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
   monstrous: z.literal(true).optional(),
+  remembered: z.object({ answer: rememberedChoice, face: z.number().int().min(0).max(20) }).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -2268,6 +2300,17 @@ export const frameSchema = z.object({
     tone: z.enum(["good", "bad", "neutral"]),
   })).min(1).max(1000).optional(),
 });
+const boardSchema = frameSchema.pick({ objects: true, zones: true, life: true, player: true, opponents: true, turn: true, active: true, phase: true, lands_played: true, effects: true });
+const cardSchema = faceSchema.extend({
+  oracle_id: z.string(),
+  emblem: z.boolean().optional(),
+  faces: z.array(faceSchema),
+  image_small: z.string().nullable().optional(),
+  image_normal: z.string().nullable().optional(),
+  image_art_crop: z.string().nullable().optional(),
+  image_back: z.string().nullable().optional(),
+  made: z.object({ colors: z.array(z.enum(MANA_COLORS)).max(6), keywords: z.array(z.string()).max(100).nullable(), makers: z.array(z.string()).max(100), text_unknown: z.literal(true).optional() }).optional(),
+});
 const logSchema = z.object({
   step: z.number().int().min(1),
   turn: z.number().int().min(0),
@@ -2298,18 +2341,7 @@ export const sessionSchema = z.object({
   deck_revision: z.number().int().min(0),
   version: z.number().int().min(0),
   updated_at: z.string(),
-  cards: z.record(
-    z.string(),
-    faceSchema.extend({
-      oracle_id: z.string(),
-      emblem: z.boolean().optional(),
-      faces: z.array(faceSchema),
-      image_small: z.string().nullable().optional(),
-      image_normal: z.string().nullable().optional(),
-      image_art_crop: z.string().nullable().optional(),
-      image_back: z.string().nullable().optional(),
-    }),
-  ),
+  cards: z.record(z.string(), cardSchema),
   frame: frameSchema,
   past: z.array(historyStepSchema).max(100),
   future: z.array(historyStepSchema).max(100),
