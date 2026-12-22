@@ -136,20 +136,20 @@ impl RulesTxn {
         &self,
         frame: &Resolving,
         task: Option<&crate::engine::kir::Task>,
-        rule: &mtg_contracts::kir::ReplacementRule,
+        replacement: &mtg_contracts::kir::Replacement,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        instruction_replacement(self, frame, task, rule)
+        crate::engine::replacement::installed(self, frame, task, replacement)
     }
 
     #[inline]
     pub(in crate::engine) fn install_replacement(
         &mut self,
         frame: Resolving,
-        rule: &mtg_contracts::kir::ReplacementRule,
+        replacement: &mtg_contracts::kir::Replacement,
         until: &Until,
         source_block: u32,
     ) -> Result<(), String> {
-        install_replacement(self, frame, rule, until, source_block)
+        install_replacement(self, frame, replacement, until, source_block)
     }
 
     #[inline]
@@ -841,76 +841,14 @@ fn live_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .collect()
 }
 
-fn instruction_replacement(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    task: Option<&crate::engine::kir::Task>,
-    rule: &mtg_contracts::kir::ReplacementRule,
-) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::ReplacementRule;
-    match rule {
-        ReplacementRule::Damage { prevention } => txn.prevention_kind(frame, prevention),
-        ReplacementRule::Destruction { what } => Ok(txn
-            .regeneration_target(frame, what)?
-            .map(|target| ResolvedEffectKind::RegenerationShield { target })),
-        ReplacementRule::Destroyed { .. } => {
-            Err("only a printed static ability replaces destructions".into())
-        }
-        ReplacementRule::Move {
-            from, to, instead, ..
-        } => {
-            let affects = match rule
-                .battlefield_exile_subject()
-                .ok_or("unchecked move replacement")?
-            {
-                MoveSubject::Target { target } => {
-                    let slot = target as usize;
-                    if frame.legal_targets.get(slot) != Some(&true) {
-                        return Ok(None);
-                    }
-                    let target = *txn
-                        .bound_object_target(txn.entry(frame.stack_id)?, slot)
-                        .ok_or("missing move replacement target")?;
-                    if !txn
-                        .current(target)
-                        .is_ok_and(Object::present_on_battlefield)
-                    {
-                        return Ok(None);
-                    }
-                    MoveSubject::Target { target }
-                }
-                MoveSubject::Matching { filter } => MoveSubject::Matching { filter },
-                MoveSubject::Captured {
-                    objects: step,
-                    filter,
-                } => {
-                    // CR 120.8, 400.7: actual damage after prevention, never
-                    // the intended recipients or their later incarnations.
-                    let objects = txn.step_objects(task.ok_or("missing damage sequence")?, step)?;
-                    if objects.is_empty() {
-                        return Ok(None);
-                    }
-                    MoveSubject::Captured { objects, filter }
-                }
-            };
-            Ok(Some(ResolvedEffectKind::MoveReplacement {
-                affects,
-                from: from.clone(),
-                to: to.clone(),
-                instead: instead.clone(),
-            }))
-        }
-    }
-}
-
 fn install_replacement(
     txn: &mut RulesTxn,
     frame: Resolving,
-    rule: &mtg_contracts::kir::ReplacementRule,
+    replacement: &mtg_contracts::kir::Replacement,
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    match txn.instruction_replacement(&frame, None, rule)? {
+    match txn.instruction_replacement(&frame, None, replacement)? {
         Some(kind) => txn.commit_resolved_effect(frame, kind, until, source_block),
         None => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
     }

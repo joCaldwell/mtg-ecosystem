@@ -508,7 +508,7 @@ fn damage_application(
                 .find(|e| e.id == *id)
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
-                ResolvedEffectKind::PreventDamage { .. } => {
+                ResolvedEffectKind::Replacement { .. } => {
                     txn.resolved_prevention_application(tx, d, effect)?
                 }
 
@@ -661,7 +661,7 @@ fn automatic_damage_pair(txn: &RulesTxn, pairs: &[DamageEffectCandidate]) -> boo
             e.id == id
                 && matches!(
                     e.kind,
-                    ResolvedEffectKind::PreventDamage {
+                    ResolvedEffectKind::Replacement {
                         remaining: Some(_),
                         ..
                     }
@@ -785,13 +785,14 @@ fn apply_effect_event(
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
-                    kind @ (ResolvedEffectKind::RegenerationShield { .. }
-                    | ResolvedEffectKind::MoveReplacement { .. }
-                    | ResolvedEffectKind::PreventDamage { .. }),
+                    kernel!(InstallReplacement { replacement, until: Until::EndOfTurn } @ source_block),
+                    kind @ ResolvedEffectKind::Replacement { .. },
                 ) => {
                     *source_block == effect.origin.source_block
-                        && txn.instruction_replacement(frame, member, rule)?.as_ref() == Some(kind)
+                        && txn
+                            .instruction_replacement(frame, member, replacement)?
+                            .as_ref()
+                            == Some(kind)
                 }
                 (
                     Instruction::Kernel {

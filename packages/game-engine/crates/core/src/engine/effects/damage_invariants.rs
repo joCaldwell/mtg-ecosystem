@@ -896,11 +896,16 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     .find(|e| e.id == *id)
                     .ok_or("missing applied resolved effect")?;
                 match &e.kind {
-                    ResolvedEffectKind::PreventDamage { to, remaining, .. } => {
-                        if to
-                            .as_ref()
-                            .is_some_and(|to| !to.contains(&d.recipient.entity()))
-                        {
+                    ResolvedEffectKind::Replacement {
+                        replacement,
+                        bound,
+                        remaining,
+                    } => {
+                        let mtg_contracts::kir::ReplacedEvent::Damage(event) = &replacement.event
+                        else {
+                            return Err("applied effect wrong domain".into());
+                        };
+                        if !damage_rules::resolved_recipient_matches(event, bound, &d.recipient) {
                             return Err("resolved damage effect names another recipient".into());
                         }
                         // CR 615.7: the shield's value before this
@@ -944,14 +949,17 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 // CR 712.15: the face the holder had up when its
                 // ability applied, even after it departed (CR 800.4a).
                 let definition = txn.fact_definition(holder)?;
-                let Some(StaticEffect::Rule { rule, .. }) = definition
+                let Some(StaticEffect::Rule {
+                    rule: StaticRule::Replacement { replacement },
+                    ..
+                }) = definition
                     .static_abilities
                     .get(*ability as usize)
                     .map(|a| &a.effect)
                 else {
                     return Err("static damage prefix names no rule".into());
                 };
-                if let mtg_contracts::kir::StaticRule::RedirectDamage { to, .. } = rule {
+                if let EventChange::Redirect { to } = &replacement.change {
                     let destination =
                         damage_rules::redirect_recipient(to, holder.object, holder.attached_to)
                             .ok_or("redirect prefix has no destination")?;
@@ -977,7 +985,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     redirected = Some(destination);
                     (a.before.clone(), Quantity::zero())
                 } else {
-                    RulesTxn::static_rule_amounts(rule, &a.before)?
+                    RulesTxn::static_rule_amounts(&replacement.change, &a.before)?
                 }
             }
         };

@@ -11,8 +11,8 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, Change, EventPattern, GrantedAbility, Pred, ProducedType, QuantityEvent, Ref,
-    StaticEffect, StaticRule, Verb, ZoneExpr,
+    Atom, Change, EventChange, EventPattern, GrantedAbility, Pred, ProducedType, Ref,
+    ReplacedEvent, Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
@@ -1020,9 +1020,16 @@ fn mana_factor(effect: &StaticEffect) -> Option<&Quantity> {
     match effect {
         StaticEffect::Rule {
             rule:
-                StaticRule::ModifyQuantity {
-                    event: QuantityEvent::ProduceMana,
-                    change: QuantityModification::Multiply { factor },
+                StaticRule::Replacement {
+                    replacement:
+                        Replacement {
+                            event: ReplacedEvent::ProduceMana,
+                            change:
+                                EventChange::Amount {
+                                    change: QuantityModification::Multiply { factor },
+                                },
+                            ..
+                        },
                 },
             condition: None,
         } => Some(factor),

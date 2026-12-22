@@ -98,13 +98,35 @@ pub struct Origin {
     pub term: Option<u32>,
 }
 
-/// One applied replacement instance (CR 614.5, 616.1): a static ability of
-/// one permanent, so two copies of a static ability are distinct instances.
+/// One replacement instance (CR 614.5, 616.1). Two copies of a static ability
+/// are distinct instances.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReplacementKey {
-    pub source: ObjectId,
-    pub ability: u32,
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReplacementKey {
+    /// A printed static ability or an effect an instruction installed.
+    Effect { effect: EffectKey },
+    /// A game rule about a zone change.
+    Rule { rule: MoveRule },
+}
+
+impl ReplacementKey {
+    pub fn static_ability(source: ObjectId, ability: u32) -> Self {
+        Self::Effect {
+            effect: EffectKey::StaticAbility { source, ability },
+        }
+    }
+
+    /// The permanent or card whose static ability this is, and its index
+    /// among that object's current static abilities.
+    pub fn as_static(&self) -> Option<(ObjectId, u32)> {
+        match self {
+            Self::Effect {
+                effect: EffectKey::StaticAbility { source, ability },
+            } => Some((*source, *ability)),
+            _ => None,
+        }
+    }
 }
 
 /// The proposal, its original fact and the replacements applied in order;
@@ -115,7 +137,6 @@ pub struct Lineage {
     pub proposal: OccurrenceId,
     pub original: Box<ProposedEvent>,
     pub applied: Vec<ReplacementKey>,
-    pub applied_moves: Vec<MoveReplacementKey>,
     /// A resolved replacement effect, such as a consumed regeneration shield.
     pub resolved_effect: Option<EffectId>,
 }
@@ -1097,16 +1118,17 @@ fn occurrence_actuals(
             }
             // CR 603.11, 607.2a: the moved object's own static replaced
             // the move (CR 702.35a); the event names its new object.
-            if let Some(ability) =
-                m.redirect
-                    .iter()
-                    .flat_map(|r| &r.applied)
-                    .find_map(|key| match key {
-                        MoveReplacementKey::Static {
-                            source, ability, ..
-                        } if *source == m.previous => Some(*ability),
-                        _ => None,
-                    })
+            if let Some(PrintedStatic { ability, .. }) = m
+                .redirect
+                .as_ref()
+                .filter(|redirect| {
+                    redirect
+                        .applied
+                        .iter()
+                        .filter_map(ReplacementKey::as_static)
+                        .any(|(source, _)| source == m.previous)
+                })
+                .and_then(|redirect| redirect.printed)
             {
                 facets.push(Facet::StaticApplied {
                     object: m.successor,
@@ -1557,8 +1579,7 @@ fn member_lineage(
         return Ok(Some(Lineage {
             proposal: occurrence.id.clone(),
             original: Box::new(occurrence.proposed.clone()),
-            applied: vec![],
-            applied_moves: redirect.applied.clone(),
+            applied: redirect.applied.clone(),
             resolved_effect: None,
         }));
     }
@@ -1575,7 +1596,6 @@ fn member_lineage(
             proposal: occurrence.id.clone(),
             original: Box::new(occurrence.proposed.clone()),
             applied: vec![],
-            applied_moves: vec![],
             resolved_effect: Some(*effect),
         }));
     }
@@ -1638,7 +1658,6 @@ fn member_lineage(
         proposal: occurrence.id.clone(),
         original: Box::new(occurrence.proposed.clone()),
         applied: application.applied.clone(),
-        applied_moves: vec![],
         resolved_effect: None,
     }))
 }

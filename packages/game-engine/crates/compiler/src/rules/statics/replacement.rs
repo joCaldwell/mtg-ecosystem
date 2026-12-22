@@ -192,9 +192,7 @@ pub(super) fn quantity_replacement(
     let event = match &*r.event {
         E::Variant4(e) => {
             let player = match (&*e.who, &change) {
-                (ast::PlayerRef::APlayer(_), EventChange::Nothing) => {
-                    PlayerExpr::EachPlayer
-                }
+                (ast::PlayerRef::APlayer(_), EventChange::Nothing) => PlayerExpr::EachPlayer,
                 (
                     ast::PlayerRef::You(_),
                     EventChange::Amount {

@@ -1447,8 +1447,8 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             txn.combat_prohibition_kinds(&frame, Some(&task), affects, *restriction)?,
             until,
         ),
-        Verb::InstallReplacement { rule, until } => (
-            Vec::from_iter(txn.instruction_replacement(&frame, Some(&task), rule)?),
+        Verb::InstallReplacement { replacement, until } => (
+            Vec::from_iter(txn.instruction_replacement(&frame, Some(&task), replacement)?),
             until,
         ),
         Verb::InstallRule { rule, until } => {

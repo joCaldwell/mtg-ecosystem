@@ -80,13 +80,20 @@ pub(super) fn validate_replacement(
         return Ok(false);
     };
     if let ReplacedEvent::Damage(event) = event {
-        return Ok(
-            super::damage::validate_damage_replacement(event, change, then.as_deref(), definition)?
-                && on_battlefield,
-        );
+        return Ok(super::damage::validate_damage_replacement(
+            event,
+            change,
+            then.as_deref(),
+            definition,
+        )? && on_battlefield);
     }
     if *event == ReplacedEvent::ProduceMana
-        && !matches!(change, EventChange::Amount { change: Q::Multiply { .. } })
+        && !matches!(
+            change,
+            EventChange::Amount {
+                change: Q::Multiply { .. }
+            }
+        )
     {
         return Err("cell:static:replacement:mana-noncommuting".into());
     }
@@ -108,9 +115,10 @@ pub(super) fn validate_replacement(
         (ReplacedEvent::Destroy { .. }, _) => {
             on_battlefield && replacement.static_destruction(&definition.characteristics.subtypes)
         }
-        (ReplacedEvent::DrawCard { .. } | ReplacedEvent::ProduceMana, EventChange::Amount { change }) => {
-            on_battlefield && change.validate().is_ok() && matches!(change, Q::Multiply { .. })
-        }
+        (
+            ReplacedEvent::DrawCard { .. } | ReplacedEvent::ProduceMana,
+            EventChange::Amount { change },
+        ) => on_battlefield && change.validate().is_ok() && matches!(change, Q::Multiply { .. }),
         (ReplacedEvent::GainLife { player }, EventChange::Nothing) => {
             on_battlefield && *player == PlayerExpr::EachPlayer
         }

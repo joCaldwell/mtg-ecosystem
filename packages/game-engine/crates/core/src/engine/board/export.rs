@@ -5,7 +5,7 @@ use super::BoardSubject as At;
 use super::*;
 use crate::engine::tokens::{IdentityForm, TokenIdentity, TokenTemplate, token_copy_definition};
 use copiable_identity::ValuesKey;
-use mtg_contracts::kir::Until;
+use mtg_contracts::kir::{ReplacedEvent, Until};
 use mtg_contracts::{PrintedAbilities, RememberedFact};
 
 /// `txn` as a board, in a main phase with an empty stack while a player has
@@ -889,13 +889,17 @@ impl Export<'_> {
                 | Kind::MaximumHandSize { players: named, .. } => players(named),
                 Kind::SpellRule { caster, .. } => players(&[*caster]),
                 Kind::AdditionalLandPlays { .. } => players(&[effect.origin.controller]),
-                Kind::PreventDamage { to: Some(to), .. } => {
-                    let rows = to.iter().map(|entity| match entity {
-                        TargetEntity::Player { player } => self.player_row(*player),
-                        TargetEntity::Object { object } => self.row(*object),
-                    });
-                    rows.flatten().collect()
-                }
+                Kind::Replacement {
+                    replacement, bound, ..
+                } => match &replacement.event {
+                    ReplacedEvent::Damage(event) if event.to.is_some() => {
+                        match damage_rules::bound_recipient(event, bound) {
+                            Some(TargetEntity::Player { player }) => players(&[player]),
+                            _ => players(&self.txn.live_players()),
+                        }
+                    }
+                    _ => vec![At::Board],
+                },
                 _ => vec![At::Board],
             },
         }

@@ -308,8 +308,8 @@ fn facts(
                 .iter()
                 .filter(|effect| {
                     events.iter().any(|event| {
-                            matches!(effect.kind, ResolvedEffectKind::RegenerationShield { target }
-                                if destruction::destruction_object(event) == Some(target)) ||
+                            destruction::destruction_object(event).is_some_and(|object|
+                                effect.kind.regenerates() == Some(object)) ||
                             matches!(event, ProposedEvent::LandPlayed { player }
                                 if effect.additional_land_plays(*player, txn.state.rules.turn.number).is_some())
                         })

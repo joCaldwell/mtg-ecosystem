@@ -16,7 +16,12 @@ impl VerbDesc for Modify {
                 for object in replacement.named() {
                     walk.expect(
                         &object,
-                        &[RefKind::Object, RefKind::Player, RefKind::Entity, RefKind::Pool],
+                        &[
+                            RefKind::Object,
+                            RefKind::Player,
+                            RefKind::Entity,
+                            RefKind::Pool,
+                        ],
                         "replaced event operand",
                     )?;
                 }
@@ -526,11 +531,9 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         match (&replacement.event, &replacement.change, &replacement.uses) {
             (ReplacedEvent::Move { .. }, ..) => self.audit_resolved_move(replacement, until),
-            (
-                ReplacedEvent::Destroy { object },
-                EventChange::Regenerate,
-                ReplacementUses::Next,
-            ) if replacement.then.is_none() => {
+            (ReplacedEvent::Destroy { object }, EventChange::Regenerate, ReplacementUses::Next)
+                if replacement.then.is_none() =>
+            {
                 if *until != Until::EndOfTurn {
                     return unaudited("destruction replacement duration");
                 }
@@ -1246,10 +1249,7 @@ impl Walk<'_, '_> {
                 return unaudited("prevention follow-up");
             }
         }
-        let any_kind = matches!(
-            event.kind,
-            DamageKindFilter::All | DamageKindFilter::Combat
-        );
+        let any_kind = matches!(event.kind, DamageKindFilter::All | DamageKindFilter::Combat);
         let valid = match (uses, to, &event.by) {
             (ReplacementUses::Each, Ok(None), None) => any_kind,
             (
@@ -1270,13 +1270,17 @@ impl Walk<'_, '_> {
             (ReplacementUses::Each, Ok(None), Some(by)) => {
                 any_kind
                     && match by.named() {
-                        Some((Ref::Target { slot }, [])) if *by == Scope::one(Ref::Target { slot: *slot }) => {
+                        Some((Ref::Target { slot }, []))
+                            if *by == Scope::one(Ref::Target { slot: *slot }) =>
+                        {
                             self.creature_target(*slot)?
                         }
-                        _ => matches!(by, Scope::Matching { filter, member: None, zone: ZoneExpr::Battlefield }
+                        _ => {
+                            matches!(by, Scope::Matching { filter, member: None, zone: ZoneExpr::Battlefield }
                             if !filter.0.is_empty()
                                 && damage_source_pred_valid(filter)
-                                && !names_object(filter)),
+                                && !names_object(filter))
+                        }
                     }
             }
             // CR 615.7: the shield belongs to the chosen permanent or player.
@@ -1285,15 +1289,13 @@ impl Walk<'_, '_> {
                 event.kind == DamageKindFilter::All
                     && *amount > Quantity::zero()
                     && match self.domain(slot)? {
-                        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => event
-                            .to
-                            .as_ref()
-                            .is_some_and(|to| to.players.is_some()),
+                        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
+                            event.to.as_ref().is_some_and(|to| to.players.is_some())
+                        }
                         TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent => event
-                            .to
-                            .as_ref()
-                            .is_some_and(|to| to.players.is_none()),
+                        | TargetDomain::ControlledBattlefieldPermanent => {
+                            event.to.as_ref().is_some_and(|to| to.players.is_none())
+                        }
                         _ => false,
                     }
             }

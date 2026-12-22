@@ -79,9 +79,8 @@ pub struct VisiblePtDelta {
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatProhibitionScope, CombatRequirement,
-    Cond, Destination, HandSizeChange, Layer, MoveSubject, Node, PlayAction, PlayZone, PlayerExpr,
-    Pred, Ref, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb,
-    ZoneExpr,
+    Cond, EventChange, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
+    Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
 
@@ -255,31 +254,15 @@ impl ResolvedEffectKind {
             | Self::PlayPermission {
                 objects: targets, ..
             } => EffectObjects::Each(targets),
-            Self::RegenerationShield { target }
-            | Self::MoveReplacement {
-                affects: MoveSubject::Target { target },
-                ..
-            }
-            | Self::ActivationProhibition { target, .. }
+            Self::Replacement { bound, .. } => bound.objects(),
+            Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
             | Self::CombatProhibition {
                 affects: CombatProhibitionScope::Target { target },
                 ..
             } => EffectObjects::One(*target),
-            kind @ Self::PreventDamage { .. } => match RulesTxn::prevention_object(kind) {
-                Some(object) => EffectObjects::One(object),
-                None => EffectObjects::None,
-            },
-            Self::MoveReplacement {
-                affects: MoveSubject::Captured { objects, .. },
-                ..
-            } => EffectObjects::Each(objects),
-            Self::MoveReplacement {
-                affects: MoveSubject::Matching { .. },
-                ..
-            }
-            | Self::CombatProhibition {
+            Self::CombatProhibition {
                 affects: CombatProhibitionScope::Matching { .. },
                 ..
             }
@@ -297,8 +280,11 @@ impl ResolvedEffectKind {
     pub(super) fn footprint_objects(&self) -> EffectObjects<'_> {
         match self {
             Self::Continuous { targets, .. } => EffectObjects::Each(targets),
-            Self::RegenerationShield { target }
-            | Self::ActivationProhibition { target, .. }
+            Self::Replacement { .. } => match self.regenerates() {
+                Some(target) => EffectObjects::One(target),
+                None => EffectObjects::None,
+            },
+            Self::ActivationProhibition { target, .. }
             | Self::UntapSkip { target, .. }
             | Self::Copy { target, .. }
             | Self::CombatProhibition {
@@ -306,8 +292,6 @@ impl ResolvedEffectKind {
                 ..
             } => EffectObjects::One(*target),
             Self::PlayPermission { .. }
-            | Self::MoveReplacement { .. }
-            | Self::PreventDamage { .. }
             | Self::CombatProhibition {
                 affects: CombatProhibitionScope::Matching { .. },
                 ..
@@ -320,17 +304,26 @@ impl ResolvedEffectKind {
             | Self::DamageCantBePrevented { .. } => EffectObjects::None,
         }
     }
+    /// CR 701.19a: the permanent a regeneration shield protects.
+    pub(super) fn regenerates(&self) -> Option<ObjectId> {
+        match self {
+            Self::Replacement {
+                replacement, bound, ..
+            } if replacement.change == EventChange::Regenerate => match bound.objects() {
+                EffectObjects::One(object) => Some(object),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     /// CR 400.7, 611.2c: the incarnation an effect acts on alone, so it ends
     /// as that incarnation moves (`regeneration.rs`).
     pub(super) fn ends_with_incarnation(&self) -> Option<ObjectId> {
         match self {
-            Self::RegenerationShield { target }
-            | Self::UntapSkip { target, .. }
-            | Self::Copy { target, .. } => Some(*target),
-            Self::MoveReplacement { .. }
-            | Self::Continuous { .. }
+            Self::Replacement { .. } => self.regenerates(),
+            Self::UntapSkip { target, .. } | Self::Copy { target, .. } => Some(*target),
+            Self::Continuous { .. }
             | Self::CombatProhibition { .. }
-            | Self::PreventDamage { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::PlayerRestriction { .. }
             | Self::PlayerKeywords { .. }
@@ -347,9 +340,7 @@ impl ResolvedEffectKind {
         match self {
             Self::Continuous { .. } if verb.entry_changes().is_some() => true,
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
-            Self::RegenerationShield { .. }
-            | Self::MoveReplacement { .. }
-            | Self::PreventDamage { .. } => matches!(verb, Verb::InstallReplacement { .. }),
+            Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
             Self::CombatProhibition { .. } => matches!(verb, Verb::RestrictCombat { .. }),
@@ -382,15 +373,13 @@ impl ResolvedEffectKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolvedEffectKind {
-    RegenerationShield {
-        target: ObjectId,
-    },
-    /// CR 614.1a, 400.7: redirect a matching move.
-    MoveReplacement {
-        affects: MoveSubject<ObjectId>,
-        from: Option<ZoneExpr>,
-        to: ZoneExpr,
-        instead: Destination,
+    /// CR 614.1, 615.1: an installed replacement effect. `remaining` is what
+    /// is left of a CR 615.7 shield.
+    Replacement {
+        replacement: Box<mtg_contracts::kir::Replacement>,
+        bound: replacement::Bindings,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remaining: Option<Quantity>,
     },
     /// CR 611.2a-d, 613.1: one resolved continuous effect. Its changes
     /// apply to the incarnations captured as it began, in the KIR verb's
@@ -413,20 +402,6 @@ pub enum ResolvedEffectKind {
     CombatProhibition {
         affects: CombatProhibitionScope<ObjectId>,
         restriction: CombatRequirement<PlayerId>,
-    },
-    /// CR 615.1, 615.7: prevent matching damage this turn; `remaining` is
-    /// the CR 615.7 shield still left.
-    PreventDamage {
-        kind: mtg_contracts::kir::DamageKindFilter,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<Vec<TargetEntity>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<damage_rules::PreventedSources>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        remaining: Option<Quantity>,
-        /// CR 615.5: the follow-up run after each event it prevents damage in.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        after: Option<Box<mtg_contracts::kir::Node>>,
     },
     AdditionalLandPlays {
         count: Quantity,

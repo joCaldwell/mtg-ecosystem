@@ -42,9 +42,7 @@ pub use grants::{
 };
 pub(super) use grants::{held_trigger_supported, reads_linked};
 use replacement::validate_replacement;
-pub use replacement::{
-    CounterRecipients, ReplacementOrigin, TokenAugmentCount, TokenChange,
-};
+pub use replacement::{CounterRecipients, ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};

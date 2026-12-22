@@ -620,11 +620,16 @@ impl Strategy<'_> {
                     )
             }),
             kernel!(InstallReplacement {
-                rule: kir::ReplacementRule::Destruction {
-                    what: target_object!(target_slot)
+                replacement: kir::Replacement {
+                    event: kir::ReplacedEvent::Destroy { object },
+                    change: kir::EventChange::Regenerate,
+                    ..
                 },
                 ..
-            }) => *target_slot == slot,
+            }) => object
+                .named()
+                .iter()
+                .any(|what| matches!(what, target_object!(target_slot) if *target_slot == slot)),
             i if let Some((
                 target_object!(target_slot),
                 kir::Change::PowerToughness {

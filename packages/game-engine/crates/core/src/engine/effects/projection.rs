@@ -543,14 +543,13 @@ fn visible_damage_effect_candidate(
             .live_damage_rule(source, ability)?
             .ok_or("missing static damage rule")?
             .1
+            .change
         {
-            mtg_contracts::kir::StaticRule::ModifyDamage { .. } => DamageEffectKind::ModifyDamage,
-            mtg_contracts::kir::StaticRule::RedirectDamage { .. } => {
-                DamageEffectKind::RedirectDamage
-            }
+            EventChange::Amount { .. } => DamageEffectKind::ModifyDamage,
+            EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
             _ => DamageEffectKind::PreventDamage,
         },
-        EffectKey::Resolved { id } => match txn
+        EffectKey::Resolved { id } => match &txn
             .state
             .rules
             .effects
@@ -559,7 +558,14 @@ fn visible_damage_effect_candidate(
             .ok_or("missing applicable effect")?
             .kind
         {
-            ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
+            ResolvedEffectKind::Replacement { replacement, .. }
+                if matches!(
+                    replacement.event,
+                    mtg_contracts::kir::ReplacedEvent::Damage(_)
+                ) =>
+            {
+                DamageEffectKind::PreventDamage
+            }
 
             ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,
             _ => return Err("non-damage effect in choice".into()),

@@ -852,15 +852,11 @@ fn replacement_candidate_source(
         return None;
     };
     let object = txn.resolve_handle(viewer, handle).ok()?;
-    let key = offered.iter().find(|key| key.source == object)?;
-    effect_candidate_source(
-        txn,
-        viewer,
-        &EffectKey::StaticAbility {
-            source: key.source,
-            ability: key.ability,
-        },
-    )
+    let (source, ability) = offered
+        .iter()
+        .filter_map(ReplacementKey::as_static)
+        .find(|(source, _)| *source == object)?;
+    effect_candidate_source(txn, viewer, &EffectKey::StaticAbility { source, ability })
 }
 
 fn trigger_candidate_source(
@@ -1435,8 +1431,8 @@ fn candidate_label(
             }
             Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
                 source = effect_candidate_source(txn, viewer, &effect);
-                match destruction::static_result(txn, &effect) {
-                    Some(mtg_contracts::kir::DestroyedInstead::DestroySource) => {
+                match destruction::destroys_source(txn, &effect) {
+                    Some(true) => {
                         let aura = identified_candidate_object(txn, viewer, holder)
                             .and_then(|o| txn.copiable_definition(o.id).ok())
                             .map_or("this Aura", |d| d.name.as_str());

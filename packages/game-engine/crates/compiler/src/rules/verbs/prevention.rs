@@ -121,9 +121,7 @@ pub(super) fn lower(
             ast::ObjectRef::Target(_) => Scope::one(kir::Ref::Target {
                 slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
             }),
-            ast::ObjectRef::Each(each) => {
-                Scope::matching(lower_declaration_filter(&each.filter)?)
-            }
+            ast::ObjectRef::Each(each) => Scope::matching(lower_declaration_filter(&each.filter)?),
             ast::ObjectRef::All(all) => Scope::matching(lower_declaration_filter(&all.filter)?),
             _ => return Err(reject("by")),
         }),
@@ -132,12 +130,12 @@ pub(super) fn lower(
     // CR 615.5: the shield's one announced recipient is the object a
     // follow-up names (the checker proves it a permanent); a resolved
     // prevention's source has left the stack.
-    let recipient = to
-        .as_ref()
-        .and_then(DamageRecipients::announced)
-        .map(|_| kir::Ref::EventObject {
-            role: kir::EventObjectRole::Damaged,
-        });
+    let recipient =
+        to.as_ref()
+            .and_then(DamageRecipients::announced)
+            .map(|_| kir::Ref::EventObject {
+                role: kir::EventObjectRole::Damaged,
+            });
     let then = match p.after.as_deref() {
         None => None,
         Some(after) => Some(follow_up(
