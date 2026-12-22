@@ -1,15 +1,22 @@
-//! CR 500.7, 603.7b, 614.10, 800.4a: extra turns, the order after them, and what waits for one of them.
+//! CR 500.7, 603.7b, 614.10, 800.4a: extra turns, skipped turns and steps, and what waits for them.
 use mtg_contracts::kir::TurnPart;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
-const CARDS: [&str; 6] = [
+const CARDS: [&str; 13] = [
     record!("72e56963-a9dd-44dc-a4d3-992b4d89dd28"), // Time Stretch
     record!("8d0adc5c-3fdd-4e22-b783-5651f8e57b65"), // Final Fortune
     record!("01591d42-4ef8-471d-beda-d31186bba6a6"), // Gerrard's Hourglass Pendant
     record!("fe2afa18-54d0-4595-af27-256398793a42"), // Ugin's Nexus
     record!("84d32e68-72b9-432d-a023-7bc6a26b8ad0"), // Shatter
     record!("17a34f8d-a80f-4331-8be5-06cbb9d10d7b"), // Terramorph
+    record!("f79f84c9-2023-4348-863b-a3b4bc382904"), // Meditate
+    record!("9b084cd4-cc21-4f3a-9ac5-1e1160a31aa6"), // Disrupt Decorum
+    record!("3a2bb47d-228d-499e-a34b-9e10d99e9b2c"), // Fog Bank
+    record!("7962db58-dbd9-4b94-8a21-a1625da4c384"), // False Peace
+    record!("dc1c0e8c-d0c1-445c-968f-7dec91e5d5fc"), // Relentless Assault
+    record!("a8cf1379-0195-4e11-b994-481ef1284245"), // Stasis
+    record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"), // Reality Ripple
 ];
 
 /// The seats of the turns shown to come, "+" after an extra one.
@@ -29,6 +36,19 @@ fn turns(g: &mut Game, count: usize) -> String {
         format!("{}{extra}", g.state.rules.active.unwrap().0)
     };
     (0..count).map(next).collect::<Vec<_>>().join(" ")
+}
+
+/// What every seat sees skipped during `run`.
+fn skipped(g: &mut Game, run: impl FnOnce(&mut Game)) -> Vec<(u8, TurnPart)> {
+    let seats = g.capture_table_events(run).map(|seat| {
+        let part = |e: &VisibleTableEvent| match e {
+            VisibleTableEvent::Skipped { player, what } => Some((player.0, *what)),
+            _ => None,
+        };
+        seat.iter().filter_map(part).collect::<Vec<_>>()
+    });
+    assert!(seats.iter().all(|seat| *seat == seats[0]));
+    seats[0].clone()
 }
 
 #[test]
@@ -71,18 +91,10 @@ fn a_skipped_extra_turn_takes_what_waited_for_it() {
     exec(&mut g, "play 0 check");
     assert_eq!(coming(&g), "");
     let mut order = String::new();
-    let seats = g.capture_table_events(|g| order = turns(g, 5));
+    let parts = skipped(&mut g, |g| order = turns(g, 5));
     assert_eq!(order, "1 2 3 0 1");
+    assert_eq!(parts, [(0, TurnPart::ExtraTurn)]);
     check(&g, "live 0=y");
-    for seat in seats {
-        let skipped: Vec<_> = (seat.iter())
-            .filter_map(|e| match e {
-                VisibleTableEvent::Skipped { player, what } => Some((player.0, *what)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(skipped, [(0, TurnPart::ExtraTurn)]);
-    }
 }
 
 /// CR 614.6: Ugin's Nexus replaces its own move, and has left by the time the turn it gives begins.
@@ -108,4 +120,76 @@ fn a_watch_for_a_players_next_step_outlasts_a_seat_that_empties() {
     check(&g, "stack=0; zone 0=E");
     assert_eq!(turns(&mut g, 1), "0");
     check(&g, "step=Upkeep; stack=1");
+}
+
+/// CR 614.10a, 701.15a: a turn that is skipped uses the skip up, though an
+/// effect added it, and ends nothing that lasts until its player's next turn.
+#[test]
+fn a_skipped_next_turn_may_be_an_extra_one_and_ends_no_goad() {
+    let mut g = setup(
+        &CARDS,
+        "0H Meditate; 0H Final Fortune; 0H Disrupt Decorum; 0B Island*3; 0B Mountain*6; \
+         1B Fog Bank; libs Island*9",
+    );
+    let goaded = |g: &Game| {
+        !g.current(g.obj(12))
+            .unwrap()
+            .designations
+            .goaders
+            .is_empty()
+    };
+    exec(&mut g, "play 2 check; play 0 check");
+    assert_eq!(coming(&g), "1 2 3");
+    exec(&mut g, "play 1 check");
+    assert_eq!(coming(&g), "");
+    let mut order = String::new();
+    let parts = skipped(&mut g, |g| order = turns(g, 3));
+    assert_eq!((order.as_str(), goaded(&g)), ("1 2 3", true));
+    assert_eq!(parts, [(0, TurnPart::ExtraTurn)]);
+    assert_eq!((turns(&mut g, 1).as_str(), goaded(&g)), ("0", false));
+    check(&g, "live 0=y");
+}
+
+/// CR 614.10, 500.8: every combat phase of that one turn, an added one too.
+#[test]
+fn all_combat_phases_of_a_turn_are_skipped_and_an_added_main_phase_is_not() {
+    let mut g = setup(
+        &CARDS,
+        "0H False Peace; 0H Relentless Assault; 0B Plains; 0B Mountain*4; libs Island*9",
+    );
+    let to_come = |g: &Game| {
+        let phases = g.observe_seat(2).view.turn.schedule.to_come;
+        phases.iter().map(|entry| entry.phase).collect::<Vec<_>>()
+    };
+    exec(&mut g, "play 0 t=p0 check");
+    assert!(to_come(&g).contains(&Phase::Combat));
+    assert_eq!(turns(&mut g, 4), "1 2 3 0");
+    exec(&mut g, "to PrecombatMain; play 1 check; restore");
+    let main = Phase::PostcombatMain;
+    assert_eq!(to_come(&g), [main, main, Phase::Ending]);
+    let parts = skipped(&mut g, |g| {
+        exec(g, "to PostcombatMain; restore; to End; restore")
+    });
+    assert_eq!(parts, [(0, TurnPart::Combat); 2]);
+    exec(&mut g, "to_turn 1; to DeclareAttackers");
+}
+
+/// CR 502.1, 614.10: what phased out returns only in an untap step that
+/// begins.
+#[test]
+fn a_permanent_stays_phased_out_while_its_controllers_untap_step_is_skipped() {
+    let mut g = setup(
+        &CARDS,
+        "0H Reality Ripple; 0B Stasis; 0B Island*2; 1B Fog Bank; libs Island*9",
+    );
+    exec(&mut g, "play 0 t=4 check; chk phased 4=y");
+    let mut order = String::new();
+    let parts = skipped(&mut g, |g| order = turns(g, 4));
+    assert_eq!(order, "1 2 3 0");
+    assert_eq!(parts, [1, 2, 3, 0].map(|seat| (seat, TurnPart::Untap)));
+    exec(
+        &mut g,
+        "chk step=Upkeep; chk phased 4=y; settle; chk zone 1=G0",
+    );
+    exec(&mut g, "to_turn 1; restore; chk phased 4=n");
 }

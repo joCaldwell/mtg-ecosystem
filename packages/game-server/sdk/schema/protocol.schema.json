@@ -11197,6 +11197,26 @@
           "type": "string"
         },
         {
+          "const": "turn",
+          "description": "Any turn, an added one too.",
+          "type": "string"
+        },
+        {
+          "const": "combat",
+          "description": "CR 506.",
+          "type": "string"
+        },
+        {
+          "const": "untap",
+          "description": "CR 502.",
+          "type": "string"
+        },
+        {
+          "const": "upkeep",
+          "description": "CR 503.",
+          "type": "string"
+        },
+        {
           "const": "draw",
           "description": "CR 504.",
           "type": "string"
