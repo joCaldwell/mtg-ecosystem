@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import type { DecisionContext } from './controls.ts';
+import { candidateObject, type DecisionContext } from './controls.ts';
 import { tableAnswer, tableProgress, type TableDraft } from './table-choice.ts';
 
 /** A stage row and each row's cards, as game-ui's CenterStage takes them. */
@@ -93,16 +93,21 @@ export function libraryCards(view: { readonly objects: readonly { readonly handl
 export const emptyLook = (request: Decision): boolean => request.reason.reason === 'choose_inspected' && !request.candidates.length;
 
 /** The privately looked-at cards a resolving effect's offer to cast is over
- * (CR 608.2g), the library's or else another player's hand: all shown, those
- * not offered dimmed. The offer is a decline beside its plays, alone once no
- * card may be cast. None when a card it offers is elsewhere, as cascade's. */
+ * (CR 608.2g), one library's or one other hand's: all shown, those not offered
+ * dimmed. The offer is a decline beside its plays, alone once no card may be
+ * cast. None when a card it offers is elsewhere, as cascade's, or when two
+ * sets could be the one. */
 export function castPool(request: Decision, view: Parameters<typeof libraryCards>[0] & { readonly viewer: number }, shown: (handle: string) => boolean): readonly string[] {
-  const offered = request.candidates.flatMap((c) => c.candidate === 'action' && 'card' in c.action ? [c.action.card] : []);
+  const offered = request.candidates.flatMap((c) => c.candidate === 'action' ? [candidateObject(c)!] : []);
   if (request.reason.reason !== 'optional_effect' || !request.candidates.some((c) => c.candidate === 'flag' && c.flag === 'decline')
     || request.candidates.length !== offered.length + 1) return [];
-  const theirs = view.objects.filter((o) => o.zone.zone === 'hand' && o.owner !== view.viewer && shown(o.handle));
-  const hand = new Set(theirs.map((o) => o.owner)).size === 1 ? theirs.map((o) => o.handle) : [];
-  return [libraryCards(view, shown), hand].find((pool) => pool.length && offered.every((id) => pool.includes(id))) ?? [];
+  const pools = new Map<string, string[]>();
+  for (const { handle, owner, zone: { zone } } of view.objects) {
+    if ((zone === 'library' || zone === 'hand' && owner !== view.viewer) && shown(handle)) pools.set(`${zone} ${owner}`, [...pools.get(`${zone} ${owner}`) ?? [], handle]);
+  }
+  // With nothing offered, a lone library card may be a top card everyone sees.
+  const fits = [...pools].filter(([key, pool]) => offered.length ? offered.every((id) => pool.includes(id)) : pool.length > 1 || key.startsWith('hand'));
+  return fits.length === 1 ? fits[0]![1] : [];
 }
 
 /** The panel layout for a library decision, or null when the decision is

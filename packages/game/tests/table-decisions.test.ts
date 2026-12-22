@@ -340,7 +340,8 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
 });
 
 test('an offer to cast shows every card looked at, castable or not, and none for a card elsewhere', () => {
-  const view = { viewer: 0, objects: ['l1', 'l2', 'x1'].map((handle) => ({ handle, owner: 0, zone: { zone: handle === 'x1' ? 'exile' : 'library' } })) };
+  // `top` is another player's library top that everyone sees.
+  const view = { viewer: 0, objects: ['l1', 'l2', 'x1', 'top'].map((handle) => ({ handle, owner: handle === 'top' ? 1 : 0, zone: { zone: handle === 'x1' ? 'exile' : 'library' } })) };
   const offer = (...cards: string[]) => ({ reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...cards.map((card) => ({ candidate: 'action', action: { action: 'cast', card } }))] }) as unknown as Decision;
   assert.deepEqual([['l2'], [], ['x1']].map((cards) => castPool(offer(...cards), view, () => true)), [['l1', 'l2'], ['l1', 'l2'], []]);
 });
