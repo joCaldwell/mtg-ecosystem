@@ -26,8 +26,11 @@ pub(in crate::engine) fn apply(
     // CR 511.3: remove every combatant as the end of combat step ends, before
     // the separately budgeted postcombat entry unit. CR 500.5a, 511.2: the
     // combat phase ends with it, and so does every effect "until end of
-    // combat".
-    let mut expired_effects = if txn.state.rules.turn.step == TurnStep::EndCombat {
+    // combat". CR 725.1d: ending the turn in combat does the same.
+    let turn = &txn.state.rules.turn;
+    let leaves_combat =
+        turn.step == TurnStep::EndCombat || turn.ending && turn.step.phase() == Phase::Combat;
+    let mut expired_effects = if leaves_combat {
         txn.clear_combat();
         txn.rules_mut().history.combat = None;
         txn.expire_end_of_combat()

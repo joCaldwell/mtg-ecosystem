@@ -153,6 +153,10 @@ pub enum Verb {
         times: SkipTimes,
         during: SkipDuring,
     },
+    /// CR 725.1: every object on the stack is exiled, this one included, and
+    /// the turn goes straight to its cleanup step once the instructions after
+    /// this one are done.
+    EndTurn {},
     Fight {
         first: Ref,
         second: Ref,
@@ -794,6 +798,7 @@ impl Verb {
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
             | Self::Skip { .. }
+            | Self::EndTurn {}
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play

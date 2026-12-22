@@ -18,6 +18,10 @@ pub struct TurnState {
     /// CR 500.7: the extra turn this is; `None` for a normal turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<ExtraTurnId>,
+    /// CR 725.1: an effect ended this turn, and its cleanup step comes next.
+    /// Until then nobody gets priority and no trigger is put on the stack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ending: bool,
 }
 
 impl TurnState {
@@ -30,6 +34,7 @@ impl TurnState {
             lands_played: 0,
             schedule: PhaseSchedule::printed_at(step),
             extra: None,
+            ending: false,
         }
     }
 }
@@ -260,6 +265,12 @@ pub struct TurnAdvance {
 fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<bool, String> {
     let rules = &txn.state.rules;
     let current = next.step;
+    // CR 725.1d: straight to the cleanup step, a new one from within it.
+    if std::mem::take(&mut next.ending) {
+        next.schedule.begun.append(&mut next.schedule.to_come);
+        next.step = TurnStep::Cleanup;
+        return Ok(true);
+    }
     // CR 508.8: no declared attacker and no creature put onto the
     // battlefield attacking skips blockers and damage.
     next.step = if current == TurnStep::DeclareAttackers
@@ -391,6 +402,7 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
         lands_played,
         schedule,
         extra,
+        ending: _,
     } = &*rules.turn;
     let mut order = rules.turn_order.clone();
     let mut schedule = schedule.clone();

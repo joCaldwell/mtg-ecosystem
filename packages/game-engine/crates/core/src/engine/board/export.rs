@@ -229,6 +229,8 @@ impl Export<'_> {
             schedule,
             // Only its own delayed triggers read which extra turn it is.
             extra: _,
+            // Nobody has priority while the turn is ending.
+            ending: _,
         } = &**turn;
 
         let mut permanents: Vec<_> = objects

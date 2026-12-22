@@ -126,7 +126,7 @@ impl VerbDesc for Player {
                 }
                 Ok(())
             }
-            Verb::AddPhases { .. } => Ok(()),
+            Verb::AddPhases { .. } | Verb::EndTurn {} => Ok(()),
             _ => foreign(verb),
         }
     }
@@ -184,7 +184,9 @@ impl VerbDesc for Player {
                     },
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
-                    Verb::GameResult { .. } | Verb::CreateEmblem { .. } => Ok(()),
+                    Verb::GameResult { .. } | Verb::CreateEmblem { .. } | Verb::EndTurn {} => {
+                        Ok(())
+                    }
                     // CR 208.3, 701.12g: the source's own power or toughness.
                     Verb::ExchangeLife {
                         player,
@@ -273,7 +275,8 @@ impl VerbDesc for Player {
             Verb::GameResult { .. }
             | Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
-            | Verb::Skip { .. } => {}
+            | Verb::Skip { .. }
+            | Verb::EndTurn {} => {}
             Verb::CreateEmblem { .. } => {
                 out.insert(Capability::EmblemsV1);
             }

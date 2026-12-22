@@ -1292,9 +1292,10 @@ fn validate_exile_capture(
         }
     }
     // CR 603.7a-b: the next end step is in the creating turn or the next.
-    // A retired watch can outlive the ledger's two-turn horizon; the
+    // A retired watch, or one whose end steps never began because an effect
+    // ended the turn, can outlive the ledger's two-turn horizon; the
     // accepted-input replay still proves its original committed movement.
-    if !row.retired || row.turn >= txn.state.rules.turn.number.saturating_sub(1) {
+    if row.turn >= txn.state.rules.turn.number.saturating_sub(1) {
         let mut recorded = recorded_exile(
             txn,
             creator,

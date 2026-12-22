@@ -121,6 +121,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn end_turn(&mut self, frame: &Resolving, source_block: u32) -> Result<(), String> {
+        end_turn(self, frame, source_block)
+    }
+
+    #[inline]
     pub(super) fn in_phase(&self, kind: PhaseKind, ordinal: Option<NonZeroU32>) -> bool {
         in_phase(self, kind, ordinal)
     }
@@ -179,6 +184,46 @@ fn add_skips(txn: &mut RulesTxn, players: &[PlayerId], skip: NewSkip) -> Result<
     for player in players {
         txn.rules_mut().turn_order.skip(*player, skip)?;
     }
+    Ok(())
+}
+
+/// CR 725.1a-b, 725.1d: what triggered before this is gone, everything on the
+/// stack is exiled, the resolving object included, and of this turn only the
+/// ending phase is left. The rest of the instructions still finish.
+fn end_turn(txn: &mut RulesTxn, frame: &Resolving, source_block: u32) -> Result<(), String> {
+    use publish::table_events::{Beat, Exit};
+    let cause = txn.instruction_cause(frame, source_block)?;
+    txn.drop_pending_triggers(|_| true);
+    let mut spells = vec![];
+    for entry in &txn.state.rules.stack {
+        if entry.kind.is_spell() {
+            spells.push(ProposedEvent::Move {
+                object: entry.source_id()?,
+                destination: Zone::Exile,
+            });
+        } else if let Some(events) = &mut txn.table_events {
+            let exit = if entry.id == frame.stack_id {
+                Exit::Resolved
+            } else {
+                Exit::Removed
+            };
+            events.push(Beat::Depart(entry.id, exit, None, None));
+        }
+    }
+    if !spells.is_empty() {
+        txn.commit_batch(
+            cause,
+            EventGroup::Simultaneous {
+                occurrences: spells,
+            },
+        )?;
+    }
+    while !txn.state.rules.stack.is_empty() {
+        txn.unstack(0)?;
+    }
+    let turn = &mut txn.rules_mut().turn;
+    turn.ending = true;
+    (turn.schedule.to_come).retain(|entry| entry.phase == Phase::Ending);
     Ok(())
 }
 
