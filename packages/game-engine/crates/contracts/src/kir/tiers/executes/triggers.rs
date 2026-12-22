@@ -9,18 +9,16 @@ pub(super) fn triggered_mana_body(a: &TriggeredAbility) -> Result<(), String> {
     if a.condition
         .event()
         .is_some_and(kir::EventPattern::taps_for_mana)
-    {
-        if a.programs()
+        && a.programs()
             .flat_map(|p| &p.instructions)
             .any(|instruction| match instruction {
                 Instruction::Kernel { node, .. } => {
                     node.any_verb(&mut |verb| matches!(verb, kir::Verb::AddMana { .. }))
                 }
             })
-            && a.immediate_mana_output().is_none()
-        {
-            return cell("trigger", "mana-production:immediate-body");
-        }
+        && a.immediate_mana_output().is_none()
+    {
+        return cell("trigger", "mana-production:immediate-body");
     }
     Ok(())
 }
