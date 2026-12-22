@@ -473,8 +473,8 @@ impl HistoryQuery {
             && self.check().is_ok()
     }
 
-    /// CR 603.6a: a number of permanents that entered. No continuous
-    /// modifier reads one; a condition does.
+    /// CR 603.6a: a number of permanents that entered. A condition may read
+    /// one; a continuous power or toughness amount (Kinbinding) is unsupported.
     pub(super) fn counts_arrivals(&self) -> bool {
         matches!(
             self.event,
