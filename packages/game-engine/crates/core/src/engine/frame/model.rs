@@ -34,6 +34,10 @@ pub struct Casting {
     /// from, counted from the top; a reversed cast restores it.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub pile_slot: Option<usize>,
+    /// CR 734.1: the card a spell was cast with from exile or a graveyard, as
+    /// it was; a reversed cast restores it. Hidden: no seat's view reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Box<cast_from::CastFrom>>,
     pub prior_passes: Vec<PlayerId>,
     pub mana_activations: Vec<ManaActivationReceipt>,
     pub undo_mana: bool,

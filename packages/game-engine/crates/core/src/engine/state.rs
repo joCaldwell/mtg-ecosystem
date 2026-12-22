@@ -14,7 +14,7 @@ mod model;
 mod objects;
 mod shared;
 mod txn;
-mod validate;
+pub(super) mod validate;
 pub use error::RuleError;
 pub use model::*;
 pub use objects::ObjectTable;
