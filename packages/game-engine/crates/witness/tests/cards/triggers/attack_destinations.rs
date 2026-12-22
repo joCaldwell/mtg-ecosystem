@@ -208,7 +208,7 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
         let mut g = setup(
             &[record, JACE, VAULT, RIPPLE],
             &format!(
-                "step=BeginCombat; life 2=43; 1B {watcher}; 1B Jace Beleren; 0B Grizzly Bears*2; \
+                "step=BeginCombat; life 2=43; life 3=42; 1B {watcher}; 1B Jace Beleren; 0B Grizzly Bears*2; \
                  0B Perilous Vault; 0H Reality Ripple; 0H Lightning Bolt; 0B Island*5; 0B Mountain; libs Island*6"
             ),
         );
@@ -280,6 +280,14 @@ fn declaration_conditions_read_whom_each_creature_attacked() {
         BREENA,
         [Some(2), Some(2)],
         "play 6 t=p2 pay=12 check; settle; chk hand 0=1; chk ctr 0:+1=0",
+    );
+    // Each trigger names the opponent its "if" is about (CR 603.4).
+    combat(
+        breena,
+        BREENA,
+        [Some(2), Some(3)],
+        "choice; order 0,1; req; chk reads 0=defending_player:p3,attacking_player:p0; \
+         restore; settle; chk hand 0=4",
     );
     let g = combat(
         "Combat Calligrapher",

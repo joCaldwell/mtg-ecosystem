@@ -21,14 +21,43 @@ pub struct EventReads {
 /// Delayed and reflexive children get their own invocation's operands. Reads
 /// in those bodies do not distinguish options for the enclosing trigger.
 pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
-    let env = Env {
-        context: Context::Triggered,
-        ..scan_env()
-    };
+    let env = trigger_env();
     let mut walk = Walk::scan(&env, None);
     walk.event_reads = Some(EventReads::default());
     walk.program(program)?;
     Ok(walk.event_reads.expect("event read scan initialized"))
+}
+
+/// The event players an intervening "if" names (CR 603.4). Each condition
+/// in it, and each side of a comparison, is scanned on its own: an operand
+/// only a trigger's condition may read, such as a control history, stops
+/// its own scan and hides no other's players.
+pub fn event_players(condition: &Cond) -> BTreeSet<EventPlayerRole> {
+    let env = trigger_env();
+    let mut players = BTreeSet::new();
+    let mut scan = |read: &dyn Fn(&mut Walk) -> Result<(), KirError>| {
+        let mut walk = Walk::scan(&env, None);
+        walk.event_reads = Some(EventReads::default());
+        let _ = read(&mut walk);
+        players.extend(walk.event_reads.unwrap_or_default().players);
+    };
+    condition.any_cond(&mut |part| {
+        if let Cond::Compare { left, right, .. } = part {
+            scan(&|walk| walk.amount(left));
+            scan(&|walk| walk.amount(right));
+        } else {
+            scan(&|walk| walk.condition(part));
+        }
+        false
+    });
+    players
+}
+
+fn trigger_env() -> Env<'static> {
+    Env {
+        context: Context::Triggered,
+        ..scan_env()
+    }
 }
 
 /// CR 601.2h, 608.2h: a scalar operand supplied by the paid cost.
