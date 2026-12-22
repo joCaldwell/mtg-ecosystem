@@ -70,7 +70,7 @@ export function finishAnswer(undo: boolean): Answer {
   return { answer: 'pay', pay: { step: 'finish', undo_on_failure: undo } };
 }
 
-/** A part of the cost as its symbol's token; generic is `generic`, its whole numeral. */
+/** A part of the cost as its symbol's token; generic is `generic`. */
 export const partSymbol = (part: CostPart, generic: string) => part === 'generic' ? generic : part.color;
 export const samePart = (a: CostPart, b: CostPart) => partSymbol(a, 'generic') === partSymbol(b, 'generic');
 /** The parts a cost still owes, colors first, each once. */
