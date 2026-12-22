@@ -1984,7 +1984,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     let blks = pass_to(&mut bg, Reason::Blockers);
     let bw: Value = j(&obs_work(&bg, blks.player, 1));
     let dec = bw["data"]["task"]["builder"]["decision"].clone();
-    assert_eq!(dec["shape"]["rules"][0]["rule"], "picked_at_most");
+    assert_eq!(dec["shape"]["ends"][0]["most"], 1);
     let mut root = g0(W.get().clone(), "", "0:Grizzly Bears");
     let prio = root.req();
     let u = root.observation_work_units(prio.player).unwrap() + 1;

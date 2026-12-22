@@ -92,9 +92,8 @@ export function parseBootstrap(value: unknown): ConsumerBootstrap {
  * remaining joint constraint.
  */
 export function minimumPick(shape: Shape): Answer | undefined {
+  if (shape.shape === 'declare') return { answer: 'pick', picks: shape.default ?? shape.rows.map(() => []) };
   if (shape.shape !== 'pick') return undefined;
-  const weighted = shape.rules.find(rule => rule.rule === 'maximize');
-  if (weighted) return { answer: 'pick', picks: weighted.default_picks };
   const threshold = shape.rules.find(rule => rule.rule === 'weight_at_least');
   let sum = 0n;
   const picks = shape.slots.map(slot => {
@@ -118,9 +117,7 @@ export function minimumPick(shape: Shape): Answer | undefined {
         const seen = rule.slots.flatMap(slot => picks[slot] ?? []);
         return rule.slots.every(slot => slot < picks.length) && new Set(seen).size === seen.length;
       }
-      case 'picked_at_least': return rule.candidates.every(c => times(c) === 0 || times(c) >= rule.count);
       case 'picked_at_most': return rule.candidates.every(c => times(c) <= rule.count);
-      case 'total': { const n = picks.flat().length; return n >= rule.min && n <= rule.max; }
       case 'filled': { const n = rule.slots.filter(slot => (picks[slot]?.length ?? 0) > 0).length; return n >= rule.min && n <= rule.max; }
       default: return false;
     }

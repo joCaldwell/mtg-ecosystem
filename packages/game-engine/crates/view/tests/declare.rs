@@ -406,3 +406,13 @@ fn a_repaired_draft_keeps_what_it_can() {
     let kept = fixed.iter().zip(&draft).filter(|(f, d)| f == d).count();
     assert_eq!(kept, 2, "{fixed:?}");
 }
+
+/// CR 508.1d: any one of three will do where only one may attack.
+#[test]
+fn creatures_that_must_attack_under_a_limit_are_alternatives() {
+    let rows = (0..3).map(|r| row(10 + r, vec![0], 1, 1, 0)).collect();
+    let mut p = problem(Declaration::Attack, rows, vec![]);
+    p.limits.push(limit(None, Some(1), 0));
+    let unmet = unmet(&p, &[vec![], vec![], vec![]]).unwrap();
+    assert_eq!((unmet.slots, unmet.joint), (vec![0, 1, 2], false));
+}
