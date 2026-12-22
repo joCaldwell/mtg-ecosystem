@@ -87,9 +87,11 @@ export function commanderDevelopmentPolicy(
       return {answer:'pay',pay:{step:'spend',unrestricted:required===0n?{}:{W:String(required)}}};
     }
     case 'attackers': {
-      if(shape.shape!=='pick') return fail();
-      return {answer:'pick',picks:shape.slots.map(slot=>{
-        const c=candidates[slot.subject ?? -1];
+      if(shape.shape!=='declare') return fail();
+      // Where a rule asks for an attack, the host's own declaration stands.
+      if(shape.default) return {answer:'pick',picks:shape.default};
+      return {answer:'pick',picks:shape.rows.map(slot=>{
+        const c=candidates[slot.subject];
         const card=c?.candidate==='object' && view.objects.find(o=>o.handle===c.object);
         if(!card || card.oracle_id!==commanderId || !card.attack_ready || card.tapped || quantity(card.characteristics?.power ?? '0')<=0n) return [];
         const players=slot.allowed.flatMap(i=>{const c=candidates[i];return c?.candidate==='player'?[{i,p:c.player}]:[];});

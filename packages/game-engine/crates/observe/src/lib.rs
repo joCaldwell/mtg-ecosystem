@@ -208,6 +208,7 @@ pub fn encode(
             Shape::Distribute { .. } | Shape::CombatDistribute { .. } => 2,
             Shape::Number { .. } => 3,
             Shape::Pay { .. } => 4,
+            Shape::Declare(_) => 5,
         },
         i32::from(d.reason.code()),
         micro as i32,
@@ -306,7 +307,10 @@ pub fn encode(
             relative(o.owner),
             relative(o.controller),
             o.attached_to.as_ref().map_or(-1, object),
-            o.exiled_by.as_ref().map_or(-1, object),
+            // CR 607.2a: only a card a linked ability reads.
+            (o.exiled_by.as_ref())
+                .filter(|_| !o.exiled_until_it_leaves)
+                .map_or(-1, object),
         ]);
         let n = &mut r.ent_num[i];
         n[..6].copy_from_slice(&[

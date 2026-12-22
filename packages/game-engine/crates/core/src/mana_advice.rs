@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod live;
 #[cfg(feature = "testkit")]
 pub use live::payment_advice_with_limit;
-pub use live::{ActivationAdvice, PaymentAdvice, payment_advice};
+pub use live::{ActivationAdvice, PaymentAdvice, payment_advice, surely_made};
 
 #[derive(Default)]
 struct Work {
@@ -938,7 +938,8 @@ fn view_condition(
                 .iter()
                 .find(|p| p.player == you)
                 .map(|p| i64::from(p.hand_count)),
-            // CR 607.2a: the face-up exiled rows the view links to the source.
+            // CR 607.2a: the face-up exiled rows the view links to the source,
+            // without those only exiled until it leaves (CR 610.3).
             SetExpr::LinkedExile { .. } => {
                 let source = &source?.handle;
                 i64::try_from(
@@ -947,6 +948,7 @@ fn view_condition(
                         .filter(|o| {
                             o.zone == Zone::Exile
                                 && !o.face_down
+                                && !o.exiled_until_it_leaves
                                 && o.exiled_by.as_ref() == Some(source)
                         })
                         .count(),

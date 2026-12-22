@@ -17,5 +17,9 @@ test = false
 [lints]
 workspace = true
 
+[[test]]
+name = "declare"
+required-features = ["test-intents"]
+
 [features]
 test-intents = []

@@ -20,8 +20,7 @@ pub use effects::*;
 mod intent;
 #[cfg(feature = "test-intents")]
 pub use intent::TestRulesSpace;
-mod assignment;
-pub use assignment::{free_assignment, maximum_weight};
+pub mod declare;
 mod pick_search;
 pub use pick_search::{first_legal_pick, pick_feasible, pick_permits};
 mod pay_options;
@@ -29,6 +28,6 @@ mod pay_staged;
 mod payment_choices;
 pub use pay_options::equivalent_payments;
 pub use pay_staged::{
-    ManaAmount, PaymentProgress, PlannedMana, StagedPayment, only_spend, staged_payment,
+    MadeMana, ManaAmount, PaymentProgress, PlannedMana, StagedPayment, only_spend, staged_payment,
 };
 pub use payment_choices::distinct_payment_choices;

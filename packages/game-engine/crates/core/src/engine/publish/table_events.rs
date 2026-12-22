@@ -78,6 +78,8 @@ pub(in crate::engine) enum Beat {
     Kept(ObjectId, Undestroyed),
     /// CR 110.2: object, previous and new controller.
     Control(ObjectId, PlayerId, PlayerId),
+    /// CR 708.8, 701.27a.
+    Face(ObjectId, mtg_view::VisibleFaceChange),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
@@ -324,6 +326,16 @@ impl TableEvents {
                     // CR 723.3c: PrepareCopyCreated names the prepared permanent.
                     Prepared => {}
                 }
+            }
+            if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
+                use mtg_contracts::kir::FaceChange;
+                push(Beat::Face(
+                    object,
+                    match change {
+                        FaceChange::RevealFront => mtg_view::VisibleFaceChange::TurnedFaceUp,
+                        FaceChange::OtherPrintedFace => mtg_view::VisibleFaceChange::Transformed,
+                    },
+                ));
             }
             for beat in facts::beats(facts)
                 .into_iter()
@@ -840,6 +852,10 @@ impl Beat {
                 object: new(object).or_else(|| old(object))?,
                 previous,
                 controller,
+            },
+            Self::Face(object, change) => Event::FaceChanged {
+                object: new(object).or_else(|| old(object))?,
+                change,
             },
             // CR 400.2: phasing happens on the battlefield, so every seat
             // reads it; a member with no handle is dropped.

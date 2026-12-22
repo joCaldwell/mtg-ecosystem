@@ -1000,11 +1000,12 @@ function stack(f: Frame, was: TableObject, ids: readonly string[]) {
     if (e.source?.id === was.id) e.source.id = now.id;
   }
 }
+const isWalker = (face: { type_line?: string | null }) => /\bPlaneswalker\b/.test(face.type_line ?? "");
 /** A planeswalker enters with its printed loyalty (CR 306.5b), unless it has
  * some, is face down or prints no plain number. */
 function enterLoyal(session: PlaytestSession, obj: TableObject) {
   const card = session.cards[obj.oracle_id]!, face = faceOf(session, obj), printed = face.loyalty ?? card.loyalty;
-  if (!obj.face_down && !obj.counters.loyalty && /\bPlaneswalker\b/.test(face.type_line ?? "") && /^[1-9]\d*$/.test(printed ?? "")) obj.counters.loyalty = Number(printed);
+  if (!obj.face_down && !obj.counters.loyalty && isWalker(face) && /^[1-9]\d*$/.test(printed ?? "")) obj.counters.loyalty = Number(printed);
 }
 /** Takes a pile apart: the top card stays the permanent, and each card under
  * it lies beside it under the same controller, with nothing on it. Returns
@@ -1991,7 +1992,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "edit": {
-      const obj = object(f, action.id);
+      const obj = object(f, action.id), walker = () => isWalker(faceOf(session, obj)), walked = walker();
       if (
         action.face !== undefined &&
         action.face >= Math.max(1, session.cards[obj.oracle_id].faces.length)
@@ -2007,6 +2008,12 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const key of ["power", "toughness", "face", "cast_count"] as const)
         if (action[key] !== undefined)
           Object.assign(obj, { [key]: action[key] });
+      // No card transforms in place into or out of a planeswalker: each is exiled
+      // and returns transformed, or enters by that face, so turned over here it entered.
+      if (zoneOf(f, obj.id) === "battlefield" && walker() !== walked) {
+        if (walked) delete obj.counters.loyalty;
+        else enterLoyal(session, obj);
+      }
       break;
     }
     case "attach": {

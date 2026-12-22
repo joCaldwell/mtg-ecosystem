@@ -262,8 +262,7 @@ fn public_candidate_order(
                     }
                 })
                 .collect();
-            // Slots about one object each (attackers, blockers) follow
-            // their subjects' public order among the subject slots;
+            // Slots about one object each follow their subjects' public order among the subject slots;
             // other slots keep their places. Joint rules name slots by
             // ordinal and are remapped with them.
             let subjects: Vec<usize> = (0..slots.len())
@@ -295,11 +294,6 @@ fn public_candidate_order(
                                 min,
                             }
                         }
-                        JointRule::PickedAtLeast { candidates, count } => {
-                            let mut candidates: Vec<u32> = candidates.iter().map(m).collect();
-                            candidates.sort_unstable();
-                            JointRule::PickedAtLeast { candidates, count }
-                        }
                         JointRule::PickedAtMost { candidates, count } => {
                             let mut candidates: Vec<u32> = candidates.iter().map(m).collect();
                             candidates.sort_unstable();
@@ -310,25 +304,6 @@ fn public_candidate_order(
                             slots.sort_unstable();
                             JointRule::Distinct { slots }
                         }
-                        JointRule::Maximize {
-                            mut edges,
-                            default_picks,
-                        } => {
-                            for edge in &mut edges {
-                                edge.slot = s(&edge.slot);
-                                edge.candidate = m(&edge.candidate);
-                            }
-                            edges.sort_by_key(|e| (e.slot, e.candidate));
-                            let mut picks = vec![vec![]; default_picks.len()];
-                            for (old, row) in default_picks.iter().enumerate() {
-                                picks[slot_map[old] as usize] = row.iter().map(m).collect();
-                            }
-                            JointRule::Maximize {
-                                edges,
-                                default_picks: picks,
-                            }
-                        }
-                        rule @ JointRule::Total { .. } => rule,
                         // A slot listed twice counts twice: sort, no dedup.
                         JointRule::Filled { slots, min, max } => {
                             let mut slots: Vec<u32> = slots.iter().map(s).collect();
@@ -338,6 +313,45 @@ fn public_candidate_order(
                     })
                     .collect(),
             }
+        }
+        Shape::Declare(mut problem) => {
+            for row in &mut problem.rows {
+                row.subject = m(&row.subject);
+                row.allowed = row.allowed.iter().map(m).collect();
+                row.allowed.sort_unstable();
+            }
+            // Rows follow their creatures' public order.
+            let mut order: Vec<usize> = (0..problem.rows.len()).collect();
+            order.sort_by_key(|i| problem.rows[*i].subject);
+            let mut places = vec![0; order.len()];
+            for (place, old) in (0..).zip(&order) {
+                places[*old] = place;
+            }
+            problem.rows.sort_by_key(|row| row.subject);
+            for pair in &mut problem.pairs {
+                pair.row = places[pair.row as usize];
+                pair.candidate = m(&pair.candidate);
+            }
+            problem.pairs.sort_by_key(|p| (p.row, p.candidate));
+            // A charge number shows only which pairs are bought together.
+            for row in problem.pairs.chunk_by_mut(|a, b| a.row == b.row) {
+                let mut charges = BTreeMap::from([(0, 0)]);
+                for pair in row {
+                    let next = charges.len() as u32;
+                    pair.charge = *charges.entry(pair.charge).or_insert(next);
+                }
+            }
+            for end in &mut problem.ends {
+                end.candidate = m(&end.candidate);
+            }
+            problem.ends.sort_by_key(|end| end.candidate);
+            for limit in &mut problem.limits {
+                for candidate in limit.candidates.iter_mut().flatten() {
+                    *candidate = m(candidate);
+                }
+            }
+            (problem.limits).sort_by(|a, b| a.candidates.cmp(&b.candidates));
+            Shape::Declare(problem)
         }
         Shape::Order { items, min, max } => {
             let mut items: Vec<u32> = items.iter().map(m).collect();

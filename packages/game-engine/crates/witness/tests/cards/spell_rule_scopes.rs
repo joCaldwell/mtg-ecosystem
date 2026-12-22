@@ -28,6 +28,14 @@ fn quote(g: &Game, card: u32) -> ManaCost {
     g.quote_cast_cost(PlayerId(0), handle, None).unwrap()
 }
 
+/// The cost the offer to cast a card carries.
+fn offered_cost(g: &Game, card: u32) -> Option<ManaCost> {
+    let oid = &g.state.rules.cards[&CardId(card)].oracle_id;
+    let mut labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    labels.retain(|l| l.source.as_ref().is_some_and(|s| s.oracle_id == *oid));
+    labels.remove(0).mana
+}
+
 /// CR 208.2a, 601.2f, 611.3a: cost reductions (power + CDA, dual-subtype deduplication, chosen
 /// creature type) and uncounterable scope on the stack.
 #[test]
@@ -47,6 +55,8 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
     assert_eq!(quote(&g, 1), cost(2, &[G, G]));
     assert_eq!(quote(&g, 2), cost(1, &[G]));
     assert_eq!(quote(&g, 3), cost(0, &[G]));
+    assert_eq!(offered_cost(&g, 1), Some(cost(2, &[G, G])));
+    assert_eq!(offered_cost(&g, 2), None);
     g.checked_recoverable();
 
     // Bosk Banneret reduces Treefolk Shaman once, Shaman once, Dinosaur zero.

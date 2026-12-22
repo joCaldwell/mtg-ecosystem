@@ -17,19 +17,7 @@ const LICH: &str = record!("7264d3b3-fd46-4ea3-a85d-f0b068c331ad");
 
 fn declare(g: &mut Game, attacks: &[(ObjectId, Candidate<Rules>)]) {
     let d = g.pass_until(|_, d| d.reason == Reason::Attackers);
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("expected attacker pick")
-    };
-    let picks = slots
-        .iter()
-        .map(|s| {
-            attacks
-                .iter()
-                .find(|(a, _)| s.subject == d.index(&Candidate::Object { object: *a }))
-                .map_or_else(Vec::new, |(_, t)| vec![d.index(t).unwrap()])
-        })
-        .collect();
-    g.reply(&d, Answer::Pick { picks });
+    g.reply(&d, d.assign(attacks.iter().cloned()));
 }
 
 fn triggers_from(g: &Game, source: ObjectId) -> usize {

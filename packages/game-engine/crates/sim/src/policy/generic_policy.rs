@@ -1,6 +1,7 @@
 //! Strategy over public IR and permitted observations. These are deliberately
 //! coarse value estimates; only core decides legality and executes rules.
 use super::*;
+use crate::announced::{ability_program, spell_program};
 use mtg_contracts::{
     CardFace, Definition, FaceLayout, FunctioningZone, Instruction as I, KeywordAbility,
     SpellProgram, SpellResolution, SpellTiming, StaticEffect, TargetDomain, TargetSpec,
@@ -415,7 +416,8 @@ impl Strategy<'_> {
             match &t.ability {
                 VisibleTriggerAbility::Intrinsic { index } => {
                     let d = self.def(t.oracle_id.as_deref()?).ok()?;
-                    (d, &d.triggered.get(*index as usize)?.program)
+                    let a = d.triggered.get(*index as usize)?;
+                    (d, ability_program(s, &a.program, a.modal.as_ref())?)
                 }
                 VisibleTriggerAbility::Granted { grant, installer } => {
                     // CR 113.7: the recipient is the ability's source, even
@@ -432,7 +434,8 @@ impl Strategy<'_> {
                         live.and_then(|g| super::mana_policy::granted_ability(self.catalog, g))
                         && let Some(d) = source
                     {
-                        return Some((d, &a.program));
+                        let program = ability_program(s, &a.program, a.modal.as_ref())?;
+                        return Some((d, program));
                     }
                     // CR 113.7a: the grant can outlive either object. A departed
                     // grantor's Oracle ID alone does not identify a face. Use
@@ -440,7 +443,8 @@ impl Strategy<'_> {
                     let lookup = |d: &'a Definition| {
                         mtg_core::granted_triggered(d, grant.clone())
                             .ok()
-                            .map(|a| (d, &a.program))
+                            .and_then(|a| ability_program(s, &a.program, a.modal.as_ref()))
+                            .map(|program| (d, program))
                     };
                     let (grantor, program) = match grant
                         .grantor()
@@ -475,10 +479,11 @@ impl Strategy<'_> {
             let ActivatedAbilityIdentity::Printed { index } = a.ability else {
                 return None;
             };
-            (d, &d.activated.get(index as usize)?.program)
+            let a = d.activated.get(index as usize)?;
+            (d, ability_program(s, &a.program, a.modal.as_ref())?)
         } else {
             let d = face(visible(s.spell.as_ref()?)?)?;
-            (d, d.spell.as_ref()?)
+            (d, spell_program(s, d)?)
         };
         Some((d, p))
     }
