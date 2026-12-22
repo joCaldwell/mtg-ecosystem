@@ -824,7 +824,7 @@ pub(super) fn describe(
             {
                 commit = Some("Set order");
                 let place = crate::engine::effects::display::from_top(*depth);
-                ("Library", format!("Put {n} {place} · first above the rest"))
+                ("Library", format!("Put {place} · top first"))
             } else {
                 commit = Some("Put back");
                 ("Library", format!("Put {n} back · first ends on top"))
