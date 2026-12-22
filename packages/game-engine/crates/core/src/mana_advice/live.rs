@@ -7,13 +7,13 @@ use super::{
     kept_for, no_mana_text, object_rows, possible_ability_loss,
 };
 use crate::query::production::{
-    BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
-    triggers_on_mana_tap,
+    BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, on_cast,
+    static_interference, tap_stable, triggers_on_mana_tap,
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
     Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement,
-    SpellAbilityGrant, SpellRuleGift, StaticEffect, StaticRule, Verb, ZoneExpr,
+    StaticEffect, StaticRule, Verb, ZoneExpr,
 };
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
@@ -24,8 +24,8 @@ use mtg_contracts::{
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
     ManaOption, ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
-    PermittedView, PlayerId, Reason, Shape, Staging, TapPick, Viewer, VisibleAbility,
-    VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TokenManaText, Viewer,
+    VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1690,10 +1690,6 @@ fn chosen_color(object: &VisibleObject) -> Option<Color> {
     object.entry_selection.as_ref()?.color()
 }
 
-fn on_cast(ability: &TriggeredAbility) -> bool {
-    (ability.condition.event()).is_some_and(EventPattern::observes_cast)
-}
-
 /// The abilities in `rows` that trigger as a spell is cast, those a rule there
 /// gives to spells included (CR 702.85c). An emblem is no `holder`.
 fn cast_triggers<'a>(
@@ -1701,21 +1697,10 @@ fn cast_triggers<'a>(
     holder: Option<&VisibleObject>,
 ) -> impl Iterator<Item = &'a TriggeredAbility> {
     let functions = move |zone| holder.is_none_or(|holder| functions_in(zone, &holder.zone));
-    let given = |effect: &'a StaticEffect| match effect {
-        StaticEffect::Rule {
-            rule:
-                StaticRule::SpellAbility(SpellAbilityGrant {
-                    gives: SpellRuleGift::Trigger { ability },
-                    ..
-                }),
-            ..
-        } => Some(ability),
-        _ => None,
-    };
     let own = (rows.triggered.iter())
         .filter(move |ability| functions(ability.functioning_zone) && on_cast(ability));
     let rules = (rows.statics.iter()).filter(move |row| functions(row.functioning_zone));
-    own.chain(rules.filter_map(move |row| given(&row.effect)))
+    own.chain(rules.filter_map(|row| given_to_spells(&row.effect)))
 }
 
 /// CR 106.12b: whether it replaces the mana that some player's taps make.
@@ -1812,8 +1797,11 @@ fn unsteady_sources<'a>(
             && !object.attack_ready
             && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
     });
-    let mut power_moves = false;
-    let mut judge = |rows: &AbilityRows<'_>, object, holder, work: &mut Work| {
+    let mut power_moves = view.objects.iter().any(|object| {
+        let text = object.token.as_ref().and_then(|token| token.mana_text);
+        text == Some(TokenManaText::PowerOnly) && !object.phased_out
+    });
+    let mut judge = |rows: &AbilityRows<'_>, object: Option<&_>, holder, work: &mut Work| {
         if rows_interfere(taps_for_mana, rows, object, holder, board, work)? {
             return None;
         }
@@ -1821,6 +1809,16 @@ fn unsteady_sources<'a>(
             let board = BoardReads {
                 reads_pt: true,
                 ..board
+            };
+            // CR 611.3a: a permanent's own power may move though no plan uses
+            // it. Defined power functions in every zone (CR 604.3), where it
+            // moves no permanent's.
+            let holder = match object {
+                Some(VisibleObject {
+                    zone: Zone::Battlefield,
+                    ..
+                }) if holder == Holder::Stays => Holder::Source { leaves: false },
+                _ => holder,
             };
             power_moves = rows_interfere(taps_for_mana, rows, object, holder, board, work)?;
         }

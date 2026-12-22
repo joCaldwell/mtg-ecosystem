@@ -10814,6 +10814,21 @@
       ],
       "type": "object"
     },
+    "TokenManaText": {
+      "description": "CR 111.3, 605.3b, 611.3a: what a token's whole recipe text may change\nabout the mana a payment makes, whether or not that text is active now.",
+      "oneOf": [
+        {
+          "const": "quiet",
+          "description": "Nothing, and it moves no power or toughness.",
+          "type": "string"
+        },
+        {
+          "const": "power_only",
+          "description": "Only what reads power or toughness, by changing either.",
+          "type": "string"
+        }
+      ]
+    },
     "TriggerEventRead": {
       "description": "An event operand read by a trigger, as permitted for the chooser.",
       "oneOf": [
@@ -15351,9 +15366,16 @@
           },
           "type": "array"
         },
-        "mana_quiet": {
-          "description": "CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a\ncopied card identity has active recipe text with no static abilities,\ntriggers on tapping for mana, or mana abilities that read power or\ntoughness. Keywords and grants are separate. Absence gives no proof.",
-          "type": "boolean"
+        "mana_text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenManaText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 111.3, 605.4a, 613.1f: proved for a face-up battlefield token\nwithout a copied card identity. Such text also has no trigger on\ntapping for mana, no mana ability that reads power or toughness, takes\nno abilities or land types away, and never reads the colors spent on a\nspell. Keywords and grants are separate. Absence gives no proof."
         },
         "name": {
           "type": "string"

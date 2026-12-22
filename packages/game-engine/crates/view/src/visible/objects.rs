@@ -424,18 +424,30 @@ pub struct VisibleEmblem {
     pub abilities: Vec<String>,
 }
 
+/// CR 111.3, 605.3b, 611.3a: what a token's whole recipe text may change
+/// about the mana a payment makes, whether or not that text is active now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenManaText {
+    /// Nothing, and it moves no power or toughness.
+    Quiet,
+    /// Only what reads power or toughness, by changing either.
+    PowerOnly,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<String>,
-    /// CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a
-    /// copied card identity has active recipe text with no static abilities,
-    /// triggers on tapping for mana, or mana abilities that read power or
-    /// toughness. Keywords and grants are separate. Absence gives no proof.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub mana_quiet: bool,
+    /// CR 111.3, 605.4a, 613.1f: proved for a face-up battlefield token
+    /// without a copied card identity. Such text also has no trigger on
+    /// tapping for mana, no mana ability that reads power or toughness, takes
+    /// no abilities or land types away, and never reads the colors spent on a
+    /// spell. Keywords and grants are separate. Absence gives no proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_text: Option<TokenManaText>,
     /// CR 111.10, 707.2: the token's copiable values match this whole
     /// predefined recipe, including its active printed mana and activated
     /// abilities, with their costs. Omitted means unproved, or a recipe with

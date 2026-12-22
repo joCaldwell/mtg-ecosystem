@@ -2,14 +2,17 @@
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Atom, Change, Cond, EventChange, EventPattern, GrantedAbility,
-    Measure, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr,
-    SpellCostChange, StaticRule, ZoneExpr,
+    ActivationProhibition, Amount, Atom, Change, ChangeOp, Cond, EventChange, EventPattern,
+    GrantedAbility, Measure, PlayerAction, PlayerExpr, PlayerRestriction, Pred, Ref, ReplacedEvent,
+    Scope, SetExpr, SpellAbilityGrant, SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily,
+    ZoneExpr,
 };
 use mtg_contracts::{
-    ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
-    ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
+    ActivationCost, CostTerm, CounterPlacementSubject, Definition, KeywordAbility, ManaAbility,
+    ManaProduction, ManaReplacementCondition, ObjectCost, StaticEffect, TriggeredAbility,
+    reads_colors_spent,
 };
+use mtg_view::TokenManaText;
 
 /// What the whole battlefield lets a payment change, read once per query.
 #[derive(Clone, Copy, Debug, Default)]
@@ -402,6 +405,95 @@ pub(crate) fn damage_moves_counters(effect: &StaticEffect) -> bool {
                     || matches!(replacement.change, EventChange::Redirect { .. }))
         }
         _ => false,
+    }
+}
+
+/// CR 613.1f, 305.7: which text a static's changes may take away.
+pub(crate) enum TextLoss {
+    /// Every ability.
+    All,
+    /// A land's printed abilities, by setting its types.
+    Printed,
+}
+
+pub(crate) fn text_loss(changes: &[Change]) -> Option<TextLoss> {
+    let sets_land_types = |change: &Change| {
+        matches!(
+            change,
+            Change::Subtypes {
+                op: ChangeOp::Set,
+                family: SubtypeFamily::Land,
+                ..
+            }
+        )
+    };
+    if (changes.iter()).any(|change| matches!(change, Change::RemoveAllAbilities { .. })) {
+        Some(TextLoss::All)
+    } else {
+        (changes.iter().any(sets_land_types)).then_some(TextLoss::Printed)
+    }
+}
+
+pub(crate) fn on_cast(ability: &TriggeredAbility) -> bool {
+    (ability.condition.event()).is_some_and(EventPattern::observes_cast)
+}
+
+/// CR 702.85c: the ability a static gives to spells, which triggers as one is
+/// cast.
+pub(crate) fn given_to_spells(effect: &StaticEffect) -> Option<&TriggeredAbility> {
+    match effect {
+        StaticEffect::Rule {
+            rule:
+                StaticRule::SpellAbility(SpellAbilityGrant {
+                    gives: SpellRuleGift::Trigger { ability },
+                    ..
+                }),
+            ..
+        } => Some(ability),
+        _ => None,
+    }
+}
+
+/// CR 111.3, 605.3b, 611.3a: what a token's recipe may change about the mana
+/// a payment makes; `None` when that may be more than power or toughness.
+/// Read from the text alone, for any board and any use of the token.
+pub(crate) fn token_mana_text(definition: &Definition) -> Option<TokenManaText> {
+    let statics = || (definition.static_abilities.iter()).map(|ability| &ability.effect);
+    let own_casts = definition
+        .triggered
+        .iter()
+        .filter(|ability| on_cast(ability));
+    // A reader of the proof skips this text too, which
+    // [`static_interference`] may pass.
+    if definition.mana_abilities.iter().any(mana_reads_pt)
+        || (definition.triggered.iter())
+            .any(|ability| triggers_on_mana_tap(ability, |_| Some(())) != Some(false))
+        || (own_casts.chain(statics().filter_map(given_to_spells))).any(reads_colors_spent)
+        || statics().any(|effect| {
+            damage_moves_counters(effect)
+                || matches!(effect, StaticEffect::Continuous { changes, .. }
+                    if text_loss(changes).is_some())
+        })
+    {
+        return None;
+    }
+    let interferes = |reads_pt| {
+        let board = BoardReads {
+            reads_pt,
+            counters_move: true,
+            haste_matters: true,
+        };
+        let holder = Holder::Source { leaves: true };
+        statics().any(|effect| {
+            static_interference(effect, holder, board, |_| true, |_| Some(())) != Some(false)
+        })
+    };
+    if interferes(false) {
+        None
+    } else if interferes(true) {
+        Some(TokenManaText::PowerOnly)
+    } else {
+        Some(TokenManaText::Quiet)
     }
 }
 
