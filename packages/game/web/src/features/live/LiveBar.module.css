@@ -30,7 +30,7 @@
 .noticeLines > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .noticeLines > span { line-height: 1.15; }
 .noticeLines > small { font-size: 0.6875rem; line-height: 1.1; opacity: .8; }
-@media (max-width: 80rem) { .notice:has(> .noticeLines) > [aria-hidden] { display: none; } }
+@media (max-width: 87.5rem) { .notice:has(> .noticeLines) > [aria-hidden] { display: none; } }
 
 /* The ↷ chip flashes once as the host passes again for the viewer. */
 .passedChip { position: relative; }
