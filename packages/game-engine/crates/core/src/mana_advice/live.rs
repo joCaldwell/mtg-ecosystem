@@ -527,6 +527,7 @@ fn spare(
                     life_cost(offers, source.handle, option).is_some_and(|cost| cost.is_zero())
                 })
             };
+            // This moves the indexes in `chosen`, so `start` must hold none.
             planner.sources.retain(free);
         }
         for out in &outs {
