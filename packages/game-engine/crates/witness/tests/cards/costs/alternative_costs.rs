@@ -87,6 +87,14 @@ fn alternative_cost_and_graveyard_scenarios() {
             "zone 0=E; life 1=38",
         ),
         (
+            // CR 608.2h, 702.97a: the power it last had there, not counting itself or later arrivals.
+            "scavenge counts the exiled card's last power in the graveyard, as a sorcery",
+            &[record!("f852adf6-3e54-4a1d-92e1-7dbc6d2228ce")], // Boneyard Mycodrax
+            "step=Upkeep; 0G Boneyard Mycodrax; 0G Grizzly Bears; 0G Storm Crow; 0B Swamp*5; 0B Isamaru, Hound of Konda; 0B Grizzly Bears; 0H Lightning Bolt; 0B Mountain",
+            "chk can_act 0=n; to_main 0; act 0; t 8; pay 3..=7; restore; chk zone 0=E; cast 10; t 9; pay 11; settle",
+            "zone 9=G0; ctr 8:+1=2",
+        ),
+        (
             "unearth exile replacement redirects death to exile",
             &[DREGSCAPE_ZOMBIE],
             "any; 0G Dregscape Zombie; 0B Swamp; 0H Lightning Bolt; 0B Mountain",

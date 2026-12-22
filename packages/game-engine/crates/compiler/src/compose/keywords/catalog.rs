@@ -211,6 +211,11 @@ const NAMED: &[&str] = &[
     "ravenous",
     "hideaway",
     "demonstrate",
+    "sunburst",
+    "vanishing",
+    "transmute",
+    "reinforce",
+    "scavenge",
 ];
 
 /// CR 702.124a: the partner abilities, by the parser's names. They modify
@@ -326,16 +331,18 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         | "echo" | "entwine" | "escalate" | "overload" | "mutate" | "unearth" | "encore"
         | "embalm" | "eternalize" | "dash" | "escape" | "cycling" | "ninjutsu" | "flashback"
         | "morph" | "megamorph" | "disguise" | "outlast" | "level up" | "spectacle" | "disturb"
-        | "foretell" | "madness" | "miracle" => &["cost"],
+        | "foretell" | "madness" | "miracle" | "transmute" | "scavenge" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
         "partner with" => &["pairedWith"],
-        "suspend" => &["amount", "cost"],
+        "suspend" | "reinforce" => &["amount", "cost"],
         "crew" | "casualty" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage"
-        | "annihilator" | "hideaway" | "graft" | "fabricate" | "modular" => &["amount"],
+        | "annihilator" | "hideaway" | "graft" | "fabricate" | "modular" | "vanishing" => {
+            &["amount"]
+        }
         _ => &[],
     };
     let present = parameters(keyword);
