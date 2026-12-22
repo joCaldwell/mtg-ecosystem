@@ -627,11 +627,30 @@ fn permitted_decision_context(
         })
         .collect();
     wording::describe(txn, decision, rules.as_ref(), &mut context)?;
+    context.among = play_pool(txn, viewer);
     context.progress = cost_step_progress(txn).or_else(|| match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,
     });
     Ok(Some(context))
+}
+
+/// CR 608.2g, 701.20e: the cards the chooser's open play offer is over, as far
+/// as the chooser may identify them.
+fn play_pool(txn: &RulesTxn, chooser: PlayerId) -> Vec<ObjectHandle> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return vec![];
+    };
+    if task.play_chooser() != Some(chooser) {
+        return vec![];
+    }
+    let mut pool: Vec<_> = (task.play_pool().iter())
+        .filter(|&&id| identified_candidate_object(txn, chooser, id).is_some())
+        .filter_map(|&id| txn.handle_for(chooser, id).ok())
+        .collect();
+    // The step keeps its cards by internal id, which this seat must not learn.
+    pool.sort_by(|a, b| a.0.cmp(&b.0));
+    pool
 }
 
 /// CR 601.2h: counts for the pending step of a fixed multi-object cost.
@@ -1053,7 +1072,8 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
 }
 
 /// CR 601.2b, f: label a visible priority cast by the route it will take.
-/// A target-dependent reduction makes the pre-target quote a ceiling.
+/// A target-dependent reduction makes the pre-target quote a ceiling. A cast
+/// from hand or the command zone has only a cost that is not the printed one.
 struct ZoneCastOffer {
     keyword: Option<String>,
     mana: Option<ManaCost>,
@@ -1083,18 +1103,31 @@ fn zone_cast_offer(
     };
     let id = txn.resolve_handle(viewer, card).ok()?;
     let object = identified_candidate_object(txn, viewer, id)?;
-    if matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. }) {
-        return None;
-    }
+    let printed_route = matches!(object.zone, Zone::Hand { .. } | Zone::Command { .. });
     let offer = casting::cast_offer_route(txn, viewer, id.card, face, grant, None).ok()?;
     // No selected X or hybrid payments are available at priority. The
     // ordinary quote may still return a total with these parts left out.
     let mana = offer.quote.ok().filter(|cost| {
         txn.proposal_definition(ObjectId { face, ..id }, false)
-            .is_ok_and(|d| !d.cost_announces_x() && d.characteristics.hybrid_mana.is_empty())
+            .is_ok_and(|d| {
+                !d.cost_announces_x()
+                    && d.characteristics.hybrid_mana.is_empty()
+                    && if printed_route {
+                        !same_mana(cost, &d.characteristics.mana_cost)
+                    } else {
+                        !mana_symbols(cost).is_empty()
+                    }
+            })
             && txn.cast_cost_reduced_by_targets(viewer, card, face) == Ok(false)
-            && !mana_symbols(cost).is_empty()
     });
+    if printed_route {
+        return Some(ZoneCastOffer {
+            keyword: None,
+            mana: Some(mana?),
+            terms: vec![],
+            permission_oracle_id: None,
+        });
+    }
     Some(ZoneCastOffer {
         keyword: wording::cast_route(offer.route)
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
@@ -1861,6 +1894,15 @@ fn effect_decision_context(
 }
 
 /// Printed symbol text for a mana cost, generic first; empty for no mana.
+/// Whether two costs ask for the same mana, in whatever order each lists it.
+fn same_mana(a: &ManaCost, b: &ManaCost) -> bool {
+    let colored = |cost: &ManaCost| {
+        let mut colored = cost.colored.clone();
+        colored.sort();
+        colored
+    };
+    a.generic == b.generic && colored(a) == colored(b)
+}
 fn mana_symbols(mana: &ManaCost) -> String {
     let generic = (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
     generic

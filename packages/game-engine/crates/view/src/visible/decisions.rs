@@ -151,6 +151,10 @@ pub struct CandidateLabel {
     pub hit: Option<Box<VisibleDamageEffectCandidate>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verb: Option<String>,
+    /// The mana this option costs now. A cast from hand or the command zone
+    /// carries it only when it differs from the face's printed cost (CR 601.2f,
+    /// 903.8). None can also mean the cost is not known yet: X, a hybrid
+    /// symbol, or a reduction that counts targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,6 +259,11 @@ pub struct DecisionContext {
     pub instruction: Option<DecisionInstruction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<CandidateLabel>,
+    /// CR 608.2g: the cards an offer to cast or play during a resolution is
+    /// still over, in handle order, whether or not each can be cast now. A
+    /// card this seat may not identify is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub among: Vec<ObjectHandle>,
     /// Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
