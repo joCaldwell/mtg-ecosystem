@@ -73,9 +73,10 @@ pub struct Decision<S: Space> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaHint {
-    /// The priority candidates this player provably can't pay for, by index:
-    /// casts, activations, and the special actions that cost mana (unlock a
-    /// door, turn face up, foretell, suspend).
+    /// The candidates this player provably can't pay for, by index: at
+    /// priority, casts, activations, and the special actions that cost mana
+    /// (unlock a door, turn face up, foretell, suspend); while announcing a
+    /// spell's costs, its alternative cost.
     ShortCasts {
         candidates: Vec<u32>,
     },

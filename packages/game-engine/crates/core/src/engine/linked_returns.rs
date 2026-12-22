@@ -10,7 +10,9 @@ use mtg_contracts::kir::{StaticEffect, StaticRule};
 pub struct ExileLink {
     source: ObjectId,
     exiled: ObjectId,
-    movement: OccurrenceId,
+    /// `None`: the board the game started from says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    movement: Option<OccurrenceId>,
     /// Made by the exile instruction of a linked ability (CR 607.2a), not
     /// an until-leaves exile (CR 610.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -29,9 +31,11 @@ pub struct PendingReturn {
 
 impl RulesTxn {
     /// CR 607.2a, 610.3: each card in exile a permanent is linked to, after
-    /// that permanent.
+    /// that permanent, and whether a linked ability exiled it.
     #[inline]
-    pub(in crate::engine) fn exile_links(&self) -> impl Iterator<Item = (ObjectId, ObjectId)> {
+    pub(in crate::engine) fn exile_links(
+        &self,
+    ) -> impl Iterator<Item = (ObjectId, ObjectId, bool)> {
         exile_links(self)
     }
 
@@ -52,7 +56,7 @@ impl RulesTxn {
         &mut self,
         source: ObjectId,
         exiled: ObjectId,
-        movement: OccurrenceId,
+        movement: Option<OccurrenceId>,
         linked_ability: bool,
     ) {
         link_exile_return(self, source, exiled, movement, linked_ability)
@@ -116,9 +120,9 @@ impl RulesTxn {
     }
 }
 
-fn exile_links(txn: &RulesTxn) -> impl Iterator<Item = (ObjectId, ObjectId)> {
+fn exile_links(txn: &RulesTxn) -> impl Iterator<Item = (ObjectId, ObjectId, bool)> {
     let links = txn.state.rules.linked_exile.iter();
-    links.map(|link| (link.source, link.exiled))
+    links.map(|link| (link.source, link.exiled, link.linked_ability))
 }
 
 fn link_source_on_battlefield(txn: &RulesTxn, source: ObjectId) -> bool {
@@ -144,7 +148,7 @@ fn link_exile_return(
     txn: &mut RulesTxn,
     source: ObjectId,
     exiled: ObjectId,
-    movement: OccurrenceId,
+    movement: Option<OccurrenceId>,
     linked_ability: bool,
 ) {
     if !txn.linked_card_present(exiled) {
@@ -361,9 +365,8 @@ fn valid_mana_sacrifice_links(
         && links.iter().all(|link| {
             link.belongs_to(member)
                 && !link.linked_ability
-                && link.exiled.incarnation > 0
                 && link.exiled != member
-                && link.movement.batch < event.occurrence.batch
+                && link.recorded(txn, event.occurrence.batch)
                 && exiled.insert(link.exiled)
                 && !txn.state.rules.linked_exile.contains(link)
                 && (!txn.linked_card_present(link.exiled) || pending.contains(&link))
@@ -371,6 +374,17 @@ fn valid_mana_sacrifice_links(
 }
 
 impl ExileLink {
+    /// CR 400.7: whether a move in a batch before `before` put the card in
+    /// exile, or it was there with this source on the board the game started
+    /// from. The source may be gone since.
+    fn recorded(&self, txn: &RulesTxn, before: u64) -> bool {
+        match &self.movement {
+            Some(movement) => self.exiled.incarnation > 0 && movement.batch < before,
+            None => (txn.prepared.loaded_board())
+                .is_some_and(|board| board.links(self.source, self.exiled, self.linked_ability)),
+        }
+    }
+
     fn belongs_to(&self, object: ObjectId) -> bool {
         self.source.card == object.card && self.source.incarnation == object.incarnation
     }
@@ -559,8 +573,7 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
                 !exiled.insert(link.exiled)
                     || !txn.state.rules.cards.contains_key(&link.source.card)
                     || !txn.state.rules.cards.contains_key(&link.exiled.card)
-                    || link.exiled.incarnation == 0
-                    || link.movement.batch >= txn.state.rules.next_batch_id
+                    || !link.recorded(txn, txn.state.rules.next_batch_id)
                     || (!link.linked_ability
                         && txn.link_source_on_battlefield(link.source) == waiting)
                     || (link.linked_ability

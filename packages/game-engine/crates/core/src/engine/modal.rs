@@ -594,7 +594,7 @@ fn bind_modes(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     if program.targets.is_empty() {
         txn.continue_activation_after_targets(cast)
     } else {
-        txn.rules_mut().frame = stack_costs::target_frame(program, cast)?;
+        txn.rules_mut().frame = stack_costs::target_frame(txn, cast)?;
         Ok(())
     }
 }

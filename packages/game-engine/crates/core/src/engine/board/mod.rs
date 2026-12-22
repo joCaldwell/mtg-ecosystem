@@ -26,6 +26,16 @@ pub struct LoadedBoard {
     /// card or token that was there first, which its one object keeps.
     firsts: BTreeMap<BoardHandle, CardId>,
     tokens: Vec<tokens::LoadedToken>,
+    /// Each permanent's `exiled_with`, in the order given.
+    links: Vec<LoadedLink>,
+}
+
+/// CR 607.2a, 610.3: a card in exile and the permanent that exiled it.
+#[derive(PartialEq, Eq)]
+struct LoadedLink {
+    source: CardId,
+    exiled: CardId,
+    linked_ability: bool,
 }
 
 impl LoadedBoard {
@@ -38,6 +48,23 @@ impl LoadedBoard {
     fn row(&self, handle: &BoardHandle) -> Result<CardId, String> {
         let first = self.firsts.get(handle).copied();
         first.map_or_else(|| self.card(handle), Ok)
+    }
+
+    /// CR 400.7: whether the board says `source` exiled `exiled`, both still
+    /// the objects it loaded, which had not moved.
+    pub(in crate::engine) fn links(
+        &self,
+        source: ObjectId,
+        exiled: ObjectId,
+        linked_ability: bool,
+    ) -> bool {
+        source.incarnation == 0
+            && exiled.incarnation == 0
+            && self.links.contains(&LoadedLink {
+                source: source.card,
+                exiled: exiled.card,
+                linked_ability,
+            })
     }
 }
 
@@ -288,12 +315,27 @@ fn prepare(
         let first = parts[first_part(&parts, &held_by(&catalog))];
         firsts.insert(permanent.handle.clone(), cards[first.handle]);
     }
-    let loaded = LoadedBoard {
+    let mut loaded = LoadedBoard {
         board,
         cards,
         firsts,
         tokens,
+        links: vec![],
     };
+    for permanent in &loaded.board.battlefield {
+        let Some(exiled) = &permanent.exiled_with else {
+            continue;
+        };
+        let kind = inspect::exile_memory(permanent, &held_by(&catalog)).kind();
+        let linked_ability = kind.ok_or("board permanent remembers no exiled card")?;
+        for exiled in exiled {
+            loaded.links.push(LoadedLink {
+                source: loaded.row(&permanent.handle)?,
+                exiled: loaded.card(exiled)?,
+                linked_ability,
+            });
+        }
+    }
     Ok(Prepared {
         config,
         match_source: Some(PreparedMatch::Board(Arc::new(loaded))),
