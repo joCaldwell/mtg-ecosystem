@@ -33,7 +33,7 @@ const itemsOf = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>(ITEM
  * grows upward, so the frame's content stands still while it resizes.
  * Reduced motion, a measuring pass (`data-probe`) or a void not yet open
  * change at once. */
-export function useBarFlow(box: RefObject<HTMLElement | null>) {
+export function useBarFlow(box: RefObject<HTMLElement | null>, fit?: (frame: HTMLElement) => void) {
   const before = useRef<Before | null>(null);
   // A bar replacing another in the same commit (a decision of another kind)
   // grows from the size the other had; its controls all come in.
@@ -72,12 +72,13 @@ export function useBarFlow(box: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const element = box.current, frame = element?.querySelector<HTMLElement>(':scope > [data-flow]');
     if (!element || !frame) return;
-    if (element.hasAttribute('data-probe')) { settle(element, frame); shape.current = ''; return; }
+    if (element.hasAttribute('data-probe')) { settle(element, frame); fit?.(frame); shape.current = ''; return; }
     const was = before.current ?? (arrived.current && { box: arrived.current, items: new Map<HTMLElement, Shot>() });
     before.current = null;
     arrived.current = null;
     if (shapeOf(element, frame) === shape.current) return;
     settle(element, frame);
+    fit?.(frame);
     if (was && moving(element)) flow(element, frame, was);
     shape.current = shapeOf(element, frame);
   });

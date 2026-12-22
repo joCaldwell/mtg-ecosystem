@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useBarFlow } from './bar-flow.ts';
 import styles from './TableBar.module.css';
 
@@ -242,18 +242,38 @@ export function TableBarPrimary({ keys, cue, tone, children, className, ref, ...
   keys?: readonly string[] | undefined; ref?: ButtonRef; cue?: boolean | undefined; tone?: 'warn' | undefined;
 }) {
   const box = useRef<HTMLButtonElement | null>(null);
-  useBarFlow(box);
+  useBarFlow(box, fitWords);
+  // A wider or narrower window gives the words other room with no render.
+  useEffect(() => {
+    const refit = () => { const frame = box.current?.querySelector<HTMLElement>(':scope > [data-flow]'); if (frame) fitWords(frame); };
+    window.addEventListener('resize', refit);
+    return () => window.removeEventListener('resize', refit);
+  }, []);
   const own = useCallback((element: HTMLButtonElement | null) => { box.current = element; ref?.(element); }, [ref]);
   return <button ref={own} type="button" className={`${styles.go} ${className ?? ''}`} data-cue={cue || undefined} data-tone={tone} {...props}>
-    <span className={styles.goFrame} data-flow=""><span className={styles.goText}>{children}</span>{keys && <TableKeys keys={keys} />}</span>
+    <span className={styles.goFrame} data-flow=""><span className={styles.goText}>{children}</span>{keys && <span className={styles.goKeys} data-spare={1}><TableKeys keys={keys} /></span>}</span>
   </button>;
 }
 
-/** The primary's last words that a narrow bar may drop, so the rest keeps
- * one line: always, as a legend's title, or with `fit` only when they do not
- * fit, as "trigger". The button's `aria-label` says them all. */
-export function TableBarPrimaryMinor({ fit, children }: { fit?: boolean | undefined; children: ReactNode }) {
-  return <span className={styles.goMinor} data-fit={fit || undefined}>{children}</span>;
+/** Words of the primary's that may go so the rest keeps one line: always on
+ * a narrow bar, as a legend's title, or with `fit` only while they do not
+ * fit, after the keys, lowest first, as "trigger". The button's `aria-label`
+ * says them all. */
+export function TableBarPrimaryMinor({ fit, children }: { fit?: 2 | 3 | undefined; children: ReactNode }) {
+  return <span className={styles.goMinor} data-spare={fit ?? 0}>{children}</span>;
+}
+
+/** Keeps the primary's words on one line: while they do not fit, its spare
+ * words and keys go, lowest `data-spare` first. */
+function fitWords(frame: HTMLElement) {
+  const spare = [...frame.querySelectorAll<HTMLElement>('[data-spare]')].sort((a, b) => Number(a.dataset['spare']) - Number(b.dataset['spare']));
+  for (const word of spare) delete word.dataset['gone'];
+  frame.style.whiteSpace = 'nowrap';
+  for (const word of spare) {
+    if (frame.scrollWidth <= frame.clientWidth) break;
+    word.dataset['gone'] = '';
+  }
+  frame.style.whiteSpace = '';
 }
 
 /** The ▾ joined to the primary command's end, opening its options, such as

@@ -420,6 +420,17 @@ export function useDecisionRow({
       const same = option.handle ? offered(option.handle).filter((other) => other.index === option.index) : [option];
       return same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
     });
+    // A candidate offered to one target slot only sits under that slot's name,
+    // so it does not read as another slot's button.
+    const slotAt = (option: TableOption) => pick.options.some((o) => o.index === option.index && o.handle === option.handle && o.slot !== option.slot)
+      ? -1 : slots?.findIndex(({ slot }) => slot === option.slot) ?? -1;
+    const bySlot = (list: readonly TableOption[]) => {
+      const sorted = [...list].sort((a, b) => slotAt(a) - slotAt(b));
+      return asButtons(sorted).map((row, i) => {
+        const at = slotAt(sorted[i]!);
+        return at < 0 || (i > 0 && slotAt(sorted[i - 1]!) === at) ? row : { ...row, heading: slots![at]!.name };
+      });
+    };
     const printedRows = !focused?.length && (asked.reason.reason === 'choose_modes'
       || (asked.reason.reason === 'additional_costs' && !pick.single));
     const choices = printedRows ? <>
@@ -445,7 +456,7 @@ export function useDecisionRow({
       : [
         ...slotButtons,
         ...(stage.galleryShown ? [galleryToggle(stage.galleryShown.noun, stage.galleryOpen, stage.toggleGallery)] : []),
-        ...asButtons(matching.filter((option) => !hasLeft(asked, option, view.objects))),
+        ...bySlot(matching.filter((option) => !hasLeft(asked, option, view.objects))),
         ...asButtons(matching.filter((option) => hasLeft(asked, option, view.objects))).map((option, i) => i ? option : { ...option, heading: 'Left the battlefield' }),
       ];
     const empty = state.picks.every((slot) => !slot.length);
