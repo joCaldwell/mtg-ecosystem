@@ -34,7 +34,7 @@ mod tokens;
 pub(super) use bound::installed;
 pub use bound::{Bindings, Bound};
 pub(super) use matching::{
-    LiveReplacement, LiveRule, installed_replacements, live_replacements, live_rules,
+    LiveReplacement, LiveRule, installed_replacements, live_replacements, live_rule, live_rules,
 };
 pub(super) use merged::settle_merged;
 pub use movement::MoveOffer;
@@ -186,6 +186,24 @@ pub enum ReplacementChoice {
         cards: Vec<ObjectId>,
         zone: Zone,
     },
+}
+
+impl ReplacementChoice {
+    /// The replacement effects the player chooses among.
+    pub(super) fn offered_effects(&self) -> Vec<EffectKey> {
+        let effect = |key: &ReplacementKey| match key {
+            ReplacementKey::Effect { effect } => Some(*effect),
+            ReplacementKey::Rule { .. } => None,
+        };
+        match self {
+            Self::Order { offered, .. } => offered.iter().filter_map(effect).collect(),
+            Self::Move { offer } => (offer.candidates.iter())
+                .filter_map(|candidate| effect(&candidate.key))
+                .collect(),
+            Self::Destroy { offered } => offered.clone(),
+            _ => vec![],
+        }
+    }
 }
 
 #[mtg_de::via_value]

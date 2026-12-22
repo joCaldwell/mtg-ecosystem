@@ -12,10 +12,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Cond, DamageEvent, DamageKindFilter, DamageRecipients, EventChange, PlayerExpr, Pred,
+    DamageEvent, DamageKindFilter, DamageRecipients, EventChange, PlayerExpr, Pred,
     PreventionAmount, Ref, ReplacedEvent, Replacement, Scope, StaticRule,
 };
-use replacement::{Bindings, Bound};
+use replacement::{Bindings, Bound, LiveRule};
 
 fn kind_matches(filter: DamageKindFilter, kind: DamageKind) -> bool {
     match filter {
@@ -42,11 +42,6 @@ pub(super) fn static_prevented(
 }
 
 impl RulesTxn {
-    #[inline]
-    fn damage_rule(ability: &StaticAbility) -> Option<(&StaticRule, Option<&Cond>)> {
-        damage_rule(ability)
-    }
-
     /// The live static damage replacement at `index` of a battlefield
     /// permanent's static abilities, if its condition holds (CR 604.1,
     /// 611.3a).
@@ -60,7 +55,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn live_damage_rules(&self) -> Result<Vec<(ObjectId, u32, &Object, &StaticRule)>, String> {
+    fn live_damage_rules(&self) -> Result<Vec<LiveRule<'_>>, String> {
         live_damage_rules(self)
     }
 
@@ -175,71 +170,40 @@ impl RulesTxn {
     }
 }
 
-fn damage_rule(ability: &StaticAbility) -> Option<(&StaticRule, Option<&Cond>)> {
-    let StaticEffect::Rule { rule, condition } = &ability.effect else {
-        return None;
-    };
-    (ability.functioning_zone == FunctioningZone::Battlefield
-        && matches!(
-            rule,
-            StaticRule::Replacement {
-                replacement: Replacement {
-                    event: ReplacedEvent::Damage(_),
-                    ..
-                }
-            } | StaticRule::DamageCantBePrevented { .. }
-        ))
-    .then_some((rule, condition.as_ref()))
+fn is_damage_rule(rule: &StaticRule) -> bool {
+    match rule {
+        StaticRule::Replacement { replacement } => {
+            matches!(replacement.event, ReplacedEvent::Damage(_))
+        }
+        rule => matches!(rule, StaticRule::DamageCantBePrevented { .. }),
+    }
 }
 fn live_damage_rule(
     txn: &RulesTxn,
     source: ObjectId,
     index: u32,
 ) -> Result<Option<(&Object, &Replacement)>, String> {
-    let Some(holder) = txn
-        .battlefield_static_sources(None)
-        .find(|o| o.id == source)
-    else {
-        return Ok(None);
-    };
-    let Some((StaticRule::Replacement { replacement }, condition)) = txn
-        .copiable_definition(source)?
-        .static_abilities
-        .get(index as usize)
-        .and_then(RulesTxn::damage_rule)
-    else {
-        return Ok(None);
-    };
-    Ok(
-        (!txn.printed_abilities_lost(source)? && txn.rule_holds(holder, condition)?)
-            .then_some((holder, replacement)),
-    )
+    Ok(match replacement::live_rule(txn, source, index)? {
+        Some(LiveRule {
+            holder,
+            rule: rule @ StaticRule::Replacement { replacement },
+            ..
+        }) if is_damage_rule(rule) => Some((holder, replacement)),
+        _ => None,
+    })
 }
-fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<(ObjectId, u32, &Object, &StaticRule)>, String> {
-    let mut rules = Vec::new();
-    for holder in txn.battlefield_static_sources(None) {
-        for (index, ability) in txn
-            .copiable_definition(holder.id)?
-            .static_abilities
-            .iter()
-            .enumerate()
-        {
-            if let Some((rule, condition)) = RulesTxn::damage_rule(ability)
-                && !txn.printed_abilities_lost(holder.id)?
-                && txn.rule_holds(holder, condition)?
-            {
-                rules.push((holder.id, index as u32, holder, rule));
-            }
-        }
-    }
-    Ok(rules)
+fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
+    replacement::live_rules(txn, is_damage_rule)
 }
 fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
     Ok(txn
         .live_damage_rules()?
         .into_iter()
-        .filter(|(.., rule)| matches!(rule, StaticRule::Replacement { .. }))
-        .map(|(source, ability, ..)| EffectKey::StaticAbility { source, ability })
+        .filter(|live| matches!(live.rule, StaticRule::Replacement { .. }))
+        .map(|live| EffectKey::StaticAbility {
+            source: live.holder.id,
+            ability: live.ability,
+        })
         .collect())
 }
 fn damage_fact_matches(
@@ -324,7 +288,7 @@ fn damage_unpreventable(
     kind: DamageKind,
     d: &PreparedDamage,
 ) -> Result<bool, String> {
-    for (.., holder, rule) in txn.live_damage_rules()? {
+    for LiveRule { holder, rule, .. } in txn.live_damage_rules()? {
         if let StaticRule::DamageCantBePrevented { event } = rule
             && txn.damage_event_matches(event, holder, kind, d)?
         {

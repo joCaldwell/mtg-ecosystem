@@ -42,7 +42,6 @@ pub(crate) fn inspect_executable_source<T>(
     executes::validate(d, archive, inspect)
 }
 
-/// [`inspect_executable_source`] for a definition detached from its source text.
 /// CR 614.6, 615.5: a replacement's body is an ordinary instruction program
 /// that reads its event as a trigger would. It announces nothing (CR 601.2c),
 /// and no lasting effect, later trigger or cast takes it as its origin yet.
@@ -58,7 +57,7 @@ pub(crate) fn validate_body(
         Node::Do(verb) => matches!(
             verb,
             Verb::Continuous { .. }
-                | Verb::RestrictCombat { .. }
+                | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
                 | Verb::GrantPlay { .. }
@@ -80,6 +79,7 @@ pub(crate) fn validate_body(
     )
 }
 
+/// [`inspect_executable_source`] for a definition detached from its source text.
 pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
     executes::validate_detached(d)
 }
@@ -553,6 +553,9 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             ..
         } = &s.effect
             && let Some(body) = &replacement.then
+            // CR 615.5: a prevention's body is one of the fixed forms the
+            // damage rules admit themselves.
+            && !matches!(replacement.event, ReplacedEvent::Damage(_))
         {
             add(
                 &SpellProgram::body(Node::clone(body), 0),

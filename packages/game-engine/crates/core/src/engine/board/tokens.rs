@@ -335,7 +335,7 @@ fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
             .flat_map(|program| &program.instructions);
         let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
         let mut found = vec![];
-        for node in nodes.chain(&face.rebound) {
+        for node in nodes.chain(&face.rebound).chain(face.replacement_bodies()) {
             node.each_node(&mut |node| {
                 if let Node::Do(Verb::CreateTokens { parts, .. }) = node {
                     found.extend(parts.iter().filter_map(|part| match &part.token {

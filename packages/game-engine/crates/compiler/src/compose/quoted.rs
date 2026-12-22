@@ -177,6 +177,7 @@ fn quoted_static(
             quoted: &quoted,
             keyword: &keyword,
             block: site.block as u32,
+            vars: site.vars,
             cause: &cause,
         },
     )

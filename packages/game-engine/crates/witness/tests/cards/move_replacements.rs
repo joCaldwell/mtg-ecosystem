@@ -10,15 +10,12 @@ const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 fn pick_destination(g: &mut Game, destination: Zone) {
     let d = g.req();
     assert!(matches!(d.reason, Reason::Replacement { .. }), "{d:?}");
-    let ans = d
-        .pick_one(&Candidate::Replacement {
-            choice: ReplacementOption::Move {
-                destination,
-                grants_play: false,
-            },
-        })
-        .unwrap();
-    g.reply(&d, ans);
+    let offered = d.candidates.iter().find(|candidate| {
+        matches!(candidate, Candidate::Replacement {
+            choice: ReplacementOption::Move { destination: to, grants_play: false, .. },
+        } if *to == destination)
+    });
+    g.reply(&d, d.pick_one(offered.unwrap()).unwrap());
 }
 
 /// CR 614.6, 701.8: Rest in Peace exiles graveyards, replaces noncreature destruction with

@@ -234,6 +234,7 @@ pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbili
                 event: kir::ReplacedEvent::Damage(event),
                 change: kir::EventChange::Prevent { amount: prevent },
                 then,
+                optional: false,
                 uses: kir::ReplacementUses::Each,
             },
         },

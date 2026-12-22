@@ -257,52 +257,73 @@ pub(super) fn target_relation(target: &ast::ObjectRefTarget) -> Option<PlayerRel
         .map(|_| PlayerRelation::Owner)
 }
 
-/// CR 614.1a: the affected object of the source's proposed move or
-/// destruction is the source itself ("if this would die, exile it instead",
-/// "if this would be destroyed, regenerate it"). The static lowerer proves
-/// the complete replacement.
-pub(super) fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
-    if path != "/effect/replacement/replace/effects/0/steps/0/what" {
-        return None;
-    }
+/// The replacement a static ability states, when `path` is in the
+/// instructions it performs instead.
+fn static_body<'a>(ability: &'a ast::Ability, path: &str) -> Option<&'a ast::ReplacementEvent> {
+    path.strip_prefix("/effect/replacement/replace/effects/")?;
     let ast::Ability::Static(block) = ability else {
         return None;
     };
     let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
         return None;
     };
-    let ast::ReplacementInstructionReplace::Effects(effect) =
-        replacement.replacement.replace.as_ref()
-    else {
+    Some(&replacement.replacement.event)
+}
+
+/// CR 614.1a: the object a replaced move or destruction affects: the source
+/// ("if this would die, exile it instead"), or the one permanent or card the
+/// event names. The static lowerer proves the complete replacement.
+pub(super) fn affected_move(
+    ability: &ast::Ability,
+    affected: &ast::ObjectRefReplacementEventObject,
+    path: &str,
+) -> Option<ResolvedRef> {
+    if affected.role != ast::ObjectRefReplacementEventObjectRole::Affected {
         return None;
+    }
+    let (subject, moved) = match static_body(ability, path)? {
+        ast::ReplacementEvent::MoveZone(event) => (&*event.what, Some(event)),
+        ast::ReplacementEvent::Destroy(event) => (&*event.what, None),
+        _ => return None,
     };
-    let step = effect.effects.first()?.steps.first()?;
-    let (subject, what) = match (replacement.replacement.event.as_ref(), step) {
-        (ast::ReplacementEvent::MoveZone(event), ast::Effect::Exile(exile)) => {
-            (event.what.as_ref(), exile.what.as_ref())
+    match subject {
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
+        ast::ObjectRef::Filter(_) => {
+            use ast::ObjectFilterZoneChangeHistoryFrom as From;
+            let event = moved?;
+            if path.ends_with("/effects/0/steps/0/what") {
+                return Some(bound_var("/effect/replacement/event/what"));
+            }
+            // CR 603.10a, 608.2h: a later step reads the permanent as it
+            // last existed on the battlefield.
+            matches!(event.from.as_deref(), Some(From::ZoneRef(from))
+                if from.zone == ast::Zone::Battlefield)
+            .then(|| event_object(mtg_contracts::kir::EventObjectRole::LeftBattlefield))
         }
-        // Only the source's own destruction has a result here.
-        (ast::ReplacementEvent::Destroy(event), ast::Effect::Regenerate(regenerate))
-            if matches!(
-                &*event.what,
-                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-            ) =>
+        _ => None,
+    }
+}
+
+/// CR 608.2h, 614.1a: the player whose event the static ability replaces.
+pub(super) fn affected_player(
+    ability: &ast::Ability,
+    affected: &ast::PlayerRefReplacementEventPlayer,
+    path: &str,
+) -> Option<ResolvedRef> {
+    use mtg_contracts::kir::EventPlayerRole as Role;
+    if affected.role != ast::PlayerRefReplacementEventPlayerRole::Actor {
+        return None;
+    }
+    let role = match static_body(ability, path)? {
+        ast::ReplacementEvent::Draw(_) => Role::DrawingPlayer,
+        ast::ReplacementEvent::Variant4(event)
+            if event.event == ast::ReplacementEventVariant4Event::GainLife =>
         {
-            (event.what.as_ref(), regenerate.what.as_ref())
+            Role::GainingPlayer
         }
         _ => return None,
     };
-    let ast::ObjectRef::ReplacementEventObject(object) = what else {
-        return None;
-    };
-    if object.role != ast::ObjectRefReplacementEventObjectRole::Affected {
-        return None;
-    }
-    match subject {
-        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
-        ast::ObjectRef::Filter(_) => Some(bound_var("/effect/replacement/event/what")),
-        _ => None,
-    }
+    Some(kernel_player_ref(role))
 }
 
 impl Walker<'_> {

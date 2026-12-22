@@ -1076,8 +1076,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     let mut reb = repl0.fork();
     reb.concede(PlayerId(2)).unwrap();
     susp1(&mut reb);
-    let choice = ReplacementOption::Source { object: g.obj(3) };
-    g.reply(&d, d.pick_one(&Candidate::Replacement { choice }).unwrap());
+    let offered = replacement_from(&d, g.obj(3)).unwrap();
+    g.reply(&d, d.pick_one(offered).unwrap());
     let acc = g.fork();
     g.req();
     assert_eq!(g.current(bears).unwrap().plus_one_counters, 5.into());
@@ -1277,7 +1277,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // Turn draw + damage step + member damage step + source grouped damage
-    let td_sa = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"event":"draw_card","except_first_in_draw_step":false}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let td_sa = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"event":"draw_card","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}},"except_first_in_draw_step":false}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
     let draws = add_sa(B, "Grizzly Bears", td_sa);
     let p = step_p(
         draws,

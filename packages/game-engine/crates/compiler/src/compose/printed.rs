@@ -245,13 +245,26 @@ fn printed(text: &str, statics: bool) -> Counts {
     // A replacement or per-event prevention prints its event as "if ...
     // would ..." within one clause. CR 106.12b also permits a static mana
     // replacement to name the tap event directly in its "if" clause.
-    let would = text
+    let clauses: Vec<Vec<&str>> = text
         .split(['.', ',', ';', ':', '\u{2014}'])
         .map(|clause| {
-            let words: Vec<&str> = clause
+            clause
                 .split(|c: char| !(c.is_alphabetic() || c == '\''))
                 .filter(|w| !w.is_empty())
-                .collect();
+                .collect()
+        })
+        .collect();
+    // CR 614.1a: "if [event] would [happen] while [condition]".
+    let while_would = clauses
+        .iter()
+        .filter(|words| {
+            let would = words.iter().position(|word| *word == "would");
+            statics && would.is_some_and(|at| words[at..].contains(&"while"))
+        })
+        .count();
+    let would = clauses
+        .iter()
+        .map(|words| {
             (0..words.len())
                 .filter(|&i| {
                     let event = &words[i + 1..];
@@ -276,7 +289,8 @@ fn printed(text: &str, statics: bool) -> Counts {
             // CR 702.138c: "escapes with" means "if this permanent escaped".
             + phrases(&["escapes", "with"]))
         .saturating_sub(would)
-        .saturating_sub(phrases(&["or", "if"])),
+        .saturating_sub(phrases(&["or", "if"]))
+            + while_would,
         would,
         unless: words("unless"),
         limit: phrases(&["up", "to"]) + chosen_opponents,
@@ -408,6 +422,13 @@ impl Carriers {
                 && copy.optional.is_some()
             {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
+            // CR 614.1a: "you may [Y] instead" prints the choice to apply
+            // the replacement.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Replacement(x)) = node
+                && x.replacement.optional.is_some()
+            {
+                clauses.push((format!("{path}/replacement/optional"), PrintedClause::May));
             }
             // CR 103.6b: "You may reveal this card from your opening hand.
             // If you do, ..." prints the action's choice and its "if you do".

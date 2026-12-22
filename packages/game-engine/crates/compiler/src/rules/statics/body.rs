@@ -1,0 +1,86 @@
+//! The instructions a replacement performs instead (CR 614.1a, 614.6).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use crate::operands::{EventRoles, Scope as Reads};
+
+/// The one plain sentence a replacement prints after "instead", as its steps.
+pub(super) fn plain_steps(sentences: &[ast::Sentence]) -> Option<&[ast::Effect]> {
+    match sentences {
+        [
+            ast::Sentence {
+                steps,
+                condition: None,
+                condition_kind: None,
+                condition_position: None,
+                otherwise: None,
+                bindings: None,
+                after_conditional: None,
+            },
+        ] => Some(steps),
+        _ => None,
+    }
+}
+
+/// `replacement` followed by `sentences`, lowered as a resolving ability's
+/// are: they read the replaced event as a trigger reads its own (CR 608.2h).
+pub(super) fn with_body(
+    mut replacement: kir::Replacement,
+    sentences: &[ast::Sentence],
+    site: &StaticSite<'_>,
+) -> Result<kir::Replacement, Failure> {
+    let event = replacement
+        .body_event()
+        .map(|event| EventRoles::of(&event))
+        .unwrap_or_default();
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    super::verbs::append_spell_effects(
+        &mut program,
+        sentences,
+        site.block as usize,
+        &mut BTreeMap::new(),
+        Reads {
+            event,
+            event_is_source: event.has_source_object(),
+            ..Reads::default()
+        },
+        Context::Triggered,
+        site.vars,
+    )?;
+    // CR 601.2c, 614.6: a replacement effect announces nothing.
+    if !program.targets.is_empty() {
+        return Err(gap("replacement:body:target"));
+    }
+    let mut nodes: Vec<_> = program
+        .instructions
+        .into_iter()
+        .map(|mtg_contracts::Instruction::Kernel { node, .. }| node)
+        .collect();
+    replacement.then = Some(Box::new(match nodes.len() {
+        1 => nodes.remove(0),
+        _ => kir::Node::Seq(nodes),
+    }));
+    Ok(replacement)
+}
+
+/// The body made of the printed steps after the one that says where the
+/// replaced object goes; None when there are none.
+pub(super) fn later_steps(
+    steps: &[ast::Effect],
+) -> Option<crate::references::Copied<Vec<ast::Sentence>>> {
+    if steps.is_empty() {
+        return None;
+    }
+    let mut copy = crate::references::Copied::new(vec![ast::Sentence {
+        steps: steps.to_vec(),
+        condition: None,
+        condition_kind: None,
+        condition_position: None,
+        otherwise: None,
+        bindings: None,
+        after_conditional: None,
+    }]);
+    for (index, step) in steps.iter().enumerate() {
+        copy.register(step, |copy| &copy[0].steps[index]);
+    }
+    Some(copy)
+}

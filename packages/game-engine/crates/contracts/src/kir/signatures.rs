@@ -600,7 +600,15 @@ const LIBRARY_ACTOR: OperandSlot = OperandSlot {
 };
 const SHUFFLE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Shuffle,
-    slots: &[LIBRARY_ACTOR],
+    slots: &[OperandSlot {
+        accepts: &[
+            OperandClass::Controller,
+            OperandClass::Target,
+            OperandClass::TargetRelation,
+            OperandClass::ObjectRelation,
+        ],
+        ..LIBRARY_ACTOR
+    }],
     ..CHANGE_FACE
 };
 const SEARCH: VerbSignature = VerbSignature {

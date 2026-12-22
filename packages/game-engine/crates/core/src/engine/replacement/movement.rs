@@ -568,9 +568,10 @@ fn printed_moves(
             add(subject.id, index, replacement)?;
         }
     }
-    let external = live_replacements(txn, |event| {
-        matches!(event, ReplacedEvent::Move { object, .. } if *object != Scope::Source)
-    })?;
+    let external = live_replacements(
+        txn,
+        |event| matches!(event, ReplacedEvent::Move { object, .. } if *object != Scope::Source),
+    )?;
     for live in external {
         if mover.meets_static(live.replacement, Some(live.holder), destination)? {
             add(live.source, live.ability, live.replacement)?;
@@ -800,65 +801,68 @@ fn paid_step(
     let txn = mover.txn;
     let owner = mover.owner;
     let left = before.zone == Zone::Battlefield;
-    let replacement = match key {
-        &COMMANDER => {
-            let commander = txn.state.rules.commanders.history(before.object.card);
-            return Ok(
-                (commander.is_some() && [Zone::Hand { owner }, Zone::Library { owner }].contains(&at))
-                    .then_some(Zone::Command { owner }),
-            );
-        }
-        &EXILE_ON_LEAVE => return Ok((left && before.exile_on_leave).then_some(Zone::Exile)),
-        &FINALITY => {
-            let finality = before.counters.iter().any(|stack| {
-                stack.kind == CounterKind::Finality && stack.count > Quantity::zero()
-            });
-            return Ok(
-                (left && finality && matches!(at, Zone::Graveyard { .. })).then_some(Zone::Exile)
-            );
-        }
-        ReplacementKey::Effect {
-            effect: EffectKey::Resolved { id },
-        } => match installed_replacements(txn).find(|(effect, ..)| effect.id == *id) {
-            Some((effect, replacement, bound))
-                if mover.meets_installed(effect, replacement, bound, at)? =>
-            {
+    let replacement =
+        match key {
+            &COMMANDER => {
+                let commander = txn.state.rules.commanders.history(before.object.card);
+                return Ok((commander.is_some()
+                    && [Zone::Hand { owner }, Zone::Library { owner }].contains(&at))
+                .then_some(Zone::Command { owner }));
+            }
+            &EXILE_ON_LEAVE => return Ok((left && before.exile_on_leave).then_some(Zone::Exile)),
+            &FINALITY => {
+                let finality = before.counters.iter().any(|stack| {
+                    stack.kind == CounterKind::Finality && stack.count > Quantity::zero()
+                });
+                return Ok((left && finality && matches!(at, Zone::Graveyard { .. }))
+                    .then_some(Zone::Exile));
+            }
+            ReplacementKey::Effect {
+                effect: EffectKey::Resolved { id },
+            } => match installed_replacements(txn).find(|(effect, ..)| effect.id == *id) {
+                Some((effect, replacement, bound))
+                    if mover.meets_installed(effect, replacement, bound, at)? =>
+                {
+                    replacement
+                }
+                _ => return Ok(None),
+            },
+            ReplacementKey::Effect {
+                effect: EffectKey::StaticAbility { source, .. },
+            } => {
+                // CR 113.7a, 707.2: the static ability of the values the source
+                // had as it applied, a copied one's included.
+                let Some(PrintedStatic { key, ability }) = redirect.printed else {
+                    return Ok(None);
+                };
+                let Some(StaticEffect::Rule {
+                    rule: StaticRule::Replacement { replacement },
+                    ..
+                }) = (txn.face_definition(key)?.static_abilities)
+                    .get(ability as usize)
+                    .map(|ability| &ability.effect)
+                else {
+                    return Ok(None);
+                };
+                let you = Some(before.controller);
+                let own = matches!(
+                    mover.proposed(replacement, you, at),
+                    Some((Scope::Source, _))
+                );
+                let holder =
+                    (txn.current(*source).ok()).filter(|source| source.present_on_battlefield());
+                let met = if own {
+                    *source == before.object
+                } else {
+                    mover.meets_static(replacement, holder, at)?
+                };
+                if !met {
+                    return Ok(None);
+                }
                 replacement
             }
             _ => return Ok(None),
-        },
-        ReplacementKey::Effect {
-            effect: EffectKey::StaticAbility { source, .. },
-        } => {
-            // CR 113.7a, 707.2: the static ability of the values the source
-            // had as it applied, a copied one's included.
-            let Some(PrintedStatic { key, ability }) = redirect.printed else {
-                return Ok(None);
-            };
-            let Some(StaticEffect::Rule {
-                rule: StaticRule::Replacement { replacement },
-                ..
-            }) = (txn.face_definition(key)?.static_abilities)
-                .get(ability as usize)
-                .map(|ability| &ability.effect)
-            else {
-                return Ok(None);
-            };
-            let you = Some(before.controller);
-            let own = matches!(mover.proposed(replacement, you, at), Some((Scope::Source, _)));
-            let holder = (txn.current(*source).ok()).filter(|source| source.present_on_battlefield());
-            let met = if own {
-                *source == before.object
-            } else {
-                mover.meets_static(replacement, holder, at)?
-            };
-            if !met {
-                return Ok(None);
-            }
-            replacement
-        }
-        _ => return Ok(None),
-    };
+        };
     instead(replacement, owner).map(Some)
 }
 

@@ -304,6 +304,21 @@ impl Definition {
         self.walk_programs().0
     }
 
+    /// CR 614.6: the instructions this face's replacement statics follow in
+    /// place of the event.
+    pub fn replacement_bodies(&self) -> impl Iterator<Item = &kir::Node> {
+        self.static_abilities
+            .iter()
+            .chain(self.emblem_statics())
+            .filter_map(|ability| match &ability.effect {
+                crate::StaticEffect::Rule {
+                    rule: kir::StaticRule::Replacement { replacement },
+                    ..
+                } => replacement.then.as_deref(),
+                _ => None,
+            })
+    }
+
     fn walk_programs(&self) -> (Vec<&SpellProgram>, Vec<(u32, &kir::Verb)>) {
         let mut programs: Vec<&SpellProgram> = self
             .spell_programs()

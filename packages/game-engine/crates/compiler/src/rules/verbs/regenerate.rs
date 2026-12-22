@@ -31,6 +31,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
                 regeneration: true,
             },
             then: None,
+            optional: false,
             uses: kir::ReplacementUses::Next,
         },
         until: kir::Until::EndOfTurn,

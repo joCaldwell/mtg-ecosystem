@@ -460,13 +460,16 @@ pub fn encode(
         let (kind, entity, seat, a, b) = match k {
             Candidate::Object { object: h }
             | Candidate::Replacement {
-                choice: ReplacementOption::Source { object: h },
+                choice:
+                    ReplacementOption::Effect {
+                        source: Some(h), ..
+                    },
             } => (0, object(h), -1, 0, 0),
             Candidate::Stack { stack: h } => (15, stack_index(h.0.as_str()), -1, 0, 0),
             Candidate::Player { player } => (1, -1, relative(*player), 0, 0),
             Candidate::Trigger { .. } => (2, -1, -1, 0, 0),
             Candidate::Replacement {
-                choice: ReplacementOption::Damage { .. },
+                choice: ReplacementOption::Damage { .. } | ReplacementOption::Effect { .. },
             } => (3, -1, -1, 0, 0),
             // CR 616.1: `a` marks the destruction replacement offers.
             Candidate::Replacement {
@@ -477,6 +480,7 @@ pub fn encode(
                     ReplacementOption::Move {
                         destination,
                         grants_play,
+                        ..
                     },
             } => (19, -1, -1, zone(*destination), i32::from(*grants_play)),
             Candidate::CostTerm { order } => (

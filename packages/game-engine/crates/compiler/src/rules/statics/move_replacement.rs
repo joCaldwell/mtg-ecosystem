@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn move_replacement(
     replacement: &ast::ReplacementInstruction,
     event: &ast::ReplacementEventMoveZone,
+    site: &StaticSite<'_>,
 ) -> Result<StaticAbility, Failure> {
     use crate::resolution::{RefEntry, ResolvedRef};
     use ast::ObjectFilterZoneChangeHistoryFrom as From;
@@ -18,14 +19,24 @@ pub(super) fn move_replacement(
     else {
         return Err(reject("event_qualifier"));
     };
-    if !matches!(to.as_deref(), Some(ast::ZoneRef {
-        zone: ast::Zone::Graveyard,
-        position: None,
-        depth: None,
-        owner: Some(owner),
-    }) if **owner == ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any)
-        || replacement.condition.is_some()
-        || replacement.optional.is_some()
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let to = match to.as_deref() {
+        Some(ast::ZoneRef {
+            zone: ast::Zone::Graveyard,
+            position: None,
+            depth: None,
+            owner,
+        }) => match owner.as_deref() {
+            None | Some(Owner::Any) => ZoneExpr::Graveyards,
+            // CR 404.2: a card goes only to its owner's graveyard.
+            Some(Owner::AnOpponent) => ZoneExpr::Graveyard {
+                of: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
+            },
+            _ => return Err(reject("event_qualifier")),
+        },
+        _ => return Err(reject("event_qualifier")),
+    };
+    if replacement.optional.is_some()
         || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
     {
         return Err(reject("event_qualifier"));
@@ -33,41 +44,8 @@ pub(super) fn move_replacement(
     let ast::ReplacementInstructionReplace::Effects(result) = replacement.replace.as_ref() else {
         return Err(reject("result"));
     };
-    let [
-        ast::Sentence {
-            steps,
-            condition: None,
-            condition_kind: None,
-            condition_position: None,
-            otherwise: None,
-            bindings: None,
-            after_conditional: None,
-        },
-    ] = result.effects.as_slice()
-    else {
-        return Err(reject("result"));
-    };
-    let [ast::Effect::Exile(exile)] = steps.as_slice() else {
-        return Err(reject("result"));
-    };
-    let ast::EffectExile {
-        what: affected,
-        optional: None,
-        decided_by: None,
-        starting_with: None,
-        for_each: None,
-        for_each_beyond: None,
-        for_each_vote: None,
-        duration: None,
-        from: None,
-        who: None,
-        face_down: None,
-        counters: None,
-        pile: None,
-    } = exile.as_ref()
-    else {
-        return Err(reject("result"));
-    };
+    let steps = plain_steps(&result.effects).ok_or_else(|| reject("result"))?;
+    let (affected, change, then) = destination(steps).ok_or_else(|| reject("result"))?;
     let Some(crate::references::Resolved {
         entry: RefEntry::Ref(row),
     }) = crate::references::object(affected)
@@ -103,8 +81,13 @@ pub(super) fn move_replacement(
                 None if selection.filter.cls == Some(ast::ObjectFilterCls::Permanent) => true,
                 _ => return Err(reject("origin")),
             };
-            let filter =
-                move_subject(&selection.filter, battlefield).ok_or_else(|| reject("subject"))?;
+            // CR 603.10a: a permanent is read as it last existed on the
+            // battlefield; a card moved from anywhere only by its own type.
+            let filter = match move_subject(&selection.filter, battlefield) {
+                Some(filter) => filter,
+                None if battlefield => static_filter(&selection.filter)?,
+                None => return Err(reject("subject")),
+            };
             (
                 FunctioningZone::Battlefield,
                 Scope::matching(filter),
@@ -113,23 +96,143 @@ pub(super) fn move_replacement(
         }
         _ => return Err(reject("affected")),
     };
+    let mut replacement_rule = kir::Replacement::each(
+        kir::ReplacedEvent::Move {
+            object: affects,
+            from: origin,
+            to,
+            cause: None,
+        },
+        change,
+    );
+    match then {
+        Then::Nothing => {}
+        Then::Shuffle => {
+            replacement_rule.then = Some(Box::new(kir::Node::Do(kir::Verb::Shuffle {
+                player: PlayerExpr::OwnerOf {
+                    object: Ref::Source,
+                },
+            })));
+        }
+        Then::Steps(steps) => {
+            if let Some(body) = later_steps(steps) {
+                replacement_rule = with_body(replacement_rule, &body, site)?;
+            }
+        }
+    }
     Ok(rule(
         zone,
         StaticRule::Replacement {
-            replacement: kir::Replacement::each(
-                kir::ReplacedEvent::Move {
-                    object: affects,
-                    from: origin,
-                    to: ZoneExpr::Graveyards,
-                    cause: None,
-                },
-                kir::EventChange::Destination {
-                    to: kir::Destination::exile(),
-                },
-            ),
+            replacement: replacement_rule,
         },
-        None,
+        replacement
+            .condition
+            .as_deref()
+            .map(condition)
+            .transpose()?,
     ))
+}
+
+/// What a replaced move's result does once the object is where it says.
+enum Then<'a> {
+    Nothing,
+    Shuffle,
+    Steps(&'a [ast::Effect]),
+}
+
+/// The affected object, where it goes instead, and what follows: "exile it
+/// [and ...]" or "reveal it and shuffle it into its owner's library".
+fn destination(steps: &[ast::Effect]) -> Option<(&ast::ObjectRef, kir::EventChange, Then<'_>)> {
+    match steps {
+        [ast::Effect::Exile(exile), rest @ ..] => {
+            let ast::EffectExile {
+                what,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                from: None,
+                who: None,
+                face_down: None,
+                counters: None,
+                pile: None,
+            } = exile.as_ref()
+            else {
+                return None;
+            };
+            let change = kir::EventChange::Destination {
+                to: kir::Destination::exile(),
+                reveal: false,
+            };
+            let then = if rest.is_empty() {
+                Then::Nothing
+            } else {
+                Then::Steps(rest)
+            };
+            Some((what, change, then))
+        }
+        // CR 614.6, 701.24a: the card joins its owner's library as the
+        // event, and the shuffle follows it.
+        [
+            ast::Effect::Reveal(reveal),
+            ast::Effect::ShuffleIntoLibrary(shuffle),
+        ] => {
+            let ast::EffectReveal {
+                what,
+                who,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+            } = reveal.as_ref()
+            else {
+                return None;
+            };
+            let ast::EffectShuffleIntoLibrary {
+                what: shuffled,
+                who: shuffler,
+                library,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+            } = shuffle.as_ref()
+            else {
+                return None;
+            };
+            let its_owners = matches!(library.as_ref(), ast::ZoneRef {
+                zone: ast::Zone::Library,
+                position: None,
+                depth: None,
+                owner: Some(owner),
+            } if **owner == ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner);
+            let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+            // Both steps name the one affected object, which is the source.
+            (its_owners
+                && you(who)
+                && you(shuffler)
+                && matches!(shuffled.as_slice(), [one]
+                    if one == what.as_ref() && crate::references::names_source(one)))
+            .then_some((
+                what.as_ref(),
+                kir::EventChange::Destination {
+                    to: kir::Destination::OwnerLibraryTop,
+                    reveal: true,
+                },
+                Then::Shuffle,
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// The domain is physical cards and tokens. An explicit battlefield origin

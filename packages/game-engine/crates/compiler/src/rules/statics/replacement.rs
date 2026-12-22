@@ -126,6 +126,7 @@ pub(super) fn destruction_replacement(
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn quantity_replacement(
     r: &ast::ReplacementInstruction,
+    site: &StaticSite<'_>,
 ) -> Result<StaticAbility, Failure> {
     use ast::ReplacementEvent as E;
     use ast::ReplacementEventCreateTokenCause as Cause;
@@ -137,12 +138,15 @@ pub(super) fn quantity_replacement(
         _ => return Err(gap("replacement")),
     };
     let reject = |what: &str| gap(&format!("replacement:{verb}:{what}"));
-    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-        || r.condition.is_some()
-        || r.optional.is_some()
-    {
+    if r.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each {
         return Err(reject("qualifier"));
     }
+    // CR 616.1: "you may" is the affected player's, so only on your own event.
+    let optional = match r.optional.as_deref() {
+        None => false,
+        Some(offer) if matches!(&*offer.who, ast::PlayerRef::You(_)) => true,
+        Some(_) => return Err(reject("qualifier")),
+    };
     let origin = |quantity: &ast::Comparison, cause| {
         if quantity.op != ast::ComparisonOp::Ge || !one(&quantity.value) {
             return Err(reject("quantity"));
@@ -152,62 +156,67 @@ pub(super) fn quantity_replacement(
             Cause::Any => kir::ReplacementOrigin::Any,
         })
     };
-    let ast::ReplacementInstructionReplace::ModifyQuantity(modify) = &*r.replace else {
-        return Err(reject("replace"));
-    };
+    use ast::ReplacementInstructionReplace as R;
     use ast::ReplacementInstructionReplaceModifyQuantityChange as M;
     let amount = |change| EventChange::Amount { change };
-    let change = match (&*r.event, &*modify.change) {
-        // "Draw two instead" replaces exactly one draw. Multiplication
-        // here applies to that singleton, never the instruction count.
-        (E::Draw(_), M::Amount(x))
-            if x.operation == Op::Set
-                && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 2) =>
-        {
-            amount(QuantityModification::Multiply { factor: 2.into() })
-        }
-        (E::Variant4(_), M::Amount(x))
-            if x.operation == Op::Set
-                && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 0) =>
-        {
+    let whole = !matches!(&*r.event, E::PutCounters(_));
+    let mut body = None;
+    let change = match &*r.replace {
+        R::ModifyQuantity(modify) => match (&*r.event, &*modify.change) {
+            // "Draw two instead" replaces exactly one draw. Multiplication
+            // here applies to that singleton, never the instruction count.
+            (E::Draw(_), M::Amount(x))
+                if x.operation == Op::Set
+                    && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 2) =>
+            {
+                amount(QuantityModification::Multiply { factor: 2.into() })
+            }
+            (E::Variant4(_), M::Amount(x))
+                if x.operation == Op::Set
+                    && matches!(&*x.amount, ast::Amount::Fixed(n) if n.value == 0) =>
+            {
+                EventChange::Nothing
+            }
+            (E::Variant4(_) | E::PutCounters(_), M::Multiply(x)) if x.factor >= 2 => {
+                amount(QuantityModification::Multiply {
+                    factor: Quantity::from(x.factor),
+                })
+            }
+            (E::Variant4(_) | E::PutCounters(_), M::Amount(x)) if x.operation == Op::Add => {
+                amount(QuantityModification::Add {
+                    amount: fixed_positive_amount(&x.amount)?,
+                })
+            }
+            (E::PutCounters(_), M::Amount(x)) if x.operation == Op::Subtract => {
+                amount(QuantityModification::Subtract {
+                    amount: fixed_positive_amount(&x.amount).map_err(|_| reject("change"))?,
+                })
+            }
+            _ => return Err(reject("change")),
+        },
+        // CR 614.10: skipping an event replaces it with nothing.
+        R::Skip(_) if whole => EventChange::Nothing,
+        // CR 614.6: the event never happens; the instructions do instead.
+        R::Effects(result) if whole => {
+            body = Some(&result.effects);
             EventChange::Nothing
         }
-        (E::Variant4(_) | E::PutCounters(_), M::Multiply(x)) if x.factor >= 2 => {
-            amount(QuantityModification::Multiply {
-                factor: Quantity::from(x.factor),
-            })
+        _ => return Err(reject("replace")),
+    };
+    // The players whose event this watches.
+    let watched = |who: &ast::PlayerRef| match who {
+        ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
+        ast::PlayerRef::AnOpponent(_) => {
+            Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
         }
-        (E::Variant4(_) | E::PutCounters(_), M::Amount(x)) if x.operation == Op::Add => {
-            amount(QuantityModification::Add {
-                amount: fixed_positive_amount(&x.amount)?,
-            })
-        }
-        (E::PutCounters(_), M::Amount(x)) if x.operation == Op::Subtract => {
-            amount(QuantityModification::Subtract {
-                amount: fixed_positive_amount(&x.amount).map_err(|_| reject("change"))?,
-            })
-        }
-        _ => return Err(reject("change")),
+        ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
+        _ => Err(reject("who")),
     };
     let event = match &*r.event {
-        E::Variant4(e) => {
-            let player = match (&*e.who, &change) {
-                (ast::PlayerRef::APlayer(_), EventChange::Nothing) => PlayerExpr::EachPlayer,
-                (
-                    ast::PlayerRef::You(_),
-                    EventChange::Amount {
-                        change:
-                            QuantityModification::Add { .. } | QuantityModification::Multiply { .. },
-                    },
-                ) => PlayerExpr::static_controller(),
-                _ => return Err(reject("who")),
-            };
-            ReplacedEvent::GainLife { player }
-        }
+        E::Variant4(e) => ReplacedEvent::GainLife {
+            player: watched(&e.who)?,
+        },
         E::Draw(e) => {
-            if !matches!(&*e.who, ast::PlayerRef::You(_)) {
-                return Err(reject("who"));
-            }
             if !e
                 .quantity
                 .as_deref()
@@ -216,6 +225,7 @@ pub(super) fn quantity_replacement(
                 return Err(reject("quantity"));
             }
             ReplacedEvent::DrawCard {
+                player: watched(&e.who)?,
                 except_first_in_draw_step: e.except.is_some(),
             }
         }
@@ -263,7 +273,19 @@ pub(super) fn quantity_replacement(
         }
         _ => return Err(gap("replacement")),
     };
-    Ok(replacement_rule(event, change))
+    let mut replacement = Replacement {
+        optional,
+        ..Replacement::each(event, change)
+    };
+    if let Some(sentences) = body {
+        plain_steps(sentences).ok_or_else(|| reject("replace"))?;
+        replacement = with_body(replacement, sentences, site)?;
+    }
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::Replacement { replacement },
+        r.condition.as_deref().map(condition).transpose()?,
+    ))
 }
 
 /// CR 111.1, 614.1a, 614.6, 614.16: "If one or more [type] tokens would be

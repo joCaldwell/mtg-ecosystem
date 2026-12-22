@@ -227,8 +227,9 @@ fn viewer_candidate(
         },
         Candidate::Replacement { choice } => Candidate::Replacement {
             choice: match choice {
-                ReplacementOption::Source { object } => ReplacementOption::Source {
-                    object: handle(object)?,
+                ReplacementOption::Effect { effect, source } => ReplacementOption::Effect {
+                    effect: txn.effect_handle(viewer, &effect)?,
+                    source: source.and_then(|source| handle(source).ok()),
                 },
                 ReplacementOption::Damage { effect, damage } => {
                     let pair = txn.visible_damage_effect_candidate(
@@ -243,9 +244,12 @@ fn viewer_candidate(
                 ReplacementOption::Move {
                     destination,
                     grants_play,
+                    effect,
                 } => ReplacementOption::Move {
                     destination,
                     grants_play,
+                    effect: (effect.map(|effect| txn.effect_handle(viewer, &effect)))
+                        .transpose()?,
                 },
                 ReplacementOption::Destroy { effect } => ReplacementOption::Destroy {
                     effect: txn.effect_handle(viewer, &effect)?,

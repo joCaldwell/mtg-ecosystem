@@ -4,9 +4,9 @@
 //! state-based action is checked until they are done. The work they interrupt
 //! waits in [`BodyLevel`]s, so its own saved frames keep their links.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::engine::*;
 use super::matching::{AppliedReplacement, applied_replacement};
-use mtg_contracts::kir::{EventObjectRole, EventPlayerRole, Node, ReplacedEvent};
+use crate::engine::*;
+use mtg_contracts::kir::{EventChange, EventObjectRole, EventPlayerRole, Node, ReplacedEvent};
 
 /// The frames of one run of work, with the input accepted for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,17 +196,41 @@ pub(in crate::engine) fn move_bodies(
     let applied = redirect.map_or(&[][..], |redirect| &redirect.applied);
     let mut bodies = Vec::new();
     for (index, key) in applied.iter().enumerate() {
-        bodies.extend(of_effect(txn, key, descent(txn, &applied[..index]), |_| {
-            let facts = txn.object_before(moved)?;
-            let left = facts.zone == Zone::Battlefield;
-            Ok(triggers::EventBinding::replaced(
-                left.then_some((EventPlayerRole::ControllerOfEventObject, facts.controller)),
-                left.then_some((EventObjectRole::LeftBattlefield, facts)),
-                None,
-            ))
-        })?);
+        bodies.extend(of_effect(
+            txn,
+            key,
+            descent(txn, &applied[..index]),
+            |_| {
+                let facts = txn.object_before(moved)?;
+                let left = facts.zone == Zone::Battlefield;
+                Ok(triggers::EventBinding::replaced(
+                    left.then_some((EventPlayerRole::ControllerOfEventObject, facts.controller)),
+                    left.then_some((EventObjectRole::LeftBattlefield, facts)),
+                    None,
+                ))
+            },
+        )?);
     }
     Ok(bodies)
+}
+
+/// CR 701.20a: whether an effect that replaced the move reveals the object.
+pub(in crate::engine) fn reveals(
+    txn: &RulesTxn,
+    redirect: Option<&ZoneRedirect>,
+) -> Result<bool, String> {
+    for key in redirect.map_or(&[][..], |redirect| &redirect.applied) {
+        let applied = applied_replacement(txn, key)?;
+        if applied.is_some_and(|applied| {
+            matches!(
+                applied.replacement.change,
+                EventChange::Destination { reveal: true, .. }
+            )
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// [`queue`] for [`move_bodies`] once the move has happened. CR 400.7j,

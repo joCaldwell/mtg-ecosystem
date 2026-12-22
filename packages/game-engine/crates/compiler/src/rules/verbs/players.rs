@@ -35,7 +35,8 @@ pub(super) fn pilot_player(
         ast::PlayerRef::ThatPlayer(_)
         | ast::PlayerRef::They(_)
         | ast::PlayerRef::AttackingPlayer(_)
-        | ast::PlayerRef::DefendingPlayer(_) => {
+        | ast::PlayerRef::DefendingPlayer(_)
+        | ast::PlayerRef::ReplacementEventPlayer(_) => {
             referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
         }
         ast::PlayerRef::Controller(relation) => Ok(PlayerExpr::ControllerOf {

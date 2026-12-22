@@ -156,6 +156,7 @@ pub(super) fn lower(
                 amount: kir::PreventionAmount::All,
             },
             then,
+            optional: false,
             uses,
         },
         until: kir::Until::EndOfTurn,

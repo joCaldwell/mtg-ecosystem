@@ -172,11 +172,7 @@ pub(super) fn validate_replacement(
     }
     match (then, event, change) {
         (None, ..) => Ok(true),
-        (
-            Some(_),
-            ReplacedEvent::Move { .. },
-            EventChange::Destination { .. },
-        )
+        (Some(_), ReplacedEvent::Move { .. }, EventChange::Destination { .. })
         | (
             Some(_),
             ReplacedEvent::DrawCard { .. } | ReplacedEvent::GainLife { .. },
@@ -241,7 +237,9 @@ fn move_functions(
                 && graveyard
                 && match from {
                     // CR 603.10a: a permanent is read as it last existed.
-                    Some(ZoneExpr::Battlefield) => action_scope_valid(object, definition),
+                    Some(ZoneExpr::Battlefield) => {
+                        object.attachment().is_none() && action_scope_valid(object, definition)
+                    }
                     None => move_subject(filter),
                     Some(_) => false,
                 }

@@ -153,7 +153,8 @@ mod walker;
 
 use admission::unadmitted;
 use antecedents::{
-    affected_move, decisions_linked, prior_sentence, target_relation, trigger_object_mentions,
+    affected_move, affected_player, decisions_linked, prior_sentence, target_relation,
+    trigger_object_mentions,
 };
 use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
 use groups::{SpellMention, spell_mentions};

@@ -72,19 +72,47 @@ pub(in crate::engine) fn live_rules<'t>(
     Ok(rules)
 }
 
+/// The static rule `ability` of the permanent `source`, if it functions.
+pub(in crate::engine) fn live_rule(
+    txn: &RulesTxn,
+    source: ObjectId,
+    ability: u32,
+) -> Result<Option<LiveRule<'_>>, String> {
+    let Some(holder) = txn
+        .battlefield_static_sources(None)
+        .find(|holder| holder.id == source)
+    else {
+        return Ok(None);
+    };
+    let definition = txn.copiable_definition(source)?;
+    let Some(StaticAbility {
+        effect: StaticEffect::Rule { rule, condition },
+        functioning_zone: FunctioningZone::Battlefield,
+        ..
+    }) = definition.static_abilities.get(ability as usize)
+    else {
+        return Ok(None);
+    };
+    let functions =
+        !txn.printed_abilities_lost(source)? && txn.rule_holds(holder, condition.as_ref())?;
+    Ok(functions.then_some(LiveRule {
+        holder,
+        ability,
+        rule,
+    }))
+}
+
 /// The functioning battlefield replacements of the events `watches` selects,
 /// in instance order.
 pub(in crate::engine) fn live_replacements<'t>(
     txn: &'t RulesTxn,
     watches: impl Fn(&ReplacedEvent) -> bool,
 ) -> Result<Vec<LiveReplacement<'t>>, String> {
-    let rules = live_rules(txn, |rule| {
-        matches!(rule, StaticRule::Replacement { replacement } if watches(&replacement.event))
-    })?;
-    Ok(rules
-        .into_iter()
-        .filter_map(LiveReplacement::of)
-        .collect())
+    let rules = live_rules(
+        txn,
+        |rule| matches!(rule, StaticRule::Replacement { replacement } if watches(&replacement.event)),
+    )?;
+    Ok(rules.into_iter().filter_map(LiveReplacement::of).collect())
 }
 
 /// The replacement effects instructions installed, by age, with what each

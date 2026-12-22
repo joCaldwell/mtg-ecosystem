@@ -671,7 +671,11 @@ impl Strategy<'_> {
             (Reason::Replacement { .. } | Reason::OrderCosts, Shape::Pick { slots, .. }) => {
                 let adds = |index: &u32| {
                     let Ok(Candidate::Replacement {
-                        choice: ReplacementOption::Source { object },
+                        choice:
+                            ReplacementOption::Effect {
+                                source: Some(object),
+                                ..
+                            },
                     }) = d.candidate(*index)
                     else {
                         return false;

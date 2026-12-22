@@ -7,6 +7,7 @@ use kir::{
     StaticRule, UntapStepRule, ZoneExpr,
 };
 
+mod body;
 mod cda;
 mod combat;
 mod conditions;
@@ -26,6 +27,7 @@ mod scope;
 mod spell_grants;
 mod turn_steps;
 
+use body::*;
 pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
@@ -91,6 +93,8 @@ pub(crate) struct StaticSite<'a> {
     pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
+    /// The binders of the block's own instructions.
+    pub vars: &'a crate::compose::vars::VarIds,
     /// Lowers the event an additional-triggers static names (CR 603.2d),
     /// through the one trigger-event lowering.
     pub cause: &'a dyn Fn(&ast::Trigger) -> Result<kir::EventPattern, Failure>,
@@ -365,9 +369,11 @@ pub(crate) fn lower_static(
             ast::ReplacementEvent::CreateToken(event) => token_replacement(&x.replacement, event)?,
             ast::ReplacementEvent::PutCounters(_)
             | ast::ReplacementEvent::Draw(_)
-            | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement)?,
+            | ast::ReplacementEvent::Variant4(_) => quantity_replacement(&x.replacement, site)?,
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
-            ast::ReplacementEvent::MoveZone(event) => move_replacement(&x.replacement, event)?,
+            ast::ReplacementEvent::MoveZone(event) => {
+                move_replacement(&x.replacement, event, site)?
+            }
             ast::ReplacementEvent::Destroy(event) => {
                 destruction_replacement(&x.replacement, event)?
             }

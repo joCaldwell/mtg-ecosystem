@@ -69,6 +69,7 @@ pub(super) fn lower_static_block(
                 quoted: &quoted,
                 keyword: &keyword,
                 block: label,
+                vars: block.vars,
                 cause: &cause,
             },
         )?;

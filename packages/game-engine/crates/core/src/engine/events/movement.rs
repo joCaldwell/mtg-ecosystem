@@ -116,6 +116,7 @@ fn apply_move(
     // CR 614.6: read before anything of the move is written.
     let settled = movement.prior.unwrap_or(txn);
     let bodies = replacement::body::move_bodies(settled, *object, redirect.as_ref())?;
+    let revealed = replacement::body::reveals(settled, redirect.as_ref())?;
     let destination = &destination;
     let successor = entering.id;
     let face_down_entry = entering.face_down.is_some();
@@ -202,7 +203,7 @@ fn apply_move(
         }
     }
     depart(txn, &o)?;
-    land(txn, entering)?;
+    land(txn, entering, redirect.is_some())?;
     if let Some(defender) = attacking {
         txn.enter_attacking(successor, defender);
     }
@@ -214,7 +215,13 @@ fn apply_move(
         && !txn.state.rules.tokens.contains_key(&object.card);
     let cast = resolved_card.then_some(object.face);
     tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast })?;
-    show_arrival(txn, *object, &o, o.face_down.is_some(), successor)?;
+    show_arrival(
+        txn,
+        *object,
+        &o,
+        o.face_down.is_some() || revealed,
+        successor,
+    )?;
     let moved = MoveOutcome {
         previous: *object,
         successor,
@@ -246,6 +253,7 @@ fn leave_merged(
     let redirect = settled.redirect;
     let prior = movement.prior.unwrap_or(txn);
     let bodies = replacement::body::move_bodies(prior, o.id, redirect.as_ref())?;
+    let revealed = replacement::body::reveals(prior, redirect.as_ref())?;
     let mut arrivals = Vec::with_capacity(settled.places.len());
     for (previous, zone) in settled.places {
         if txn.state.rules.cards[&previous.card].owner != owner {
@@ -278,15 +286,17 @@ fn leave_merged(
     let hidden = o.face_down_component();
     let mut components = Vec::with_capacity(arrivals.len());
     let settled: Vec<_> = arrivals.iter().map(|(previous, _)| *previous).collect();
-    // The last placed in a pile is its top, and in a library its bottom.
+    // The last placed in a pile is its top, and under a library its bottom.
+    let on_top = redirect.is_some();
     let (library, piles): (Vec<_>, Vec<_>) = arrivals
         .into_iter()
-        .partition(|(_, entering)| matches!(entering.zone, Zone::Library { .. }));
+        .partition(|(_, entering)| !on_top && matches!(entering.zone, Zone::Library { .. }));
     for (previous, entering) in piles.into_iter().rev().chain(library) {
         let (successor, zone) = (entering.id, entering.zone);
-        land(txn, entering)?;
+        land(txn, entering, on_top)?;
         tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast: None })?;
-        show_arrival(txn, previous, o, hidden == Some(previous), successor)?;
+        let shown = hidden == Some(previous) || revealed;
+        show_arrival(txn, previous, o, shown, successor)?;
         components.push(ComponentMove {
             previous,
             successor,
@@ -440,27 +450,25 @@ fn depart(txn: &mut RulesTxn, o: &Object) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts `entering` into its zone, a library's on the bottom.
-fn land(txn: &mut RulesTxn, entering: Object) -> Result<(), String> {
+/// Puts `entering` into its zone. In a library it is the bottom card, unless
+/// a replacement effect sent it there, which says "on top".
+fn land(txn: &mut RulesTxn, entering: Object, replaced: bool) -> Result<(), String> {
     let card = entering.id.card;
     if let Zone::Library { owner } = entering.zone {
-        txn.rules_mut()
-            .libraries
-            .entry(owner)
-            .or_default()
-            .push(card);
+        let library = txn.rules_mut().libraries.entry(owner).or_default();
+        library.insert(if replaced { 0 } else { library.len() }, card);
     }
     txn.rules_mut().objects.insert(card, entering);
     Ok(())
 }
 
 /// What every player learns or keeps knowing of `successor`, whose previous
-/// object was face down if `face_down`.
+/// object was face down or was revealed on the way if `shown`.
 fn show_arrival(
     txn: &mut RulesTxn,
     previous: ObjectId,
     o: &Object,
-    face_down: bool,
+    shown: bool,
     successor: ObjectId,
 ) -> Result<(), String> {
     let destination = txn.current(successor)?.zone;
@@ -468,7 +476,7 @@ fn show_arrival(
     // CR 708.9: a face-down permanent or spell leaving for any zone other
     // than the battlefield is revealed to all players as it moves. Public
     // zones show it; a hand or library keeps that public knowledge.
-    if face_down && txn.current(successor)?.face_down.is_none() {
+    if shown && txn.current(successor)?.face_down.is_none() {
         if destination != Zone::Battlefield {
             publish::table_events::push_reveal(
                 txn,
@@ -481,7 +489,9 @@ fn show_arrival(
         }
         match destination {
             Zone::Hand { owner } => txn.remember_revealed_hand(owner, &[successor])?,
-            Zone::Library { .. } => txn.remember_revealed_library_top(successor),
+            Zone::Library { .. } if !txn.state.rules.tokens.contains_key(&previous.card) => {
+                txn.remember_revealed_library_top(successor);
+            }
             _ => {}
         }
     } else if matches!(destination, Zone::Library { .. })

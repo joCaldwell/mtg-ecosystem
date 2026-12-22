@@ -1118,6 +1118,7 @@ pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (
         R::ActivatingPlayer => "Activating player",
         R::DamagedPlayer => "Damaged player",
         R::DrawingPlayer => "Drawing player",
+        R::GainingPlayer => "Player gaining life",
         R::DefendingPlayer => "Defending player",
         R::AttackingPlayer | R::AttackingOpponent => "Attacking player",
         R::ActivePlayer => "Active player",

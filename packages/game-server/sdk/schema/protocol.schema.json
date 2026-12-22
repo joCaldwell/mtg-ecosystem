@@ -9092,18 +9092,25 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "CR 616.1: the effect that changes a counted event, and the object it\ncomes from while that exists.",
           "properties": {
-            "kind": {
-              "const": "source",
+            "effect": {
               "type": "string"
             },
-            "object": {
+            "kind": {
+              "const": "effect",
               "type": "string"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "kind",
-            "object"
+            "effect"
           ],
           "type": "object"
         },
@@ -9133,6 +9140,13 @@
           "properties": {
             "destination": {
               "$ref": "#/$defs/Zone"
+            },
+            "effect": {
+              "description": "The effect that moves it there; none for a game rule.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "grants_play": {
               "type": "boolean"

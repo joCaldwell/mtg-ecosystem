@@ -337,11 +337,11 @@ impl Walker<'_> {
             }
             // CR 614.1a: this static replacement's affected object is
             // the object named in the replaced move.
-            Reference::Object(ObjectRef::ReplacementEventObject(_))
+            Reference::Object(ObjectRef::ReplacementEventObject(object))
                 if let Some(affected) = self
                     .paths
                     .ability("")
-                    .and_then(|block| affected_move(block, path)) =>
+                    .and_then(|block| affected_move(block, object, path)) =>
             {
                 self.refer(path.to_owned(), affected);
             }

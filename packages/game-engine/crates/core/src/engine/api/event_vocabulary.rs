@@ -270,7 +270,7 @@ pub struct ZoneRedirect {
     pub destination: Zone,
     pub applied: Vec<ReplacementKey>,
     /// The printed ability of the static rule among `applied`. One at most
-    /// applies: each exiles the object, and no static rule replaces that.
+    /// applies: each replaces a move to a graveyard with one elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printed: Option<PrintedStatic>,
 }

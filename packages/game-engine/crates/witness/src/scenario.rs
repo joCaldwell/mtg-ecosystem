@@ -841,9 +841,8 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 .into_iter()
                 .map(|c| {
                     let object = g.obj(c);
-                    let source = ReplacementOption::Source { object };
                     d.index(&Candidate::Object { object })
-                        .or_else(|| d.index(&Candidate::Replacement { choice: source }))
+                        .or_else(|| d.index(replacement_from(&d, object)?))
                         .unwrap()
                 })
                 .collect();

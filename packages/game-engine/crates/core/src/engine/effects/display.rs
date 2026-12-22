@@ -1566,7 +1566,7 @@ where
                 ReplacedEvent::Move {
                     object, from, to, ..
                 },
-                EventChange::Destination { to: instead },
+                EventChange::Destination { to: instead, .. },
             ) => {
                 mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
                 text = move_event(from.as_ref(), to)

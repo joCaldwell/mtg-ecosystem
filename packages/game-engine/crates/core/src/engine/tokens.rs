@@ -457,7 +457,10 @@ pub(super) fn creator_program_holds(
         .spell_programs()
         .chain(face.triggered.iter().flat_map(|a| a.programs()))
         .chain(face.activated.iter().flat_map(|a| a.programs()))
-        .any(holds))
+        .any(&mut *holds)
+        || face
+            .replacement_bodies()
+            .any(|body| holds(&SpellProgram::body(body.clone(), 0))))
 }
 impl RulesTxn {
     /// CR 707.2, 608.2b, 608.2h, 400.7: what a token copy's original is

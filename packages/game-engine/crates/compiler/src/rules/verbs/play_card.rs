@@ -488,6 +488,7 @@ pub(super) fn lower_move_exile(
             },
             kir::EventChange::Destination {
                 to: Destination::exile(),
+                reveal: false,
             },
         ),
         until: kir::Until::EndOfTurn,

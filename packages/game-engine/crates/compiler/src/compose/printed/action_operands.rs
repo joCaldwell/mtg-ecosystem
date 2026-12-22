@@ -252,6 +252,8 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
         ThatPlayer(_) => return matches!(head, ["that", "player" | "opponent"]),
         AttackingPlayer(_) => return matches!(head, ["that" | "the", "attacking", "player"]),
         They(_) => &["they"],
+        // CR 614.1a: the player whose event the ability replaces.
+        ReplacementEventPlayer(_) => return matches!(head, ["that", "player"] | ["they"]),
         DefendingPlayer(_) => &["defending", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
         Owner(player) => return related_recipient(head, "owner", &player.of),
@@ -630,6 +632,7 @@ fn imperative_prefix(words: &[&str]) -> bool {
                 | "scry"
                 | "search"
                 | "shuffle"
+                | "skip"
                 | "surveil"
                 | "tap"
                 | "untap",
@@ -729,7 +732,12 @@ fn prove_clause(text: &str, actions: &[(&str, Action<'_>)]) -> Result<(), String
         let rest = &words[at..];
         let index = rest
             .iter()
-            .position(|word| *word == base || *word == singular)
+            .enumerate()
+            // CR 614.10: "skips that draw" names the draw; it orders none.
+            .position(|(i, word)| {
+                let skipped = matches!(rest[..i], [.., "skip" | "skips", "that"]);
+                (*word == base || *word == singular) && !skipped
+            })
             .ok_or_else(|| format!("printed:action:{path}"))?;
         let (head, predicate) = rest.split_at(index);
         let related = previous

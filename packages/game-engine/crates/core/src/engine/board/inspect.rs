@@ -402,12 +402,12 @@ impl Shown<'_> {
 }
 
 fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
-    face.face_programs().into_iter().any(|program| {
-        program
-            .instructions
-            .iter()
-            .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| wanted(verb)))
-    })
+    let programs = face.face_programs().into_iter();
+    programs
+        .flat_map(|program| &program.instructions)
+        .map(|Instruction::Kernel { node, .. }| node)
+        .chain(face.replacement_bodies())
+        .any(|node| node.any_verb(&mut |verb| wanted(verb)))
 }
 
 /// How the text of all a permanent's cards remembers the cards it exiled.

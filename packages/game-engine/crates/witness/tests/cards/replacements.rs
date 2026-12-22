@@ -21,12 +21,8 @@ fn until_choice(g: &mut Game) -> Decision<Rules> {
 }
 
 fn pick_repl(g: &mut Game, d: &Decision<Rules>, card: u32) {
-    let c = Candidate::Replacement {
-        choice: ReplacementOption::Source {
-            object: g.obj(card),
-        },
-    };
-    g.reply(d, d.pick_one(&c).unwrap());
+    let offered = replacement_from(d, g.obj(card)).unwrap();
+    g.reply(d, d.pick_one(offered).unwrap());
 }
 
 #[test]
@@ -63,6 +59,92 @@ fn printed_life_and_draw_replacements() {
             "hand 0=7; lib 0=2",
         ),
     ]);
+}
+
+/// CR 614.6, 614.10, 121.6: what an instruction-bearing replacement does
+/// instead of a move, a draw or a gain of life, and when it may be declined.
+#[test]
+fn replacements_that_do_something_else_instead() {
+    const KALITAS: &str = record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71");
+    const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
+    const COLOSSUS: &str = record!("1b09d0cf-403c-4a15-aeee-602a1bdaf0c1");
+    const THIEF: &str = record!("f8dab16e-1d50-443e-9431-8b6f1cf61c9c");
+    const MANIAC: &str = record!("aa286dd5-aa19-446d-9003-684d81eb57ca");
+    const REMEDY: &str = record!("51b114cd-c174-4d74-a854-07c68b41fc9d");
+    const FAMILIAR: &str = record!("fbfa8b3f-58a7-44ca-8c22-6747b56fdcb9");
+    const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+    const SKEINS: &str = record!("6d42dff5-97ec-4768-b112-84a3584d0b87");
+    const SIGN: &str = record!("c6207f6a-a624-4754-88f5-dbe700c841ff");
+    const SCOUR: &str = record!("83101ba8-a569-4827-8c53-9ca0dfcd59a7");
+    mtg_witness::run_cases(&[
+        (
+            "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
+            &[KALITAS],
+            "any; 0B Kalitas, Traitor of Ghet; 1B Grizzly Bears; 0B Grizzly Bears; 0H Murder*2; 0B Swamp*6; libs Island*6",
+            "play 3 t=1 pay=5,6,7; settle; chk zone 1=E; chk tok 0:Zombie Token=1; play 4 t=2 pay=8,9,10; settle",
+            "zone 2=G0; tok 0:Zombie Token=1; tok 1=0",
+        ),
+        (
+            "Leyline exiles only what goes to an opponent's graveyard",
+            &[LEYLINE],
+            "any; 0B Leyline of the Void; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*6",
+            "play 2 t=1 pay=3,4,5; settle",
+            "zone 1=E; zone 2=G0",
+        ),
+        (
+            "a milled Colossus is shuffled into its owner's library",
+            &[COLOSSUS, SCOUR],
+            "any; empty; 0H Thought Scour; 0B Island; 0L Darksteel Colossus; 0L Grizzly Bears; 0L Island*3",
+            "play 0 t=p0 pay=1; settle",
+            "lib 0=3; zone 3=G0; shuffles 0=1",
+        ),
+        (
+            "a gain is replaced by losing that much",
+            &[REMEDY, SWORDS],
+            "any; 0B Tainted Remedy; 1B Grizzly Bears; 0H Swords to Plowshares; 0B Plains; libs Island*6",
+            "play 2 t=1 pay=3; settle",
+            "zone 1=E; life 1=38; life 0=40",
+        ),
+    ]);
+
+    // CR 121.6b: each draw of an instruction is replaced on its own, and what
+    // replaces one finishes before the next. The Familiar is asked inside the
+    // Thief's draws too, and the Thief leaves its controller's own draws alone.
+    let mut g = setup(
+        &[THIEF, FAMILIAR, SKEINS],
+        "any; 0B Notion Thief; 0B Obstinate Familiar; 0H Vision Skeins; 0B Island*2; libs Island*9",
+    );
+    exec(&mut g, "play 2 pay=3,4 prio");
+    for index in 0..8 {
+        let d = until_choice(&mut g);
+        assert!(
+            matches!(d.reason, Reason::Replacement { .. }),
+            "{index}: {d:?}"
+        );
+        let answer = if index % 2 == 0 {
+            replacement_from(&d, g.obj(1)).unwrap().clone()
+        } else {
+            Candidate::Flag {
+                flag: Flag::Decline,
+            }
+        };
+        g.reply(&d, d.pick_one(&answer).unwrap());
+    }
+    assert_eq!(until_choice(&mut g).reason, Reason::Priority);
+    check(
+        &g,
+        "hand 0=4; hand 1=0; hand 2=0; hand 3=0; lib 0=5; lib 1=9",
+    );
+
+    // CR 121.6a, 104.2b: the second draw finds the library empty and wins.
+    let mut g = setup(
+        &[MANIAC, SIGN],
+        "any; empty; 0B Laboratory Maniac; 0H Sign in Blood; 0B Swamp*2; 0L Island",
+    );
+    exec(&mut g, "play 1 t=p0 pay=2,3 prio; settle_stack");
+    let winner = PlayerId(0);
+    assert_eq!(Driver::settle(&mut g, 1), Advance::Finished { winner });
+    check(&g, "hand 0=1");
 }
 
 #[test]
