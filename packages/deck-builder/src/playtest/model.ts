@@ -559,7 +559,6 @@ const controlAction = z.object({ type: z.literal("control"), ids, seat });
 const manaAction = z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() });
 const topRevealedAction = z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() });
 const dayNightAction = z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) });
-const keepAction = z.object({ type: z.literal("keep"), seat: seat.optional() });
 const playerCounterAction = z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() });
 const toggleKeywordAction = z.object({ type: z.literal("toggle-keyword"), name: playerKeyword, seat });
 const designationAction = z.object({ type: z.literal("designation"), name: z.enum(["monarch", "citys_blessing", "initiative"]), value: z.boolean(), seat: seat.optional() });
@@ -569,7 +568,6 @@ const attackAction = z.object({ type: z.literal("attack"), ids, defender: seat.n
 const blockAction = z.object({ type: z.literal("block"), ids, attackers: ids.nullable() });
 const damageAction = z.object({ type: z.literal("damage"), ids, delta: integer });
 const commanderDamageAction = z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer });
-const splitAction = z.object({ type: z.literal("split"), id: z.string().min(1) });
 const removeTokenAction = z.object({ type: z.literal("remove-token"), ids });
 const removeEffectAction = z.object({ type: z.literal("effect-remove"), ids });
 const monstrousAction = z.object({ type: z.literal("monstrous"), ids, monstrous: z.boolean() });
@@ -583,9 +581,9 @@ const batchAction = z.object({
   actions: z
     // A card put onto another player's board is a move, then control.
     .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction,
-      removeTokenAction, splitAction, attackAction, blockAction, damageAction, monstrousAction, preparedAction, classLevelAction, phasingAction,
-      removeEffectAction, stepAction, dayNightAction, keepAction, topRevealedAction,
-      playerCounterAction, toggleKeywordAction, designationAction, lifeAction, commanderDamageAction]))
+      removeTokenAction, attackAction, blockAction, damageAction, monstrousAction, preparedAction, classLevelAction, phasingAction,
+      removeEffectAction, stepAction, dayNightAction, topRevealedAction, playerCounterAction, toggleKeywordAction,
+      designationAction, lifeAction, commanderDamageAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -624,7 +622,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("undo") }),
   z.object({ type: z.literal("redo") }),
   z.object({ type: z.literal("mulligan"), seat: seat.optional() }),
-  keepAction,
+  z.object({ type: z.literal("keep"), seat: seat.optional() }),
   z.object({
     type: z.literal("mode"),
     mode: z.enum(["commander", "practice"]),
@@ -675,7 +673,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   editAction,
   attachAction,
   mergeAction,
-  splitAction,
+  z.object({ type: z.literal("split"), id: z.string().min(1) }),
   tokenAction,
   removeTokenAction,
   z.object({

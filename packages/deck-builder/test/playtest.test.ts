@@ -519,17 +519,16 @@ test("fixes of many kinds are one step that reads as each alone, and one undo re
   const token = t.act({ type: "token", copy_id: hawk! }).session.frame.zones.battlefield.at(-1)!, drawn = t.view.session.frame.stats.drawn;
   for (const action of [{ type: "attack", ids: [ball], defender: 1 }, { type: "damage", ids: [hawk], delta: 2 }, { type: "toggle-keyword", name: "hexproof", seat: 0 }, { type: "day-night", value: "night" },
     { type: "effect-add", text: "Can't block", source: null, cards: [hawk], seats: [], ends: "turn", tone: "bad" }, { type: "phase", phase: "combat" }] as PlaytestAction[]) t.act(action);
-  storeFramed(t, (stored) => { stored.frame.opening.stage = "choosing"; });
   const before = getPlaytest(t.db, OWNER, t.deck)!.session, effect = before.frame.effects![0]!.id;
-  const fixes = [{ type: "keep" }, { type: "remove-token", ids: [token] }, { type: "attack", ids: [ball], defender: null }, { type: "damage", ids: [hawk], delta: -2 }, { type: "effect-remove", ids: [effect] },
+  const fixes = [{ type: "remove-token", ids: [token] }, { type: "attack", ids: [ball], defender: null }, { type: "damage", ids: [hawk], delta: -2 }, { type: "effect-remove", ids: [effect] },
     { type: "toggle-keyword", name: "hexproof", seat: 0 }, { type: "day-night", value: "neither" }, { type: "phase", phase: "main" }] as Extract<PlaytestAction, { type: "batch" }>["actions"];
   assert.throws(() => t.act({ type: "batch", actions: [...fixes.slice(0, 4), { type: "remove-token", ids: [hawk!] }, ...fixes.slice(4)] }), /Only tokens/);
   assert.throws(() => t.act({ type: "batch", actions: [{ type: "phase", phase: "draw", draw: true } as never] }));
   assert.deepEqual(getPlaytest(t.db, OWNER, t.deck)!.session, before);
   const { frame: f, log, past } = t.act({ type: "batch", actions: fixes }).session;
-  assert.partialDeepStrictEqual(f, { phase: "main", day_night: "neither", opening: { stage: "playing" }, stats: { drawn } });
+  assert.partialDeepStrictEqual(f, { phase: "main", day_night: "neither", stats: { drawn } });
   assert.deepEqual([f.objects[token], f.objects[ball!]!.attacking, f.objects[hawk!]!.damage, f.effects, f.player.keywords, past.length], [undefined, null, undefined, undefined, undefined, before.past.length + 1]);
-  assert.deepEqual(log.filter((e) => e.step === f.step).map((e) => [e.kind, e.value]), [["keep", f.zones.hand.length], ["attack", undefined], ["damage", undefined], ["effect", undefined], ["day-night", undefined]]);
+  assert.deepEqual(log.filter((e) => e.step === f.step).map((e) => [e.kind, e.value]), [["attack", undefined], ["damage", undefined], ["effect", undefined], ["day-night", undefined]]);
   const { step: _, ...undone } = t.act({ type: "undo" }).session.frame, { step: __, ...was } = before.frame;
   assert.deepEqual(undone, was);
 });

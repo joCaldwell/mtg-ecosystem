@@ -60,7 +60,7 @@ const zoneOf = (s: Subject): Zone | null => {
 const face = (s: Subject) => faceOf(s.view.session.cards[s.obj!.oracle_id]!, s.obj!.face);
 const remove = (s: Subject, reason: string): Answer => ({ reason, fixes: s.id ? [leaveOut(s.id)] : [] });
 /** A pile settles whole: taken apart, its cards are asked about one by one. */
-const apart = (id: string, reason: string): Answer => ({ reason, ask: "Choose a fix", fixes: [{ label: "Split pile", act: { type: "split", id } }, leaveOut(id)] });
+const apart = (id: string, reason: string): Answer => ({ reason, ask: "Choose a fix", question: true, fixes: [{ label: "Split pile", act: { type: "split", id } }, leaveOut(id)] });
 /** A card's name; one face down under another shows its own only in your pile. */
 function nameIn(view: PlaytestView): (id: string) => string {
   const f = view.session.frame, name = publicNames(view);
@@ -178,11 +178,11 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   top_card_revealed: (s) => ({ reason: `${whose(s)} top card is kept revealed by hand.`, fixes: [{ label: "Stop revealing", act: { type: "top-revealed", value: false, ...seatArg(s) } }] }),
   on_stack: (s) => {
     const { session } = s.view, top = session.frame.zones.stack.at(-1);
-    return { reason: "The game starts with an empty stack.", fixes: top ? [{ label: "Resolve top", act: { type: "move", ids: [top], zone: resolvesInto(session, top), intent: "resolve" } }] : [] };
+    return { reason: "The game starts with an empty stack.", question: true, fixes: top ? [{ label: "Resolve top", act: { type: "move", ids: [top], zone: resolvesInto(session, top), intent: "resolve" } }] : [] };
   },
   attacking: (s) => ({ reason: "The game can't start during an attack.", fixes: [{ label: "Stop attacking", act: { type: "attack", ids: [s.id!], defender: null } }] }),
   blocking: (s) => ({ reason: "The game can't start during a block.", fixes: [{ label: "Stop blocking", act: { type: "block", ids: [s.id!], attackers: null } }] }),
-  opening_hand: (s) => ({ reason: `${whose(s)} opening hand isn't kept yet.`, fixes: [{ label: "Keep hand", act: { type: "keep", ...seatArg(s) } }] }),
+  opening_hand: (s) => ({ reason: `${whose(s)} opening hand isn't kept yet.`, question: true, fixes: [{ label: "Keep hand", act: { type: "keep", ...seatArg(s) } }] }),
   emblem: (s) => {
     const { frame: f, cards } = s.view.session;
     const ids = f.zones.command.filter((id) => { const o = f.objects[id]!, card = cards[o.oracle_id]!; return o.owner === s.seat && card.emblem && !/^The Ring\b/.test(card.name); });
@@ -280,7 +280,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
   counter_unknown: (s, { name }) => {
     const key = s.obj && Object.keys(s.obj.counters).find((k) => engineCounter(k) === name);
-    return { reason: `The game doesn't know what a ${counterLabel(key ?? name)} counter does.`, fixes: key ? [{ label: "Remove counters", act: dropCounters(s.obj!, [key]) }] : [] };
+    return { reason: `The game doesn't know what a ${counterLabel(key ?? name)} counter does.`, fixes: key ? [{ label: `Remove ${counterLabel(key)} counters`, act: dropCounters(s.obj!, [key]) }] : [] };
   },
   status_not_allowed: wrongMark,
   unexplained: (s, { fact }) => FACTS[fact](s),
@@ -355,23 +355,25 @@ export interface FixAll {
   act: PlaytestAction | null;
   choose: (choices: BoardChoices) => BoardChoices;
 }
+/** Fixes no batch holds: each keeps its own button. */
+const ALONE: ReadonlySet<PlaytestAction["type"] | undefined> = new Set(["opponents", "out", "next-turn"] as const);
 /** The one fix a row has beside leaving its card out, if it asks nothing. */
 function clearFix({ question, fixes }: FixRow): Fix | null {
   const steps = question ? [] : fixes.length === 1 ? fixes : fixes.filter((fix) => !fix.out);
-  return steps.length === 1 ? steps[0]! : null;
+  return steps.length === 1 && !ALONE.has(steps[0]!.act?.type) ? steps[0]! : null;
 }
 /** Whether a fix takes a card off the table or out of the game. */
-const loses = ({ out, act }: Fix) => !!out || act?.type === "remove-token" || act?.type === "move" && act.zone === "graveyard" && act.intent !== "resolve";
+const loses = ({ out, act }: Fix) => !!out || act?.type === "remove-token" || act?.type === "move" && act.zone === "graveyard";
 export function fixAll(view: PlaytestView, rows: readonly FixRow[]): FixAll {
   // Trying each fix by itself is slow on a big table, and nearly always they all fit.
   const plan = planFixes(view, rows, false);
   return !plan.act || predict(view, plan.act) ? plan : planFixes(view, rows, true);
 }
-/** Every clear fix in one plan; `each` tries them one by one and leaves out what a
- * batch can't hold, such as adding an opponent, which keeps its own button. */
+/** Every clear fix in one plan; `each` tries them one by one and leaves out what the
+ * table refuses. */
 function planFixes(view: PlaytestView, rows: readonly FixRow[], each: boolean): FixAll {
-  // A hand is kept before a card joins it, and a card that goes needs nothing more.
-  const order = (fix: Fix) => fix.out ? 0 : fix.act?.type === "keep" ? 1 : loses(fix) ? 2 : 3;
+  // An effect outlives the card it is noted on. Beyond that, a card that goes needs nothing more.
+  const order = (fix: Fix) => fix.act?.type === "effect-remove" ? 0 : fix.out ? 1 : loses(fix) ? 2 : 3;
   const clear = rows.flatMap((row) => { const fix = clearFix(row); return fix ? [{ row, fix }] : []; }).sort((a, b) => order(a.fix) - order(b.fix));
   const gone = new Set<string>(), done = new Set<string>(), edits: Edits = [], chosen: Fix[] = [], lines = new Map<string, FixAll["lines"][number]>();
   /** What no earlier row's fix already does: two rows may name one effect or pile. */
