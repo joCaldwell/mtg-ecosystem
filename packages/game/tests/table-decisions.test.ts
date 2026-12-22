@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Decision, Observation } from '@multiverse/game-server-sdk';
+import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
