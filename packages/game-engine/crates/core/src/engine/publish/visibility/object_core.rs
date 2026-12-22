@@ -1,6 +1,6 @@
 //! Viewer-independent object projection core and ability source metadata.
 use super::*;
-use crate::query::production::{mana_reads_pt, triggers_on_mana_tap};
+use crate::query::production::token_mana_text;
 
 pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 #[derive(Clone, PartialEq, Eq)]
@@ -298,10 +298,10 @@ fn object_core(
     let static_sources = index.map(|index| index.static_sources.as_slice());
     let definition = txn.copiable_definition(object.id)?;
     // CR 702.26b, 708.2, 613.1f: the same active printed text feeds
-    // static rows and the public token proofs for every viewer.
-    let printed_active = object.present_on_battlefield()
-        && object.face_down.is_none()
-        && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
+    // static rows and the predefined-token proof for every viewer.
+    let face_up = object.present_on_battlefield() && object.face_down.is_none();
+    let printed_active =
+        face_up && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
     // CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
     // what a copy effect it has now reads, or a token or spell copy's saved
     // card.
@@ -324,7 +324,7 @@ fn object_core(
     {
         // CR 111.3, 701.36a, 707.2: populate copies the recipe's text.
         // A copied printing is read through its catalog identity instead.
-        let recipe = printed_active && copied_oracle_id.is_none();
+        let recipe = copied_oracle_id.is_none();
         Some(VisibleToken {
             name: token.generated_definition()?.name.clone(),
             keywords: token
@@ -334,14 +334,11 @@ fn object_core(
                 .copied()
                 .map(mtg_view::keyword_wire)
                 .collect(),
-            mana_quiet: recipe
-                && definition.static_abilities.is_empty()
-                && !definition.mana_abilities.iter().any(mana_reads_pt)
-                && definition
-                    .triggered
-                    .iter()
-                    .all(|ability| triggers_on_mana_tap(ability, |_| Some(())) == Some(false)),
-            predefined: if recipe
+            mana_text: (face_up && recipe)
+                .then(|| token_mana_text(definition))
+                .flatten(),
+            predefined: if printed_active
+                && recipe
                 && !(definition.mana_abilities.is_empty() && definition.activated.is_empty())
                 && copy_exceptions.is_empty()
             {

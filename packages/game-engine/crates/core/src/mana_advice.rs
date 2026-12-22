@@ -1,9 +1,10 @@
 //! Finite public-information planner for the v16 mana pool. No native state,
 //! hidden hands, library order, receipts or query recovery data are consulted.
-use crate::query;
-use mtg_contracts::kir::{
-    Amount, Atom, Change, ChangeOp, Layer, Pred, Ref, Scope, SetExpr, SubtypeFamily, ZoneExpr,
+use crate::query::{
+    self,
+    production::{TextLoss, text_loss},
 };
+use mtg_contracts::kir::{Amount, Atom, Layer, Pred, Ref, Scope, SetExpr, ZoneExpr};
 use mtg_contracts::mana_spend::{Kept, spend, spend_keeping};
 use mtg_contracts::predefined_tokens::PrintedAbilities;
 use mtg_contracts::{
@@ -1243,7 +1244,14 @@ fn printed_mana<'a>(
         .unwrap_or_default()
 }
 
-impl PossibleAbilityLoss<'_> {
+impl<'a> PossibleAbilityLoss<'a> {
+    fn of(&mut self, text: TextLoss) -> &mut BTreeSet<&'a str> {
+        match text {
+            TextLoss::All => &mut self.all,
+            TextLoss::Printed => &mut self.printed,
+        }
+    }
+
     fn intrinsic_is_proved(&self, object: &VisibleObject) -> bool {
         !self.all.contains(object.handle.0.as_str())
     }
@@ -1275,8 +1283,8 @@ fn possible_ability_loss<'a>(
         }
     }
     let mut unknown_scanned_controllers = [false; 4];
-    // A token whose recipe has no static ability removes nothing, and its
-    // unknown source must not bring in the match's other cards.
+    // A token whose recipe is proved removes nothing, and its unknown
+    // source must not bring in the match's other cards.
     for holder in board().filter(|object| !no_mana_text(object)) {
         let rows = object_rows(catalog, holder);
         // Without a face proof, keep every checked possibility.
@@ -1308,22 +1316,8 @@ fn possible_ability_loss<'a>(
                         else {
                             continue;
                         };
-                        if changes
-                            .iter()
-                            .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-                        {
-                            loss.all.insert(holder.handle.0.as_str());
-                        } else if changes.iter().any(|c| {
-                            matches!(
-                                c,
-                                Change::Subtypes {
-                                    op: ChangeOp::Set,
-                                    family: SubtypeFamily::Land,
-                                    ..
-                                }
-                            )
-                        }) {
-                            loss.printed.insert(holder.handle.0.as_str());
+                        if let Some(text) = text_loss(changes) {
+                            loss.of(text).insert(holder.handle.0.as_str());
                         }
                     }
                 }
@@ -1348,25 +1342,10 @@ fn possible_ability_loss<'a>(
                 else {
                     continue;
                 };
-                let removed = if changes
-                    .iter()
-                    .any(|c| matches!(c, Change::RemoveAllAbilities { .. }))
-                {
-                    &mut loss.all
-                } else if changes.iter().any(|c| {
-                    matches!(
-                        c,
-                        Change::Subtypes {
-                            op: ChangeOp::Set,
-                            family: SubtypeFamily::Land,
-                            ..
-                        }
-                    )
-                }) {
-                    &mut loss.printed
-                } else {
+                let Some(text) = text_loss(changes) else {
                     continue;
                 };
+                let removed = loss.of(text);
                 let after_types = changes.iter().all(|change| change.layer() > Layer::Type);
                 removed.extend(board().filter_map(|object| {
                     let possibly_affected = match affects {
@@ -1401,10 +1380,15 @@ fn possible_ability_loss<'a>(
     loss
 }
 
-/// CR 111.3, 708.2: whether an object's printed rows can't affect production.
-/// Its grants still can, whatever a token's recipe says.
+/// CR 111.3, 708.2: whether an object's printed rows can't affect production,
+/// except by moving power ([`mtg_view::TokenManaText`]). Its grants still can,
+/// whatever a token's recipe says.
 fn no_mana_text(object: &VisibleObject) -> bool {
-    object.face_down || object.token.as_ref().is_some_and(|token| token.mana_quiet)
+    object.face_down
+        || object
+            .token
+            .as_ref()
+            .is_some_and(|token| token.mana_text.is_some())
 }
 
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
