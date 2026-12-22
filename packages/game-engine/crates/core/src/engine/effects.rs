@@ -609,8 +609,8 @@ type Stamp = (u64, Option<u8>);
 type StaticChange<'a, S> = (u64, S, &'a Change, Option<u32>);
 
 // CR 613.7m: simultaneous objects of different controllers go in APNAP
-// order, one controller's in listed order. CR 613.7n puts an entrant's own
-// static effect before a simultaneous resolved setter on it.
+// order, one controller's in object-table order. CR 613.7n puts an entrant's
+// own static effect before a simultaneous resolved setter on it.
 fn latest_setter<T>(setters: impl Iterator<Item = (Stamp, T)>) -> Option<T> {
     setters
         .max_by_key(|((time, rank), _)| (*time, rank.unwrap_or(u8::MAX)))

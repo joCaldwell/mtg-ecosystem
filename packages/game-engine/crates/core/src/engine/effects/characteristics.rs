@@ -356,8 +356,8 @@ fn proposal_characteristics<'a>(
 
 /// CR 105.3, 613.7: layer-5 changes in timestamp order (resolved effects
 /// after statics with the same timestamp, CR 613.7n; statics of different
-/// controllers in APNAP order, CR 613.7m, and one controller's in listed
-/// order). A set replaces the colors, an add joins them.
+/// controllers in APNAP order, CR 613.7m, and one controller's in
+/// object-table order). A set replaces the colors, an add joins them.
 fn fold_colors<'a>(
     base: &[mtg_contracts::Color],
     changes: impl Iterator<Item = (Stamp, ChangeOp, &'a [mtg_contracts::Color])>,

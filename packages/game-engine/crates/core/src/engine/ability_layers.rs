@@ -939,8 +939,8 @@ fn alive_removals<'a>(
             pick = Some(i);
             break;
         }
-        // CR 613.8b: a loop applies in timestamp order (APNAP, then listed
-        // order, for ties).
+        // CR 613.8b: a loop applies in timestamp order (APNAP, then
+        // object-table order, for ties).
         alive.push(pending.remove(pick.unwrap_or(0)));
     }
 }
