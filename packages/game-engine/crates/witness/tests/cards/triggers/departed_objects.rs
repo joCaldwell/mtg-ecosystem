@@ -154,11 +154,35 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "zone 5=C1",
         ),
         (
+            "your graveyard asks who owns the dead creature, not who controlled it (CR 400.3)",
+            &[record!("4d7a5b14-8fce-41f2-a0d5-fff3d15f41f6")],
+            "0B Field of Souls; 0>1B Grizzly Bears; 1>0B Grizzly Bears; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*6",
+            "play 3 t=1 pay=5 check; chk tok 0:Spirit Token=1; play 4 t=2 pay=6 check",
+            "zone 1=G0; zone 2=G1; tok 0=1; tok 1=0",
+        ),
+        (
+            "a graveyard source returns for another death, not for one it shared (CR 603.10a)",
+            &[
+                record!("6f16c3ac-a9b8-47e6-b18b-ae37c74d44a0"), // Nether Traitor
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"), // Pyroclasm
+            ],
+            "0G Nether Traitor; 0B Grizzly Bears*2; 0H Lightning Bolt; 0H Pyroclasm; 0B Swamp; 0B Mountain*3; libs Island*6",
+            "play 3 t=1 pay=6 prio; to_choice; restore; opt y; pay 5; settle; chk zone 0=B; play 4 pay=7,8 prio; pass 4; req; chk stack=0",
+            "zone 0=G0; zone 2=G0",
+        ),
+        (
             "an exiled God goes third from the top of its owner's library, and a dead one stays if declined (CR 400.7e, 401.7)",
             &[GOD_ETERNAL_OKETRA, SWORDS],
             "0B God-Eternal Oketra; 1B God-Eternal Oketra; 0H Murder; 0H Swords to Plowshares; 0B Swamp*3; 0B Plains; libs Island*4",
             "play 3 t=0 pay=7 prio; choice; opt y; settle; play 2 t=1 pay=4,5,6 prio; choice; opt n; settle",
             "lib_order 0=8,9,0,10,11; zone 1=G1",
+        ),
+        (
+            "your graveyard's card goes third from the top of your library, not its controller's (CR 400.3)",
+            &[record!("6fb84ecd-ab60-4c2c-987d-8a0749db5777")],
+            "0B Enigma Sphinx; 1>0B Enigma Sphinx; 0H Murder*2; 0B Swamp*6; libs Island*4",
+            "play 2 t=0 pay=4,5,6 check; play 3 t=1 pay=7,8,9 check",
+            "lib_order 0=10,11,0,12,13; zone 1=G1",
         ),
         (
             "a dead merged God's cards go there together in their owner's order (CR 401.4, 731.3c)",
