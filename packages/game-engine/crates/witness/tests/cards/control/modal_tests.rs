@@ -8,6 +8,9 @@ const GRIXIS_CHARM: &str = record!("387ae7be-1cb5-4ae8-bb63-edf4941945a9");
 const FAREWELL: &str = record!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
 const CLEANSING_NOVA: &str = record!("aff34f28-f707-4458-8af3-1bd5b13a6b10");
 const WITHERBLOOM_CHARM: &str = record!("ee1db746-f5c1-4dce-82eb-24b273cc9507");
+const HULL_BREACH: &str = record!("2da232d8-580f-4116-b977-2c59cd21b5a4");
+const PRISMARI_CHARM: &str = record!("c3c25a2c-f71c-4cb7-9117-0bcda9248bfd");
+const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 
 fn cast_modes(g: &mut Game, masks: &[u8], mask: u8) {
     exec(g, "cast 0");
@@ -106,6 +109,39 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
             &mut g,
             &format!("req; chk reason=0:AnnounceX; x 2; {tgts} pay 1..=5; settle"),
         );
+        check(&g, want);
+    }
+}
+
+/// CR 601.2c, 608.2b, 700.2c: one mode announces several targets, and its
+/// remaining legal targets are still affected.
+#[test]
+fn one_mode_with_several_targets() {
+    let breach = "any; 0H Hull Breach; 0B Mountain; 0B Forest; 1B Ornithopter; 1B Glorious Anthem; 1H Lightning Bolt; 1B Mountain";
+    let charm =
+        "any; 0H Prismari Charm; 0B Island; 0B Mountain; 1B Colossal Dreadmaw; libs Island*2";
+    for (board, play, want) in [
+        (breach, "t 3,4; pay 1,2; settle", "zone 3=G1; zone 4=G1"),
+        (
+            breach,
+            "t 3,4; pay 1,2; pass; cast 5; t 3; pay 6; pass 4; req; chk zone 3=G1; chk stack=1; chk zone 4=B; settle",
+            "zone 0=G0; zone 4=G1",
+        ),
+        (
+            charm,
+            "chk offer_slot 0=1..2; t p1; pay 1,2; settle",
+            "life 1=39; dmg 3=0",
+        ),
+        (
+            charm,
+            "t p1,3; pay 1,2; settle",
+            "life 1=39; dmg 3=1; life 2=40",
+        ),
+    ] {
+        let mut g = setup(&[HULL_BREACH, PRISMARI_CHARM, ORNITHOPTER], board);
+        let mask = if board == breach { 0b100 } else { 0b010 };
+        cast_modes(&mut g, &[0b001, 0b010, 0b100], mask);
+        exec(&mut g, &format!("req; restore; {play}"));
         check(&g, want);
     }
 }
