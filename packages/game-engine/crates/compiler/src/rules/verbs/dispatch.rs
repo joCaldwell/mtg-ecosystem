@@ -382,7 +382,12 @@ fn dispatch_continuous_and_rules(
         }
         E::CombatRule(e) => {
             reads_only(s, &["what", "rule", "duration"])?;
-            combat::lower_rule(cx, &e.what, &e.rule, required(name, &e.duration)?)
+            match &*e.rule {
+                ast::CombatRule::AttackRestriction(x) if e.duration.is_none() => {
+                    combat::cant_attack_you(cx, &e.what, x)
+                }
+                rule => combat::lower_rule(cx, &e.what, rule, required(name, &e.duration)?),
+            }
         }
         E::PlayerRule(e) => {
             reads_only(s, &["rule", "duration"])?;

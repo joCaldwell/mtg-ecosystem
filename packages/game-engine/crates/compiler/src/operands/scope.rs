@@ -309,9 +309,20 @@ pub(crate) fn chosen_objects(what: &ast::ObjectRef) -> Option<SetExpr> {
     })
 }
 
+/// CR 608.2c: "each of those creatures" names "those creatures", one by one.
+pub(crate) fn each_of(what: &ast::ObjectRef) -> Option<&ast::ObjectRef> {
+    match what {
+        ast::ObjectRef::Each(each) if present_fields(&each.filter) == ["from_among"] => {
+            each.filter.from_among.as_deref()
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
     use crate::resolution::vocabulary::StepResultRole;
 
+    let what = each_of(what).unwrap_or(what);
     matches!(
         what,
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
