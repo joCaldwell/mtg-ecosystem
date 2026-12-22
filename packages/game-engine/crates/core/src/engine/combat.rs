@@ -1494,7 +1494,9 @@ fn state_based_sweep(
         let x = &txn.state.rules.players[p.0 as usize];
         let reason = if !x.life.is_positive() {
             PlayerLossReason::Life
-        } else if x.poison_counters >= Quantity::from(10) {
+        } else if x.counter_count(mtg_contracts::kir::PlayerCounterKind::Poison)
+            >= Quantity::from(10)
+        {
             PlayerLossReason::Poison
         } else if x.failed_draw {
             PlayerLossReason::FailedDraw

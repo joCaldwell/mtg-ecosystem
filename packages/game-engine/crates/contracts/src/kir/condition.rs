@@ -397,13 +397,20 @@ impl Checker<'_> {
             CondSite::Resolution { scope } => scope.amount(amount, &self.vars),
             CondSite::Duration { .. } => Err(unread("duration_amount")),
             // CR 119.1, 614.12: each existential member is a live seat
-            // with a public life total, including before the entrant moves.
+            // with public life and counters, including before the entrant moves.
             CondSite::Static | CondSite::Entry
                 if let Amount::LifeOf {
                     player:
                         PlayerExpr::Is {
                             who: Ref::BoundVar { id },
                         },
+                }
+                | Amount::PlayerCounters {
+                    player:
+                        PlayerExpr::Is {
+                            who: Ref::BoundVar { id },
+                        },
+                    ..
                 } = amount =>
             {
                 require(self.vars.contains(id), "player")
@@ -428,6 +435,8 @@ impl Checker<'_> {
                 Amount::Count { set } => self.set(set),
                 // CR 119.1: a player's life total.
                 Amount::LifeOf { player } => self.player(player),
+                // CR 122.1: the counters a player has.
+                Amount::PlayerCounters { player, .. } => self.player(player),
                 // CR 208.1, 208.3: the total power of matching creatures. Only
                 // a creature has power, so the filter must admit only
                 // creatures; a noncreature member would have none to add.

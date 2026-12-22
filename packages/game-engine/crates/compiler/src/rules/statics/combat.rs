@@ -47,8 +47,11 @@ impl Named for Static {
             // CR 122.1: "each +1/+1 counter on it", said of the source.
             ast::Amount::CounterCount(count) if own => {
                 crate::operands::lower_counter_amount(count, |on| match on {
-                    ast::ObjectRef::It(_) => Ok(kir::Ref::Source),
-                    on if names_itself(on) => Ok(kir::Ref::Source),
+                    ast::AmountCounterCountOn::ObjectRef(on)
+                        if matches!(**on, ast::ObjectRef::It(_)) || names_itself(on) =>
+                    {
+                        Ok(crate::operands::CounterHolder::Object(kir::Ref::Source))
+                    }
                     _ => Err(self.gap("declaration-cost:counters")),
                 })
             }

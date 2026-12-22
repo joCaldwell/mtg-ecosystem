@@ -662,11 +662,10 @@ impl Walk<'_, '_> {
         // CR 608.2c, 701.47a: each member of a bound pool (Amass's Army)
         // gains one creature subtype for as long as it remains.
         if let SetExpr::Pool {
-            pool: Ref::BoundVar { id },
+            pool: Ref::BoundVar { .. },
         } = what
         {
-            if self.counted_pool == Some(*id)
-                && !self.graveyard_pools.contains(id)
+            if self.counted_permanents(what)
                 && matches!(changes, [change] if matches!(change, Change::QualityProtection { .. }) || change.grants_keywords() && crate::supported_temporary_keywords(&change.possible_keywords()))
                 && *until == Until::EndOfTurn
             {
@@ -1417,6 +1416,8 @@ impl Walk<'_, '_> {
                 true
             }
             SetExpr::One { object } => self.combat_object_readable(object)?,
+            // CR 608.2c, 509.1b: each permanent an earlier step acted on.
+            target if self.counted_permanents(target) => true,
             // CR 508.1c, 608.2c-d, 611.2b: each permanent an enclosing
             // choice chose, affected alone. Whether it is a creature is read
             // as attackers are declared.
@@ -1431,8 +1432,8 @@ impl Walk<'_, '_> {
     /// CR 701.35a); no resolving producer forbids only nonmana abilities.
     /// An installed spell grant names one caster, read as it is installed,
     /// and neither a spell filter nor an ordinal: the turn's casts before it
-    /// was installed are not its to count. An untap skip names one
-    /// battlefield permanent.
+    /// was installed are not its to count. An untap skip names battlefield
+    /// permanents, each skipped alone.
     fn audit_installed_rule(&self, rule: &InstallableRule, until: &Until) -> Result<(), KirError> {
         if !rule.admits_until(until) {
             return unaudited("installed rule duration");
@@ -1480,12 +1481,22 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
-            // CR 400.7, 502.3: announced permanents, or the battlefield
-            // object the trigger event names.
+            // CR 400.7, 502.3: announced permanents, the snapshot an
+            // earlier step acted on (CR 608.2c), or the battlefield object
+            // the trigger event names.
             InstallableRule::UntapSkip {
-                affects: SetExpr::Targets { slots },
-                next: true,
-            } => self.battlefield_target_set(slots),
+                affects: affects @ (SetExpr::Targets { .. } | SetExpr::Pool { .. }),
+                ..
+            } => {
+                if let Until::AsLongAs { cond } = until {
+                    self.audit_as_long_as(cond, affects, "untap skip duration")?;
+                }
+                match affects {
+                    SetExpr::Targets { slots } => self.battlefield_target_set(slots),
+                    pool if self.counted_permanents(pool) => Ok(()),
+                    _ => unaudited("installed untap skip scope"),
+                }
+            }
             InstallableRule::UntapSkip {
                 affects:
                     SetExpr::One {

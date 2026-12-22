@@ -85,6 +85,10 @@ fn affected(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<CombatScope<kir::SetExpr>, Failure> {
+    // CR 608.2c: "those creatures" an earlier step acted on.
+    if let Some(target) = card_result::acted_selection(cx, what)? {
+        return Ok(CombatScope::Target { target });
+    }
     // CR 611.2c, 109.5: a class is read at each declaration with "you" as
     // the spell or ability's controller, as a combat filter is.
     let printed = match what {

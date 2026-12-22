@@ -1685,6 +1685,19 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         }) => {
             return task.give_counters(txn, player, *counter, amount, block);
         }
+        Node::Do(Verb::RemovePlayerCounters {
+            player,
+            counter,
+            amount,
+        }) => {
+            if let Some(group) = task.player_counter_removal(txn, player, *counter, amount)? {
+                let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+                txn.commit_batch(cause, group)?;
+            }
+            txn.kernel_results()?
+                .push(InstructionOutcome::Effect { actual: None });
+            return txn.return_kernel(task.resume);
+        }
         Node::Do(Verb::TransferCounters { .. }) => return task.start_transfer(txn, block),
         Node::Do(Verb::AddMana { .. }) => return txn.start_mana(task, &node),
         Node::Do(Verb::RemoveCounters {

@@ -3,6 +3,7 @@
 use super::mana_production::UTOPIA_SPRAWL;
 use super::permanent_copies::{CACKLING_COUNTERPART, CLONE};
 use BoardRefusalCode::*;
+use mtg_contracts::kir::PlayerCounterKind;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record, reject_forged, setup};
 
@@ -74,8 +75,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         BoardSeat::Playing(Box::new(BoardPlayer {
             life: 40.into(),
             starting_life: 40.into(),
-            poison: 0.into(),
-            energy: 0.into(),
+            counters: Default::default(),
             mana: Default::default(),
             citys_blessing: false,
             ring_temptations: 0.into(),
@@ -778,7 +778,8 @@ fn a_loaded_board_exports_as_it_was_sent() {
     caster.commanders[0].damage = [(PlayerId(3), 4.into())].into();
     caster.exile[0].exiled = Some(BoardExile::Foretold { this_turn: true });
     let other = player(&mut board, 3);
-    (other.life, other.poison, other.energy) = (7.into(), 3.into(), 5.into());
+    other.life = 7.into();
+    other.counters = PlayerCounterKind::ALL.map(|kind| (kind, 3.into())).into();
     other.citys_blessing = true;
     let by = Some(PlayerId(2));
     other.exile[0].exiled = Some(BoardExile::OnAdventure { by });
@@ -963,8 +964,10 @@ fn seen(game: &Game, seat: u8) -> Vec<String> {
         format!("{:?}", (&o.names, status, counters, facts))
     });
     let players = view.players.iter().map(|p| {
-        let counters = (&p.poison_counters, &p.energy_counters);
-        format!("{:?}", (p.player, &p.life, &p.mana, counters, p.hand_count))
+        format!(
+            "{:?}",
+            (p.player, &p.life, &p.mana, &p.counters, p.hand_count)
+        )
     });
     let mut rows: Vec<_> = objects.chain(players).collect();
     rows.sort();

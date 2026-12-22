@@ -104,6 +104,7 @@ impl Walk<'_, '_> {
             // CR 122.1, 800.4a: a player's counters; one who has left has
             // none, so no last-known read is needed.
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),
+            Amount::PlayerCounters { player, .. } => self.audit_evaluated_player(player),
             // CR 208.1, 608.2h: the source's stat, read from its current
             // information or, once it has left, the last-known facts its
             // stack entry saved; the consumer clamps a negative (CR 107.1b).

@@ -204,8 +204,7 @@ impl SampleBuildWork {
                 .ok_or_else(|| invariant("public player"))?;
             p.life = row.life.clone();
             p.temptations = row.temptations.clone();
-            p.poison_counters = row.poison_counters.clone();
-            p.energy_counters = row.energy_counters.clone();
+            p.counters = row.counters.clone();
             p.upkeeps = history.upkeeps;
             p.mana = history.mana.clone();
             p.kept_mana = history.kept_mana.clone();
