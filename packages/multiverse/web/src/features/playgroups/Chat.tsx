@@ -129,7 +129,7 @@ export function Chat({ group, active, reload, onDelete, onReport }: {
         {!!others.length && <Menu size={size} variant="ghost" label="@" ariaLabel="Mention" items={others.map(m => ({
           id: m.handle, label: `@${m.handle}`, onSelect: () => insert(`@${m.handle}`),
         }))} />}
-        <Button size={phone ? "touch" : "md"} variant="primary" type="submit" disabled={busy || !body.trim()}>Send</Button>
+        <Button size={phone ? "touch" : "md"} type="submit" disabled={busy || !body.trim()}>Send</Button>
       </div>
     </form>
     {body.length > LIMIT - 100 && <Text size="xs" tone="faint">{LIMIT - body.length} characters left</Text>}
