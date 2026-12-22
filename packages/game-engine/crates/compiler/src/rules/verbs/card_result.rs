@@ -111,6 +111,17 @@ pub(super) fn result_producer<'a>(
     step: &str,
     role: crate::resolution::vocabulary::StepResultRole,
 ) -> Option<ResultProducer<'a>> {
+    producer_past(cx, step, role, |_| false)
+}
+
+/// [`result_producer`], where instructions of the same block that `passes`
+/// admits may also stand between an unjoined producer and its reader.
+fn producer_past<'a>(
+    cx: &'a StepCx<'_>,
+    step: &str,
+    role: crate::resolution::vocabulary::StepResultRole,
+    passes: impl Fn(&kir::Node) -> bool,
+) -> Option<ResultProducer<'a>> {
     use crate::resolution::vocabulary::StepResultRole;
 
     let (index, member) = match crate::references::member_enclosing(step) {
@@ -147,6 +158,15 @@ pub(super) fn result_producer<'a>(
                 ) =>
         {
             true
+        }
+        between
+            if member.is_none()
+                && between.iter().all(|passed| {
+                    let Instruction::Kernel { node, .. } = passed;
+                    passed.source_block() == cx.source_block && passes(node)
+                }) =>
+        {
+            false
         }
         _ => return None,
     };
@@ -833,7 +853,17 @@ pub(super) fn measured_result(
             role: kir::StepRole::Objects,
         }));
     }
-    let Some(producer) = result_producer(cx, &result.step, result.role) else {
+    // CR 608.2c: "the sacrificed permanent" names its verb, so a step that
+    // reads no other and has no such object ("draw two cards") may precede
+    // the read. A second sacrifice, or any mill, may not.
+    let passes = |node: &kir::Node| {
+        related_one
+            && kir::step_reads(node).is_some_and(|reads| reads.is_empty())
+            && !node.any_verb(&mut |verb| {
+                matches!(verb, Verb::Mill { .. }) || kir::object_result(verb).is_some()
+            })
+    };
+    let Some(producer) = producer_past(cx, &result.step, result.role, passes) else {
         return Ok(None);
     };
     let Some(verb) = producer.node.verb() else {
@@ -854,7 +884,8 @@ pub(super) fn measured_result(
                 ..
             }
     );
-    if stays && !producer.later.is_empty() {
+    let last = producer.index + 1 == cx.program.instructions.len();
+    if stays && !(last && producer.later.is_empty()) {
         return Err(operand("object", "step_result_successor"));
     }
     let (index, step) = (producer.index, producer.step()?);
