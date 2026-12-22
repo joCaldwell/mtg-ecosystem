@@ -148,28 +148,23 @@ fn no_opponent_is_told_a_merged_permanents_library_order() {
     const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
     const TIME_EBB: &str = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
     const RIDER: &str = record!("1080c5b5-6651-4c6a-93e6-099fbe389e26");
-    for (card, board, script) in [
-        (
-            TIME_EBB,
-            "0H Time Ebb; 0B Grizzly Bears; 0B Island*7",
-            "cast 1; t 2; pay 7..=9; choice",
-        ),
+    const MERGE: &str = "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order";
+    for (card, cards, more) in [
+        (TIME_EBB, "0H Time Ebb; 0B Grizzly Bears", ""),
         (
             RIDER,
-            "0H Murder; 0B Murderous Rider; 0B Island*4; 0B Swamp*3",
-            "cast 1; t 2; pay 7..=9; choice; order 0,1; choice",
+            "0H Murder; 0B Murderous Rider",
+            "; order 0,1; choice",
         ),
     ] {
         let told = ["0,1", "1,0"].map(|order| {
-            let mut g = setup(
-                &[HERON, card],
-                &format!("any; 0H Dreamtail Heron; {board}; libs Forest*3"),
-            );
+            let board =
+                format!("any; 0H Dreamtail Heron; {cards}; 0B Island*4; 0B Swamp*3; libs Forest*3");
+            let mut g = setup(&[HERON, card], &board);
             exec(
                 &mut g,
-                "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order",
+                &format!("{MERGE}; cast 1; t 2; pay 7..=9; choice{more}"),
             );
-            exec(&mut g, script);
             g.capture_table_events(|g| exec(g, &format!("order {order}; settle")))
         });
         assert_eq!(told[0][1..], told[1][1..]);
