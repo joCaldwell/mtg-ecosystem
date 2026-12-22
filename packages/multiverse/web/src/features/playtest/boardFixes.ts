@@ -3,7 +3,7 @@ import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } fr
 import { engineCounter, engineSeats, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
-import { counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
+import { commanderIn, counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
 
 // What the rules engine refuses of a table, in the player's words, each with
 // what settles it: an edit of the playtest, or a choice for this game alone.
@@ -221,7 +221,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   token_not_loaded: (s) => tokenGone(s, "The game can't make this token yet."),
   token_size_unknown: (s) => tokenGone(s, "This token's size isn't a fixed number."),
   too_many_tokens: (s) => {
-    const { frame: f } = s.view.session, name = publicNames(s.view), kinds = new Map<string, string[]>();
+    const { frame: f } = s.view.session, name = nameIn(s.view), kinds = new Map<string, string[]>();
     for (const id of f.zones.battlefield.flatMap((top) => pileCards(f, top))) if (f.objects[id]!.token) kinds.set(name(id), [...(kinds.get(name(id)) ?? []), id]);
     const over = Math.max(1, [...kinds.values()].flat().length - TOKENS);
     return { reason: `The game holds ${TOKENS} tokens.`, ask: "Remove some", fixes: [...kinds].map(([label, ids]) => ({
@@ -274,11 +274,11 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return lost(s, `${has} already lost the game.`, null);
   },
   same_legend: (s, { with: others }) => {
-    const all = [s.id!, ...others], { objects } = s.view.session.frame, names = all.map((id) => {
-      const o = objects[id];
+    const all = [s.id!, ...others], f = s.view.session.frame, names = all.map((id) => {
+      const o = f.objects[id];
       if (!o) return "The card";
       const n = Object.values(o.counters).reduce((sum, x) => sum + x, 0);
-      return [o.role === "commander" ? "The commander" : o.token ? "The token" : "The card", o.tapped && "tapped", n && `${n} ${n === 1 ? "counter" : "counters"}`].filter(Boolean).join(", ");
+      return [commanderIn(f, o) ? "The commander" : o.token ? "The token" : "The card", o.tapped && "tapped", n && `${n} ${n === 1 ? "counter" : "counters"}`].filter(Boolean).join(", ");
     });
     return { reason: "A player can keep only one with this name.", ask: "Keep one", fixes: all.map((id, i) => ({
       label: names.filter((name) => name === names[i]).length > 1 ? `${names[i]} (${names.slice(0, i + 1).filter((name) => name === names[i]).length})` : names[i]!,

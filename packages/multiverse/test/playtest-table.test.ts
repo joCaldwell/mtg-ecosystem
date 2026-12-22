@@ -792,6 +792,9 @@ test("a merged pile goes to the rules engine whole, its cards are asked about un
   assert.deepEqual([refused.title, refused.card, refused.key, labels("boss", "cannot_merge"), refused.fixes[0]!.act], ["Test Creature", "heron", row("down", "cannot_merge").key, ["Split pile", "Remove from this game"], { type: "split", id: "heron" }]);
   assert.deepEqual([sent(out).field.map((x) => [x.handle, x.attached_to]), sent(out).commanders, kept!.name, sent(kept!.undo(out)).field.length], [[["aura", null]], [], "Test Creature", 2]);
   assert.deepEqual([row("boss", "remembers_x").title, labels("boss", "remembers_x"), labels("boss", "copy_not_loaded")], ["Test Walker", ["Split pile", "Remove from this game"], ["Use the printed card", "Remove from this game"]]);
+  const two = table([object("top", "creature", { covered: ["hall"] }), object("hall", "room"), object("heron", "creature", { covered: ["boss"] }), object("boss", "walker", { role: "commander" })], { battlefield: ["top", "heron"] });
+  const legend = fixRow(two, NO_CHOICES, { at: { card: "top" }, code: { same_legend: { with: ["heron"] } } } as never);
+  assert.deepEqual([boardStart(two.session, {}, NO_CHOICES).battlefield[0]!.unlocked, legend.fixes.map((x) => x.label)], [["left", "right"], ["The card", "The commander"]]);
 });
 
 test("a remembered choice is picked from the engine's own answers, one card at a time, and sent only while it fits", () => {

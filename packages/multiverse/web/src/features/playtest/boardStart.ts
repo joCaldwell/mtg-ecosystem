@@ -176,14 +176,14 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     return { handle: id, kind: kind(obj), owner: at(obj.owner), back_face: obj.face > 0, face_down: obj.face_down ? choices.faceDown[id] ?? "unknown" : null };
   }
   function permanent(id: string): Permanent {
-    const obj = f.objects[id]!, printed = cards[obj.oracle_id]!, answer = rememberedBy(f, choices, id);
+    const obj = f.objects[id]!, answer = rememberedBy(f, choices, id);
     const host = obj.attached_to && !leftOut(f, choices, obj.attached_to) ? { permanent: obj.attached_to } : null;
     return {
       ...component(id), controller: at(obj.controller),
       entered_this_turn: thisTurn(obj.entered), ready: heldSinceTurnBegan(f, id), tapped: obj.tapped, damage: amount(obj.damage), counters: counters(obj),
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
-      unlocked: !obj.face_down && hasType(printed, "Room") ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
+      unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(cards[f.objects[card]!.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
       phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
