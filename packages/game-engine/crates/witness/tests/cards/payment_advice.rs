@@ -53,6 +53,18 @@ fn staged(
     staging.judge(advice, taps).unwrap()
 }
 
+/// The mana side of an automatic payment that follows `plan` and `taps`.
+fn mana_run(
+    g: &Game,
+    view: &Observation,
+    plan: &[PlannedMana],
+    taps: &[TapPick],
+) -> mtg_core::ManaRun {
+    let made = surely_made(&g.prepared.catalog, view);
+    let decision = view.decision.as_ref().unwrap();
+    mtg_core::ManaRun::new(&mtg_core::Staging::new(decision, plan, taps, None, &made).unwrap())
+}
+
 fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
     let Shape::Pay {
         step: PayStep::Produce { sources, .. },
@@ -70,9 +82,14 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
 }
 
 /// CR 107.4e, 605.3a: activates one planned source, announces its hybrid
-/// symbols as planned, then pays its own mana cost as automatic payments do:
-/// by the fixed rule, from all the mana floating.
-fn activate(g: &mut Game, view: &Observation, step: &PlannedMana) -> Observation {
+/// symbols as planned, then pays its own mana cost as automatic payments do.
+fn activate(
+    g: &mut Game,
+    view: &Observation,
+    step: &PlannedMana,
+    run: &mut mtg_core::ManaRun,
+) -> Observation {
+    run.activated(&step.source);
     let d = view.decision.as_ref().unwrap();
     let mut next = Answer::Pay {
         pay: PayAnswer::Activate {
@@ -102,7 +119,12 @@ fn activate(g: &mut Game, view: &Observation, step: &PlannedMana) -> Observation
             Reason::Mana { source: Some(_) } => Finish {
                 undo_on_failure: true,
             },
-            Reason::SpendMana { source: Some(_) } => pool.spend(cost).expect("source paid"),
+            Reason::SpendMana {
+                source: source @ Some(_),
+            } => {
+                run.reached(source.as_ref());
+                run.spend(source.as_ref(), cost, pool).expect("source paid")
+            }
             _ => return view,
         };
         next = Answer::Pay { pay };
@@ -129,8 +151,10 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
         panic!("expected plan")
     };
     assert!(taps.is_empty() && activations.len() == 4);
-    for step in &activations {
-        view = activate(&mut g, &view, &step.clone().into());
+    let plan: Vec<_> = activations.into_iter().map(Into::into).collect();
+    let mut run = mana_run(&g, &view, &plan, &taps);
+    for step in &plan {
+        view = activate(&mut g, &view, step, &mut run);
     }
     for expect_finish in [true, false] {
         let Some(PaymentAdvice::Answer {
@@ -540,7 +564,8 @@ fn payment_advice_pays_what_it_names() {
                     activations, taps, ..
                 } => {
                     // The preview counts the plan's mana as the advice does.
-                    let plan: Vec<_> = activations.iter().map(|step| step.clone().into()).collect();
+                    let plan: Vec<_> = activations.into_iter().map(Into::into).collect();
+                    let mut run = mana_run(&g, &view, &plan, &taps);
                     let staged = staged(&g, &view, &plan, &[], &taps);
                     let after = staged.projected.unwrap_or(staged.paid);
                     assert!(after.covered, "{board}: {after:?}");
@@ -549,8 +574,8 @@ fn payment_advice_pays_what_it_names() {
                         answer(&mut g, &view, Answer::Pay { pay });
                         view = read(&mut g, 0);
                     }
-                    for step in activations {
-                        view = activate(&mut g, &view, &step.into());
+                    for step in &plan {
+                        view = activate(&mut g, &view, step, &mut run);
                     }
                 }
                 PaymentAdvice::Answer { answer: next, .. } => {
@@ -866,8 +891,7 @@ fn the_picked_restricted_mana_pays() {
     assert!(matches!(&paid.left[..], [left] if left.from == ziggurat));
     let mut run = mtg_core::ManaRun::new(&staging);
     for step in &plan {
-        run.activated(&step.source);
-        view = activate(&mut g, &view, step);
+        view = activate(&mut g, &view, step, &mut run);
     }
     let undo_on_failure = true;
     let pay = Finish { undo_on_failure };

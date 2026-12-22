@@ -2973,7 +2973,9 @@ mod worker {
                 if row.auto {
                     assert!(progress.is_some_and(|paid| !paid.covered), "row {n}");
                     plan.extend(shown.fill);
-                    reserve.iter_mut().for_each(|r| r.extend(shown.fill_reserve.clone()));
+                    reserve
+                        .iter_mut()
+                        .for_each(|r| r.extend(shown.fill_reserve.clone()));
                     progress = shown.projected;
                 }
             }
