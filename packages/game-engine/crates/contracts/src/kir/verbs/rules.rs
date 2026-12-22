@@ -51,111 +51,203 @@ impl DelayedEvent {
     }
 }
 
-/// A replacement effect installed by a resolving instruction.
+/// CR 614.1, 615.1, 616: one replacement or prevention effect, whether a
+/// static ability states it (`StaticRule::Replacement`) or a resolving
+/// instruction makes it (`Verb::InstallReplacement`). A static's condition
+/// (CR 614.4) and an installed effect's duration (CR 611.2a) stay with them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Replacement {
+    /// What would happen.
+    pub event: ReplacedEvent,
+    /// What happens instead.
+    pub change: EventChange,
+    /// CR 615.5: what the effect does right after the changed event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Box<Node>>,
+    #[serde(default, skip_serializing_if = "ReplacementUses::is_each")]
+    pub uses: ReplacementUses,
+}
+
+/// The event a [`Replacement`] watches. An object or player the effect names
+/// as it is created is an identity operand (`Atom::Is`, `PlayerExpr::Is`).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReplacementRule {
-    /// CR 615.1, 615.7: prevent damage matching the given scope.
-    Damage { prevention: ResolvedPrevention },
-    /// CR 701.19: replace the next destruction with tapping, damage clearing
-    /// and removal from combat.
-    Destruction { what: SetExpr },
-    /// CR 614.1a: redirect a move before its proposed destination is reached.
+pub enum ReplacedEvent {
+    /// CR 400.6, 614.1a: a move, before its destination is reached.
     Move {
-        affects: Scope,
+        object: Scope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<ZoneExpr>,
         to: ZoneExpr,
-        instead: Destination,
         /// CR 702.35a: the move is replaced only when this event causes it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<MoveCause>,
     },
-    /// CR 614.1a, 701.8a: "If [a permanent] would be destroyed, [this]
-    /// instead". Only a printed static ability states it.
-    Destroyed {
-        affects: Scope,
-        instead: DestroyedInstead,
+    /// CR 701.8a: a permanent would be destroyed.
+    Destroy { object: Scope },
+    /// CR 120.1, 609.7: a source would deal damage.
+    Damage(DamageEvent),
+    /// CR 121.6, 614.11: one draw of the effect's controller, a child of a
+    /// replaced draw included.
+    DrawCard { except_first_in_draw_step: bool },
+    /// CR 119.10: positive life one source would cause the player to gain.
+    GainLife { player: PlayerExpr },
+    /// CR 122.6: counters put on a permanent the effect's controller
+    /// controls: one kind, or any kind when `counter` is absent. An entering
+    /// permanent's counters count.
+    PutCounters {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<CounterKind>,
+        recipients: CounterRecipients,
+        origin: ReplacementOrigin,
+    },
+    /// CR 106.12a-b: mana produced when the effect's controller taps a
+    /// permanent for mana. A resolving mana effect or triggered child has no
+    /// tap.
+    ProduceMana,
+    /// CR 111.1, 614.16: one or more tokens would be created under the
+    /// effect's controller's control. `tokens` admits only `Type`/`Subtype`
+    /// atoms, read on the proposed token's copiable values; empty matches
+    /// every token.
+    CreateTokens {
+        origin: ReplacementOrigin,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tokens: Vec<Atom>,
     },
 }
 
-/// What a static ability does instead of a destruction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DestroyedInstead {
-    /// CR 701.19b: "regenerate it".
+/// What a [`Replacement`] makes of its event.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "instead", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EventChange {
+    /// CR 614.1a: the same event with another count or amount.
+    Amount { change: crate::QuantityModification },
+    /// CR 614.6, 614.10, 119.10: the event doesn't happen.
+    Nothing,
+    /// CR 615.1, 615.10: some or all of the damage isn't dealt.
+    Prevent { amount: PreventionAmount },
+    /// CR 614.9: the whole event is dealt to the source or its attached host.
+    Redirect { to: Ref },
+    /// CR 614.1a, 614.6: the object goes somewhere else.
+    Destination { to: Destination },
+    /// CR 614.16: other or more tokens are created.
+    Tokens { change: TokenChange },
+    /// CR 701.19: tap it, remove its damage and remove it from combat.
     Regenerate,
-    /// CR 702.89a: "instead remove all damage marked on it and destroy this
-    /// Aura".
+    /// CR 702.89a: remove all damage marked on it and destroy this Aura.
     DestroySource,
 }
 
-impl ReplacementRule {
+/// How often, or for how much, a [`Replacement`] applies.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "uses", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReplacementUses {
+    /// CR 614.3: every matching event while the effect lasts.
+    #[default]
+    Each,
+    /// CR 701.19a: the next matching event only.
+    Next,
+    /// CR 615.7: until it has prevented this much damage.
+    Amount { amount: Quantity },
+}
+
+impl ReplacementUses {
+    fn is_each(&self) -> bool {
+        *self == Self::Each
+    }
+}
+
+impl Replacement {
+    pub fn each(event: ReplacedEvent, change: EventChange) -> Self {
+        Self {
+            event,
+            change,
+            then: None,
+            uses: ReplacementUses::Each,
+        }
+    }
+
+    /// The object scopes the watched event reads.
+    pub fn scopes(&self) -> Vec<&Scope> {
+        match &self.event {
+            ReplacedEvent::Move { object, .. } | ReplacedEvent::Destroy { object } => vec![object],
+            ReplacedEvent::Damage(event) => event.scopes().collect(),
+            ReplacedEvent::DrawCard { .. }
+            | ReplacedEvent::GainLife { .. }
+            | ReplacedEvent::PutCounters { .. }
+            | ReplacedEvent::ProduceMana
+            | ReplacedEvent::CreateTokens { .. } => vec![],
+        }
+    }
+
+    /// CR 608.2h, 611.2c: the objects and players the watched event names by
+    /// identity, each once, which an installed effect binds as it is
+    /// created. What the replaced event supplies is never among them.
+    pub fn named(&self) -> Vec<Ref> {
+        let player = match &self.event {
+            ReplacedEvent::Damage(DamageEvent { to: Some(to), .. }) => to.players.as_ref(),
+            ReplacedEvent::GainLife { player } => Some(player),
+            _ => None,
+        };
+        let mut named = vec![];
+        let objects = self.scopes().into_iter().filter_map(Scope::named);
+        for (object, _) in objects {
+            if !named.contains(object) {
+                named.push(*object);
+            }
+        }
+        if let Some(PlayerExpr::Is { who }) = player
+            && !named.contains(who)
+        {
+            named.push(*who);
+        }
+        named
+    }
+
     /// CR 701.19b, 702.89a: a permanent regenerates itself, and an Aura is
     /// destroyed in place of the permanent it enchants.
     pub(crate) fn static_destruction(&self, subtypes: &[String]) -> bool {
-        match self {
-            Self::Destroyed { affects, instead } => match instead {
-                DestroyedInstead::Regenerate => *affects == Scope::Source,
-                DestroyedInstead::DestroySource => {
-                    affects.attachment().is_some_and(<[Atom]>::is_empty)
-                        && subtypes.iter().any(|subtype| subtype == "Aura")
-                }
-            },
+        let ReplacedEvent::Destroy { object } = &self.event else {
+            return false;
+        };
+        match self.change {
+            EventChange::Regenerate => *object == Scope::Source,
+            EventChange::DestroySource => {
+                object.attachment().is_some_and(<[Atom]>::is_empty)
+                    && subtypes.iter().any(|subtype| subtype == "Aura")
+            }
             _ => false,
         }
     }
 
-    /// CR 614.1a, 700.4: an initial identity operand names a single
-    /// announced permanent or membership in an earlier step's object set.
-    pub fn battlefield_exile_subject(&self) -> Option<MoveSubject<u32, u32>> {
-        let Self::Move {
-            affects:
-                Scope::Matching {
-                    filter,
-                    member: None,
-                    zone: ZoneExpr::Battlefield,
-                },
-            from: Some(ZoneExpr::Battlefield),
-            to: ZoneExpr::Graveyards,
-            instead: Destination::Exile { counters },
-            cause: None,
-        } = self
-        else {
-            return None;
-        };
-        if !counters.is_empty() {
-            return None;
-        }
-        match filter.0.as_slice() {
-            [
-                Atom::Is {
-                    object: Ref::Target { slot },
-                },
-            ] => Some(MoveSubject::Target { target: *slot }),
-            [
-                Atom::Is {
-                    object:
-                        Ref::StepResult {
-                            step,
-                            role: StepRole::Objects,
-                        },
-                },
-                rest @ ..,
-            ] => Some(MoveSubject::Captured {
-                objects: *step,
-                filter: Pred(rest.to_vec()),
-            }),
-            _ => Some(MoveSubject::Matching {
-                filter: filter.clone(),
-            }),
-        }
-    }
-
-    pub fn battlefield_exile_target(&self) -> Option<u32> {
-        match self.battlefield_exile_subject()? {
-            MoveSubject::Target { target } => Some(target),
+    /// CR 614.1a, 700.4: "if [it] would die this turn, exile it instead":
+    /// the subject of an installed redirect from the battlefield.
+    pub fn battlefield_exile(&self) -> Option<&Scope> {
+        match self {
+            Self {
+                event:
+                    ReplacedEvent::Move {
+                        object:
+                            object @ Scope::Matching {
+                                member: None,
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            },
+                        from: Some(ZoneExpr::Battlefield),
+                        to: ZoneExpr::Graveyards,
+                        cause: None,
+                    },
+                change:
+                    EventChange::Destination {
+                        to: Destination::Exile { counters },
+                    },
+                then: None,
+                uses: ReplacementUses::Each,
+            } if counters.is_empty() => Some(object),
             _ => None,
         }
     }
@@ -167,17 +259,6 @@ impl ReplacementRule {
 pub enum MoveCause {
     /// CR 701.9a: the card is discarded.
     Discard,
-}
-
-/// CR 611.2c, 400.7: the class is read at each move. A damage result
-/// limits membership to the incarnations hit by the indicated step.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MoveSubject<T, C = Vec<T>> {
-    Target { target: T },
-    Matching { filter: Pred },
-    Captured { objects: C, filter: Pred },
 }
 
 /// CR 611.2a-c: a rule a resolving instruction installs for a duration.

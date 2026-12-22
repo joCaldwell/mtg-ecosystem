@@ -20,8 +20,13 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         _ => return Err(step("regenerate", "unsupported recipient")),
     };
     Ok(cx.act(Verb::InstallReplacement {
-        rule: kir::ReplacementRule::Destruction {
-            what: SetExpr::One { object },
+        replacement: kir::Replacement {
+            event: kir::ReplacedEvent::Destroy {
+                object: kir::Scope::one(object),
+            },
+            change: kir::EventChange::Regenerate,
+            then: None,
+            uses: kir::ReplacementUses::Next,
         },
         until: kir::Until::EndOfTurn,
     }))

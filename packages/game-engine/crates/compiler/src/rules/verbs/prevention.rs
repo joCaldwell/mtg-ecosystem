@@ -2,7 +2,7 @@
 //! or ability, lasting this turn.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{DamageKindFilter, PreventionShield, PreventionSources, ResolvedPrevention};
+use kir::{DamageEvent, DamageKindFilter, DamageRecipients, ReplacementUses, Scope};
 
 /// The archived damage kind of a prevention or damage event.
 pub(crate) fn damage_kind(kind: ast::ReplacementEventDamageKind) -> DamageKindFilter {
@@ -43,12 +43,12 @@ pub(super) fn lower(
     if p.event_scope.sources != Simultaneous || p.event_scope.recipients != Simultaneous {
         return Err(reject("event-scope"));
     }
-    let shield = match &*p.shield {
+    let uses = match &*p.shield {
         ast::DamagePreventionShield::Events(events)
             if events.occurrence == ast::EffectCreateDelayedTriggerOccurrence::Each
                 && matches!(*events.prevent, ast::PreventionQuantity::All(_)) =>
         {
-            PreventionShield::All
+            ReplacementUses::Each
         }
         // CR 615.7, 107.3: a shield of the next X damage needs a budget
         // fixed when it is created; the shield holds a fixed quantity.
@@ -58,7 +58,7 @@ pub(super) fn lower(
             return Err(reject("shield:x_budget"));
         }
         ast::DamagePreventionShield::DamageBudget(budget) if budget.allocation.is_none() => {
-            PreventionShield::Next {
+            ReplacementUses::Amount {
                 amount: fixed_positive_amount(&budget.amount)?,
             }
         }
@@ -93,34 +93,38 @@ pub(super) fn lower(
                 }
                 _ => return Err(reject("to")),
             };
-            Some(kir::DamageTo::Ref {
-                who: kir::Ref::Target { slot },
-            })
+            let domain = &cx
+                .program
+                .targets
+                .iter()
+                .find(|spec| spec.slot == slot)
+                .ok_or_else(|| reject("to"))?
+                .domain;
+            Some(DamageRecipients::target(slot, domain))
         }
-        Some([ast::AmountCounterCountOn::PlayerRef(who)]) if shield == PreventionShield::All => {
+        Some([ast::AmountCounterCountOn::PlayerRef(who)]) if uses == ReplacementUses::Each => {
             let players = match who.as_ref() {
                 ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
                 ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
                 _ => return Err(reject("to")),
             };
-            Some(super::damage::player_recipient(players))
+            Some(DamageRecipients {
+                players: Some(players),
+                permanents: None,
+            })
         }
         Some(_) => return Err(reject("to")),
     };
     let by = match p.by.as_deref() {
         None => None,
         Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(match &**what {
-            ast::ObjectRef::Target(_) => PreventionSources::One {
-                object: kir::Ref::Target {
-                    slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
-                },
-            },
-            ast::ObjectRef::Each(each) => PreventionSources::Matching {
-                filter: lower_declaration_filter(&each.filter)?,
-            },
-            ast::ObjectRef::All(all) => PreventionSources::Matching {
-                filter: lower_declaration_filter(&all.filter)?,
-            },
+            ast::ObjectRef::Target(_) => Scope::one(kir::Ref::Target {
+                slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
+            }),
+            ast::ObjectRef::Each(each) => {
+                Scope::matching(lower_declaration_filter(&each.filter)?)
+            }
+            ast::ObjectRef::All(all) => Scope::matching(lower_declaration_filter(&all.filter)?),
             _ => return Err(reject("by")),
         }),
         Some(_) => return Err(reject("by:choice")),
@@ -128,16 +132,13 @@ pub(super) fn lower(
     // CR 615.5: the shield's one announced recipient is the object a
     // follow-up names (the checker proves it a permanent); a resolved
     // prevention's source has left the stack.
-    let recipient = matches!(
-        &to,
-        Some(kir::DamageTo::Ref {
-            who: kir::Ref::Target { .. },
-        })
-    )
-    .then_some(kir::Ref::EventObject {
-        role: kir::EventObjectRole::Damaged,
-    });
-    let after = match p.after.as_deref() {
+    let recipient = to
+        .as_ref()
+        .and_then(DamageRecipients::announced)
+        .map(|_| kir::Ref::EventObject {
+            role: kir::EventObjectRole::Damaged,
+        });
+    let then = match p.after.as_deref() {
         None => None,
         Some(after) => Some(follow_up(
             after,
@@ -146,14 +147,18 @@ pub(super) fn lower(
         )?),
     };
     Ok(cx.act(Verb::InstallReplacement {
-        rule: kir::ReplacementRule::Damage {
-            prevention: ResolvedPrevention {
+        replacement: kir::Replacement {
+            event: kir::ReplacedEvent::Damage(DamageEvent {
                 kind: damage_kind(p.kind),
-                shield,
-                to,
                 by,
-                after,
+                to,
+                involving: None,
+            }),
+            change: kir::EventChange::Prevent {
+                amount: kir::PreventionAmount::All,
             },
+            then,
+            uses,
         },
         until: kir::Until::EndOfTurn,
     }))

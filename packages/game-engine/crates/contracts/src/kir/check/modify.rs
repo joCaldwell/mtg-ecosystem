@@ -9,55 +9,33 @@ pub(super) struct Modify;
 impl VerbDesc for Modify {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Destruction { what },
-                ..
-            } => walk.set(what),
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Destroyed { .. },
-                ..
-            } => unaudited("installed static destruction replacement"),
-            Verb::InstallReplacement {
-                rule: rule @ ReplacementRule::Move { .. },
-                until,
-            } => match walk.audit_resolved_move(rule, until)? {
-                MoveSubject::Target { target: slot } => walk
-                    .expect(
-                        &Ref::Target { slot },
-                        &[RefKind::Object],
-                        "move replacement target",
-                    )
-                    .map(drop),
-                MoveSubject::Captured { objects: step, .. } => walk
-                    .expect(
-                        &Ref::StepResult {
-                            step,
-                            role: StepRole::Objects,
-                        },
-                        &[RefKind::Pool],
-                        "move replacement damage result",
-                    )
-                    .map(drop),
-                MoveSubject::Matching { .. } => Ok(()),
-            },
+            Verb::InstallReplacement { replacement, until } => {
+                if matches!(replacement.event, ReplacedEvent::Move { .. }) {
+                    walk.audit_resolved_move(replacement, until)?;
+                }
+                for object in replacement.named() {
+                    walk.expect(
+                        &object,
+                        &[RefKind::Object, RefKind::Player, RefKind::Entity, RefKind::Pool],
+                        "replaced event operand",
+                    )?;
+                }
+                match &replacement.event {
+                    ReplacedEvent::Damage(DamageEvent {
+                        to:
+                            Some(DamageRecipients {
+                                players: Some(players),
+                                ..
+                            }),
+                        ..
+                    }) if !matches!(players, PlayerExpr::Is { .. }) => walk.player(players),
+                    _ => Ok(()),
+                }
+            }
             Verb::Attach { what, to } => {
                 walk.expect(what, &[RefKind::Object, RefKind::Pool], "attachment")?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
                     .map(drop)
-            }
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Damage { prevention },
-                ..
-            } => {
-                if let Some(to) = &prevention.to {
-                    walk.damage_to(to)?;
-                }
-                match &prevention.by {
-                    Some(PreventionSources::One { object }) => walk
-                        .expect(object, &[RefKind::Object], "prevented damage source")
-                        .map(drop),
-                    Some(PreventionSources::Matching { .. }) | None => Ok(()),
-                }
             }
             Verb::InstallRule { rule, .. } => match rule {
                 InstallableRule::Player(PlayerRestriction { player, action }) => {
@@ -180,21 +158,9 @@ impl VerbDesc for Modify {
                 until,
             } => walk.audit_combat_prohibition(affects, *restriction, until),
             Verb::InstallRule { rule, until } => walk.audit_installed_rule(rule, until),
-            Verb::InstallReplacement { rule, until } => match rule {
-                ReplacementRule::Damage { prevention } => {
-                    walk.audit_resolved_prevention(prevention, until)
-                }
-                ReplacementRule::Destruction { what } if *until == Until::EndOfTurn => {
-                    walk.audit_regenerate(what)
-                }
-                ReplacementRule::Destruction { .. } => {
-                    unaudited("destruction replacement duration")
-                }
-                ReplacementRule::Destroyed { .. } => {
-                    unaudited("installed static destruction replacement")
-                }
-                ReplacementRule::Move { .. } => walk.audit_resolved_move(rule, until).map(drop),
-            },
+            Verb::InstallReplacement { replacement, until } => {
+                walk.audit_installed_replacement(replacement, until)
+            }
             Verb::Attach { what, to } => {
                 // CR 400.7, 608.2b, 701.3: each operand independently
                 // denotes one permanent, possibly absent at resolution.
@@ -280,28 +246,15 @@ impl VerbDesc for Modify {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Destruction { .. },
-                ..
-            } => {
-                out.insert(Capability::RegenerationShieldV1);
+            Verb::InstallReplacement { replacement, .. } => {
+                out.insert(match (&replacement.event, &replacement.uses) {
+                    (ReplacedEvent::Destroy { .. }, _) => Capability::RegenerationShieldV1,
+                    (ReplacedEvent::Move { .. }, _) => Capability::ResolvedMoveReplacementV1,
+                    // CR 615.7: a damage-budget shield.
+                    (_, ReplacementUses::Amount { .. }) => Capability::DamageBudgetPreventionV1,
+                    _ => Capability::DamagePreventionV1,
+                });
             }
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Destroyed { .. },
-                ..
-            } => {
-                out.insert(Capability::StaticDestructionReplacementV1);
-            }
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Move { .. },
-                ..
-            } => {
-                out.insert(Capability::ResolvedMoveReplacementV1);
-            }
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Damage { prevention },
-                ..
-            } => prevention_capabilities(prevention, out),
             Verb::Continuous {
                 what,
                 changes,
@@ -564,38 +517,79 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// CR 611.2a, 614.1, 615.1: the replacement effects an instruction may
+    /// create, all lasting this turn.
+    fn audit_installed_replacement(
+        &self,
+        replacement: &Replacement,
+        until: &Until,
+    ) -> Result<(), KirError> {
+        match (&replacement.event, &replacement.change, &replacement.uses) {
+            (ReplacedEvent::Move { .. }, ..) => self.audit_resolved_move(replacement, until),
+            (
+                ReplacedEvent::Destroy { object },
+                EventChange::Regenerate,
+                ReplacementUses::Next,
+            ) if replacement.then.is_none() => {
+                if *until != Until::EndOfTurn {
+                    return unaudited("destruction replacement duration");
+                }
+                match object.named() {
+                    Some((what, [])) if *object == Scope::one(*what) => self.audit_regenerate(what),
+                    _ => unaudited("regeneration recipient"),
+                }
+            }
+            (
+                ReplacedEvent::Damage(event),
+                EventChange::Prevent {
+                    amount: PreventionAmount::All,
+                },
+                uses,
+            ) => self.audit_resolved_prevention(event, uses, replacement.then.as_deref(), until),
+            _ => unaudited("installed replacement"),
+        }
+    }
+
     fn audit_resolved_move(
         &self,
-        rule: &ReplacementRule,
+        replacement: &Replacement,
         until: &Until,
-    ) -> Result<MoveSubject<u32, u32>, KirError> {
+    ) -> Result<(), KirError> {
         if !self.scan && (self.env.context != Context::Spell || *until != Until::EndOfTurn) {
             return unaudited("resolving move replacement context or duration");
         }
-        let Some(subject) = rule.battlefield_exile_subject() else {
+        let Some(subject) = replacement.battlefield_exile() else {
             return unaudited("resolving move replacement scope or destination");
         };
         if self.scan {
-            return Ok(subject);
+            return Ok(());
         }
-        if let MoveSubject::Captured { objects: step, .. } = &subject
-            && !matches!(self.steps.get(*step as usize), Some(Some(producer))
-                if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
-        {
-            return unaudited("move replacement requires a damage result");
-        }
-        let slot = match subject {
-            MoveSubject::Target { target } => target,
-            MoveSubject::Matching { ref filter } | MoveSubject::Captured { ref filter, .. } => {
-                return if super::super::statics::declaration_pred_valid(filter)
-                    && !names_object(filter)
+        let facts = match subject.named() {
+            Some((Ref::Target { slot }, [])) => return self.audit_moved_target(*slot),
+            Some((
+                Ref::StepResult {
+                    step,
+                    role: StepRole::Objects,
+                },
+                rest,
+            )) => {
+                if !matches!(self.steps.get(*step as usize), Some(Some(producer))
+                    if producer.signature.is_some_and(|s| s.verb == EvaluatedVerb::Damage))
                 {
-                    Ok(subject)
-                } else {
-                    unaudited("move replacement filter")
-                };
+                    return unaudited("move replacement requires a damage result");
+                }
+                Pred(rest.to_vec())
             }
+            _ => subject.filter().expect("a matching scope").into_owned(),
         };
+        if super::super::statics::declaration_pred_valid(&facts) && !names_object(&facts) {
+            Ok(())
+        } else {
+            unaudited("move replacement filter")
+        }
+    }
+
+    fn audit_moved_target(&self, slot: u32) -> Result<(), KirError> {
         let [target] = self.env.targets else {
             return unaudited("resolving move replacement needs one permanent target");
         };
@@ -608,7 +602,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("resolving move replacement needs one required permanent target");
         }
-        Ok(subject)
+        Ok(())
     }
 }
 
@@ -1215,26 +1209,32 @@ impl Walk<'_, '_> {
     /// to the incarnation it named.
     fn audit_resolved_prevention(
         &self,
-        prevention: &ResolvedPrevention,
+        event: &DamageEvent,
+        uses: &ReplacementUses,
+        then: Option<&Node>,
         until: &Until,
     ) -> Result<(), KirError> {
         if *until != Until::EndOfTurn {
             return unaudited("prevention duration");
         }
-        if matches!(prevention.to, Some(DamageTo::Attacked { .. })) {
-            return unaudited("attacked prevention recipient");
+        if event.involving.is_some() {
+            return unaudited("prevention shape");
         }
+        let to = event
+            .to
+            .as_ref()
+            .map(|to| to.announced().ok_or(to))
+            .transpose();
         // CR 615.5: the follow-up may put counters on the shield's one
         // announced recipient permanent.
-        if let Some(body) = &prevention.after {
-            let recipient = match &prevention.to {
-                Some(DamageTo::Ref {
-                    who: Ref::Target { slot },
-                }) if matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                ) =>
+        if let Some(body) = then {
+            let recipient = match to {
+                Ok(Some(slot))
+                    if matches!(
+                        self.domain(slot)?,
+                        TargetDomain::BattlefieldPermanent
+                            | TargetDomain::ControlledBattlefieldPermanent
+                    ) =>
                 {
                     vec![Ref::EventObject {
                         role: EventObjectRole::Damaged,
@@ -1247,59 +1247,62 @@ impl Walk<'_, '_> {
             }
         }
         let any_kind = matches!(
-            prevention.kind,
+            event.kind,
             DamageKindFilter::All | DamageKindFilter::Combat
         );
-        match (&prevention.shield, &prevention.to, &prevention.by) {
-            (PreventionShield::All, None, None) if any_kind => Ok(()),
+        let valid = match (uses, to, &event.by) {
+            (ReplacementUses::Each, Ok(None), None) => any_kind,
             (
-                PreventionShield::All,
-                Some(DamageTo::Players {
-                    players: PlayerExpr::EachPlayer,
+                ReplacementUses::Each,
+                Err(DamageRecipients {
+                    players: Some(players),
+                    permanents: None,
                 }),
                 None,
-            ) if any_kind => Ok(()),
-            (PreventionShield::All, Some(DamageTo::Ref { who }), None)
-                if any_kind && *who == Ref::controller(self.env.context) =>
-            {
-                Ok(())
+            ) => {
+                any_kind
+                    && match players {
+                        PlayerExpr::EachPlayer => true,
+                        PlayerExpr::Is { who } => *who == Ref::controller(self.env.context),
+                        _ => false,
+                    }
             }
-            (PreventionShield::All, None, Some(PreventionSources::Matching { filter }))
-                if any_kind
-                    && !filter.0.is_empty()
-                    && damage_source_pred_valid(filter)
-                    && !names_object(filter) =>
-            {
-                Ok(())
+            (ReplacementUses::Each, Ok(None), Some(by)) => {
+                any_kind
+                    && match by.named() {
+                        Some((Ref::Target { slot }, [])) if *by == Scope::one(Ref::Target { slot: *slot }) => {
+                            self.creature_target(*slot)?
+                        }
+                        _ => matches!(by, Scope::Matching { filter, member: None, zone: ZoneExpr::Battlefield }
+                            if !filter.0.is_empty()
+                                && damage_source_pred_valid(filter)
+                                && !names_object(filter)),
+                    }
             }
-            (
-                PreventionShield::All,
-                None,
-                Some(PreventionSources::One {
-                    object: Ref::Target { slot },
-                }),
-            ) if any_kind && self.creature_target(*slot)? => Ok(()),
             // CR 615.7: the shield belongs to the chosen permanent or player.
             // CR 120.1 governs whether the recipient can be dealt damage.
-            (
-                PreventionShield::Next { amount },
-                Some(DamageTo::Ref {
-                    who: Ref::Target { slot },
-                }),
-                None,
-            ) if prevention.kind == DamageKindFilter::All
-                && *amount > Quantity::zero()
-                && matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::AnyDamageTarget
-                        | TargetDomain::PlayerOrPlaneswalker
-                        | TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                ) =>
-            {
-                Ok(())
+            (ReplacementUses::Amount { amount }, Ok(Some(slot)), None) => {
+                event.kind == DamageKindFilter::All
+                    && *amount > Quantity::zero()
+                    && match self.domain(slot)? {
+                        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => event
+                            .to
+                            .as_ref()
+                            .is_some_and(|to| to.players.is_some()),
+                        TargetDomain::BattlefieldPermanent
+                        | TargetDomain::ControlledBattlefieldPermanent => event
+                            .to
+                            .as_ref()
+                            .is_some_and(|to| to.players.is_none()),
+                        _ => false,
+                    }
             }
-            _ => unaudited("prevention shape"),
+            _ => false,
+        };
+        if valid {
+            Ok(())
+        } else {
+            unaudited("prevention shape")
         }
     }
 
@@ -1822,14 +1825,6 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
             out.extend(crate::intrinsic_keyword_capability(*keyword));
         }
     }
-}
-
-/// CR 615.1, 615.7: an all-damage prevention or a damage-budget shield.
-fn prevention_capabilities(prevention: &ResolvedPrevention, out: &mut BTreeSet<Capability>) {
-    out.insert(match prevention.shield {
-        PreventionShield::All => Capability::DamagePreventionV1,
-        PreventionShield::Next { .. } => Capability::DamageBudgetPreventionV1,
-    });
 }
 
 /// CR 611.2c, 400.7a: an effect that captures at most one recipient: one

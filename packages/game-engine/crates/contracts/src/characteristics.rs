@@ -360,7 +360,7 @@ pub enum Duration {
 }
 
 /// CR 614.1a, 614.5: a quantity change a replacement makes to the
-/// number of cards drawn, tokens created, counters put or life gained.
+/// number of cards drawn, counters put, or damage, life or mana.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
@@ -371,8 +371,6 @@ pub enum QuantityModification {
     Subtract { amount: Quantity },
     /// "twice/three times that many"
     Multiply { factor: Quantity },
-    /// CR 614.1a, 614.10, 119.10: the event is replaced by nothing.
-    Skip,
 }
 
 impl QuantityModification {
@@ -380,7 +378,6 @@ impl QuantityModification {
         let valid = match self {
             Self::Add { amount } | Self::Subtract { amount } => *amount > Quantity::zero(),
             Self::Multiply { factor } => *factor >= Quantity::from(2),
-            Self::Skip => true,
         };
         if !valid {
             return Err("quantity modification parameter out of range".into());
@@ -397,7 +394,6 @@ impl QuantityModification {
                 return result.max(Quantity::zero());
             }
             Self::Multiply { factor } => result.multiply(factor),
-            Self::Skip => return Quantity::zero(),
         }
         result
     }
@@ -409,7 +405,6 @@ impl QuantityModification {
             (Self::Add { .. }, Self::Add { .. })
                 | (Self::Subtract { .. }, Self::Subtract { .. })
                 | (Self::Multiply { .. }, Self::Multiply { .. })
-                | (Self::Skip, Self::Skip)
         )
     }
 }
