@@ -351,7 +351,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
       const o = f.objects[id];
       if (!o) return "The card";
       const n = Object.values(o.counters).reduce((sum, x) => sum + x, 0);
-      return [commanderIn(f, o) ? "The commander" : o.token ? "The token" : "The card", o.tapped && "tapped", n && `${n} ${n === 1 ? "counter" : "counters"}`].filter(Boolean).join(", ");
+      return [commanderIn(f, o) ? "The commander" : o.token ? "The token" : o.copied !== undefined ? `The copy (${s.view.session.cards[o.oracle_id]!.name})` : "The card", o.tapped && "tapped", n && `${n} ${n === 1 ? "counter" : "counters"}`].filter(Boolean).join(", ");
     });
     return { reason: "A player can keep only one with this name.", ask: "Keep one", fixes: all.map((id, i) => ({
       label: names.filter((name) => name === names[i]).length > 1 ? `${names[i]} (${names.slice(0, i + 1).filter((name) => name === names[i]).length})` : names[i]!,

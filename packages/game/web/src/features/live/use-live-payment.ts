@@ -289,7 +289,7 @@ export function useLivePayment({
     setRun(next);
     hostSent.current = hostKey;
     void exchange({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan], taps: next.taps, ...(next.reserve && { reserve: next.reserve }) }) } }).then(
-      (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, 'Payment stopped'); });
+      (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, explicit ? 'Payment stopped' : 'Pay by hand'); });
   };
   const attempted = useRef('');
   useEffect(() => {

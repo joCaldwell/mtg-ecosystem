@@ -288,9 +288,10 @@ export function useDecisionRow({
       // A plan that taps creatures the player hasn't seen, or one that only
       // starts by hand, is laid out first; the next press pays it.
       const lay = payment.unseen || !payment.payable ? payment.auto : null;
-      const says = !lay && (payment.laid || payment.creatures.length > 0), picks = payment.edited?.picks ?? [];
-      // One source alone can be activated by itself; anything more is paid as the plan the table shows.
-      const several = payment.laid || picks.length > 1 || (picks.length > 0 && !staged);
+      const picks = payment.edited?.picks ?? [], paid = !lay && picks.length > 0 && payment.symbols.status === 'paid';
+      const says = !lay && (payment.laid || paid || payment.creatures.length > 0);
+      // One source alone can be activated by itself; anything more, or one that settles the cost, is paid as the plan the table shows.
+      const several = payment.laid || paid || picks.length > 1 || (picks.length > 0 && !staged);
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
         { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && picks.length > 0,
