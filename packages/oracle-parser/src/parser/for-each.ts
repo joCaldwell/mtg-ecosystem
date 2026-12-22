@@ -611,7 +611,7 @@ export function parseForEach(c: Cursor, parseBody: (body: Cursor) => Sentence[] 
   return c.attempt(c => {
     const header = c.pos;
     if (c.word("for") === null) return null;
-    const anyNumber = c.attempt(c => c.words("any", "number", "of", "opponents") ? { player: "each-opponent" as const } : null);
+    const anyNumber = c.attempt(c => c.words("any", "number", "of", "opponents") ? c.mark({ player: "each-opponent" as const }, c.pos - 1) : null);
     if (!anyNumber && !c.isWord("each")) return null;
     const following = c.peek(1);
     const establishedGroup = following?.kind === "word" && !following.possessive && following.value === "of";
@@ -641,7 +641,8 @@ export function parseForEach(c: Cursor, parseBody: (body: Cursor) => Sentence[] 
       const target = memberTarget(effects[0]);
       if (!target) return c.fail("one target each chosen opponent controls");
       target.upTo = true;
-      c.fold(target, header, start);
+      // "any number of" is printed outside the body but makes its target optional.
+      for (const node of [target, effects[0].steps[0], effects[0]]) c.fold(node, header + 1, header + 4);
     }
     // CR 608.2f: reading cards from a library and then acting on them cannot
     // be simultaneous when members may share that library; instruction-wise

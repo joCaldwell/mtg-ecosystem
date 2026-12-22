@@ -110,6 +110,8 @@ pub(in crate::compose) enum LineToken {
     Word { value: String, possessive: bool },
     Number(String),
     Symbol,
+    /// A quoted literal name in a name slot. Its words are not rules text.
+    Name,
     Punct(char),
 }
 
@@ -197,10 +199,28 @@ pub(in crate::compose) fn lex_line(line: &str) -> Vec<LineToken> {
             tokens.push(LineToken::Word { value, possessive });
             continue;
         }
+        if c == '"'
+            && let Some(LineToken::Word { value, possessive: false }) = tokens.last()
+            && ["named", "create", "creates"].contains(&value.as_str())
+            && let Some(width) = quoted_width(&chars[i..])
+        {
+            tokens.push(LineToken::Name);
+            i += width;
+            continue;
+        }
         tokens.push(LineToken::Punct(c));
         i += 1;
     }
     tokens
+}
+
+/// Characters of the JSON string literal that opens `chars`, quotes included.
+fn quoted_width(chars: &[char]) -> Option<usize> {
+    let mut end = 1;
+    while *chars.get(end)? != '"' {
+        end += if chars[end] == '\\' { 2 } else { 1 };
+    }
+    Some(end + 1)
 }
 
 fn consume_word<'a>(tokens: &'a [LineToken], expected: &str) -> Option<&'a [LineToken]> {
