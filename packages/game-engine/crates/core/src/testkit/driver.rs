@@ -19,9 +19,13 @@ impl Driver {
     }
 
     /// Advance `game` at `quantum` until it awaits a rules decision and return it.
+    /// Its player's view must build: a real game stops when one doesn't.
     pub fn request(game: &mut Game, quantum: u64) -> Decision<Rules> {
         match Self::settle(game, quantum) {
-            Advance::AwaitingDecision(request) => request,
+            Advance::AwaitingDecision(request) => {
+                game.observe_seat(request.player.0);
+                request
+            }
             other => panic!("expected decision, got {other:?}"),
         }
     }
