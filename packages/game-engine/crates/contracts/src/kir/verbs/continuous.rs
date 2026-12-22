@@ -16,11 +16,19 @@ impl<T> CombatProhibitionScope<T> {
     /// CR 611.2a, 514.2, 800.4m: the durations a resolving combat
     /// restriction is admitted with. A named object's restriction lasts until
     /// cleanup or until its controller's next turn begins (detain, CR
-    /// 701.35a); a class lasts until cleanup. The checker, the stored-effect
-    /// invariant and restore read this one predicate.
+    /// 701.35a), or for as long as that object has counters (CR 611.2b); a
+    /// class lasts until cleanup. The checker, the stored-effect invariant
+    /// and restore read this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
-            Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
+            Self::Target { .. } => match until {
+                Until::EndOfTurn | Until::ControllerNextTurn => true,
+                Until::AsLongAs { cond } => cond.reads_recipient_counters(),
+                Until::EndOfCombat
+                | Until::EndOfControllerNextTurn
+                | Until::ControllerNextStep { .. }
+                | Until::Indefinite => false,
+            },
             Self::Matching { .. } => *until == Until::EndOfTurn,
         }
     }

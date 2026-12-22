@@ -50,12 +50,22 @@ pub(super) type Placed = (kir::CounterKind, Amount);
 
 /// CR 101.4, 122.6, 608.2d: "each player [may] put [counters] on a creature
 /// they control": each player in APNAP order chooses among their own
-/// permanents, then each puts the counters on what they chose. `None` for
-/// every other placement, which is [`lower`]'s.
+/// permanents, then each puts the counters on what they chose; the steps
+/// after it can name those objects and the rest. `None` for every other
+/// placement, which is [`lower`]'s.
 pub(super) fn member_choice(
     cx: &mut StepCx<'_>,
+    s: &ast::Effect,
     put: &ast::EffectPutCounters,
-) -> Result<Option<(kir::ChoiceBy, kir::ChoiceDomain, Placed)>, Failure> {
+) -> Result<
+    Option<(
+        kir::ChoiceBy,
+        kir::ChoiceDomain,
+        crate::operands::ChosenObjects,
+        Placed,
+    )>,
+    Failure,
+> {
     let ast::EffectPutCounters {
         optional,
         decided_by,
@@ -96,16 +106,22 @@ pub(super) fn member_choice(
     let subject = PlayerExpr::Is {
         who: Ref::BoundVar { id: member.id() },
     };
-    let (set, _) = choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?;
+    let (set, rest) = choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?;
     let up_to = may || selection.up_to == Some(true);
     let domain = choose_object::selected(set, Some((&selection.count, up_to)), None)?;
     Ok(Some((
         kir::ChoiceBy::Each {
             member: member.hold(),
-            players,
+            players: players.clone(),
             decider: None,
         },
         domain,
+        crate::operands::ChosenObjects {
+            rest,
+            whose: (players != PlayerExpr::EachPlayer).then_some(players),
+            step: crate::references::step_path(s),
+            placed: Some(0),
+        },
         (counter, amount),
     )))
 }
