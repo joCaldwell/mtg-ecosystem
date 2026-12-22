@@ -2414,7 +2414,9 @@ impl Strategy<'_> {
                     .find(|r| r.player == v.viewer)
                     .is_none_or(|r| match amount {
                         kir::Amount::Fixed { value } => r.life <= *value,
-                        kir::Amount::Half { round_up, .. } => r.life <= r.life.halved(*round_up),
+                        kir::Amount::Fraction { round_up, .. } => {
+                            r.life <= r.life.divided(2, *round_up)
+                        }
                         // CR 105.1: at most five colors.
                         kir::Amount::CommanderIdentityColors { .. } => {
                             r.life <= mtg_contracts::Quantity::from(5)

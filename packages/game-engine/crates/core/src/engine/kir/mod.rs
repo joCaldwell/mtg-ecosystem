@@ -332,6 +332,11 @@ fn execute_kernel(
         Verb::GameResult { player, result } => {
             txn.kernel_game_result(frame, &player, result, source_block)
         }
+        Verb::ExchangeLife {
+            player,
+            object,
+            stat,
+        } => txn.kernel_exchange_life(frame, &player, &object, stat, source_block),
         Verb::AddPhases { during, phases } => {
             txn.add_phases(during, &phases);
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })

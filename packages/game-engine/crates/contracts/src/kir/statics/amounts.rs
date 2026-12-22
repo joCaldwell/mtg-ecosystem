@@ -262,19 +262,25 @@ fn attachment_count(set: &SetExpr) -> Option<SetExpr> {
     })
 }
 
-/// The CR 208.2a values a characteristic-defining ability can define:
-/// nonnegative fixed terms, counts, multiples and sums of those, the
-/// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
-/// of distinct card types, basic land types or colors among a set.
+/// The CR 208.2a values a characteristic-defining ability can define: your
+/// own life total (CR 119.1), or a [`counted_amount`].
 #[doc(hidden)]
 pub fn cda_amount(amount: &Amount) -> bool {
+    matches!(amount, Amount::LifeOf { player } if *player == PlayerExpr::static_controller())
+        || counted_amount(amount)
+}
+
+/// The values a layer 7 static counts from public facts: nonnegative fixed terms, counts, multiples and sums of those, the
+/// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
+/// of distinct card types, basic land types or colors among a set.
+fn counted_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
         Amount::Count { set } => {
             attachment_count(set).map_or_else(|| cda_set(set), |s| cda_set(&s))
         }
-        Amount::Times { factor, of } => *factor > Quantity::zero() && cda_amount(of),
-        Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(cda_amount),
+        Amount::Times { factor, of } => *factor > Quantity::zero() && counted_amount(of),
+        Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(counted_amount),
         greatest @ Amount::Greatest { .. }
             if let Some((set @ SetExpr::Matching { zone, .. }, Stat::ManaValue)) =
                 greatest.greatest_stat() =>
@@ -314,7 +320,7 @@ pub fn cda_amount(amount: &Amount) -> bool {
         | Amount::PlayerCounters { .. }
         | Amount::BlockersOf { .. }
         | Amount::Difference { .. }
-        | Amount::Half { .. }
+        | Amount::Fraction { .. }
         | Amount::UpkeepsInControl { .. }
         | Amount::Votes { .. }
         | Amount::Share { .. } => false,
@@ -338,7 +344,7 @@ pub fn pt_modifier_amount(amount: &Amount) -> bool {
         Amount::History { query } => query.static_read() && !query.counts_arrivals(),
         source @ Amount::CountersOn { .. } => condition_amount(source),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
-        other => cda_amount(other),
+        other => counted_amount(other),
     }
 }
 
