@@ -262,7 +262,8 @@ export function useDecisionRow({
     ];
     return { ...words, ...(short ? { prompt: short, about: short } : {}), progress: `${pairs.length} ${pairs.length === 1 ? gesture.one : gesture.many}`,
       alert: declaration.retry ? 'Could not check this declaration' : null, options, commits, primary: most ? 'confirm' : 'none', busy: !current,
-      ...(most && explanation.empty ? { keyed: ['none'], // A creature or player picked up waits for its partner, and a cast without its targets is only ever a click.
+      // A creature picked up waits for its partner, and a cast without its targets is only ever a click.
+      ...(most && explanation.empty ? { ...(pairing.role !== 'pair' && { keyed: ['none'] }),
         space: empty && !none && !armed && pairing.role !== 'pair' ? 'none' : null } : {}),
       layout: armed?.allowed.some(unreachable) ? `armed:${armed.slot}` : '' };
   }
