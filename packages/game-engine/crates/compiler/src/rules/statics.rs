@@ -29,8 +29,10 @@ mod turn_steps;
 pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
+pub(crate) use combat::{
+    attack_defenders, declaration_cost, lacks_defender_to_attack, source_blocker_power,
+};
 use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
-pub(crate) use combat::{declaration_cost, lacks_defender_to_attack, source_blocker_power};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
 use costs::{cost_amount, own_targets, spell_cost};

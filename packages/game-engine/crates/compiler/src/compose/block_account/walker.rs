@@ -603,6 +603,16 @@ impl<'a> Walker<'a> {
                     Some("fromAmong") => 0,
                     Some("count") if counters => 2,
                     Some("forEach" | "by") => 2,
+                    // "For as long as it remains exiled" follows the card
+                    // the permission names.
+                    Some("duration")
+                        if matches!(
+                            self.paths.effect(&object.path),
+                            Some(ast::Effect::GrantPlayPermission(_))
+                        ) =>
+                    {
+                        2
+                    }
                     _ if tree
                         .nodes(&child.path)
                         .any(|node| matches!(node, ast::AbilityNode::Duration(_))) =>

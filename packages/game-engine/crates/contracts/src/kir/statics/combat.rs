@@ -115,6 +115,13 @@ pub enum CombatRequirement<P = Ref> {
     AttackPlayer {
         player: P,
     },
+    /// CR 508.1c: the creature can't be declared attacking this player or,
+    /// with `planeswalkers`, a planeswalker they control. Only a resolving
+    /// effect makes one; a static's is [`StaticRule::AttackRestriction`].
+    CantAttackPlayer {
+        player: P,
+        planeswalkers: bool,
+    },
     /// CR 701.15d: a continuous designation supplied by the rule controller.
     Designated(ObjectDesignation),
     AssignCombatDamageWithToughness,
@@ -133,6 +140,10 @@ impl CombatRequirement {
         use CombatRequirement as R;
         Some(match self {
             R::AttackPlayer { .. } => R::AttackPlayer { player: player? },
+            R::CantAttackPlayer { planeswalkers, .. } => R::CantAttackPlayer {
+                player: player?,
+                planeswalkers,
+            },
             R::CantAttack => R::CantAttack,
             R::CantBlock => R::CantBlock,
             R::CantAttackOrBlock => R::CantAttackOrBlock,

@@ -350,7 +350,7 @@ pub(super) fn declaration_limit(
 
 /// CR 508.1b: "you" alone, or "you or planeswalkers you control" (true);
 /// player and planeswalker defenders are distinct.
-fn attack_defenders(defenders: &[ast::CombatDefender]) -> Result<bool, Failure> {
+pub(crate) fn attack_defenders(defenders: &[ast::CombatDefender]) -> Result<bool, Failure> {
     let test = declaration_defenders(defenders, false)?;
     if test.player.is_none() {
         return Err(gap("combat-rule:defender"));

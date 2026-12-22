@@ -89,6 +89,17 @@ impl VerbDesc for Modify {
                 };
                 walk.set(target)
             }
+            Verb::RestrictCombat {
+                affects,
+                restriction: CombatRequirement::CantAttackPlayer { player, .. },
+                ..
+            } => {
+                walk.expect(player, &[RefKind::Player], "protected defender")?;
+                let CombatProhibitionScope::Target { target } = affects else {
+                    return unaudited("protected defender needs named attackers");
+                };
+                walk.set(target)
+            }
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target {
                     target: SetExpr::One { object },
@@ -216,6 +227,18 @@ impl VerbDesc for Modify {
                     },
                 ..
             } => Ok(()),
+            // CR 611.2c: one restriction for each chosen object, which it
+            // saves, so its origin needs no binding.
+            Verb::RestrictCombat {
+                affects:
+                    CombatProhibitionScope::Target {
+                        target:
+                            SetExpr::Pool {
+                                pool: Ref::BoundVar { .. },
+                            },
+                    },
+                ..
+            } if !walk.iterated => Ok(()),
             // CR 701.3a: an attachment completes as it is performed.
             Verb::Attach { .. } => Ok(()),
             Verb::Continuous { .. }
@@ -1303,6 +1326,18 @@ impl Walk<'_, '_> {
                     .step_projection(*step, StepRole::Objects)?
                     .signature
                     .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens) =>
+            {
+                Ok(())
+            }
+            // CR 508.1c, 608.2c-d, 611.2b: "each of those permanents
+            // can't attack you for as long as it has a counter on it": each
+            // permanent an enclosing choice chose, restricted alone, and
+            // always from the effect's own controller (CR 109.5). Whether
+            // it is a creature is read as attackers are declared.
+            (CombatProhibitionScope::Target { target }, R::CantAttackPlayer { player, .. })
+                if self.chosen_permanents(target)
+                    && matches!(until, Until::AsLongAs { .. })
+                    && player == Ref::controller(self.env.context) =>
             {
                 Ok(())
             }

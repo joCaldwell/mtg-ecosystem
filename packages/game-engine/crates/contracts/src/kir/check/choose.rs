@@ -282,7 +282,11 @@ impl Walk<'_, '_> {
                 } else {
                     self.permanent_choices.push((*var, set.clone(), false));
                 }
-                let result = self.nested(body, true);
+                // The body is performed once (`Node::performed_once_at`),
+                // but an effect in it may read the choice.
+                let outer = std::mem::replace(&mut self.random_value, true);
+                let result = self.nested_with(body, true, false);
+                self.random_value = outer;
                 if graveyard {
                     self.graveyard_pools.pop();
                 } else {

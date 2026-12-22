@@ -215,6 +215,42 @@ pub(super) fn lower_rule(
     }))
 }
 
+/// CR 508.1c, 608.2c, 611.2b: "each of those creatures can't attack you [or
+/// planeswalkers you control] for as long as it has a [kind] counter on it",
+/// on the creatures the enclosing choice chose. The archive records the
+/// bound as the rule's condition; `compose::printed` certifies that it reads
+/// "as long as", not "if".
+pub(super) fn cant_attack_you(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    rule: &ast::CombatRuleAttackRestriction,
+) -> Result<Instruction, Failure> {
+    let reject = |detail: &str| step("combat-rule:attack-restriction", detail);
+    let target = crate::operands::chosen_objects(what).ok_or_else(|| reject("recipient"))?;
+    let planeswalkers =
+        crate::rules::attack_defenders(&rule.defenders).map_err(|_| reject("defender"))?;
+    let (Some(condition), Some(ast::SentenceConditionKind::If)) =
+        (rule.condition.as_deref(), rule.condition_kind)
+    else {
+        return Err(reject("duration"));
+    };
+    let until = super::continuous::as_long_as(cx, condition, Some(&target))
+        .map(|cond| kir::Until::AsLongAs { cond })
+        .ok_or_else(|| reject("duration"))?;
+    let affects = CombatProhibitionScope::Target { target };
+    if !affects.admits_until(&until) {
+        return Err(reject("duration"));
+    }
+    Ok(cx.act(Verb::RestrictCombat {
+        affects,
+        restriction: CombatRequirement::CantAttackPlayer {
+            player: Ref::controller(cx.context),
+            planeswalkers,
+        },
+        until,
+    }))
+}
+
 /// CR 611.2c, 109.5: a class is read at each declaration with "you" as the
 /// spell or ability's controller, so it lowers as a combat filter does.
 fn class<T>(what: &ast::ObjectRef) -> Result<CombatProhibitionScope<T>, Failure> {

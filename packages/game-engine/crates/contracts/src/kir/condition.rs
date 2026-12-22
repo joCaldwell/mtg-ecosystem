@@ -881,6 +881,13 @@ impl Checker<'_> {
 }
 
 impl Cond {
+    /// CR 122.1, 611.2b: a bound that reads only the counters on the one
+    /// object its effect captured ("for as long as it has a vow counter on
+    /// it").
+    pub fn reads_recipient_counters(&self) -> bool {
+        matches!(self, Cond::Satisfies { object: Ref::Recipient, filter } if counter_facts(filter))
+    }
+
     /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
     /// test. The ordinary entry site has no completing spell binding.
     pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
@@ -1038,6 +1045,15 @@ fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
         }
     }
     Ok(())
+}
+
+/// CR 122.1: tests of an object's own counters and of nothing else.
+fn counter_facts(filter: &Pred) -> bool {
+    !filter.0.is_empty()
+        && filter.0.iter().all(|atom| {
+            matches!(atom, Atom::Counters { counter, value, .. }
+                if super::pred::counter_test_valid(counter.as_ref(), value))
+        })
 }
 
 /// CR 613: the atoms the derived-facts reader answers for a permanent. In

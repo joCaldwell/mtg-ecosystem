@@ -88,6 +88,10 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
     const DISENCHANT: &str = r7!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
     const HURL: &str = r7!("4254c048-7207-4ca0-bd20-ebb418d9ed1a");
     const ALARM: &str = r7!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+    const TAKER: &str = r7!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
+    const CHALICE: &str = r7!("236f318e-9bd1-4eb0-8b19-af015b3a74ea");
+    const RHETORIC: &str = r7!("e7eb7ac8-08ab-419b-8508-987afd0bb93b");
+    let taker = "any; 0H Hostage Taker; 0H Lightning Bolt; 0B Island*3; 0B Swamp*4; 0B Mountain; 1B Marble Chalice; libs Island*6";
     run_cases(&[
         (
             // CR 111.7: an exiled token ceases to exist, so there is nothing to permit.
@@ -141,6 +145,29 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
             "to Upkeep; settle; cast_back 11; t 10; pay 1,2; settle; play 9 t=0 pay=7,8; to_main 1; chk can_cast 11=n; \
              to_main 0; chk can_cast 11=y; cast 11; pay 1,2,3; restore; settle; recover",
             "zone 11=B; ctrl 11=0",
+        ),
+        (
+            // CR 610.3: the card stays its caster's after the exiling creature leaves.
+            "Hostage Taker's caster keeps the artifact it took and cast with off-color mana",
+            &[TAKER, CHALICE],
+            taker,
+            "cast 0; pay 2,5,3,6; choice; t 10; settle; chk zone 10=E; restore; cast 10; pay 7,8,4; settle; chk zone 10=B; play 1 t=0 pay=9; recover",
+            "zone 0=G0; zone 10=B; ctrl 10=0",
+        ),
+        (
+            // CR 400.7: the returned permanent is a new object, so the permission ends.
+            "a card returned by Hostage Taker leaving can't be cast",
+            &[TAKER, CHALICE],
+            taker,
+            "cast 0; pay 2,5,3,6; choice; t 10; settle; chk zone 10=E; play 1 t=0 pay=9; chk can_cast 10=n; recover",
+            "zone 10=B; ctrl 10=1; exile=0",
+        ),
+        (
+            "Cunning Rhetoric plays an attacker's exiled land on a later turn",
+            &[RHETORIC],
+            "any; 0B Cunning Rhetoric; 1B Grizzly Bears; 1L Forest*2; libs Island*6",
+            "to_main 1; atk 1->0; settle; chk exile=1; blk -; to_main 0; restore; chk can_land 3=y; land 3; req; recover",
+            "zone 3=B; ctrl 3=0",
         ),
     ]);
 }

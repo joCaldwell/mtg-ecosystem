@@ -164,7 +164,7 @@ impl RulesTxn {
     /// CR 608.2h, 109.5: the members of a set as the step is performed. A
     /// controller term may name any one player the step denotes.
     #[inline]
-    pub(in crate::engine::kir::control) fn evaluated_objects(
+    pub(in crate::engine::kir) fn evaluated_objects(
         &self,
         task: &Task,
         set: &SetExpr,

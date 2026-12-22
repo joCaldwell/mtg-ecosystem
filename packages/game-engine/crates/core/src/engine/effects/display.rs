@@ -667,6 +667,21 @@ fn requirement_text(
             if plural { "attack" } else { "attacks" },
             player_name(viewer, player)
         ),
+        CombatRequirement::CantAttackPlayer {
+            player,
+            planeswalkers,
+        } => {
+            let (who, theirs) = if player == viewer {
+                ("you".into(), "planeswalkers you control")
+            } else {
+                (player_name(viewer, player), "their planeswalkers")
+            };
+            if planeswalkers {
+                format!("can\u{2019}t attack {who} or {theirs}")
+            } else {
+                format!("can\u{2019}t attack {who}")
+            }
+        }
         CombatRequirement::AdditionalBlocks(n) => {
             if n == 1 {
                 "can block an additional creature each combat".into()
@@ -811,7 +826,7 @@ fn prevention_followup(
 fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
     match r {
         Ref::Source => Some(source.to_owned()),
-        Ref::Target { slot: 0 } => recipient.map(str::to_owned),
+        Ref::Target { slot: 0 } | Ref::Recipient => recipient.map(str::to_owned),
         _ => None,
     }
 }
@@ -853,6 +868,14 @@ pub(in crate::engine) fn format_condition(
                     Atom::ControlledBy { player } if filter.0.len() == 1 => {
                         let who = controller_of(player, controller)?;
                         return Some(format!("{} {obj}", controls(viewer, who)));
+                    }
+                    Atom::Counters {
+                        counter: Some(kind),
+                        cmp: Cmp::AtLeast,
+                        value,
+                    } if filter.0.len() == 1 && *value == Quantity::from(1) => {
+                        let counter = format!("{} counter", counter_kind_label(kind));
+                        return Some(format!("{obj} has {} on it", article(&counter)));
                     }
                     _ => return None,
                 }
@@ -1559,6 +1582,7 @@ where
                     EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral)
                 }
                 CombatRequirement::CantAttack
+                | CombatRequirement::CantAttackPlayer { .. }
                 | CombatRequirement::CantBlock
                 | CombatRequirement::CantAttackOrBlock => {
                     EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)
