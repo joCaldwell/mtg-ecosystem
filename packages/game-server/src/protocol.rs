@@ -732,8 +732,26 @@ pub enum DeclareWhy {
     Stops,
     Yield,
 }
-/// One host answer this turn: the stack object on top (its id and card, as
-/// the seat saw them) or the step, and how many times.
+/// What names a stack entry in the seat's view, kept by a pass as the entry
+/// may have left since: a spell's `oracle_id`, a rule trigger's `label`, or
+/// its ability's own fields (`VisibleAbility`, `VisibleTriggered`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PilotNamed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_oracle_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+/// One host answer this turn: the stack object on top (its id and what
+/// names it) or the step, and how many times. `until` names the object an
+/// object yield waits on, which is not always the top.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PilotPass {
@@ -743,13 +761,9 @@ pub struct PilotPass {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub oracle: Option<String>,
-    /// The ability's `source_name` and `creator_oracle_id`: what names a
-    /// token source that may have left since (CR 111.4).
+    pub named: Option<PilotNamed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub creator_oracle_id: Option<String>,
+    pub until: Option<PilotNamed>,
     pub why: PilotWhy,
     pub times: u32,
 }

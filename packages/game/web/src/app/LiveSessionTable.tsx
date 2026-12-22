@@ -4,7 +4,7 @@ import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
 import { livePlayModel, liveStackCards } from '../presentation/live-play.ts';
-import { departedToken, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-printings.ts';
+import { departedSource, printedCards, printedSources, textOnlyImages, type CardImages, type NamedSource } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
@@ -108,10 +108,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
   // The host's passes name tokens that can have left before this page's first view.
-  const [passed, setPassed] = useState<readonly TokenNamed[]>([]);
+  const [passed, setPassed] = useState<readonly NamedSource[]>([]);
   const pilot = useCallback<typeof session.autopilot>(async (ask, signal) => {
     const result = await session.autopilot(ask, signal);
-    const named = result?.status?.passed.filter((pass) => pass.creator_oracle_id);
+    const named = result?.status?.passed.flatMap((pass) => [pass.named, pass.until].flatMap((n) => n?.creator_oracle_id ? [n] : []));
     if (named?.length) setPassed(named);
     return result;
   }, [session]);
@@ -172,8 +172,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
-  const tokenSource = useCallback((named: TokenNamed) => departedToken(named, tokens, images), [tokens, images]);
   const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
+  const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images), [prints, images]);
   // Each committed view's stack zone, once per view, for the resolution beats.
   const stackAt = useMemo(() => {
     const stacks = new WeakMap<TrailStep, readonly PlayCard[] | null>();
@@ -222,7 +222,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   </>;
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={notes.length ? notes : null} command={snapshot.command} printed={printed} tokenSource={tokenSource}
+        status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}

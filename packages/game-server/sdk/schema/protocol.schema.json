@@ -6314,14 +6314,55 @@
       ],
       "type": "object"
     },
-    "PilotPass": {
+    "PilotNamed": {
       "additionalProperties": false,
-      "description": "One host answer this turn: the stack object on top (its id and card, as\nthe seat saw them) or the step, and how many times.",
+      "description": "What names a stack entry in the seat's view, kept by a pass as the entry\nmay have left since: a spell's `oracle_id`, a rule trigger's `label`, or\nits ability's own fields (`VisibleAbility`, `VisibleTriggered`).",
       "properties": {
         "creator_oracle_id": {
           "type": [
             "string",
             "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PilotPass": {
+      "additionalProperties": false,
+      "description": "One host answer this turn: the stack object on top (its id and what\nnames it) or the step, and how many times. `until` names the object an\nobject yield waits on, which is not always the top.",
+      "properties": {
+        "named": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "object": {
@@ -6330,21 +6371,8 @@
             "null"
           ]
         },
-        "oracle": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "own": {
           "type": "boolean"
-        },
-        "source_name": {
-          "description": "The ability's `source_name` and `creator_oracle_id`: what names a\ntoken source that may have left since (CR 111.4).",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "step": {
           "$ref": "#/$defs/TurnStep"
@@ -6360,6 +6388,16 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "why": {
           "$ref": "#/$defs/PilotWhy"

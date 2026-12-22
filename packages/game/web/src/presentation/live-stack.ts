@@ -2,7 +2,7 @@ import type { PaidAction } from '@multiverse/game-server-sdk';
 import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
-import { anonymousTrigger, artOf, departedToken, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { anonymousTrigger, artOf, departedSource, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 
@@ -276,17 +276,12 @@ function announcing(entry: View['stack'][number]): string | undefined {
 /** The face of an ability's source, with art as the stack shows it: the
  * object's face while the source is still visible, so a double-faced source
  * names its active face; once it has gone or become a copy of another card
- * (`namedApart`), its printed card by Oracle identity (all names of a several-faced card, with no text, since which
- * face it had is unknown), or a token by the name and creator the entry kept. */
+ * (`namedApart`), what the entry kept (`departedSource`). */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
   if (anonymousTrigger(entry.triggered)) return null;
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;
-  const oracle = sourceOracle(source);
-  if (object && !namedApart(object, oracle)) return faceOf(object, printed, (url) => images(url, 'stack'));
-  const faces = oracle ? printed.cards.get(oracle)?.faces : undefined;
-  const first = faces?.[0];
-  if (!faces || !first) return source ? departedToken(source, printed.tokens, images) : null;
-  return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
+  if (object && !namedApart(object, sourceOracle(source))) return faceOf(object, printed, (url) => images(url, 'stack'));
+  return source ? departedSource(source, printed, images) : null;
 }

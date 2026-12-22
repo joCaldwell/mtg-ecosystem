@@ -176,6 +176,19 @@ export function departedToken(source: TokenNamed, tokens: TokenPrintings, images
 export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly source_oracle_id?: string | null } | null | undefined): string | null | undefined =>
   row?.source_oracle_id ?? row?.oracle_id;
 
+/** What names an ability's source once its object may have left. */
+export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>;
+
+/** The face of an ability's source without its object, which may have left:
+ * its printed card (all names of a several-faced card, with no text, since
+ * which face it had is unknown), or a token by the name and creator its
+ * ability kept. */
+export function departedSource(source: NamedSource, printed: Printings, images: CardImages): PlayFace | null {
+  const faces = printed.cards.get(sourceOracle(source) ?? '')?.faces, first = faces?.[0];
+  if (!faces || !first) return departedToken(source, printed.tokens, images);
+  return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
+}
+
 /** Whether core names an ability's or effect's source as a card other than
  * the one `object` shows: the source has become a copy of something else
  * since (CR 113.7a, 707.2), or is face down. Otherwise the object's own face

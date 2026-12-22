@@ -9,7 +9,7 @@
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
 use crate::protocol::{
-    AbilityKey, DeclareWhy, PassRule, PassStops, PassYield, PilotAbility, PilotPass,
+    AbilityKey, DeclareWhy, PassRule, PassStops, PassYield, PilotAbility, PilotNamed, PilotPass,
     PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, RuleWhose, StackRule,
     StopWhy, TriggerKey, Verdict, YieldUntil,
 };
@@ -277,36 +277,50 @@ fn pick_slots(decision: &Decision<Viewer>) -> usize {
     }
 }
 
-/// A log line for an answer at this observation: the top stack object's id
-/// and card, or the token it names, as the seat sees them, else the step.
+/// A log line for an answer at this observation: the top stack object, or
+/// the step with none.
 fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
     let view = &observation.view;
     let declare = matches!(why, PilotWhy::Declare { .. });
     let top = view.stack.last().filter(|_| !declare);
-    let (source_name, creator_oracle_id) = match top.map(|e| (&e.ability, &e.triggered)) {
-        Some((Some(a), _)) => (a.source_name.clone(), a.creator_oracle_id.clone()),
-        Some((_, Some(t))) => (t.source_name.clone(), t.creator_oracle_id.clone()),
-        _ => (None, None),
+    let until = match &why {
+        PilotWhy::Yield {
+            until: YieldUntil::Object { id, .. },
+        } => (view.stack.iter()).find(|e| item_id(e).as_ref() == Some(id)),
+        _ => None,
     };
     PilotPass {
         turn: view.turn.number,
         step: view.turn.step,
         own: view.turn_owner == view.viewer,
         object: top.and_then(item_id),
-        oracle: top.and_then(|e| {
-            (e.triggered.as_ref().and_then(|t| t.oracle_id.clone()))
-                .or_else(|| e.ability.as_ref().map(|a| a.oracle_id.clone()))
-                .or_else(|| {
-                    let spell = e.spell.as_ref()?;
-                    let object = view.objects.iter().find(|o| o.handle == *spell)?;
-                    Some(object.oracle_id.clone())
-                })
-        }),
-        source_name,
-        creator_oracle_id,
+        named: top.map(|e| named(e, view)),
+        until: until.map(|e| named(e, view)),
         why,
         times: 0,
     }
+}
+/// What names this entry, only as the seat's own view shows it.
+fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
+    let spell = (entry.spell.as_ref()).and_then(|s| view.objects.iter().find(|o| o.handle == *s));
+    let mut named = PilotNamed {
+        oracle_id: spell.map(|o| o.oracle_id.clone()),
+        ..PilotNamed::default()
+    };
+    if let Some(a) = &entry.ability {
+        named.oracle_id = Some(a.oracle_id.clone());
+        named.source_oracle_id = a.source_oracle_id.clone();
+        named.source_name = a.source_name.clone();
+        named.creator_oracle_id = a.creator_oracle_id.clone();
+    } else if let Some(t) = &entry.triggered {
+        named.oracle_id = t.oracle_id.clone();
+        named.source_name = t.source_name.clone();
+        named.creator_oracle_id = t.creator_oracle_id.clone();
+        if let VisibleTriggerAbility::Rule { label } = &t.ability {
+            named.label = Some(label.clone());
+        }
+    }
+    named
 }
 
 /// The decision this payment needs next: once the mana the run produced
