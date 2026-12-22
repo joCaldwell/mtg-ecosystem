@@ -48,6 +48,8 @@ for (const fn of ['decisionSurface', 'answerFor']) {
   if (JSON.stringify(cases) !== JSON.stringify(shapes)) throw Error('Incomplete shape dispatch in ' + fn);
 }
 // Cancel and Back are offered alongside a shape, never as shapes of their own.
-const expectedAnswers = ['back', 'cancel', ...new Set(shapes.map(shape => shape === 'combat_distribute' ? 'distribute' : shape))].sort();
+// A combat declaration is answered with picks, one list per creature.
+const answeredWith = { combat_distribute: 'distribute', declare: 'pick' };
+const expectedAnswers = ['back', 'cancel', ...new Set(shapes.map(shape => answeredWith[shape] ?? shape))].sort();
 if (JSON.stringify(expectedAnswers) !== JSON.stringify(answers)) throw Error('Shape and answer families differ');
 console.log('Qualified inventory: ' + shapes.length + ' shapes, ' + answers.length + ' answers');
