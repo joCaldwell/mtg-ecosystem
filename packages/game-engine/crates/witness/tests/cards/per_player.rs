@@ -233,6 +233,13 @@ fn named_player_cards_and_permanents() {
             "zone 5=H0; zone 6=H2; zone 7=H2; zone 8=G2",
         ),
         (
+            "any number of opponents, one target each",
+            &[record!("de1ca6ed-b275-4f62-ba05-f31b3659b352")],
+            "0H Windgrace's Judgment; 0B Swamp*3; 0B Forest*2; 1B Grizzly Bears; 2B Sol Ring; 3B Grizzly Bears",
+            "cast 0; t 6|-|8; pay 1..=5; settle",
+            "zone 6=G1; zone 7=B; zone 8=G3",
+        ),
+        (
             "only artifacts controlled by the damaged player",
             &[record!(witness_only "d9b066ff-9519-415c-ae17-bfea703c9889")],
             "0B Hellkite Tyrant; 1B Sol Ring; 1>2B Sol Ring; 2B Sol Ring; 2B Forest",

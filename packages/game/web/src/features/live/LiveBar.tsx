@@ -319,8 +319,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         need.current = { name: label.textContent ?? '', width: base + label.scrollWidth, short: base + probe.scrollWidth };
         probe.remove();
       } else if (need.current.name !== passedName) return setForm('name');
-      const cap = parseFloat(getComputedStyle(chip).maxInlineSize);
-      const room = Math.min(notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0), Number.isNaN(cap) ? Infinity : cap) + 0.5;
+      const room = notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0) + 0.5;
       setForm(need.current.width <= room ? 'name' : need.current.short <= room ? 'short' : 'bare');
     };
     fit();

@@ -90,8 +90,8 @@ pub(crate) fn lower_count_with(
     lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
 ) -> Result<Amount, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    if let Some(departures) = crate::compose::departures(of)? {
-        return Ok(departures);
+    if let Some(moves) = crate::compose::moves_this_turn(of)? {
+        return Ok(moves);
     }
     let mut filter = of.clone();
     let zone = match filter.zone.take().as_deref() {
@@ -181,8 +181,8 @@ pub(crate) fn lower_each_filter(
         .zone
         .as_deref()
         .is_none_or(|zone| zone.zone == ast::Zone::Battlefield);
-    let count = match crate::compose::departures(printed)? {
-        Some(departures) => departures,
+    let count = match crate::compose::moves_this_turn(printed)? {
+        Some(moves) => moves,
         None => lower_count_with(&filter, context, None, |filter| {
             let mut pred = if board {
                 board_filter(filter, context, false)?

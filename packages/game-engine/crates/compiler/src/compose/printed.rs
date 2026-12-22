@@ -22,7 +22,8 @@
 //! * "unless": a condition of kind `unless`; "if" and "unless" never stand
 //!   in for each other.
 //! * "up to" (CR 601.2c, 700.2): an `upTo` operand or a chosen count whose
-//!   minimum is zero.
+//!   minimum is zero. "For any number of opponents, [act on] target ..." is
+//!   an `upTo` target of each opponent, so it counts as one too.
 //! * CR 118.12: "If [a player] does" is `you-do`, "If [a player] doesn't" is
 //!   `you-dont`.
 //!
@@ -263,6 +264,7 @@ fn printed(text: &str, statics: bool) -> Counts {
                 .count()
         })
         .sum::<usize>();
+    let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
         // may spend mana as though it were mana of any type".
@@ -277,13 +279,14 @@ fn printed(text: &str, statics: bool) -> Counts {
         .saturating_sub(phrases(&["or", "if"])),
         would,
         unless: words("unless"),
-        limit: phrases(&["up", "to"]),
+        limit: phrases(&["up", "to"]) + chosen_opponents,
         unbounded_targets: phrases(&["any", "number", "of", "target"]),
         // CR 509.1b: "can block any number of creatures" is a blocking
         // permission, not a choice.
         unbounded_choices: phrases(&["any", "number", "of"])
             - phrases(&["any", "number", "of", "target"])
-            - phrases(&["block", "any", "number", "of"]),
+            - phrases(&["block", "any", "number", "of"])
+            - chosen_opponents,
         duration: if statics {
             0
         } else {

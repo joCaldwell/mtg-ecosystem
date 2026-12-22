@@ -116,6 +116,28 @@ fn distinct_modes(
         .collect()
 }
 
+/// Seat 0 is asked to cast from either pool only it sees, with that many
+/// candidates, and declines; no other seat can tell the pools apart.
+fn assert_pool_hidden(cards: &[&str], pools: [(String, u32); 2], ask: &str, declined: &str) {
+    use mtg_witness::{check, exec, setup};
+    let [one, other] = pools.map(|(board, offers)| {
+        let mut g = setup(cards, &board);
+        let others =
+            |g: &mtg_core::testkit::Game| (1..4).map(|s| g.observe_seat(s)).collect::<Vec<_>>();
+        exec(&mut g, ask);
+        check(
+            &g,
+            &format!("reason=0:OptionalEffect; offer_count={offers}"),
+        );
+        exec(&mut g, "recover");
+        let asked = others(&g);
+        exec(&mut g, "flag decline; settle");
+        check(&g, declined);
+        (asked, others(&g))
+    });
+    assert_eq!(one, other, "the question leaked the pool");
+}
+
 fn checked_decision_labels(
     game: &mtg_core::testkit::Game,
     choice: &mtg_core::testkit::Decision<mtg_core::testkit::Rules>,

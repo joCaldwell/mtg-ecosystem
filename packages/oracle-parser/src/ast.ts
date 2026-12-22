@@ -3235,7 +3235,9 @@ export type DamageHistoryPredicate = {
   damage?: "combat" | "noncombat";
   window: { during: "this-turn" | "this-combat" } | { event: "this-way" };
 } & (
-  | { role: "recipient"; source?: ObjectRef }
+  /** A printed list of sources ("by ~ or a Dragon") admits damage from any
+   * one of them. */
+  | { role: "recipient"; source?: ObjectRef | ObjectRef[] }
   | { role: "source"; to?: ObjectRef | PlayerRef }
 );
 
@@ -3530,9 +3532,10 @@ export interface ObjectFilter {
    * "Card in your graveyard that was put there …" repeats that zone as `to`.
    * The predicate does not say where the object is now: a selection can only
    * take objects that still exist as the same object (400.7), while a count
-   * ("for each creature that died this turn") looks back at every one. */
+   * ("for each creature that died this turn") looks back at every one.
+   * `negated`: the object made no such move ("that didn't enter this turn"). */
   zoneChangeHistory?: { event: "dies" | "enters" | "put-into-zone"; from?: ZoneRef | "anywhere"; to?: ZoneRef;
-    controllerAtMove?: PlayerRef; during: "this-turn" };
+    controllerAtMove?: PlayerRef; during: "this-turn"; negated?: true };
   anyOf?: ObjectFilter[];
   /** Printed "except for <A>, <B>, and <C>": the object matches none of
    * these descriptions, each read in the enclosing instruction's context.
