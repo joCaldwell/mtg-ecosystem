@@ -44,6 +44,13 @@ fn counterspell_regeneration_shield_and_umbra_scenarios() {
             "zone 0=G0; lib 0=4; lib 1=3",
         ),
         (
+            "mystic confluence asks for no payment once its spell is gone",
+            &[THINK_TWICE, MYSTIC_CONFLUENCE, COUNTERSPELL],
+            "any; profile=r4-counter-regeneration; 0H Think Twice; 1H Mystic Confluence; 0H Counterspell; 0B Grizzly Bears; 0B Island*7; 1B Island*5; libs Forest*4",
+            "cast 0; pay 4,5; pass; cast 1; mode 0,1,2; t s0 | 3; pay 11..=15; pass 3; cast 2; t s0; pay 6,7; settle",
+            "zone 0=G0; zone 3=H0; lib 1=3",
+        ),
+        (
             "stifle counters activated ability",
             &[DRUDGE_SKELETONS, STIFLE],
             "any; profile=r4-counter-regeneration; 0B Drudge Skeletons; 1H Stifle; 0B Swamp; 1B Island; libs Forest*4",
