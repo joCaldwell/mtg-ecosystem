@@ -342,7 +342,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const list = listOf(zone, obj.owner);
     list.splice(Math.min(list.length, f.zones[zone].filter((other) => f.objects[other]!.owner === obj.owner).indexOf(id)), 0, id);
   }
-  const effects = f.effects?.filter((e) => sameTable && e.cards.length && !e.seats.length && e.cards.every((id) => stays(id) && present.has(id)))
+  const effects = f.effects?.filter((e) => sameTable && e.cards.length && !e.seats.length && e.cards.every((id) => present.has(id) && !inGame.has(id)))
     .map((e) => e.source?.id && !present.has(e.source.id) ? { ...e, source: { ...e.source, id: null } } : e);
   const zone = (name: Zone) => Array.from({ length: opponents.length + 1 }, (_, seat) => listOf(name, seat)).flat();
 
