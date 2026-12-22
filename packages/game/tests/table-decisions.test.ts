@@ -517,11 +517,11 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   // Advice read cancellation & mismatch
   const signals: AbortSignal[] = [], results: AdviceRead[] = [];
   let resolve: (advice: PaymentAdviceResponse) => void = () => {};
-  const cancel = loadAdvice((_req, signal) => { signals.push(signal); return new Promise((done) => { resolve = done; }); }, { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
+  const cancel = loadAdvice((_req, signal) => { signals.push(signal); return new Promise((done) => { resolve = done; }); }, { revision: '7', token: 't1', staged: [] }, produce('t1', {}), (r) => results.push(r));
   cancel(); assert.equal(signals[0]!.aborted, true); resolve(finish('t1'));
-  loadAdvice(async () => finish('t2'), { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
-  loadAdvice(async () => { throw new Error('unavailable'); }, { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
-  loadAdvice(async () => finish('t1'), { revision: '7', token: 't1', staged: [] }, (r) => results.push(r));
+  loadAdvice(async () => finish('t2'), { revision: '7', token: 't1', staged: [] }, produce('t1', {}), (r) => results.push(r));
+  loadAdvice(async () => { throw new Error('unavailable'); }, { revision: '7', token: 't1', staged: [] }, produce('t1', {}), (r) => results.push(r));
+  loadAdvice(async () => finish('t1'), { revision: '7', token: 't1', staged: [] }, produce('t1', {}), (r) => results.push(r));
   await new Promise((done) => setTimeout(done, 0));
   assert.deepEqual(results.map((r) => r.advice), ['failed', 'failed', finish('t1')]);
 
