@@ -54,7 +54,7 @@ pub(super) use cast_costs::{
     alternative_mana, buyback, dash, escape, evoke, face_down, flashback, foretell, keyword_mana,
     linked_cost, madness, miracle, mode_cost, mode_cost_instance, mutate, overload, suspend,
 };
-use cast_costs::{printed_mana, single_mana};
+use cast_costs::{casualty, printed_mana, single_mana};
 use catalog::{LANDWALK, TABLE, TRIGGERED, amount};
 pub(super) use catalog::{
     admit, deck_construction, deck_construction_line, is_triggered, lower, missing_machinery,
@@ -70,12 +70,13 @@ pub(super) use printed::{
 pub(crate) use protection::protection;
 pub(crate) use triggered_cast::cast_keyword_trigger;
 use triggered_cast::lower_cast_trigger;
+pub(super) use triggered_cast::paid_copies;
 use triggered_combat::lower_combat_trigger;
 pub(super) use triggered_death::echo;
 use triggered_death::lower_death_trigger;
 use triggered_entry::lower_entry_trigger;
 pub(super) use triggered_entry::{
-    exiles_linked, partner_with, squad, token_equipment, triggered_static,
+    exiles_linked, paid_tokens, partner_with, token_equipment, triggered_static,
 };
 pub(crate) use ward_grants::Holder;
 pub(super) use ward_grants::{granted, ward, ward_printed};
@@ -136,6 +137,22 @@ fn source_copy(
         tapped,
         attacking,
     })
+}
+
+/// CR 603.4: "if its [keyword] cost was paid", of the cast that made the event.
+fn was_paid(cost: &OptionalCostDeclaration) -> kir::Cond {
+    kir::HistoryQuery::paid_cost(&cost.identity).compare(kir::Cmp::AtLeast, 1.into())
+}
+
+/// How many times a paid cost was paid: one unless it is repeatable.
+fn payments(cost: &OptionalCostDeclaration) -> Amount {
+    if cost.repeatable {
+        Amount::CostPayments {
+            identity: cost.identity.clone(),
+        }
+    } else {
+        Amount::fixed(1)
+    }
 }
 
 /// CR 603.7c: capture all the tokens actually made by the first instruction.

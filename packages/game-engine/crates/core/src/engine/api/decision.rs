@@ -149,7 +149,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     .enumerate()
                     .filter_map(|(i, c)| (!c.repeatable).then_some(i as u32))
                     .collect::<Vec<_>>();
-                let rules = if singles.is_empty() {
+                let mut rules = if singles.is_empty() {
                     vec![]
                 } else {
                     vec![JointRule::PickedAtMost {
@@ -157,8 +157,25 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         count: 1,
                     }]
                 };
+                let limits = optional_costs::repeat_limits(txn, entry, &declarations)?;
                 let allowed: Vec<_> = (0..max).filter(|i| Some(*i) != required).collect();
+                let once = allowed
+                    .iter()
+                    .filter(|i| !declarations[**i as usize].repeatable)
+                    .count() as u32;
                 let repeat = declarations.iter().any(|c| c.repeatable);
+                let unlimited = declarations.iter().filter(|c| c.repeatable).count() > limits.len();
+                let most = limits
+                    .iter()
+                    .fold(0u32, |most, (_, limit)| most.saturating_add(*limit));
+                rules.extend(
+                    limits
+                        .into_iter()
+                        .map(|(index, count)| JointRule::PickedAtMost {
+                            candidates: vec![index],
+                            count,
+                        }),
+                );
                 let mut slots = Vec::new();
                 if let Some(index) = required {
                     slots.push(Slot {
@@ -174,10 +191,11 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                     slots.push(Slot {
                         role: SlotRole::Choice,
                         subject: None,
-                        max: if repeat {
+                        max: if unlimited {
                             u32::MAX
                         } else {
-                            allowed.len() as u32
+                            // The required cost has its own slot.
+                            most.saturating_add(once)
                         },
                         allowed,
                         min: 0,

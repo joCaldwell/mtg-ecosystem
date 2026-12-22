@@ -1,6 +1,6 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
-import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, NotNow } from "@multiverse/game-server-sdk";
-export type { BoardExport, BoardRefusal, BoardStart, NotNow };
+import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotNow } from "@multiverse/game-server-sdk";
+export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {

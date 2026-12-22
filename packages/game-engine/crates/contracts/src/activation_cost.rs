@@ -113,6 +113,27 @@ impl CostQuantity {
 /// A required additional cost of a spell (CR 601.2f).
 pub type SpellCostTerm = CostTerm<ManaCost, CostQuantity>;
 
+impl CostTerm {
+    /// CR 601.2f, 601.2h: one term paying this one `times` over; none when
+    /// it cannot be paid that often at once.
+    pub fn times(&self, times: u32) -> Option<Self> {
+        let mut term = self.clone();
+        match &mut term {
+            _ if times == 1 => {}
+            Self::Mana { cost } => {
+                cost.generic.multiply(&Quantity::from(i64::from(times)));
+                cost.colored = cost.colored.repeat(times as usize);
+            }
+            Self::PayLife { amount } => amount.multiply(&Quantity::from(i64::from(times))),
+            Self::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => cost.count = CostQuantity::fixed(cost.fixed_count()?.checked_mul(times)?),
+            _ => return None,
+        }
+        Some(term)
+    }
+}
+
 impl SpellCostTerm {
     /// CR 601.2f: the term with its amount locked to the announced X. Before
     /// the announcement, X counts as 0, its least legal value (CR 107.3a).

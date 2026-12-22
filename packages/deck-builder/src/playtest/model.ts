@@ -1509,6 +1509,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "board": {
       for (const card of action.made) session.cards[card.oracle_id] = card;
+      // A card new to the table, or turned over, takes the row its face has.
+      for (const obj of Object.values(action.frame.objects)) {
+        const was = f.objects[obj.id];
+        if (!obj.face_down && (!was || was.face_down || was.face !== obj.face)) obj.row = defaultRow(faceOf(session, obj));
+      }
       delete f.lands_played;
       delete f.effects;
       // A game runs from a kept hand, and holds no day or night.
