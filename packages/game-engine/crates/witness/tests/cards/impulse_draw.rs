@@ -157,10 +157,11 @@ fn exiled_cards_of_any_owner_are_played_with_mana_of_any_kind() {
         ),
         (
             // CR 400.7: the returned permanent is a new object, so the permission ends.
+            // CR 610.3, 734.1: a cancelled cast leaves it exiled until then.
             "a card returned by Hostage Taker leaving can't be cast",
             &[TAKER, CHALICE],
             taker,
-            "cast 0; pay 2,5,3,6; choice; t 10; settle; chk zone 10=E; play 1 t=0 pay=9; chk can_cast 10=n; recover",
+            "cast 0; pay 2,5,3,6; choice; t 10; settle; chk zone 10=E; cast 10; recover; cancel; recover; play 1 t=0 pay=9; chk can_cast 10=n; recover",
             "zone 10=B; ctrl 10=1; exile=0",
         ),
         (
