@@ -84,7 +84,8 @@ pub(in crate::engine) enum Beat {
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
     Draw(PlayerId),
-    Life(LifeChange),
+    /// A life change, and whether an effect set the total (CR 119.5).
+    Life(LifeChange, bool),
     /// CR 106.4: recipient, the adding ability's or spell's controller, its
     /// source with the zone it was in, and the mana by color.
     Mana(
@@ -116,6 +117,53 @@ pub(in crate::engine) struct Reveal {
     from: Zone,
     cards: Vec<String>,
     source: Option<ObjectId>,
+}
+
+/// CR 119.5, 701.12a: commit the gains and losses that take players to a set
+/// total, and mark each one that did exactly that. A replaced change, or any
+/// other in the same batch, stays a gain or loss.
+pub(in crate::engine) fn commit_set_life(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+) -> Result<CommittedBatch, String> {
+    let Some(from) = txn.table_events.as_ref().map(|e| e.pending.len()) else {
+        return txn.commit_batch(cause, group);
+    };
+    let proposed = match &group {
+        EventGroup::Occurrence { proposed } => std::slice::from_ref(proposed),
+        EventGroup::Simultaneous { occurrences } => occurrences,
+        _ => &[],
+    };
+    let mut set = Vec::new();
+    for event in proposed {
+        let (player, amount, gain) = match event {
+            ProposedEvent::GainLife { player, amount } => (*player, amount, true),
+            ProposedEvent::LoseLife { player, amount } => (*player, amount, false),
+            _ => continue,
+        };
+        let previous = txn.state.rules.players[usize::from(player.0)].life.clone();
+        let mut total = previous.clone();
+        if gain {
+            total.add(amount);
+        } else {
+            total.subtract(amount);
+        }
+        set.push((player, previous, total));
+    }
+    let batch = txn.commit_batch(cause, group)?;
+    for queued in txn
+        .table_events
+        .iter_mut()
+        .flat_map(|e| &mut e.pending[from..])
+    {
+        if let Beat::Life(life, mark) = &mut queued.beat {
+            *mark = set.iter().any(|(player, previous, total)| {
+                (life.player, &life.previous, &life.current) == (*player, previous, total)
+            });
+        }
+    }
+    Ok(batch)
 }
 
 /// CR 701.20a, 701.20e, 708.9: queue one reveal action of `player`'s
@@ -454,7 +502,7 @@ impl TableEvents {
                             Beat::Token(*creator, id)
                         }
                         Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
-                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone(), false),
                         Facet::ManaProduced {
                             recipient,
                             production,
@@ -901,10 +949,11 @@ impl Beat {
                 player,
                 count: 1.into(),
             },
-            Self::Life(ref l) => Event::LifeChanged {
+            Self::Life(ref l, set) => Event::LifeChanged {
                 player: l.player,
                 previous: l.previous.clone(),
                 current: l.current.clone(),
+                set,
             },
             Self::Mana(player, controller, (id, zone), ref mana) => {
                 let named =

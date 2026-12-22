@@ -91,7 +91,7 @@ fn kernel_exchange_life(
         txn.create_resolved_effect((&frame, &[]), kind, &Until::Indefinite, source_block)?;
     if let Some(proposed) = change {
         let cause = txn.instruction_cause(&frame, source_block)?;
-        txn.commit_batch(cause, EventGroup::Occurrence { proposed })?;
+        publish::table_events::commit_set_life(txn, cause, EventGroup::Occurrence { proposed })?;
     }
     txn.finish_instruction(
         frame,
