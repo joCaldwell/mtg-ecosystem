@@ -233,10 +233,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     return id;
   }
   const faceNow = (handle: string, back: boolean) => back ? wasOf(handle)?.face || 1 : 0;
-  function faceDown(part: Permanent | Component): boolean {
-    if (part.face_down !== null) lose({ card: part.handle }, DROPPED.face_down_kind);
-    return part.face_down !== null;
-  }
+  const faceDown = ({ face_down }: Permanent | Component) => ({ face_down: face_down !== null,
+    ...(face_down !== null && face_down !== "unknown" ? { face_down_kind: face_down } : {}) });
   /** When it entered and changed hands: as the playtest had it while that
    * still says what the game does, or else the latest that does. */
   function since(id: string, controller: number, p: Permanent): Pick<TableObject, "entered" | "control_changed"> {
@@ -274,14 +272,14 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       return { part, card: cardOf(part), down: faceDown(part) };
     });
     const answer = nothing_chosen ? "nothing" as const : remembered?.chosen === "player" ? lose(at, DROPPED.remembered_choice) : remembered;
-    const locked = [{ card, down }, ...under].some((part) => !part.down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
+    const locked = [{ card, down }, ...under].some((part) => !part.down.face_down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
     const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);
     const chain = was?.control.filter((seat) => !gone.has(seat)) ?? [];
-    const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), face_down: down }));
+    const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), ...down }));
     const host = attached_to && "permanent" in attached_to ? idOf(attached_to.permanent) : null;
     put(handle, owner, card, {
       controller, control: was && (chain.at(-1) ?? owner) === controller ? chain : controller === owner ? [] : [controller],
-      tapped, face, face_down: down, ...(down ? { row: "creatures" as const } : {}), counters: countersOf(counters, at),
+      tapped, face, ...down, ...(down.face_down ? { row: "creatures" as const } : {}), counters: countersOf(counters, at),
       attached_to: host && onField.has(host) ? host : null, ...(attached_to && "player" in attached_to ? { attached_player: seatOf(attached_to.player) } : {}),
       timestamp: oldest.length + n + 1, ...since(id, controller, p), ...(covered.length ? { covered } : {}),
       ...(hurt ? { damage: hurt } : {}), ...(class_level === 2 || class_level === 3 ? { class_level } : {}), ...(locked.length ? { locked } : {}),
