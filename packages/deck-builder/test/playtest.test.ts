@@ -555,11 +555,6 @@ test("a permanent attaches to a player by hand, never with a host, and lets go a
   assert.deepEqual(on(), [2, null]);
   t.act({ type: "attach", id: ball, host: hawk });
   assert.deepEqual(on(), [undefined, hawk]);
-  // The log says each move once, naming what it went to.
-  t.act({ type: "attach", id: ball, host: hawk });
-  assert.deepEqual(t.view.session.log.filter((e) => e.kind === "attach").map((e) => [e.cards, e.labels, e.on]),
-    [[["id-ball"], ["Opponent 2"], true], [["id-ball"], ["Squadron Hawk"], true]]);
-  t.act({ type: "undo" });
   t.act({ type: "undo" });
   t.act({ type: "out", seat: 2 });
   assert.deepEqual(on(), [undefined, null]);
@@ -928,6 +923,7 @@ test("timestamps renew on entering, attaching, turning over and transforming, ne
   const attach = { type: "attach" as const, id: ball!, host: hawk! };
   for (const action of [attach, { type: "edit", id: witch, face: 1 }, attach, { type: "move", ids: [hawk], zone: "battlefield", index: 0 }, { type: "control", ids: [hawk], seat: 1 }] as PlaytestAction[]) t.act(action);
   assert.deepEqual(oldest(), [hawk, ball, witch], "attached again to its host, an attachment keeps its place");
+  assert.deepEqual(shown(t).filter((e) => e.kind === "attach" || e.kind === "transform").map((e) => [e.kind, e.labels ?? e.value]), [["attach", ["Squadron Hawk"]], ["transform", 1]], "logged once each");
   t.act({ type: "face-down", ids: [hawk, ball], face_down: true });
   assert.deepEqual(oldest(), [witch, ball, hawk], "at once, the active player's come first (CR 613.7m)");
   t.act({ type: "undo" });

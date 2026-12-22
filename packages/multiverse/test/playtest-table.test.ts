@@ -485,6 +485,8 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
   assert.equal(line({ kind: "deck", target: 1, on: true, name: "Other" }), "Dealt Other to Opponent 1");
   assert.equal(line({ kind: "deck", target: 1, on: false }), "Put Opponent 1 back to board only");
+  assert.equal(line({ kind: "attach", cards: ["aura"], labels: ["Test Creature"], on: true }), "Attached Test Aura to Test Creature");
+  assert.equal(line({ kind: "transform", cards: ["twoFaced"], value: 1 }), "Transformed Front into Back");
   assert.equal(line({ kind: "move", seat: 1, from: "graveyard", to: "hand", cards: ["instant"] }), "Opponent 1 returned Test Instant to their hand from the graveyard");
 });
 // A queued table like usePlaytest's: one edit at a time, a builder resolved

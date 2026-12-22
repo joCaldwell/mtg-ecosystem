@@ -231,6 +231,11 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       const oracle = entry.cards?.[0] ?? "", door = session.cards[oracle]?.faces[entry.value ?? 0]?.name;
       return door ? [entry.on ? "Unlocked " : "Locked ", { oracle, name: door }] : line(entry.on ? "Unlocked a door of " : "Locked a door of ");
     }
+    // From the face it showed to the one it shows now.
+    case "transform": {
+      const oracle = entry.cards?.[0] ?? "", faces = session.cards[oracle]?.faces ?? [], to = entry.value ?? 0;
+      return faces.length === 2 ? ["Transformed ", { oracle, name: faces[1 - to]!.name }, ` into ${faces[to]!.name}`] : line("Transformed ");
+    }
     case "ring-bearer": return entry.on ? line("Chose ", " as Ring-bearer") : line("Cleared the Ring-bearer mark from ");
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];

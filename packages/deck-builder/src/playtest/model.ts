@@ -360,7 +360,7 @@ export const LOG_KINDS = [
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
-  "x", "cost", "fuse", "goad", "monstrous", "attach", "merge", "split", "board",
+  "x", "cost", "fuse", "goad", "monstrous", "attach", "transform", "merge", "split", "board",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -1919,7 +1919,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // Only a double-faced permanent transforms (CR 613.7g): the faces of any
       // other card share its front image.
       if (action.face !== undefined && action.face !== obj.face && !obj.face_down && session.cards[obj.oracle_id].image_back !== null &&
-        zoneOf(f, obj.id) === "battlefield") obj.timestamp = NEW_TIMESTAMP;
+        zoneOf(f, obj.id) === "battlefield") {
+        obj.timestamp = NEW_TIMESTAMP;
+        log.push({ kind: "transform", cards: [obj.oracle_id], count: 1, value: action.face, ...(obj.controller ? { seat: obj.controller } : {}) });
+      }
       for (const key of ["power", "toughness", "face", "cast_count"] as const)
         if (action[key] !== undefined)
           Object.assign(obj, { [key]: action[key] });
