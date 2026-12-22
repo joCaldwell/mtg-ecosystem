@@ -5,7 +5,7 @@ import type { PresentationArtifact } from '../../../generated/presentation.d.ts'
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
-import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
+import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
 
 const ENTERED = 'Entered this turn';
@@ -426,13 +426,13 @@ function buildEffects({ view, byHandle, printed, images, name }: {
     oracle: (oracleId) => printed.cards.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source?.current ? byHandle.get(origin.source.current) : undefined;
-      const print = origin.oracle_id ? printed.cards.get(origin.oracle_id) : undefined;
+      const oracle = sourceOracle(origin), print = oracle ? printed.cards.get(oracle) : undefined;
       const single = print?.faces.length === 1 ? print.faces[0] : undefined;
-      const face = object && !namedApart(object, origin.oracle_id) ? faceOf(object, printed, images) : null;
+      const face = object && !namedApart(object, oracle) ? faceOf(object, printed, images) : null;
       // Public zones only: the table or a pile lights it.
       const shown = object && ['battlefield', 'stack', 'graveyard', 'exile', 'command'].includes(object.zone.zone);
       return {
-        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? 'Unidentified card',
+        name: face?.name ?? print?.faces.map((f) => f.name).join(' // ') ?? origin.source_name ?? 'Unidentified card',
         image: face ? face.image ?? null : single?.image_url ? images(single.image_url, 'hand') : null,
         ...(shown ? { id: aliases.get(object.handle) ?? object.handle } : {}),
       };

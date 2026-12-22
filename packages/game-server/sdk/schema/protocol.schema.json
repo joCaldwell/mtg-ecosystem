@@ -11677,7 +11677,7 @@
           "$ref": "#/$defs/VisibleTarget"
         },
         "source_name": {
-          "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+          "description": "CR 111.4: a token source's name, only when no printed card names it:\n`oracle_id` is then empty, or the card that lent it the ability. Kept\nonce the token has left. A face-down source has none (CR 708.2).",
           "type": [
             "string",
             "null"
@@ -12782,6 +12782,20 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "source_name": {
+          "description": "CR 111.4: the name of a token source no printed card names; kept once\nthe token has left. A face-down source has none (CR 708.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_oracle_id": {
+          "description": "CR 113.7a, 113.10, 608.2h: the card the source was last known as, only\nwhen another card, `oracle_id`, lent it the ability that made the\neffect. Absent for a face-down source (CR 708.2) and a token that\ncopies no card.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
