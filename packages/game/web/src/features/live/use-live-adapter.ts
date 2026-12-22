@@ -125,7 +125,7 @@ export function useLiveAdapter({
           // One candidate may fill several slots.
           const same = all.filter((other) => other.index === option.index);
           const picked = same.some((other) => state.picks[other.slot]?.includes(other.index));
-          // Held only by a place taken from the start, it can't be given back.
+          // Held by a place this click can't change (one taken from the start), it offers nothing.
           if (picked && !takes(same, false)) return [];
           return [{ id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
             ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) }];

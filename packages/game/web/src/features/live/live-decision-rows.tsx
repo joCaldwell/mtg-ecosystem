@@ -315,7 +315,7 @@ export function useDecisionRow({
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
     const commits: RowAction[] = only?.step === 'spend'
       ? [{ id: 'spend', label: explanation.submit!, onSelect: () => respond({ answer: 'pay', pay: only }) }]
-      : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !payment.advised, onSelect: () => { if (payment.advised) payment.runPlan(payment.advised, false); } }] : [];
+      : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !payment.advised, onSelect: () => { if (payment.advised) payment.runPlan(payment.advised, false, true); } }] : [];
     return { ...words, about: payLine(shape), alert: payment.attention, options: [], commits,
       primary: commits[0]?.id ?? null, busy: !payment.ready, ...(only ? {} : spendForm(commits)) };
   }
