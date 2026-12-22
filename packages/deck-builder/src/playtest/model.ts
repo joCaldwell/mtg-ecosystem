@@ -156,8 +156,8 @@ export interface TableObject {
    * permanent showed then (CR 607.2a, 610.3). Recorded, never enforced; only on
    * the battlefield. */
   exiled_with?: { cards: string[]; shown: string };
-  /** The oracle id of what this card was a copy of in the rules game its board
-   * came from; the playtest shows the card itself. Only on the battlefield. */
+  /** The oracle id of what this card is a copy of, `face` then being that card's
+   * (CR 707.2). The table shows the card itself. Only on the battlefield. */
   copied?: string;
 }
 /** A choice made as a permanent entered, in the rules engine's own words. */
@@ -368,7 +368,7 @@ export const LOG_KINDS = [
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
-  "x", "cost", "fuse", "goad", "monstrous", "attach", "transform", "merge", "split", "board",
+  "x", "cost", "fuse", "goad", "monstrous", "attach", "transform", "merge", "split", "board", "copied",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -561,9 +561,9 @@ const tokenAction = z
     (a) => !!a.oracle_id !== !!a.copy_id,
     "Choose a card or an object to copy",
   );
-/** A permanent becomes a token copy of a card, where it is and as it stands: the
- * table can't hold a card that is a copy. The card itself leaves the playtest. */
-const tokenCopyAction = z.object({ type: z.literal("token-copy"), id: z.string().min(1), oracle_id: z.string().min(1), face: z.number().int().min(0).optional() });
+/** Records which card on the table a permanent is a copy of, and that card's
+ * face; null: none, and it shows its own front. */
+const copiedAction = z.object({ type: z.literal("copied"), id: z.string().min(1), oracle_id: z.string().min(1).nullable(), face: z.number().int().min(0).optional() });
 /** Control of battlefield permanents passes to a player (CR 108.4). */
 const controlAction = z.object({ type: z.literal("control"), ids, seat });
 // Steps a seat's floating mana per colour, never below zero.
@@ -594,7 +594,7 @@ const batchAction = z.object({
     .array(z.discriminatedUnion("type", [tapAction, counterAction, editAction, attachAction, tokenAction, moveObject, controlAction, manaAction,
       removeTokenAction, attackAction, blockAction, damageAction, monstrousAction, preparedAction, classLevelAction, phasingAction,
       removeEffectAction, stepAction, dayNightAction, topRevealedAction, playerCounterAction, toggleKeywordAction,
-      designationAction, lifeAction, commanderDamageAction]))
+      designationAction, lifeAction, commanderDamageAction, copiedAction]))
     .min(1)
     .max(1000)
     .refine((a) => a.every((x) => x.type !== "token" || !!x.copy_id), "A batch copies objects; it cannot add cards")
@@ -686,7 +686,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   mergeAction,
   z.object({ type: z.literal("split"), id: z.string().min(1) }),
   tokenAction,
-  tokenCopyAction,
+  copiedAction,
   removeTokenAction,
   z.object({
     type: z.literal("effect-add"),
@@ -981,7 +981,9 @@ function stack(f: Frame, was: TableObject, ids: readonly string[]) {
   for (const id of [was.id, ...covered]) {
     const obj = f.objects[id];
     if (!obj || id === now.id) continue;
+    const { copied } = obj;
     unfield(obj);
+    if (copied !== undefined) obj.copied = copied;
     delete obj.covered;
   }
   f.objects[now.id] = now;
@@ -1004,8 +1006,15 @@ const isWalker = (face: { type_line?: string | null }) => /\bPlaneswalker\b/.tes
 /** A planeswalker enters with its printed loyalty (CR 306.5b), unless it has
  * some, is face down or prints no plain number. */
 function enterLoyal(session: PlaytestSession, obj: TableObject) {
-  const card = session.cards[obj.oracle_id]!, face = faceOf(session, obj), printed = face.loyalty ?? card.loyalty;
+  const face = playedFace(session, obj), printed = face.loyalty ?? playedCard(session.cards, obj).loyalty;
   if (!obj.face_down && !obj.counters.loyalty && isWalker(face) && /^[1-9]\d*$/.test(printed ?? "")) obj.counters.loyalty = Number(printed);
+}
+/** A permanent that became a planeswalker in place entered as one; one that is
+ * a planeswalker no more has no loyalty. */
+function turned(session: PlaytestSession, obj: TableObject, walked: boolean) {
+  if (isWalker(playedFace(session, obj)) === walked) return;
+  if (walked) delete obj.counters.loyalty;
+  else enterLoyal(session, obj);
 }
 /** Takes a pile apart: the top card stays the permanent, and each card under
  * it lies beside it under the same controller, with nothing on it. Returns
@@ -1017,7 +1026,7 @@ function takeApart(session: PlaytestSession, id: string): string[] {
   for (const under of covered) {
     const obj = f.objects[under]!;
     Object.assign(obj, { controller: pile.controller, control: pile.controller === obj.owner ? [] : [pile.controller], timestamp: NEW_TIMESTAMP,
-      row: obj.face_down ? "creatures" : defaultRow(faceOf(session, obj)), ...(pile.entered ? { entered: { ...pile.entered } } : {}) });
+      row: obj.face_down ? "creatures" : defaultRow(playedFace(session, obj)), ...(pile.entered ? { entered: { ...pile.entered } } : {}) });
   }
   f.zones.battlefield.splice(f.zones.battlefield.indexOf(id) + 1, 0, ...covered);
   return [id, ...covered];
@@ -1335,6 +1344,14 @@ function controllers(f: Frame, ids: readonly string[]): number[] {
 }
 function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
   const card = session.cards[obj.oracle_id];
+  return card.faces[ownFace(obj)] ?? card;
+}
+/** The side of itself a card shows: `face` is of what it copies, while it does. */
+export const ownFace = (obj: Pick<TableObject, "copied" | "face">): number => obj.copied === undefined ? obj.face : 0;
+/** The card an object plays as: the one it copies (CR 707.2), or its own. */
+export const playedCard = (cards: Readonly<Record<string, TableCard>>, obj: Pick<TableObject, "copied" | "oracle_id">): TableCard => cards[obj.copied ?? obj.oracle_id]!;
+function playedFace(session: PlaytestSession, obj: TableObject): CardFace {
+  const card = playedCard(session.cards, obj);
   return card.faces[obj.face] ?? card;
 }
 /** The name it shows: both halves' for a fused spell (CR 702.102b). */
@@ -1594,7 +1611,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         if (action.face_down) delete obj.locked;
         // A face-down permanent is a 2/2 creature (CR 708.2a) and sits with
         // the creatures; turned up, it takes its face's lane again.
-        obj.row = action.face_down ? "creatures" : defaultRow(faceOf(session, obj));
+        obj.row = action.face_down ? "creatures" : defaultRow(playedFace(session, obj));
       }
       if (changed.length && action.face_down) {
         const labels = faceDownLabels(f, changed);
@@ -1641,7 +1658,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // A card new to the table, or turned over, takes the row its face has.
       for (const obj of Object.values(action.frame.objects)) {
         const was = f.objects[obj.id];
-        if (!obj.face_down && (!was || was.face_down || was.face !== obj.face)) obj.row = defaultRow(faceOf(session, obj));
+        if (!obj.face_down && (!was || was.face_down || was.face !== obj.face || was.copied !== obj.copied)) obj.row = defaultRow(playedFace(session, obj));
       }
       delete f.lands_played;
       delete f.effects;
@@ -1672,7 +1689,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "door": {
       const obj = object(f, action.id);
-      const card = session.cards[obj.oracle_id];
+      const card = playedCard(session.cards, obj);
       if (zoneOf(f, action.id) !== "battlefield" || obj.face_down || card?.faces.length !== 2 || !/\bRoom\b/.test(card.faces[0]!.type_line ?? ""))
         throw new ServiceError("Only a face-up Room has doors");
       const locked = DOORS.filter((half) => half === action.half ? action.locked : obj.locked?.includes(half));
@@ -1680,7 +1697,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (locked.length) obj.locked = locked;
       else delete obj.locked;
       // The half as its face's index: the client names the door.
-      log.push({ kind: "door", cards: [obj.oracle_id], count: 1, value: DOORS.indexOf(action.half), on: !action.locked });
+      log.push({ kind: "door", cards: [obj.copied ?? obj.oracle_id], count: 1, value: DOORS.indexOf(action.half), on: !action.locked });
       break;
     }
     case "day-night":
@@ -2016,15 +2033,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "edit": {
-      const obj = object(f, action.id), walker = () => isWalker(faceOf(session, obj)), walked = walker();
+      const obj = object(f, action.id), played = playedCard(session.cards, obj), walked = isWalker(playedFace(session, obj));
       if (
         action.face !== undefined &&
-        action.face >= Math.max(1, session.cards[obj.oracle_id].faces.length)
+        action.face >= Math.max(1, played.faces.length)
       )
         throw new ServiceError("That card face does not exist");
       // Only a double-faced permanent transforms (CR 613.7g): the faces of any
       // other card share its front image.
-      if (action.face !== undefined && action.face !== obj.face && !obj.face_down && session.cards[obj.oracle_id].image_back !== null &&
+      if (action.face !== undefined && action.face !== obj.face && !obj.face_down && played.image_back !== null &&
         zoneOf(f, obj.id) === "battlefield") {
         obj.timestamp = NEW_TIMESTAMP;
         log.push({ kind: "transform", cards: [obj.oracle_id], count: 1, value: action.face, ...(obj.controller ? { seat: obj.controller } : {}) });
@@ -2034,10 +2051,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           Object.assign(obj, { [key]: action[key] });
       // No card transforms in place into or out of a planeswalker: each is exiled
       // and returns transformed, or enters by that face, so turned over here it entered.
-      if (zoneOf(f, obj.id) === "battlefield" && walker() !== walked) {
-        if (walked) delete obj.counters.loyalty;
-        else enterLoyal(session, obj);
-      }
+      if (zoneOf(f, obj.id) === "battlefield") turned(session, obj, walked);
       break;
     }
     case "attach": {
@@ -2123,7 +2137,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           // Only what it is: status, counters, damage, combat and every other
           // mark stay with the original (CR 707.2).
           const { face, row, power, toughness } = original;
-          obj = { ...makeObject(session.cards[original.oracle_id]!), token: true, face, row, power, toughness };
+          obj = { ...makeObject(playedCard(session.cards, original)), token: true, face, row, power, toughness };
           // A copy of a face-down permanent copies its face-down values: a
           // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
           if (original.face_down) {
@@ -2151,16 +2165,22 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       }
       break;
     }
-    case "token-copy": {
-      const obj = object(f, action.id), card = session.cards[action.oracle_id], was = shownName(session, obj);
-      if (zoneOf(f, obj.id) !== "battlefield") throw new ServiceError("Only a permanent becomes a token copy");
-      if (obj.role === "commander") throw new ServiceError("A commander stays a card");
-      if (!card || (action.face ?? 0) >= Math.max(1, card.faces.length)) throw new ServiceError("Choose a card on the table to copy");
-      Object.assign(obj, { oracle_id: action.oracle_id, token: true, role: "card", face: action.face ?? 0, face_down: false, power: null, toughness: null });
-      for (const mark of ["face_down_kind", "copied", "remembered", "exiled_with", "locked", "class_level"] as const) delete obj[mark];
-      obj.row = defaultRow(faceOf(session, obj));
-      enterLoyal(session, obj);
-      log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to: "battlefield", labels: [was], ...(obj.controller ? { target: obj.controller } : {}) });
+    case "copied": {
+      const obj = object(f, action.id), { oracle_id } = action, card = oracle_id === null ? null : session.cards[oracle_id];
+      if (zoneOf(f, obj.id) !== "battlefield") throw new ServiceError("Only a permanent is a copy");
+      if (card === undefined || (action.face ?? 0) >= Math.max(1, card?.faces.length ?? 0)) throw new ServiceError("Choose a card on the table to copy");
+      if (card && (obj.token || obj.face_down)) throw new ServiceError("Only a card that is face up can be a copy");
+      if (!card && obj.copied === undefined) break;
+      const walked = isWalker(playedFace(session, obj));
+      // What it chose, exiled or unlocked belongs to what it was.
+      for (const mark of ["copied", "remembered", "exiled_with", "locked", "class_level"] as const) delete obj[mark];
+      Object.assign(obj, { ...(card ? { copied: card.oracle_id } : {}), face: action.face ?? 0, power: null, toughness: null });
+      if (!obj.face_down) {
+        obj.row = defaultRow(playedFace(session, obj));
+        turned(session, obj, walked);
+      }
+      const of = playedFace(session, obj);
+      log.push(...byVisibility(f, [obj.id], unknown, { kind: "copied", on: !!card, ...(card ? { labels: [of.name.slice(0, 60)] } : {}), ...(obj.controller ? { seat: obj.controller } : {}) }));
       break;
     }
     case "effect-add": {

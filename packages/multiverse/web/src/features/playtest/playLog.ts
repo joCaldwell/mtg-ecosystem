@@ -188,8 +188,8 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       if (entry.to === "exile") return line("Exiled ", from);
       if (entry.to === "hand" && entry.from && entry.from !== "library") return line("Returned ", ` to ${the("hand", their)}${from}`);
       return line("Put ", ` ${into(entry, their)}${from}`);
-    // A card that became a token copy names itself last.
-    case "token": return line("Created ", `${entry.labels?.length ? ` in place of ${entry.labels[0]}` : ""}${who ? ` for ${who}` : ""}`);
+    case "token": return line("Created ", who ? ` for ${who}` : "");
+    case "copied": return entry.on ? line("Marked ", ` as a copy of ${entry.labels?.[0] || "a nameless 2/2"}`) : line("Cleared the copy mark from ");
     case "copy": return line("Copied ");
     case "shuffle": return ["Shuffled the library"];
     case "face-down": return line("Turned ", " face down");
