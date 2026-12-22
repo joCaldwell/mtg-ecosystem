@@ -78,7 +78,8 @@ impl Walk<'_, '_> {
                                 &Destination::OwnerGraveyard,
                             )
                     };
-                    if !admitted {
+                    // A scan reads an inspection before its body is folded.
+                    if !admitted && !self.scan {
                         return unaudited("inspected library group");
                     }
                     self.player(player)?;

@@ -1746,7 +1746,16 @@ impl Walker<'_> {
                 if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
                     && after(moved, &result.step)
                     && mode_step(&result.step) != Some(moved.as_str()));
-            !selected_after_move && self.may_have_moved(moved, entry)
+            // CR 608.2c: "the rest" leaves out what an earlier pick from the
+            // same cards took.
+            let picked = matches!(entry, ResolvedRef::StepResult(result)
+                if result.role == StepResultRole::Objects
+                    && self.moves_the_rest(moved)
+                    && matches!(
+                        self.paths.object(&format!("{}/what", result.step)),
+                        Some(ast::ObjectRef::FromPool(_))
+                    ));
+            !selected_after_move && !picked && self.may_have_moved(moved, entry)
         });
         // CR 608.2h: a read of an object the move took ("draw cards equal
         // to that creature's power") uses its current information while it

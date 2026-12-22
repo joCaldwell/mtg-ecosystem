@@ -278,10 +278,10 @@ pub(super) fn controller(role: You) -> ResolvedRef {
 
 /// The printed number of the objects an instruction names: `Some(true)` for
 /// one ("a land", "up to one", "one of them"), `Some(false)` for a group
-/// ("all creatures", "up to two"), `None` where the text does not fix it.
+/// ("all creatures", "up to two", "the rest"), `None` where the text does not fix it.
 pub(super) fn printed_number(object: &ast::ObjectRef) -> Option<bool> {
     match object {
-        ast::ObjectRef::All(_) => Some(false),
+        ast::ObjectRef::All(_) | ast::ObjectRef::Rest(_) => Some(false),
         ast::ObjectRef::Filter(chosen) => fixed_one(&chosen.count),
         ast::ObjectRef::FromPool(chosen) => fixed_one(&chosen.count),
         _ => None,
