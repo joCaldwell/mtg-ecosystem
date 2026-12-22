@@ -165,7 +165,10 @@ fn no_opponent_is_told_a_merged_permanents_library_order() {
                 &[HERON, card],
                 &format!("any; 0H Dreamtail Heron; {board}; libs Forest*3"),
             );
-            exec(&mut g, "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order");
+            exec(
+                &mut g,
+                "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order",
+            );
             exec(&mut g, script);
             g.capture_table_events(|g| exec(g, &format!("order {order}; settle")))
         });

@@ -68,9 +68,7 @@ pub enum Destination {
     OwnerLibraryBottom,
     /// CR 401.7: `depth` cards from the top of its owner's library, at least
     /// 2, or on the bottom of a library with fewer cards above it.
-    OwnerLibraryNth {
-        depth: u32,
-    },
+    OwnerLibraryNth { depth: u32 },
     /// CR 401.4: several objects go to the bottom of their owners' libraries
     /// in a random order.
     #[serde(deserialize_with = "no_operands")]

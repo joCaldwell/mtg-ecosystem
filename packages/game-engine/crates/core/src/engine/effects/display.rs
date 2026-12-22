@@ -644,7 +644,10 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
             "put it on the bottom of its owner\u{2019}s library".into()
         }
         Destination::OwnerLibraryNth { depth } => {
-            format!("put it into its owner\u{2019}s library {}", from_top(*depth))
+            format!(
+                "put it into its owner\u{2019}s library {}",
+                from_top(*depth)
+            )
         }
         Destination::OwnerLibraryShuffled => "shuffle it into its owner\u{2019}s library".into(),
         Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),

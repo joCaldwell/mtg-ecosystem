@@ -175,9 +175,7 @@ fn public_candidate_order(
     // never physical IDs.
     if matches!(
         reason,
-        Reason::ChooseInspected
-            | Reason::SeparatePiles
-            | Reason::LibraryPartition { .. }
+        Reason::ChooseInspected | Reason::SeparatePiles | Reason::LibraryPartition { .. }
     ) || (matches!(reason, Reason::OrderLibraryTop | Reason::OrderLibraryBottom)
         && candidates.iter().filter_map(object).all(|id| {
             txn.current(id)
