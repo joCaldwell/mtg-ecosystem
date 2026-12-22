@@ -89,13 +89,6 @@ impl RulesTables {
     }
 }
 
-/// One effect's body for one event, read before the event uses the effect up.
-pub(in crate::engine) struct PreparedBody {
-    /// CR 616.1: when more than one effect applied, the order they did.
-    order: (u64, u8, EffectKey),
-    entry: StackInstance,
-}
-
 /// A body of `source` read against `binding`, as an entry without its
 /// identity.
 fn prepare(
@@ -134,19 +127,24 @@ fn prepare(
 }
 
 /// CR 615.5, 615.13: the bodies of the prevention effects applied to one
-/// damage event, each once with all the damage it prevented there.
+/// damage event, each once with all the damage it prevented there, in the
+/// order the effects were applied (CR 616.1). Read before the event uses the
+/// effects up.
 pub(in crate::engine) fn damage_bodies(
     txn: &RulesTxn,
     group: &effects::DamageGroup,
 ) -> Result<Vec<StackInstance>, String> {
     use mtg_contracts::kir::{EventChange, ReplacedEvent, Replacement};
-    let mut totals: BTreeMap<EffectKey, Quantity> = BTreeMap::new();
+    let mut totals: Vec<(EffectKey, Quantity)> = Vec::new();
     for a in group
         .applications
         .iter()
         .filter(|a| a.prevented > Quantity::zero())
     {
-        totals.entry(a.effect).or_default().add(&a.prevented);
+        match totals.iter_mut().find(|(effect, _)| *effect == a.effect) {
+            Some((_, prevented)) => prevented.add(&a.prevented),
+            None => totals.push((a.effect, a.prevented.clone())),
+        }
     }
     let mut bodies = Vec::new();
     for (key, prevented) in totals {
@@ -157,7 +155,7 @@ pub(in crate::engine) fn damage_bodies(
                 (EventAmountRole::Occurrence, prevented.clone()),
             )
         };
-        let body = match key {
+        bodies.push(match key {
             EffectKey::Resolved { id } => {
                 let effect = txn
                     .state
@@ -182,18 +180,15 @@ pub(in crate::engine) fn damage_bodies(
                     _ => None,
                 };
                 let origin = &effect.origin;
-                PreparedBody {
-                    order: (effect.timestamp, 0, key),
-                    entry: prepare(
-                        txn,
-                        origin.controller,
-                        origin.source,
-                        origin.source_facts.as_deref(),
-                        Some(origin.face_key()),
-                        (Node::clone(then), origin.source_block),
-                        bind(recipient),
-                    ),
-                }
+                prepare(
+                    txn,
+                    origin.controller,
+                    origin.source,
+                    origin.source_facts.as_deref(),
+                    Some(origin.face_key()),
+                    (Node::clone(then), origin.source_block),
+                    bind(recipient),
+                )
             }
             EffectKey::StaticAbility { source, ability } => {
                 let Some((
@@ -209,29 +204,20 @@ pub(in crate::engine) fn damage_bodies(
                 };
                 let labels = txn.copiable_definition(source)?.source_labels.as_ref();
                 let block = labels.and_then(|labels| labels.statics.get(ability as usize));
-                PreparedBody {
-                    order: (
-                        holder.keyword_timestamp.unwrap_or(0),
-                        holder.keyword_rank,
-                        key,
-                    ),
-                    entry: prepare(
-                        txn,
-                        holder.controller,
-                        source,
-                        None,
-                        txn.values_key(source).ok(),
-                        (Node::clone(then), block.copied().unwrap_or(0)),
-                        bind(Some(source)),
-                    ),
-                }
+                prepare(
+                    txn,
+                    holder.controller,
+                    source,
+                    None,
+                    txn.values_key(source).ok(),
+                    (Node::clone(then), block.copied().unwrap_or(0)),
+                    bind(Some(source)),
+                )
             }
             _ => continue,
-        };
-        bodies.push(body);
+        });
     }
-    bodies.sort_by_key(|body| body.order);
-    Ok(bodies.into_iter().map(|body| body.entry).collect())
+    Ok(bodies)
 }
 
 /// Queues bodies whose event has just happened. They start as this rule step
@@ -405,10 +391,16 @@ pub(in crate::engine) fn views(txn: &RulesTxn) -> Vec<RulesTxn> {
     levels.map(view).collect()
 }
 
-/// Restore: every body named is a live-controlled detached entry of its kind
-/// and has one place.
+/// Restore: every body named is a detached entry of its kind and has one
+/// place, and each running one is what the work above its level resolves.
 pub(in crate::engine) fn validate(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
+    let running = rules.interrupted.iter().rev().zip(rules.levels());
+    for (level, (frame, frames)) in running {
+        if !frame.holds(frames, level.body) || !txn.is_live(txn.entry(level.body)?.controller) {
+            return Err("snapshot replacement body invariant".into());
+        }
+    }
     let mut named = BTreeSet::new();
     let started = rules.interrupted.iter();
     let ids = started.flat_map(|level| std::iter::once(&level.body).chain(&level.waiting));

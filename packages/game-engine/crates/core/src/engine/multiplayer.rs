@@ -646,7 +646,8 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     if !txn.state.rules.simultaneous_losses && txn.finish_if_ended()? {
         return Ok(());
     }
-    revalidate_departed_work(txn, player, &lost_stack, bodies.is_empty())?;
+    let resolves = bodies.is_empty() && txn.state.rules.replacement_bodies.is_empty();
+    revalidate_departed_work(txn, player, &lost_stack, resolves)?;
 
     if !txn.state.rules.simultaneous_losses {
         txn.revalidate_combat_departure()?;
@@ -662,7 +663,9 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         if txn.state.rules.pending.as_ref().is_some_and(left) {
             txn.rules_mut().pending = None;
         }
+        txn.refresh_action_choice()?;
         txn.abandon_reveal_as_drawn(player)?;
+        txn.remove_departed_resolution_casts(&lost_stack);
         revalidate_departed_work(txn, player, &lost_stack, false)?;
     }
     Ok(())

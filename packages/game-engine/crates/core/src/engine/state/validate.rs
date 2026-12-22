@@ -946,15 +946,10 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
         _ => {}
     }
     if let Some(pending) = &s.rules.pending {
-        let accepted = match s.rules.interrupted.is_empty() {
-            true => s.audit.journal.last() == Some(pending),
-            false => s
-                .audit
-                .journal
-                .iter()
-                .rev()
-                .any(|input| *input == pending.input),
-        };
+        // A replacement's body can ask between an input's acceptance and the
+        // end of the work that reads it.
+        let mut journal = s.audit.journal.iter().rev();
+        let accepted = journal.any(|input| *input == pending.input);
         if pending.decision_id >= s.rules.revision || !accepted {
             return Err("snapshot pending-input invariant".into());
         }

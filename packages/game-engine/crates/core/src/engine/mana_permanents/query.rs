@@ -1075,7 +1075,21 @@ pub(in crate::engine) fn mana_root<'a>(
 }
 
 fn reserved_mana_source(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
-    let mut f = &txn.state.rules.frame;
+    for (frame, frames) in txn.state.rules.levels() {
+        if reserves_mana_source(txn, frames, frame, source)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn reserves_mana_source(
+    txn: &RulesTxn,
+    frames: &[Frame],
+    installed: &Frame,
+    source: ObjectId,
+) -> Result<bool, String> {
+    let mut f = installed;
     if let Frame::ManaSourceChoice {
         source: selected,
         resume,
@@ -1085,13 +1099,13 @@ fn reserved_mana_source(txn: &RulesTxn, source: ObjectId) -> Result<bool, String
         if *selected == source {
             return Ok(true);
         }
-        f = txn.saved_frame(*resume)?;
+        f = saved(frames, *resume)?;
     }
     while let Frame::ManaAbility { activation } = f {
         if activation.source == source {
             return Ok(true);
         }
-        f = txn.saved_frame(activation.resume)?;
+        f = saved(frames, activation.resume)?;
     }
     // CR 601.2g–h, 602.2b: when the source must be exiled, the payment
     // budget checks each mana slot and chosen payer. A slot that sacrifices
