@@ -163,7 +163,7 @@ fn lower_conditional(
                     value: fixed_nonnegative(&counters.count)?,
                 },
                 condition: Some(
-                    kir::HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)
+                    crate::compose::turn_facts::own_paid(CastKeyword::Kicker)
                         .compare(kir::Cmp::AtLeast, 1.into()),
                 ),
             },

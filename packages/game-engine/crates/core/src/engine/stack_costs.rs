@@ -1206,7 +1206,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         let transformed_back = entry.source_id()?.face == CardFace::Back
             && txn
                 .physical_definition(entry.source_id()?.card)?
-                .transformed_cast_cost()
+                .transformed_cast()
                 .is_some();
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.

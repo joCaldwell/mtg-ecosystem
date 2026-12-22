@@ -5,9 +5,9 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Amount {
-    /// CR 400.7d, 607.2i: payments of this source's linked repeatable cost.
+    /// CR 400.7d, 607.2i: payments of this source's linked repeatable costs.
     CostPayments {
-        identity: String,
+        options: Vec<CastOptionKey>,
     },
     /// CR 702.140d: how many mutating creature spells merged with this
     /// source, last known once it leaves.
@@ -192,14 +192,24 @@ pub enum DistinctCharacteristic {
     Power,
 }
 
-/// A number fixed by how often the cost `identity` was paid.
+/// A number fixed by how often the costs `options` were paid.
 #[derive(Clone, Copy, Debug)]
 pub struct PerPayment<'a> {
     /// The number with no payment.
     pub base: u32,
     /// What each payment adds.
     pub each: u32,
-    pub identity: &'a str,
+    pub options: &'a [CastOptionKey],
+}
+
+/// CR 607.2i, 702.33c: `options` name repeatable costs of a card with these
+/// cast options.
+pub(crate) fn counts_repeatable(own: &[CastOption], options: &[CastOptionKey]) -> bool {
+    !options.is_empty()
+        && options.iter().all(|CastOptionKey::Printed(index)| {
+            own.get(usize::from(*index))
+                .is_some_and(CastOption::repeats)
+        })
 }
 
 impl Amount {
@@ -290,11 +300,7 @@ impl Amount {
     /// counters, devotion, life or a stat of the source or its players, and
     /// payments of a repeatable cost among `costs`: a trigger's source's, or
     /// the spell's own, announced before its targets (CR 601.2b).
-    pub fn announcement_readable(
-        &self,
-        context: Context,
-        costs: &[crate::OptionalCostDeclaration],
-    ) -> bool {
+    pub fn announcement_readable(&self, context: Context, own: &[CastOption]) -> bool {
         let object = |r: &Ref| {
             matches!(
                 r,
@@ -312,11 +318,8 @@ impl Amount {
         };
         match self {
             Self::Fixed { .. } => true,
-            Self::CostPayments { identity } => {
-                context != Context::Activated
-                    && costs
-                        .iter()
-                        .any(|cost| cost.repeatable && cost.identity == *identity)
+            Self::CostPayments { options } => {
+                context != Context::Activated && counts_repeatable(own, options)
             }
             Self::Mutations {} => context == Context::Triggered,
             Self::CountersOn { object: o, .. }
@@ -326,17 +329,15 @@ impl Amount {
             | Self::LifeOf { player: p }
             | Self::PlayerCounters { player: p, .. } => player(p),
             Self::Times { of, .. } | Self::Fraction { of, .. } => {
-                of.announcement_readable(context, costs)
+                of.announcement_readable(context, own)
             }
-            Self::Sum { terms } => terms
-                .iter()
-                .all(|t| t.announcement_readable(context, costs)),
+            Self::Sum { terms } => terms.iter().all(|t| t.announcement_readable(context, own)),
             Self::Difference {
                 minuend,
                 subtrahend,
             } => {
-                minuend.announcement_readable(context, costs)
-                    && subtrahend.announcement_readable(context, costs)
+                minuend.announcement_readable(context, own)
+                    && subtrahend.announcement_readable(context, own)
             }
             _ => false,
         }
@@ -345,34 +346,34 @@ impl Amount {
     /// ("one, plus one for each time this spell was kicked"). `None` for any
     /// other number.
     pub fn per_payment(&self) -> Option<PerPayment<'_>> {
-        let (base, each, identity) = self.linear_payments()?;
+        let (base, each, options) = self.linear_payments()?;
         Some(PerPayment {
             base,
             each,
-            identity: identity?,
+            options: options?,
         })
     }
 
-    fn linear_payments(&self) -> Option<(u32, u32, Option<&str>)> {
+    fn linear_payments(&self) -> Option<(u32, u32, Option<&[CastOptionKey]>)> {
         match self {
             Self::Fixed { value } => Some((value.to_u32()?, 0, None)),
-            Self::CostPayments { identity } => Some((0, 1, Some(identity))),
+            Self::CostPayments { options } => Some((0, 1, Some(options))),
             Self::Times { factor, of } => {
                 let factor = factor.to_u32()?;
-                let (base, each, identity) = of.linear_payments()?;
+                let (base, each, options) = of.linear_payments()?;
                 Some((
                     base.checked_mul(factor)?,
                     each.checked_mul(factor)?,
-                    identity,
+                    options,
                 ))
             }
             Self::Sum { terms } => terms.iter().try_fold((0u32, 0u32, None), |sum, term| {
-                let (base, each, identity) = term.linear_payments()?;
-                let one = sum.2.is_none() || identity.is_none() || sum.2 == identity;
+                let (base, each, options) = term.linear_payments()?;
+                let one = sum.2.is_none() || options.is_none() || sum.2 == options;
                 one.then_some((
                     sum.0.checked_add(base)?,
                     sum.1.checked_add(each)?,
-                    sum.2.or(identity),
+                    sum.2.or(options),
                 ))
             }),
             _ => None,

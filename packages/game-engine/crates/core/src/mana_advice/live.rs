@@ -1154,7 +1154,7 @@ fn cast_limit(
     {
         return None;
     }
-    let mut limit = cost_limit(&definition.graveyard_costs, counters, taps, work)?;
+    let mut limit = Limit::Free;
     // CR 702.66a: the seat chooses what to exile after the mana window, which
     // changes the mana due. A sacrificed source would be a card to exile.
     if definition.delve {
@@ -1182,30 +1182,23 @@ fn cast_limit(
         limit = limit.max(cost_limit(&terms.ok()?, counters, taps, work)?);
     }
     let selected = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
-    // Every program may be the selected one.
-    for program in definition
-        .spell
-        .iter()
-        .chain(&definition.alternative_spell)
-        .chain(
-            definition
-                .modal_spell
-                .iter()
-                .flat_map(|modal| modal.selections.values()),
-        )
-    {
-        limit = limit.max(cost_limit(&program.additional_costs, counters, taps, work)?);
-        // CR 118.9: an announced alternative's life or objects.
-        for cost in (program.optional_additional_costs.iter()).chain(&definition.alternative_cost) {
-            work.charge(1 + selected.len())?;
+    // CR 118.9: an announced option's life or objects, with those every cast
+    // or a route from another zone takes.
+    for (key, option) in definition.keyed_cast_options() {
+        work.charge(1 + selected.len())?;
+        if !(option.optional() || option.alternative()) {
+            limit = limit.max(cost_limit(&option.terms, counters, taps, work)?);
+            continue;
+        }
+        let name = option.wire_name(key);
+        let times = u32::try_from(selected.iter().filter(|row| row.id == name).count()).ok()?;
+        if times > 0 {
             // CR 601.2f, 702.157a: each announced payment is owed in full.
-            let times = selected.iter().filter(|row| row.id == cost.identity);
-            let times = u32::try_from(times.count()).ok()?;
-            if times > 0 {
-                let terms = cost.terms.iter().map(|term| term.times(times));
-                let terms = terms.collect::<Option<Vec<_>>>()?;
-                limit = limit.max(cost_limit(&terms, counters, taps, work)?);
-            }
+            let terms = (option.terms.iter())
+                .filter_map(|term| term.locked(entry.x.as_ref()).transpose())
+                .map(|term| term.ok()?.times(times))
+                .collect::<Option<Vec<_>>>()?;
+            limit = limit.max(cost_limit(&terms, counters, taps, work)?);
         }
     }
     Some(limit)

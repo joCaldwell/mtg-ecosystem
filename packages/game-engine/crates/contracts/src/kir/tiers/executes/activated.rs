@@ -333,9 +333,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(
-                d.spell
-                    .as_ref()
-                    .map_or(&[], |spell| &spell.optional_additional_costs),
+                &d.cast_options,
                 p,
                 Context::Activated,
                 a.functioning_zone,

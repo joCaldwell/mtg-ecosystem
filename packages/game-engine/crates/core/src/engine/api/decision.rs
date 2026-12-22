@@ -129,25 +129,25 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let declarations = txn.offered_optional_costs(entry)?;
             let candidates: Vec<_> = declarations
                 .iter()
-                .map(|c| Candidate::AdditionalCost {
-                    id: c.identity.clone(),
-                    mana: c.mana_term().cloned().unwrap_or_else(zero_mana_cost),
+                .map(|(key, option)| Candidate::AdditionalCost {
+                    id: option.wire_name(*key),
+                    mana: option.mana_paid(),
                 })
                 .collect();
             let max = candidates.len() as u32;
-            let required = txn.required_alternative_cost(entry)?.and_then(|id| {
+            let required = txn.required_alternative_cost(entry)?.and_then(|required| {
                 declarations
                     .iter()
-                    .position(|cost| cost.identity == id)
+                    .position(|(key, _)| *key == required)
                     .map(|i| i as u32)
             });
-            if required.is_some() || declarations.iter().any(|c| c.repeatable) {
+            if required.is_some() || declarations.iter().any(|(_, c)| c.repeats()) {
                 // CR 702.33c: allow any number of selections of the
                 // repeatable cost. Other declarations stay single-use.
                 let singles = declarations
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, c)| (!c.repeatable).then_some(i as u32))
+                    .filter_map(|(i, (_, c))| (!c.repeats()).then_some(i as u32))
                     .collect::<Vec<_>>();
                 let mut rules = if singles.is_empty() {
                     vec![]
@@ -161,21 +161,17 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 let allowed: Vec<_> = (0..max).filter(|i| Some(*i) != required).collect();
                 let once = allowed
                     .iter()
-                    .filter(|i| !declarations[**i as usize].repeatable)
+                    .filter(|i| !declarations[**i as usize].1.repeats())
                     .count() as u32;
-                let repeat = declarations.iter().any(|c| c.repeatable);
-                let unlimited = declarations.iter().filter(|c| c.repeatable).count() > limits.len();
+                let repeatable = declarations.iter().filter(|(_, c)| c.repeats()).count();
+                let unlimited = repeatable > limits.len();
                 let most = limits
                     .iter()
                     .fold(0u32, |most, (_, limit)| most.saturating_add(*limit));
-                rules.extend(
-                    limits
-                        .into_iter()
-                        .map(|(index, count)| JointRule::PickedAtMost {
-                            candidates: vec![index],
-                            count,
-                        }),
-                );
+                rules.extend((limits.into_iter()).map(|(index, count)| {
+                    let candidates = vec![index];
+                    JointRule::PickedAtMost { candidates, count }
+                }));
                 let mut slots = Vec::new();
                 if let Some(index) = required {
                     slots.push(Slot {
@@ -199,7 +195,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         },
                         allowed,
                         min: 0,
-                        repeat,
+                        repeat: repeatable > 0,
                     });
                 }
                 txn.decision(

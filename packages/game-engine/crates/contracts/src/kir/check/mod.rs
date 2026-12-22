@@ -74,8 +74,8 @@ use union::union_shape;
 /// Everything outside a node that its references may read.
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
-    /// CR 607.2i: optional costs declared on the same printed face.
-    pub linked_costs: &'a [crate::OptionalCostDeclaration],
+    /// CR 607.2i: the cast options of the same printed face.
+    pub cast_options: &'a [crate::CastOption],
     pub context: Context,
     /// Where the source's ability functions, distinct from its stack entry (CR 113.6).
     pub source_zone: FunctioningZone,

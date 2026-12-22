@@ -37,6 +37,7 @@ const RITE_OF_REPLICATION: &str = record!("fb60739e-1dc3-481d-a056-ad72e665c680"
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
+const ISOCHRON_SCEPTER: &str = record!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
 const GHAVE: &str = record!("e579a72f-4933-40fe-9e57-96f8d65370bc");
 const POWER_CONDUIT: &str = record!("2e358f7e-c282-4b92-8255-1436c99cda49");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
@@ -68,6 +69,42 @@ fn core_cost_mechanics_table() {
             "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
             "cast 0; add_cost 0; t 10; pay 1..=9; settle",
             "tok 0=5; zone 10=B",
+        ),
+        (
+            "CR 702.33d, 707.12: a cast copy of a card counts as kicked",
+            &[
+                ISOCHRON_SCEPTER,
+                record!(witness_only "c2898bbd-82a4-4d26-b6ee-169b0ebe71b4"),
+                record!(witness_only "ec17b9db-dd80-4b46-a1b5-215f26bf6498"),
+            ],
+            "any; 0H Isochron Scepter; 0H Into the Roil; 0B Bloodstone Goblin; 0B Island*6; 1B Grizzly Bears",
+            "play 0 pay=3,4 prio; choice; pickc 1; act 0; pay 5,6; choice; flag accept; choice; pick 1; add_cost 0; t 9; pay 7,8; settle; recover",
+            "pt 2=3/3; zone 9=H1",
+        ),
+        (
+            "CR 601.2h: one card can't pay for discarding two",
+            &[record!(witness_only "52e92296-7af9-4e68-8045-40b6d6b73910")],
+            "any; 0G Rona, Sheoldred's Faithful; 0B Swamp*2; 0B Island*2; 0H Island*1",
+            "",
+            "can_cast 0=n",
+        ),
+        (
+            "two cards can",
+            &[record!(witness_only "52e92296-7af9-4e68-8045-40b6d6b73910")],
+            "any; 0G Rona, Sheoldred's Faithful; 0B Swamp*2; 0B Island*2; 0H Island*2",
+            "",
+            "can_cast 0=y",
+        ),
+        (
+            "CR 707.10: a flashed-back spell is copied after it was countered",
+            &[
+                record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e"),
+                record!("c51ed6e3-813b-49c4-b1de-7f92a77f8f6e"),
+                record!("cc187110-1148-4090-bbb8-e205694a39f5"),
+            ],
+            "any; 0B Jin-Gitaxias, Progress Tyrant; 0G Galvanic Iteration; 0H Counterspell; 0B Island*4; 0B Mountain",
+            "cast 1; pay 3,4,7; req; cast 2; t s0; pay 5,6; pass 4; req; restore; chk zone 1=E; pass 4; req",
+            "stack=1",
         ),
         (
             "disaster radius reveals Dreadmaw to all and deals its mana value",

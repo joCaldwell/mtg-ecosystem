@@ -607,7 +607,7 @@ fn counted_mana(
 ) -> Result<(), KirError> {
     let env = Env {
         in_combat: false,
-        linked_costs: &[],
+        cast_options: &[],
         linked_type: false,
         aura: false,
         granted: false,

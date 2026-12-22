@@ -1346,9 +1346,12 @@ pub(super) fn trigger_cast(
             if matches!(pattern, kir::EventPattern::Cast { .. })
                 && !pattern.casts_source()
                 && matches!(reference(refs, &format!("{path}/what")), Some(ResolvedRef::EventObject(object))
-                    if object.role == object_role_label(kir::EventObjectRole::CastSpell)) =>
+                    if object.role == object_role_label(kir::EventObjectRole::CastSpell))
+                && is_kicked(kicked) =>
         {
-            kicked_cost(kicked)
+            // CR 702.33d: another spell's kicker is any it was printed with.
+            let paid = PaidOptions::Keyword(CastKeyword::Kicker);
+            Some(Check::occurred(HistoryQuery::paid_cost(paid)))
         }
         _ if *pattern == kir::EventPattern::self_enters() && names_own_entry(refs, path) => {
             paid_cost_read(clause).map(|(_, query)| Check::occurred(query))
@@ -1367,23 +1370,32 @@ pub(crate) fn paid_cost_read(
             kicked_cost(kicked).map(|c| (Some(&*kicked.what), c.query))
         }
         ast::Condition::KeywordChoice(k) => {
-            let id = match k.keyword {
-                ast::LinkedChoiceKeyword::Escape => mtg_contracts::ESCAPE_COST,
-                ast::LinkedChoiceKeyword::Spectacle => mtg_contracts::SPECTACLE_COST,
+            let keyword = match k.keyword {
+                ast::LinkedChoiceKeyword::Escape => CastKeyword::Escape,
+                ast::LinkedChoiceKeyword::Spectacle => CastKeyword::Spectacle,
                 _ => return None,
             };
-            Some((k.what.as_deref(), HistoryQuery::paid_cost(id)))
+            Some((k.what.as_deref(), own_paid(keyword)))
         }
         _ => None,
     }
 }
 
-/// CR 702.33d: at least one payment of the declared kicker, including multikicker.
+/// CR 607.2i: this card's own options with the keyword.
+pub(crate) fn own_paid(keyword: CastKeyword) -> HistoryQuery {
+    HistoryQuery::paid_cost(PaidOptions::Own(cast_options::own(keyword)))
+}
+
+/// CR 702.33d: this card's kicker, including multikicker.
 pub(super) fn kicked_cost(kicked: &ast::ConditionKicked) -> Option<Check> {
-    (kicked.kicker_cost.is_none()
+    is_kicked(kicked).then(|| Check::occurred(own_paid(CastKeyword::Kicker)))
+}
+
+/// CR 702.33d: at least one payment of any kicker cost.
+fn is_kicked(kicked: &ast::ConditionKicked) -> bool {
+    kicked.kicker_cost.is_none()
         && kicked.comparison.op == ast::ComparisonOp::Ge
-        && fixed_comparison(&kicked.comparison) == Some((Cmp::AtLeast, 1)))
-    .then(|| Check::occurred(HistoryQuery::paid_cost(mtg_contracts::KICKER_COST)))
+        && fixed_comparison(&kicked.comparison) == Some((Cmp::AtLeast, 1))
 }
 
 fn cast_mana(mana: &ast::ConditionManaSpentToCast) -> Option<Check> {

@@ -891,8 +891,8 @@ impl Checker<'_> {
         };
         let paid = !negated
             && query
-                .paid_identity()
-                .is_some_and(|identity| *query == HistoryQuery::paid_cost(identity));
+                .paid_options()
+                .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()));
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
@@ -930,8 +930,8 @@ impl Cond {
         ((*query == HistoryQuery::own_cast_from(HistoryZone::OwnHand)
             || (positive
                 && query
-                    .paid_identity()
-                    .is_some_and(|id| *query == HistoryQuery::paid_cost(id))))
+                    .paid_options()
+                    .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()))))
             && *value == Quantity::from(1))
         .then_some((query, positive))
     }

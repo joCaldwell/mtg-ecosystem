@@ -15,8 +15,6 @@ fn cycling_cost(a: &ActivatedAbility) -> bool {
         && p.functioning_zone == FunctioningZone::Stack
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
-        && p.optional_additional_costs.is_empty()
-        && p.additional_costs.is_empty()
         && p.targets.is_empty()
 }
 

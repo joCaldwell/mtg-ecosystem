@@ -2,7 +2,8 @@
 //! published pool and fixed-color intrinsic lands (CR 106, 302.6, 305.6).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::{
-    CardKind, Catalog, ChosenCostAction, Color, KeywordAbility, Quantity, basic_land_color,
+    CardKind, CastRole, CastZone, Catalog, ChosenCostAction, Color, KeywordAbility, Quantity,
+    basic_land_color,
 };
 use mtg_view::*;
 use std::collections::BTreeMap;
@@ -143,18 +144,17 @@ pub(super) fn funding(
                     {
                         return 2;
                     }
-                    // CR 702.34a: a graveyard cast pays the flashback cost.
-                    let mut cost = match (&obj.zone, &def.flashback) {
-                        (Zone::Graveyard { .. }, Some(flashback)) => flashback.clone(),
-                        // CR 702.138a: the escape cost replaces the mana cost.
-                        (Zone::Graveyard { .. }, None) if def.escape.is_some() => {
-                            def.escape.as_ref().map_or_else(
-                                || def.characteristics.mana_cost.clone(),
-                                |e| e.mana.clone(),
-                            )
-                        }
-                        _ => def.characteristics.mana_cost.clone(),
-                    };
+                    // CR 118.9: a graveyard cast can replace the mana cost.
+                    let mut cost = def
+                        .opening(CastZone::Graveyard)
+                        .filter(|(_, option)| {
+                            matches!(obj.zone, Zone::Graveyard { .. })
+                                && option.role == CastRole::Instead
+                        })
+                        .map_or_else(
+                            || def.characteristics.mana_cost.clone(),
+                            |(_, option)| option.mana_paid(),
+                        );
                     if matches!(obj.zone, Zone::Command { .. })
                         && let Some(commander) = v
                             .commanders
@@ -163,7 +163,7 @@ pub(super) fn funding(
                     {
                         cost.generic.add(&commander.next_tax);
                     }
-                    if let Some(printed) = &def.alternative_cost
+                    if let Some((_, printed)) = def.alternative()
                         && matches!(obj.zone, Zone::Hand { .. } | Zone::Command { .. })
                         && let Some(mana) = printed.mana_only()
                     {

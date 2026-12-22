@@ -328,8 +328,8 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
 
 /// CR 601.2h, 118.8: only a printed additional cost of one chosen object
 /// names a cost object.
-pub(crate) fn spell_cost_object(p: &SpellProgram) -> bool {
-    p.printed_cost_object()
+pub(crate) fn spell_cost_object(d: &Definition) -> bool {
+    d.printed_cost_object()
         .is_some_and(crate::ChosenObjectCost::single_object)
 }
 
@@ -394,10 +394,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    linked_type: bool|
      -> Result<(), KirError> {
         let env = Env {
-            linked_costs: d
-                .spell
-                .as_ref()
-                .map_or(&[], |p| &p.optional_additional_costs),
+            cast_options: &d.cast_options,
             in_combat,
             linked_type,
             aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
@@ -426,7 +423,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             FunctioningZone::Stack,
             None,
             d.cost_announces_x(),
-            spell_cost_object(p),
+            spell_cost_object(d),
             false,
             false,
             false,
@@ -576,13 +573,9 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.improvise
         && !d.convoke
         && !d.delve
-        && d.flashback.is_none()
-        && d.graveyard_costs.is_empty()
+        && d.cast_options.is_empty()
         && d.play_permission_cost().is_none()
         && d.face_down.is_none()
-        && !d.retrace
-        && d.escape.is_none()
-        && d.alternative_cost.is_none()
         && !d.triggered.iter().any(|t| {
             matches!(
                 t.condition.intervening_if(),
@@ -592,9 +585,6 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
                 })
             )
         })
-        && d.spell
-            .as_ref()
-            .is_none_or(|p| p.additional_costs.is_empty() && p.optional_additional_costs.is_empty())
         && d.mana_abilities.len() <= 1
         && d.mana_abilities.iter().all(|a| {
             a.condition.is_none()

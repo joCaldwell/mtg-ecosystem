@@ -31,12 +31,12 @@ pub(super) fn lower_static_block(
         }
         definition.characteristics.all_creature_types = true;
         return Ok(true);
-    } else if let Some(cost) = printed_alternative::lower(effect, label) {
+    } else if let Some(cost) = printed_alternative::lower(effect) {
         // CR 118.9a: one alternative cost per card.
-        if definition.alternative_cost.is_some() {
+        if cast_options::has_alternative(definition) {
             return Err(unsupported("static", "static:alternative-cost:second"));
         }
-        definition.alternative_cost = Some(cost?);
+        definition.cast_options.push(cost?);
     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
         definition.opening_hand_action = Some(opening_hand::begin(action, definition)?);
     } else if let ast::StaticEffect::Reveal(reveal) = &**effect {
@@ -96,7 +96,7 @@ pub(super) fn lower_chapter_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: None,
+        optional_placement: false,
         vars: block.vars,
         trigger: None,
     };
@@ -160,7 +160,7 @@ pub(super) fn lower_triggered_block(
         index: idx,
         typed: &face.typed_blocks[idx],
         context: Context::Triggered,
-        optional_placement: None,
+        optional_placement: false,
         vars: block.vars,
         trigger: None,
     };
