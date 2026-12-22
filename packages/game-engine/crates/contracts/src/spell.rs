@@ -1,6 +1,6 @@
 use crate::{
-    ChosenCostAction, ChosenObjectCost, Color, CostQuantity, CostTerm, FunctioningZone,
-    Instruction, ManaCost, ObjectCost, Quantity, SpellCostTerm, TargetSpec, kir,
+    ChosenCostAction, ChosenObjectCost, Color, CostTerm, FunctioningZone, Instruction, ManaCost,
+    ObjectCost, SpellCostTerm, TargetSpec, kir,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,12 @@ pub const BUYBACK_COST: &str = "buyback";
 pub const KICKER_COST: &str = "kicker";
 /// CR 702.157b: only one printed squad declaration is admitted per face.
 pub const SQUAD_COST: &str = "squad";
+/// CR 702.56a: the cost whose every payment copies the spell as it is cast.
+pub const REPLICATE_COST: &str = "replicate";
+/// CR 702.153a: the sacrifice whose payment copies the spell as it is cast.
+pub const CASUALTY_COST: &str = "casualty";
+/// CR 702.175a: the cost whose payment makes a 1/1 token copy on entry.
+pub const OFFSPRING_COST: &str = "offspring";
 /// CR 702.74a: the alternative cost whose payment makes the entering
 /// permanent's controller sacrifice it.
 pub const EVOKE_COST: &str = "evoke";
@@ -99,6 +105,11 @@ impl OptionalCostDeclaration {
             CostTerm::Mana { cost } => Some(cost),
             _ => None,
         })
+    }
+
+    /// CR 601.2b: the cohort one payment of this cost chooses.
+    pub fn chosen_object(&self) -> Option<&ChosenObjectCost> {
+        self.terms.iter().find_map(CostTerm::chosen_object)
     }
 }
 
@@ -323,26 +334,13 @@ impl ModalSpell {
             Some(ModeCost::EachBeyondFirst { terms }) if count > 1 => (terms, count - 1),
             _ => return Ok(vec![]),
         };
-        let mut folded = terms.clone();
-        for term in &mut folded {
-            match term {
-                CostTerm::Mana { cost } if copies > 1 => {
-                    cost.generic.multiply(&Quantity::from(i64::from(copies)));
-                    cost.colored = cost.colored.repeat(copies as usize);
-                }
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(cost),
-                } => {
-                    let count = cost
-                        .fixed_count()
-                        .and_then(|count| count.checked_mul(copies))
-                        .ok_or("cell:modal:mode_cost_term:count")?;
-                    cost.count = CostQuantity::fixed(count);
-                }
-                _ => {}
-            }
-        }
-        Ok(folded)
+        terms
+            .iter()
+            .map(|term| {
+                term.times(copies)
+                    .ok_or_else(|| "cell:modal:mode_cost_term:count".into())
+            })
+            .collect()
     }
 }
 

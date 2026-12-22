@@ -156,6 +156,13 @@ fn core_cost_mechanics_table() {
             "zone 4=G0; zone 5=B; zone 6=B",
         ),
         (
+            "blood tribute kicked by tapping a Vampire gains the life lost",
+            &[record!("aa2da79c-b36c-4120-8d7d-f5571e87e45e")],
+            "0H Blood Tribute; 0B Swamp*6; 0B Vampire Nighthawk",
+            "cast 0; add_cost kicker; t p1; pay 1..=6; pickc 7; settle; recover",
+            "tap 7=y; life 1=20; life 0=60",
+        ),
+        (
             "Salvation Colossus pays eight energy before returning",
             &[
                 record!(witness_only "8b5c6754-36bd-44ac-b0c0-5a3cd2d9f2c3"),
