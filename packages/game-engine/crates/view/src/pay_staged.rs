@@ -4,7 +4,7 @@
 //! commits. CR 106.6, 601.2g-h, 602.2b, 605.3.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
-use crate::{ManaSource, ObjectHandle, TapPick, TapSymbol};
+use crate::{CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayer, TapPick, TapSymbol};
 use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
 use schemars::JsonSchema;
@@ -81,9 +81,13 @@ pub fn staged_payment(
         cost,
         tap_cost,
         pool,
-        step: PayStep::Produce {
-            sources, tapped, ..
-        },
+        step:
+            PayStep::Produce {
+                sources,
+                tap_payers,
+                tapped,
+                ..
+            },
         ..
     } = &decision.shape
     else {
@@ -105,6 +109,7 @@ pub fn staged_payment(
         any_symbol: tap_cost.is_some(),
         pool,
         offers,
+        tap_payers,
     };
     let paid = payment.progress(staged, &[])?;
     // The decision cost already reflects the reserved prefix. A staged
@@ -119,16 +124,21 @@ pub fn staged_payment(
             Some(Candidate::Object { object }) if !staged.iter().any(|step| step.source == *object)
         )
     });
-    let mut plan = payment.fill(staged, advice, &extra)?;
-    if !extra.is_empty() {
+    let mut plan = staged.to_vec();
+    if paid.covered {
+        extra.clear();
+    } else if let Some(kept) = payment.needed(staged, advice, &extra)? {
+        (plan, extra) = kept;
+    } else {
+        plan = payment.fill(staged, advice, &extra)?;
         if payment.progress(&plan, &extra)?.covered {
-            for i in (0..extra.len()).rev() {
-                let pick = extra.remove(i);
-                if !payment.progress(&plan, &extra)?.covered {
-                    extra.insert(i, pick);
-                }
-            }
-        } else {
+            prune(
+                &mut extra,
+                0,
+                |_| true,
+                |taps| Some(payment.progress(&plan, taps)?.covered),
+            )?;
+        } else if !extra.is_empty() {
             // Never suggest a partial tap reservation with an unrelated fill.
             extra.clear();
             plan = payment.fill(staged, advice, &extra)?;
@@ -206,6 +216,26 @@ struct Payment<'a> {
     any_symbol: bool,
     pool: &'a ManaPool,
     offers: Vec<(&'a ObjectHandle, &'a ManaSource)>,
+    tap_payers: &'a [TapPayer],
+}
+
+/// Drops each of `items` from `keep` on, the last first, that is `spare` and
+/// that `covered` holds without.
+fn prune<T>(
+    items: &mut Vec<T>,
+    keep: usize,
+    spare: impl Fn(&T) -> bool,
+    covered: impl Fn(&[T]) -> Option<bool>,
+) -> Option<()> {
+    for i in (keep..items.len()).rev() {
+        if spare(&items[i]) {
+            let item = items.remove(i);
+            if !covered(items)? {
+                items.insert(i, item);
+            }
+        }
+    }
+    Some(())
 }
 
 /// One activation as offered: the option and the mana its output adds
@@ -221,6 +251,19 @@ impl Production<'_> {
     /// Damage, life, a sacrifice or other rider, or an irreversible activation.
     fn harmful(&self) -> bool {
         !self.option.effects.is_empty() || !self.option.reversible
+    }
+
+    /// What the step costs beyond the tap, the dearest first: a counter, a
+    /// sacrifice, other harm, nothing. The planner compares plans the same way.
+    fn harm(&self) -> usize {
+        let any = |test: fn(&ManaEffect) -> bool| self.option.effects.iter().any(test);
+        if any(|effect| matches!(effect, ManaEffect::RemoveCounters)) {
+            0
+        } else if any(|effect| matches!(effect, ManaEffect::Sacrifice { .. })) {
+            1
+        } else {
+            2 + usize::from(!self.harmful())
+        }
     }
 }
 
@@ -257,13 +300,64 @@ impl<'a> Payment<'a> {
                 plan.push(step.clone());
             }
         }
-        for i in (staged.len()..plan.len()).rev() {
-            let removed = plan.remove(i);
-            if !self.progress(&plan, taps)?.covered {
-                plan.insert(i, removed);
+        prune(
+            &mut plan,
+            staged.len(),
+            |_| true,
+            |plan| Some(self.progress(plan, taps)?.covered),
+        )?;
+        Some(plan)
+    }
+
+    /// The staged steps, then the advised steps and `taps` the cost still
+    /// needs. Steps that do harm drop out first, then creatures, those with
+    /// mana of their own after the others. `None` inside when the whole advice
+    /// doesn't cover the cost.
+    #[allow(clippy::type_complexity)]
+    fn needed(
+        &self,
+        staged: &[PlannedMana],
+        advice: &[PlannedMana],
+        taps: &[TapPick],
+    ) -> Option<Option<(Vec<PlannedMana>, Vec<TapPick>)>> {
+        let mut plan = staged.to_vec();
+        let mut taps = taps.to_vec();
+        let new = |step: &&PlannedMana| !staged.iter().any(|p| p.source == step.source);
+        plan.extend(advice.iter().filter(new).cloned());
+        if !self.progress(&plan, &taps)?.covered {
+            return Some(None);
+        }
+        let step_kind = |step: &PlannedMana| {
+            let offer = self.offers.iter().find(|(o, _)| **o == step.source);
+            let harm = self.production(step).map_or(3, |made| made.harm());
+            (harm, offer.and_then(|(_, offer)| offer.creature))
+        };
+        let tap_kind = |pick: &TapPick| {
+            let payer = (self.tap_payers.iter()).find(|p| p.candidate == pick.candidate);
+            (3, payer.and_then(|payer| payer.creature))
+        };
+        let creatures = [Some(CreaturePayer::Other), Some(CreaturePayer::Own), None];
+        // A creature may fund a filter that only a later turn drops.
+        loop {
+            let before = plan.len() + taps.len();
+            for kind in (0..4).flat_map(|harm| creatures.map(|creature| (harm, creature))) {
+                prune(
+                    &mut taps,
+                    0,
+                    |pick| tap_kind(pick) == kind,
+                    |taps| Some(self.progress(&plan, taps)?.covered),
+                )?;
+                prune(
+                    &mut plan,
+                    staged.len(),
+                    |step| step_kind(step) == kind,
+                    |plan| Some(self.progress(plan, &taps)?.covered),
+                )?;
+            }
+            if plan.len() + taps.len() == before {
+                return Some(Some((plan, taps)));
             }
         }
-        Some(plan)
     }
 
     /// Runs the plan in order. A source whose own mana cost the pool can't

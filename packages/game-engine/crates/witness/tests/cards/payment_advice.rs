@@ -203,13 +203,15 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
 /// the seat's to choose, and delve, which changes the mana due, gets none.
 /// CR 118.3, 122.1: a land's counter is spent only when nothing else pays.
 /// CR 106.12a-b, 702.140e: extra mana is counted only when it is sure, and an
-/// opponent's doubler or a merged creature stops no plan.
+/// opponent's doubler or a merged creature stops no plan. Creatures are
+/// tapped only when nothing else pays, those without mana of their own last.
 #[test]
 fn payment_advice_pays_what_it_names() {
     let signet = record!("2fda4fe7-8b0c-489c-a000-6d358e614e34");
     let vivid = &[record!("20b32052-f66f-4eb8-b56e-00d531907f19")][..];
     let flare = record!("97159138-c34b-416e-b079-5c952383a243");
     let heron = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+    let rite = record!("043f869d-b11c-4c0d-9591-2bf0df7bde55");
     for (cards, board, steps, after) in [
         (
             &[
@@ -426,6 +428,35 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "chk tap 1=n",
         ),
+        (
+            &[
+                rite,
+                record!(witness_only "7eadffcb-1e15-44c1-b1db-78c71b8ec1ce"),
+            ][..],
+            "any; 0H Grizzly Bears; 0B Cryptolith Rite; 0B Grizzly Bears; 0B Llanowar Elves; 0B Forest; 0B Rupture Spire",
+            "cast 0",
+            "chk tap 2=n; chk tap 3=n",
+        ),
+        (
+            // One land too few: the creature with mana of its own pays.
+            &[rite][..],
+            "any; 0H Grizzly Bears; 0B Cryptolith Rite; 0B Grizzly Bears*2; 0B Llanowar Elves; 0B Forest",
+            "cast 0",
+            "chk tap 2=n; chk tap 3=n; chk tap 4=y; chk tap 5=y",
+        ),
+        (
+            // Only a creature makes {G}.
+            &[rite][..],
+            "any; 0H Grizzly Bears; 0B Cryptolith Rite; 0B Grizzly Bears; 0B Llanowar Elves; 0B Island*2",
+            "cast 0",
+            "chk tap 2=n; chk tap 3=y",
+        ),
+        (
+            &[record!("e938ee4c-d5df-4d93-bd61-9e518fb1dc30")][..],
+            "any; 0H Conclave Tribunal; 0B Grizzly Bears; 0B Llanowar Elves; 0B Plains*4",
+            "cast 0",
+            "chk tap 1=n; chk tap 2=n",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -464,6 +495,41 @@ fn payment_advice_pays_what_it_names() {
             PaymentAnchor::Declaration => false,
         };
         assert!(done, "{board}");
+    }
+    // After a land is staged by hand, the fill first drops a second payment of
+    // life, then the creature, then a Forest.
+    let step = |source, option, output| PlannedMana {
+        source,
+        option,
+        output,
+        hybrid: vec![],
+    };
+    for (other, kept) in [("Forest", 2), ("Mana Confluence", 1)] {
+        let mut g = setup(
+            &[record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29")],
+            &format!("any; 0H Grizzly Bears; 0B Llanowar Elves; 0B {other}; 0B Mana Confluence"),
+        );
+        exec(&mut g, "cast 0");
+        let view = read(&mut g, 0);
+        let Some(PaymentAdvice::Plan {
+            activations, taps, ..
+        }) = advice(&g, &view)
+        else {
+            panic!("expected plan")
+        };
+        let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let advised: Vec<_> = (activations.into_iter())
+            .map(|row| step(row.source, row.option, row.output))
+            .collect();
+        for n in [1, 2] {
+            assert!(advised.iter().any(|row| row.source == handle(n)), "{other}");
+        }
+        // It makes {G}, so either advised source can pay the rest.
+        let hand = [step(handle(3), 0, Some(4))];
+        let decision = view.decision.as_ref().unwrap();
+        let staged = mtg_core::staged_payment(decision, &hand, &advised, &taps).unwrap();
+        assert!(staged.projected.is_some_and(|after| after.covered));
+        assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
     }
     let mut g = setup(
         &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
