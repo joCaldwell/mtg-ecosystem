@@ -305,6 +305,7 @@ fn proliferate(
         let d = g.next_choice();
         assert_eq!(d.player, PlayerId(seat));
         assert_eq!(d.reason, Reason::ResolveEntityChoice);
+        mtg_witness::check(g, &format!("fate {seat}=proliferated"));
         assert_restorable(g);
         d
     };

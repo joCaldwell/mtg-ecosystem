@@ -925,6 +925,7 @@ pub(super) fn describe(
             if let Some(to) = caption {
                 ctx.detail = Some(to.into());
             }
+            ctx.fate = node.and_then(offers::fate);
             commit = Some(action);
             empty = Some(none);
             ("Selection", prompt.into())

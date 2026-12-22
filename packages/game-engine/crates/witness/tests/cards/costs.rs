@@ -408,7 +408,7 @@ fn x_hybrid_sacrifice_cycling_flashback_delve_and_convoke() {
                 .pays
                 .iter()
                 .copied()
-                .find(|pay| pay.symbol == TapSymbol::Generic),
+                .find(|pay| pay.symbol == CostPart::Generic),
         })
         .collect();
     g.reply(

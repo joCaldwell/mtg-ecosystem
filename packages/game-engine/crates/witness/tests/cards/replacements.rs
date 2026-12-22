@@ -47,6 +47,17 @@ fn printed_life_and_draw_replacements() {
         exec(&mut g, "req");
         check(&g, expected);
     }
+    // CR 616.1, 701.12g: asked once the exchange is under way, the order
+    // still leaves one exchange, of the values from before it.
+    let mut g = setup(
+        &[ANGEL, BOON, super::characteristic_pt::REDEMPTION],
+        "life 0=4; 0B Tree of Redemption; 0B Angel of Vitality; 0B Boon Reflection",
+    );
+    exec(&mut g, "act 0");
+    let d = until_choice(&mut g);
+    pick_repl(&mut g, &d, 1);
+    exec(&mut g, "settle");
+    check(&g, "life 0=24; pt 0=0/4");
     mtg_witness::run_cases(&[
         (
             "another player's replacement eliminates the gain",

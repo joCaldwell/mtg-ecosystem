@@ -530,6 +530,7 @@ mod broker {
                 expected_revision: resume.next,
                 token: observation.decision.unwrap().id,
                 staged: vec![],
+                reserve: None,
             }
         };
         let opening = request_at(fixture.worker.resume(0).unwrap());
@@ -624,7 +625,8 @@ mod broker {
             .0,
             400
         );
-        assert_eq!(ask(Some(0), path, " ".repeat(8193)).await.0, 413);
+        let over = mtg_server::protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES + 1;
+        assert_eq!(ask(Some(0), path, " ".repeat(over)).await.0, 413);
         assert_eq!(
             ask(
                 Some(0),
@@ -681,6 +683,7 @@ mod broker {
             option: activations[0].option,
             output: activations[0].output,
             hybrid: vec![],
+            pays: None,
         };
         assert_eq!(staged.fill, std::slice::from_ref(&plains));
         let staging = PaymentAdviceRequest {
@@ -2080,10 +2083,16 @@ mod views {
     }
 }
 
+#[path = "."]
 mod worker {
+    // Private to the library: compiled here rather than exposed for the test.
+    #[allow(dead_code)]
+    #[path = "../../src/ipc/halt.rs"]
+    mod halt;
     use mtg_contracts::{Catalog, canonical, digest};
     use mtg_core::{Answer, Budget, CoreInputIdentity, Game, PlayerId};
     use mtg_server::codec::exact as strict_read;
+    use mtg_server::ipc::{WorkerErrorCode, WorkerReply};
     use mtg_server::protocol::{
         BoardAnswer, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter,
         ExecutionStatus, Publication, RejectionReason, RulesResult, SubmissionResult,
@@ -2113,8 +2122,9 @@ mod worker {
     }
 
     use std::{
-        fs::OpenOptions,
+        fs::{self, OpenOptions},
         io::Write,
+        os::unix::fs::PermissionsExt,
         path::{Path, PathBuf},
         time::{Duration, Instant},
     };
@@ -2403,57 +2413,80 @@ mod worker {
         let command = request(worker, seat, id, CommandBody::Decision { token, answer });
         worker.submit(seat, command, now(worker)).unwrap();
     }
+    const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
+    /// A board's seat with one card in hand and `mana` floating; seat 3 is empty.
+    fn board_seat(seat: u8, hand: &str, mana: serde_json::Value) -> serde_json::Value {
+        if seat == 3 {
+            return serde_json::json!("unused");
+        }
+        let card = |zone: &str, i: u8, oracle_id: &str| {
+            serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": oracle_id,
+                "counters": [], "unexplained": []})
+        };
+        let library: Vec<_> = (0..9).map(|i| card("library", i, FOREST)).collect();
+        serde_json::json!({"playing": {
+            "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": mana,
+            "citys_blessing": false, "ring_temptations": "0", "commanders": [],
+            "hand": [card("hand", 0, hand)], "library": library, "graveyard": [],
+            "exile": [], "command": [], "unexplained": []}})
+    }
+    fn permanent(
+        handle: &str,
+        player: u8,
+        kind: serde_json::Value,
+        damage: &str,
+        goaded_by: &[u8],
+    ) -> serde_json::Value {
+        serde_json::json!({"handle": handle, "kind": kind, "owner": player, "controller": player,
+            "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
+            "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
+            "goaded_by": goaded_by, "back_face": false, "phased_out": false,
+            "ring_bearer": false, "unexplained": []})
+    }
+    /// Seat 0's main phase on turn 6.
+    fn board_start(
+        seats: &[serde_json::Value],
+        battlefield: &[serde_json::Value],
+    ) -> mtg_core::BoardStart {
+        serde_json::from_value(serde_json::json!({
+            "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
+            "battlefield": battlefield, "unexplained": []}))
+        .unwrap()
+    }
+    /// The catalog for `board`, with the cards `extra` names from fixture `ir`.
+    fn board_cards(ir: &str, extra: &[&str], board: &mtg_core::BoardStart) -> Catalog {
+        let mut cards = catalog();
+        cards
+            .definitions
+            .retain(|d| !extra.contains(&&*d.oracle_id));
+        let more = Catalog::read(ir).unwrap().definitions;
+        (cards.definitions).extend(more.into_iter().filter(|d| extra.contains(&&*d.oracle_id)));
+        (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+        mtg_core::board_catalog(&cards, board).unwrap()
+    }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
         const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
-        const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
         // Bake into a Pie, which is on no seat's list.
         const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
-        let seats = [0, 1, 2, 3].map(|seat| {
-            let cards = |zone: &str, n| -> Vec<_> {
-                let card = |i| {
-                    serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": FOREST,
-                        "counters": [], "unexplained": []})
-                };
-                (0..n).map(card).collect()
-            };
-            if seat == 3 {
-                return serde_json::json!("unused");
-            }
-            serde_json::json!({"playing": {
-                "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": {},
-                "citys_blessing": false, "ring_temptations": "0", "commanders": [],
-                "hand": cards("hand", 1), "library": cards("library", 9), "graveyard": [],
-                "exile": [], "command": [], "unexplained": []}})
-        });
+        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
         let food = serde_json::json!({"token": {
             "name": "Food", "legendary": false, "snow": false, "types": ["artifact"],
             "subtypes": ["Food"], "colors": [], "power": null, "toughness": null, "keywords": null,
             "text": "{2}, {T}, Sacrifice this token: You gain 3 life.", "makers": [FOOD_MAKER]}});
         let board = |damage: &str| -> mtg_core::BoardStart {
-            let permanent = |handle: &str, kind, damage: &str, goaded_by: &[u8]| {
-                serde_json::json!({"handle": handle, "kind": kind, "owner": 1, "controller": 1,
-                    "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
-                    "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
-                    "goaded_by": goaded_by, "back_face": false, "phased_out": false,
-                    "ring_bearer": false, "unexplained": []})
-            };
             let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
-            serde_json::from_value(serde_json::json!({
-                "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
-                "battlefield": [permanent("bears", bears, damage, &[2]),
-                    permanent("food", food.clone(), "0", &[])],
-                "unexplained": []}))
-            .unwrap()
+            board_start(
+                &seats,
+                &[
+                    permanent("bears", 1, bears, damage, &[2]),
+                    permanent("food", 1, food.clone(), "0", &[]),
+                ],
+            )
         };
-        let mut cards = catalog();
         let composed =
             include_str!("../../../game-engine/tests/fixtures/expected-composition-ir.json");
-        let composed = Catalog::read(composed).unwrap().definitions;
-        let maker = composed.into_iter().find(|d| d.oracle_id == FOOD_MAKER);
-        cards.definitions.extend(maker);
-        (cards.definitions).sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-        let cards = mtg_core::board_catalog(&cards, &board("1")).unwrap();
+        let cards = board_cards(composed, &[FOOD_MAKER], &board("1"));
         let board = |damage| {
             let (board, seed) = (Box::new(board(damage)), [3; 32]);
             MatchStart::Board { board, seed }
@@ -2604,6 +2637,22 @@ mod worker {
             answer: None,
         }
     }
+    /// Seat 0 sends `main_pilot`, with `pay`; also whether the payment began.
+    fn pilot(
+        worker: &mut Worker,
+        pay: Option<mtg_server::protocol::AutoPay>,
+    ) -> (ExecutionStatus, bool) {
+        let mut paying = false;
+        let mut request = main_pilot();
+        request.pay = pay;
+        let status = worker
+            .step(Instant::now(), |worker, _| {
+                paying = worker.set_autopilot(0, request)?;
+                Ok(worker.host_state().phase.execution_status())
+            })
+            .unwrap();
+        (status, paying)
+    }
     #[test]
     fn stale_autopilot_answer_does_not_install_its_yield() {
         use mtg_server::protocol::{PassYield, YieldUntil};
@@ -2632,18 +2681,6 @@ mod worker {
         worker.set_automation(super::seats("person,bot,bot,bot"));
         // Every step ends at its bound, so each can publish.
         worker.step_budget = Duration::ZERO;
-        let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
-            let mut paying = false;
-            let mut request = main_pilot();
-            request.pay = pay;
-            let status = worker
-                .step(Instant::now(), |worker, _| {
-                    paying = worker.set_autopilot(0, request)?;
-                    Ok(worker.host_state().phase.execution_status())
-                })
-                .unwrap();
-            (status, paying)
-        };
         let run = |worker: &mut Worker, mut status: ExecutionStatus| {
             for _ in 0..10_000 {
                 if !matches!(status, ExecutionStatus::Running) {
@@ -2705,6 +2742,7 @@ mod worker {
                         token: decision.id,
                         taps: vec![],
                         plan: None,
+                        reserve: None,
                     }),
                 );
                 assert!(paying);
@@ -2733,6 +2771,226 @@ mod worker {
             status = ExecutionStatus::Running;
         }
         panic!("the human never paid for a spell");
+    }
+    /// CR 601.2g-h, 605.3a: what the preview shows, auto-pay does: a pick
+    /// pays its part, and by hand the unpicked reserve stays.
+    #[test]
+    fn auto_pay_leaves_the_mana_the_preview_shows() {
+        use mtg_contracts::Color::{self, B, U};
+        use mtg_core::CostPart::{self, Color as Of, Generic};
+        use mtg_core::{Candidate, ObjectHandle};
+        use mtg_server::protocol::{
+            AutoPay, PaymentAdviceRequest, PaymentAdviceResponse, PlannedMana, ReservePick,
+        };
+        const ISLAND: &str = "b2c6aa39-2d2a-459c-a555-fb48ba993373";
+        const MOUNTAIN: &str = "a3fb7228-e76b-4e96-a40e-20b5fed75685";
+        const SIGNET: &str = "2fda4fe7-8b0c-489c-a000-6d358e614e34";
+        const SPHERE: &str = "0bd8917c-bec4-4603-bc3f-8e0c2afae56a";
+        const CROW: &str = "000d5588-5a4c-434e-988d-396632ade42c";
+        const ADEPT: &str = "fd9b5462-6578-4bf6-8026-23eaf5af3eee";
+        type Staged = &'static [(usize, Option<CostPart>)];
+        struct Row {
+            spell: &'static str,
+            /// Each land or artifact, and whether it is untapped afterwards.
+            board: &'static [(&'static str, bool)],
+            staged: Staged,
+            /// Whether {B} floats, and by hand the part it is picked for.
+            floats: bool,
+            reserve: Option<Option<CostPart>>,
+            auto: bool,
+            /// What still floats; none when the picks are refused.
+            left: Option<&'static [Color]>,
+        }
+        let row = |spell, board, staged, reserve, auto, left: Option<&'static [Color]>| Row {
+            floats: spell != ADEPT,
+            spell,
+            board,
+            staged,
+            reserve,
+            auto,
+            left,
+        };
+        for (n, row) in [
+            row(
+                SPHERE,
+                &[(MOUNTAIN, false)],
+                &[(0, None)],
+                None,
+                false,
+                Some(&[B][..]),
+            ),
+            row(
+                SPHERE,
+                &[(MOUNTAIN, true)],
+                &[(0, None)],
+                Some(Some(Generic)),
+                false,
+                Some(&[]),
+            ),
+            row(SPHERE, &[], &[], Some(None), true, Some(&[])),
+            // The Mountain funds the Signet; the reserve isn't touched.
+            row(
+                CROW,
+                &[(MOUNTAIN, false), (SIGNET, false)],
+                &[(1, None), (0, None)],
+                Some(None),
+                false,
+                Some(&[B]),
+            ),
+            row(
+                CROW,
+                &[(ISLAND, false), (ISLAND, false), (MOUNTAIN, true)],
+                &[(0, Some(Generic))],
+                Some(None),
+                true,
+                Some(&[B]),
+            ),
+            // Only the Signet makes the second {U}.
+            row(
+                ADEPT,
+                &[(ISLAND, false), (MOUNTAIN, false), (SIGNET, false)],
+                &[(0, Some(Of(U)))],
+                Some(None),
+                true,
+                Some(&[]),
+            ),
+            row(
+                CROW,
+                &[(ISLAND, true), (MOUNTAIN, true)],
+                &[(1, Some(Of(U)))],
+                None,
+                false,
+                None,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mana = |seat| match seat {
+                0 if row.floats => serde_json::json!({"B": "1"}),
+                _ => serde_json::json!({}),
+            };
+            let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let handles: Vec<_> = (0..row.board.len()).map(|i| format!("land{i}")).collect();
+            let lands: Vec<_> = (row.board.iter().zip(&handles))
+                .map(|((id, _), handle)| {
+                    let card = serde_json::json!({"card": {"oracle_id": id}});
+                    permanent(handle, 0, card, "0", &[])
+                })
+                .collect();
+            let board = board_start(&seats, &lands);
+            let ir = include_str!("../../../game-engine/tests/fixtures/expected-witness-ir.json");
+            let extra = [ISLAND, MOUNTAIN, SIGNET, SPHERE, CROW, ADEPT];
+            let cards = board_cards(ir, &extra, &board);
+            let start = MatchStart::Board {
+                board: Box::new(board),
+                seed: [3; 32],
+            };
+            let temp = Temp::new();
+            let mut worker =
+                Worker::create(&temp.pod(), cards, start, "a1", Instant::now()).unwrap();
+            worker.set_automation(super::seats("person,passive,bot,bot"));
+            settle(&mut worker);
+            let (_, offer) = decision(&worker);
+            let cast = (offer.candidates.iter()).find(|c| {
+                matches!(
+                    c,
+                    Candidate::Action {
+                        action: mtg_core::Action::Cast { .. }
+                    }
+                )
+            });
+            let body = CommandBody::Decision {
+                answer: offer.pick_one(cast.unwrap()).unwrap(),
+                token: offer.id.clone(),
+            };
+            let cast = request(&worker, 0, 1, body);
+            worker.submit(0, cast, now(&worker)).unwrap();
+            settle(&mut worker);
+            // The real handles, found again by card.
+            let view = observe(&worker.game, 0).unwrap();
+            let mut taken: Vec<ObjectHandle> = vec![];
+            for (id, _) in row.board {
+                let found = view.view.objects.iter().find(|o| {
+                    o.zone == mtg_core::Zone::Battlefield
+                        && o.oracle_id == *id
+                        && !taken.contains(&o.handle)
+                });
+                taken.push(found.unwrap().handle.clone());
+            }
+            let staged: Vec<_> = (row.staged.iter())
+                .map(|(at, pays)| PlannedMana {
+                    source: taken[*at].clone(),
+                    option: 0,
+                    output: Some(0),
+                    hybrid: vec![],
+                    pays: *pays,
+                })
+                .collect();
+            let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
+                let pick = pick.map(|part| ReservePick {
+                    color: B,
+                    bucket: None,
+                    pays: mtg_core::ReserveUse::Part { part },
+                    amount: 1.into(),
+                });
+                pick.into_iter().collect()
+            });
+            let token = view.decision.unwrap().id;
+            let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
+            let ask = PaymentAdviceRequest {
+                protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
+                expected_revision: expected_revision.clone(),
+                token: token.clone(),
+                staged: staged.clone(),
+                reserve: reserve.clone(),
+            };
+            let resume = worker.resume(0).unwrap();
+            let shown = PaymentAdviceResponse::for_publication(&worker.catalog, ask, resume);
+            let shown = shown.unwrap().staged;
+            assert_eq!(shown.is_some(), row.left.is_some(), "row {n}");
+            let (mut plan, mut reserve, mut progress) = (staged, reserve, None);
+            if let Some(shown) = shown {
+                progress = Some(shown.paid);
+                if row.auto {
+                    assert!(progress.is_some_and(|paid| !paid.covered), "row {n}");
+                    plan.extend(shown.fill);
+                    reserve.as_mut().unwrap().extend(shown.fill_reserve);
+                    progress = shown.projected;
+                }
+            }
+            let pay = AutoPay {
+                expected_revision,
+                token,
+                plan: Some(plan),
+                taps: vec![],
+                reserve,
+            };
+            let (mut status, paying) = pilot(&mut worker, Some(pay));
+            assert_eq!(paying, row.left.is_some(), "row {n}");
+            let Some(left) = row.left else { continue };
+            while status == ExecutionStatus::Running {
+                status = worker.step(Instant::now(), Worker::advance).unwrap();
+            }
+            let view = observe(&worker.game, 0).unwrap().view;
+            assert!(
+                view.stack.iter().all(|spell| spell.cast_complete),
+                "row {n}"
+            );
+            let untapped = |handle: &ObjectHandle| {
+                let object = view.objects.iter().find(|o| o.handle == *handle);
+                object.is_some_and(|o| !o.tapped)
+            };
+            let kept: Vec<_> = taken.iter().map(untapped).collect();
+            let expected: Vec<_> = row.board.iter().map(|(_, kept)| *kept).collect();
+            assert_eq!(kept, expected, "row {n}");
+            let progress = progress.unwrap();
+            let told: Vec<_> = progress.left.iter().filter_map(|mana| mana.color).collect();
+            let pool = (view.players[0].mana.iter()).filter(|(_, amount)| !amount.is_zero());
+            let floats: Vec<_> = pool.map(|(color, _)| *color).collect();
+            assert!(progress.covered, "row {n}");
+            assert_eq!((&told[..], &floats[..]), (left, left), "row {n}");
+        }
     }
     #[test]
     fn seat_resume_is_committed_pure_private_and_survives_recovery() {
@@ -3163,8 +3421,20 @@ mod worker {
         let cursors = worker.host.viewer_cursors;
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         db.execute_batch("CREATE TRIGGER fail_record BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
-        assert!(worker.submit(seat, input.clone(), now(&worker)).is_err());
+        let reason = worker
+            .submit(seat, input.clone(), now(&worker))
+            .unwrap_err();
         assert!(worker.halted);
+        assert_eq!(
+            halt::failure(&temp.pod(), &reason),
+            WorkerReply::Error {
+                code: WorkerErrorCode::Unavailable
+            }
+        );
+        let note = temp.pod().join(halt::FILE);
+        assert!(fs::read_to_string(&note).unwrap().contains("injected"));
+        let mode = fs::metadata(&note).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         assert_eq!(worker.head, head);
         assert_eq!(worker.state_sha256().ok(), head.state_sha256);
         assert!(worker.game.journal().is_empty());

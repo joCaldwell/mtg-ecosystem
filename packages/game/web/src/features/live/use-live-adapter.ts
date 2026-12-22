@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import type { PlayAdapter, PlayCard, PlayMenuItem, PlayMenuTarget, PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, pileTablePicks, playOffers, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { cardOffers, idlePicks, pileTablePicks, playOffers, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
@@ -77,6 +77,12 @@ export function useLiveAdapter({
       return c?.candidate === 'action' && c.action.action === 'unlock_door' && c.action.permanent === id && c.action.half === (half ? 'right' : 'left');
     }) : undefined;
 
+  const fate = draft?.explanation?.fate;
+  const idle = useMemo(() => {
+    const tapped = new Set(view.objects.flatMap((o) => o.tapped ? [o.handle] : []));
+    return pick ? idlePicks(pick, fate, (handle) => tapped.has(handle)) : null;
+  }, [view, pick, fate]);
+
   // A pile of cards the pick can take several of: one, all it can still take, or a count asked for.
   const pileItems = ({ id, group, zone }: PlayMenuTarget): PlayMenuItem[] => {
     if (!current || !asked || !pick || zone !== 'battlefield' || payment.running || payment.sources) return [];
@@ -136,7 +142,7 @@ export function useLiveAdapter({
       const all = attacking.slots.filter((slot) => slot.subject.handle).map((slot) => slot.subject.handle!);
       const on = attacking.slots.filter((slot) => (state.picks[slot.slot] ?? []).some((i) => slot.allowed.find((end) => end.index === i)?.handle === seat))
         .map((slot) => slot.subject.handle!);
-      const picks = dropPairs(all.filter((id) => !on.includes(id)), seat);
+      const picks = dropPairs(all, seat);
       return [
         { id: 'attack-all', label: 'Attack with every creature that can', disabled: !picks, onSelect: () => setPairs(picks) },
         ...(on.length ? [{ id: 'attack-clear', label: 'Remove its attackers from combat', onSelect: () => setPairs(dropPairs(on, null)) }] : []),
@@ -213,7 +219,7 @@ export function useLiveAdapter({
       const actions = [...new Set(here.map((option) => option.action))];
       const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
       return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
-        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet ? { quiet } : {}),
+        ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && idle?.has(id) ? { quiet: true } : {}),
         ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,

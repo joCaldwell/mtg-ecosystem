@@ -140,9 +140,11 @@ pub enum Amount {
         minuend: Box<Amount>,
         subtrahend: Box<Amount>,
     },
-    /// CR 107.1a: half of a number, rounded down or up as printed.
-    Half {
+    /// CR 107.1a: a half or a third of a number (`divisor` 2 or 3), rounded
+    /// down or up as printed.
+    Fraction {
         of: Box<Amount>,
+        divisor: u8,
         #[serde(default, skip_serializing_if = "super::is_false")]
         round_up: bool,
     },
@@ -323,7 +325,7 @@ impl Amount {
             Self::Devotion { player: p, .. }
             | Self::LifeOf { player: p }
             | Self::PlayerCounters { player: p, .. } => player(p),
-            Self::Times { of, .. } | Self::Half { of, .. } => {
+            Self::Times { of, .. } | Self::Fraction { of, .. } => {
                 of.announcement_readable(context, costs)
             }
             Self::Sum { terms } => terms

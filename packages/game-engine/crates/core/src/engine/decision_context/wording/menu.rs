@@ -200,6 +200,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::GainLife { player, .. } => player_action(player, targets, "Gain life", "gains life")?,
         Verb::LoseLife { player, .. } if player.is_you() => "Lose life".into(),
         Verb::LoseLife { .. } => "Make a player lose life".into(),
+        Verb::SetLife { .. } => "Set a life total".into(),
+        Verb::ExchangeLife { .. } => "Exchange life total".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Wins,

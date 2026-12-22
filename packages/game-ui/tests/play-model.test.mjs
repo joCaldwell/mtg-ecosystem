@@ -154,7 +154,7 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
   const el = (inside, control = false, wraps = false, tabIndex = 0) => ({ closest: () => (control ? {} : null), contains: () => wraps, inside, tabIndex });
   const main = { contains: (t) => t.tabIndex !== undefined };
-  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside, closest: () => main };
+  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside, closest: () => main, querySelector: () => null };
   const press = (target, extra = {}) => ({ key: " ", repeat: false, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target, ...extra });
   assert.equal(takesPrimaryKey(press(el(true)), scope), true);
   assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page");

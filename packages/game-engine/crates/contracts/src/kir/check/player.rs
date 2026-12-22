@@ -34,9 +34,15 @@ impl VerbDesc for Player {
             }
             Verb::Draw { player, amount }
             | Verb::GainLife { player, amount }
-            | Verb::LoseLife { player, amount } => {
+            | Verb::LoseLife { player, amount }
+            | Verb::SetLife { player, amount } => {
                 walk.player(player)?;
                 walk.amount(amount)
+            }
+            Verb::ExchangeLife { player, object, .. } => {
+                walk.single_player(player)?;
+                walk.expect(object, &[RefKind::Object], "exchanged creature")
+                    .map(|_| ())
             }
             // CR 104.2b: a game has one winner, so "wins the game" names one player.
             Verb::GameResult {
@@ -91,6 +97,7 @@ impl VerbDesc for Player {
                                     Verb::Draw { .. }
                                         | Verb::GainLife { .. }
                                         | Verb::LoseLife { .. }
+                                        | Verb::SetLife { .. }
                                         | Verb::GameResult { .. }
                                         | Verb::Discard { .. }
                                         | Verb::Sacrifice {
@@ -174,6 +181,13 @@ impl VerbDesc for Player {
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
                     Verb::GameResult { .. } | Verb::CreateEmblem { .. } => Ok(()),
+                    // CR 208.3, 701.12g: the source's own power or toughness.
+                    Verb::ExchangeLife {
+                        player,
+                        object: Ref::Source,
+                        stat: Stat::Power | Stat::Toughness,
+                    } if walk.env.context != Context::Spell => walk.audit_evaluated_player(player),
+                    Verb::ExchangeLife { .. } => unaudited("exchanged value"),
                     // CR 500.8: one or more whole combat or main phases.
                     Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
                     Verb::AddPhases { .. } => kind("no phase added"),
@@ -196,8 +210,12 @@ impl VerbDesc for Player {
             Verb::SetDesignation { .. } => {
                 out.insert(Capability::PlayerDesignationV1);
             }
-            Verb::GainLife { player, .. } | Verb::LoseLife { player, .. } => {
-                life_capabilities(matches!(verb, Verb::GainLife { .. }), player, out)
+            Verb::GainLife { player, .. } => life_capabilities(true, player, out),
+            Verb::LoseLife { player, .. } => life_capabilities(false, player, out),
+            // CR 119.5: the difference is gained or lost.
+            Verb::SetLife { player, .. } | Verb::ExchangeLife { player, .. } => {
+                life_capabilities(true, player, out);
+                life_capabilities(false, player, out);
             }
             Verb::Draw { player, amount } => draw_capabilities(player, amount, out),
             // CR 701.9b: discarding the cards a choice named asks nothing more.

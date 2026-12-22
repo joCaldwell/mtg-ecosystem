@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbols, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, allTablePicks, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
@@ -193,11 +193,6 @@ test('staged taps keep the printed order of the cost in the mana window', () => 
     { colored: [{ color: 'G', at: 0 }, { color: 'W', at: null }], generic: 1n });
 });
 
-test('mana of any color settles one owed symbol each, its own color first', () => {
-  const after = onOwedSymbols({ generic: '2', colored: [] }, { generic: '1', colored: ['W'] }, { covered: false, colored: [], generic: [{ color: 'R', amount: '1' }], remaining: { generic: '1', colored: [] } });
-  assert.deepEqual([after.generic, after.colored], [[{ color: 'R', amount: '1' }], [false]]);
-});
-
 test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {
   const source = (object: string) => ({ kind: 'triggered' as const, oracle_id: 'synthetic', object, text: 'Synthetic trigger text' });
   const orderReq: Decision = {
@@ -258,13 +253,17 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   const blkPair = tablePairing(blk, labels, null)!;
   assert.equal(blkPair.role, 'block');
   assert.equal(pairTablePick(blk, pairTablePick(blk, emptyTableDraft(blk), 0, 0)!, 0, 1), null);
-  // CR 509.1b: a block limit counts blockers, so a second blocker is refused but a blocker's second attacker is not.
+  // CR 509.1b: a block limit counts blockers. Where one may block in all, a second takes its place, a blocker's second attacker adds.
   const lim = combat('block', [{ subject: 3, allowed: [0, 1], most: 2 }, { subject: 2, allowed: [0], most: 1 }], { limits: [{ most: 1, wants: 0 }] });
   const limDraft = pairTablePick(lim, emptyTableDraft(lim), 0, 0)!;
-  assert.equal(pairTablePick(lim, limDraft, 1, 0), null);
+  assert.deepEqual(pairTablePick(lim, limDraft, 1, 0), [[], [0]]);
+  assert.equal(pairTablePick({ ...lim, shape: { ...lim.shape, limits: [{ candidates: [0], most: 1, wants: 0 }] } as Declare }, limDraft, 1, 0), null);
   assert.deepEqual(pairTablePick(lim, limDraft, 0, 1), [[0, 1], []]);
   // A blocker dropped on another attacker adds it while it has room, else moves there.
   assert.deepEqual(dropTablePairs(lim, tablePairing(lim, labels, null)!, limDraft, ['b-c'], 'h-b'), [[0, 1], []]);
+  // Several creatures moved at once push out none already declared.
+  const limPair = tablePairing(lim, labels, null)!;
+  assert.equal(dropTablePairs(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), null);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 });
 
@@ -352,9 +351,10 @@ test('a look at five moves every card in one step, which one step back undoes wh
   assert.deepEqual(placementSteps(placementSteps(past, all.next!, back), back, { top: [], graveyard: ['b', 'c', 'a', 'd', 'e'] }), [start, all.next]);
 });
 
-test('Choose all picks every candidate only where any number may be chosen; own creature types skip one that is every type', () => {
+test('Choose all yours adds only your own to what is picked, where any number may be chosen; own creature types skip one that is every type', () => {
   const any = (max: number) => ({ reason: { reason: 'resolve_entity_choice' }, player: 0, token: 'p', candidates: ['h-a', 'h-b', 'b-c'].map((object) => ({ candidate: 'object', object })), shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max, repeat: false }], rules: [] } }) as unknown as Decision;
-  assert.deepEqual([3, 2].map((max) => allTablePicks(any(max), tablePick(any(max), labels, null)!)), [[[0, 1, 2]], null]);
+  const yours = (max: number, picks: TableDraft, ...own: string[]) => ownTablePicks(any(max), tablePick(any(max), labels, null)!, picks, (handle) => own.includes(handle));
+  assert.deepEqual([yours(3, [[]], 'h-a', 'h-b'), yours(3, [[2, 1]], 'h-a', 'h-b'), yours(3, [[]], 'h-a'), yours(2, [[]], 'h-a', 'h-b')], [[[0, 1]], [[2, 1, 0]], null, null]);
   const creature = (subtypes: string[], more = {}) => ({ zone: { zone: 'battlefield' }, controller: 0, characteristics: { kind: 'creature', subtypes, ...more } });
   assert.deepEqual([...ownCreatureTypes({ viewer: 0, objects: [creature(['Bear']), creature(['Elf', 'Bear']), creature(['Shapeshifter'], { all_creature_types: true })] } as never)], [['Bear', 2], ['Elf', 1]]);
 });

@@ -340,7 +340,11 @@ impl ResolvedEffectKind {
     /// effect; the sites that pair a step with its effect check the rest.
     pub(super) fn produced_by(&self, verb: &Verb) -> bool {
         match self {
-            Self::Continuous { .. } if verb.entry_changes().is_some() => true,
+            Self::Continuous { .. }
+                if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) =>
+            {
+                true
+            }
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
@@ -609,7 +613,9 @@ fn instruction_until(instruction: &Instruction) -> Until {
         Instruction::Kernel {
             node: Node::Do(verb),
             ..
-        } if verb.entry_changes().is_some() => Until::Indefinite,
+        } if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) => {
+            Until::Indefinite
+        }
         _ => Until::EndOfTurn,
     }
 }

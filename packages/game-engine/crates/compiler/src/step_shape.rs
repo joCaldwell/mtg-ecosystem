@@ -58,6 +58,7 @@ pub(crate) fn is_evaluated(step: &ast::Effect) -> bool {
         step,
         ast::Effect::Draw(_)
             | ast::Effect::Variant99(_)
+            | ast::Effect::SetLifeTotal(_)
             | ast::Effect::Damage(_)
             | ast::Effect::PutCounters(_)
             | ast::Effect::Sacrifice(_)

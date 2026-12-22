@@ -1126,6 +1126,7 @@ fn check_one(g: &Game, raw: &str) {
         "phased" => assert_eq!(obj().phased_out.is_some(), parse_bool(rhs), "{raw}"),
         "depth" => assert_eq!(context().depth, Some(parse_u32(rhs)), "{raw}"),
         "detail" => assert_eq!(context().detail.as_deref(), Some(rhs), "{raw}"),
+        "fate" => assert_eq!(json!(context().fate).as_str().unwrap_or("-"), rhs, "{raw}"),
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
