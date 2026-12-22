@@ -25,8 +25,7 @@ pub use combat::{
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
-    DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
-    damage_recipient_types_proved, damage_source_pred_valid, prevention_follow_up_valid,
+    DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
 };
 pub(crate) use entry::entry_choice;
 pub(super) use entry::entry_pred;
@@ -795,7 +794,10 @@ fn validate_rule(
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }
         StaticRule::DamageCantBePrevented { event } => {
-            on_battlefield && damage_event_valid(event, definition)
+            on_battlefield
+                && !event.each_source
+                && !event.each_recipient
+                && damage_event_valid(event, definition)
         }
         StaticRule::Replacement { replacement } => validate_replacement(
             replacement,

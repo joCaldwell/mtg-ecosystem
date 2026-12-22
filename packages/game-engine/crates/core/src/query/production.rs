@@ -568,6 +568,7 @@ fn mana_tap(event: &EventPattern, charge: &mut impl FnMut(usize) -> Option<()>) 
         | EventPattern::BecomesBlocked { .. }
         | EventPattern::BlockingPair { .. }
         | EventPattern::IsDealtDamage { .. }
+        | EventPattern::DamagePrevented { .. }
         | EventPattern::StepBegins { .. }
         | EventPattern::DealsDamage { .. } => false,
     })

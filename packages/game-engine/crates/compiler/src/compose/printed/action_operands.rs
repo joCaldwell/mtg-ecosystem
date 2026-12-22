@@ -355,6 +355,10 @@ fn target_recipient(
 fn related_recipient(head: &[&str], role: &str, of: &ast::ObjectRef) -> bool {
     match (head, of) {
         (["its", actual], ast::ObjectRef::It(_)) => *actual == role,
+        // CR 615.5: the source of the damage a prevention applied to.
+        (["that" | "the", "source's", actual], ast::ObjectRef::PreventionEventObject(object)) => {
+            *actual == role && object.role == ast::ObjectRefPreventionEventObjectRole::Source
+        }
         (["that", noun, actual], ast::ObjectRef::That(object))
             if *actual == role && object.plural.is_none() =>
         {
@@ -401,7 +405,10 @@ fn instruction_start(words: &[&str]) -> usize {
     // condition, quantifier or delayed trigger header.
     if matches!(
         &words[lead..],
-        ["if" | "unless" | "for" | "at" | "when" | "whenever", ..]
+        [
+            "if" | "unless" | "for" | "at" | "when" | "whenever" | "otherwise",
+            ..
+        ]
     ) {
         let start = words[lead..]
             .iter()
@@ -676,6 +683,13 @@ fn proves_recipient(
         [subject @ .., "may" | "must" | "also"] => subject,
         _ => head,
     };
+    // One clause may certify several sentences: the last names the subject.
+    let stop = head.iter().rposition(|word| *word == ".");
+    let head = stop.map_or(head, |at| {
+        let sentence = &head[at + 1..];
+        &sentence[instruction_start(sentence)..]
+    });
+    let previous = previous.filter(|_| stop.is_none());
     let subject = head.strip_prefix(&["you", "may", "have"]).unwrap_or(head);
     if explicit_recipient(action.who, subject) {
         return true;

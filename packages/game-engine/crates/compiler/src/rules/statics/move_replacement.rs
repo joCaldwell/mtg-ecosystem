@@ -116,7 +116,8 @@ pub(super) fn move_replacement(
         }
         Then::Steps(steps) => {
             if let Some(body) = later_steps(steps) {
-                replacement_rule = with_body(replacement_rule, &body, site)?;
+                replacement_rule =
+                    with_body(replacement_rule, &body, site.block, site.vars, false)?;
             }
         }
     }

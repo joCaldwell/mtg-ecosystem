@@ -82,7 +82,8 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::PutCounters(_)
         | E::DistributeCounters(_)
         | E::Regenerate(_)
-        | E::PreventDamage(_) => Some(EffectFamily::CombatAndCounters),
+        | E::PreventDamage(_)
+        | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             Some(EffectFamily::CombatAndCounters)
         }
@@ -180,7 +181,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::FightEachOther(_)
         | E::Modal(_)
         | E::ChangeText(_)
-        | E::RedirectDamage(_)
         | E::CastLimit(_)
         | E::TargetingAsThough(_)
         | E::LoyaltyActivationLimit(_)
@@ -695,6 +695,10 @@ fn dispatch_combat_and_counters(
         E::PreventDamage(e) => {
             reads_only(s, &["prevention", "duration"])?;
             prevention::lower(cx, &e.prevention, required(name, &e.duration)?)
+        }
+        E::RedirectDamage(e) => {
+            reads_only(s, &["redirection", "duration"])?;
+            prevention::redirect(cx, &e.redirection, required(name, &e.duration)?)
         }
         _ => unreachable!("classified by effect_family"),
     }

@@ -426,7 +426,17 @@ impl Walk<'_, '_> {
                 // choice is offered (core `live_result`); a spell's own
                 // steps have no source permanent to act for. CR 701.17c: a
                 // mill's public cards need none, in a spell too.
-                if let SetExpr::LiveResult { step, zone, .. } = from {
+                if let SetExpr::DamageSources { filter } = from {
+                    // CR 609.7a: "a source of your choice".
+                    self.pred(filter)?;
+                    if !self.scan
+                        && (!chooser.is_you()
+                            || !damage_source_pred_valid(filter)
+                            || names_object(filter))
+                    {
+                        return unaudited("damage source choice");
+                    }
+                } else if let SetExpr::LiveResult { step, zone, .. } = from {
                     self.set(from)?;
                     // CR 701.17c: only the milling player picks among the
                     // cards their mill moved.
@@ -550,7 +560,8 @@ impl Walk<'_, '_> {
                 let result = if binding_attachment {
                     self.control_body(body, true)
                 } else {
-                    self.nested(body, true)
+                    let once = node.installs_for_chosen_object();
+                    self.nested_with(body, true, !once)
                 };
                 self.partition = outer;
                 if own {
@@ -899,7 +910,10 @@ impl Walk<'_, '_> {
         }
         if !matches!(
             from,
-            SetExpr::Matching { .. } | SetExpr::LiveResult { .. } | SetExpr::Union { .. }
+            SetExpr::Matching { .. }
+                | SetExpr::LiveResult { .. }
+                | SetExpr::Union { .. }
+                | SetExpr::DamageSources { .. }
         ) {
             return unaudited("choice needs a current public object set");
         }
@@ -909,7 +923,7 @@ impl Walk<'_, '_> {
             SetExpr::LiveResult {
                 zone: ResultZone::Battlefield,
                 ..
-            }
+            } | SetExpr::DamageSources { .. }
         ) && minimum == maximum
             && minimum.as_fixed() == Some(&Quantity::from(1))
         {

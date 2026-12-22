@@ -148,7 +148,7 @@ impl VerbDesc for Modify {
             } => walk.audit_combat_rules(affects, rules, until),
             Verb::InstallRule { rule, until } => walk.audit_installed_rule(rule, until),
             Verb::InstallReplacement { replacement, until } => {
-                walk.audit_installed_replacement(replacement, until)
+                return walk.audit_installed_replacement(replacement, until);
             }
             Verb::Attach { what, to } => {
                 // CR 400.7, 608.2b, 701.3: each operand independently
@@ -243,6 +243,9 @@ impl VerbDesc for Modify {
                     (_, ReplacementUses::Amount { .. }) => Capability::DamageBudgetPreventionV1,
                     _ => Capability::DamagePreventionV1,
                 });
+                if let Some(body) = &replacement.then {
+                    out.extend(node_capabilities(body));
+                }
             }
             Verb::Continuous {
                 what,
@@ -512,11 +515,14 @@ impl Walk<'_, '_> {
         &self,
         replacement: &Replacement,
         until: &Until,
-    ) -> Result<(), KirError> {
+    ) -> Result<Tiers, KirError> {
         if replacement.optional {
             return unaudited("optional installed replacement");
         }
         match (&replacement.event, &replacement.change, &replacement.uses) {
+            (ReplacedEvent::Damage(event), ..) => {
+                return self.audit_installed_damage(replacement, event, until);
+            }
             (ReplacedEvent::Move { .. }, ..) => self.audit_resolved_move(replacement, until),
             (ReplacedEvent::Destroy { object }, change, ReplacementUses::Next)
                 if change.regenerates() && replacement.then.is_none() =>
@@ -529,15 +535,9 @@ impl Walk<'_, '_> {
                     _ => unaudited("regeneration recipient"),
                 }
             }
-            (
-                ReplacedEvent::Damage(event),
-                EventChange::Prevent {
-                    amount: PreventionAmount::All,
-                },
-                uses,
-            ) => self.audit_resolved_prevention(event, uses, replacement.then.as_deref(), until),
             _ => unaudited("installed replacement"),
         }
+        .map(|()| Tiers::ALL)
     }
 
     fn audit_resolved_move(
@@ -1190,108 +1190,165 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// CR 615.1, 615.7, 611.2a: "prevent all [combat] damage that would be
-    /// dealt this turn", optionally only by announced or matching sources,
-    /// and "prevent the next N damage that would be dealt to [an announced
-    /// recipient] this turn". Matching sources are read when the damage
-    /// would be dealt (CR 609.7a); an announced source or recipient is bound
-    /// to the incarnation it named.
-    fn audit_resolved_prevention(
+    /// CR 609.7, 614.9, 615.1, 615.7, 615.8: "prevent all [combat] damage
+    /// that would be dealt this turn" by, to or involving some sources and
+    /// recipients, the next such damage or the next N of it, or "all damage
+    /// that would be dealt to those is dealt to this instead". Matching
+    /// sources and recipients are read when the damage would be dealt;
+    /// those it names keep the incarnation they had as it was created.
+    fn audit_installed_damage(
         &self,
+        replacement: &Replacement,
         event: &DamageEvent,
-        uses: &ReplacementUses,
-        then: Option<&Node>,
         until: &Until,
-    ) -> Result<(), KirError> {
+    ) -> Result<Tiers, KirError> {
+        let shape = || KirError::Unaudited("installed damage replacement".into());
         if *until != Until::EndOfTurn {
-            return unaudited("prevention duration");
+            return unaudited("installed damage replacement duration");
         }
-        if event.involving.is_some() {
-            return unaudited("prevention shape");
-        }
-        let to = event
-            .to
-            .as_ref()
-            .map(|to| to.announced().ok_or(to))
-            .transpose();
-        // CR 615.5: the follow-up may put counters on the shield's one
-        // announced recipient permanent.
-        if let Some(body) = then {
-            let recipient = match to {
-                Ok(Some(slot))
-                    if matches!(
-                        self.domain(slot)?,
-                        TargetDomain::BattlefieldPermanent
-                            | TargetDomain::ControlledBattlefieldPermanent
-                    ) =>
-                {
-                    vec![Ref::EventObject {
-                        role: EventObjectRole::Damaged,
-                    }]
-                }
-                _ => vec![],
-            };
-            if !prevention_follow_up_valid(body, &Ref::controller(self.env.context), &recipient) {
-                return unaudited("prevention follow-up");
-            }
-        }
-        let any_kind = matches!(event.kind, DamageKindFilter::All | DamageKindFilter::Combat);
-        let valid = match (uses, to, &event.by) {
-            (ReplacementUses::Each, Ok(None), None) => any_kind,
-            (
-                ReplacementUses::Each,
-                Err(EventRecipients {
-                    players: Some(players),
-                    permanents: None,
-                }),
-                None,
-            ) => {
-                any_kind
-                    && match players {
-                        PlayerExpr::EachPlayer => true,
-                        PlayerExpr::Is { who } => *who == Ref::controller(self.env.context),
-                        _ => false,
+        let has_body = replacement.then.is_some();
+        let one_source = event.by.as_ref().is_some_and(|by| by.named().is_some());
+        let shaped = match &replacement.change {
+            EventChange::Prevent {
+                amount: PreventionAmount::All,
+            } => {
+                (has_body || !event.each_source && !event.each_recipient)
+                    && match &replacement.uses {
+                        ReplacementUses::Each => true,
+                        // CR 615.8: "the next time" that one source would.
+                        ReplacementUses::Next => one_source,
+                        ReplacementUses::Amount { amount } => *amount > Quantity::zero(),
                     }
             }
-            (ReplacementUses::Each, Ok(None), Some(by)) => {
-                any_kind
-                    && match by.named() {
-                        Some((Ref::Target { slot }, []))
-                            if *by == Scope::one(Ref::Target { slot: *slot }) =>
-                        {
-                            self.creature_target(*slot)?
-                        }
-                        _ => {
-                            matches!(by, Scope::Matching { filter, member: None, zone: ZoneExpr::Battlefield }
-                            if !filter.0.is_empty()
-                                && damage_source_pred_valid(filter)
-                                && !names_object(filter))
-                        }
+            EventChange::Redirect { to } => {
+                !has_body
+                    && !event.each_source
+                    && !event.each_recipient
+                    && event.to.is_some()
+                    && match &replacement.uses {
+                        ReplacementUses::Each => true,
+                        ReplacementUses::Next => one_source,
+                        ReplacementUses::Amount { .. } => false,
                     }
-            }
-            // CR 615.7: the shield belongs to the chosen permanent or player.
-            // CR 120.1 governs whether the recipient can be dealt damage.
-            (ReplacementUses::Amount { amount }, Ok(Some(slot)), None) => {
-                event.kind == DamageKindFilter::All
-                    && *amount > Quantity::zero()
-                    && match self.domain(slot)? {
-                        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                            event.to.as_ref().is_some_and(|to| to.players.is_some())
-                        }
-                        TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent => {
-                            event.to.as_ref().is_some_and(|to| to.players.is_none())
-                        }
-                        _ => false,
+                    && match to {
+                        Ref::Controller { .. } | Ref::AttachedTo => true,
+                        to => self.damage_object(to, true)?,
                     }
             }
             _ => false,
         };
-        if valid {
-            Ok(())
-        } else {
-            unaudited("prevention shape")
+        if !shaped {
+            return Err(shape());
         }
+        if let Some(by) = &event.by
+            && !self.installed_damage_scope(by, false)?
+        {
+            return Err(shape());
+        }
+        if let Some(who) = &event.involving
+            && (event.by.is_some()
+                || event.to.is_some()
+                || !self.installed_damage_scope(who, false)?)
+        {
+            return Err(shape());
+        }
+        if let Some(to) = &event.to {
+            // CR 115.4: one announced player or permanent is both halves.
+            let announced = to.announced().filter(|_| to.players.is_some());
+            let players = match &to.players {
+                None | Some(PlayerExpr::EachPlayer) => true,
+                Some(PlayerExpr::Is {
+                    who: Ref::Target { slot },
+                }) => {
+                    announced == Some(*slot)
+                        || to.permanents.is_none()
+                            && matches!(
+                                self.domain(*slot)?,
+                                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+                            )
+                }
+                Some(PlayerExpr::Is { who }) => *who == Ref::controller(self.env.context),
+                _ => false,
+            };
+            let permanents = match &to.permanents {
+                None => to.players.is_some(),
+                Some(scope) => self.installed_damage_scope(scope, announced.is_some())?,
+            };
+            if !players || !permanents {
+                return Err(shape());
+            }
+        }
+        // CR 615.5, 615.12: the rest of the effect.
+        let Some(body) = &replacement.then else {
+            return Ok(Tiers::ALL);
+        };
+        crate::kir::tiers::validate_body(replacement, self.env.source_zone)
+            .map_err(KirError::Unaudited)?;
+        let event = replacement.body_event();
+        let env = Env {
+            context: Context::Triggered,
+            source_zone: self.env.source_zone,
+            targets: &[],
+            event: event.as_ref(),
+            in_combat: false,
+            linked_costs: &[],
+            linked_type: false,
+            aura: false,
+            granted: false,
+            announced_x: false,
+            divided: false,
+            single_cost_object: false,
+            exiles_graveyard_source: false,
+            chosen_counter_removal: false,
+        };
+        Ok(check(body, &env)?.tiers)
+    }
+
+    /// One object an installed damage effect names (CR 608.2h, 609.7a):
+    /// this permanent or its host, an announced permanent, the permanent
+    /// the event names or the source chosen as the effect was created.
+    /// `entity` also takes "any target".
+    fn damage_object(&self, what: &Ref, entity: bool) -> Result<bool, KirError> {
+        Ok(match what {
+            Ref::Source => {
+                self.env.context != Context::Spell
+                    && self.env.source_zone == FunctioningZone::Battlefield
+            }
+            Ref::AttachedTo | Ref::BoundVar { .. } => true,
+            Ref::Target { slot } => match self.domain(*slot)? {
+                TargetDomain::BattlefieldPermanent
+                | TargetDomain::ControlledBattlefieldPermanent => true,
+                TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => entity,
+                _ => false,
+            },
+            Ref::EventObject { role } => {
+                self.audit_continuous_event_object(*role)?;
+                true
+            }
+            _ => false,
+        })
+    }
+
+    fn installed_damage_scope(&self, scope: &Scope, entity: bool) -> Result<bool, KirError> {
+        let Scope::Matching {
+            filter,
+            member: None,
+            zone: ZoneExpr::Battlefield,
+        } = scope
+        else {
+            return Ok(false);
+        };
+        let rest = match scope.named() {
+            Some((what, rest)) => {
+                if !self.damage_object(what, entity)? {
+                    return Ok(false);
+                }
+                Pred(rest.to_vec())
+            }
+            None if filter.0.is_empty() => return Ok(false),
+            None => filter.clone(),
+        };
+        Ok(damage_source_pred_valid(&rest) && !names_object(&rest))
     }
 
     fn audit_combat_rules(
@@ -1471,6 +1528,8 @@ impl Walk<'_, '_> {
                         by: None,
                         to: None,
                         involving: None,
+                        each_source: false,
+                        each_recipient: false,
                         ..
                     },
             } => Ok(()),

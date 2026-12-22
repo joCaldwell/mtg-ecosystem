@@ -227,6 +227,7 @@ impl VerbDesc for Play {
                     SetExpr::Matching { .. }
                     | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
+                    | SetExpr::DamageSources { .. }
                     | SetExpr::TappedFor { .. }
                     | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,

@@ -241,6 +241,14 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             };
             return (prompt, "Choose", "No players");
         }
+        Some(Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::DamageSources { .. },
+                    ..
+                },
+            ..
+        }) => return ("Choose a source of damage", "Choose", "Choose none"),
         // CR 608.2c: what is chosen stays; the rest are acted on.
         Some(Node::Choose {
             chooser: ChoiceBy::Decision { .. },

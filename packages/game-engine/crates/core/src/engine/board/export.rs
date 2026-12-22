@@ -871,16 +871,14 @@ impl Export<'_> {
             let rows = players.iter().map(|player| self.player_row(*player));
             rows.flatten().collect()
         };
-        match (effect.kind.bound_objects(), &effect.kind) {
+        match (&*effect.kind.bound_objects(), &effect.kind) {
             // It names no card, only which ones may be played.
-            (EffectObjects::Each([]), Kind::PlayPermission { .. }) => {
-                players(&[effect.origin.controller])
-            }
-            (EffectObjects::Each(objects), _) => {
+            ([], Kind::PlayPermission { .. }) => players(&[effect.origin.controller]),
+            (objects, Kind::Continuous { .. }) => {
                 objects.iter().filter_map(|id| self.row(*id)).collect()
             }
-            (EffectObjects::One(object), _) => self.row(object).into_iter().collect(),
-            (EffectObjects::None, kind) => match kind {
+            (objects @ [_, ..], _) => objects.iter().filter_map(|id| self.row(*id)).collect(),
+            ([], kind) => match kind {
                 Kind::PlayerRestriction { players: named, .. }
                 | Kind::PlayerKeywords { players: named, .. }
                 | Kind::MaximumHandSize { players: named, .. } => players(named),
@@ -889,12 +887,15 @@ impl Export<'_> {
                 Kind::Replacement {
                     replacement, bound, ..
                 } => match &replacement.event {
-                    ReplacedEvent::Damage(event) if event.to.is_some() => {
-                        match damage_rules::bound_recipient(event, bound) {
-                            Some(TargetEntity::Player { player }) => players(&[player]),
-                            _ => players(&self.txn.live_players()),
-                        }
-                    }
+                    ReplacedEvent::Damage(event) => match &event.to {
+                        Some(mtg_contracts::kir::EventRecipients {
+                            players: Some(who), ..
+                        }) => match bound.recipient(who) {
+                            Some(player) => players(&[player]),
+                            None => players(&self.txn.live_players()),
+                        },
+                        _ => vec![At::Board],
+                    },
                     _ => vec![At::Board],
                 },
                 _ => vec![At::Board],

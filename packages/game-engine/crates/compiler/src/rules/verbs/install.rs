@@ -171,12 +171,7 @@ pub(super) fn prohibit(
                 return Err(step("prohibit", "prevent-damage:qualified"));
             }
             InstallableRule::DamageCantBePrevented {
-                event: DamageEvent {
-                    kind: prevention::damage_kind(x.kind),
-                    by: None,
-                    to: None,
-                    involving: None,
-                },
+                event: DamageEvent::new(prevention::damage_kind(x.kind)),
             }
         }
         // CR 101.2, 611.2c: "[players] can't cast spells this turn". The

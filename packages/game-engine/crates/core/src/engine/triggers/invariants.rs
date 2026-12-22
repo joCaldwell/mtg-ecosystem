@@ -1080,6 +1080,20 @@ fn validate_trigger_branch(
                         if player_in(expected, Some(*player), players))
                 && death_controller.is_none()
         }
+        // CR 615.13: an effect that prevents nothing raises no event.
+        TriggerEventWitness::DamagePrevented {
+            player,
+            amount,
+            controller_at_match,
+            ..
+        } => {
+            *controller_at_match == controller
+                && *amount > Quantity::zero()
+                && txn.state.rules.original_seating.contains(player)
+                && matches!(pattern, EventPattern::DamagePrevented { recipient: Some(who), .. }
+                    if player_in(who, Some(*player), players))
+                && death_controller.is_none()
+        }
         TriggerEventWitness::Discarded {
             player,
             movement,
@@ -1892,6 +1906,9 @@ fn validate_trigger_occurrence<'a>(
             change.counter.clone(),
             *ordinal,
         )),
+        TriggerEventWitness::DamagePrevented { ordinal, .. } => {
+            Some(TriggerSubject::Prevention(*ordinal))
+        }
         _ => match witness.block_pair() {
             Some(pair) => Some(TriggerSubject::BlockPair(pair)),
             None => subject.map(TriggerSubject::Object),

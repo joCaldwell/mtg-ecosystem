@@ -43,6 +43,11 @@ impl Walk<'_, '_> {
             Amount::Var {
                 of: Ref::AnnouncedX,
             } => Ok(()),
+            // CR 608.2h, 615.5: the amount of the event the ability or body
+            // reads; the scope proves that the event has one.
+            Amount::Var {
+                of: Ref::EventAmount,
+            } if self.env.event.is_some() => Ok(()),
             // A control step's numeric projection is local to this sequence.
             Amount::Var {
                 of:

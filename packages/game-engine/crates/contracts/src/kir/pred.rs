@@ -630,6 +630,14 @@ pub enum SetExpr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         except: Option<u32>,
     },
+    /// CR 609.7a: the sources of damage a player may choose from, each with
+    /// `filter`'s properties (CR 609.7b): permanents, spells on the stack,
+    /// objects that an object on the stack or a waiting effect or trigger
+    /// refers to, and face-up objects in the command zone.
+    DamageSources {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
     /// Characteristic reads of the actual publicly moved cards (CR 608.2h).
     /// Only count and existence readers accept this set.
     Result {

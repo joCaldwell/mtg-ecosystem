@@ -220,6 +220,20 @@ fn began_since(turn: &TurnState, from: Option<(usize, TurnStep)>, step: TurnStep
         })
 }
 
+/// CR 609.7a: what each waiting delayed trigger refers to: its source, as
+/// last known, and the objects it was created about.
+pub(super) fn named_objects(
+    txn: &RulesTxn,
+) -> impl Iterator<Item = (ObjectId, Option<&ObjectBefore>)> {
+    let rows = keyed_rows(&txn.state.rules.resolution_triggers);
+    let waiting = rows.filter(|(_, row)| !row.retired).map(|(_, row)| row);
+    waiting.flat_map(|row| {
+        let source = row.facts().map(|facts| (facts.object, Some(facts)));
+        let members = row.capture.iter().flat_map(Capture::members);
+        members.map(|id| (*id, None)).chain(source)
+    })
+}
+
 impl ResolutionTrigger {
     fn facts(&self) -> Option<&ObjectBefore> {
         match &self.origin {

@@ -176,7 +176,7 @@ pub enum EventChange {
     Nothing,
     /// CR 615.1, 615.10: some or all of the damage isn't dealt.
     Prevent { amount: PreventionAmount },
-    /// CR 614.9: the whole event is dealt to the source or its attached host.
+    /// CR 614.9: the whole event is dealt to this permanent or player instead.
     Redirect { to: Ref },
     /// CR 614.1a, 614.6: the object goes somewhere else.
     Destination {
@@ -214,7 +214,8 @@ pub enum ReplacementUses {
     /// CR 614.3: every matching event while the effect lasts.
     #[default]
     Each,
-    /// CR 701.19a: the next matching event only.
+    /// CR 615.8, 701.19a: the next matching event only. Simultaneous damage
+    /// is one event.
     Next,
     /// CR 615.7: until it has prevented this much damage.
     Amount { amount: Quantity },
@@ -262,6 +263,7 @@ impl Replacement {
             (ReplacedEvent::DrawCard { player, .. }, _) => Some(EventPattern::Draws {
                 player: player.clone(),
             }),
+            (ReplacedEvent::Damage(event), EventChange::Prevent { .. }) => Some(event.prevented()),
             (
                 ReplacedEvent::Move {
                     object,
@@ -296,9 +298,10 @@ impl Replacement {
         }
     }
 
-    /// CR 608.2h, 611.2c: the objects and players the watched event names by
-    /// identity, each once, which an installed effect binds as it is
-    /// created. What the replaced event supplies is never among them.
+    /// CR 608.2h, 611.2c: the objects and players the watched event and a
+    /// redirection's recipient name by identity, each once, which an
+    /// installed effect binds as it is created. What the replaced event
+    /// supplies is never among them.
     pub fn named(&self) -> Vec<Ref> {
         let player = match &self.event {
             ReplacedEvent::Damage(DamageEvent { to: Some(on), .. })
@@ -320,6 +323,11 @@ impl Replacement {
             && !named.contains(who)
         {
             named.push(*who);
+        }
+        if let EventChange::Redirect { to } = &self.change
+            && !named.contains(to)
+        {
+            named.push(*to);
         }
         named
     }

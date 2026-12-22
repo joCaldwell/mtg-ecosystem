@@ -47,7 +47,8 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
         }),
         ast::ObjectRef::It(_)
         | ast::ObjectRef::That(_)
-        | ast::ObjectRef::ReplacementEventObject(_) => referent::resolve(cx, object),
+        | ast::ObjectRef::ReplacementEventObject(_)
+        | ast::ObjectRef::PreventionEventObject(_) => referent::resolve(cx, object),
         // CR 601.2h, 602.2b: the one object the invocation's cost acted on,
         // a spell's additional cost or an ability's, as the account linked
         // it; the checker admits it only where the cost records exactly one

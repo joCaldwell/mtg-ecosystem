@@ -187,8 +187,11 @@ fn carry_spell_changes(
         .effects
         .iter()
         .enumerate()
-        .filter(|(_, effect)| {
-            matches!(&effect.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&spell))
+        .filter(|(_, effect)| match &effect.kind {
+            ResolvedEffectKind::Continuous { targets, .. } => targets.contains(&spell),
+            // CR 609.7a: so does an effect on a chosen source of damage.
+            ResolvedEffectKind::Replacement { bound, .. } => bound.objects().contains(&spell),
+            _ => false,
         })
         .map(|(index, _)| index)
         .collect();
@@ -199,6 +202,15 @@ fn carry_spell_changes(
     let handles = txn.capture_trigger_source_handles(permanent)?;
     for index in carried {
         let effect = &mut txn.rules_mut().effects[index];
+        if let ResolvedEffectKind::Replacement { bound, .. } = &mut effect.kind {
+            let members = bound.objects();
+            if bound.carry(spell, permanent) {
+                let each = effect.target_handles.chunks_mut(handles.len());
+                for (_, kept) in members.iter().zip(each).filter(|(id, _)| **id == spell) {
+                    kept.clone_from_slice(&handles);
+                }
+            }
+        }
         if let ResolvedEffectKind::Continuous {
             targets, changes, ..
         } = &mut effect.kind
@@ -941,24 +953,19 @@ fn resolved_effect(
             return Err("a replacement's body creates no lasting effect".into());
         }
     };
-    let target_handles = match kind.bound_objects() {
-        EffectObjects::Each(targets) => {
-            let capacity = txn.event_group_limit();
-            if targets.len() > capacity {
-                return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
-                    capacity,
-                    requested: targets.len(),
-                }));
-            }
-            let mut handles = Vec::new();
-            for target in targets {
-                handles.extend(txn.capture_trigger_source_handles(*target)?);
-            }
-            handles
-        }
-        EffectObjects::One(target) => txn.capture_trigger_source_handles(target)?,
-        EffectObjects::None => vec![],
-    };
+    let targets = kind.bound_objects();
+    let capacity = txn.event_group_limit();
+    if targets.len() > capacity {
+        return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
+            capacity,
+            requested: targets.len(),
+        }));
+    }
+    let mut target_handles = Vec::new();
+    for target in targets.iter() {
+        target_handles.extend(txn.capture_trigger_source_handles(*target)?);
+    }
+    drop(targets);
     let entry = txn.entry(frame.stack_id)?;
     let granted = entry.kind.granted_origin();
     let source_key = entry.program_key()?;

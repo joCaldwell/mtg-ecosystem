@@ -553,9 +553,6 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             ..
         } = &s.effect
             && let Some(body) = &replacement.then
-            // CR 615.5: a prevention's body is one of the fixed forms the
-            // damage rules admit themselves.
-            && !matches!(replacement.event, ReplacedEvent::Damage(_))
         {
             add(
                 &SpellProgram::body(Node::clone(body), 0),

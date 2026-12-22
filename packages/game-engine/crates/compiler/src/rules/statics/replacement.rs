@@ -62,7 +62,6 @@ pub(super) fn damage_replacement(
             event.source.as_deref(),
             event.to.as_deref(),
             None,
-            false,
         )?),
         EventChange::Amount { change },
     ))
@@ -262,7 +261,7 @@ pub(super) fn quantity_replacement(
         E::PutCounters(e) => {
             let by = e.by.as_deref().map(watched).transpose();
             let by = by.map_err(|_: Failure| reject("by"))?;
-            let on = event_recipients(&e.on, false).map_err(|_| reject("on"))?;
+            let on = event_recipients(&e.on).map_err(|_| reject("on"))?;
             // CR 614.12: a rule about its own source would also see that
             // source enter, which no entry reads.
             if matches!(&on.permanents, Some(scope) if scope.filter().is_none()) {
@@ -289,7 +288,7 @@ pub(super) fn quantity_replacement(
     };
     if let Some(sentences) = body {
         plain_steps(sentences).ok_or_else(|| reject("replace"))?;
-        replacement = with_body(replacement, sentences, site)?;
+        replacement = with_body(replacement, sentences, site.block, site.vars, false)?;
     }
     Ok(rule(
         FunctioningZone::Battlefield,

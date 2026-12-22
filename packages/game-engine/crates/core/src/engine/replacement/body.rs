@@ -143,43 +143,86 @@ pub(in crate::engine) fn of_effect(
     }))
 }
 
+/// One event a prevention's body reads: the simultaneous hits one effect
+/// applied to, or those from one source or to one recipient.
+struct Prevented<'a> {
+    effect: EffectKey,
+    hits: Vec<(&'a effects::PreparedDamage, DamageRecipient)>,
+    amount: Quantity,
+}
+
 /// CR 615.5, 615.13: the bodies of the prevention effects applied to one
-/// damage event, each once with all the damage it prevented there, in the
-/// order the effects were applied (CR 616.1). Read before the event uses the
-/// effects up.
+/// damage event, each once for each event it reads, with all the damage
+/// prevented there, in the order the effects were applied (CR 616.1). CR
+/// 615.12: one that could prevent nothing still does what else it says.
+/// Read before the event uses the effects up.
 pub(in crate::engine) fn damage_bodies(
     txn: &RulesTxn,
     group: &effects::DamageGroup,
 ) -> Result<Vec<StackInstance>, String> {
-    let mut totals: Vec<(EffectKey, Quantity)> = Vec::new();
-    for a in group
-        .applications
-        .iter()
-        .filter(|a| a.prevented > Quantity::zero())
-    {
-        match totals.iter_mut().find(|(effect, _)| *effect == a.effect) {
-            Some((_, prevented)) => prevented.add(&a.prevented),
-            None => totals.push((a.effect, a.prevented.clone())),
+    let mut events: Vec<Prevented> = Vec::new();
+    for (hit, to, a) in group.received() {
+        let key = ReplacementKey::Effect { effect: a.effect };
+        let Some(applied) = applied_replacement(txn, &key)? else {
+            continue;
+        };
+        let ReplacedEvent::Damage(event) = &applied.replacement.event else {
+            continue;
+        };
+        if applied.replacement.then.is_none() {
+            continue;
+        }
+        let same = |of: &Prevented| {
+            of.effect == a.effect
+                && of.hits.iter().all(|(other, recipient)| {
+                    (!event.each_source || other.source.object == hit.source.object)
+                        && (!event.each_recipient || *recipient == to)
+                })
+        };
+        match events.iter_mut().find(|of| same(of)) {
+            Some(of) => {
+                of.hits.push((hit, to));
+                of.amount.add(&a.prevented);
+            }
+            None => events.push(Prevented {
+                effect: a.effect,
+                hits: vec![(hit, to)],
+                amount: a.prevented.clone(),
+            }),
         }
     }
     let mut bodies = Vec::new();
-    for (effect, prevented) in totals {
+    for Prevented {
+        effect,
+        hits,
+        amount,
+    } in events
+    {
+        let (hit, to) = hits[0];
+        let one_source = (hits.iter()).all(|(other, _)| other.source.object == hit.source.object);
+        let one_recipient = hits.iter().all(|(_, other)| *other == to);
+        let mut objects = vec![];
+        let mut player = None;
+        if one_source {
+            let facts = txn.damage_source_appearance(hit)?;
+            objects.push((EventObjectRole::DealtDamage, facts));
+        }
+        match to {
+            _ if !one_recipient => {}
+            DamageRecipient::Player { player: id } => {
+                player = Some((EventPlayerRole::DamagedPlayer, id));
+            }
+            DamageRecipient::Permanent { object } => {
+                let facts = txn.current_source_facts(object)?;
+                objects.push((EventObjectRole::Damaged, facts));
+            }
+        }
         let key = ReplacementKey::Effect { effect };
-        bodies.extend(of_effect(txn, &key, vec![], |applied| {
-            let recipient = match (&applied.replacement.event, applied.bound) {
-                (ReplacedEvent::Damage(event), Some(bound)) => {
-                    match damage_rules::bound_recipient(event, bound) {
-                        Some(TargetEntity::Object { object }) => Some(object),
-                        _ => None,
-                    }
-                }
-                _ => Some(applied.source),
-            };
-            let facts = recipient.and_then(|object| txn.current_source_facts(object).ok());
+        bodies.extend(of_effect(txn, &key, vec![], |_| {
             Ok(triggers::EventBinding::replaced(
-                None,
-                facts.map(|facts| (EventObjectRole::Damaged, facts)),
-                Some(prevented),
+                player,
+                objects,
+                Some(amount),
             ))
         })?);
     }

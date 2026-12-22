@@ -814,26 +814,25 @@ fn player_action_text(
     }
 }
 
+/// What else a prevention does, as sentences after its own.
 fn prevention_followup(
     after: Option<&Node>,
-    has_to_object: bool,
+    source: &str,
     viewer: PlayerId,
     controller: PlayerId,
-) -> Option<String> {
+) -> String {
     let Some(body) = after else {
-        return Some(String::new());
+        return String::new();
     };
     let steps: &[Node] = match body {
         Node::Seq(seq) => seq.as_slice(),
         single => std::slice::from_ref(single),
     };
-    if steps.is_empty() {
-        return None;
-    }
+    let more = || format!(". Then it does what {source} says");
     let mut phrases = Vec::new();
     for step in steps {
         let Node::Do(verb) = step else {
-            return None;
+            return more();
         };
         match verb {
             Verb::GainLife { player, amount }
@@ -859,7 +858,7 @@ fn prevention_followup(
                     player_name(viewer, controller)
                 ));
             }
-            Verb::PutCounters { parts } if parts.len() == 1 && has_to_object => {
+            Verb::PutCounters { parts } if parts.len() == 1 => {
                 let p = &parts[0];
                 if !matches!(
                     p.on,
@@ -874,17 +873,17 @@ fn prevention_followup(
                         of: Ref::EventAmount
                     }
                 ) {
-                    return None;
+                    return more();
                 }
                 phrases.push(format!(
                     "Put that many {} counters on it",
                     counter_kind_label(&p.counter)
                 ));
             }
-            _ => return None,
+            _ => return more(),
         }
     }
-    Some(format!(". {}", phrases.join(". ")))
+    format!(". {}", phrases.join(". "))
 }
 
 fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
@@ -1214,7 +1213,7 @@ fn change_text(
 }
 
 /// Display name of an object for a specific viewer (matches `live-faces.ts` `faceOf`).
-pub(in crate::engine) fn viewer_object_name(
+pub(in crate::engine) fn viewer_one_target(
     txn: &RulesTxn,
     viewer: PlayerId,
     object_id: ObjectId,
@@ -1351,7 +1350,7 @@ pub(in crate::engine) fn effect_source_name(
                 || (copied.is_none() && physical_oid != oracle_id);
             !is_named_apart
         };
-        if same_card && let Some(name) = viewer_object_name(txn, viewer, obj_id) {
+        if same_card && let Some(name) = viewer_one_target(txn, viewer, obj_id) {
             return name;
         }
     }
@@ -1414,7 +1413,7 @@ where
         .all(|(id, _)| txn.current(*id).is_ok_and(|o| o.zone == Zone::Battlefield));
     let noun = if all_bf { "permanents" } else { "cards" };
     let affects = if members.len() == 1 {
-        viewer_object_name(txn, viewer, members[0].0)
+        viewer_one_target(txn, viewer, members[0].0)
     } else if !members.is_empty() {
         Some(format!("{} {noun}", members.len()))
     } else {
@@ -1471,10 +1470,12 @@ where
     let recipient_obj: Option<ObjectId> = match &effect.kind {
         ResolvedEffectKind::Replacement {
             replacement, bound, ..
-        } if !matches!(replacement.event, ReplacedEvent::Damage(_)) => match bound.objects() {
-            EffectObjects::One(target) => Some(target),
-            _ => None,
-        },
+        } if !matches!(replacement.event, ReplacedEvent::Damage(_)) => {
+            match bound.objects().as_slice() {
+                [target] => Some(*target),
+                _ => None,
+            }
+        }
         ResolvedEffectKind::ActivationProhibition { target, .. }
         | ResolvedEffectKind::UntapSkip { target, .. }
         | ResolvedEffectKind::Copy { target, .. } => Some(*target),
@@ -1484,7 +1485,7 @@ where
         } => Some(*target),
         _ => None,
     };
-    let recipient_name = recipient_obj.and_then(|id| viewer_object_name(txn, viewer, id));
+    let recipient_name = recipient_obj.and_then(|id| viewer_one_target(txn, viewer, id));
 
     let duration = {
         let turn = effect.duration.turn;
@@ -1539,7 +1540,7 @@ where
     let one_target = |id: ObjectId| -> Result<(Vec<O>, Option<String>), String> {
         let (cur_id, h) = target_view(id)?;
         Ok(match cur_id {
-            Some(oid) => (vec![h], viewer_object_name(txn, viewer, oid)),
+            Some(oid) => (vec![h], viewer_one_target(txn, viewer, oid)),
             None => (vec![], None),
         })
     };
@@ -1558,7 +1559,7 @@ where
             ) => {
                 mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Accent);
                 text = "Regeneration shield".into();
-                if let EffectObjects::One(target) = bound.objects() {
+                if let Some(target) = effect.kind.shields() {
                     (cards, affects) = one_target(target)?;
                 }
             }
@@ -1576,15 +1577,15 @@ where
                 let noun = |filter: &Pred| {
                     noun_phrase(filter, NounBase::Permanents, Some(viewer), controller)
                 };
-                match bound.objects() {
-                    EffectObjects::One(target) => {
-                        let mut rows = set_views(std::slice::from_ref(&target))?;
+                match bound.objects().as_slice() {
+                    [target] if object.named().is_some_and(|(_, rest)| rest.is_empty()) => {
+                        let mut rows = set_views(std::slice::from_ref(target))?;
                         if let Some((_, Some(oid), h)) = rows.pop() {
                             cards = vec![h];
-                            affects = viewer_object_name(txn, viewer, oid);
+                            affects = viewer_one_target(txn, viewer, oid);
                         }
                     }
-                    EffectObjects::Each(objects) => {
+                    objects @ [_, ..] => {
                         let rows = set_views(objects)?;
                         cards = rows
                             .into_iter()
@@ -1595,70 +1596,103 @@ where
                             .and_then(|(_, rest)| noun(&Pred(rest.to_vec())))
                             .map(|n| format!("{n} dealt damage this way"));
                     }
-                    EffectObjects::None => {
+                    [] => {
                         affects = object.filter().and_then(|filter| noun(&filter));
                         table = true;
                     }
                 }
             }
-            (ReplacedEvent::Damage(event), EventChange::Prevent { .. }) => {
-                kind = VisibleEffectKind::PreventDamage;
-                mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good);
-                let by_phrase: Option<Option<String>> = match &event.by {
-                    None => Some(None),
-                    Some(by) => match (by.named().and_then(|(of, _)| bound.get(of)), by) {
-                        (
-                            Some(replacement::Bound::One {
-                                entity: TargetEntity::Object { object },
-                            }),
-                            _,
-                        ) => {
-                            let (cur, _) = target_view(*object)?;
-                            cur.and_then(|id| viewer_object_name(txn, viewer, id))
-                                .map(Some)
+            (
+                ReplacedEvent::Damage(event),
+                change @ (EventChange::Prevent { .. } | EventChange::Redirect { .. }),
+            ) => {
+                // The one object `scope` names, or the noun for what it describes.
+                let described = |scope: &Scope, base: NounBase| match scope.named() {
+                    Some((of, _)) => match bound.get(of) {
+                        Some(replacement::Bound::One {
+                            entity: TargetEntity::Object { object },
+                        }) => one_target(*object),
+                        Some(replacement::Bound::Objects { objects }) if !objects.is_empty() => {
+                            one_target(objects[0])
                         }
-                        (None, Scope::Matching { filter, .. }) => {
-                            noun_phrase(filter, NounBase::Sources, Some(viewer), controller)
-                                .map(Some)
-                        }
-                        _ => None,
+                        _ => Ok((vec![], None)),
                     },
+                    None => {
+                        let filter = scope.filter();
+                        let noun =
+                            filter.and_then(|f| noun_phrase(&f, base, Some(viewer), controller));
+                        Ok((vec![], noun))
+                    }
                 };
-                let to = damage_rules::bound_recipient(event, bound);
-                let to_object = matches!(to, Some(TargetEntity::Object { .. }));
-                let followup =
-                    prevention_followup(replacement.then.as_deref(), to_object, viewer, controller);
-                let built = by_phrase.zip(followup).map(|(by, after)| {
-                    let amount = match remaining {
-                        Some(left) => format!("the next {left}"),
-                        None => "all".into(),
-                    };
-                    let by = by.map(|by| format!(" dealt by {by}")).unwrap_or_default();
-                    let kind = damage_kind_prefix(event.kind);
-                    format!("Prevent {amount} {kind}damage{by}{after}")
-                });
-                match (built, to) {
-                    (Some(built), Some(TargetEntity::Object { object })) => {
-                        text = built;
-                        (cards, affects) = one_target(object)?;
+                let by = match &event.by {
+                    None => Some(String::new()),
+                    Some(by) => {
+                        (described(by, NounBase::Sources)?.1).map(|by| format!(" dealt by {by}"))
                     }
-                    (Some(built), Some(TargetEntity::Player { player })) => {
-                        text = built;
-                        players = vec![player];
-                        affects = Some(player_list(viewer, &players));
+                };
+                let mut on = vec![];
+                match (&event.to, &event.involving) {
+                    (Some(to), _) => {
+                        if let Some(who) = &to.players
+                            && !(to.announced().is_some() && bound.recipient(who).is_none())
+                        {
+                            players = match bound.recipient(who) {
+                                Some(player) => vec![player],
+                                None => txn.live_players(),
+                            };
+                            players.sort_unstable();
+                            on.push(player_list(viewer, &players));
+                        }
+                        if let Some(scope) = &to.permanents {
+                            let (named, noun) = described(scope, NounBase::Permanents)?;
+                            cards = named;
+                            on.extend(noun);
+                        }
                     }
-                    (Some(built), None) if event.to.is_some() => {
-                        text = built;
-                        players = txn.live_players();
-                        players.sort_unstable();
-                        affects = Some(player_list(viewer, &players));
+                    (None, Some(scope)) => {
+                        let (named, noun) = described(scope, NounBase::Permanents)?;
+                        cards = named;
+                        on.extend(noun);
                     }
-                    (Some(built), None) => {
-                        text = built;
-                        affects = Some("everyone".into());
+                    (None, None) => {
+                        on.push("everyone".into());
                         table = true;
                     }
-                    (None, _) => text = fallback("Prevention", &source_name),
+                }
+                affects = (!on.is_empty()).then(|| on.join(" and "));
+                let next = replacement.uses == mtg_contracts::kir::ReplacementUses::Next;
+                let mut of = damage_kind_prefix(event.kind).to_string() + "damage";
+                if event.involving.is_some() {
+                    of += " dealt to and dealt by it";
+                }
+                if let EventChange::Redirect { to } = change {
+                    mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Accent);
+                    let to = match damage_rules::bound_destination(to, bound) {
+                        Some(DamageRecipient::Player { player }) => {
+                            Some(player_name(viewer, player))
+                        }
+                        Some(DamageRecipient::Permanent { object }) => one_target(object)?.1,
+                        None => None,
+                    };
+                    let the = if next { "the next " } else { "" };
+                    text = by.zip(to).map_or_else(
+                        || fallback("Redirection", &source_name),
+                        |(by, to)| capital(&format!("{the}{of}{by} is dealt to {to} instead")),
+                    );
+                } else {
+                    kind = VisibleEffectKind::PreventDamage;
+                    mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Good);
+                    let amount = match remaining {
+                        Some(left) => format!("the next {left}"),
+                        None if next => "the next".into(),
+                        None => "all".into(),
+                    };
+                    let then = replacement.then.as_deref();
+                    let after = prevention_followup(then, &source_name, viewer, controller);
+                    text = by.map_or_else(
+                        || fallback("Prevention", &source_name),
+                        |by| format!("Prevent {amount} {of}{by}{after}"),
+                    );
                 }
             }
             _ => {
@@ -1750,7 +1784,7 @@ where
             cards = live_members.iter().map(|(_, h)| h.clone()).collect();
             let target_names: Vec<Option<String>> = ordered
                 .iter()
-                .map(|(_, cur, _)| cur.and_then(|id| viewer_object_name(txn, viewer, id)))
+                .map(|(_, cur, _)| cur.and_then(|id| viewer_one_target(txn, viewer, id)))
                 .collect();
             let plural = cards.len() > 1;
             // CR 113.10: the one quote the creating step printed, for a seat
@@ -1784,7 +1818,7 @@ where
                 _ => fallback("Effect", &source_name),
             };
             affects = if live_members.len() == 1 {
-                viewer_object_name(txn, viewer, live_members[0].0)
+                viewer_one_target(txn, viewer, live_members[0].0)
             } else if !live_members.is_empty() {
                 Some(format!("{} permanents", live_members.len()))
             } else {
@@ -2035,7 +2069,7 @@ where
                                 if object_hidden(txn, viewer, *id) {
                                     None
                                 } else {
-                                    viewer_object_name(txn, viewer, *id)
+                                    viewer_one_target(txn, viewer, *id)
                                 }
                             })
                             .collect()
@@ -2231,7 +2265,7 @@ fn compute_unmet_keywords<O: Clone + PartialEq>(
             } else if on.len() == 1 {
                 format!(
                     "{}: {text}",
-                    viewer_object_name(txn, viewer, on[0].0).unwrap_or_default()
+                    viewer_one_target(txn, viewer, on[0].0).unwrap_or_default()
                 )
             } else {
                 format!("{} permanents: {text}", on.len())

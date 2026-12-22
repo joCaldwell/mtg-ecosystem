@@ -130,7 +130,7 @@ impl OperandClass {
     pub fn set(set: &SetExpr) -> Option<Self> {
         match set {
             SetExpr::One { object } => Self::reference(object),
-            SetExpr::Matching { .. } => Some(Self::Measure),
+            SetExpr::Matching { .. } | SetExpr::DamageSources { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
             SetExpr::EventMembers { .. } => Some(Self::EventObject),

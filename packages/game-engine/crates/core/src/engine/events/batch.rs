@@ -494,13 +494,7 @@ fn facts(
                 {
                     stack.insert(effect.origin.stack_id);
                 }
-                match effect.kind.footprint_objects() {
-                    EffectObjects::Each(targets) => objects.extend(targets),
-                    EffectObjects::One(target) => {
-                        objects.insert(target);
-                    }
-                    EffectObjects::None => {}
-                }
+                objects.extend(effect.kind.footprint_objects().iter());
             }
             ProposedEvent::Damage { .. } | ProposedEvent::CleanupEffects => {
                 if let ProposedEvent::Damage { group } = event {

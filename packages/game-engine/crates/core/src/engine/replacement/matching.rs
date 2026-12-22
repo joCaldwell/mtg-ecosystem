@@ -146,8 +146,6 @@ pub(in crate::engine) struct AppliedReplacement<'a> {
     pub(in crate::engine) source_facts: Option<&'a ObjectBefore>,
     pub(in crate::engine) values: Option<copiable_identity::ValuesKey>,
     pub(in crate::engine) source_block: u32,
-    /// What an installed effect's names meant.
-    pub(in crate::engine) bound: Option<&'a Bindings>,
 }
 
 /// The effect `key` names in the state it applied to; none for a game rule
@@ -161,7 +159,7 @@ pub(in crate::engine) fn applied_replacement<'t>(
             effect: EffectKey::Resolved { id },
         } => {
             let installed = installed_replacements(txn).find(|(effect, ..)| effect.id == *id);
-            Ok(installed.map(|(effect, replacement, bound)| {
+            Ok(installed.map(|(effect, replacement, _)| {
                 let origin = &effect.origin;
                 AppliedReplacement {
                     replacement,
@@ -170,7 +168,6 @@ pub(in crate::engine) fn applied_replacement<'t>(
                     source_facts: origin.source_facts.as_deref(),
                     values: Some(origin.face_key()),
                     source_block: origin.source_block,
-                    bound: Some(bound),
                 }
             }))
         }
@@ -203,7 +200,6 @@ pub(in crate::engine) fn applied_replacement<'t>(
                     .and_then(|labels| labels.statics.get(index))
                     .copied()
                     .unwrap_or(0),
-                bound: None,
             }))
         }
         _ => Ok(None),

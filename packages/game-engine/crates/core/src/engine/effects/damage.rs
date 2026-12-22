@@ -510,7 +510,10 @@ fn damage_application(
                 .ok_or("missing resolved effect")?;
             match &effect.kind {
                 ResolvedEffectKind::Replacement { .. } => {
-                    txn.resolved_prevention_application(tx, d, effect)?
+                    let (after, prevented, recipient) =
+                        txn.installed_damage_application(tx, d, effect)?;
+                    recipient_after = recipient;
+                    (after, prevented)
                 }
 
                 kind if kind.protects_player(&d.recipient) => (Quantity::zero(), d.amount.clone()),
@@ -874,26 +877,15 @@ fn apply_effect_event(
                 }
                 StackKind::Replacement { .. } => false,
             };
-            let valid_target_handles = match effect.kind.bound_objects() {
-                EffectObjects::Each(targets) => {
-                    targets.len() <= txn.event_group_limit()
-                        && effect.target_handles.len() == targets.len() * 4
-                        && targets.iter().enumerate().all(|(i, o)| {
-                            (0..4).all(|v| {
-                                txn.object_handle_id(PlayerId(v), *o)
-                                    == Ok(&effect.target_handles[i * 4 + v as usize])
-                            })
-                        })
-                }
-                EffectObjects::One(target) => {
-                    effect.target_handles.len() == 4
-                        && (0..4).all(|v| {
-                            txn.object_handle_id(PlayerId(v), target)
-                                == Ok(&effect.target_handles[v as usize])
-                        })
-                }
-                EffectObjects::None => effect.target_handles.is_empty(),
-            };
+            let targets = effect.kind.bound_objects();
+            let valid_target_handles = targets.len() <= txn.event_group_limit()
+                && effect.target_handles.len() == targets.len() * 4
+                && targets.iter().enumerate().all(|(i, o)| {
+                    (0..4).all(|v| {
+                        txn.object_handle_id(PlayerId(v), *o)
+                            == Ok(&effect.target_handles[i * 4 + v as usize])
+                    })
+                });
             if !produced || !valid || !valid_handles || !valid_target_handles {
                 return Err("invalid continuous effect facts".into());
             }

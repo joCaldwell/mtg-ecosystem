@@ -74,6 +74,9 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
             return Err(tag("phase"));
         }
         N::Trigger(trigger) if !admitted_trigger(trigger) => return Err(tag("trigger")),
+        // CR 615.5: only a prevention's follow-up asks whether it prevented any.
+        N::Condition(ast::Condition::DamagePrevented(_)) if path.contains("/prevention/after/") => {
+        }
         N::Condition(condition) if !admitted_condition(condition) => {
             return Err(tag("condition"));
         }
@@ -239,6 +242,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::PlayerRule(_)
                 | E::PlayerGainAbilities(_)
                 | E::PreventDamage(_)
+                | E::RedirectDamage(_)
                 | E::Prohibit(_)
                 | E::MultiplyPt(_)
                 | E::Pump(_)
@@ -446,6 +450,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Draws(_)
                 | T::Enters(_)
                 | T::FirstEachTurn(_)
+                | T::DamageToPlayerPrevented(_)
                 | T::GainsLife(_)
                 | T::IsAttacked(_)
                 | T::IsDealtDamage(_)

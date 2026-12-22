@@ -9,7 +9,7 @@ pub(super) fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility
         ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
             FunctioningZone::Battlefield,
             StaticRule::DamageCantBePrevented {
-                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, false)?,
+                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None)?,
             },
             None,
         ),

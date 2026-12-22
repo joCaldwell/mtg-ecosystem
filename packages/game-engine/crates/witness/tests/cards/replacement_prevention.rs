@@ -173,3 +173,113 @@ fn a_prevention_follow_up_interrupts_a_payment() {
     exec(&mut g, "concede 1; restore; recover; pick 0; req; recover");
     check(&g, "live 1=n; life 0=44; stack=0");
 }
+
+/// CR 609.7, 614.9, 615.5, 615.8, 615.12-13: preventions and redirections created for the turn,
+/// with a chosen source and what else they do, also when the damage can't be prevented.
+#[test]
+fn created_preventions_and_redirections_do_the_rest_of_their_effect() {
+    const NANTUKO: &str = record!("0951b529-646c-4dfd-88ad-84ee117ce722");
+    const MAZE: &str = record!("38a12bd7-4394-44a8-91a0-6a4ff7fa4f71");
+    const GRACE: &str = record!("50ddbea3-7ef4-4f6a-83c9-0c3ea1dfa3c9");
+    const GIDEON: &str = record!("51eae7ff-fed9-4afe-8053-7690379449dd");
+    const KOR_CHANT: &str = record!("5b3f6817-5d7a-4d83-ad1d-df75b4e1970b");
+    const PAY_NO_HEED: &str = record!("71da5acb-78bc-453a-ae28-d22faa5a4e43");
+    const SQUIRE: &str = record!("7d079c78-b2a9-444f-ab54-c61c041baa6d");
+    const SWANS: &str = record!("b187aeeb-5cf5-4b73-a3ef-f39188d2ba33");
+    const INKSHIELD: &str = record!("da93264e-4e04-401a-9809-e4e1056cf604");
+    const PALM: &str = record!("dc5dffc8-fac5-4956-bac4-1ad2cc16f6be");
+    const CHAINWHIRLER: &str = record!("0342b085-be20-475a-bc38-59b9cb6012e8");
+    run_cases(&[
+        (
+            "Phantom Nantuko trades a counter for a whole hit",
+            &[NANTUKO],
+            "0H Phantom Nantuko; 0B Forest*3; 0H Lightning Bolt; 0B Mountain; libs Forest*6",
+            "play 0 pay=1,2,3 check; play 4 t=0 pay=5 check",
+            "ctr 0:+1/+1=1; dmg 0=0",
+        ),
+        (
+            "and loses it to damage that can't be prevented",
+            &[NANTUKO, FRENZIED_BALOTH],
+            "0H Phantom Nantuko; 0B Forest*3; 1B Llanowar Elves; 1B Frenzied Baloth; libs Forest*6",
+            "play 0 pay=1,2,3 check; to_main 1; atk 4->0; blk 0->4; to Main2",
+            "zone 0=G0",
+        ),
+        (
+            "Maze of Ith stops damage to and by the attacker",
+            &[MAZE],
+            "0B Grizzly Bears; 1B Grizzly Bears; 1B Maze of Ith; libs Forest*6",
+            "atk 0->1; blk 1->0; pass; act 2; t 0; settle; to Main2",
+            "tap 0=n; dmg 0=0; dmg 1=0",
+        ),
+        (
+            "Pay No Heed stops one chosen attacker",
+            &[PAY_NO_HEED],
+            "0B Grizzly Bears*2; 1H Pay No Heed; 1B Plains; libs Forest*6",
+            "atk 0->1,1->1; pass; play 2 pay=3 prio; to_choice; pickc 1; recover; settle; blk -; to Main2",
+            "life 1=38",
+        ),
+        (
+            "and the permanent a chosen spell becomes",
+            &[PAY_NO_HEED, CHAINWHIRLER],
+            "0H Goblin Chainwhirler; 0B Mountain*3; 1H Pay No Heed; 1B Plains; libs Forest*6",
+            "cast 0; pay 1,2,3; pass; play 4 pay=5 prio; to_choice; pickc 0; settle_stack; recover",
+            "zone 0=B; life 1=40; life 2=40",
+        ),
+        (
+            "Inkshield makes an Inkling for each damage",
+            &[INKSHIELD],
+            "0B Grizzly Bears*2; 1H Inkshield; 1B Plains*3; 1B Swamp*2; libs Forest*6",
+            "atk 0->1,1->1; pass; play 2 pay=3..=7 check; blk -; to Main2",
+            "life 1=40; tok 1:Inkling Token=4",
+        ),
+        (
+            "Deflecting Palm answers the chosen source's controller",
+            &[PALM],
+            "0B Grizzly Bears; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
+            "atk 0->1; pass; play 1 pay=2,3 prio; to_choice; pickc 0; settle; blk -; to Main2",
+            "life 1=40; life 0=38",
+        ),
+        (
+            "but not for damage that can't be prevented",
+            &[PALM, FRENZIED_BALOTH],
+            "0B Grizzly Bears; 1H Deflecting Palm; 1B Mountain; 1B Plains; 0B Frenzied Baloth; libs Forest*6",
+            "atk 0->1; pass; play 1 pay=2,3 prio; to_choice; pickc 0; settle; blk -; to Main2",
+            "life 1=38; life 0=40",
+        ),
+        (
+            "Swans of Bryn Argoll pays each source's controller",
+            &[SWANS],
+            "0B Swans of Bryn Argoll; 1B Vampire Nighthawk*2; libs Forest*6",
+            "atk 0->1; blk 1->0,2->0; to_choice; dmg_dist 1=4,2=0; to Main2",
+            "dmg 0=0; zone 0=B; hand 1=4",
+        ),
+        (
+            "Selfless Squire grows once by all the damage",
+            &[SQUIRE],
+            "0B Grizzly Bears*2; 1H Selfless Squire; 1B Plains*4; libs Forest*6",
+            "atk 0->1,1->1; pass; play 2 pay=3..=6 check; blk -; to_pending; chk triggers=1; to Main2",
+            "life 1=40; ctr 2:+1/+1=4",
+        ),
+        (
+            "Gideon keeps his loyalty while he is a creature",
+            &[GIDEON],
+            "0H Gideon, Ally of Zendikar; 0B Plains*4; 0H Lightning Bolt; 0B Mountain; libs Forest*6",
+            "play 0 pay=1..=4 check; use 0.0 check; play 5 t=0 pay=6 check",
+            "ctr 0:loyalty=5; dmg 0=0",
+        ),
+        (
+            "Saving Grace takes its controller's damage",
+            &[GRACE],
+            "0B Grizzly Bears*2; 1B Grizzly Bears; 1H Saving Grace; 1B Plains*2; libs Forest*6",
+            "atk 0->1,1->1; pass; play 3 t=2 pay=4,5 check; blk -; to Main2",
+            "life 1=40; dmg 2=4; zone 2=B",
+        ),
+        (
+            "Kor Chant sends a chosen spell's damage to another creature",
+            &[KOR_CHANT],
+            "0H Kor Chant; 0B Plains*3; 0B Grizzly Bears; 1B Grizzly Bears; 1H Lightning Bolt; 1B Mountain; libs Forest*6",
+            "pass; cast 6; t 4; pay 7; pass 3; cast 0; t 4,5; pay 1,2,3; to_choice; pickc 6; settle_stack",
+            "zone 4=B; dmg 4=0; zone 5=G1",
+        ),
+    ]);
+}

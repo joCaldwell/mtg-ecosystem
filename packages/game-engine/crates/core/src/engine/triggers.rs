@@ -215,6 +215,7 @@ enum TriggerSubject {
     Object(ObjectId),
     Counter(ObjectId, kir::CounterKind, Option<u32>),
     BlockPair(BlockPair),
+    Prevention(u32),
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -1258,6 +1259,15 @@ pub enum TriggerEventWitness {
         /// CR 120.3, 603.2c: the total damage this event dealt to it.
         amount: Quantity,
     },
+    /// CR 615.13: what one prevention effect prevented of the damage one
+    /// event would have dealt to `player`. `ordinal` tells apart several
+    /// effects and players of one occurrence.
+    DamagePrevented {
+        player: PlayerId,
+        amount: Quantity,
+        ordinal: u32,
+        controller_at_match: PlayerId,
+    },
     /// CR 701.21a, 603.10a: a sacrificed permanent, with its battlefield
     /// facts immediately before the move.
     Sacrificed {
@@ -1557,6 +1567,7 @@ impl TriggerEventWitness {
             Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
+            | Self::DamagePrevented { .. }
             | Self::Milled { .. }
             | Self::CoinFlip { .. }
             | Self::Grouped { .. }
@@ -1830,7 +1841,8 @@ impl TriggerEventWitness {
             }
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer)
-            | (Self::LifeGained { player, .. }, Role::GainingPlayer) => Some(*player),
+            | (Self::LifeGained { player, .. }, Role::GainingPlayer)
+            | (Self::DamagePrevented { player, .. }, Role::DamagedPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
@@ -1883,9 +1895,9 @@ impl TriggerEventWitness {
             Self::CounterChanged { change, .. } if change.current > change.previous => {
                 Some(change.delta())
             }
-            Self::PermanentDamaged { amount, .. } | Self::LifeGained { amount, .. } => {
-                Some(amount.clone())
-            }
+            Self::PermanentDamaged { amount, .. }
+            | Self::DamagePrevented { amount, .. }
+            | Self::LifeGained { amount, .. } => Some(amount.clone()),
             // CR 120.9: sum the positive damage the occurrence grouped.
             Self::Grouped { members, .. } => {
                 members
@@ -1907,6 +1919,7 @@ impl TriggerEventWitness {
             Self::StepBegan { active, .. } => *active,
             Self::CardDrawn { player, .. }
             | Self::LifeGained { player, .. }
+            | Self::DamagePrevented { player, .. }
             | Self::Discarded { player, .. }
             | Self::CoinFlip { player, .. }
             | Self::KeywordAction { player, .. }

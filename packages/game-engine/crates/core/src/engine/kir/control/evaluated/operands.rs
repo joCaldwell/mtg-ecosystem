@@ -1116,6 +1116,7 @@ fn evaluated_objects(
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         SetExpr::Matching { zone, filter } => return txn.evaluated_set(task, zone, filter),
+        SetExpr::DamageSources { .. } => txn.control_objects(task, set)?,
         SetExpr::Pool {
             pool:
                 Ref::StepResult {

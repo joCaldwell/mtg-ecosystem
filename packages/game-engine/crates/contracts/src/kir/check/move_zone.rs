@@ -1101,6 +1101,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
         | SetExpr::EventMembers { .. }
+        | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::Revealed { .. } => {}
     }

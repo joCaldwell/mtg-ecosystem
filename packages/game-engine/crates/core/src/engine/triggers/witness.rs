@@ -58,6 +58,7 @@ impl TriggerEventWitness {
             Self::Entered { .. }
             | Self::State
             | Self::DamageDealt { .. }
+            | Self::DamagePrevented { .. }
             | Self::CreatureAttacked { .. }
             | Self::AttackDeclared { .. }
             | Self::AttackerUnblocked { .. }
@@ -492,6 +493,10 @@ fn collect_pass(
                         ..
                     }
                     | TriggerEventWitness::LifeGained {
+                        controller_at_match,
+                        ..
+                    }
+                    | TriggerEventWitness::DamagePrevented {
                         controller_at_match,
                         ..
                     }
@@ -1123,6 +1128,10 @@ fn pattern_holds(
         EventPattern::GainsLife { player, .. } => {
             matches!(&witness, TriggerEventWitness::LifeGained { player: gaining, .. }
                 if player_in(player, Some(*gaining), players))
+        }
+        EventPattern::DamagePrevented { recipient, .. } => {
+            matches!(&witness, TriggerEventWitness::DamagePrevented { player, .. }
+                if recipient.as_ref().is_some_and(|who| player_in(who, Some(*player), players)))
         }
         // CR 603.10, 702.29d: the discarded card as it is now;
         // a cycle is a discard.

@@ -2,7 +2,7 @@
 //! an instruction created it. The effect acts on those incarnations and
 //! players however the state changes later (CR 400.7).
 use super::*;
-use mtg_contracts::kir::{Ref, Replacement, ReplacementUses, StepRole};
+use mtg_contracts::kir::{PlayerExpr, Pred, Ref, Replacement, ReplacementUses, SetExpr, StepRole};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +41,22 @@ impl Binding {
 pub struct Bindings(Vec<Binding>);
 
 impl Bindings {
+    /// CR 609.7a: a chosen permanent spell goes on as `permanent`. Whether
+    /// one of these was `spell`.
+    pub(in crate::engine) fn carry(&mut self, spell: ObjectId, permanent: ObjectId) -> bool {
+        let mut carried = false;
+        for binding in &mut self.0 {
+            if let (Ref::BoundVar { .. }, Bound::Objects { objects }) =
+                (binding.of, &mut binding.to)
+                && let Some(chosen) = objects.iter_mut().find(|id| **id == spell)
+            {
+                *chosen = permanent;
+                carried = true;
+            }
+        }
+        carried
+    }
+
     pub(in crate::engine) fn get(&self, of: &Ref) -> Option<&Bound> {
         self.0
             .iter()
@@ -57,18 +73,37 @@ impl Bindings {
         }
     }
 
-    /// The incarnations bound, whose handles the effect captures.
-    pub(in crate::engine) fn objects(&self) -> EffectObjects<'_> {
-        self.0
-            .iter()
-            .find_map(|binding| match &binding.to {
+    /// The player `of` was.
+    pub(in crate::engine) fn player(&self, of: &Ref) -> Option<PlayerId> {
+        match self.get(of) {
+            Some(Bound::One {
+                entity: TargetEntity::Player { player },
+            }) => Some(*player),
+            _ => None,
+        }
+    }
+
+    /// The one player `who` was, if it names one.
+    pub(in crate::engine) fn recipient(&self, who: &PlayerExpr) -> Option<PlayerId> {
+        match who {
+            PlayerExpr::Is { who } => self.player(who),
+            _ => None,
+        }
+    }
+
+    /// The incarnations bound, in order, whose handles the effect captures.
+    pub(in crate::engine) fn objects(&self) -> Vec<ObjectId> {
+        let mut objects = vec![];
+        for binding in &self.0 {
+            match &binding.to {
                 Bound::One {
                     entity: TargetEntity::Object { object },
-                } => Some(EffectObjects::One(*object)),
-                Bound::One { .. } => None,
-                Bound::Objects { objects } => Some(EffectObjects::Each(objects)),
-            })
-            .unwrap_or(EffectObjects::None)
+                } => objects.push(*object),
+                Bound::One { .. } => {}
+                Bound::Objects { objects: each } => objects.extend(each),
+            }
+        }
+        objects
     }
 
     pub(in crate::engine) fn iter(&self) -> impl Iterator<Item = &Binding> {
@@ -139,6 +174,31 @@ pub(in crate::engine) fn installed(
             Ref::Controller { .. } => TargetEntity::Player {
                 player: entry.controller,
             },
+            // CR 400.7: the permanent the trigger's event names.
+            Ref::EventObject { role } => {
+                match entry.kind.event_binding()?.live_object(txn, role)? {
+                    Some(object) => TargetEntity::Object { object },
+                    None => return Ok(None),
+                }
+            }
+            // CR 609.7a: what a player chose as the effect is created.
+            Ref::BoundVar { .. } => {
+                let task = task.ok_or("missing instruction sequence")?;
+                let pool = SetExpr::Pool { pool: of };
+                let mut objects = txn.control_objects(task, &pool)?;
+                let [chosen] = objects.as_slice() else {
+                    return Ok(None);
+                };
+                // Its card stood for what the stack still refers to.
+                let sources = txn.damage_sources(&Pred::default(), entry.controller)?;
+                let departed = sources.get(chosen).cloned();
+                objects.extend(departed.unwrap_or_default());
+                bound.push(Binding {
+                    of,
+                    to: Bound::Objects { objects },
+                });
+                continue;
+            }
             _ => return Err("unchecked name in an installed replacement".into()),
         };
         // Only a permanent can be destroyed or leave the battlefield.

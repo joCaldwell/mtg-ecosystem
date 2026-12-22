@@ -277,6 +277,11 @@ fn printed(text: &str, statics: bool) -> Counts {
                 .count()
         })
         .sum::<usize>();
+    // CR 615.8: "the next time [event] would [happen]" prints no "if".
+    let next_would = clauses
+        .iter()
+        .filter(|words| words.starts_with(&["the", "next", "time"]) && words.contains(&"would"))
+        .count();
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
@@ -291,7 +296,7 @@ fn printed(text: &str, statics: bool) -> Counts {
         .saturating_sub(would)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
-        would,
+        would: would + next_would,
         unless: words("unless"),
         limit: phrases(&["up", "to"]) + chosen_opponents,
         unbounded_targets: phrases(&["any", "number", "of", "target"]),

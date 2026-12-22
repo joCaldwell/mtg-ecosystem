@@ -636,23 +636,27 @@ fn spent_by_caster(txn: &RulesTxn, id: StackId) -> Option<PlayerId> {
 }
 
 /// CR 400.7, 608.2h: each name of an installed replacement effect is bound
-/// to what the instruction could name, with 4 handles for each object. A
-/// view shows one object or one captured set.
+/// to what the instruction could name, with 4 handles for each object. Only
+/// a damage effect names more than one object or captured set.
 fn valid_bindings(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
     replacement: &Replacement,
     bound: &replacement::Bindings,
 ) -> bool {
-    let objects = match bound.objects() {
-        EffectObjects::Each(objects) => objects.len(),
-        EffectObjects::One(_) => 1,
-        EffectObjects::None => 0,
-    };
+    let damage = matches!(replacement.event, ReplacedEvent::Damage(_));
     bound.cover(replacement)
-        && effect.target_handles.len() == objects * 4
-        && bound.iter().filter(|binding| binding.object()).count() <= 1
+        && effect.target_handles.len() == bound.objects().len() * 4
+        && (damage || bound.iter().filter(|binding| binding.object()).count() <= 1)
         && bound.iter().all(|binding| match &binding.to {
+            // CR 609.7a: the source a player chose.
+            replacement::Bound::Objects { objects } if damage => {
+                matches!(binding.of, Ref::BoundVar { .. })
+                    && !objects.is_empty()
+                    && objects
+                        .iter()
+                        .all(|id| txn.state.rules.cards.contains_key(&id.card))
+            }
             replacement::Bound::Objects { objects } => {
                 matches!(binding.of, Ref::StepResult { .. })
                     && !objects.is_empty()
@@ -670,7 +674,8 @@ fn valid_bindings(
                     ReplacedEvent::Damage(DamageEvent { to: Some(to), .. }) => to.players.as_ref(),
                     _ => None,
                 };
-                recipient == Some(&PlayerExpr::Is { who: binding.of })
+                (recipient == Some(&PlayerExpr::Is { who: binding.of })
+                    || replacement.change == EventChange::Redirect { to: binding.of })
                     && match binding.of {
                         Ref::Controller { .. } => *player == effect.origin.controller,
                         _ => txn.state.rules.original_seating.contains(player),

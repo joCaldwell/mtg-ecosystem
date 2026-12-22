@@ -27,6 +27,7 @@ mod scope;
 mod spell_grants;
 mod turn_steps;
 
+pub(super) use body::with_body;
 use body::*;
 pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
@@ -51,6 +52,7 @@ use permissions::{
     cast_permission, granted_graveyard_flashback, library_top_look, look_permission,
 };
 use prevention::*;
+pub(super) use prevention::{read_apart, source_filter};
 pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
 use prohibitions::{additional_triggers, game_prohibition, player_keywords, player_rule};
 use protection::granted_keywords;
@@ -385,7 +387,7 @@ pub(crate) fn lower_static(
         S::AsTurnedFaceUp(_) => return Err(gap("as-turned-face-up")),
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => entry_payment_choice(x)?,
-        S::PreventDamage(x) => static_prevention(&x.prevention)?,
+        S::PreventDamage(x) => static_prevention(&x.prevention, site)?,
         S::RedirectDamage(x) => static_redirect(&x.redirection)?,
         S::Prohibit(x) => game_prohibition(&x.prohibition)?,
         S::CastLimit(_) => return Err(gap("cast-limit")),

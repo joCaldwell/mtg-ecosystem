@@ -510,6 +510,10 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     Ok(match set {
         SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
+        SetExpr::DamageSources { filter } => {
+            let sources = txn.damage_sources(filter, entry.controller)?;
+            sources.into_keys().collect()
+        }
         // The checker proves that each part names a distinct public zone.
         SetExpr::Union { parts } => {
             let mut objects = vec![];
@@ -887,7 +891,8 @@ fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result
         | Amount::PlayerCounters { .. }
         | Amount::Var {
             of:
-                Ref::StepResult {
+                Ref::EventAmount
+                | Ref::StepResult {
                     role: mtg_contracts::kir::StepRole::Amount,
                     ..
                 },

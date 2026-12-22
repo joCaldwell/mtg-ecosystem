@@ -460,6 +460,7 @@ pub(super) fn creator_program_holds(
         .any(&mut *holds)
         || face
             .replacement_bodies()
+            .into_iter()
             .any(|body| holds(&SpellProgram::body(body.clone(), 0))))
 }
 impl RulesTxn {

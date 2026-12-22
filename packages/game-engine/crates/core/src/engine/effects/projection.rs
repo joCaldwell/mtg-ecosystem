@@ -558,7 +558,10 @@ fn visible_damage_effect_candidate(
                     mtg_contracts::kir::ReplacedEvent::Damage(_)
                 ) =>
             {
-                DamageEffectKind::PreventDamage
+                match replacement.change {
+                    EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
+                    _ => DamageEffectKind::PreventDamage,
+                }
             }
 
             ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,

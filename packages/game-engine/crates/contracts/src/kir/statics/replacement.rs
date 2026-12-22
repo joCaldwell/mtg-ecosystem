@@ -75,12 +75,13 @@ pub(super) fn validate_replacement(
         return Ok(false);
     }
     if let ReplacedEvent::Damage(event) = event {
-        return Ok(super::damage::validate_damage_replacement(
-            event,
-            change,
-            then.as_deref(),
-            definition,
-        )? && on_battlefield);
+        return Ok(on_battlefield
+            && super::damage::validate_damage_replacement(
+                replacement,
+                event,
+                functioning_zone,
+                definition,
+            )?);
     }
     if *event == ReplacedEvent::ProduceMana
         && !matches!(

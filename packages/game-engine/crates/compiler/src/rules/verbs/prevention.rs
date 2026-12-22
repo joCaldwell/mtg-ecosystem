@@ -1,5 +1,5 @@
-//! CR 615.1, 615.7, 611.2a: prevention effects created by a resolving spell
-//! or ability, lasting this turn.
+//! CR 615.1, 615.7, 614.9, 611.2a: prevention and redirection effects
+//! created by a resolving spell or ability, lasting this turn.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{DamageEvent, DamageKindFilter, EventRecipients, ReplacementUses, Scope};
@@ -13,42 +13,44 @@ pub(crate) fn damage_kind(kind: ast::ReplacementEventDamageKind) -> DamageKindFi
     }
 }
 
-fn reject(detail: &str) -> Failure {
-    step("prevent-damage", detail)
+/// CR 611.2a: the turn both kinds of effect last.
+fn this_turn(duration: &ast::Duration) -> Result<kir::Until, Failure> {
+    match duration {
+        ast::Duration::ThisTurn(_) | ast::Duration::EndOfTurn(_) => Ok(kir::Until::EndOfTurn),
+        other => Err(operand("duration", variant(other))),
+    }
 }
 
-/// "Prevent all [combat] damage that would be dealt this turn [by matching
-/// or announced sources]" and "prevent the next N damage that would be
-/// dealt to [an announced recipient] this turn". Source choices, "next
-/// time" shields, recipient lists, conditions and riders reject.
+fn each_or_next(occurrence: ast::EffectCreateDelayedTriggerOccurrence) -> ReplacementUses {
+    match occurrence {
+        ast::EffectCreateDelayedTriggerOccurrence::Each => ReplacementUses::Each,
+        ast::EffectCreateDelayedTriggerOccurrence::Next => ReplacementUses::Next,
+    }
+}
+
+/// "Prevent all [combat] damage that would be dealt this turn [to, by, or to
+/// and by those]", "prevent the next N damage" and "the next time a source
+/// of your choice would deal damage, prevent that damage", with what else
+/// the effect does (CR 615.5). Conditions and incoming amounts reject.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    prevention: &ast::DamagePrevention,
+    p: &ast::DamagePrevention,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    match duration {
-        ast::Duration::ThisTurn(_) | ast::Duration::EndOfTurn(_) => {}
-        other => return Err(operand("duration", variant(other))),
-    }
-    let p = prevention;
+    let reject = |detail: &str| step("prevent-damage", detail);
+    let until = this_turn(duration)?;
     if p.incoming_amount.is_some()
         || p.condition.is_some()
         || p.optional.is_some()
         || p.bindings.is_some()
-        || p.involving.is_some()
     {
         return Err(reject("qualifier"));
     }
-    use ast::DamagePreventionEventScopeSources::Simultaneous;
-    if p.event_scope.sources != Simultaneous || p.event_scope.recipients != Simultaneous {
-        return Err(reject("event-scope"));
-    }
     let uses = match &*p.shield {
         ast::DamagePreventionShield::Events(events)
-            if events.occurrence == ast::EffectCreateDelayedTriggerOccurrence::Each
-                && matches!(*events.prevent, ast::PreventionQuantity::All(_)) =>
+            if matches!(*events.prevent, ast::PreventionQuantity::All(_)) =>
         {
-            ReplacementUses::Each
+            each_or_next(events.occurrence)
         }
         // CR 615.7, 107.3: a shield of the next X damage needs a budget
         // fixed when it is created; the shield holds a fixed quantity.
@@ -64,35 +66,226 @@ pub(super) fn lower(
         }
         _ => return Err(reject("shield")),
     };
-    let to = match p.to.as_deref() {
-        None => None,
-        Some([ast::AmountCounterCountOn::ObjectRef(what)]) => {
-            let slot = match &**what {
-                ast::ObjectRef::AnyTarget(target)
-                    if target.count.is_none()
-                        && target.up_to.is_none()
-                        && target.other.is_none()
-                        && target.random.is_none()
-                        && target.chosen_by.is_none()
-                        && target.excluding.is_none() =>
-                {
-                    bind_target(
-                        cx.program,
-                        cx.slots,
-                        target.selection_id.as_deref().unwrap_or_default(),
-                        TargetDomain::AnyDamageTarget,
-                    )?
-                }
-                ast::ObjectRef::Target(target) => {
-                    let requirement = if target.filter.or_player == Some(true) {
-                        TargetRequirement::DamageRecipient
-                    } else {
-                        TargetRequirement::Permanent
-                    };
-                    printed_target(cx, what, requirement)?
-                }
-                _ => return Err(reject("to")),
+    let mut event = DamageEvent {
+        to: p
+            .to
+            .as_deref()
+            .map(|to| recipients(cx, to, &reject))
+            .transpose()?,
+        involving: (p.involving.as_deref())
+            .map(|what| objects(cx, what, &reject))
+            .transpose()?,
+        ..DamageEvent::new(damage_kind(p.kind))
+    };
+    event.by =
+        p.by.as_deref()
+            .map(|by| source(cx, by, &reject))
+            .transpose()?;
+    if p.after.is_some() && uses != ReplacementUses::Next {
+        event = crate::rules::statics::read_apart(event, &p.event_scope);
+    }
+    let mut replacement = kir::Replacement {
+        uses,
+        ..kir::Replacement::each(
+            kir::ReplacedEvent::Damage(event),
+            kir::EventChange::Prevent {
+                amount: kir::PreventionAmount::All,
+            },
+        )
+    };
+    if let Some(after) = &p.after {
+        replacement = crate::rules::statics::with_body(
+            replacement,
+            after,
+            cx.source_block,
+            cx.vars,
+            cx.spell_source,
+        )?;
+    }
+    Ok(cx.act(Verb::InstallReplacement { replacement, until }))
+}
+
+/// CR 614.9: "all damage that would be dealt to those this turn is dealt to
+/// this instead", or the next such damage of one source.
+pub(super) fn redirect(
+    cx: &mut StepCx<'_>,
+    r: &ast::DamageRedirection,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let reject = |detail: &str| step("redirect-damage", detail);
+    let until = this_turn(duration)?;
+    if r.optional.is_some() {
+        return Err(reject("optional"));
+    }
+    let uses = match &*r.shield {
+        ast::DamageRedirectionShield::Events(events) => each_or_next(events.occurrence),
+        ast::DamageRedirectionShield::DamageBudget(_) => return Err(reject("shield")),
+    };
+    let watched = r.to.as_deref().ok_or_else(|| reject("any-recipient"))?;
+    let mut event = DamageEvent {
+        to: Some(recipients(cx, watched, &reject)?),
+        ..DamageEvent::new(damage_kind(r.kind))
+    };
+    let to = match &*r.redirect_to {
+        ast::AmountCounterCountOn::PlayerRef(who) if matches!(**who, ast::PlayerRef::You(_)) => {
+            kir::Ref::controller(cx.context)
+        }
+        ast::AmountCounterCountOn::ObjectRef(what) => match any_target(cx, what)? {
+            Some(slot) => kir::Ref::Target { slot },
+            None => object(cx, what, &reject)?,
+        },
+        _ => return Err(reject("destination")),
+    };
+    event.by =
+        r.by.as_deref()
+            .map(|by| source(cx, by, &reject))
+            .transpose()?;
+    Ok(cx.act(Verb::InstallReplacement {
+        replacement: kir::Replacement {
+            uses,
+            ..kir::Replacement::each(
+                kir::ReplacedEvent::Damage(event),
+                kir::EventChange::Redirect { to },
+            )
+        },
+        until,
+    }))
+}
+
+type Reject<'a> = &'a dyn Fn(&str) -> Failure;
+
+/// CR 115.4: the slot of an unqualified "any target".
+fn any_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<u32>, Failure> {
+    let ast::ObjectRef::AnyTarget(target) = what else {
+        return Ok(None);
+    };
+    if target.count.is_some()
+        || target.up_to.is_some()
+        || target.other.is_some()
+        || target.random.is_some()
+        || target.chosen_by.is_some()
+        || target.excluding.is_some()
+    {
+        return Err(operand("target", "any_target:qualified"));
+    }
+    bind_target(
+        cx.program,
+        cx.slots,
+        target.selection_id.as_deref().unwrap_or_default(),
+        TargetDomain::AnyDamageTarget,
+    )
+    .map(Some)
+}
+
+/// One object the effect names as it is created (CR 608.2h).
+fn object(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    reject: Reject<'_>,
+) -> Result<kir::Ref, Failure> {
+    if let Some(host) = attached_host(cx, what, TargetRequirement::Permanent)? {
+        return Ok(host);
+    }
+    match what {
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            if !crate::references::names_source(what) =>
+        {
+            Err(reject("source"))
+        }
+        ast::ObjectRef::SelfObject(_)
+        | ast::ObjectRef::This(_)
+        | ast::ObjectRef::It(_)
+        | ast::ObjectRef::That(_)
+        | ast::ObjectRef::Target(_) => pilot_object(cx, what),
+        other => Err(reject(&format!("object:{}", variant(other)))),
+    }
+}
+
+/// The objects damage is dealt by or to: one named as the effect is created,
+/// or every one that matches as the damage would be dealt (CR 609.7b).
+fn objects(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    reject: Reject<'_>,
+) -> Result<Scope, Failure> {
+    let filter = match what {
+        ast::ObjectRef::Each(each) => &each.filter,
+        ast::ObjectRef::All(all) => &all.filter,
+        ast::ObjectRef::Filter(one)
+            if crate::operands::fixed_count(&one.count) == Some(1)
+                && one.up_to.is_none()
+                && one.group_constraints.is_none()
+                && one.random.is_none() =>
+        {
+            &one.filter
+        }
+        one => return object(cx, one, reject).map(Scope::one),
+    };
+    Ok(Scope::matching(crate::rules::statics::source_filter(
+        filter,
+    )?))
+}
+
+/// CR 609.7a: a source chosen as the effect is created, or the sources it
+/// names. The shield checks a chosen source's description again as it would
+/// deal damage (CR 609.7b).
+fn source(
+    cx: &mut StepCx<'_>,
+    by: &ast::DamagePreventionBy,
+    reject: Reject<'_>,
+) -> Result<Scope, Failure> {
+    let choice = match by {
+        ast::DamagePreventionBy::ObjectRef(what) => {
+            return match &**what {
+                ast::ObjectRef::Target(_) => Ok(Scope::one(kir::Ref::Target {
+                    slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
+                })),
+                what => objects(cx, what, reject),
             };
+        }
+        ast::DamagePreventionBy::DamageSourceChoice(choice) => choice,
+    };
+    if !matches!(*choice.who, ast::PlayerRef::You(_)) || cx.choice.is_some() {
+        return Err(reject("by:chooser"));
+    }
+    let filter = crate::rules::statics::source_filter(&choice.filter)?;
+    let var = cx.vars.bind().hold();
+    let mut chosen = Scope::one(kir::Ref::BoundVar { id: var });
+    if let Scope::Matching { filter: facts, .. } = &mut chosen {
+        facts.0.extend(filter.0.iter().cloned());
+    }
+    cx.choice = Some((
+        var,
+        PlayerExpr::you(cx.context),
+        kir::ChoiceDomain::Objects {
+            set: SetExpr::DamageSources { filter },
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+        },
+    ));
+    Ok(chosen)
+}
+
+/// CR 120.1: the players and permanents damage would be dealt to.
+fn recipients(
+    cx: &mut StepCx<'_>,
+    to: &[ast::AmountCounterCountOn],
+    reject: Reject<'_>,
+) -> Result<EventRecipients, Failure> {
+    // CR 115.4: one announced player or permanent.
+    if let [ast::AmountCounterCountOn::ObjectRef(what)] = to {
+        let slot = match &**what {
+            ast::ObjectRef::Target(target) => {
+                let requirement = if target.filter.or_player == Some(true) {
+                    TargetRequirement::DamageRecipient
+                } else {
+                    TargetRequirement::Permanent
+                };
+                Some(printed_target(cx, what, requirement)?)
+            }
+            what => any_target(cx, what)?,
+        };
+        if let Some(slot) = slot {
             let domain = &cx
                 .program
                 .targets
@@ -100,219 +293,30 @@ pub(super) fn lower(
                 .find(|spec| spec.slot == slot)
                 .ok_or_else(|| reject("to"))?
                 .domain;
-            Some(EventRecipients::target(slot, domain))
+            return Ok(EventRecipients::target(slot, domain));
         }
-        Some([ast::AmountCounterCountOn::PlayerRef(who)]) if uses == ReplacementUses::Each => {
-            let players = match who.as_ref() {
-                ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
-                ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
-                _ => return Err(reject("to")),
-            };
-            Some(EventRecipients {
-                players: Some(players),
-                permanents: None,
-            })
-        }
-        Some(_) => return Err(reject("to")),
-    };
-    let by = match p.by.as_deref() {
-        None => None,
-        Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(match &**what {
-            ast::ObjectRef::Target(_) => Scope::one(kir::Ref::Target {
-                slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
-            }),
-            ast::ObjectRef::Each(each) => Scope::matching(lower_declaration_filter(&each.filter)?),
-            ast::ObjectRef::All(all) => Scope::matching(lower_declaration_filter(&all.filter)?),
-            _ => return Err(reject("by")),
-        }),
-        Some(_) => return Err(reject("by:choice")),
-    };
-    // CR 615.5: the shield's one announced recipient is the object a
-    // follow-up names (the checker proves it a permanent); a resolved
-    // prevention's source has left the stack.
-    let recipient =
-        to.as_ref()
-            .and_then(EventRecipients::announced)
-            .map(|_| kir::Ref::EventObject {
-                role: kir::EventObjectRole::Damaged,
-            });
-    let then = match p.after.as_deref() {
-        None => None,
-        Some(after) => Some(follow_up(
-            after,
-            PlayerExpr::you(cx.context),
-            FollowUpObject::Recipient(recipient),
-        )?),
-    };
-    Ok(cx.act(Verb::InstallReplacement {
-        replacement: kir::Replacement {
-            event: kir::ReplacedEvent::Damage(DamageEvent {
-                kind: damage_kind(p.kind),
-                by,
-                to,
-                involving: None,
-            }),
-            change: kir::EventChange::Prevent {
-                amount: kir::PreventionAmount::All,
-            },
-            then,
-            optional: false,
-            uses,
-        },
-        until: kir::Until::EndOfTurn,
-    }))
-}
-
-/// The object a prevention follow-up may put counters on (CR 615.5).
-pub(crate) enum FollowUpObject {
-    /// A resolved shield's one recipient permanent, if it names one.
-    Recipient(Option<kir::Ref>),
-    /// The permanent a static prevention is printed on.
-    Source,
-}
-
-/// CR 615.5, 615.12: "you gain life equal to the damage prevented this way"
-/// and "put a +1/+1 counter on [it] for each 1 damage prevented this way".
-/// Every step reads the amount prevented in the event, so a follow-up runs
-/// only when damage was prevented. The incoming amount, other amounts,
-/// conditions, choices, tokens and other steps reject by name.
-pub(crate) fn follow_up(
-    after: &[ast::Sentence],
-    you: PlayerExpr,
-    object: FollowUpObject,
-) -> Result<Box<kir::Node>, Failure> {
-    let [sentence] = after else {
-        return Err(reject("after:sentences"));
-    };
-    let ast::Sentence {
-        condition,
-        condition_kind,
-        condition_position,
-        steps,
-        otherwise,
-        bindings,
-        after_conditional,
-    } = sentence;
-    if condition.is_some()
-        || condition_kind.is_some()
-        || condition_position.is_some()
-        || otherwise.is_some()
-        || bindings.is_some()
-        || after_conditional.is_some()
-        || steps.is_empty()
-    {
-        return Err(reject("after:qualified"));
     }
-    let prevented = |amount: &ast::Amount| match amount {
-        ast::Amount::PreventionEventQuantity(q)
-            if q.quantity == ast::AmountPreventionEventQuantityQuantity::Prevented =>
-        {
-            Ok(Amount::Var {
-                of: kir::Ref::EventAmount,
-            })
-        }
-        // CR 615.12: the incoming amount is still read when damage can't
-        // be prevented, which these shields never see.
-        ast::Amount::PreventionEventQuantity(_) => Err(reject("after:incoming")),
-        _ => Err(reject("after:amount")),
+    let mut out = EventRecipients {
+        players: None,
+        permanents: None,
     };
-    let mut nodes = Vec::with_capacity(steps.len());
-    for step in steps {
-        let verb = match step {
-            ast::Effect::Variant99(life) => {
-                let ast::EffectVariant99 {
-                    optional,
-                    decided_by,
-                    starting_with,
-                    for_each,
-                    for_each_beyond,
-                    for_each_vote,
-                    duration,
-                    effect,
-                    who,
-                    amount,
-                } = &**life;
-                if optional.is_some()
-                    || decided_by.is_some()
-                    || starting_with.is_some()
-                    || for_each.is_some()
-                    || for_each_beyond.is_some()
-                    || for_each_vote.is_some()
-                    || duration.is_some()
-                    || *effect != ast::ReplacementEventVariant4Event::GainLife
-                    || !matches!(**who, ast::PlayerRef::You(_))
-                {
-                    return Err(reject("after:life"));
-                }
-                Verb::GainLife {
-                    player: you.clone(),
-                    amount: prevented(amount)?,
-                }
-            }
-            ast::Effect::PutCounters(counters) => {
-                let ast::EffectPutCounters {
-                    optional,
-                    decided_by,
-                    starting_with,
-                    for_each,
-                    for_each_beyond,
-                    for_each_vote,
-                    duration,
-                    counter,
-                    count,
-                    on,
-                    who,
-                    up_to,
-                    max_total,
-                } = &**counters;
-                if optional.is_some()
-                    || decided_by.is_some()
-                    || starting_with.is_some()
-                    || for_each.is_some()
-                    || for_each_beyond.is_some()
-                    || for_each_vote.is_some()
-                    || duration.is_some()
-                    || who.is_some()
-                    || up_to.is_some()
-                    || max_total.is_some()
-                {
-                    return Err(reject("after:counters"));
-                }
-                let on = match (&**on, &object) {
-                    (
-                        ast::ObjectRef::PreventionEventObject(event),
-                        FollowUpObject::Recipient(Some(recipient)),
-                    ) if event.role == ast::ObjectRefPreventionEventObjectRole::Recipient => {
-                        *recipient
+    for item in to {
+        match item {
+            ast::AmountCounterCountOn::PlayerRef(who) if out.players.is_none() => {
+                out.players = Some(match &**who {
+                    ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+                    ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+                    ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_) => {
+                        pilot_player(cx, who)?
                     }
-                    (ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_), object) => {
-                        match object {
-                            FollowUpObject::Source if crate::references::names_source(on) => {
-                                kir::Ref::Source
-                            }
-                            FollowUpObject::Source => return Err(reject("after:counters:on")),
-                            // A resolved prevention's source is a spell that
-                            // has left the stack.
-                            FollowUpObject::Recipient(_) => {
-                                return Err(reject("after:source-counters"));
-                            }
-                        }
-                    }
-                    _ => return Err(reject("after:counters:on")),
-                };
-                Verb::put_counters(
-                    SetExpr::One { object: on },
-                    object_counter_kind(&counter.r#type)?,
-                    prevented(count)?,
-                )
+                    other => return Err(reject(&format!("to:{}", variant(other)))),
+                });
             }
-            ast::Effect::CreateToken(_) => return Err(reject("after:create-token")),
-            other => return Err(reject(&format!("after:{}", variant(other)))),
-        };
-        nodes.push(kir::Node::Do(verb));
+            ast::AmountCounterCountOn::ObjectRef(what) if out.permanents.is_none() => {
+                out.permanents = Some(objects(cx, what, reject)?);
+            }
+            _ => return Err(reject("to:repeated")),
+        }
     }
-    Ok(Box::new(match <[kir::Node; 1]>::try_from(nodes) {
-        Ok([node]) => node,
-        Err(nodes) => kir::Node::Seq(nodes),
-    }))
+    Ok(out)
 }
