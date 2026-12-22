@@ -22,7 +22,8 @@ function genericPip(amount: bigint, offset: bigint, committed: Preview, projecte
   if (!amount) return null;
   let start = tapped - offset;
   const fill: { color: PlayManaColor; percent: number }[] = tapped ? [{ color: 'C', percent: Number(tapped * 10000n / amount) / 100 }] : [];
-  for (const { color = 'C', amount: paid } of committed?.generic ?? []) {
+  for (const { color: made, amount: paid } of committed?.generic ?? []) {
+    const color = made ?? 'C';
     const end = start + BigInt(paid);
     const covered = (end < amount ? end : amount) - (start > 0n ? start : 0n);
     const percent = Number(covered * 10000n / amount) / 100, same = fill.find(f => f.color === color);

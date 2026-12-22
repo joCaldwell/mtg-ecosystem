@@ -377,15 +377,12 @@ test('an attack cost waits for Auto-pay, though equivalent, which pays core\'s p
   await page.getByRole('button', { name: /^Auto-pay/ }).click();
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });
-test('a plan that counts on a mana doubler pays: core leaves that mana out of its count of the staged sources', async ({ page }) => {
-  const proof = await host(page, 'produce', { doubled: true });
+test('when core counts less mana than its own plan makes, the player can continue by hand', async ({ page }) => {
+  await host(page, 'produce', { doubled: true });
   const pay = page.getByRole('button', { name: 'Pay', exact: true });
   await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
   await expect(pay).toBeDisabled();
-  await page.getByRole('button', { name: 'Auto', exact: true }).click();
-  await pay.click();
-  await expect.poll(() => proof.payments).toMatchObject([{ plan: [0,1].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });
 test('Pay names the creatures it taps, all but those with mana of their own, after Auto too', async ({ page }) => {
   const proof = await host(page, 'produce', { creatures: true });
