@@ -29,7 +29,7 @@ const DROPPED: Readonly<Record<DropKind, string>> = {
   copied_values: "How it differs from the card it copies, or when it stops being a copy, is lost.",
   emblem: "The emblem is lost.",
   added_phase: "An extra phase this turn is lost.",
-  turn_order: "Extra turns still to come are lost.",
+  turn_order: "Extra turns, and turns and steps still to be skipped, are lost.",
   mana_rule: "Floating mana loses its special rules.",
   ability_order: "The order its abilities apply in is lost.",
   phase_in: "It won't phase in on its own.",

@@ -348,6 +348,16 @@ fn execute_kernel(
             txn.add_turns(&players, count)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
+        Verb::Skip {
+            player,
+            what,
+            times,
+            during,
+        } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            txn.add_skips(&players, (what, times, during))?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
         _ => Err("kernel verb has no audited executor".into()),
     }

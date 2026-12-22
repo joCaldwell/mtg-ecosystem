@@ -247,6 +247,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_add_skips(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        skip: turns::NewSkip,
+    ) -> Result<(), String> {
+        nested_add_skips(self, task, player, skip)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -1498,6 +1508,19 @@ fn nested_add_turns(
 ) -> Result<(), String> {
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         txn.add_turns(&players, count)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 614.10: "if you do, you skip your next turn".
+fn nested_add_skips(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    skip: turns::NewSkip,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_skips(&players, skip)?;
     }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }

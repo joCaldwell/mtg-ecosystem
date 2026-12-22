@@ -4,7 +4,7 @@ use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
     EventChange, FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
-    SearchSpec, SelectionZone, ZoneExpr,
+    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -280,6 +280,20 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             (false, 1) => "Give an extra turn".into(),
             (false, _) => "Give extra turns".into(),
         },
+        Verb::Skip { player, what, .. } => {
+            let part = match what {
+                TurnPart::Turn | TurnPart::ExtraTurn => "turn",
+                TurnPart::Combat => "combat phase",
+                TurnPart::Untap => "untap step",
+                TurnPart::Upkeep => "upkeep step",
+                TurnPart::Draw => "draw step",
+            };
+            if player.is_you() {
+                format!("Skip your {part}")
+            } else {
+                format!("Make a player skip a {part}")
+            }
+        }
         Verb::Fight { .. } => "Fight".into(),
         Verb::Damage { .. } => "Deal damage".into(),
         Verb::Destroy { what, .. } => objects("Destroy", what),

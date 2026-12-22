@@ -83,23 +83,19 @@ pub(super) fn untap_step_limit(
     ))
 }
 
-/// CR 614.10, 109.5: "Skip your draw step." Any other player, step, phase or
-/// turn is refused.
+/// CR 614.10, 109.5: "Skip your draw step", "Players skip their untap steps".
 pub(super) fn step_skip(x: &ast::StaticEffectSkipTime) -> Result<StaticAbility, Failure> {
-    if !matches!(&*x.who, ast::PlayerRef::You(_)) {
-        return Err(gap("skip-time:who"));
-    }
-    if !matches!(&*x.what, ast::SkippableTime::Step(what)
-        if what.step == ast::SkippableTimeStepStep::Draw)
-    {
-        return Err(gap("skip-time:what"));
-    }
+    let player = match &*x.who {
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::You(_) => PlayerExpr::static_controller(),
+        _ => return Err(gap("skip-time:who")),
+    };
+    let what = crate::rules::verbs::skip::part(&x.what)
+        .filter(|what| *what != kir::TurnPart::Turn)
+        .ok_or_else(|| gap("skip-time:what"))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::Skip {
-            player: PlayerExpr::static_controller(),
-            what: kir::TurnPart::Draw,
-        },
+        StaticRule::Skip { player, what },
         None,
     ))
 }

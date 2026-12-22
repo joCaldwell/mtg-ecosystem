@@ -2,7 +2,7 @@
 //! begins with the next.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::Until;
+use mtg_contracts::kir::{TurnPart, Until};
 
 pub(in crate::engine) fn apply(
     txn: &mut RulesTxn,
@@ -39,13 +39,21 @@ pub(in crate::engine) fn apply(
     let previous_owner = std::mem::replace(&mut txn.rules_mut().turn_owner, *owner);
     txn.rules_mut().active = txn.is_live(*owner).then_some(*owner);
     expired_effects.extend(expire_at_step_start(txn, began));
-    if let Some(events) = &mut txn.table_events {
-        for part in skipped {
-            events.push(publish::table_events::Beat::Skipped(part.player, part.what));
-        }
-    }
-    if !began.is_empty() {
+    if txn.state.rules.turn_order != *order {
         txn.rules_mut().turn_order = order.clone();
+    }
+    // A turn is skipped before the one that begins, a step or phase in it.
+    let (turns, parts): (Vec<_>, Vec<_>) = (skipped.iter())
+        .partition(|part| matches!(part.what, TurnPart::Turn | TurnPart::ExtraTurn));
+    let skip = |txn: &mut RulesTxn, parts: Vec<&order::SkippedPart>| {
+        if let Some(events) = &mut txn.table_events {
+            for part in parts {
+                events.push(publish::table_events::Beat::Skipped(part.player, part.what));
+            }
+        }
+    };
+    skip(txn, turns);
+    if !began.is_empty() {
         begin_turn(txn);
         // CR 502.1: the turn begins before anything phases in.
         if let Some(events) = &mut txn.table_events {
@@ -57,6 +65,7 @@ pub(in crate::engine) fn apply(
             ));
         }
     }
+    skip(txn, parts);
     txn.rules_mut().players[usize::from(owner.0)]
         .steps
         .begin(next);

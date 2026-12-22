@@ -461,14 +461,24 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     // CR 500.1, 500.8: the turn has each printed phase once and in order,
     // the current phase holds the current step, and only combat and main
-    // phases are added.
+    // phases are added. CR 614.10: only a combat phase that would have begun
+    // can be missing.
     let schedule = &s.rules.turn.schedule;
-    let (added, printed): (Vec<TurnPhase>, Vec<TurnPhase>) = schedule
-        .begun
-        .iter()
-        .chain(&schedule.to_come)
-        .partition(|entry| entry.added);
-    if printed != PhaseSchedule::printed_at(TurnStep::Cleanup).begun
+    let split = |phases: &[TurnPhase]| -> (Vec<TurnPhase>, Vec<TurnPhase>) {
+        phases.iter().partition(|entry| entry.added)
+    };
+    let (mut added, begun) = split(&schedule.begun);
+    let (more, to_come) = split(&schedule.to_come);
+    added.extend(more);
+    let mut printed = PhaseSchedule::printed_at(TurnStep::Cleanup).begun;
+    let in_order = printed.ends_with(&to_come) && {
+        printed.truncate(printed.len() - to_come.len());
+        printed == begun || {
+            printed.retain(|entry| entry.phase != Phase::Combat);
+            printed == begun
+        }
+    };
+    if !in_order
         || schedule
             .begun
             .last()

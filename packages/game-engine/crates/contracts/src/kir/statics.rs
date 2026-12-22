@@ -322,6 +322,14 @@ pub enum StaticRule {
 pub enum TurnPart {
     /// CR 500.7: a turn an effect added.
     ExtraTurn,
+    /// Any turn, an added one too.
+    Turn,
+    /// CR 506.
+    Combat,
+    /// CR 502.
+    Untap,
+    /// CR 503.
+    Upkeep,
     /// CR 504.
     Draw,
 }

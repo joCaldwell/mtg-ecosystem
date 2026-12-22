@@ -163,7 +163,10 @@ export function phased(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
   }
 }
 
-const SKIPPED = { extra_turn: 'an extra turn', draw: 'the draw step' } as const;
+const SKIPPED = {
+  extra_turn: 'an extra turn', turn: 'a turn', combat: 'a combat phase',
+  untap: 'the untap step', upkeep: 'the upkeep step', draw: 'the draw step',
+} as const;
 
 /** Each extra turn (CR 500.7), in that turn, and each skip (CR 614.10), in the turn it came in. */
 export function scheduled(lines: Lines, events: readonly VisibleTableEvent[]): void {

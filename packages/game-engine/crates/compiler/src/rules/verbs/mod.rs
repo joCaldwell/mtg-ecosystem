@@ -10,6 +10,7 @@ mod add_phases;
 mod add_turns;
 mod amounts;
 mod attach;
+pub(in crate::rules) mod skip;
 pub(crate) use attach::attach_to_result;
 pub(crate) mod card_result;
 mod choices;

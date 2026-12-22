@@ -45,5 +45,6 @@
  {"variant": "Verb::SetLife", "item": "CAP-345"},
  {"variant": "Ref::PickPlayer", "item": "CAP-337"},
  {"variant": "Verb::AddTurns", "item": "AMB-3"},
- {"variant": "Cond::CurrentPhase", "item": "AMB-3"}
+ {"variant": "Cond::CurrentPhase", "item": "AMB-3"},
+ {"variant": "Verb::Skip", "item": "AMB-3"}
 ]

@@ -111,12 +111,12 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::GetEmblem(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
+        | E::SkipTime(_)
         | E::Variant53(_)
         | E::Simultaneous(_)
         | E::AddMana(_) => Some(EffectFamily::ControlAndMisc),
 
-        E::SkipTime(_)
-        | E::AddSteps(_)
+        E::AddSteps(_)
         | E::Variant4(_)
         | E::RollDice(_)
         | E::RollAgain(_)
@@ -749,6 +749,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
         E::AddTurns(turns) => add_turns::lower(cx, turns),
+        E::SkipTime(skip) => skip::lower(cx, skip),
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
             if e.effect == ast::EffectVariant53Effect::RingTempts

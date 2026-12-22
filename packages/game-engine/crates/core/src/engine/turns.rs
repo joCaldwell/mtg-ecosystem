@@ -2,7 +2,7 @@ use super::*;
 use mtg_contracts::kir::PhaseKind;
 pub mod order;
 pub(in crate::engine) mod transition;
-pub use order::{ExtraTurn, ExtraTurnId, TurnAdvance, TurnOrder, TurnState};
+pub use order::{ExtraTurn, ExtraTurnId, NewSkip, Skip, TurnAdvance, TurnOrder, TurnState};
 
 impl RulesTxn {
     #[inline]
@@ -115,6 +115,11 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn add_skips(&mut self, players: &[PlayerId], skip: NewSkip) -> Result<(), String> {
+        add_skips(self, players, skip)
+    }
+
+    #[inline]
     pub(super) fn in_phase(&self, kind: PhaseKind) -> bool {
         in_phase(self, kind)
     }
@@ -163,6 +168,14 @@ fn add_turns(txn: &mut RulesTxn, players: &[PlayerId], count: u32) -> Result<(),
                 txn.rules_mut().turn_order.add(player)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// CR 614.10: each player skips this from now on.
+fn add_skips(txn: &mut RulesTxn, players: &[PlayerId], skip: NewSkip) -> Result<(), String> {
+    for player in players {
+        txn.rules_mut().turn_order.skip(*player, skip)?;
     }
     Ok(())
 }

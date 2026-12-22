@@ -49,7 +49,9 @@ impl VerbDesc for Player {
                 player,
                 result: PlayerResult::Wins,
             } => walk.single_player(player),
-            Verb::GameResult { player, .. } | Verb::AddTurns { player, .. } => walk.player(player),
+            Verb::GameResult { player, .. }
+            | Verb::AddTurns { player, .. }
+            | Verb::Skip { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
             Verb::CreateEmblem {
                 player,
@@ -108,6 +110,7 @@ impl VerbDesc for Player {
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
                                         | Verb::AddTurns { .. }
+                                        | Verb::Skip { .. }
                                 )
                             })
                         },
@@ -196,6 +199,15 @@ impl VerbDesc for Player {
                         walk.audit_evaluated_player(player)
                     }
                     Verb::AddTurns { .. } => kind("no turn added"),
+                    Verb::Skip {
+                        player,
+                        what,
+                        times,
+                        during,
+                    } if what.skipped_by_effect(*times, *during) => {
+                        walk.audit_evaluated_player(player)
+                    }
+                    Verb::Skip { .. } => kind("skipped part"),
                     _ => foreign(verb),
                 }?;
                 Ok(Tiers::EXECUTES)
@@ -205,7 +217,7 @@ impl VerbDesc for Player {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AddPhases { .. } | Verb::AddTurns { .. } => Ok(()),
+            Verb::AddPhases { .. } | Verb::AddTurns { .. } | Verb::Skip { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }
@@ -258,7 +270,10 @@ impl VerbDesc for Player {
                     _ => {}
                 }
             }
-            Verb::GameResult { .. } | Verb::AddPhases { .. } | Verb::AddTurns { .. } => {}
+            Verb::GameResult { .. }
+            | Verb::AddPhases { .. }
+            | Verb::AddTurns { .. }
+            | Verb::Skip { .. } => {}
             Verb::CreateEmblem { .. } => {
                 out.insert(Capability::EmblemsV1);
             }

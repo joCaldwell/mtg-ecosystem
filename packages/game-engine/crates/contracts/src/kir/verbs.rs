@@ -145,6 +145,14 @@ pub enum Verb {
         player: PlayerExpr,
         count: u32,
     },
+    /// CR 614.10: each of these players skips `what` as it would next begin
+    /// for them. One that begins first uses nothing up (CR 614.10a).
+    Skip {
+        player: PlayerExpr,
+        what: TurnPart,
+        times: SkipTimes,
+        during: SkipDuring,
+    },
     Fight {
         first: Ref,
         second: Ref,
@@ -427,6 +435,39 @@ pub(crate) enum VerbFamily {
     Library,
     Mana,
     Modify,
+}
+
+/// How many occurrences a skip takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SkipTimes {
+    Next { count: u32 },
+    All,
+}
+
+/// Which occurrences a skip waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipDuring {
+    Any,
+    ThisTurn,
+    /// The player's next turn that begins.
+    NextTurn,
+}
+
+impl TurnPart {
+    /// Whether an effect can skip this so. A turn is in no other turn, every
+    /// one of something needs an end, and only a static skips extra turns.
+    pub fn skipped_by_effect(self, times: SkipTimes, during: SkipDuring) -> bool {
+        match (self, times) {
+            (Self::ExtraTurn, _)
+            | (_, SkipTimes::Next { count: 0 })
+            | (Self::Turn, SkipTimes::All) => false,
+            (Self::Turn, _) => during == SkipDuring::Any,
+            (_, SkipTimes::All) => during != SkipDuring::Any,
+            _ => true,
+        }
+    }
 }
 
 impl Verb {
@@ -752,6 +793,7 @@ impl Verb {
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
+            | Self::Skip { .. }
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
