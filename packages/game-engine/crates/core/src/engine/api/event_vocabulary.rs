@@ -219,6 +219,10 @@ pub enum ProposedEvent {
         objects: Vec<ObjectId>,
         marked: bool,
     },
+    /// CR 506.4: `objects` stop attacking, blocking and being attacked.
+    RemoveFromCombat {
+        objects: Vec<ObjectId>,
+    },
     StateBasedGraveyard {
         object: ObjectId,
         reason: CreatureLossReason,

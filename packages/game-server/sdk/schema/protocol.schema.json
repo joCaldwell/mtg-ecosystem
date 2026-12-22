@@ -3651,6 +3651,11 @@
           "type": "string"
         },
         {
+          "const": "clear_status_v1",
+          "description": "CR 120.6, 506.4: a resolving instruction removes damage or removes\npermanents from combat.",
+          "type": "string"
+        },
+        {
           "const": "coin_flip_v1",
           "description": "CR 705: a resolving coin flip settled by the match's seeded sampler.",
           "type": "string"
@@ -12355,7 +12360,7 @@
       "type": "object"
     },
     "VisibleDestructionBy": {
-      "description": "What kept a permanent on the battlefield when it would have been\ndestroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),\nindestructible (702.12b), or its Aura destroyed instead (702.89a), named\nwhen this seat has a handle for it.",
+      "description": "What kept a permanent on the battlefield when it would have been\ndestroyed: regeneration (CR 701.19a-b), a shield counter (122.1c),\nindestructible (702.12b), or another effect (614.6, 702.89a), whose source\nis named when this seat has a handle for it.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -12399,15 +12404,15 @@
         {
           "additionalProperties": false,
           "properties": {
-            "aura": {
+            "kind": {
+              "const": "effect",
+              "type": "string"
+            },
+            "source": {
               "type": [
                 "string",
                 "null"
               ]
-            },
-            "kind": {
-              "const": "aura_destroyed",
-              "type": "string"
             }
           },
           "required": [

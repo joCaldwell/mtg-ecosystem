@@ -932,6 +932,10 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
         Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
         Verb::PhaseOut { .. } => Some(Verb::PhaseOut { what: what() }),
+        Verb::ClearStatus { status, .. } => Some(Verb::ClearStatus {
+            what: what(),
+            status: *status,
+        }),
         // CR 701.10e, 608.2f: one placement across the legal targets.
         Verb::AddExistingCounters {
             players: None,

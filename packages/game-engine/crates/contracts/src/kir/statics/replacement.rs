@@ -120,8 +120,17 @@ pub(super) fn validate_replacement(
                     definition,
                 )
         }
-        (ReplacedEvent::Destroy { .. }, _) => {
-            on_battlefield && replacement.static_destruction(&definition.characteristics.subtypes)
+        (
+            ReplacedEvent::Destroy {
+                object,
+                regeneration,
+            },
+            EventChange::Nothing,
+        ) => {
+            on_battlefield
+                && then.is_some()
+                && (!regeneration || replacement.regenerates_only())
+                && (*object == Scope::Source || action_scope_valid(object, definition))
         }
         (ReplacedEvent::DrawCard { player, .. }, EventChange::Amount { change }) => {
             on_battlefield
@@ -178,7 +187,9 @@ pub(super) fn validate_replacement(
         (Some(_), ReplacedEvent::Move { .. }, EventChange::Destination { .. })
         | (
             Some(_),
-            ReplacedEvent::DrawCard { .. } | ReplacedEvent::GainLife { .. },
+            ReplacedEvent::DrawCard { .. }
+            | ReplacedEvent::GainLife { .. }
+            | ReplacedEvent::Destroy { .. },
             EventChange::Nothing,
         ) => {
             super::super::tiers::validate_body(replacement, functioning_zone)

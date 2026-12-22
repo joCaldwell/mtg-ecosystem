@@ -66,7 +66,7 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
             VisibleDestructionBy::Regenerated => Told::Kept("regenerated", false),
             VisibleDestructionBy::ShieldCounter => Told::Kept("shield counter", false),
             VisibleDestructionBy::Indestructible => Told::Kept("indestructible", false),
-            VisibleDestructionBy::AuraDestroyed { aura } => Told::Kept("aura", aura.is_some()),
+            VisibleDestructionBy::Effect { source } => Told::Kept("effect", source.is_some()),
         }),
         E::ControlChanged {
             previous,
@@ -132,7 +132,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Hyena Umbra is named though Gaze of Granite destroys it anyway.
         (&[record!("354affb3-1be7-4a9e-91da-2989eb54f62d"), record!("103d9ad0-d655-4bd5-a899-e9f8869e333d")],
             "0B Grizzly Bears; 0H Hyena Umbra; 0H Gaze of Granite; 0B Plains; 0B Swamp*4; 0B Forest; libs Forest*4".into(),
-            "play 1 t=0 pay=3; play 2 x=2 pay=4..=8", "zone 0=B; zone 1=G0", vec![Told::Kept("aura", true)]),
+            "play 1 t=0 pay=3; play 2 x=2 pay=4..=8", "zone 0=B; zone 1=G0", vec![Told::Kept("effect", true)]),
         // Act of Treason: stolen as it resolves, returned in the cleanup step.
         (&[record!("9d08af23-9f4a-4097-9abc-3b17475ab744")], "0H Act of Treason; 0B Mountain*3; 1B Grizzly Bears; libs Forest*6".into(),
             "play 0 t=4 pay=1..=3 check; next_turn", "ctrl 4=1", vec![Told::Control(1, 0, 'r'), Told::Control(0, 1, 't')]),

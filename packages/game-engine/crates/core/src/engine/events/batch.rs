@@ -609,7 +609,8 @@ fn facts(
             }
             ProposedEvent::ClearDamage {
                 objects: checked, ..
-            } => {
+            }
+            | ProposedEvent::RemoveFromCombat { objects: checked } => {
                 objects.extend(checked);
             }
             ProposedEvent::Attach { .. } => {}
@@ -1353,21 +1354,7 @@ fn apply_group(
             } else {
                 (Vec::new().into_iter(), Vec::new())
             };
-            // CR 702.89a: the Auras destroyed in place of members, each once.
-            // They are members of this group too, settled before it commits.
-            let mut auras: Vec<ProposedEvent> = vec![];
-            for index in 0.. {
-                let (event, authority) = match occurrences.get(index) {
-                    Some(event) => (std::borrow::Cow::Borrowed(event), authority),
-                    None => match auras.get(index - occurrences.len()) {
-                        Some(aura) => (
-                            std::borrow::Cow::Owned(aura.clone()),
-                            destruction::appended_authority(),
-                        ),
-                        None => break,
-                    },
-                };
-                let event = &*event;
+            for (index, event) in occurrences.iter().enumerate() {
                 let before = common.facts(&[event], authority)?;
                 // CR 111.1, 608.2f: stage creations once below. Independent
                 // forks would reuse the first ID for every entry choice.
@@ -1398,20 +1385,6 @@ fn apply_group(
                     txn.rules_mut().typed_fault = validation.state.rules.typed_fault.clone();
                     return Err(error);
                 }
-                let members = occurrences.iter().chain(&auras);
-                if let Some(aura) =
-                    destruction::appended_destruction(&common, event, members, &before, authority)?
-                {
-                    auras.push(aura);
-                    let (requested, capacity) =
-                        (occurrences.len() + auras.len(), txn.event_group_limit());
-                    if requested > capacity {
-                        return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
-                            requested,
-                            capacity,
-                        }));
-                    }
-                }
                 facts.push(before);
             }
             if !orders.is_empty() {
@@ -1421,12 +1394,7 @@ fn apply_group(
                     .ok_or("replacement order chooser outside turn order")?;
                 return txn.defer_replacement(Err(RuleError::ReplacementOrder(request)));
             }
-            let members = occurrences.iter().map(|event| (event, authority));
-            let appended = auras
-                .iter()
-                .map(|aura| (aura, destruction::appended_authority()));
-            for (i, ((event, authority), before)) in members.chain(appended).zip(facts).enumerate()
-            {
+            for (i, (event, before)) in occurrences.iter().zip(facts).enumerate() {
                 path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
                 txn.apply_leaf(
                     event,
@@ -1469,7 +1437,7 @@ fn apply_group(
                 cause,
                 Some(group),
                 &out[offset..],
-                occurrences.iter().chain(&auras).any(changes_control_inputs),
+                occurrences.iter().any(changes_control_inputs),
             )?;
         }
     }

@@ -91,7 +91,13 @@ pub enum ReplacedEvent {
         cause: Option<MoveCause>,
     },
     /// CR 701.8a: a permanent would be destroyed.
-    Destroy { object: Scope },
+    Destroy {
+        object: Scope,
+        /// CR 701.19c: the effect regenerates it ([`Replacement::regeneration`]).
+        /// "Can't be regenerated" withholds only such effects.
+        #[serde(default, skip_serializing_if = "is_false")]
+        regeneration: bool,
+    },
     /// CR 120.1, 609.7: a source would deal damage.
     Damage(DamageEvent),
     /// CR 121.6, 614.11: one draw of a player, a child of a replaced draw
@@ -187,23 +193,6 @@ pub enum EventChange {
     },
     /// CR 614.16: other or more tokens are created.
     Tokens { change: TokenChange },
-    /// CR 701.19a-b, 702.89a: the permanent isn't destroyed. Remove all
-    /// damage marked on it, then do each part listed here.
-    Survive {
-        /// Its controller taps it.
-        #[serde(default, skip_serializing_if = "is_false")]
-        tap: bool,
-        /// Remove it from combat.
-        #[serde(default, skip_serializing_if = "is_false")]
-        leave_combat: bool,
-        /// Destroy this permanent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        destroy: Option<Ref>,
-        /// CR 701.19c: the effect is a regeneration, which "can't be
-        /// regenerated" stops. It never says what happens to the permanent.
-        #[serde(default, skip_serializing_if = "is_false")]
-        regeneration: bool,
-    },
 }
 
 /// How often, or for how much, a [`Replacement`] applies.
@@ -227,21 +216,6 @@ impl ReplacementUses {
     }
 }
 
-impl EventChange {
-    /// CR 701.19a-b: exactly what regenerating a permanent does.
-    pub(crate) fn regenerates(&self) -> bool {
-        matches!(
-            self,
-            Self::Survive {
-                tap: true,
-                leave_combat: true,
-                destroy: None,
-                regeneration: true,
-            }
-        )
-    }
-}
-
 impl Replacement {
     pub fn each(event: ReplacedEvent, change: EventChange) -> Self {
         Self {
@@ -253,9 +227,83 @@ impl Replacement {
         }
     }
 
+    /// CR 701.19a-b: regenerating `object`: instead of its destruction, its
+    /// damage is removed, it is tapped and it leaves combat.
+    pub fn regeneration(object: Scope) -> Self {
+        Self {
+            then: Some(Box::new(Node::Seq(vec![
+                Node::Do(Self::clear_spared(ClearedStatus::Damage)),
+                Node::Do(Verb::Tap {
+                    what: Self::spared(),
+                }),
+                Node::Do(Self::clear_spared(ClearedStatus::Combat)),
+            ]))),
+            ..Self::each(
+                ReplacedEvent::Destroy {
+                    object,
+                    regeneration: true,
+                },
+                EventChange::Nothing,
+            )
+        }
+    }
+
+    /// CR 702.89a: instead of the enchanted permanent's destruction, its
+    /// damage is removed and this Aura is destroyed.
+    pub fn umbra_armor() -> Self {
+        Self {
+            then: Some(Box::new(Node::Seq(vec![
+                Node::Do(Self::clear_spared(ClearedStatus::Damage)),
+                Node::Do(Verb::Destroy {
+                    what: SetExpr::One {
+                        object: Ref::Source,
+                    },
+                    regeneration_forbidden: false,
+                }),
+            ]))),
+            ..Self::each(
+                ReplacedEvent::Destroy {
+                    object: Scope::attached(Pred(vec![])),
+                    regeneration: false,
+                },
+                EventChange::Nothing,
+            )
+        }
+    }
+
+    /// CR 614.6: the permanent that isn't destroyed, as a body names it.
+    fn spared() -> SetExpr {
+        SetExpr::One {
+            object: Ref::EventObject {
+                role: EventObjectRole::Spared,
+            },
+        }
+    }
+
+    fn clear_spared(status: ClearedStatus) -> Verb {
+        Verb::ClearStatus {
+            what: Self::spared(),
+            status,
+        }
+    }
+
+    /// CR 701.19a-c: whether an effect said to regenerate a permanent does
+    /// exactly that.
+    pub(crate) fn regenerates_only(&self) -> bool {
+        let ReplacedEvent::Destroy { object, .. } = &self.event else {
+            return false;
+        };
+        let regeneration = Self::regeneration(object.clone());
+        self.event == regeneration.event && self.then == regeneration.then
+    }
+
     /// CR 603.2, 614.6: the event a body reads, as the pattern a trigger
     /// would match it with. None when the body reads nothing of it.
     pub fn body_event(&self) -> Option<EventPattern> {
+        let watched = |object: &Scope| match object {
+            Scope::Source => Some(Pred::source()),
+            _ => object.filter().map(std::borrow::Cow::into_owned),
+        };
         match (&self.event, &self.change) {
             (ReplacedEvent::GainLife { player }, _) => Some(EventPattern::GainsLife {
                 player: player.clone(),
@@ -272,13 +320,15 @@ impl Replacement {
                 },
                 EventChange::Destination { to, .. },
             ) => Some(EventPattern::LeavesBattlefield {
-                object: match object {
-                    Scope::Source => Pred::source(),
-                    _ => object.filter()?.into_owned(),
-                },
+                object: watched(object)?,
                 without_dying: false,
                 to: matches!(to, Destination::Exile { .. }).then_some(HistoryZone::Exile),
             }),
+            (ReplacedEvent::Destroy { object, .. }, EventChange::Nothing) => {
+                Some(EventPattern::Spared {
+                    object: watched(object)?,
+                })
+            }
             _ => None,
         }
     }
@@ -286,7 +336,9 @@ impl Replacement {
     /// The object scopes the watched event reads.
     pub fn scopes(&self) -> Vec<&Scope> {
         match &self.event {
-            ReplacedEvent::Move { object, .. } | ReplacedEvent::Destroy { object } => vec![object],
+            ReplacedEvent::Move { object, .. } | ReplacedEvent::Destroy { object, .. } => {
+                vec![object]
+            }
             ReplacedEvent::Damage(event) => event.scopes().collect(),
             ReplacedEvent::PutCounters { on, .. } => on.permanents.iter().collect(),
             ReplacedEvent::DrawCard { .. }
@@ -330,26 +382,6 @@ impl Replacement {
             named.push(*to);
         }
         named
-    }
-
-    /// CR 701.19b, 702.89a: a permanent regenerates itself, and an Aura is
-    /// destroyed in place of the permanent it enchants.
-    pub(crate) fn static_destruction(&self, subtypes: &[String]) -> bool {
-        let ReplacedEvent::Destroy { object } = &self.event else {
-            return false;
-        };
-        match self.change {
-            EventChange::Survive {
-                tap: false,
-                leave_combat: false,
-                destroy: Some(Ref::Source),
-                regeneration: false,
-            } => {
-                object.attachment().is_some_and(<[Atom]>::is_empty)
-                    && subtypes.iter().any(|subtype| subtype == "Aura")
-            }
-            _ => self.change.regenerates() && *object == Scope::Source,
-        }
     }
 
     /// CR 614.1a, 700.4: "if [it] would die this turn, exile it instead":

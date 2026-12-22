@@ -4,7 +4,7 @@
 //! CR 701.26–701.27.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::Evaluated;
+use mtg_contracts::kir::{ClearedStatus, Evaluated};
 
 impl RulesTxn {
     #[inline]
@@ -54,12 +54,26 @@ fn evaluate_procedure(
 ) -> Result<(), String> {
     let frame = txn.begin_evaluated_procedure(task.clone())?;
     match operands {
-        Evaluated::PhaseOut { what } => {
+        Evaluated::PhaseOut { what } | Evaluated::ClearStatus { what, .. } => {
             let objects = match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
                 Resolved::Absent(_) => vec![],
             };
-            txn.kernel_phase_out(frame, objects, block)
+            let event = match operands {
+                Evaluated::ClearStatus {
+                    status: ClearedStatus::Damage,
+                    ..
+                } => |objects| ProposedEvent::ClearDamage {
+                    objects,
+                    marked: true,
+                },
+                Evaluated::ClearStatus {
+                    status: ClearedStatus::Combat,
+                    ..
+                } => |objects| ProposedEvent::RemoveFromCombat { objects },
+                _ => |objects| ProposedEvent::PhaseOut { objects },
+            };
+            txn.kernel_group_status(frame, objects, event, block)
         }
         Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
         Evaluated::ChangeFace { .. } => txn.kernel_change_source_face(frame, block),

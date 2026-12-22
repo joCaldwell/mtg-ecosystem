@@ -882,6 +882,8 @@ fn pattern_holds(
     let matches = match pattern {
         // CR 106.6, 603.7a: only spending the unit raises it.
         EventPattern::ManaSpent { .. } => false,
+        // CR 614.6: only a replacement's own body reads it.
+        EventPattern::Spared { .. } => false,
         EventPattern::CounterThreshold { .. } | EventPattern::CountersPlaced { .. } => {
             // CR 603.2c: "one or more counters" of any kind is one
             // occurrence per recipient. Only an earlier matching placement

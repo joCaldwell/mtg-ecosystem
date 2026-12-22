@@ -1176,18 +1176,6 @@ fn occurrence_actuals(
                 before: Box::new(before.object_before(*object)?),
             }]);
         }
-        EventFacts {
-            object: Some(object),
-            replacement: Some(_),
-            prevented: true,
-            ..
-        } if !before.current(*object)?.tapped && txn.current(*object)?.tapped => {
-            members.push(vec![Facet::TapStatus {
-                object: *object,
-                tapped: true,
-                before: Box::new(before.object_before(*object)?),
-            }]);
-        }
         EventFacts { attacks, .. } if !attacks.is_empty() => {
             for (object, _, _) in attacks {
                 // CR 508.1f: the declaration may have tapped this

@@ -21,18 +21,8 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
     };
     Ok(cx.act(Verb::InstallReplacement {
         replacement: kir::Replacement {
-            event: kir::ReplacedEvent::Destroy {
-                object: kir::Scope::one(object),
-            },
-            change: kir::EventChange::Survive {
-                tap: true,
-                leave_combat: true,
-                destroy: None,
-                regeneration: true,
-            },
-            then: None,
-            optional: false,
             uses: kir::ReplacementUses::Next,
+            ..kir::Replacement::regeneration(kir::Scope::one(object))
         },
         until: kir::Until::EndOfTurn,
     }))

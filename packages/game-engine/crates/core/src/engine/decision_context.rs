@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::{
     ClauseAt,
-    kir::{EventChange, Ref},
+    kir::{Node, Ref, ReplacedEvent, SetExpr, Verb},
 };
 mod wording;
 #[cfg(feature = "testkit")]
@@ -1458,19 +1458,33 @@ fn candidate_label(
             }
             Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
                 source = effect_candidate_source(txn, viewer, &effect);
-                match destruction::static_change(txn, &effect) {
-                    Some(EventChange::Survive {
-                        destroy: Some(Ref::Source),
-                        ..
-                    }) => {
+                let key = ReplacementKey::Effect { effect };
+                let applied = replacement::applied_replacement(txn, &key).ok().flatten();
+                let rule = applied.map(|applied| applied.replacement);
+                let destroys_source = |node: &Node| {
+                    matches!(
+                        node,
+                        Node::Do(Verb::Destroy {
+                            what: SetExpr::One {
+                                object: Ref::Source
+                            },
+                            ..
+                        })
+                    )
+                };
+                match rule.and_then(|rule| Some((&rule.event, rule.then.as_deref()?))) {
+                    Some((
+                        ReplacedEvent::Destroy {
+                            regeneration: true, ..
+                        },
+                        _,
+                    )) => "Regenerate".into(),
+                    Some((_, then)) if then.any_node(&mut |node| destroys_source(node)) => {
                         let aura = identified_candidate_object(txn, viewer, holder)
                             .and_then(|o| txn.copiable_definition(o.id).ok())
                             .map_or("this Aura", |d| d.name.as_str());
                         format!("Destroy {aura} instead")
                     }
-                    Some(EventChange::Survive {
-                        regeneration: true, ..
-                    }) => "Regenerate".into(),
                     _ => "Destruction replacement effect".into(),
                 }
             }

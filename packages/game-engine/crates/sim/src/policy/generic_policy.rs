@@ -627,8 +627,7 @@ impl Strategy<'_> {
             }),
             kernel!(InstallReplacement {
                 replacement: kir::Replacement {
-                    event: kir::ReplacedEvent::Destroy { object },
-                    change: kir::EventChange::Survive { .. },
+                    event: kir::ReplacedEvent::Destroy { object, .. },
                     ..
                 },
                 ..

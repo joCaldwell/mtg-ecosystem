@@ -1552,10 +1552,10 @@ where
             remaining,
         } => match (&replacement.event, &replacement.change) {
             (
-                ReplacedEvent::Destroy { .. },
-                EventChange::Survive {
+                ReplacedEvent::Destroy {
                     regeneration: true, ..
                 },
+                _,
             ) => {
                 mark = EffectMark::new(EffectMarkIcon::Shield, EffectMarkTone::Accent);
                 text = "Regeneration shield".into();

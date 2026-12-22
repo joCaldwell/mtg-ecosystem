@@ -733,40 +733,19 @@ impl StaticAbility {
     /// CR 702.89a: "If enchanted permanent would be destroyed, instead
     /// remove all damage marked on it and destroy this Aura."
     pub fn umbra_armor() -> Self {
-        Self::destruction_replacement(
-            kir::Scope::attached(kir::Pred(vec![])),
-            kir::EventChange::Survive {
-                tap: false,
-                leave_combat: false,
-                destroy: Some(kir::Ref::Source),
-                regeneration: false,
-            },
-        )
+        Self::battlefield_replacement(kir::Replacement::umbra_armor())
     }
 
     /// CR 701.19b: "If this permanent would be destroyed, regenerate it."
     pub fn static_regeneration() -> Self {
-        Self::destruction_replacement(
-            kir::Scope::Source,
-            kir::EventChange::Survive {
-                tap: true,
-                leave_combat: true,
-                destroy: None,
-                regeneration: true,
-            },
-        )
+        Self::battlefield_replacement(kir::Replacement::regeneration(kir::Scope::Source))
     }
 
-    fn destruction_replacement(object: kir::Scope, change: kir::EventChange) -> Self {
+    fn battlefield_replacement(replacement: kir::Replacement) -> Self {
         Self {
             functioning_zone: FunctioningZone::Battlefield,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Replacement {
-                    replacement: kir::Replacement::each(
-                        kir::ReplacedEvent::Destroy { object },
-                        change,
-                    ),
-                },
+                rule: kir::StaticRule::Replacement { replacement },
                 condition: None,
             },
         }

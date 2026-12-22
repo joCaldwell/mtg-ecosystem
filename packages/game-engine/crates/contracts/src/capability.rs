@@ -123,6 +123,9 @@ pub enum Capability {
     TransformSourceV1,
     /// CR 702.26: a resolving instruction phases permanents out.
     PhaseOutV1,
+    /// CR 120.6, 506.4: a resolving instruction removes damage or removes
+    /// permanents from combat.
+    ClearStatusV1,
 
     BasicLandManaV1,
     LandPlayV1,

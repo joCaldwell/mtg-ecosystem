@@ -1,7 +1,7 @@
 //! CR 604.1, 611.2a, 611.3a, 614.1: which replacement effects exist. Every
 //! kind of event reads its static and installed effects here.
 use super::*;
-use mtg_contracts::kir::{ReplacedKind, Replacement, StaticRule};
+use mtg_contracts::kir::{ReplacedKind, Replacement, Scope, StaticRule};
 
 /// One functioning static rule of a permanent.
 #[derive(Clone, Copy)]
@@ -119,6 +119,33 @@ pub(in crate::engine) fn live_replacements<'t>(
         |rule| matches!(rule, StaticRule::Replacement { replacement } if kinds.contains(&replacement.event.kind())),
     )?;
     Ok(rules.into_iter().filter_map(LiveReplacement::of).collect())
+}
+
+/// CR 614.1: whether an effect of the permanent `holder` watches what
+/// happens to the permanent `object`.
+pub(in crate::engine) fn watches_permanent(
+    txn: &RulesTxn,
+    scope: &Scope,
+    holder: &Object,
+    object: ObjectId,
+) -> Result<bool, String> {
+    let Some(filter) = scope.filter() else {
+        return Ok(holder.id == object);
+    };
+    if scope.attachment().is_some() && !holder.is_attached_to(object) {
+        return Ok(false);
+    }
+    if filter.0.is_empty() {
+        return Ok(true);
+    }
+    let before = txn.object_before(object)?;
+    txn.declaration_predicate(
+        &filter,
+        effects::Holder::of(holder),
+        &before.restored_object(),
+        &before.characteristics,
+        &before.keywords,
+    )
 }
 
 /// The replacement effects instructions installed, by age, with what each

@@ -104,30 +104,31 @@ export function prevented(lines: Lines, view: View, was: ReadonlyMap<string, Vis
   }
 }
 
-const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', aura_destroyed: ' wasn\'t destroyed (its Aura was instead)' } as const;
+const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', effect: ' wasn\'t destroyed' } as const;
 
 /** Each permanent that stayed when it would have been destroyed (CR 701.8,
  * 614.8), at its event: "Troll regenerated", its regeneration's own tap in
- * the line (CR 701.19a); an Aura destroyed instead (CR 702.89a) says so in
- * place of its move. */
+ * the line (CR 701.19a); an effect whose source is destroyed instead, as an
+ * Aura's is (CR 702.89a), says so in place of that move. */
 export function kept(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'destruction_replaced') continue;
     const object = now.get(e.object) ?? was.get(e.object), by = e.by;
-    // Only an Aura core moved to its graveyard was destroyed; one exiled instead keeps its own move line.
-    const instead = by.kind === 'aura_destroyed' ? by.aura : undefined;
+    // Only a source core moved to its graveyard was destroyed; one exiled instead keeps its own move line.
+    const instead = by.kind === 'effect' ? by.source ?? undefined : undefined;
     const buried = instead ? events.findIndex((m) => m.kind === 'moved' && m.previous === instead && m.from.zone === 'battlefield' && m.to.zone === 'graveyard') : -1;
-    const aura = instead && buried >= 0 ? was.get(instead) ?? now.get(instead) : undefined;
+    const source = instead && buried >= 0 ? was.get(instead) ?? now.get(instead) : undefined;
     lines.at = i;
-    if (aura) {
+    if (source) {
       lines.take(new Set([buried]));
-      lines.add(aura.controller, [{ object: aura }, ' was destroyed instead'], { did: { what: 'kept', cards: [aura], words: [' was destroyed instead'] } });
+      lines.add(source.controller, [{ object: source }, ' was destroyed instead'], { did: { what: 'kept', cards: [source], words: [' was destroyed instead'] } });
       continue;
     }
     if (!object) continue;
     if (by.kind === 'regenerated') {
-      const tap = events.findIndex((t, j) => j > i && t.kind === 'tap_changed' && t.tapped && t.objects.length === 1 && t.objects[0] === e.object && lines.causes[j] === lines.causes[i]);
-      if (tap >= 0) lines.take(new Set([tap]));
+      // It ends up tapped, so its next change is this tap or a later untap.
+      const tap = events.findIndex((t, j) => j > i && t.kind === 'tap_changed' && t.objects.includes(e.object)), change = events[tap];
+      if (change?.kind === 'tap_changed' && change.tapped && change.objects.length === 1) lines.take(new Set([tap]));
     }
     const words = [KEPT_WORDS[by.kind]];
     lines.add(object.controller, [{ object }, ...words], { did: { what: 'kept', cards: [object], words } });

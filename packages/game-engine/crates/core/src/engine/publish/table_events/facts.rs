@@ -111,8 +111,8 @@ pub(super) fn hit_names(
     Some((named.map(|(handle, _)| handle), oracle_id, recipient))
 }
 
-/// CR 400.2, 708.2: the kept permanent by this seat's handle alone; its
-/// Aura by handle when this seat has one.
+/// CR 400.2, 708.2: the kept permanent by this seat's handle alone, and what
+/// kept it by handle when this seat has one.
 pub(super) fn kept(
     before: &RulesTxn,
     after: &RulesTxn,
@@ -132,9 +132,9 @@ pub(super) fn kept(
             Undestroyed::Regenerated => VisibleDestructionBy::Regenerated,
             Undestroyed::ShieldCounter => VisibleDestructionBy::ShieldCounter,
             Undestroyed::Indestructible => VisibleDestructionBy::Indestructible,
-            Undestroyed::AuraDestroyed { aura } => {
-                VisibleDestructionBy::AuraDestroyed { aura: handle(aura) }
-            }
+            Undestroyed::Effect { source } => VisibleDestructionBy::Effect {
+                source: handle(source),
+            },
         },
     })
 }

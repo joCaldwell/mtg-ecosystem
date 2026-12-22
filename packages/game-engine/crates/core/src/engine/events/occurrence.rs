@@ -841,6 +841,18 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        ProposedEvent::RemoveFromCombat { objects } => {
+            for object in objects {
+                if !_txn.current(*object)?.present_on_battlefield() {
+                    return Err("invalid removal from combat".into());
+                }
+                _txn.remove_from_combat(*object);
+            }
+            EventFacts {
+                objects: objects.clone(),
+                ..Default::default()
+            }
+        }
         ProposedEvent::StateBasedGraveyard { object, reason } => {
             _txn.state_based_graveyard(*object, *reason, before, authority, movement)?
         }

@@ -78,6 +78,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             // CR 702.26b, d: no zone change, but a later read treats a
             // phased-out permanent as though it doesn't exist.
             V::PhaseOut { .. } => true,
+            V::ClearStatus { .. } => false,
             // CR 800.4a: a player who loses the game leaves it with every
             // object they own.
             V::GameResult { .. } => true,

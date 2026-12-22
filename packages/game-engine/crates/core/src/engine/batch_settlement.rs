@@ -17,12 +17,6 @@ impl RegenerationPermission {
     pub(super) fn allows(self) -> bool {
         self.allowed
     }
-
-    /// CR 702.89a: an Aura destroyed in place of its host. An instruction's
-    /// "can't be regenerated" names the permanents it destroys itself.
-    pub(super) fn for_appended_destruction() -> Self {
-        Self { allowed: true }
-    }
 }
 
 #[derive(Clone, Copy)]

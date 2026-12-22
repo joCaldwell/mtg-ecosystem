@@ -524,9 +524,14 @@ impl Walk<'_, '_> {
                 return self.audit_installed_damage(replacement, event, until);
             }
             (ReplacedEvent::Move { .. }, ..) => self.audit_resolved_move(replacement, until),
-            (ReplacedEvent::Destroy { object }, change, ReplacementUses::Next)
-                if change.regenerates() && replacement.then.is_none() =>
-            {
+            (
+                ReplacedEvent::Destroy {
+                    object,
+                    regeneration: true,
+                },
+                EventChange::Nothing,
+                ReplacementUses::Next,
+            ) if replacement.regenerates_only() => {
                 if *until != Until::EndOfTurn {
                     return unaudited("destruction replacement duration");
                 }
@@ -608,6 +613,7 @@ impl Walk<'_, '_> {
                 | EventObjectRole::AbilitySource
                 | EventObjectRole::Damaged
                 | EventObjectRole::TurnedFaceUp
+                | EventObjectRole::Spared
         ) && self
             .env
             .event

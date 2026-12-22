@@ -999,6 +999,11 @@ fn access(
             keys.extend(objects.iter().map(|o| FactKey::Object(o.card)));
             (keys.clone(), keys)
         }
+        ProposedEvent::RemoveFromCombat { objects } => {
+            let mut keys = BTreeSet::from([FactKey::Turn]);
+            keys.extend(objects.iter().map(|o| FactKey::Object(o.card)));
+            (keys.clone(), keys)
+        }
         ProposedEvent::Attach { object, target } => {
             let writes = BTreeSet::from([FactKey::Object(object.card)]);
             let mut reads = writes.clone();
@@ -1285,6 +1290,7 @@ fn collect<'a>(
                             | ProposedEvent::ReverseManaActivation { .. }
                             | ProposedEvent::CounterStackObject { .. }
                             | ProposedEvent::ClearDamage { .. }
+                            | ProposedEvent::RemoveFromCombat { .. }
                             | ProposedEvent::TurnTransition { .. }
                             | ProposedEvent::DeclareAttackers { .. }
                             | ProposedEvent::DeclareBlockers { .. }

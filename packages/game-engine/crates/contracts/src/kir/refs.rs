@@ -58,10 +58,12 @@ pub enum EventObjectRole {
     ZoneChangeSuccessor,
     /// CR 708.8: the permanent turned face up, with its normal values.
     TurnedFaceUp,
+    /// CR 614.6: the permanent an effect kept from being destroyed.
+    Spared,
 }
 
 impl EventObjectRole {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Entered,
         Self::Died,
         Self::DealtDamage,
@@ -76,6 +78,7 @@ impl EventObjectRole {
         Self::LeftBattlefield,
         Self::ZoneChangeSuccessor,
         Self::TurnedFaceUp,
+        Self::Spared,
     ];
 }
 

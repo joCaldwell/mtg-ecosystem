@@ -199,6 +199,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PreparationV1
         | C::TransformSourceV1
         | C::PhaseOutV1
+        | C::ClearStatusV1
         | C::FaceDownCastV1
         | C::GrantedManaAbilitiesV1
         | C::GrantedActivatedAbilitiesV1

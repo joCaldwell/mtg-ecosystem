@@ -2089,7 +2089,7 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                         object.present_on_battlefield() && object.tapped != tap)))
         }
         // CR 702.26b: a present permanent can still phase out.
-        Evaluated::PhaseOut { what } => {
+        Evaluated::PhaseOut { what } | Evaluated::ClearStatus { what, .. } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
@@ -2214,6 +2214,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if matches!(
         operands,
         Evaluated::PhaseOut { .. }
+            | Evaluated::ClearStatus { .. }
             | Evaluated::ChangeFace { .. }
             | Evaluated::Counter { .. }
             | Evaluated::Destroy { .. }

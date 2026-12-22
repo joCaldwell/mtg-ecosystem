@@ -1295,7 +1295,8 @@ impl Node {
             | Verb::Move { what, .. }
             | Verb::Tap { what }
             | Verb::Untap { what }
-            | Verb::PhaseOut { what } => one(what)?,
+            | Verb::PhaseOut { what }
+            | Verb::ClearStatus { what, .. } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
             verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
             Verb::Damage {

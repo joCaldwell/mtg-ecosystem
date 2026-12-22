@@ -2,9 +2,9 @@
 //! are menu labels only; an optional question keeps its own words.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Change, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays, FaceChange,
-    PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SearchSpec,
-    SelectionZone, ZoneExpr,
+    Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
+    FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent,
+    SearchSpec, SelectionZone, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -273,6 +273,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Tap { what } => objects("Tap", what),
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
+        Verb::ClearStatus { what, status } => match status {
+            ClearedStatus::Damage => objects("Remove damage from", what),
+            ClearedStatus::Combat => objects("Remove from combat", what),
+        },
         Verb::GiveCounters { counter, .. } => match counter {
             PlayerCounterKind::Energy => "Give energy".into(),
             _ => format!("Give {} counters", counter.name()),
