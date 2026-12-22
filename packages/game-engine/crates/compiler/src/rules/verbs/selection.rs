@@ -299,7 +299,8 @@ fn lower_at(
                     to,
                 })]));
             }
-            let Some(selection) = selection(cx, &movement.what, movement.optional.is_some(), false)?
+            let Some(selection) =
+                selection(cx, &movement.what, movement.optional.is_some(), false)?
             else {
                 return Ok(None);
             };
@@ -349,7 +350,8 @@ fn lower_at(
         // CR 701.20a: the chosen cards are shown to every player while the
         // steps that read them resolve.
         ast::Effect::Reveal(shown) => {
-            let Some(selection) = selection(cx, &shown.what, shown.optional.is_some(), false)? else {
+            let Some(selection) = selection(cx, &shown.what, shown.optional.is_some(), false)?
+            else {
                 return Ok(None);
             };
             reads_only(s, &["who", "what", "optional"])?;
@@ -399,7 +401,9 @@ fn lower_at(
             for member in steps {
                 picks.push(match member {
                     ast::Effect::MoveZone(movement) => picked(cx, &movement.what, false)?,
-                    ast::Effect::Exile(exile) => picked(cx, &exile.what, exile.face_down.is_some())?,
+                    ast::Effect::Exile(exile) => {
+                        picked(cx, &exile.what, exile.face_down.is_some())?
+                    }
                     _ => None,
                 });
             }

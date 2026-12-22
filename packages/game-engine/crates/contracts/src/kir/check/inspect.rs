@@ -54,8 +54,8 @@ impl Walk<'_, '_> {
             } => {
                 // CR 608.2e: opponents reveal "until" as one action, or you
                 // look at the top of each library; the cards all move at once.
-                let looked = *player == PlayerExpr::EachPlayer
-                    && visibility == InspectVisibility::Private;
+                let looked =
+                    *player == PlayerExpr::EachPlayer && visibility == InspectVisibility::Private;
                 let group = player.is_opponents_of_you() || looked;
                 if group {
                     let admitted = if looked {

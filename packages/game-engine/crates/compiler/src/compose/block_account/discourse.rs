@@ -1428,9 +1428,7 @@ impl Walker<'_> {
                 .paths
                 .effect(&shown.step)
                 .and_then(library_cards)
-                .is_some_and(
-                    |(count, _)| matches!(count, ast::Amount::Fixed(n) if n.value == 1),
-                )
+                .is_some_and(|(count, _)| matches!(count, ast::Amount::Fixed(n) if n.value == 1))
     }
 
     /// CR 608.2c: whether the instruction at `moved` moves "the rest", which
@@ -1749,12 +1747,12 @@ impl Walker<'_> {
             // CR 608.2c: "the rest" leaves out what an earlier pick from the
             // same cards took.
             let picked = matches!(entry, ResolvedRef::StepResult(result)
-                if result.role == StepResultRole::Objects
-                    && self.moves_the_rest(moved)
-                    && matches!(
-                        self.paths.object(&format!("{}/what", result.step)),
-                        Some(ast::ObjectRef::FromPool(_))
-                    ));
+            if result.role == StepResultRole::Objects
+                && self.moves_the_rest(moved)
+                && matches!(
+                    self.paths.object(&format!("{}/what", result.step)),
+                    Some(ast::ObjectRef::FromPool(_))
+                ));
             !selected_after_move && !picked && self.may_have_moved(moved, entry)
         });
         // CR 608.2h: a read of an object the move took ("draw cards equal
