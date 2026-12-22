@@ -322,6 +322,10 @@ pub(crate) fn lower_filter_for(
         Some(ast::ObjectFilterOwn::You) => atoms.push(Atom::OwnedBy {
             player: you.clone(),
         }),
+        // CR 102.3: "but don't own".
+        Some(ast::ObjectFilterOwn::NotYou) => atoms.push(Atom::OwnedBy {
+            player: PlayerExpr::opponents_of(you.clone()),
+        }),
         Some(owner) => return Err(operand("filter", format!("own:{}", owner.as_str()))),
         None => {}
     }

@@ -1474,15 +1474,24 @@ fn validate_trigger_branch(
                             &identity(object.object)))
                 && death_controller.is_none()
         }
-        TriggerEventWitness::BecameStatus {
-            status,
-            object,
-            controller: at_turn,
-        } => {
-            matches!(pattern, EventPattern::BecomesStatus { object: pred,status:expected }
-                    if expected==status && pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
-                && Some(*object) == source
-                && *at_turn == controller
+        TriggerEventWitness::BecameStatus { status, object } => {
+            txn.validate_fact_identity(object)?;
+            object.zone == Zone::Battlefield
+                && if Some(object.object) == source {
+                    object.controller == controller
+                } else {
+                    *status == kir::ObjectStatus::FaceUp
+                }
+                && (*status != kir::ObjectStatus::FaceUp || object.face_down.is_none())
+                && txn
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&object.controller)
+                && matches!(pattern, EventPattern::BecomesStatus { object: pred, status: expected }
+                    if expected == status
+                        && holds(pred, Some(&frozen(object)), players, object.object,
+                            &identity(object.object)))
                 && death_controller.is_none()
         }
         TriggerEventWitness::Entered {
