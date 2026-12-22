@@ -1,9 +1,7 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
-use mtg_core::mana_advice::{
-    PaymentAdvice, advice_around, payment_advice, starves_taps, surely_made,
-};
+use mtg_core::mana_advice::{PaymentAdvice, advice_around, payment_advice, surely_made};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -284,9 +282,8 @@ fn payment_advice_pays_what_it_names() {
         record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
         THINK_TWICE,
     ];
-    let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; \
-        act 2; t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; \
-        to_turn 0; to_main 0; cast 1";
+    let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; act 2; \
+        t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; to_turn 0; to_main 0; cast 1";
     for (cards, board, steps, after) in [
         (
             &[
@@ -753,7 +750,7 @@ fn payment_advice_pays_what_it_names() {
     for (sources, starved) in [([1, 2, 4], true), ([1, 4, 5], false)] {
         let picks = sources.map(|n| step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0)));
         assert!(staged(&g, &view, &picks, &[], &[]).paid.covered);
-        let short = starves_taps(&g.prepared.catalog, &view, &picks);
+        let short = mtg_core::mana_advice::starves_taps(&g.prepared.catalog, &view, &picks);
         assert_eq!(short, Some(starved));
     }
     for (cards, board, steps, n, part) in [
