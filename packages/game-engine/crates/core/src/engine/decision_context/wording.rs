@@ -760,6 +760,7 @@ pub(super) fn describe(
         SearchLibrary => {
             commit = Some("Find");
             empty = Some("Find nothing");
+            let mut full = None;
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
                 let detail = (n != 1
                     && !search
@@ -769,22 +770,26 @@ pub(super) fn describe(
                         .any(|a| matches!(a, Atom::Type { .. })))
                 .then(|| offers::reveal_types(&search.filter))
                 .flatten();
-                ctx.detail = match (detail, caption) {
-                    (Some(types), Some(to)) => Some(format!("{types} · {to}")),
-                    (types, to) => types.or(to.map(Into::into)),
-                };
-                offers::noun(&search.filter, "card", n == 1)
+                let filter = &search.filter;
+                let compound =
+                    n > 0 && !filter.0.is_empty() && offers::reveal_types(filter).is_none();
+                full = compound
+                    .then(|| nouns::object_noun(filter, "card"))
+                    .flatten()
+                    .map(|noun| (format!("Find {}", noun.between(min, n)), noun.label()));
+                let long = full.take_if(|(asked, _)| asked.chars().count() > PROMPT_LIMIT);
+                let detail = detail.or(long.map(|(_, label)| label));
+                ctx.detail = both(detail, caption.map(Into::into));
+                offers::noun(filter, "card", n == 1)
             } else {
                 "card".into()
             };
-            (
-                "Library",
-                if n == 0 {
-                    "No matching cards".into()
-                } else {
-                    counted(if min == n { "Find" } else { "Find up to" }, n, &noun)
-                },
-            )
+            let prompt = match full {
+                _ if n == 0 => "No matching cards".into(),
+                Some((asked, _)) => asked,
+                None => counted(if min == n { "Find" } else { "Find up to" }, n, &noun),
+            };
+            ("Library", prompt)
         }
         SearchSplitBattlefield => {
             verb = Some("Put into play");
