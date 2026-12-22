@@ -1332,8 +1332,8 @@ fn static_amount(
 ) -> Result<Option<Quantity>, String> {
     Ok(match amount {
         Amount::Fixed { value } => Some(value.clone()),
-        Amount::CostPayments { identity } => {
-            Some(history_query::payments(txn, source, identity, None)?)
+        Amount::CostPayments { options } => {
+            Some(history_query::payments(txn, source, options, None)?)
         }
         Amount::History { query } if query.static_read() => Some(txn.read_history(
             query,

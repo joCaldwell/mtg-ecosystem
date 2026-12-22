@@ -19,7 +19,7 @@ pub struct TargetUpdate {
     previous: Option<TargetUpdateId>,
     issuer_fact: Box<ObjectBefore>,
     issuer_modes: Option<u8>,
-    issuer_costs: Option<Vec<String>>,
+    issuer_costs: Option<Vec<CastOptionKey>>,
     /// The issuing ability; absent for a spell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     issuer_ability: Option<Box<StackAbility>>,
@@ -591,7 +591,7 @@ fn receipt_program<'a>(
     fact: &ObjectBefore,
     ability: Option<&'a StackAbility>,
     modes: Option<u8>,
-    costs: Option<&[String]>,
+    costs: Option<&[CastOptionKey]>,
 ) -> Result<Option<&'a SpellProgram>, String> {
     let Some(ability) = ability else {
         let definition = txn.fact_definition(fact)?;

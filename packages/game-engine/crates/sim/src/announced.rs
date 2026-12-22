@@ -29,13 +29,14 @@ pub fn spell_program<'a>(
     definition: &'a Definition,
 ) -> Option<&'a SpellProgram> {
     if entry.chosen_modes.is_none()
-        && let Some(alternative) = &definition.alternative_spell
-        && let Some(cost) = &definition.alternative_cost
+        && let Some((key, option)) = definition.alternative()
+        && let Some(alternative) = option.program()
+        && let name = option.wire_name(key)
         && entry
             .selected_additional_costs
             .iter()
             .flatten()
-            .any(|chosen| chosen.id == cost.identity)
+            .any(|chosen| chosen.id == name)
     {
         return Some(alternative);
     }

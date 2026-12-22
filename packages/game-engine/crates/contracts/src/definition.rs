@@ -2,7 +2,7 @@ use crate::{
     AcceptedArchive, ActivatedAbility, Capability, CardFace, CardKind, CastForm, CastOption,
     CastOptionKey, CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost,
     CostTerm, FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction,
-    KeywordAbility, ManaAbility, ManaCost, ModalSpell, OpeningHandAction, PaidOptions, RoomStates,
+    KeywordAbility, ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates,
     SourceLabels, SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility,
     TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
 };
@@ -273,14 +273,13 @@ impl Definition {
     }
 
     /// CR 702.146a: the option that casts this transforming card as its back
-    /// face, and the mana it pays.
-    pub fn transformed_cast(&self) -> Option<(&CastOption, &ManaCost)> {
-        self.cast_options
-            .iter()
-            .filter(|option| {
-                self.transforms() && option.becomes == Some(CastForm::Face(CardFace::Back))
-            })
-            .find_map(|option| Some((option, option.mana_only()?)))
+    /// face. It pays only mana.
+    pub fn transformed_cast(&self) -> Option<&CastOption> {
+        self.cast_options.iter().find(|option| {
+            self.transforms()
+                && option.becomes == Some(CastForm::Face(CardFace::Back))
+                && option.mana_only().is_some()
+        })
     }
 
     /// Executable versions of the spell program. For a modal spell the base

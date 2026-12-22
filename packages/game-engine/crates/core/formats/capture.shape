@@ -282,7 +282,8 @@ $.projection.battlefield{}.battlefield_entry_turn: number
 $.projection.battlefield{}.completion_costs {face,oracle_id,selected}
 $.projection.battlefield{}.completion_costs.face: string
 $.projection.battlefield{}.completion_costs.oracle_id: string
-$.projection.battlefield{}.completion_costs.selected[]: string
+$.projection.battlefield{}.completion_costs.selected[] {printed}
+$.projection.battlefield{}.completion_costs.selected[].printed: number
 $.projection.battlefield{}.control_upkeeps: number
 $.projection.battlefield{}.copy {changes,gained,key,kind}
 $.projection.battlefield{}.copy.changes[] {add,exception}
@@ -352,7 +353,8 @@ $.projection.history[].fact.completion {costs,x}
 $.projection.history[].fact.completion.costs {face,oracle_id,selected}
 $.projection.history[].fact.completion.costs.face: string
 $.projection.history[].fact.completion.costs.oracle_id: string
-$.projection.history[].fact.completion.costs.selected[]: string
+$.projection.history[].fact.completion.costs.selected[] {printed}
+$.projection.history[].fact.completion.costs.selected[].printed: number
 $.projection.history[].fact.completion.x: string
 $.projection.history[].fact.counterparts[] {characteristics,controller,zone}
 $.projection.history[].fact.counterparts[].characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
@@ -378,7 +380,8 @@ $.projection.history[].fact.from {zone}
 $.projection.history[].fact.from.owner: number
 $.projection.history[].fact.from.zone: string
 $.projection.history[].fact.mana_value: string
-$.projection.history[].fact.paid_costs[]: string
+$.projection.history[].fact.paid_costs[] {printed}
+$.projection.history[].fact.paid_costs[].printed: number
 $.projection.history[].fact.participant {characteristics,controller,copy,object,zone}
 $.projection.history[].fact.participant {characteristics,controller,object,zone}
 $.projection.history[].fact.participant {characteristics,controller,zone}

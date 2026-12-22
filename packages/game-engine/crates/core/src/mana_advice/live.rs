@@ -1081,7 +1081,7 @@ fn cast_limit(
     {
         return None;
     }
-    let mut limit = cost_limit(&definition.graveyard_costs, counters, work)?;
+    let mut limit = Limit::Free;
     // CR 702.66a: the seat chooses what to exile after the mana window, which
     // changes the mana due. A sacrificed source would be a card to exile.
     if definition.delve {
@@ -1109,25 +1109,14 @@ fn cast_limit(
         limit = limit.max(cost_limit(&terms.ok()?, counters, work)?);
     }
     let selected = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
-    // Every program may be the selected one.
-    for program in definition
-        .spell
-        .iter()
-        .chain(&definition.alternative_spell)
-        .chain(
-            definition
-                .modal_spell
-                .iter()
-                .flat_map(|modal| modal.selections.values()),
-        )
-    {
-        limit = limit.max(cost_limit(&program.additional_costs, counters, work)?);
-        // CR 118.9: an announced alternative's life or objects.
-        for cost in (program.optional_additional_costs.iter()).chain(&definition.alternative_cost) {
-            work.charge(1 + selected.len())?;
-            if selected.iter().any(|row| row.id == cost.identity) {
-                limit = limit.max(cost_limit(&cost.terms, counters, work)?);
-            }
+    // CR 118.9: an announced option's life or objects, with those every cast
+    // or a route from another zone takes.
+    for (key, option) in definition.keyed_cast_options() {
+        work.charge(1 + selected.len())?;
+        if !(option.optional() || option.alternative())
+            || selected.iter().any(|row| row.id == option.wire_name(key))
+        {
+            limit = limit.max(cost_limit(&option.terms, counters, work)?);
         }
     }
     Some(limit)

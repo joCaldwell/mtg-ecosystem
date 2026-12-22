@@ -990,11 +990,11 @@ fn stack_candidate_label(
     }
 }
 
-fn cost_label(cost: &OptionalCostDeclaration) -> Option<VisibleChosenCost> {
+fn cost_label((key, option): optional_costs::KeyedOption<'_>) -> Option<VisibleChosenCost> {
     Some(VisibleChosenCost {
-        id: cost.identity.clone(),
-        text: wording::cost_name(cost)?,
-        mana: cost.mana_term().cloned(),
+        id: option.wire_name(key),
+        text: wording::cost_name(option)?,
+        mana: option.mana.clone(),
     })
 }
 
@@ -1013,27 +1013,13 @@ pub(super) fn announced_costs(
         return Ok(Some(vec![]));
     }
     let declarations = txn.optional_cost_declarations(entry)?;
-    // The offer reads the base program; choosing an alternative can switch programs.
-    #[cfg(debug_assertions)]
-    {
-        let definition = txn.stack_definition(entry)?;
-        if let (Some(base), Some(alternative)) = (&definition.spell, &definition.alternative_spell)
-        {
-            debug_assert!(
-                base.optional_additional_costs
-                    .iter()
-                    .map(cost_label)
-                    .eq(alternative.optional_additional_costs.iter().map(cost_label))
-            );
-        }
-    }
     selected
         .iter()
-        .map(|id| {
+        .map(|selected| {
             declarations
                 .iter()
                 .copied()
-                .find(|cost| cost.identity == *id)
+                .find(|(key, _)| key == selected)
                 .and_then(cost_label)
                 .ok_or_else(|| "missing announced cost label".to_string())
         })
@@ -1052,7 +1038,7 @@ fn additional_cost_label(txn: &RulesTxn, viewer: PlayerId, id: &str) -> Option<C
         .optional_cost_declarations(entry)
         .ok()?
         .into_iter()
-        .find(|cost| cost.identity == id)?;
+        .find(|(key, option)| option.wire_name(*key) == id)?;
     let label = cost_label(cost)?;
     Some(CandidateLabel {
         text: label.text,
@@ -1122,7 +1108,7 @@ fn zone_cast_offer(
         keyword: wording::cast_route(offer.route)
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
         mana,
-        terms: wording::term_words(offer.terms).unwrap_or_default(),
+        terms: wording::offered_terms(offer.route, &offer.terms),
         permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
     })
 }

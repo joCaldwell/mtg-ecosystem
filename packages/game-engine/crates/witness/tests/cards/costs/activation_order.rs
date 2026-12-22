@@ -115,8 +115,6 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
             functioning_zone: FunctioningZone::Stack,
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
-            optional_additional_costs: vec![],
-            additional_costs: vec![],
             variable_target_count: None,
             division: None,
             targets: vec![],

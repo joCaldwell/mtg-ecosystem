@@ -242,12 +242,32 @@ impl CastOption {
         matches!(self.role, CastRole::Extra { repeat: true, .. })
     }
 
+    /// The name the wire and target selections use for this option, which
+    /// its face lists as `key`.
+    pub fn wire_name(&self, key: CastOptionKey) -> String {
+        let CastOptionKey::Printed(index) = key;
+        match self.keyword {
+            Some(keyword) => keyword.wire_name().into(),
+            None if self.role == CastRole::Instead => "printed".into(),
+            None => format!("additional_cost:{index}"),
+        }
+    }
+
     /// The program the spell has when it is cast with this option.
     pub fn program(&self) -> Option<&SpellProgram> {
         match &self.becomes {
             Some(CastForm::Program(program)) => Some(program),
             _ => None,
         }
+    }
+
+    /// The mana this option pays: {0} when it names none, to which a cost
+    /// increase still adds (CR 118.7, 118.9d).
+    pub fn mana_paid(&self) -> ManaCost {
+        self.mana.clone().unwrap_or_else(|| ManaCost {
+            generic: 0.into(),
+            colored: vec![],
+        })
     }
 
     /// The mana cost, when the option pays nothing else.

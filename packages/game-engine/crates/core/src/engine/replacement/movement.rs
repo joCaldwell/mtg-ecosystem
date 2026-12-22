@@ -440,12 +440,12 @@ fn move_candidates(
             }
             if entry.paid.is_some()
                 && !txn.is_spell_copy(entry)
-                && entry
-                    .selected_additional_costs
-                    .as_ref()
-                    .is_some_and(|costs| {
-                        costs.iter().any(|cost| cost == mtg_contracts::BUYBACK_COST)
-                    })
+                && let Some(paid) = &entry.selected_additional_costs
+                && let definition = txn.stack_definition(entry)?
+                && paid.iter().any(|key| {
+                    (definition.cast_option(*key))
+                        .is_some_and(|option| option.then == Some(CastDeparture::OwnerHand))
+                })
             {
                 add(MoveRule::Buyback { stack: entry.id }, Zone::Hand { owner });
             }
