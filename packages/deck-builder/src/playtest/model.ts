@@ -153,7 +153,7 @@ export interface TableObject {
 /** A choice made as a permanent entered, in the rules engine's own words. */
 const rememberedChoice = z.union([
   z.literal("nothing"),
-  z.object({ chosen: z.literal("color"), color: z.enum(["W", "U", "B", "R", "G"]) }).strict(),
+  z.object({ chosen: z.literal("color"), color: z.enum(["W", "U", "B", "R", "G", "C"]) }).strict(),
   z.object({ chosen: z.literal("creature_type"), kind: z.string().min(1).max(60) }).strict(),
   z.object({ chosen: z.literal("anchor"), word: z.string().min(1).max(60) }).strict(),
 ]);
@@ -221,7 +221,7 @@ export interface PlayerState {
   /** Absent is an empty pool. */
   mana?: Partial<Record<ManaColor, number>>;
   monarch: boolean;
-  citys_blessing?: boolean;
+  citys_blessing?: true;
   initiative: boolean;
   /** Playing with the top card of the library revealed. */
   top_revealed: boolean;

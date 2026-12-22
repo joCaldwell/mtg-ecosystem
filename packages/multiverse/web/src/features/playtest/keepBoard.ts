@@ -1,6 +1,5 @@
 import { FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent } from "@mtg-ecosystem/deck-builder/playtest";
-import type { DropKind, NotNow } from "@multiverse/game/contracts";
-import type { BoardExport, BoardStart, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
+import type { BoardExport, BoardStart, DropKind, NotNow, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
 import { ADDED_WASTES, COUNTERS, dealtDeck, engineSeats, hasType, STEPS, tokenFacts, type Frame, type Session, type Token } from "./boardStart.ts";
 
 // A rules game's board as the playtest's own, the inverse of `boardStart`.

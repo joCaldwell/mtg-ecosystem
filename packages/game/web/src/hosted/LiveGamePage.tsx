@@ -1,7 +1,7 @@
 import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell } from "../app/session.ts";
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { openGame } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
@@ -101,6 +101,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const { Button, ButtonLink, ErrorLine, ErrorPanel, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
   const [ending, setEnding] = useState<{ busy: boolean; error?: string; rulesOff?: boolean } | null>(null);
+  const [keeping, setKeeping] = useState<{ round: number | null } | null>(null);
   const [resuming, setResuming] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -204,6 +205,12 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   // A game begun from a playtest's board leads back to it, which starting left as it was.
   const playtest = game && game.bots === null ? () => host.navigatePlaytest(game.deck.deck_id) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
+  const keepBoard = rulesOff && { notNow: () => host.keepBoard.notNow(gameId), ask: (round: number | null) => setKeeping({ round }) };
+  /** Ends the game whose board the playtest has taken; one already over is left as it is. */
+  async function endKept() {
+    if (loadFinalGame(gameId)) return;
+    await api.endGame(gameId).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 409)) throw error; });
+  }
   async function end() {
     const leave = ending?.rulesOff ? playtest : undefined;
     // Over behind the question: ending it now would replace a result the host has yet to record.
@@ -223,7 +230,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   }
   // The table's own bar leads back to Play once the session shows.
   const back = { label: "Back to Play", href: host.backHref, go: () => host.navigateBack ? host.navigateBack() : location.assign(host.backHref),
-    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, playtest };
+    ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard, playtest };
   const showShell = !current?.file && !inactive && !denied && !current?.error;
   // A reload after the end shows the final table this tab kept, read-only.
   const final = kept && !current?.file && game?.state === "completed";
@@ -253,6 +260,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
         {denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
           : <ErrorPanel title="Couldn't open this game" onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
+    {keeping && game && playtest && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={game.deck.deck_id} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
     {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it." : "It ends without a result."}
       {ending.error && <ErrorLine>{ending.error}</ErrorLine>}

@@ -115,7 +115,7 @@ export function tokenFacts(token: KnownToken): Token {
 function madeFacts(card: TableCard): Token | null {
   if (!card.made) return null;
   const { colors, keywords, makers, text_unknown } = card.made, { oracle_id, name, type_line = "", oracle_text = "", power = null, toughness = null, image_normal = null } = card;
-  const facts = tokenFacts({ oracle_id, name, type_line, oracle_text, power, toughness, colors, keywords: keywords as string[], image_normal, makers });
+  const facts = tokenFacts({ oracle_id, name, type_line, oracle_text, power, toughness, colors: colors.join(""), keywords: keywords as string[], image_normal, makers });
   return text_unknown ? { ...facts, text: null } : facts;
 }
 /** A copy of a face-down permanent: a nameless 2/2 (CR 707.2, 708.2a). */
