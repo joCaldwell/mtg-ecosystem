@@ -56,17 +56,18 @@ impl Noun {
 
     /// The singular as a label, without an article ("Another creature").
     pub(super) fn label(&self) -> String {
-        title(&self.words())
-    }
-
-    /// The singular inside a phrase: only a subtype keeps its capital (CR
-    /// 205.3).
-    pub(super) fn words(&self) -> String {
-        if self.another {
+        title(&if self.another {
             format!("another {}", self.one)
         } else {
             self.one.clone()
-        }
+        })
+    }
+
+    /// The singular as a target inside a phrase ("another target creature").
+    /// Only a subtype keeps its capital (CR 205.3).
+    pub(super) fn target(&self) -> String {
+        let another = if self.another { "another " } else { "" };
+        format!("{another}target {}", self.one)
     }
 }
 

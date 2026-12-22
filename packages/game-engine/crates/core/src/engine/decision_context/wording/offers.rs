@@ -849,6 +849,25 @@ fn object_prompt(verb: &str, n: u32, item: &str, another: bool) -> String {
 /// ("Exile a blue card"), or its plain noun when a condition has no words.
 /// A count is `None` until X is announced (CR 107.3a).
 fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
+    let words = Detail::ALL.map(|detail| object_cost_detail(cost, count, detail));
+    let fits = |words: &&String| words.chars().count() <= PROMPT_LIMIT;
+    words.iter().find(fits).unwrap_or(&words[0]).clone()
+}
+
+/// How much a tap cost says of what may pay it, longest first; every other
+/// cost says the same in each.
+#[derive(Clone, Copy, PartialEq)]
+enum Detail {
+    Controlled,
+    Untapped,
+    Bare,
+}
+
+impl Detail {
+    const ALL: [Self; 3] = [Self::Controlled, Self::Untapped, Self::Bare];
+}
+
+fn object_cost_detail(cost: &ChosenObjectCost, count: Option<u32>, detail: Detail) -> String {
     let (verb, _, item) = object_terms(cost, count == Some(1));
     let base = if cost.action.takes_permanents() {
         "permanent"
@@ -859,20 +878,17 @@ fn object_cost_words(cost: &ChosenObjectCost, count: Option<u32>) -> String {
         let noun = object_noun(filter, base).unwrap_or_else(|| Noun::plain(item));
         format!("{verb} {}", noun.counted(count, cost.another))
     };
-    let bare = words(&cost.filter, &item);
-    if cost.action != ChosenCostAction::Tap {
-        return bare;
+    if cost.action != ChosenCostAction::Tap || detail == Detail::Bare {
+        return words(&cost.filter, &item);
     }
     // CR 107.5, 701.26a: only an untapped permanent its payer controls.
     let mut filter = cost.filter.clone();
     filter.0.insert(0, Atom::Untapped);
     let untapped = words(&filter, &format!("untapped {item}"));
-    let full = format!("{untapped} you control");
-    [&full, &untapped, &bare]
-        .into_iter()
-        .find(|words| words.chars().count() <= PROMPT_LIMIT)
-        .unwrap_or(&full)
-        .clone()
+    match detail {
+        Detail::Controlled => format!("{untapped} you control"),
+        _ => untapped,
+    }
 }
 
 fn object_cost_name(cost: &ChosenObjectCost) -> String {
@@ -1785,7 +1801,7 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
 }
 
 /// CR 602.1a: the full printed cost, before choices, modifiers or payment subjects.
-fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
+fn activation_cost(ability: &mtg_contracts::ActivatedAbility, tap: Detail) -> String {
     let mut mana = "{X}".repeat(usize::from(ability.x_mana));
     let mut words = Vec::new();
     for term in &ability.cost.0 {
@@ -1809,6 +1825,11 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
                 // Not an admitted activation life cost.
                 _ => "Pay life".into(),
             }),
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            } if cost.action == ChosenCostAction::Tap && cost.minimum_power.is_none() => {
+                words.push(object_cost_detail(cost, cost.fixed_count(), tap));
+            }
             term => words.extend(cost_term_words(term)),
         }
     }
@@ -1972,11 +1993,38 @@ pub(in crate::engine::decision_context) fn activation(
     {
         return text.into();
     }
-    let cost = activation_cost(ability);
-    let limit = if cost.is_empty() {
-        ACTIVATION_LABEL_LIMIT
+    // The cost never takes the room for what the ability does.
+    let [bare, longer @ ..] = [Detail::Bare, Detail::Controlled, Detail::Untapped].map(|tap| {
+        activation_words(
+            ability,
+            activation_cost(ability, tap),
+            ACTIVATION_LABEL_LIMIT,
+        )
+    });
+    let (cost, effect) = longer
+        .into_iter()
+        .find(|(cost, effect)| {
+            *effect == bare.1
+                && cost.chars().count() + effect.chars().count() + 2 <= ACTIVATION_LABEL_LIMIT
+        })
+        .unwrap_or(bare);
+    if cost.is_empty() {
+        effect
     } else {
-        ACTIVATION_LABEL_LIMIT.saturating_sub(cost.chars().count() + 2)
+        format!("{cost}: {effect}")
+    }
+}
+
+/// An activation's cost, and its effect in the words the cost leaves room for.
+fn activation_words(
+    ability: &mtg_contracts::ActivatedAbility,
+    cost: String,
+    most: usize,
+) -> (String, String) {
+    let limit = if cost.is_empty() {
+        most
+    } else {
+        most.saturating_sub(cost.chars().count() + 2)
     };
     let effect = if ability.modal.is_some() {
         "Choose modes".into()
@@ -1990,9 +2038,5 @@ pub(in crate::engine::decision_context) fn activation(
     } else {
         "Activate ability".into()
     };
-    if cost.is_empty() {
-        effect
-    } else {
-        format!("{cost}: {effect}")
-    }
+    (cost, effect)
 }

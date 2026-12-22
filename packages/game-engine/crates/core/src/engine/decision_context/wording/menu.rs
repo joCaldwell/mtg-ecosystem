@@ -107,7 +107,7 @@ fn set_size(what: &SetExpr, changes: &[Change], targets: &[TargetSpec]) -> Optio
             object: Ref::Target { slot },
         } => {
             let noun = nouns::target_noun(targets.get(*slot as usize)?)?;
-            Some(format!("Target {} becomes {size}", noun.words()))
+            Some(title(&format!("{} becomes {size}", noun.target())))
         }
         _ => None,
     }
@@ -165,7 +165,7 @@ fn player_action(
                 return None;
             }
             let noun = nouns::target_noun(target)?;
-            return Some(format!("Target {} {verb}", noun.words()));
+            return Some(title(&format!("{} {verb}", noun.target())));
         }
         _ => return None,
     };
@@ -181,7 +181,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         let spec = targets.get(slot as usize)?;
         [nouns::target_noun, nouns::target_short, nouns::target_type]
             .into_iter()
-            .filter_map(|noun| Some(format!("{action} target {}", noun(spec)?.words())))
+            .filter_map(|noun| Some(format!("{action} {}", noun(spec)?.target())))
             .find(fits)
     };
     let named = |action: &str, what: &SetExpr| match what {
@@ -307,14 +307,20 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             }
             return set_size(what, changes, targets).filter(fits).or_else(|| {
                 let gives = continuous(changes).or_else(|| first_change(changes))?;
-                let to = ["Give ", "Grant "]
-                    .iter()
-                    .any(|give| gives.starts_with(give));
-                Some(
-                    to.then(|| named(&format!("{gives} to"), what))
-                        .flatten()
-                        .unwrap_or(gives),
-                )
+                let to = format!("{gives} to");
+                let named = match what {
+                    _ if !(gives.starts_with("Give ") || gives.starts_with("Grant ")) => None,
+                    // A set loses its owner with its other words: say all or none.
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    } => nouns::object_noun(filter, "permanent")
+                        .map(|noun| format!("{to} {}", noun.plural()))
+                        .filter(fits),
+                    SetExpr::Matching { .. } => None,
+                    _ => named(&to, what),
+                };
+                Some(named.unwrap_or(gives))
             });
         }
         Verb::SetCombatRules { rules, .. } => match CombatRule::restrictions(rules).next() {
