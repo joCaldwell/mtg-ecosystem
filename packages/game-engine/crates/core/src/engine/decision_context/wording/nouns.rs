@@ -193,7 +193,7 @@ fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
         }
         match filter.types.as_slice() {
             [] => {}
-            [kind] => parts.kinds.push(kind_name(kind)),
+            [kind] => parts.kind(kind),
             kinds => parts.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect())?,
         }
         for kind in &filter.non_types {
@@ -293,6 +293,14 @@ impl Parts {
         self
     }
 
+    /// A type the target's domain already names is said once.
+    fn kind(&mut self, kind: &CardKind) {
+        let kind = kind_name(kind);
+        if !self.kinds.contains(&kind) {
+            self.kinds.push(kind);
+        }
+    }
+
     fn union(&mut self, names: Vec<String>) -> Option<()> {
         if self.union.is_some() {
             return None;
@@ -310,7 +318,7 @@ impl Parts {
         let before = |words: String| Some(words);
         let word = match atom {
             Atom::Type { kind } => {
-                self.kinds.push(kind_name(kind));
+                self.kind(kind);
                 return Some(());
             }
             Atom::AnyType { kinds } => {
