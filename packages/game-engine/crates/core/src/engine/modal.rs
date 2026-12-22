@@ -692,7 +692,11 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
                 .as_ref()
                 .map(|range| (modal, mask, range))
         })
-        .filter(|_| entry.kind.is_spell() && !txn.is_spell_copy(entry));
+        // CR 700.2g: a copy of a spell or trigger keeps its modes and chose none.
+        .filter(|_| match entry.kind {
+            StackKind::Triggered { .. } => entry.copy_of.is_none(),
+            _ => entry.kind.is_spell() && !txn.is_spell_copy(entry),
+        });
     match (conditional, entry.mode_condition.as_ref()) {
         (None, None) => Ok(()),
         (Some((modal, mask, range)), Some(evidence)) => {
