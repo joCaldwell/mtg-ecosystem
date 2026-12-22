@@ -203,9 +203,7 @@ impl RulesState {
         &self.layers.get().intrinsic_trigger_cards
     }
     #[inline]
-    pub(in crate::engine) fn tap_damage_source_cache(
-        &self,
-    ) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
+    pub(in crate::engine) fn tap_damage_cache(&self) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
         &self.layers.get().tap_damage_sources
     }
     #[inline]

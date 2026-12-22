@@ -136,7 +136,7 @@ pub(in crate::engine) fn tap_damage(
     outputs: &[Vec<Color>],
 ) -> Result<Vec<(ObjectId, Option<Quantity>)>, String> {
     let rules = &txn.state.rules;
-    let holders = rules.tap_damage_source_cache().get_or_init(|| {
+    let holders = rules.tap_damage_cache().get_or_init(|| {
         let hurts = |object: &&Object| {
             object.present_on_battlefield()
                 && (txn.object_triggered_abilities(object.id))
