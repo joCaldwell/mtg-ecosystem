@@ -160,7 +160,9 @@ fn pt_modifier(
                     }
                     *reads_member = true;
                     crate::operands::lower_counter_amount(count, |_| {
-                        Ok(Ref::BoundVar { id: member_id })
+                        Ok(crate::operands::CounterHolder::Object(Ref::BoundVar {
+                            id: member_id,
+                        }))
                     })
                     .map_err(|_| gap("modifier:member-counter"))?
                 }

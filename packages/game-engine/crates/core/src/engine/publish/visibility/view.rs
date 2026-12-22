@@ -137,8 +137,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         monarch: txn.state.rules.monarch == Some(player),
         citys_blessing: txn.state.rules.citys_blessing.contains(&player),
         temptations: p.temptations.clone(),
-        poison_counters: p.poison_counters.clone(),
-        energy_counters: p.energy_counters.clone(),
+        counters: p.counters.clone(),
         exile: vec![],
         graveyard: txn
             .graveyard(player)

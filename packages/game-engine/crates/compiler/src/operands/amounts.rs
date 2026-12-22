@@ -242,7 +242,9 @@ pub(crate) fn lower_x_binding(
     }
     match &*binding.value {
         ast::Amount::Count(count) => lower_count(count, context).map(Some),
-        amount @ ast::Amount::CounterCount(_) => source_counter_amount(amount).map(Some),
+        amount @ ast::Amount::CounterCount(_) => {
+            source_counter_amount(amount, &PlayerExpr::you(context)).map(Some)
+        }
         ast::Amount::AttributeExtremum(extremum) => {
             lower_greatest(extremum, context, vars.bind().id(), "bindings", |filter| {
                 // CR 109.1, 201.5: an activated ability's "other" is besides
@@ -411,9 +413,12 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
 }
 
 /// CR 122.1, 608.2h: "[N for each | the number of] [kind] counter(s) on
-/// this [permanent]", read as the verb is performed. Other recipients,
-/// "any" kinds and totals reject.
-pub(crate) fn source_counter_amount(amount: &ast::Amount) -> Result<kir::Amount, Failure> {
+/// this [permanent]", or that `you` or your opponents have, read as the verb
+/// is performed. Other recipients reject.
+pub(crate) fn source_counter_amount(
+    amount: &ast::Amount,
+    you: &PlayerExpr,
+) -> Result<kir::Amount, Failure> {
     let (factor, count) = match amount {
         ast::Amount::CounterCount(count) => (1, &**count),
         ast::Amount::Product(product) => match product.factors.as_slice() {
@@ -426,12 +431,19 @@ pub(crate) fn source_counter_amount(amount: &ast::Amount) -> Result<kir::Amount,
         },
         other => return Err(operand("amount", variant(other))),
     };
-    let of = lower_counter_amount(count, |on| {
-        if crate::references::names_source(on) {
-            Ok(Ref::Source)
-        } else {
-            Err(operand("amount", "counter_count:recipient"))
+    use ast::AmountCounterCountOn as On;
+    let of = lower_counter_amount(count, |on| match on {
+        On::ObjectRef(on) if crate::references::names_source(on) => {
+            Ok(CounterHolder::Object(Ref::Source))
         }
+        On::ObjectRef(_) => Err(operand("amount", "counter_count:recipient")),
+        On::PlayerRef(who) => match &**who {
+            ast::PlayerRef::You(_) => Ok(CounterHolder::Player(you.clone())),
+            ast::PlayerRef::EachOpponent(_) => {
+                Ok(CounterHolder::Player(PlayerExpr::opponents_of(you.clone())))
+            }
+            _ => Err(operand("amount", "counter_count:player")),
+        },
     })?;
     Ok(if factor == 1 {
         of
@@ -443,23 +455,39 @@ pub(crate) fn source_counter_amount(amount: &ast::Amount) -> Result<kir::Amount,
     })
 }
 
+/// CR 122.1: what the counters of a printed count are on.
+pub(crate) enum CounterHolder {
+    Object(Ref),
+    Player(PlayerExpr),
+}
+
+/// CR 122.1: the counters on the object, or that the player has, `resolve`
+/// names. A group of players is counted only as a printed total.
 pub(crate) fn lower_counter_amount(
     count: &ast::AmountCounterCount,
-    resolve: impl FnOnce(&ast::ObjectRef) -> Result<Ref, Failure>,
+    resolve: impl FnOnce(&ast::AmountCounterCountOn) -> Result<CounterHolder, Failure>,
 ) -> Result<Amount, Failure> {
     let ast::AmountCounterCount { counter, on, total } = count;
     use ast::ObjectFilterCounterConstraintsItemCounter as Counter;
-    let counter = match (&**counter, total) {
-        (Counter::CounterSpec(spec), None) => Some(object_counter_kind(&spec.r#type)?),
-        (Counter::Any, _) => None,
-        _ => return Err(operand("amount", "counter_count:kind")),
-    };
-    let ast::AmountCounterCountOn::ObjectRef(on) = &**on else {
-        return Err(operand("amount", "counter_count:player"));
-    };
-    Ok(Amount::CountersOn {
-        object: resolve(on)?,
-        counter,
+    Ok(match resolve(on)? {
+        CounterHolder::Object(object) => Amount::CountersOn {
+            object,
+            counter: match (&**counter, total) {
+                (Counter::CounterSpec(spec), None) => Some(object_counter_kind(&spec.r#type)?),
+                (Counter::Any, _) => None,
+                _ => return Err(operand("amount", "counter_count:kind")),
+            },
+        },
+        CounterHolder::Player(player) if player.is_group() && total.is_none() => {
+            return Err(operand("amount", "counter_count:each_player"));
+        }
+        CounterHolder::Player(player) => Amount::PlayerCounters {
+            player,
+            counter: Some(
+                named_player_counter(counter)
+                    .ok_or_else(|| operand("amount", "counter_count:kind"))?,
+            ),
+        },
     })
 }
 

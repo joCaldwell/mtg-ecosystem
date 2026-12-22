@@ -74,8 +74,8 @@ pub(super) fn player_rule(
 
 /// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its
 /// controller's next untap step", or "... untap step for as long as [bound]".
-/// Bind each legal target or the trigger event's object at installation
-/// (CR 400.7, 608.2b).
+/// Bind each legal target, the trigger event's object or the set an earlier
+/// step acted on at installation (CR 400.7, 608.2b-c).
 pub(super) fn untap_skip(
     cx: &mut StepCx<'_>,
     e: &ast::EffectUntapStepSuppression,
@@ -88,6 +88,8 @@ pub(super) fn untap_skip(
         return Err(step(NAME, "owner"));
     }
     let affects = if let Some(set) = referent::target_group(cx, &e.what)? {
+        set
+    } else if let Some(set) = card_result::acted_selection(cx, &e.what)? {
         set
     } else {
         let object = match &*e.what {

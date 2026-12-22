@@ -328,7 +328,7 @@ export function players(lines: Lines, before: View, view: View, events: readonly
       const delta = amount(e.current) - amount(e.previous), name = e.counter, key = `${name} ${delta > 0} ${lines.part(i)}`, prior = counts.get(key);
       counts.set(key, { at: prior?.at ?? i, name, delta: (prior?.delta ?? 0) + delta });
     }
-    if (!counts.size) for (const name of ['poison', 'energy'] as const) counts.set(name, { name, delta: amount(player[`${name}_counters`]) - amount(prior[`${name}_counters`]) });
+    if (!counts.size) for (const name of ['poison', 'energy', 'experience', 'rad'] as const) counts.set(name, { name, delta: amount(player.counters?.[name]) - amount(prior.counters?.[name]) });
     for (const { at, delta, name } of counts.values()) {
       lines.at = at;
       if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`], { on: [seatHandle(id)], did: { what: 'counters', n: delta, counter: name } });

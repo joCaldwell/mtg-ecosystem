@@ -235,8 +235,6 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
   initiative: (s) => ({ reason: "The game can't use the initiative yet.", fixes: [{ label: "Clear initiative", act: { type: "designation", name: "initiative", value: false, ...seatArg(s) } }] }),
   dungeon: (s) => remove(s, "The game can't use dungeons yet."),
   day_night: () => ({ reason: "The game can't use day and night yet.", fixes: [{ label: "Clear day and night", act: { type: "day-night", value: "neither" } }] }),
-  experience: (s) => ({ reason: "The game can't use experience counters yet.", fixes: [{ label: "Clear experience counters", act: { type: "player-counter", name: "experience", delta: -(state(s).counters.experience ?? 0), ...seatArg(s) } }] }),
-  rad: (s) => ({ reason: "The game can't use rad counters yet.", fixes: [{ label: "Clear rad counters", act: { type: "player-counter", name: "rad", delta: -(state(s).counters.rad ?? 0), ...seatArg(s) } }] }),
 };
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
