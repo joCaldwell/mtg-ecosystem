@@ -910,6 +910,9 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
+        record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
+        record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
+        record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -919,6 +922,9 @@ fn mana_hints_match_the_payment_that_follows() {
     let turned = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}; 0B Forest");
     let zealot = "0H Ash Zealot; 0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
     let down = "cast_down 0; pay 1..=3; settle_stack";
+    let ranks = "0H Endless Ranks of the Dead; 0B Sol Ring";
+    let own_ban = format!("{ranks}; 0B Clarion Conqueror");
+    let their_ban = format!("{ranks}; 1B Clarion Conqueror; 0B Grizzly Bears");
     for (board, steps, take, short) in [
         (&*suns, "", "cast 0", true),
         (&regent, "", "cast 0", false),
@@ -987,6 +993,20 @@ fn mana_hints_match_the_payment_that_follows() {
             "",
             "cast 0",
             false,
+        ),
+        // CR 605.3b, 611.3a: the Tower can sacrifice what bans the Ring.
+        (
+            &format!("{own_ban}; 0B Phyrexian Tower"),
+            "",
+            "cast 0; mana 3.1; pickc 2; mana 1; pay -; settle_stack; chk zone 0=B",
+            false,
+        ),
+        (&format!("{own_ban}; 0B Swamp*2"), "", "cast 0", true),
+        (
+            &format!("{their_ban}; 0B Phyrexian Tower"),
+            "",
+            "cast 0",
+            true,
         ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
