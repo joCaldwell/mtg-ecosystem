@@ -580,7 +580,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
         txn.validate_fact_identity(fact)?;
     }
-    last_known::validate_convoked_facts(txn)?;
+    last_known::validate_named_facts(txn)?;
     for p in &s.rules.players {
         if (p.status == PlayerStatus::Left) != p.last_known.is_some()
             || p.last_known.as_ref().is_some_and(|last| {

@@ -88,7 +88,7 @@ function Tile({ card }: { card: PlayCard | undefined }) {
   const retry = useRetry(() => setFailed(true));
   const image = failed || settings.textCards ? null : card?.face.art ?? card?.face.image;
   if (!card || !image) return <TableBarIcon name="stack" />;
-  return <PlayEffectArt key={retry.attempt} image={image} onError={retry.error} className={`${styles.tile} ${card.onStack?.ability ? styles.round : ''}`} style={seatStyle(card.onStack?.tone)} />;
+  return <PlayEffectArt key={retry.attempt} image={image} name={stackName(card)} onError={retry.error} className={`${styles.tile} ${card.onStack?.ability ? styles.round : ''}`} style={seatStyle(card.onStack?.tone)} />;
 }
 
 function StackPreview({ root, id, button, onPeek, cards, order, action, onClose, onEnter, onLeave }: {

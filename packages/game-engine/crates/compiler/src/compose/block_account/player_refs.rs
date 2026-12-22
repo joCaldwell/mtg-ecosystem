@@ -187,6 +187,28 @@ impl Walker<'_> {
             {
                 self.evaluated(path.to_owned());
             }
+            // CR 508.3d, 102.2-102.3: "another player attacks": the base
+            // and filter are the phrase itself, as is "another of your
+            // opponents" beside the one whose life it is compared with.
+            P::Filtered(_)
+                if path == "/trigger/who"
+                    && matches!(self.trigger, Some(ast::Trigger::PlayerAttacks(_)))
+                    && super::super::events::another_player(player) =>
+            {
+                self.evaluated(path.to_owned());
+                self.evaluated(format!("{path}/base"));
+                self.refer(format!("{path}/filter/otherThan"), controller(you));
+                return Ok(true);
+            }
+            P::Filtered(_)
+                if path == "/condition/comparison/value/of"
+                    && super::super::condition::another_opponent(player).is_some() =>
+            {
+                self.evaluated(path.to_owned());
+                self.evaluated(format!("{path}/base"));
+                self.player_anaphor(&format!("{path}/filter/otherThan"), Pronoun::Demonstrative);
+                return Ok(true);
+            }
             P::Filtered(filtered)
                 if let Some(read) = crate::rules::card_result::player_result_read(filtered) =>
             {
