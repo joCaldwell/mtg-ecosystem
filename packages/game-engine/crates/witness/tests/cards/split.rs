@@ -51,6 +51,7 @@ fn rooms() {
         record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5"),
         record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b"),
         record!("a9b08567-398a-46ba-b0e8-ade65fec83c6"),
+        record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
     ];
     let mut g = setup(
         &cards,
@@ -80,11 +81,7 @@ fn rooms() {
         ),
         (
             "Copy Enchantment enters as a Room with both doors locked",
-            &[
-                cards[0],
-                cards[1],
-                record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
-            ],
+            &cards,
             "any; 0B Glassworks; 0H Copy Enchantment; 1B Yoked Ox; 0B Island*3; 0B Mountain*3; life 1=20",
             "play 1 pay=3,4,5 prio; choice; pickc 0; settle; chk zone 2=B; unlock_left 1; pay 6,7,8; to_choice; t 2; settle; chk zone 2=G1; to End; settle",
             "life 1=20; zone 1=B",
@@ -94,7 +91,7 @@ fn rooms() {
     // CR 707.2, 709.5, 731.2a: copied or merged over, a Room loses its doors' names.
     let mut g = setup(
         &cards,
-        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Swamp*9; 0B Island*6; 0B Mountain*8",
+        "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H! Glassworks; 0H Insatiable Hemophage*3; 0B Shameless Charlatan; 0B Grizzly Bears; 0B Swamp*9; 0B Island*6; 0B Mountain*8; 0H Copy Enchantment; 0H Insatiable Hemophage; 0B Island*3; 0B Swamp*3; 0B Mountain*5",
     );
     let merge = |c, t, pay, i| {
         format!("cast {c}; add_cost mutate; t {t}; pay {pay}; choice; inst {i}; settle_order")
@@ -102,8 +99,11 @@ fn rooms() {
     let copy = "act_grant 3; t 8; pay 18..=20; settle".into();
     let open = "cast_back 3; pay 24..=28; settle; unlock_left 3; pay 29..=31; settle";
     exec(&mut g, open);
+    let copied = "play 32 pay=34..=36 prio; choice; pickc 2; settle; unlock_right 32; pay 40..=44";
+    exec(&mut g, copied);
     for (script, room, names) in [
         (merge(4, 2, "9..=11", 1), 2, ""),
+        (merge(33, 32, "37..=39", 1), 32, "Shattered Yard"),
         (merge(5, 3, "12..=14", 1), 3, "Glassworks, Shattered Yard"),
         (copy, 3, "Grizzly Bears"),
         (merge(6, 3, "15..=17", 0), 3, "Insatiable Hemophage"),

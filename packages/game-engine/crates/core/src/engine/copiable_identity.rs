@@ -1450,7 +1450,7 @@ fn copiable_values<'txn: 'c, 'c>(
         ));
     }
     if let Some(values @ CopiedValues::Merged { .. }) = copy {
-        let merged = merged::definition(txn, ValuesKey::own(txn, card, face, lock)?, values)?;
+        let merged = merged::definition(txn, ValuesKey::own(txn, card, face, lock)?, lock, values)?;
         return Ok(CopiableValues {
             copied_face: false,
             definition: &merged.definition,
