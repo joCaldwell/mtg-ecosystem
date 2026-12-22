@@ -5,6 +5,7 @@ use mtg_witness::{check, exec, record, run_cases, setup};
 const SKULLCLAMP: &str = record!("65986c1b-8e51-4604-b685-d82fa7d1263a");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
+const DRACH_NYEN: &str = record!("aaf4a72b-9606-4d8c-a286-fbce4aa08f97");
 const GREAVES: &str = record!("ca204b66-8d0c-431a-8d34-282f7c2d17da");
 
 #[test]
@@ -64,6 +65,20 @@ fn attach_on_resolution_skullclamp_and_protection() {
             "profile=attachment-witness; 0B Skullclamp; 0B Typhoid Rats; 0B Forest; libs Forest*4",
             "use 0 t=1 check",
             "attach 0=-; zone 0=B; hand 0=2",
+        ),
+        (
+            "drach'nyen adds the exiled card's power and menace (CR 607.2a, 611.3a)",
+            &[DRACH_NYEN],
+            "any; 0H Drach'Nyen; 1B Vampire Nighthawk; 0B Grizzly Bears; 0B Swamp*4; 0B Mountain*4; libs Forest*4",
+            "cast 0; pay 3..=8; choice; pickc 1; settle; chk zone 1=E; use 0 t=2 pay=9,10 check",
+            "pt 2=4/2; has_kw 2=menace",
+        ),
+        (
+            "drach'nyen with nothing exiled adds menace only",
+            &[DRACH_NYEN],
+            "any; 0B Drach'Nyen; 0B Grizzly Bears; 0B Swamp*2; libs Forest*4",
+            "use 0 t=1 pay=2,3 check",
+            "pt 1=2/2; has_kw 1=menace",
         ),
         (
             "activation and Equip have distinct timing",
