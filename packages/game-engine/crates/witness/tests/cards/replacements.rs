@@ -91,6 +91,10 @@ fn replacements_that_do_something_else_instead() {
     const CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
     const REST: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
     const GHOUL: &str = record!("67d55b4f-944e-4376-93ed-1a240bca1eae");
+    const NECROMANCER: &str = record!("d1a6aa5f-2ad6-4bc7-82f0-4262f66af730");
+    const TAKER: &str = record!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
+    const ALTAR: &str = record!("8d02b297-97c4-4379-9862-0a462400f66f");
+    const HEART: &str = record!("21d700e8-0255-418e-96a0-6fe05b3f836d");
     mtg_witness::run_cases(&[
         (
             "Kalitas exiles an opponent's creature and makes a Zombie; yours dies",
@@ -140,6 +144,20 @@ fn replacements_that_do_something_else_instead() {
             "any; 0B Silversmote Ghoul; 0B Wild Cantor; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
             "act 0; mana 1; req; chk reason=0:Replacement; concede 0; req; recover",
             "live 0=n; stack=0; tok 1=0",
+        ),
+        (
+            "a cost whose permanent leaves with its owner takes the activation back",
+            &[NECROMANCER, KALITAS, REST],
+            "any; 1>0B Apprentice Necromancer; 0B Swamp; 0G Grizzly Bears; 2B Kalitas, Traitor of Ghet; 2B Rest in Peace; libs Island*4",
+            "act 0; t 2; mana 1; pay -; pick 0; req; chk reason=0:Replacement; concede 1; req; recover; settle",
+            "stack=0; tap 1=n; zone 2=G0; tok 2=0",
+        ),
+        (
+            "a permanent returned during a payment still enters when the payer leaves",
+            &[TAKER, ALTAR, HEART],
+            "any; 0H Hostage Taker; 0B Island*3; 0B Swamp; 0B Phyrexian Altar; 1B Coldsteel Heart; 1B Grizzly Bears; 0H Grizzly Bears; 0B Forest*2; libs Island*4",
+            "cast 0; pay 1..=4; choice; t 6; settle; cast 8; mana 5; pickc 0; req; concede 0; req; recover; col G; settle",
+            "live 0=n; stack=0; zone 6=B; tap 6=y",
         ),
         (
             "each replaced draw looks at three cards and puts one into the hand",
