@@ -211,6 +211,16 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
 }
 
+/** The offered cards that picking would leave as they are, such as an untapped
+ * land when core says the picks untap (CR 701.26b). Still legal, but not worth
+ * advertising; empty when that is so of every one. */
+export function idlePicks(pick: TablePick, fate: DecisionContext['fate'], tapped: (handle: string) => boolean): ReadonlySet<string> {
+  if (fate !== 'untapped' && fate !== 'tapped') return new Set();
+  const handles = pick.options.flatMap((option) => option.handle ?? []);
+  const idle = handles.filter((handle) => tapped(handle) === (fate === 'tapped'));
+  return new Set(idle.length < handles.length ? idle : []);
+}
+
 /** What each card costs to cast now where core says so (CR 601.2f): from hand or
  * the command zone only when that is not its printed cost. A card core names no
  * cost for, or two, has none here: it may be unknown (X, hybrid symbols). */
@@ -306,17 +316,20 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
   });
 }
 
-/** Every candidate at once, for a choice of any number of them, such as what
- * to proliferate; null where one could not join the rest. */
-export function allTablePicks(request: Decision, pick: TablePick): TableDraft | null {
-  const slots = tableShape(request)?.slots ?? [], all = slots[0]?.allowed ?? [];
-  if (request.reason.reason !== 'resolve_entity_choice' || pick.single || pick.ordered || slots.length !== 1 || slots[0]!.min > 0 || all.length < 2) return null;
-  let draft = emptyTableDraft(request);
-  for (const index of all) {
-    if (!admitsTablePick(request, draft, { index, slot: 0 })) return null;
-    draft = [[...draft[0]!, index]];
+/** The draft with every candidate that is `own` added, for a choice of any
+ * number of them, such as what to proliferate; null with fewer than two. */
+export function ownTablePicks(request: Decision, pick: TablePick, draft: TableDraft, own: (handle: string) => boolean): TableDraft | null {
+  const slots = tableShape(request)?.slots ?? [], slot = slots[0];
+  if (pick.single || pick.ordered || slots.length !== 1 || slot!.min > 0) return null;
+  const mine = pick.options.flatMap((option) => option.handle && own(option.handle) ? [option.index] : []);
+  if (mine.length < 2) return null;
+  let next = emptyTableDraft(request);
+  for (const index of slot!.allowed) {
+    if (!admitsTablePick(request, next, { index, slot: 0 })) return null;
+    next = [[...next[0]!, index]];
   }
-  return draft;
+  const held = draft[0] ?? [];
+  return [[...held, ...mine.filter((index) => !held.includes(index))]];
 }
 
 /** The order slots fill in: those still short of their minimum first, then
