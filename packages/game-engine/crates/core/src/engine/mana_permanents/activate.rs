@@ -486,6 +486,9 @@ fn remaining_payment_budget(
     }))
 }
 
+/// The objects a mana ability's cost may take, and what limits the pick.
+type ManaCostOffer = (Vec<ObjectId>, Option<JointRule>);
+
 /// CR 601.2h, 118.3: the objects a mana ability's chosen cost may take at
 /// once, and the rule that keeps enough of them for the outer payment
 /// `budget` describes. None when no selection pays the cost.
@@ -496,7 +499,7 @@ fn mana_cost_offer(
     terms: &ActivationCost,
     cost: &ChosenObjectCost,
     budget: Option<&PaymentBudget>,
-) -> Result<Option<(Vec<ObjectId>, Option<JointRule>)>, String> {
+) -> Result<Option<ManaCostOffer>, String> {
     let count = cost.locked_count()? as usize;
     let mut objects = txn.eligible_cost_objects(player, source, cost, terms.taps_source(), true)?;
     let mut rule = None;
