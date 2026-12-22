@@ -97,8 +97,10 @@ export function keepNeeds({ cards }: Session, { board, dropped }: BoardExport): 
 }
 
 const sameSet = (a: readonly string[], b: readonly string[]) => [...a].sort().join("\n") === [...b].sort().join("\n");
+/** A token's name as the catalog prints it: the game adds "Token" to one named by its subtypes (CR 111.4). */
+const printedName = ({ name }: OutToken) => name?.replace(/ Token$/, "");
 /** Whether a catalog token is the one the game made, its size aside. */
-const sameToken = (a: Token, b: OutToken) => a.name === b.name && a.legendary === b.legendary && a.snow === b.snow &&
+const sameToken = (a: Token, b: OutToken) => a.name === printedName(b) && a.legendary === b.legendary && a.snow === b.snow &&
   sameSet(a.types, b.types) && sameSet(a.subtypes, b.subtypes) && sameSet(a.colors, b.colors);
 
 export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[] } {
@@ -135,7 +137,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const whose = (seat: number) => seat ? `${seatNames(seat)}'s` : "your";
   const nameOf = (kind: Permanent["kind"]) => {
     const token = tokenOf(kind), id = cardIds(kind)[0];
-    return token ? token.name || "Nameless 2/2" : cards[id!]?.name ?? "A card";
+    return token ? printedName(token) || "Nameless 2/2" : cards[id!]?.name ?? "A card";
   };
   const subjects = new Map<string, { title: string; hidden?: boolean; stolenBy?: number }>();
   for (const p of battlefield) for (const part of parts(p)) {
@@ -180,8 +182,9 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   /** The playtest's card for a token the game made: the catalog's, found
    * through the card that made it, or one made from the game's own facts. */
   function tokenCard(token: OutToken): string {
-    const { name, legendary, snow, types, subtypes, colors, power, toughness, keywords, text, makers, ...rest } = token;
+    const { name: _name, legendary, snow, types, subtypes, colors, power, toughness, keywords, text, makers, ...rest } = token;
     nothingLeft(rest);
+    const name = printedName(token);
     if (!name) return FACE_DOWN_COPY.oracle_id;
     const known = new Map(makers.flatMap((maker) => (printings[maker] ?? []).map((p) => [p.oracle_id, p] as const)));
     const alike = [...known.values()].map((p) => ({ p, facts: tokenFacts({ ...p, makers: [] }) })).filter(({ facts }) => sameToken(facts, token));
@@ -206,7 +209,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   function cardOf({ handle, kind }: Permanent | Component): Pick<TableObject, "oracle_id" | "token"> {
     if ("card" in kind) return { oracle_id: kind.card.oracle_id, token: printedCopy(handle) };
     if ("copy" in kind && kind.copy.card) {
-      const of = tokenOf(kind)?.name ?? cards[cardIds(kind)[1]!]?.name ?? "another card";
+      const copied = tokenOf(kind), of = (copied && printedName(copied)) ?? cards[cardIds(kind)[1]!]?.name ?? "another card";
       if (cardIds(kind)[1] !== kind.copy.card) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
       return { oracle_id: kind.copy.card, token: printedCopy(handle) };
     }
@@ -214,7 +217,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if (!token) return { oracle_id: cardIds(kind)[0]!, token: true };
     // The playtest's own token, unless it has become another.
     const own = was?.token && !sentAsCard.has(handle) ? cards[was.oracle_id] : undefined;
-    return { oracle_id: own && own.name.split(" // ")[0] === token.name ? own.oracle_id : tokenCard(token), token: true };
+    return { oracle_id: own && own.name.split(" // ")[0] === printedName(token) ? own.oracle_id : tokenCard(token), token: true };
   }
   const objects: Record<string, TableObject> = {};
   function put(handle: string, owner: number, card: Pick<TableObject, "oracle_id" | "token">, more: Partial<TableObject>): string {
@@ -310,6 +313,9 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const { life, starting_life: _forty, poison, energy, mana, citys_blessing, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
     nothingLeft(rest);
     const seat = seatOf(at), zones = { library, hand, graveyard, exile, command }, on = { player: at };
+    // The game keeps no order in a hand or in exile: cards still there stay as the player arranged them.
+    const place = (zone: PlayZone, { handle }: OutCard) => { const at = f.zones[zone].indexOf(idOf(handle)); return at < 0 ? f.zones[zone].length : at; };
+    for (const zone of ["hand", "exile"] as const) zones[zone] = [...zones[zone]].sort((a, b) => place(zone, a) - place(zone, b));
     for (const zone of PLAY_ZONES) for (const card of zones[zone]) {
       if (dealtDeck(card.handle)) dealt.set(seat, dealtDeck(card.handle));
       putCard(card, zone, seat);

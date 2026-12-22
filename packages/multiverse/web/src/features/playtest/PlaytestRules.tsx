@@ -29,7 +29,7 @@ async function deal(deckId: number, seat: number, round: number): Promise<Deal> 
     const j = Math.floor(crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32 * (i + 1));
     [library[i], library[j]] = [library[j]!, library[i]!];
   }
-  return { deck: { id: deckId, name: state.deck.name }, commanders: cards("commander"), hand: library.splice(0, OPENING_HAND), library };
+  return { deck: { id: deckId, name: state.deck.name }, commanders: cards("commander"), companion: cards("companion")[0]?.name, hand: library.splice(0, OPENING_HAND), library };
 }
 
 /** One thing to settle, and what settles it. */
@@ -170,7 +170,8 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
       ...(own ? [] : [{ value: "choose", label: "Choose a deck…" }]),
     ];
     return <li key={seat} className={styles.seat}>
-      <span className={styles.words}><b>{seatName(view, seat)}</b><span>{mode === "bot" ? own ? "Bot, plays on" : `Bot, keeps ${life} life and board` : "Never acts"}</span></span>
+      <span className={styles.words}><b>{seatName(view, seat)}</b><span>{mode === "bot" ? own ? "Bot, plays on" : `Bot, keeps ${life} life and board` : "Never acts"}</span>
+        {mode === "bot" && !own && dealt?.companion && <span>Plays without its companion, {dealt.companion}</span>}</span>
       <Select fitLabel className={styles.pick} aria-label={`${seatName(view, seat)} plays`} disabled={launching} options={options}
         value={mode === "passive" ? "passive" : own ? "own" : "dealt"}
         onChange={(value) => value === "choose" ? setPicking(seat) : setHeld((c) => ({ ...c, modes: { ...c.modes, [seat]: value === "passive" ? "passive" : "bot" } }))} />
