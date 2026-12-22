@@ -511,9 +511,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
     for l in lines(
         r#"
 ok|act,trig|{"cond":"compare","left":{"amount":"history","query":{"window":"turn","player":"controller","event":{"event":"life","gain":true},"aggregate":{"aggregate":"sum","field":{"field":"amount"}}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}
-ok|act|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
+ok|act,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
 err|act,trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"}
-err|trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
+err|trig|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
 ok|trig,cast|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
 err|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[{"atom":"token"}]}}
 ok|trig|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}

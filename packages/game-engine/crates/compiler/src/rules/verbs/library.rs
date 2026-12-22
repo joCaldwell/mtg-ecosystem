@@ -346,8 +346,8 @@ pub(super) fn shuffle(
     }))
 }
 
-/// CR 401.1, 404.1, 608.2c, 701.24c: shuffle the checked object's cards or
-/// the announced player's whole graveyard into the corresponding owner's library.
+/// CR 401.1, 404.1, 608.2c, 701.24c: shuffle the checked object's cards, your
+/// whole hand or a whole graveyard into the corresponding owner's library.
 pub(super) fn shuffle_into(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
@@ -440,6 +440,33 @@ fn shuffle_part(
                 return Err(reject());
             }
             SetExpr::target(slot)
+        }
+        // CR 402.1, 701.24d: your whole hand.
+        (ast::PlayerRef::You(_), ast::ObjectRef::ZoneCards(cards))
+            if cards.zone == ast::ObjectRefZoneCardsZone::Hand
+                && matches!(&*cards.owner, ast::PlayerRef::You(_))
+                && (into(Owner::Your) || into(Owner::ItsOwner)) =>
+        {
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Hand {
+                    of: PlayerExpr::you(cx.context),
+                },
+                filter: Pred::default(),
+            }
+        }
+        // CR 101.4, 608.2c: "their" is each acting player, so together they
+        // shuffle every graveyard.
+        (ast::PlayerRef::EachPlayer(_), ast::ObjectRef::ZoneCards(cards))
+            if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard
+                && into(Owner::Their)
+                && crate::references::player(&cards.owner)
+                    .zip(crate::references::player_path(who))
+                    .is_some_and(|(owner, who)| owner.names_member(&who)) =>
+        {
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyards,
+                filter: Pred::default(),
+            }
         }
         (_, ast::ObjectRef::ZoneCards(cards))
             if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard =>

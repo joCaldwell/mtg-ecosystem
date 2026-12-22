@@ -261,6 +261,10 @@ impl Walk<'_, '_> {
         // CR 607.2a: a triggered or activated ability's face-up linked exile
         // moves the same cards as its plain exile; the link only records them.
         if let Some(plain) = self.linked_as_plain(to) {
+            // A link the source itself carries into exile has no reader.
+            if what.parts().contains(&SetExpr::source()) {
+                return unaudited("source exile linked to itself");
+            }
             return self.audit_move(what, &plain);
         }
         if let Destination::Battlefield { attacking, .. } = to {
@@ -449,13 +453,14 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryShuffled | Destination::Exile { .. },
             ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
-            // CR 113.7a, 400.7e, 603.6c: a source, or the card a
-            // permanent became when it died, in its expected zone.
+            // CR 113.7a, 400.7, 400.7e, 603.6c: a source while it is still
+            // that permanent, or the card a permanent became when it died,
+            // in its expected zone.
             (
                 SetExpr::One {
                     object: Ref::Source,
                 },
-                Destination::OwnerLibraryShuffled,
+                Destination::OwnerLibraryShuffled | Destination::Exile { .. },
             ) if self.env.source_zone == FunctioningZone::Battlefield
                 && self.env.context != Context::Spell =>
             {
@@ -502,6 +507,24 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 402.1, 404.1, 701.24d: your whole hand, or each player's
+            // whole graveyard, even if no card moves.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { of },
+                    filter,
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if filter.is_empty() && *of == PlayerExpr::you(self.env.context) => {
+                Ok(Tiers::EXECUTES)
+            }
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards,
+                    filter,
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if filter.is_empty() => Ok(Tiers::EXECUTES),
             // CR 400.3, 400.7, 608.2b: one announced object to the
             // destination its domain was reviewed for.
             (
@@ -980,22 +1003,23 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Exiling or shuffling one announced player's graveyard has its own
-/// capability (CR 404.1, 701.24c). Board-wide movement shares the reviewed
-/// wipe surface. A single object's capability follows its destination.
+/// Exiling one announced player's graveyard has its own capability, as has
+/// shuffling a hand or graveyards (CR 404.1, 701.24c). Board-wide movement
+/// shares the reviewed wipe surface. A single object's capability follows its
+/// destination.
 fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
     for entry in to.entry_counters() {
         super::counters::capabilities(&entry.counter, &entry.amount, out);
     }
     match what {
+        SetExpr::Matching { .. } if *to == Destination::OwnerLibraryShuffled => {
+            out.insert(Capability::OwnerLibraryShuffleMoveV1);
+        }
         SetExpr::Matching {
             zone: ZoneExpr::Graveyard { .. },
             ..
         } => {
-            out.insert(match to {
-                Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
-                _ => Capability::EntryGraveyardExileV1,
-            });
+            out.insert(Capability::EntryGraveyardExileV1);
         }
         SetExpr::Matching { .. } => {
             out.insert(Capability::BoardWipesV1);
