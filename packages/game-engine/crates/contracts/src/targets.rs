@@ -227,6 +227,14 @@ impl PermanentFilter {
         self.types == [CardKind::Creature]
     }
 
+    /// CR 301.7: every permanent the filter admits is a Vehicle.
+    pub(crate) fn requires_vehicle(&self) -> bool {
+        self.predicate
+            .iter()
+            .flat_map(|p| &p.0)
+            .any(|atom| matches!(atom, kir::Atom::Subtype { subtype } if subtype == "Vehicle"))
+    }
+
     pub(crate) fn is_unqualified_creature(&self) -> bool {
         self.requires_creature()
             && self.non_types.is_empty()
