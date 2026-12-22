@@ -1,5 +1,5 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
-import type { PlayAdapter, PlayCard, PlayMenuItem, PlayMenuTarget, PlayPlace } from '@multiverse/game-ui';
+import { spokenMana, type PlayAdapter, type PlayCard, type PlayMenuItem, type PlayMenuTarget, type PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import { cardOffers, idlePicks, pileTablePicks, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
@@ -47,6 +47,8 @@ export interface LiveAdapterInput {
   readonly rules: TableRules;
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
 }
+
+const paysWords = (symbol: string) => /^\d+$/.test(symbol) ? 'generic' : spokenMana(`{${symbol}}`);
 
 /** Shared-table affordance adapter for live games: legal card/seat menus,
  * drag-and-drop combat and hand plays, in-place split steppers, candidates
@@ -109,20 +111,22 @@ export function useLiveAdapter({
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
         if (payment.running) return [];
-        if (payment.sources) return current && !payment.insufficient ? [
+        if (payment.sources) return current && !payment.insufficient && !payment.dark(id) ? [
           ...payment.available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => payment.chooseSource(id, true) }] : [],
-          ...payment.tapPayers.has(id) ? [{ id: 'tap', label: payment.tapReserved.has(id) ? `Undo ${payment.tapVerb(id)}` : payment.tapVerb(id), onSelect: () => payment.tapFor(id) }] : [],
+          ...payment.tappable(id) ? [{ id: 'tap', label: payment.tapReserved.has(id) ? `Undo ${payment.tapVerb(id)}` : payment.tapVerb(id), onSelect: () => payment.tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
           ...((held) => held && !payment.tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${payment.alternative ?? 'tap'}`, onSelect: () => payment.tapFor(held) }] : [])(group.find((g) => payment.tapReserved.has(g))),
         ] : [];
         if (!current || !pick || !asked) return [];
         const pile = pileItems(target);
         if (pile.length) return pile;
-        const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
+        const all = offered(id), here = [...new Map(all.map((option) => [option.index, option])).values()];
         return [...here.map((option): PlayMenuItem => {
-          const picked = state.picks[option.slot]?.includes(option.index) ?? false;
+          // One candidate may fill several slots.
+          const same = all.filter((other) => other.index === option.index);
+          const picked = same.some((other) => state.picks[other.slot]?.includes(other.index));
           return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
-            ...(option.detail ? { title: option.detail } : {}), disabled: !takes([option]), onSelect: () => take([option]) };
+            ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) };
         }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
@@ -189,14 +193,17 @@ export function useLiveAdapter({
       if (form.splitOn) return form.splitOn.at.has(id) ? { label: form.splitOn.control.title } : null;
       if (current && pairing && asked) return pairCandidate(pairing, asked, state, id);
       if (payment.sources) {
+        // The one symbol on a used card says which part of the cost it pays.
+        const pays = payment.markOf(id), says = pays ? `, pays ${paysWords(pays)}` : '';
+        if (payment.dark(id)) return { label: `Can't pay ${paysWords(payment.symbols.next!.part === 'generic' ? '0' : payment.symbols.next!.part.color)}`, grouped: true, dark: true };
         if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapReserved.has(id)
-          ? { label: `Undo ${payment.tapVerb(id)}`, grouped: true, quiet: true, picked: true }
-          : { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) };
+          ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
+          : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;
         if (payment.insufficient || !payment.available.has(id)) return null;
         const committed = payment.staged.find(p => p.plan.source === id);
-        if (committed) return { label: `Undo ${payment.nameOf(id)} ${committed.mana.join(' ')}`, grouped: true, quiet: true, output: committed.mana, locked: !!committed.effect };
+        if (committed) return { label: `Undo ${payment.nameOf(id)}${says}`, grouped: true, quiet: true, pays, locked: !!committed.effect };
         const suggested = payment.fill.find(p => p.plan.source === id);
-        const suggest = [...suggested?.mana ?? [], ...payment.tapSuggest.get(id) ?? []];
+        const suggest = [...suggested ? pays ? [pays] : suggested.mana : [], ...payment.tapSuggest.get(id) ?? []];
         return { label: 'Activate mana ability', grouped: true, ...(suggest.length > 0 && { suggest }), ...(suggested && { locked: !!suggested.effect }) };
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
@@ -249,5 +256,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, form.formDraft]);
+  }), [own, current, pick, pairing, declaring, asked, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, model.piles, form.formDraft]);
 }

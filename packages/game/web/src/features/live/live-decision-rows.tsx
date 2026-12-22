@@ -3,7 +3,7 @@ import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayT
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -288,23 +288,25 @@ export function useDecisionRow({
       // A plan that taps creatures the player hasn't seen, or one that only
       // starts by hand, is laid out first; the next press pays it.
       const lay = payment.unseen || !payment.payable ? payment.auto : null;
-      const says = !lay && (payment.laid || payment.creatures.length > 0), several = payment.laid || payment.manual.length > 1;
+      const says = !lay && (payment.laid || payment.creatures.length > 0), picks = payment.edited?.picks ?? [];
+      // One source alone can be activated by itself; anything more is paid as the plan the table shows.
+      const several = payment.laid || picks.length > 1 || (picks.length > 0 && !staged);
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
-        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && !!staged,
+        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && picks.length > 0,
           onSelect: () => respond(finishAnswer(true)) },
-        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || payment.manual.length > 1 || !!payment.chooser,
+        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || several || !!payment.chooser,
           onSelect: () => { if (staged) payment.activate(staged.plan); } },
         // Core's plan for the whole cost, with any land staged by hand.
         ...(pilot ? [{ id: 'auto', label: says ? payment.payLabel : 'Auto-pay', disabled: !lay && !payment.payable, onSelect: lay ?? payment.pay }] : []),
       ];
-      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: 'activate',
+      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: several ? 'auto' : 'activate',
         ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
         ...(several && { keyed: ['auto'], space: 'auto' }),
         // The longer label is measured anew.
         layout: says ? 'pay' : '',
         name: staged?.effect || words.name, about: payLine(shape),
-        content: <><PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} />
+        content: <><PaymentCost shape={shape} payment={payment} pool={undefined} />
           {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
     }
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
@@ -397,9 +399,9 @@ export function useDecisionRow({
     const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
     const listed = promptTableOptions(pick, (handle) => reachable.has(handle))
       .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit));
-    const slots = pick.single || pick.ordered ? null : targetSlots(asked, explanation);
+    const slots = pick.single || pick.ordered ? null : namedSlots(asked, explanation);
     const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
-    const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current,
+    const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current || (asked.shape.shape === 'pick' && takenSlot(asked, asked.shape.slots[slot]!)),
       current: slot === active, ...(state.picks[slot]?.length ? { badge: i + 1 } : {}), onSelect: () => draftStep({ armed: slot }) }));
     const group = (option: TableOption) => explanation.candidates?.[option.index]?.group;
     const groups = new Map<number, TableOption[]>();
@@ -476,7 +478,7 @@ export function useDecisionRow({
         return <TableChoiceRow key={option.index} label={text} cost={cost} disabled={!current}
           {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
-            : asked.reason.reason === 'additional_costs' && slot && lockedSlot(slot) ? { locked: true }
+            : slot && takenSlot(asked, slot) ? { locked: true }
             : { pressed: held > 0, onToggle: () => take([option]),
               ...(!held && !pick.single && !admitsTablePick(asked, state.picks, option) ? { disabled: true } : {}) })}>
           <PlayManaText text={text} />

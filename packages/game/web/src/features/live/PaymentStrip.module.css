@@ -26,7 +26,17 @@
 .info { gap: .25rem .875rem; flex: 0 1 auto; }
 .info b { color: var(--game-text); white-space: normal; font-weight: 600; }
 .cost { padding: .25rem; --game-mana-size: 1.375rem; gap: .25rem .375rem; }
-.tax { padding-inline-start: .75rem; margin-inline-start: .375rem; border-inline-start: 1px solid transparent; }
+/* As wide as the whole cost was: a paid symbol leaves its room behind. */
+.owed { display: inline-flex; align-items: center; gap: .375rem; min-inline-size: max(2.25rem, calc(var(--symbols) * var(--game-mana-size) + (var(--symbols) - 1) * .375rem)); }
+.symbol { display: inline-flex; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+span.symbol, .symbol[aria-disabled] { cursor: default; }
+/* The symbol paid next, and one a pointed card pays. */
+.symbol[data-next], .symbol[data-lit], .symbol:focus-visible { box-shadow: 0 0 0 2px var(--game-dialog), 0 0 0 4px var(--game-text); }
+.symbol[data-lit] { box-shadow: 0 0 0 2px var(--game-dialog), 0 0 0 4px var(--game-accent); }
+.symbol[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--game-dialog), 0 0 0 4px var(--game-text), 0 0 .75rem 3px var(--game-text); }
+.paid { color: var(--game-text); }
+.funding { padding: .125rem .5rem; border-radius: 1rem; box-shadow: 0 0 0 2px var(--game-text); color: var(--game-text); }
+.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .life, .note { white-space: nowrap; }
 .note { padding-inline-start: .25rem; }
 .info > [data-play-pool] { flex: none; padding-inline-start: .75rem; border-inline-start: 1px solid transparent; }

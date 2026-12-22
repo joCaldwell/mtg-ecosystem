@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
+import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
+import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
@@ -198,11 +198,6 @@ test('alike copies core numbers one by one share a pile while a target is chosen
   assert.deepEqual(groupCards(lane.cards).map((group) => group.ids), [['p-1', 'p-3'], ['p-2']], 'a copy a spell points at stands apart');
 });
 
-test('staged taps keep the printed order of the cost in the mana window', () => {
-  assert.deepEqual(costWithTaps({ generic: '2', colored: ['G'] }, [{ candidate: 4, pay: { via: 'convoke', symbol: { color: 'W' } } }, { candidate: 3, pay: { via: 'convoke', symbol: 'generic' } }], ['3', 'G', 'W']),
-    { colored: [{ color: 'G', at: 0 }, { color: 'W', at: null }], generic: 1n });
-});
-
 test('trigger order, additional costs as bar options, and attack/block combat pairing', () => {
   const source = (object: string) => ({ kind: 'triggered' as const, oracle_id: 'synthetic', object, text: 'Synthetic trigger text' });
   const orderReq: Decision = {
@@ -334,6 +329,21 @@ test('modes count repeats and exclude entwine; a required cost starts locked in 
   // A required alternative cost beside optional ones opens taken.
   const costs = { reason: { reason: 'additional_costs' }, player: 0, token: 'c', candidates: [], shape: { shape: 'pick', slots: [choice([0], 1, 1), choice([1, 2], 0, 2)], rules: [] } } as unknown as Decision;
   assert.deepEqual(openingTableDraft(costs), [[0], []]);
+});
+
+test('keeping one of each type opens with a forced type taken; a click never changes it, and one card can fill both', () => {
+  const kept = (allowed: number[]) => ({ role: { role: 'choice' as const }, subject: null, allowed, min: 1, max: 1, repeat: false });
+  const request: Decision = { token: 'k', player: 0, reason: { reason: 'choose_for_each', member: 1, types: ['Artifact', 'Creature'] },
+    candidates: labels.slice(0, 2).map(({ handle }) => ({ candidate: 'object', object: handle })), shape: { shape: 'pick', slots: [kept([0]), kept([0, 1])], rules: [] } };
+  const context = { slots: [{ name: 'Artifact' }, { name: 'Creature' }] } as DecisionContext;
+  const pick = tablePick(request, labels, context)!, opening = openingTableDraft(request);
+  assert.deepEqual([opening, namedSlots(request, context)?.map(({ name }) => name)], [[[0], []], ['Artifact', 'Creature']]);
+  const both = click(request, pick, opening, 'h-a')!;
+  assert.deepEqual(tableAnswer(request, both), { answer: 'pick', picks: [[0], [0]] });
+  // Giving the card back empties only the open slot; the other card has none to move.
+  assert.deepEqual(click(request, pick, both, 'h-a'), opening);
+  assert.equal(click(request, pick, both, 'h-b'), null);
+  assert.deepEqual(chooseTablePick(request, both, pick.options.filter((option) => option.index === 1), 1), [[0], [1]]);
 });
 
 test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order answered from the arrangement only on an exact match', () => {
