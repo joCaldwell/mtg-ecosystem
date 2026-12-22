@@ -13,6 +13,12 @@ const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
 const UNWANTED_REMAKE: &str = record!("90aa9113-5148-486b-a1c6-b4230e6d3e41");
 const FIGHT_RIGGING: &str = record!("117d89b2-b4c0-4421-a631-37810c0e0969");
+const TRAIL: &str = record!("0e09aaba-5c32-4a45-8a07-b69e873510ef");
+const AMBUSHERS: &str = record!("2373e035-25f7-473a-9386-2093f77d3f94");
+const IDENTITY: &str = record!("901d3027-4394-481e-9a0e-dec4513d9f88");
+const SCROLL: &str = record!("c15c13d2-8db9-4801-a1f0-f087f2551c92");
+const AMALGAM: &str = record!("f60cd1d8-eeb6-41a3-af32-3e2a54937ca2");
+const PIPES: &str = record!("1b8870fd-2d8a-42af-8173-b747d8d4c04f");
 
 fn seen(view: &Observation, zone: Zone) -> VisibleObject {
     let rows: Vec<_> = view
@@ -329,5 +335,82 @@ fn listed_face_down_entry() {
     exec(
         &mut g,
         "chk can_face_up_cost 1=n; chk can_face_up 1=y; mana 1; req; chk tap 1=y; chk mana 0=G:1; recover",
+    );
+}
+
+#[test]
+fn any_permanent_turned_face_up() {
+    // CR 603.2c, 708.8: your permanent's front face is what turned up; an
+    // opponent's is not yours.
+    let mut g = setup(
+        &[TRAIL, SCROLL],
+        "any; empty; 0B Trail of Mystery; 0B Scroll of Fate; 0H Grizzly Bears; 0B Forest*2; 1B Scroll of Fate; 1H Grizzly Bears; 1B Forest*2; 0L Forest",
+    );
+    exec(
+        &mut g,
+        "act 1; to_choice; opt n; settle; face_up_cost 2; pay 3,4; chk stack=1; chk pt 2=2/2; restore; settle; chk pt 2=4/4; \
+         pass; act 5; settle; pass; face_up_cost 6; pay 7,8; chk face_down 6=n; chk stack=0; chk pt 6=2/2",
+    );
+
+    // "Another" leaves out its own turn; "this or another" counts it.
+    let mut g = setup(
+        &[AMBUSHERS, IDENTITY],
+        "any; empty; 0H Salt Road Ambushers; 0H True Identity; 0B Forest*11; 0B Plains; 0L Island*2",
+    );
+    exec(
+        &mut g,
+        "cast_down 0; pay 2..=4; settle; cast_down 1; pay 5..=7; settle; face_up 0; pay 8..=12; chk stack=0; chk ctr 0:+1=1; \
+         face_up 1; pay 13; chk stack=1; to_choice; restore; pick -; settle; chk hand 0=1; chk ctr 0:+1=1",
+    );
+}
+
+/// The same script over two hidden cards: what every other seat sees and is
+/// told must match, and only the controller may tell them apart (CR 708.5).
+fn hidden_from_the_table(cards: &[&str], board: &str, pair: [&str; 2], script: &str) -> Game {
+    let worlds = [pair, [pair[1], pair[0]]].map(|[a, b]| {
+        let board = board.replace("{a}", a).replace("{b}", b);
+        let mut g = setup(cards, &board);
+        let events = g.capture_table_events(|g| exec(g, script));
+        (events, [0, 1, 2, 3].map(|seat| g.observe_seat(seat)), g)
+    });
+    let [(events, views, g), (other_events, other_views, _)] = worlds;
+    assert!(views[0] != other_views[0]);
+    assert!(events[1..] == other_events[1..] && views[1..] == other_views[1..]);
+    g
+}
+
+#[test]
+fn manifest_from_a_hand_or_another_library() {
+    // CR 701.40a, g: a chosen instant enters face down and stays so.
+    let mut g = hidden_from_the_table(
+        &[SCROLL],
+        "any; empty; 0B Scroll of Fate; 0H {a}; 0H {b}; 0B Mountain*4",
+        ["Lightning Bolt", "Unsummon"],
+        "act 0; choice; restore; pickc 1; settle; chk face_down 1=y; chk pt 1=2/2; chk zone 2=H0; recover",
+    );
+    exec(&mut g, "req; chk can_face_up_cost 1=n; chk can_face_up 1=n");
+
+    // The controller may look, the owner may not; it dies to its owner.
+    let mut g = hidden_from_the_table(
+        &[AMALGAM],
+        "any; empty; 0B Thieving Amalgam; 1L {a}; 1L {b}; 0B Grizzly Bears; 0H Lightning Bolt*2; 0B Mountain*2",
+        ["Unsummon", "Forest"],
+        "to_turn 1; settle; chk zone 1=B; chk ctrl 1=0; chk face_down 1=y; chk zone 2=L1; recover",
+    );
+    exec(
+        &mut g,
+        "pass; pass; pass; play 4 t=1 pay=6; settle; chk zone 1=G1; chk life 1=38; chk life 0=42; \
+         pass; pass; pass; play 5 t=3 pay=7; settle; chk zone 3=G0; chk life 0=42",
+    );
+
+    // CR 701.62a: two whole actions, each entry drawing a card.
+    let mut g = setup(
+        &[PIPES],
+        "any; empty; 0H They Came from the Pipes; 0B Island*5; 0L Grizzly Bears; 0L Forest; 0L Unsummon; 0L Plains; 0L Island*2",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; choice; pickc 6; choice; restore; pickc 8; settle; \
+         chk face_down 6=y; chk face_down 8=y; chk zone 7=G0; chk zone 9=G0; chk hand 0=2; chk lib 0=0",
     );
 }

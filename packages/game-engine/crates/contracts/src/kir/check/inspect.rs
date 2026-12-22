@@ -170,7 +170,9 @@ impl Walk<'_, '_> {
             || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
                 if self.env.targets.len() == 1 && *slot == 0);
         // CR 701.40a: you may manifest from the event player's library.
-        let library = viewer == player || (viewer.is_you() && self.supplies_event_player(player));
+        let library = self.scan
+            || viewer == player
+            || (viewer.is_you() && self.supplies_event_player(player));
         if !actor || !library || fixed_count(count).is_none() {
             return unaudited("unshown inspection subject");
         }

@@ -2005,7 +2005,7 @@ pub(super) fn intervening(
     let source = |what: &ast::ObjectRef| condition::names_own_source(what, roles);
     // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
     // source, including an event pronoun proved to name that source in every
-    // alternative. Past tense can read the accounted object's departure facts.
+    // alternative, or the permanent the event binds. Past tense can read the accounted object's departure facts.
     let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
         if previous {
             return event_role(what)
@@ -2013,7 +2013,10 @@ pub(super) fn intervening(
                 .ok_or_else(|| reject("is_filter:event_object"));
         }
         if !source(what) {
-            return Err(reject("is_filter"));
+            return event_role(what)
+                .filter(|&role| pattern.supplies_battlefield_object(role))
+                .map(|role| kir::Ref::EventObject { role })
+                .ok_or_else(|| reject("is_filter"));
         }
         if pattern.functioning_zone() != Some(mtg_contracts::FunctioningZone::Battlefield) {
             return Err(reject("source_zone"));
