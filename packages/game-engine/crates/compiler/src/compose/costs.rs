@@ -342,14 +342,23 @@ fn discards_source(cost: &ast::Cost) -> bool {
             if matches!(&**what, ast::ObjectRef::This(this) if this.noun == "card")))
 }
 
+type SourceZoneCost = (
+    ActivationCost<kir::Amount>,
+    FunctioningZone,
+    Vec<ColorHybridSymbol>,
+    u8,
+);
+
 /// CR 113.6j, 602.2, 700.7: a cost that moves the source out of a zone sets
 /// the zone the ability functions from: the explicit graveyard phrase, the
 /// battlefield, or the hand for "Discard this card" (Channel, Bloodrush).
 /// The battlefield noun proved by printed and source_nouns identifies the
 /// source even if its type changes before payment.
-pub(super) fn source_zone(
-    costs: &[ast::Cost],
-) -> Result<Option<(ActivationCost<kir::Amount>, FunctioningZone)>, Failure> {
+///
+/// The hybrid symbols and X that the other terms announce (CR 601.2b) are
+/// returned as [`announced_terms`] reads them; the checks refuse a zone that
+/// cannot announce them.
+pub(super) fn source_zone(costs: &[ast::Cost]) -> Result<Option<SourceZoneCost>, Failure> {
     let Some((last, prefix)) = costs.split_last() else {
         return Ok(None);
     };
@@ -366,15 +375,15 @@ pub(super) fn source_zone(
         ast::Cost::Exile(exile) if exiles_source(exile) => exile_zone(exile, prefix)?,
         _ => return Ok(None),
     };
-    let mut terms = if prefix.is_empty() {
-        vec![]
+    let (mut cost, hybrid, x) = if prefix.is_empty() {
+        Default::default()
     } else {
-        lower(prefix)?.0
+        announced_terms(prefix)?
     };
-    terms.push(CostTerm::Object {
+    cost.0.push(CostTerm::Object {
         cost: ObjectCost::Source { action },
     });
-    Ok(Some((ActivationCost(terms), zone)))
+    Ok(Some((cost, zone, hybrid, x)))
 }
 
 fn exile_zone(
@@ -406,7 +415,7 @@ pub(super) fn keyword(
     k: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<Vec<CostTerm>, Failure> {
-    use ast::Cost::{Discard, Energy, Mana, PayLife, Sacrifice, TapObjects};
+    use ast::Cost::{Discard, Energy, Exile, Mana, PayLife, Sacrifice, TapObjects};
     let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
     if keywords::parameters(k) != ["cost"] {
         return Err(reject());
@@ -421,7 +430,14 @@ pub(super) fn keyword(
     }
     // Only the shapes with a checked payment route have a dash spelling.
     match (k.keyword.as_str(), costs) {
-        ("kicker" | "buyback" | "equip", [Sacrifice(_)])
+        ("equip", [Sacrifice(_)])
+        // CR 601.2b: an optional additional cost, checked as a whole by
+        // `optional_cost_terms` in the contracts.
+        | (
+            "kicker" | "multikicker" | "buyback" | "squad" | "offspring" | "replicate",
+            [Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_)]
+            | [Mana(_), Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_)],
+        )
         | ("ward", [PayLife(_) | Sacrifice(_) | Discard(_)])
         | ("unearth", [Energy(_)])
         | ("entwine" | "escalate", [Sacrifice(_) | TapObjects(_)])
@@ -438,7 +454,7 @@ pub(super) fn keyword(
         let span = line.recorded_costs.get(&path).ok_or_else(reject)?;
         let end = span.end;
         let term = line.text.get(start..end).ok_or_else(reject)?;
-        let chosen = matches!(cost, TapObjects(_) | Discard(_));
+        let chosen = matches!(cost, TapObjects(_) | Discard(_) | Exile(_));
         let offset = if matches!(cost, Energy(_)) {
             "Pay ".len()
         } else {
@@ -451,9 +467,10 @@ pub(super) fn keyword(
             return Err(reject());
         }
         match cost {
-            Sacrifice(_) | TapObjects(_) | Discard(_) => {
+            Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_) => {
                 let verb = match cost {
                     TapObjects(_) => "Tap ",
+                    Exile(_) => "Exile ",
                     Discard(_) => "Discard ",
                     _ => "Sacrifice ",
                 };
@@ -601,6 +618,28 @@ pub(crate) fn announced_terms(
             return Err(duplicate());
         }
         terms.push(term);
+    }
+    // CR 601.2h, 701.21a: the source pays its own sacrifice, so a chosen
+    // sacrifice in the same cost takes only other permanents.
+    let sacrifices_source = terms.iter().any(|term| {
+        matches!(
+            term,
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Sacrifice
+                }
+            }
+        )
+    });
+    for term in &mut terms {
+        if let CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        } = term
+            && sacrifices_source
+            && cost.action == ChosenCostAction::Sacrifice
+        {
+            cost.another = true;
+        }
     }
     // CR 107.3a, 107.3i: one X names both the mana and the counters removed;
     // the counter removal is chosen apart from the mana announcement.

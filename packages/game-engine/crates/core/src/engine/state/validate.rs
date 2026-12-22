@@ -580,7 +580,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }
         txn.validate_fact_identity(fact)?;
     }
-    last_known::validate_convoked_facts(txn)?;
+    last_known::validate_named_facts(txn)?;
     for p in &s.rules.players {
         if (p.status == PlayerStatus::Left) != p.last_known.is_some()
             || p.last_known.as_ref().is_some_and(|last| {
@@ -730,22 +730,29 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::Payment { cast, .. } => {
             let top = txn.top()?;
             let prior_top = match top.cast_from {
-                Zone::Library { owner } if cast.origin.is_spell() && cast.resume.is_none() => {
+                Zone::Library { owner } if cast.origin.is_spell() && cast.pile_slot == Some(0) => {
                     Some((owner, cast.original_object))
                 }
                 _ => None,
             };
-            let valid_graveyard_slot = match (top.cast_from, cast.origin.is_spell()) {
-                (Zone::Graveyard { owner }, true) => {
+            let pile = match top.cast_from {
+                Zone::Graveyard { owner } => Some((owner, txn.graveyard(owner).len())),
+                Zone::Library { owner } => Some((
+                    owner,
+                    s.rules.libraries.get(&owner).map_or(0, |pile| pile.len()),
+                )),
+                _ => None,
+            }
+            .filter(|_| cast.origin.is_spell());
+            let valid_pile_slot = match pile {
+                Some((owner, len)) => {
                     s.rules
                         .cards
                         .get(&cast.original_object.card)
                         .is_some_and(|card| card.owner == owner)
-                        && cast
-                            .graveyard_slot
-                            .is_some_and(|slot| slot <= txn.graveyard(owner).len())
+                        && cast.pile_slot.is_some_and(|slot| slot <= len)
                 }
-                _ => cast.graveyard_slot.is_none(),
+                None => cast.pile_slot.is_none(),
             };
             if (!cast.sacrifices.is_empty()
                 && !matches!(
@@ -753,7 +760,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     Frame::Payment { order: Some(_), .. }
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
-                || !valid_graveyard_slot
+                || !valid_pile_slot
                 || !txn.valid_look_tops(&cast.look_tops, prior_top, &cast.mana_activations)?
                 || cast.stack_id != top.id
                 || cast.original_object.card != top.source_id()?.card

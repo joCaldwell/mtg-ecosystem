@@ -2,82 +2,8 @@
 //! turn-face-up special action (CR 702.37, 708, 116.2b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::query::face_down_definition;
 use std::sync::LazyLock;
-
-/// CR 708.2a, 702.37a: "a 2/2 face-down creature with no text, no name, no
-/// subtypes, and no mana cost". These are its copiable values (CR 707.2); with
-/// no mana cost or color indicator it is colorless (CR 105.2c, 202.2). As a
-/// spell it is an ordinary creature spell (CR 702.37c, 708.4).
-static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
-    layout: FaceLayout::Single,
-    back_face: None,
-    fused: None,
-    room: None,
-    source_labels: None,
-    flashback: None,
-    graveyard_costs: vec![],
-    alternative_cost: None,
-    alternative_spell: None,
-    opening_hand_action: None,
-    hand_exile: None,
-    face_down: None,
-    // CR 708.2a: no text, so no delve, convoke or improvise.
-    delve: false,
-    convoke: false,
-    improvise: false,
-    retrace: false,
-    aftermath: false,
-    rebound: None,
-    escape: None,
-    oracle_id: String::new(),
-    name: String::new(),
-    characteristics: Characteristics {
-        kind: CardKind::Creature,
-        additional_types: vec![],
-        subtypes: vec![],
-        all_creature_types: false,
-        basic: false,
-        legendary: false,
-        snow: false,
-        hybrid_mana: vec![],
-        mana_cost: ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        },
-        colors: vec![],
-        color_identity: vec![],
-        power: Some(Quantity::from(2)),
-        toughness: Some(Quantity::from(2)),
-        loyalty: None,
-        mana_cost_x: 0,
-        front_face_mana_value: None,
-    },
-    intrinsic_zone: None,
-    spell: Some(SpellProgram::permanent(SpellTiming::MainPhase)),
-    modal_spell: None,
-    activated: vec![],
-    mana_abilities: vec![],
-    triggered: vec![],
-    static_abilities: vec![],
-    keywords: vec![],
-    protection_qualities: vec![],
-    capabilities: BTreeSet::new(),
-    provenance: SourceProvenance {
-        printing_id: String::new(),
-        source_index: 0,
-        source_sha256: String::new(),
-        ast_sha256: String::new(),
-        archive_manifest_sha256: String::new(),
-        parser_sha256: String::new(),
-        source_json: String::new(),
-        abilities_json: String::new(),
-    },
-});
-
-/// CR 708.2a: default values for a face-down cast or manifest.
-pub(crate) fn face_down_definition() -> &'static Definition {
-    &FACE_DOWN
-}
 
 // CR 701.58a, 702.168b: the ward is copiable (CR 708.2).
 static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
@@ -88,24 +14,16 @@ static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
         }),
         0,
     )],
-    ..FACE_DOWN.clone()
+    ..face_down_definition().clone()
 });
 
-// CR 708.2: intern only listings in checked programs of this game's
-// cards. Scenario and catalog identity pin their order on recovery.
+// CR 708.2: intern only listings in checked programs of the cards with text
+// in this game. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
 fn listings(txn: &RulesTxn) -> &[Definition] {
     use mtg_contracts::kir::{Destination, FaceDownEntry, Node, Verb};
     txn.prepared.listings.get_or_init(|| {
-        let cards: BTreeSet<_> = txn
-            .prepared
-            .config
-            .cards
-            .iter()
-            .map(|c| &c.oracle_id)
-            .collect();
-        let programs = cards
-            .into_iter()
+        let programs = (txn.prepared.cards_with_text().into_iter())
             .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
             .flat_map(|root| std::iter::once(root).chain(root.back_face.as_deref()))
             .flat_map(Definition::face_programs);
@@ -133,7 +51,7 @@ fn listings(txn: &RulesTxn) -> &[Definition] {
                         definitions.push(Definition {
                             characteristics,
                             spell: None,
-                            ..FACE_DOWN.clone()
+                            ..face_down_definition().clone()
                         });
                     }
                 }
@@ -151,11 +69,11 @@ fn listed_characteristics(listing: &mtg_contracts::kir::FaceDownListing) -> Char
         subtypes: listing.subtypes.clone(),
         power: listing.power.clone(),
         toughness: listing.toughness.clone(),
-        ..FACE_DOWN.characteristics.clone()
+        ..face_down_definition().characteristics.clone()
     }
 }
 
-pub(super) fn entry_origin(
+fn entry_origin(
     txn: &RulesTxn,
     entry: &mtg_contracts::kir::FaceDownEntry,
 ) -> Result<FaceDown, String> {
@@ -173,6 +91,42 @@ pub(super) fn entry_origin(
         .and_then(|i| u32::try_from(i).ok())
         .map(FaceDown::Listed)
         .ok_or_else(|| "face-down entry has no compiled listing".into())
+}
+
+/// CR 701.40a, 708.3: `cards` enter together face down under `controller`,
+/// with the effect's characteristics from before they enter. No front face
+/// is read (CR 701.40g), so none of them is asked an entry question or kept
+/// out, whichever zone it leaves.
+pub(super) fn commit_entry(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    controller: PlayerId,
+    entry: &mtg_contracts::kir::FaceDownEntry,
+    cards: &[ObjectId],
+) -> Result<CommittedBatch, String> {
+    let origin = entry_origin(txn, entry)?;
+    let entries: Vec<_> = cards
+        .iter()
+        .map(|object| {
+            let owner = txn.state.rules.cards[&object.card].owner;
+            (
+                *object,
+                events::EntryOverride {
+                    controller: Some(controller).filter(|player| owner != *player),
+                    face_down: Some(origin),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let occurrences = cards
+        .iter()
+        .map(|object| ProposedEvent::Move {
+            object: *object,
+            destination: Zone::Battlefield,
+        })
+        .collect();
+    txn.commit_entry_batch(cause, EventGroup::Simultaneous { occurrences }, &entries)
 }
 
 pub(super) const WARD_LABEL: &str = "Ward {2}";

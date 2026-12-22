@@ -2,7 +2,7 @@
 use super::*;
 use crate::compose::vars::VarIds;
 
-mod activations;
+pub(crate) mod activations;
 mod procedures;
 mod statics;
 mod triggers;
@@ -13,7 +13,8 @@ pub(crate) use procedures::*;
 pub(crate) use statics::*;
 pub(crate) use triggers::*;
 pub(crate) use verbs::{
-    MoveExile, StepCx, append_spell_effects, attach_to_result, card_result, cast_keyword_name,
-    cast_keyword_operands, each_other_player, exile_until_cast, gained_keyword,
-    listed_player_group, move_exile, plain_distribution, reveal, tap_x, unqualified_distribution,
+    MoveExile, ObjectChoice, StepCx, acted_operand, append_spell_effects, attach_to_result,
+    card_result, cast_keyword_name, cast_keyword_operands, each_other_player, exile_until_cast,
+    gained_keyword, listed_player_group, member_placement, move_exile, object_choice,
+    plain_distribution, reveal, tap_x, unqualified_distribution,
 };

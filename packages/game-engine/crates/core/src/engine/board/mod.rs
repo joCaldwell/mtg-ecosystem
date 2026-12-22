@@ -2,12 +2,14 @@
 //! with an empty stack. A fact the engine can't take is refused by type,
 //! never dropped, and loading records nothing as having happened.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+mod export;
 mod inspect;
 mod load;
 mod tokens;
 mod types;
 
 use super::*;
+pub use export::export_board;
 pub(super) use load::load;
 use mtg_contracts::bulk_catalog::{BulkArtifact, ValidatedCatalog};
 use mtg_contracts::kir::CounterKind;
@@ -20,7 +22,20 @@ pub const BOARD_PROFILE: &str = "commander-board";
 pub struct LoadedBoard {
     board: BoardStart,
     cards: BTreeMap<BoardHandle, CardId>,
+    /// CR 731.2c: by the handle of a permanent with others under it, the
+    /// card or token that was there first, which its one object keeps.
+    firsts: BTreeMap<BoardHandle, CardId>,
     tokens: Vec<tokens::LoadedToken>,
+    /// Each permanent's `exiled_with`, in the order given.
+    links: Vec<LoadedLink>,
+}
+
+/// CR 607.2a, 610.3: a card in exile and the permanent that exiled it.
+#[derive(PartialEq, Eq)]
+struct LoadedLink {
+    source: CardId,
+    exiled: CardId,
+    linked_ability: bool,
 }
 
 impl LoadedBoard {
@@ -28,6 +43,69 @@ impl LoadedBoard {
         let card = self.cards.get(handle).copied();
         card.ok_or_else(|| "board handle names no card".into())
     }
+
+    /// The card or token whose object the permanent `handle` is.
+    fn row(&self, handle: &BoardHandle) -> Result<CardId, String> {
+        let first = self.firsts.get(handle).copied();
+        first.map_or_else(|| self.card(handle), Ok)
+    }
+
+    /// CR 400.7: whether the board says `source` exiled `exiled`, both still
+    /// the objects it loaded, which had not moved.
+    pub(in crate::engine) fn links(
+        &self,
+        source: ObjectId,
+        exiled: ObjectId,
+        linked_ability: bool,
+    ) -> bool {
+        source.incarnation == 0
+            && exiled.incarnation == 0
+            && self.links.contains(&LoadedLink {
+                source: source.card,
+                exiled: exiled.card,
+                linked_ability,
+            })
+    }
+}
+
+/// CR 731.2: one card or token of a board's permanent.
+#[derive(Clone, Copy)]
+struct Part<'b> {
+    handle: &'b BoardHandle,
+    kind: &'b BoardPermanentKind,
+    owner: PlayerId,
+    back_face: bool,
+    face_down: Option<BoardFaceDown>,
+}
+
+impl Part<'_> {
+    /// CR 702.140a: whether it could have been a mutating spell. One that
+    /// has another reason to be refused counts as one.
+    fn mutates(&self, lookup: &inspect::Lookup<'_>) -> bool {
+        let printed = |card: &Definition| {
+            let cost = card.alternative_cost.as_ref();
+            cost.is_some_and(|cost| cost.identity == mtg_contracts::MUTATE_COST)
+        };
+        self.face_down.is_none()
+            && match (self.kind, self.kind.token()) {
+                (BoardPermanentKind::Card { oracle_id }, _) => {
+                    lookup(oracle_id).map_or(true, printed)
+                }
+                (_, Some(BoardTokenIs::CopyOf(id))) => lookup(id).map_or(true, printed),
+                (_, Some(BoardTokenIs::Described(_))) => false,
+                (_, None) => true,
+            }
+    }
+}
+
+/// Which of a permanent's `parts` was there first, where one couldn't have
+/// been a mutating spell; else the bottom one, as nothing tells them apart.
+fn first_part(parts: &[Part<'_>], lookup: &inspect::Lookup<'_>) -> usize {
+    let place = |wanted: &dyn Fn(&Part<'_>) -> bool| parts.iter().position(wanted);
+    place(&|part| part.face_down.is_some())
+        .or_else(|| place(&|part| matches!(part.kind.token(), Some(BoardTokenIs::Described(_)))))
+        .or_else(|| place(&|part| !part.mutates(lookup)))
+        .unwrap_or(parts.len() - 1)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -71,8 +149,8 @@ pub fn inspect_board(
     )?)
 }
 
-/// The part of `catalog` that `board` plays with: its cards, and the makers
-/// its tokens' text comes from.
+/// The part of `catalog` that `board` plays with: its cards, and those its
+/// tokens copy or whose text makes them.
 pub fn board_catalog(catalog: &Catalog, board: &BoardStart) -> Result<Catalog, String> {
     project_catalog(catalog, tokens::catalog_ids(board, &held_by(catalog)))
 }
@@ -91,6 +169,21 @@ impl Prepared {
             Some(PreparedMatch::Board(loaded)) => Some(loaded),
             _ => None,
         }
+    }
+
+    /// The Oracle ID of every card whose text is in the game: its cards, and
+    /// those the board's tokens copy. The catalog also holds the makers of
+    /// the board's tokens, whose own text is in no game.
+    pub(in crate::engine) fn cards_with_text(&self) -> BTreeSet<&str> {
+        let loaded = self.loaded_board().into_iter();
+        let copied = loaded
+            .flat_map(|board| &board.tokens)
+            .filter_map(|token| token.identity.spec.copied_oracle_id());
+        let cards = self.config.cards.iter();
+        cards
+            .map(|card| card.oracle_id.as_str())
+            .chain(copied)
+            .collect()
     }
 
     /// A Commander game that starts from `board`. `catalog` is exactly
@@ -135,9 +228,9 @@ impl BoardStart {
 
     /// Every card, with its owner: the battlefield, then each seat's lists.
     pub fn owned_cards(&self) -> impl Iterator<Item = (PlayerId, &BoardHandle, &str)> {
-        let permanents = self.battlefield.iter().filter_map(|permanent| {
-            Some((permanent.owner, &permanent.handle, permanent.kind.card()?))
-        });
+        let parts = self.battlefield.iter().flat_map(BoardPermanent::parts);
+        let permanents =
+            parts.filter_map(|part| Some((part.owner, part.handle, part.kind.card()?)));
         permanents.chain(self.players().flat_map(|(seat, player)| {
             player
                 .lists(seat)
@@ -149,6 +242,27 @@ impl BoardStart {
 
     fn oracle_ids(&self) -> BTreeSet<&str> {
         self.owned_cards().map(|(_, _, id)| id).collect()
+    }
+}
+
+impl BoardPermanent {
+    /// CR 731.2: every card and token it is, topmost first.
+    fn parts(&self) -> impl Iterator<Item = Part<'_>> {
+        let top = Part {
+            handle: &self.handle,
+            kind: &self.kind,
+            owner: self.owner,
+            back_face: self.back_face,
+            face_down: self.face_down,
+        };
+        let under = self.merged.iter().map(|part| Part {
+            handle: &part.handle,
+            kind: &part.kind,
+            owner: part.owner,
+            back_face: part.back_face,
+            face_down: part.face_down,
+        });
+        std::iter::once(top).chain(under)
     }
 }
 
@@ -165,7 +279,31 @@ impl BoardPlayer {
     }
 }
 
+/// What a board's token is: its own facts, or a copy of a card.
+#[derive(Clone, Copy)]
+enum BoardTokenIs<'b> {
+    Described(&'b BoardToken),
+    /// CR 707.2: by the card's Oracle ID. The card itself need not be in the game.
+    CopyOf(&'b str),
+}
+
 impl BoardPermanentKind {
+    /// The token this is; `None` for a card, whatever it copies.
+    fn token(&self) -> Option<BoardTokenIs<'_>> {
+        match self {
+            Self::Token(token)
+            | Self::Copy {
+                of: BoardCopyOf::Token(token),
+                card: None,
+            } => Some(BoardTokenIs::Described(token)),
+            Self::Copy {
+                of: BoardCopyOf::Card { oracle_id },
+                card: None,
+            } => Some(BoardTokenIs::CopyOf(oracle_id)),
+            Self::Card { .. } | Self::Copy { card: Some(_), .. } => None,
+        }
+    }
+
     /// The Oracle ID of the physical card; a token has none.
     fn card(&self) -> Option<&str> {
         match self {
@@ -191,6 +329,14 @@ fn counter_kind(name: &str) -> Option<CounterKind> {
     }
 }
 
+/// The name [`counter_kind`] reads back as `kind`.
+fn counter_name(kind: &CounterKind) -> String {
+    match kind {
+        CounterKind::Keyword { keyword } => mtg_view::keyword_wire(*keyword),
+        kind => mtg_view::counter_kind_label(kind),
+    }
+}
+
 fn prepare(
     catalog: Arc<Catalog>,
     catalog_digest: String,
@@ -205,11 +351,33 @@ fn prepare(
         cards.insert(handle, card);
         tokens.push(token);
     }
-    let loaded = LoadedBoard {
+    let mut firsts = BTreeMap::new();
+    for permanent in board.battlefield.iter().filter(|p| !p.merged.is_empty()) {
+        let parts: Vec<_> = permanent.parts().collect();
+        let first = parts[first_part(&parts, &held_by(&catalog))];
+        firsts.insert(permanent.handle.clone(), cards[first.handle]);
+    }
+    let mut loaded = LoadedBoard {
         board,
         cards,
+        firsts,
         tokens,
+        links: vec![],
     };
+    for permanent in &loaded.board.battlefield {
+        let Some(exiled) = &permanent.exiled_with else {
+            continue;
+        };
+        let kind = inspect::exile_memory(permanent, &held_by(&catalog)).kind();
+        let linked_ability = kind.ok_or("board permanent remembers no exiled card")?;
+        for exiled in exiled {
+            loaded.links.push(LoadedLink {
+                source: loaded.row(&permanent.handle)?,
+                exiled: loaded.card(exiled)?,
+                linked_ability,
+            });
+        }
+    }
     Ok(Prepared {
         config,
         match_source: Some(PreparedMatch::Board(Arc::new(loaded))),
@@ -252,14 +420,16 @@ fn physical_config(
 ) -> ScenarioConfig {
     let mut cards = Vec::with_capacity(ids.len());
     for permanent in &board.battlefield {
-        if let Some(oracle_id) = permanent.kind.card() {
-            cards.push(CardSetup {
-                id: ids[&permanent.handle],
-                oracle_id: oracle_id.into(),
-                owner: permanent.owner,
-                controller: permanent.controller,
-                zone: Zone::Battlefield,
-            });
+        for part in permanent.parts() {
+            if let Some(oracle_id) = part.kind.card() {
+                cards.push(CardSetup {
+                    id: ids[part.handle],
+                    oracle_id: oracle_id.into(),
+                    owner: part.owner,
+                    controller: permanent.controller,
+                    zone: Zone::Battlefield,
+                });
+            }
         }
     }
     let mut initial = ScenarioInitial {

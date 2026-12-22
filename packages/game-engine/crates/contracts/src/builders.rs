@@ -354,6 +354,7 @@ impl kir::Node {
             node: kir::Node::Do(kir::Verb::Play {
                 what: kir::SetExpr::Captured {},
                 action: kir::PlayAction::Cast,
+                spell: kir::Pred::default(),
                 cost: kir::PlayCost::Free,
                 any_number: false,
                 graveyard_exile: false,
@@ -520,6 +521,7 @@ impl TriggeredAbility {
                 kir::Node::Do(kir::Verb::Play {
                     what: kir::SetExpr::source(),
                     action: kir::PlayAction::Play,
+                    spell: kir::Pred::default(),
                     cost: kir::PlayCost::Free,
                     any_number: false,
                     graveyard_exile: false,
@@ -575,6 +577,7 @@ impl TriggeredAbility {
                 kir::Node::Do(kir::Verb::Play {
                     what: kir::SetExpr::source(),
                     action: kir::PlayAction::Cast,
+                    spell: kir::Pred::default(),
                     cost: kir::PlayCost::Alternative { mana },
                     any_number: false,
                     graveyard_exile: false,
@@ -604,6 +607,7 @@ impl TriggeredAbility {
             node: kir::Node::Do(kir::Verb::Play {
                 what: kir::SetExpr::source(),
                 action: kir::PlayAction::Cast,
+                spell: kir::Pred::default(),
                 cost: kir::PlayCost::Alternative { mana },
                 any_number: false,
                 graveyard_exile: false,
@@ -756,16 +760,17 @@ impl ActivatedAbility {
     /// CR 113.6m, 400.7: a graveyard or hand ability whose
     /// effect moves this card out of that zone, optionally ("you may"), and
     /// reads nothing of it afterward but the delayed exile of the object it
-    /// became (CR 702.84a's unearth). The card stays in its zone until the
-    /// ability resolves.
+    /// became (CR 702.84a's unearth). From a graveyard, its cost may also be
+    /// energy, or permanents its owner chooses beside any mana (CR 601.2h).
+    /// The card stays in its zone until the ability resolves.
     pub fn moves_own_zone_card(&self) -> bool {
         matches!(
             self.functioning_zone,
             FunctioningZone::Graveyard | FunctioningZone::Hand
         ) && (self.cost.mana_only().is_some()
             || self.functioning_zone == FunctioningZone::Graveyard
-                && self.cost.0.len() == 1
-                && self.cost.energy().is_some())
+                && (self.cost.0.len() == 1 && self.cost.energy().is_some()
+                    || self.cost.takes_chosen_permanents()))
             && self.modal.is_none()
             && self.program.targets.is_empty()
             && match self.program.instructions.as_slice() {
@@ -788,9 +793,11 @@ impl ActivatedAbility {
 
 impl TriggeredAbility {
     /// CR 113.6m, 603.3a, 400.7: a trigger whose effect only moves this card
-    /// out of its graveyard, optionally after a mana payment, functions from that
-    /// graveyard unless its event put the card there or reads it leaving the
-    /// battlefield. Its condition reads nothing of the card.
+    /// out of its graveyard, optionally after a mana payment or a discard,
+    /// functions from that graveyard unless its event put the card there or
+    /// reads it leaving the battlefield. CR 603.10a: another object's death
+    /// looks back to a card already in the graveyard. Its condition reads
+    /// nothing of the card.
     pub fn moves_own_graveyard_card(&self) -> bool {
         let TriggerCondition::Event {
             pattern,
@@ -803,8 +810,12 @@ impl TriggeredAbility {
         };
         self.functioning_zone == FunctioningZone::Graveyard
             && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
-            && !pattern.looks_back()
-            && intervening_if.is_none()
+            && (!pattern.looks_back()
+                || matches!(pattern, kir::EventPattern::Dies { object }
+                    if kir::excludes_source(object)))
+            && intervening_if
+                .as_ref()
+                .is_none_or(kir::source_free_condition)
             && match_if.is_none()
             && self.chapter.is_none()
             && self.modal.is_none()
@@ -813,8 +824,26 @@ impl TriggeredAbility {
                 if moves_own_card(node)
                 || matches!(node, kir::Node::IfPays {
                     payment: kir::ResolutionCost::Mana { .. }, node, ..
-                } if moves_source(node)))
+                } if moves_source(node))
+                || discard_moves_source(node))
     }
+}
+
+/// CR 118.12, 608.2c: "you may discard ... If you do, [move this card]".
+fn discard_moves_source(node: &kir::Node) -> bool {
+    let kir::Node::Seq(steps) = node else {
+        return false;
+    };
+    matches!(steps.as_slice(), [
+        kir::Node::Optional { chooser, node: discard, up_to: false },
+        kir::Node::If {
+            condition: kir::Cond::Decision { step: 0, is: kir::StepDecision::Accepted },
+            then,
+            otherwise: None,
+        },
+    ] if chooser.is_you()
+        && matches!(&**discard, kir::Node::Do(kir::Verb::Discard { player, .. }) if player.is_you())
+        && moves_source(then))
 }
 
 /// CR 400.7: the move of this ability's own card, optionally ("you may").

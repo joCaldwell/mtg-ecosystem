@@ -89,6 +89,17 @@ impl VerbDesc for Modify {
                 };
                 walk.set(target)
             }
+            Verb::RestrictCombat {
+                affects,
+                restriction: CombatRequirement::CantAttackPlayer { player, .. },
+                ..
+            } => {
+                walk.expect(player, &[RefKind::Player], "protected defender")?;
+                let CombatProhibitionScope::Target { target } = affects else {
+                    return unaudited("protected defender needs named attackers");
+                };
+                walk.set(target)
+            }
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target {
                     target: SetExpr::One { object },
@@ -193,9 +204,11 @@ impl VerbDesc for Modify {
                             if walk.env.context != Context::Spell
                                 && walk.env.source_zone == FunctioningZone::Battlefield => {}
                         Ref::Target { slot } if walk.permanent_target(*slot)? => {}
-                        Ref::EventObject {
-                            role: EventObjectRole::Entered,
-                        } => {}
+                        Ref::EventObject { role }
+                            if walk.scan
+                                || walk.env.event.is_some_and(|event| {
+                                    event.supplies_battlefield_object(*role)
+                                }) => {}
                         Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
                         _ => return unaudited("attachment needs a single battlefield object"),
                     }
@@ -216,6 +229,18 @@ impl VerbDesc for Modify {
                     },
                 ..
             } => Ok(()),
+            // CR 611.2c: one restriction for each chosen object, which it
+            // saves, so its origin needs no binding.
+            Verb::RestrictCombat {
+                affects:
+                    CombatProhibitionScope::Target {
+                        target:
+                            SetExpr::Pool {
+                                pool: Ref::BoundVar { .. },
+                            },
+                    },
+                ..
+            } if !walk.iterated => Ok(()),
             // CR 701.3a: an attachment completes as it is performed.
             Verb::Attach { .. } => Ok(()),
             Verb::Continuous { .. }
@@ -598,6 +623,7 @@ impl Walk<'_, '_> {
                 | EventObjectRole::CombatCounterpart
                 | EventObjectRole::AbilitySource
                 | EventObjectRole::Damaged
+                | EventObjectRole::TurnedFaceUp
         ) && self
             .env
             .event
@@ -785,8 +811,8 @@ impl Walk<'_, '_> {
     /// installs on its captured recipients. Layer 4 adds artifact, or
     /// animates (creature, optionally artifact, with fixed creature
     /// subtypes) or grants every creature type. An animation sets both base
-    /// stats, except an activated source that becomes an artifact creature
-    /// with its printed stats (CR 208.3).
+    /// stats, except an ability's own source or an announced Vehicle that
+    /// becomes an artifact creature with its printed stats (CR 208.3, 301.7b).
     fn audit_characteristic_set(
         &self,
         what: &SetExpr,
@@ -805,14 +831,20 @@ impl Walk<'_, '_> {
             }
             return self.audit_continuous_objects(what);
         }
-        let activated_source = self.env.context == Context::Activated && *what == SetExpr::source();
-        let creature_target = match what {
+        let ability_source = matches!(self.env.context, Context::Activated | Context::Triggered)
+            && *what == SetExpr::source();
+        let (creature_target, vehicle_target) = match what {
             SetExpr::One {
                 object: Ref::Target { slot },
-            } => self.creature_target(*slot)?,
-            _ => false,
+            } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
+            _ => (false, false),
         };
-        self.characteristic_values(changes, until, creature_target, activated_source)?;
+        self.characteristic_values(
+            changes,
+            until,
+            creature_target,
+            ability_source || vehicle_target,
+        )?;
         if self.spell_target(what)? {
             // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
             // the stack and carries to the permanent it becomes; a later
@@ -885,7 +917,7 @@ impl Walk<'_, '_> {
         changes: &[Change],
         until: &Until,
         creature_target: bool,
-        activated_source: bool,
+        printed_stats: bool,
     ) -> Result<(), KirError> {
         let mut animation = None;
         let mut subtypes = None;
@@ -987,8 +1019,7 @@ impl Walk<'_, '_> {
         // CR 205.1a-b, 205.3d: creature subtypes belong to an animation or
         // to an announced creature ("becomes a blue Frog").
         let both_stats = matches!(base, Some((Some(_), Some(_))));
-        let crew =
-            activated_source && animation == Some(true) && subtypes.is_none() && base.is_none();
+        let crew = printed_stats && animation == Some(true) && subtypes.is_none() && base.is_none();
         if (subtypes.is_some() && animation.is_none() && !creature_target)
             || (animation.is_some() && !both_stats && !crew)
             // One effect's grants and its ability loss apply together in
@@ -1303,6 +1334,18 @@ impl Walk<'_, '_> {
                     .step_projection(*step, StepRole::Objects)?
                     .signature
                     .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens) =>
+            {
+                Ok(())
+            }
+            // CR 508.1c, 608.2c-d, 611.2b: "each of those permanents
+            // can't attack you for as long as it has a counter on it": each
+            // permanent an enclosing choice chose, restricted alone, and
+            // always from the effect's own controller (CR 109.5). Whether
+            // it is a creature is read as attackers are declared.
+            (CombatProhibitionScope::Target { target }, R::CantAttackPlayer { player, .. })
+                if self.chosen_permanents(target)
+                    && matches!(until, Until::AsLongAs { .. })
+                    && player == Ref::controller(self.env.context) =>
             {
                 Ok(())
             }

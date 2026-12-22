@@ -5,7 +5,7 @@
 use super::BoardRefusalCode as Code;
 use super::inspect::Lookup;
 use super::*;
-use crate::engine::tokens::{TOKEN_ID_START, TokenIdentity, TokenTemplate};
+use crate::engine::tokens::{TOKEN_ID_START, TokenIdentity, TokenTemplate, token_copy_definition};
 use mtg_contracts::kir::{Amount, Node, StaticEffect, StaticRule, TokenChange, TokenSpec, Verb};
 use mtg_contracts::{PredefinedToken, PrintedAbilities, TokenRecipe};
 use serde::de::value::{Error as NameError, StrDeserializer};
@@ -36,11 +36,14 @@ impl LoadedBoard {
     }
 }
 
-/// The Oracle IDs of the catalog `board` plays with: its cards, and each
-/// maker a token's recipe comes from.
+/// The Oracle IDs of the catalog `board` plays with: its cards, each card a
+/// token copies, and each maker a token's recipe comes from.
 pub(super) fn catalog_ids<'a>(board: &'a BoardStart, lookup: &Lookup<'_>) -> BTreeSet<&'a str> {
     let mut ids = board.oracle_ids();
-    ids.extend(tokens(board).filter_map(|(_, token)| find(token, lookup).ok()?.maker));
+    ids.extend(tokens(board).filter_map(|(_, _, token)| match token {
+        BoardTokenIs::Described(token) => find(token, lookup).ok()?.maker,
+        BoardTokenIs::CopyOf(id) => Some(id),
+    }));
     ids
 }
 
@@ -50,11 +53,29 @@ pub(super) fn loaded(
     lookup: &Lookup<'_>,
 ) -> Result<Vec<(BoardHandle, CardId, LoadedToken)>, String> {
     let rows = tokens(board).zip(TOKEN_ID_START..);
-    rows.map(|((permanent, token), id)| {
-        let found = find(token, lookup).map_err(|code| format!("board token: {code:?}"))?;
+    rows.map(|((permanent, part, token), id)| {
         let card = CardId(id);
+        let (definition, spec, maker) = match token {
+            BoardTokenIs::Described(token) => {
+                let found = find(token, lookup).map_err(|code| format!("board token: {code:?}"))?;
+                (
+                    found.recipe.definition(format!("token:{id}")),
+                    TokenTemplate::Recipe(found.recipe),
+                    found.maker.map(str::to_owned),
+                )
+            }
+            BoardTokenIs::CopyOf(copied) => {
+                let printed = lookup(copied).map_err(|gap| format!("board copy: {gap:?}"))?;
+                let board_oracle_id = copied.to_owned();
+                (
+                    token_copy_definition(printed, card),
+                    TokenTemplate::BoardCopy { board_oracle_id },
+                    None,
+                )
+            }
+        };
         let loaded = LoadedToken {
-            owner: permanent.owner,
+            owner: part.owner,
             controller: permanent.controller,
             identity: TokenIdentity {
                 source: ObjectId {
@@ -62,23 +83,27 @@ pub(super) fn loaded(
                     incarnation: 0,
                     face: CardFace::Front,
                 },
-                definition: Some(found.recipe.definition(format!("token:{id}"))),
-                spec: TokenTemplate::Recipe(found.recipe),
+                definition: Some(definition),
+                spec,
                 origin: None,
                 replaced_by: None,
             },
-            maker: found.maker.map(str::to_owned),
+            maker,
         };
-        Ok((permanent.handle.clone(), card, loaded))
+        Ok((part.handle.clone(), card, loaded))
     })
     .collect()
 }
 
-fn tokens(board: &BoardStart) -> impl Iterator<Item = (&BoardPermanent, &BoardToken)> {
-    board.battlefield.iter().filter_map(|p| match &p.kind {
-        BoardPermanentKind::Token(token) => Some((p, &**token)),
-        _ => None,
-    })
+/// Each token, with the permanent it is or is part of.
+fn tokens(
+    board: &BoardStart,
+) -> impl Iterator<Item = (&BoardPermanent, Part<'_>, BoardTokenIs<'_>)> {
+    let parts = board
+        .battlefield
+        .iter()
+        .flat_map(|p| p.parts().map(move |part| (p, part)));
+    parts.filter_map(|(permanent, part)| Some((permanent, part, part.kind.token()?)))
 }
 
 /// The one recipe with exactly `token`'s facts: a maker's, else the rules'

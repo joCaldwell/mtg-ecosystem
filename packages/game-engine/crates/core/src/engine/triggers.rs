@@ -1246,11 +1246,11 @@ pub enum TriggerEventWitness {
         object: Box<ObjectBefore>,
         untapped: bool,
     },
-    /// CR 701.37, 702.37e, 708.8: the source changed status.
+    /// CR 701.37, 702.37e, 708.8: a permanent changed status; its facts are
+    /// read as it is after the change.
     BecameStatus {
         status: mtg_contracts::kir::ObjectStatus,
-        object: ObjectId,
-        controller: PlayerId,
+        object: Box<ObjectBefore>,
     },
     PermanentLeftGame {
         object: ObjectId,
@@ -1297,6 +1297,16 @@ pub enum AttackDestination {
         object: ObjectId,
         controller: PlayerId,
     },
+}
+
+impl AttackDestination {
+    /// CR 508.1b: whom a creature declared at this destination attacked.
+    pub(super) fn attacked(self) -> query::Attacked {
+        match self {
+            Self::Player { player, .. } => query::Attacked::Player(player),
+            Self::Planeswalker { controller, .. } => query::Attacked::Planeswalker(controller),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1476,10 +1486,9 @@ impl TriggerEventWitness {
             } else {
                 m.previous
             }),
-            Self::Tapped { object, .. } => Some(object.object),
+            Self::Tapped { object, .. } | Self::BecameStatus { object, .. } => Some(object.object),
             Self::TokenEntered { object }
             | Self::StaticApplied { object, .. }
-            | Self::BecameStatus { object, .. }
             | Self::PermanentLeftGame { object, .. } => Some(*object),
             Self::CreatureAttacked { attacker, .. } | Self::AttackerUnblocked { attacker, .. } => {
                 Some(attacker.object)
@@ -1623,6 +1632,13 @@ impl TriggerEventWitness {
                 production.producer_at_tap.as_deref()?
             }
             (Self::Sacrificed { object, .. }, Role::Sacrificed) => object,
+            (
+                Self::BecameStatus {
+                    status: kir::ObjectStatus::FaceUp,
+                    object,
+                },
+                Role::TurnedFaceUp,
+            ) => object,
             // CR 603.12, 608.2h: the permanent a reflexive payment sacrificed.
             (
                 Self::ResolutionPaid {
@@ -1715,7 +1731,9 @@ impl TriggerEventWitness {
             }
             Self::BecameTarget { target, .. } => Some(target),
             Self::PermanentDamaged { recipient, .. } => Some(recipient),
-            Self::Sacrificed { object, .. } | Self::Tapped { object, .. } => Some(object),
+            Self::Sacrificed { object, .. }
+            | Self::Tapped { object, .. }
+            | Self::BecameStatus { object, .. } => Some(object),
             Self::SpellCast { cast } => Some(&cast.spell),
             Self::SpellCopied { copy } => Some(&copy.spell),
             Self::DamageDealt {
@@ -2046,6 +2064,23 @@ pub(super) fn holds<F: ObjectFacts>(
 ) -> bool {
     predicate_holds(pred, Some(subject), identity, &|atom| {
         facts.is_some_and(|f| query::matches_atom(f, players, atom) == Tri::Yes)
+    })
+}
+
+/// CR 106.12a: a settled production includes the type the event names,
+/// whatever its amount.
+fn produced_type_holds(
+    required: Option<kir::ProducedType>,
+    production: &ManaProductionFacts,
+) -> bool {
+    required.is_none_or(|required| {
+        required.among(
+            production
+                .buckets
+                .iter()
+                .filter(|bucket| bucket.amount > Quantity::zero())
+                .map(|bucket| bucket.color),
+        )
     })
 }
 

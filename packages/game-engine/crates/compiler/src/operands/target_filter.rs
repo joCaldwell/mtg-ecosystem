@@ -163,7 +163,9 @@ pub(crate) fn lower_target_filter(
         }
     }
     if let Some(defenders) = &filter.attacking {
-        atoms.push(attacked_player(defenders, &PlayerExpr::you(context))?);
+        atoms.push(Atom::Attacking {
+            defender: Some(attacked_player(defenders, &PlayerExpr::you(context))?),
+        });
     }
     let mut properties = target_properties(filter, announced, &reads.measured)?;
     // Stat bounds keep their place at the front of the predicate.
@@ -192,6 +194,9 @@ pub(crate) fn lower_target_filter(
         None => {}
         Some(ast::ObjectFilterOwn::You) => atoms.push(Atom::OwnedBy {
             player: PlayerExpr::you(context),
+        }),
+        Some(ast::ObjectFilterOwn::NotYou) => atoms.push(Atom::OwnedBy {
+            player: PlayerExpr::opponents(context),
         }),
         Some(owner) => {
             return Err(operand("target_filter", format!("own:{}", owner.as_str())));

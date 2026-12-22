@@ -23,7 +23,7 @@ use mtg_contracts::kir::{
 mod control;
 mod exec;
 pub use control::Task;
-pub(super) use control::{Shown, unfinished_temptations};
+pub(super) use control::{Shown, places_own_choice, unfinished_temptations};
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A
@@ -279,6 +279,7 @@ fn execute_kernel(
         node,
         Node::Do(
             Verb::Attach { .. }
+                | Verb::AddMana { .. }
                 | Verb::GiveCounters { .. }
                 | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
@@ -336,32 +337,6 @@ fn execute_kernel(
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        Verb::AddMana {
-            production,
-            spend_restriction,
-            kept_until_end_of_turn,
-            ..
-        } => {
-            let entry = txn.entry(frame.stack_id)?;
-            let player = entry.controller;
-            let source = entry.source_id()?;
-            let units = txn.mana_production_units(player, None, &production, None, |count| {
-                txn.kernel_amount(&frame, count)
-            })?;
-            let cause = txn.instruction_cause(&frame, source_block)?;
-            let actual = txn
-                .credit_mana_production(
-                    player,
-                    source,
-                    spend_restriction,
-                    kept_until_end_of_turn,
-                    cause,
-                    units,
-                    None,
-                )?
-                .map(|row| row.actual);
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
-        }
         Verb::Move {
             what: SetExpr::One {
                 object: Ref::Source,
@@ -814,7 +789,17 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
         Amount::CostPayments { identity } => {
-            let source = txn.source_facts(txn.entry(frame.stack_id)?)?;
+            let entry = txn.entry(frame.stack_id)?;
+            // CR 702.56a: the spell's own cast; any other source reads its own.
+            if let StackKind::Triggered {
+                witness: TriggerEventWitness::SpellCast { cast },
+                ..
+            } = &entry.kind
+                && entry.source == Some(cast.spell.object)
+            {
+                return history_query::cast_payments(txn, cast.stack_id, identity);
+            }
+            let source = txn.source_facts(entry)?;
             history_query::payments(txn, &source.restored_object(), identity, None)
         }
         Amount::Mutations {} => {

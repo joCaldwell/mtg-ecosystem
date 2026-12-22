@@ -175,6 +175,22 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if who.is_some() {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        // CR 110.2a: the chosen cards enter under your control.
+        if *controller != Some(ast::EffectMoveZoneController::Owner)
+            && let Some(set) = crate::operands::chosen_objects(what)
+        {
+            uncountered()?;
+            return Ok(cx.act(Verb::Move {
+                what: set,
+                to: Destination::Battlefield {
+                    face_down: None,
+                    controller: PlayerExpr::you(cx.context),
+                    tapped: *tapped == Some(true),
+                    counters: vec![],
+                    attacking,
+                },
+            }));
+        }
         if let Some(set) = card_result::counted_group(cx, what) {
             if controller.is_some() || tapped.is_some() || entry.is_some() {
                 return Err(step("move-zone", "counted_entry_modifier"));
@@ -372,7 +388,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var));
             Some((set, owner, library))
         }
-        None => selection::rest(cx, what)?.map(|(set, owner)| (set, owner, true)),
+        None => selection::rest(what)?.map(|(set, owner)| (set, owner, true)),
     };
     if let Some((set, owner, library)) = inspected {
         if tapped.is_some() {
@@ -383,6 +399,33 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         }
         let to = selection::inspected_destination(to, *order, &owner, library)?;
         return Ok(cx.act(Verb::Move { what: set, to }));
+    }
+    // CR 406.2, 608.2c: the cards an exile left once some were cast. Cards
+    // exiled from your library go to their owner's zones (CR 400.3).
+    if let Some((what, own)) = card_result::uncast_exiled(cx, what)? {
+        if tapped.is_some() {
+            return Err(step("move-zone", "entry_modifier"));
+        }
+        if who.is_some() || controller.is_some() {
+            return Err(step("move-zone", "mover"));
+        }
+        let mut place = to.as_ref().clone();
+        if own && place.owner.as_deref() == Some(&Owner::Your) {
+            place.owner = Some(Box::new(Owner::ItsOwner));
+        }
+        use ast::EffectMoveZoneOrder as Order;
+        let to = match (lower_zone_destination(&place)?, order) {
+            (to, None) => to,
+            (Destination::OwnerLibraryBottom, Some(Order::Random)) => {
+                Destination::OwnerLibraryBottomRandom
+            }
+            (
+                to @ (Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom),
+                Some(Order::Any),
+            ) => to,
+            _ => return Err(step("move-zone", "entry_modifier")),
+        };
+        return Ok(cx.act(Verb::Move { what, to }));
     }
     // CR 401.4: the owner orders cards put together in one library
     // position. The order belongs to this choice, not battlefield entry.
@@ -440,12 +483,22 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         let slot = graveyard_target(cx, what, own_library)?;
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
     }
-    let to = lower_zone_destination(to)?;
+    // CR 400.3, 400.7e: a permanent put into your graveyard became a card you
+    // own, so "your library" is its owner's.
+    let yours = to.zone == ast::Zone::Library && to.owner.as_deref() == Some(&Owner::Your);
+    let mut place = to.as_ref().clone();
+    if yours && cx.event.your_dead() {
+        place.owner = Some(Box::new(Owner::ItsOwner));
+    }
+    let to = lower_zone_destination(&place)?;
     if let Some(object) = referent::successor(cx, what, &to)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to,
         }));
+    }
+    if yours {
+        return Err(operand("destination", "library"));
     }
     // CR 700.7: the account binds "this <noun>" to the source; a source that
     // left through its trigger is the event object, read above.

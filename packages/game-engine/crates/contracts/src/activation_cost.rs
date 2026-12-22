@@ -113,6 +113,27 @@ impl CostQuantity {
 /// A required additional cost of a spell (CR 601.2f).
 pub type SpellCostTerm = CostTerm<ManaCost, CostQuantity>;
 
+impl CostTerm {
+    /// CR 601.2f, 601.2h: one term paying this one `times` over; none when
+    /// it cannot be paid that often at once.
+    pub fn times(&self, times: u32) -> Option<Self> {
+        let mut term = self.clone();
+        match &mut term {
+            _ if times == 1 => {}
+            Self::Mana { cost } => {
+                cost.generic.multiply(&Quantity::from(i64::from(times)));
+                cost.colored = cost.colored.repeat(times as usize);
+            }
+            Self::PayLife { amount } => amount.multiply(&Quantity::from(i64::from(times))),
+            Self::Object {
+                cost: ObjectCost::Chosen(cost),
+            } => cost.count = CostQuantity::fixed(cost.fixed_count()?.checked_mul(times)?),
+            _ => return None,
+        }
+        Some(term)
+    }
+}
+
 impl SpellCostTerm {
     /// CR 601.2f: the term with its amount locked to the announced X. Before
     /// the announcement, X counts as 0, its least legal value (CR 107.3a).
@@ -330,6 +351,17 @@ impl<A: LifeAmount> ActivationCost<A> {
         }
     }
 
+    /// CR 601.2h: one chosen cost paid with permanents, beside any mana.
+    pub(crate) fn takes_chosen_permanents(&self) -> bool {
+        let chosen = self
+            .0
+            .iter()
+            .filter(|term| !matches!(term, CostTerm::Mana { .. }));
+        matches!(chosen.collect::<Vec<_>>()[..], [CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        }] if cost.action.takes_permanents())
+    }
+
     /// A chosen removal may spend counters on the source itself. Do not
     /// admit a second term that can change that same balance (CR 601.2h).
     pub(crate) fn competing_counter_cost(&self) -> Option<&'static str> {
@@ -395,8 +427,8 @@ impl<A: LifeAmount> ActivationCost<A> {
                         | ChosenCostAction::Tap => false,
                     },
                 ),
-                // CR 602.2b, 601.2h: a hand source pays with permanents it
-                // doesn't share a zone with (CR 702.49a).
+                // CR 602.2b, 601.2h: a hand or graveyard source pays with
+                // permanents it doesn't share a zone with (CR 702.49a).
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
                 } => (
@@ -407,7 +439,8 @@ impl<A: LifeAmount> ActivationCost<A> {
                     } else {
                         cost.valid_counting_x()
                     }) && (battlefield
-                        || zone == FunctioningZone::Hand && cost.action.takes_permanents()),
+                        || matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
+                            && cost.action.takes_permanents()),
                 ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,
@@ -422,7 +455,15 @@ impl<A: LifeAmount> ActivationCost<A> {
                                 CostTerm::Mana { .. }
                                     | CostTerm::TapSource
                                     | CostTerm::RemovePlayerCounters { .. }
-                            )
+                            ) || !immediate
+                                && matches!(
+                                    t,
+                                    CostTerm::Object {
+                                        cost: ObjectCost::Source {
+                                            action: ChosenCostAction::Sacrifice
+                                        }
+                                    }
+                                )
                         }),
                 ),
                 CostTerm::PayLife { amount } => (4, amount.admitted()),
@@ -476,11 +517,12 @@ impl<A: LifeAmount> ActivationCost<A> {
                 return false;
             }
         }
-        // The current selection frames bind one cohort. If one cost also
-        // consumes its source, a chosen permanent may not consume it too.
+        // CR 601.2h, 701.21a: the source is sacrificed once, so a chosen
+        // sacrifice beside its own takes only other permanents.
         !self.chosen().is_some_and(|cost| {
             cost.action == ChosenCostAction::Sacrifice
                 && self.has_source_object_cost(ChosenCostAction::Sacrifice)
+                && (immediate || !cost.another)
         })
     }
 

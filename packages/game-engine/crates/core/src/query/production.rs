@@ -4,7 +4,7 @@
 use mtg_contracts::kir::{
     ActivationProhibition, Amount, Atom, Change, Cond, EventPattern, GrantedAbility, Measure,
     PlayerAction, PlayerExpr, PlayerRestriction, Pred, QuantityEvent, Ref, ReplacementRule, Scope,
-    SetExpr, StaticRule,
+    SetExpr, SpellCostChange, StaticRule,
 };
 use mtg_contracts::{
     ActivationCost, CostTerm, CounterPlacementSubject, KeywordAbility, ManaAbility, ManaProduction,
@@ -26,16 +26,27 @@ pub(crate) struct BoardReads {
     pub haste_matters: bool,
 }
 
+/// What the holder of a static does during the payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// An emblem (CR 114.4), or a permanent the payment doesn't use.
+    Stays,
+    /// A source a plan may use. `leaves`: some offered option sacrifices it.
+    Source { leaves: bool },
+    /// Any permanent, for an upper bound that names no sources.
+    Bound,
+}
+
 /// Whether a static can change production during payment. The caller
-/// supplies its work budget, whether the source itself can produce and
-/// what the board reads.
+/// supplies its work budget, what the holder does and what the board reads.
 pub(crate) fn static_interference(
     effect: &StaticEffect,
-    own: bool,
+    holder: Holder,
     board: BoardReads,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
     let reads_pt = board.reads_pt;
+    let own = holder != Holder::Stays;
     Some(match effect {
         StaticEffect::Continuous {
             affects,
@@ -50,7 +61,7 @@ pub(crate) fn static_interference(
                 Scope::Source => own,
                 Scope::Matching { filter, .. } => {
                     charge(filter.0.len())?;
-                    condition.is_some()
+                    may_change(condition)
                         || !tap_stable(filter, board.counters_move)
                         || (reads_pt && !changes.iter().all(stable_amounts))
                 }
@@ -120,13 +131,14 @@ pub(crate) fn static_interference(
             // CR 602.5: each source's ban is published on it
             // (`VisibleObject::activation_ban`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
-            // A conditional ban may switch on mid-sequence, so it interferes.
+            // A ban whose condition may change could switch on mid-sequence,
+            // so it interferes.
             // Only statics are enumerated here: a resolved ban
             // (`ResolvedEffectKind::ActivationProhibition`, CR 701.35a) is
             // fixed to one incarnation and doesn't change as sources tap, so
             // the published `activation_ban` already covers it.
             StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
-                condition.is_some()
+                may_change(condition)
                     || match affects {
                         Scope::Source => false,
                         Scope::Matching { filter, .. } => {
@@ -135,28 +147,60 @@ pub(crate) fn static_interference(
                         }
                     }
             }
-            // CR 101.2, 119.8: a player rule reads no object state a tap
-            // changes, so only a condition can switch it on mid-sequence.
-            // Each life payment it forbids is already unoffered. CR 602.5,
-            // 109.2: a ban on activating abilities of described permanents
-            // reads them as the activation begins, so its description must
-            // read only what a tap can't change.
-            StaticRule::PlayerRestriction(PlayerRestriction { action, .. }) => {
-                condition.is_some()
-                    || match action {
-                        PlayerAction::Activate {
-                            sources: Some(filter),
-                            ..
-                        } => {
+            StaticRule::PlayerRestriction(PlayerRestriction { action, .. }) => match action {
+                // CR 101.2, 601.3, 104.2b, 104.3, 119.7: none of these
+                // changes what a mana ability can do, whatever its condition.
+                PlayerAction::Cast { .. }
+                | PlayerAction::GainLife
+                | PlayerAction::LoseGame
+                | PlayerAction::WinGame => false,
+                // CR 119.8: each life payment it forbids is already unoffered,
+                // so only its condition can switch it on mid-sequence.
+                PlayerAction::LoseLife => may_change(condition),
+                // CR 602.5, 109.2, 605.1a: a ban on activating abilities of
+                // described permanents reads them as the activation begins,
+                // so its description must read only what a tap can't change.
+                PlayerAction::Activate { abilities, sources } => {
+                    let changes_sources = match sources {
+                        None => false,
+                        Some(filter) => {
                             charge(filter.0.len())?;
                             !tap_stable(filter, board.counters_move)
                         }
-                        _ => false,
+                    };
+                    abilities.covers(true) && (may_change(condition) || changes_sources)
+                }
+            },
+            // CR 602.2b, 605.1a: both readers already use the price each mana
+            // ability is locked at now, so this rule matters only when it
+            // can start, stop or vary during the payment. One that names a
+            // keyword never covers a mana ability.
+            StaticRule::ActivationCost {
+                affects,
+                abilities,
+                change,
+                keyword,
+                ..
+            } => {
+                let changes_recipients = match affects {
+                    Scope::Source => false,
+                    Scope::Matching { filter, .. } => {
+                        charge(filter.0.len())?;
+                        !tap_stable(filter, board.counters_move)
                     }
+                };
+                keyword.is_none()
+                    && abilities.covers(true)
+                    && (may_change(condition)
+                        || changes_recipients
+                        || match holder {
+                            Holder::Stays => false,
+                            Holder::Source { leaves } => leaves,
+                            // Losing a reduction only raises prices, which an
+                            // upper bound may ignore.
+                            Holder::Bound => matches!(change, SpellCostChange::Increase { .. }),
+                        })
             }
-            // CR 605.1a: a change to what mana abilities cost reaches the
-            // sources' prices, which this plan reads as printed.
-            StaticRule::ActivationCost { abilities, .. } => abilities.covers(true),
             StaticRule::CostContribution { .. }
             | StaticRule::Combat { .. }
             | StaticRule::CantBeCountered { .. }
@@ -278,6 +322,32 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
     })
 }
 
+/// Whether a static's condition can change its answer during a payment.
+fn may_change(condition: &Option<Cond>) -> bool {
+    !condition.as_ref().is_none_or(cond_stable)
+}
+
+/// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is, so
+/// "it's your turn" and its combinations keep their answer. Any other
+/// condition may read what a mana ability or its cost changes.
+fn cond_stable(cond: &Cond) -> bool {
+    match cond {
+        Cond::Among { player, players } => {
+            *player == PlayerExpr::active() && *players == PlayerExpr::static_controller()
+        }
+        Cond::Not { condition } => cond_stable(condition),
+        Cond::All { conditions } => conditions.iter().all(cond_stable),
+        Cond::Compare { .. }
+        | Cond::Exists { .. }
+        | Cond::Satisfies { .. }
+        | Cond::AnyPlayer { .. }
+        | Cond::Designated { .. }
+        | Cond::Measured { .. }
+        | Cond::Decision { .. }
+        | Cond::DeclaredAttackers { .. } => false,
+    }
+}
+
 /// CR 122.1, 602.2b: the cost of this activation puts or removes no
 /// counter on an object. The funding proof and Auto's first pass take only
 /// such mana activations; the mana ceiling and Auto's last pass take others
@@ -396,7 +466,7 @@ fn cond_reads_pt(cond: &Cond) -> bool {
         } => players_read_pt(players) || cond_reads_pt(condition),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
         Cond::Designated { players, .. } => players_read_pt(players),
-        Cond::Decision { .. } => false,
+        Cond::Decision { .. } | Cond::DeclaredAttackers { .. } => false,
     }
 }
 

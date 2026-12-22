@@ -82,7 +82,7 @@ pub(super) fn activation_header(
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
     let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
-        Some((cost, zone)) => (cost, zone, vec![], 0),
+        Some(cost) => cost,
         None => {
             let (cost, hybrid, x) = costs::announced_terms(costs)?;
             (cost, FunctioningZone::Battlefield, hybrid, x)
@@ -346,10 +346,11 @@ fn trigger_event(
         program,
     };
     if graveyard {
-        ability.functioning_zone = FunctioningZone::Graveyard;
-        if !ability.moves_own_graveyard_card() {
+        if ability.functioning_zone != FunctioningZone::Battlefield {
             return Err(unsupported("compose.effects", "graveyard ability shape"));
         }
+        // `finish_printed_trigger` checks the shape its control completes.
+        ability.functioning_zone = FunctioningZone::Graveyard;
     }
     Ok(ability)
 }
@@ -387,6 +388,18 @@ pub(super) fn finish_printed_trigger(
             "compose.block",
             "battlefield trigger on a spell card",
         ));
+    }
+    // CR 113.6m: the event functions elsewhere, so only the whole effect
+    // can place this ability in the graveyard.
+    if ability.functioning_zone == FunctioningZone::Graveyard
+        && ability
+            .condition
+            .event()
+            .and_then(EventPattern::functioning_zone)
+            != Some(FunctioningZone::Graveyard)
+        && !ability.moves_own_graveyard_card()
+    {
+        return Err(unsupported("compose.effects", "graveyard ability shape"));
     }
     if grouped
         && (ability.condition.intervening_if().is_some()

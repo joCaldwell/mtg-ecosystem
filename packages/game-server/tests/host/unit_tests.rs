@@ -188,6 +188,11 @@ mod autopilot {
             observation.view.combat =
                 serde_json::from_value(case["combat"].clone()).unwrap_or_default();
             observation.view.stack = serde_json::from_value(case["stack"].clone()).unwrap();
+            if let Some(fields) = case.get("object") {
+                let mut row = serde_json::to_value(&observation.view.objects[0]).unwrap();
+                (row.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+                (observation.view.objects).push(serde_json::from_value(row).unwrap());
+            }
             let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
             stops.idle = case["idle"] == true;
             stops.yields = serde_json::from_value(case["yields"].clone()).unwrap_or_default();
@@ -258,10 +263,12 @@ mod autopilot {
                 let passed = pilot.status(Some(&observation)).unwrap().passed;
                 assert_eq!(passed.len(), 1, "{name}");
                 assert_eq!(passed[0].times, 1, "{name}");
-                let top = (observation.view.stack.last()).and_then(|e| e.ability.as_ref());
-                let token = top.map(|a| (&a.source_name, &a.creator_oracle_id));
-                let kept = (&passed[0].source_name, &passed[0].creator_oracle_id);
-                assert_eq!(kept, token.unwrap_or((&None, &None)), "{name}");
+                let kept = serde_json::to_value(&passed[0]).unwrap();
+                for field in ["named", "until"] {
+                    if let Some(expected) = case.get(field) {
+                        assert_eq!(&kept[field], expected, "{name}");
+                    }
+                }
             }
             // The same pilot at a later view of the turn.
             if let Some(then) = case.get("then") {
@@ -543,7 +550,10 @@ mod broker {
         let address = listener.local_addr().unwrap();
         let router = host.router_at(address).unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let ask = |seat: Option<usize>, path: &'static str, body: String| {
+        let ask_with = |method: &'static str,
+                        seat: Option<usize>,
+                        path: &'static str,
+                        body: String| {
             let authorization = seat
                 .map(|seat| format!("Authorization: Bearer {}\r\n", capabilities.seats[seat]))
                 .unwrap_or_default();
@@ -551,7 +561,7 @@ mod broker {
                 tokio::time::timeout(Duration::from_secs(5), async {
                     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
                     let request = format!(
-                        "POST {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len(),
                     );
                     stream.write_all(request.as_bytes()).await.unwrap();
@@ -563,6 +573,7 @@ mod broker {
                 }).await.unwrap()
             }
         };
+        let ask = |seat, path, body| ask_with("POST", seat, path, body);
         let path = "/v1/matches/a1/payment-advice";
         let (status, response) = ask(Some(0), path, serde_json::to_string(&opening).unwrap()).await;
         assert_eq!(status, 200);
@@ -580,6 +591,9 @@ mod broker {
         let body = serde_json::to_string(&request).unwrap();
         assert_eq!(ask(None, path, body.clone()).await.0, 401);
         assert_eq!(ask(Some(1), path, body.clone()).await.0, 409);
+        // A seat never reads the board, which shows every hand.
+        let board = ask_with("GET", Some(0), "/v1/matches/a1/board", String::new());
+        assert_eq!(board.await.0, 401);
         let wrong = PaymentAdviceRequest {
             expected_revision: Counter::new(request.expected_revision.get() - 1),
             ..request.clone()
@@ -2022,8 +2036,8 @@ mod worker {
     use mtg_core::{Answer, Budget, CoreInputIdentity, Game, PlayerId};
     use mtg_server::codec::exact as strict_read;
     use mtg_server::protocol::{
-        CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus,
-        Publication, RejectionReason, RulesResult, SubmissionResult,
+        BoardAnswer, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter,
+        ExecutionStatus, Publication, RejectionReason, RulesResult, SubmissionResult,
     };
     use mtg_server::recent::Recent;
     use mtg_server::recovery_hashes::{AfterHashPool, BATCH_SIZE};
@@ -2392,6 +2406,14 @@ mod worker {
             (view.turn.number, view.players[0].life.clone()),
             (6, 31.into())
         );
+        // Four people could be here: none of them may see the others' hands.
+        assert!(worker.board().is_err());
+        worker.set_automation(super::seats("person,passive,bot,bot"));
+        let Ok(BoardAnswer::Ready { export }) = worker.board() else {
+            panic!("an open main phase");
+        };
+        let handles = export.board.battlefield.iter().map(|p| p.handle.0.as_str());
+        assert_eq!(handles.collect::<Vec<_>>(), ["bears", "food"]);
         // Seat 0 plays its land, then taps it for mana.
         for id in 1..=2 {
             let (seat, offer) = decision(&worker);
@@ -2424,6 +2446,9 @@ mod worker {
             (view.turn.number, view.turn_owner, &view.players[0].life),
             (9, PlayerId(0), &29.into())
         );
+        worker.set_automation(super::seats("person,passive,bot,bot"));
+        let reason = mtg_core::NotNow::NotMainPhase;
+        assert_eq!(worker.board(), Ok(BoardAnswer::NotNow { reason }));
         let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), cards, "a1", Instant::now()).unwrap();

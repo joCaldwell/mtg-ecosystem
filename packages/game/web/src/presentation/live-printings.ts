@@ -14,6 +14,7 @@ export function anonymousTrigger(trigger: View['stack'][number]['triggered']): s
   return trigger?.ability.origin === 'intrinsic' && trigger.oracle_id == null ? trigger.text ?? null : null;
 }
 
+
 /** The permitted view a live table renders. */
 export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];
@@ -42,6 +43,22 @@ export const NO_TOKENS: TokenPrintings = new Map();
 export interface Printings {
   readonly cards: ReadonlyMap<string, Printed>;
   readonly tokens: TokenPrintings;
+}
+
+/** An emblem by the card that made it, on the face that says so, or its own
+ * name (CR 114). */
+export function emblemMaker(emblem: NonNullable<View['emblems']>[number], printed: Printings): string | undefined {
+  const faces = (emblem.creator ? printed.cards.get(emblem.creator) : undefined)?.faces;
+  // Core writes the loyalty cost before the line with its own minus.
+  const line = (emblem.abilities[0] ?? '').replace(/^\S+: /, '');
+  return emblem.name ?? (faces?.find((f) => f.oracle_text?.includes(line)) ?? faces?.[0])?.name;
+}
+
+/** An emblem's trigger, as the stack and the list of passes name it: by the
+ * emblem that has the ability, never by its text. */
+export function emblemName(label: string, emblems: View['emblems'], printed: Printings): string {
+  const emblem = emblems?.find((e) => e.abilities.includes(label)), maker = emblem && emblemMaker(emblem, printed);
+  return maker ? `${maker} emblem` : 'Emblem';
 }
 
 export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): Printings {
@@ -175,6 +192,24 @@ export function departedToken(source: TokenNamed, tokens: TokenPrintings, images
  * a face-down source and a token that copies no card have none. */
 export const sourceOracle = (row: { readonly oracle_id?: string | null; readonly source_oracle_id?: string | null } | null | undefined): string | null | undefined =>
   row?.source_oracle_id ?? row?.oracle_id;
+
+/** What names a stack entry once its object may have left: its ability's
+ * source, or what the host kept with a pass (`PilotNamed`). */
+export type NamedSource = TokenNamed & NonNullable<Parameters<typeof sourceOracle>[0]>
+  & { readonly names?: readonly string[]; readonly face_down?: boolean; readonly label?: string | null; readonly emblem?: string | null };
+
+/** The face of an ability's source without its object, which may have left:
+ * its printed card's faces by the names it had (all, joined and with no text,
+ * when unknown), or a token by the name and creator its ability kept. */
+export function departedSource(source: NamedSource, printed: Printings, images: CardImages, emblems?: View['emblems']): PlayFace | null {
+  const bare = source.label ?? (source.emblem ? emblemName(source.emblem, emblems, printed) : source.face_down ? 'Face-down' : null);
+  if (bare) return { name: bare };
+  const all = printed.cards.get(sourceOracle(source) ?? '')?.faces ?? [];
+  const known = all.filter((f) => source.names?.includes(f.name)), faces = known.length ? known : all, first = faces[0];
+  if (!first) return departedToken(source, printed.tokens, images);
+  const url = first.image_url ?? all[0]?.image_url;
+  return { name: faces.map((f) => f.name).join(' // '), image: url ? images(url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
+}
 
 /** Whether core names an ability's or effect's source as a card other than
  * the one `object` shows: the source has become a copy of something else

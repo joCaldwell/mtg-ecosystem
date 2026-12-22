@@ -11,11 +11,11 @@
 //! | Site | Reader | Reads |
 //! | --- | --- | --- |
 //! | [`CondSite::Static`] | type-layer static reader | counts, counters, devotion, active player, member life totals, designation holders, command-zone casts |
-//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the triggering cast or completing spell |
+//! | [`CondSite::Trigger`] | current-state reader and kept battlefield appearances | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, designation holders, the source's facts and control interval, frozen departure facts, turn history, the triggering cast or completing spell, the attackers of the triggering declaration |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::SpellAnnouncement`] | the activation reader for the caster, with no source | what [`CondSite::Activation`] reads without a source |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts, the number of opponents and member life totals |
-//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12) |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects; designation holders for "you" or a domain; an earlier sibling's decision (CR 118.12); the attackers of the triggering declaration; your life above the starting total |
 //! | [`CondSite::Duration`] | the current-state reader over layered facts, in the effect's context | the source's facts and battlefield sets, with the effect's controller as "you" |
 //!
 //! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
@@ -62,6 +62,9 @@ pub trait ResolutionScope {
         players: &PlayerExpr,
         negated: bool,
     ) -> Result<(), KirError>;
+    /// CR 508.3d: whether the resolving ability's own trigger event is a
+    /// whole attack declaration, whose attackers its stack entry keeps.
+    fn whole_declaration(&self) -> bool;
 }
 
 impl std::fmt::Debug for dyn ResolutionScope + '_ {
@@ -307,6 +310,16 @@ impl Checker<'_> {
                 }
                 _ => Err(unread("decision")),
             },
+            // CR 508.1m, 603.4: the trigger keeps each declared creature and
+            // its destination, so neither read is ever absent.
+            Cond::DeclaredAttackers { defender, .. } => {
+                let whole = match self.site {
+                    CondSite::Trigger { pattern } => pattern.is_whole_declaration(),
+                    CondSite::Resolution { scope } => scope.whole_declaration(),
+                    _ => false,
+                };
+                require(whole && defender.filter_readable(), "declared_attackers")
+            }
             Cond::Measured {
                 measure,
                 cmp,
@@ -742,11 +755,15 @@ impl Checker<'_> {
         }
     }
 
-    /// CR 602.5: the activation measures.
+    /// CR 602.5: the activation measures. A resolving "if" reads the life
+    /// total against the starting one alone (CR 103.4, 608.2c).
     fn measured(&self, measure: &Measure, cmp: Cmp, value: &Quantity) -> Result<(), KirError> {
         let source = match self.site {
             CondSite::Activation { source } | CondSite::Rule { source } => source,
             CondSite::SpellAnnouncement => false,
+            CondSite::Resolution { .. } if matches!(measure, Measure::LifeAboveStarting {}) => {
+                false
+            }
             _ => return Err(unread("measure")),
         };
         require(
@@ -870,8 +887,7 @@ impl Checker<'_> {
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
                 || paid
                 || query.entry_mana_test(Cmp::AtLeast, value));
-        let event_paid =
-            matches!(pattern, EventPattern::Cast { .. }) && !pattern.casts_source() && paid;
+        let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
         require(
             *value == Quantity::from(1) && (own_entry || event_paid),
             "committed_cast",
@@ -881,6 +897,13 @@ impl Checker<'_> {
 }
 
 impl Cond {
+    /// CR 122.1, 611.2b: a bound that reads only the counters on the one
+    /// object its effect captured ("for as long as it has a vow counter on
+    /// it").
+    pub fn reads_recipient_counters(&self) -> bool {
+        matches!(self, Cond::Satisfies { object: Ref::Recipient, filter } if counter_facts(filter))
+    }
+
     /// CR 400.7d, 614.12: only a fixed entry placement reads this cast
     /// test. The ordinary entry site has no completing spell binding.
     pub fn entry_cast_test(&self) -> Option<(&HistoryQuery, bool)> {
@@ -1038,6 +1061,15 @@ fn attachment_hosts(filter: &Pred, subject: Subject) -> Result<(), KirError> {
         }
     }
     Ok(())
+}
+
+/// CR 122.1: tests of an object's own counters and of nothing else.
+fn counter_facts(filter: &Pred) -> bool {
+    !filter.0.is_empty()
+        && filter.0.iter().all(|atom| {
+            matches!(atom, Atom::Counters { counter, value, .. }
+                if super::pred::counter_test_valid(counter.as_ref(), value))
+        })
 }
 
 /// CR 613: the atoms the derived-facts reader answers for a permanent. In

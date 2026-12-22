@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
-import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
+import { bindingKey, candidateOption, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
 
@@ -67,6 +67,10 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.ok(copy.status === 'supported' && copy.control.kind === 'choice');
   assert.deepEqual(copy.control.options.map(({ detail, object }) => [detail, object]), [['', 'copy-a']]);
   assert.deepEqual(completeDecision(replacement, labels, { ...emptyDraft, selected: ['1'] }, repCtx), { answer: 'pick', picks: [[1]] });
+
+  // Twin triggers that saw different defenders each name theirs.
+  const twin = (player: number) => ({ text: 'Twin', source: { kind: 'triggered' as const, ability: 0, oracle_id: 'synthetic', object: 'copy-a', text: 'Trigger' }, event_reads: [{ kind: 'player' as const, label: 'Defending player', player, role: 'defending_player' as const }] });
+  assert.deepEqual([0, 1].map((i) => candidateOption(replacement, labels, { ...words, candidates: [twin(1), twin(2)] }, i).detail), ['Defending player: Seat 2 · Trigger', 'Defending player: Seat 3 · Trigger']);
 
   // Number source + stack candidate labeling
   const num: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } };

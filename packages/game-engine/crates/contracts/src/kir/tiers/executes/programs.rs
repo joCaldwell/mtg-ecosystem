@@ -139,7 +139,8 @@ pub(super) fn validate_program(
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
-        || p.instructions.is_empty()
+        // CR 608.2: a spell with only casting keywords resolves doing nothing.
+        || p.instructions.is_empty() && !(context == Context::Spell && !modal && p.targets.is_empty())
         || !spell_costs(p, context)
         // CR 602.5d: only an activated ability may carry sorcery timing.
         || (context == Context::Triggered && p.timing != SpellTiming::Instant)
@@ -313,7 +314,7 @@ pub(super) fn modal_shape(
     let ability = context != Context::Spell;
     let count = modal.labels.len();
     if let Some(range) = &modal.conditional_count {
-        if ability {
+        if context == Context::Activated {
             return cell("modal", "conditional-count-context");
         }
         if modal.repeat
@@ -330,15 +331,21 @@ pub(super) fn modal_shape(
                     .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
             }
             crate::ModalCountCondition::SelectedOptionalCost { optional_cost }
-                if modal.min == 1
-                    && modal.max == 1
-                    && range.min == 2
-                    && range.max == 2
-                    && count == 2
+                if context == Context::Spell
                     && matches!(base.optional_additional_costs.as_slice(), [declaration]
-                        if declaration.identity == *optional_cost
-                            && matches!(declaration.terms.as_slice(), [term]
-                                if term.chosen_counter_placement().is_some()))
+                    if declaration.identity == *optional_cost
+                        && if declaration.identity == crate::KICKER_COST {
+                            // This engine offers the kicker before the
+                            // modes, so paying it must keep every
+                            // choice that made the spell castable.
+                            range.min <= modal.min && range.max >= modal.max
+                        } else {
+                            (modal.min, modal.max) == (1, 1)
+                                && (range.min, range.max) == (2, 2)
+                                && count == 2
+                                && matches!(declaration.terms.as_slice(), [term]
+                                    if term.chosen_counter_placement().is_some())
+                        })
                     && spell_costs(base, Context::Spell) => {}
             crate::ModalCountCondition::SelectedOptionalCost { .. } => {
                 return cell("modal", "conditional-count-cost");
@@ -383,7 +390,12 @@ pub(super) fn modal_shape(
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {
-            if variant != base {
+            // CR 601.2b: only the base program declares the optional costs.
+            let bare = SpellProgram {
+                optional_additional_costs: vec![],
+                ..base.clone()
+            };
+            if *variant != bare {
                 return cell("modal", "zero_selection_shape");
             }
             continue;
@@ -398,7 +410,10 @@ pub(super) fn modal_shape(
                 .any(|i| i.source_block() != modal.source_block)
             || (variant.targets.len() > 1
                 && match context {
-                    Context::Spell => !variant.independent_routes(true),
+                    // CR 115.3: one counted group is one occurrence.
+                    Context::Spell => {
+                        variant.target_group().is_none() && !variant.independent_routes(true)
+                    }
                     Context::Triggered => false,
                     Context::Activated => true,
                 })
@@ -415,11 +430,15 @@ pub(super) fn modal_shape(
                         matches!(action, kir::Node::Do(_))
                             && slots.iter().all(|&slot| kir::requires_target(action, slot))
                     };
+                    // CR 608.2b: one action over every target as a set
+                    // still acts on the legal ones.
+                    let whole = !ability && variant.whole_target_set(node);
                     // Only spells admit general joint actions. A trigger
                     // retains its existing two-fighter limit (CR 701.14b).
                     let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
                     !slots.is_empty()
                         && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
+                        && !whole
                         && !(joint && requires_all(node))
                         && !matches!(node, kir::Node::UnlessPays { node, .. }
                             if slots.len() == 1 && requires_all(node))

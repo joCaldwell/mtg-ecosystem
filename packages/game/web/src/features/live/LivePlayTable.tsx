@@ -1,15 +1,16 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
-import { libraryLayout } from '../../decisions/library-view.ts';
-import { poolText, type Advise, type Pilot } from '../../decisions/payment.ts';
+import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
+import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
 import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
+import { fromTop } from '../../presentation/library-words.ts';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
-import { seatTones, type PrintedSource, type TokenNamed, type View } from '../../presentation/live-printings.ts';
+import { seatTones, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import { stackAliases } from '../../presentation/live-stack.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import type { CheckDraft } from '../../session/controller.ts';
@@ -55,7 +56,7 @@ const NO_TRAIL: readonly TrailStep[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, tokenSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats, departed }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, advise, pilot, back, menu = [], menuNote, over = null, ended = false, winner, beats, departed }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -107,8 +108,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   readonly log: LiveLogPanel;
   /** Printed cards by oracle id, naming a decision source without an object. */
   readonly printed?: ReadonlyMap<string, PrintedSource>;
-  /** The token a passed ability names as its source (live-play.ts). */
-  readonly tokenSource?: (named: TokenNamed) => PlayFace | null;
+  /** The face of what the host kept with a pass. */
+  readonly passedSource?: (named: PilotNamed) => PlayFace | null;
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: (id: number) => void;
@@ -208,7 +209,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const theirs = (h: string) => { const o = view.objects.find((x) => x.handle === h); return o?.zone.zone === 'hand' && o.owner !== view.viewer ? o.owner : null; };
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
     (h) => theirs(h) !== null || PILED.has(view.objects.find((x) => x.handle === h)?.zone.zone ?? ''), explanation,
-    (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); }) : null,
+    (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); },
+    (h) => libraryCards(view, (id) => !!cardAt(id), h), fromTop) : null,
   [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
@@ -330,7 +332,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
     choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement',
     outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
-    stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, player: model.player.name,
+    stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, passedSource, player: model.player.name,
     effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.kind !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',
     source: explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null,
     onTake: take });
@@ -370,7 +372,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const bar = useLiveBar({
     model, view, request, asked, draft, binding, current, catching, over, requestKey,
-    stops, onStopsChange, rules, onRulesChange, printed, tokenSource, cardAt, chipNames, seatName,
+    stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
     beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, onHold: hold,
   });
 

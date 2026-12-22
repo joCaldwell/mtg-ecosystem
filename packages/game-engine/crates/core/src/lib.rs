@@ -91,18 +91,19 @@ pub use engine::{
     ManaProductionFacts, StackChange, TokenCreation, TurnChange,
 };
 pub use engine::{
-    BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardExile,
-    BoardFaceDown, BoardHandle, BoardHost, BoardPermanent, BoardPermanentKind, BoardPlayer,
-    BoardRefusal, BoardRefusalCode, BoardSeat, BoardStart, BoardSubject, BoardToken, ChoiceAsk,
-    EntrySelection, UnexplainedFact, board_catalog, inspect_board,
+    BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardDrop,
+    BoardExile, BoardExport, BoardFaceDown, BoardHandle, BoardHost, BoardPermanent,
+    BoardPermanentKind, BoardPlayer, BoardRefusal, BoardRefusalCode, BoardSeat, BoardStart,
+    BoardSubject, BoardToken, ChoiceAsk, DropKind, EntrySelection, NotNow, UnexplainedFact,
+    board_catalog, export_board, inspect_board,
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
     GrantedAbilityKind, LibraryPartitionEnd, RestrictedSpend, TapPayKind, ViewCardFace,
     ViewFaceLayout, VisibleActivationBan, VisibleCharacteristics, VisibleCopyExceptions,
     VisibleCreatureRestriction, VisibleCreatureRestrictionKind, VisibleEffectKind,
-    VisibleEntrySelection, VisibleExileDesignation, VisibleManaTemplate, VisibleObjectDesignation,
-    VisiblePickFate, VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
+    VisibleEntrySelection, VisibleExileDesignation, VisibleObjectDesignation, VisiblePickFate,
+    VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
     counter_kind_label, event_object_role_display, keyword_wire,
 };
 pub use engine::{CounterChange, CounterCost, CounterHolder};

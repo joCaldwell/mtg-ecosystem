@@ -88,7 +88,7 @@ impl Walk<'_, '_> {
             }
             // CR 702.51c: read only by its two own operands
             // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
-            SetExpr::TappedFor { .. } if self.scan => Ok(()),
+            SetExpr::TappedFor { .. } if self.scan => self.reference(&Ref::Source).map(drop),
             SetExpr::TappedFor { .. } => unaudited("permanents tapped for a cost"),
             SetExpr::One { object } => self
                 .expect(
@@ -167,13 +167,22 @@ impl Walk<'_, '_> {
                 // CR 607.2d: the linked answer reads as one subtype atom (or
                 // none) before the core reads the hidden card.
                 self.reads_links |= filter.reads_source_type();
-                if self.scan {
-                    Ok(())
-                } else if self.env.linked_type {
-                    Self::library_card_filter(&filter.with_source_choice(None))
-                } else {
-                    Self::library_card_filter(filter)
+                // CR 107.3a, 107.3c: a comparison reads the announced X.
+                for bound in filter.computed_bounds() {
+                    self.amount(bound)?;
                 }
+                if self.scan {
+                    return Ok(());
+                }
+                let printed = if self.env.linked_type {
+                    &filter.with_source_choice(None)
+                } else {
+                    filter
+                };
+                printed
+                    .0
+                    .iter()
+                    .try_for_each(|atom| Self::library_card_atom(atom, true))
             }
             SetExpr::Result {
                 step,
@@ -226,7 +235,9 @@ impl Walk<'_, '_> {
                                 .get(*step as usize)
                                 .and_then(Option::as_ref)
                                 .and_then(|p| p.signature)
-                                .is_some_and(|s| s.verb == EvaluatedVerb::Destroy) => {}
+                                .is_some_and(|s| {
+                                    matches!(s.verb, EvaluatedVerb::Destroy | EvaluatedVerb::Mill)
+                                }) => {}
                     // CR 608.2h: the members a face-up exile put into exile,
                     // only after a step whose result zone is exile (the
                     // test `LiveResult` uses). A member a replacement put

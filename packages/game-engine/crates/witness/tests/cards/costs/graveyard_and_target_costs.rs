@@ -176,17 +176,11 @@ fn battlefield_source_exile() {
     use mtg_witness::{board_defs, lower};
     const EFFIGY: &str = r7!("34909cf0-780d-4bc7-9926-9f7625b8f200");
     const IRONWORKS: &str = r7!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880");
+    const SPIRIT: &str = r7!("6ff4ff67-ad08-447f-a112-1a071c1474a4");
     run_cases(&[
         (
-            "return",
-            &[r7!("6f8bf968-0571-4582-8c04-9791e44d5df0")],
-            "any; 0B Nyx Weaver; 0G Grizzly Bears; 0B Swamp; 0B Forest*2",
-            "act 0; t 1; pay 2..=4; chk zone 0=E; settle",
-            "zone 1=H0",
-        ),
-        (
             "self target",
-            &[r7!("6ff4ff67-ad08-447f-a112-1a071c1474a4")],
+            &[SPIRIT],
             "any; 0B Hanged Executioner; 0B Plains*4",
             "act 0; t 0; pay 1..=4; chk stack=1; restore; settle",
             "stack=0; zone 0=E; inc 0=1",
@@ -208,6 +202,27 @@ fn battlefield_source_exile() {
             "any; 0B Brittle Effigy; 0B Krark-Clan Ironworks; 0B Sol Ring; 1B Rest in Peace; 1B Grizzly Bears",
             "act 0; t 4; mana 1; req; chk offer_objs=1,2; pickc 2; req; restore; finish; req",
             "stack=0; zone 0=B; tap 0=n; zone 2=E; mana 0=C:2; zone 4=B",
+        ),
+        (
+            "each mode",
+            &[r7!("8cc7e418-cc5e-4aef-9757-874223fccd74"), SPIRIT],
+            "any; 0B Phoenix Down*2; 0G Grizzly Bears; 1B Hanged Executioner; 0B Plains*4",
+            "act 0; mode 0; t 2; pay 4,5; chk zone 0=E; restore; settle; chk tap 2=y; act 1; t 3; pay 6,7; chk zone 1=E; restore; settle",
+            "zone 2=B; zone 3=E",
+        ),
+        (
+            "X on your turn without creatures",
+            &[r7!("7662af07-1ebc-4545-bffd-7a2e0c513b71")],
+            "any; 0B Defenders of Humanity*2; 1B Defenders of Humanity; 0B Plains*8; 1B Plains*3",
+            "act 0; x 2; pay 3..=7; chk zone 0=E; restore; pass; chk can_act 2=n; settle",
+            "tok 0=2; pt T0=2/2; has_kw T0=vigilance; can_act 1=n",
+        ),
+        (
+            "graveyard with your commander",
+            &[r7!("2a9f2d69-328c-46f4-be37-60b85b197b72")],
+            "any; 0G T'Chaka, Venerable King; 0H! Grizzly Bears; 0B Forest*5",
+            "chk can_act 0=n; play 1 pay=2,3; act 0; pay 4..=6; chk zone 0=E; restore; settle",
+            "monarch=0",
         ),
     ]);
     // CR 601.2g–h: of two mana slots on the same source, only the one

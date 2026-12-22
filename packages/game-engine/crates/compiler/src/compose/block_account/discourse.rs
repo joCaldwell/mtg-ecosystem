@@ -320,11 +320,52 @@ impl Walker<'_> {
         } else if unplaced {
             return Err(no("ref:unplaced"));
         }
+        if let Some(attacked) = self.beside_attacker(anaphor, &candidates) {
+            return Ok(attacked);
+        }
         match candidates.as_slice() {
             [] => Err(no("ref:unbound")),
             [only] => (*only).clone().map_err(no),
             _ => Err(no("ref:ambiguous")),
         }
+    }
+
+    /// CR 508.3e, 608.2c: a trigger names the attacking player and the
+    /// attacked one. When the ability also prints "that attacking player",
+    /// a bare "that player" or "that opponent" is the attacked one.
+    fn beside_attacker(
+        &self,
+        anaphor: &PlayerAnaphor,
+        candidates: &[&Result<Candidate, &'static str>],
+    ) -> Option<Candidate> {
+        use mtg_contracts::kir::EventPlayerRole::{AttackingPlayer, DefendingPlayer};
+        let role = |named: &Result<Candidate, &'static str>| match named {
+            Ok(Candidate::Named(ResolvedRef::EventPlayer(player))) => {
+                resolution::player_role(&player.role)
+            }
+            _ => None,
+        };
+        let [a, b] = candidates else {
+            return None;
+        };
+        let attacked = match (role(a), role(b)) {
+            (Some(AttackingPlayer), Some(DefendingPlayer)) => b,
+            (Some(DefendingPlayer), Some(AttackingPlayer)) => a,
+            _ => return None,
+        };
+        let names_attacker = self.paths.nodes().any(|(path, node)| {
+            !event_mention(path)
+                && matches!(
+                    node,
+                    ast::AbilityNode::Player(ast::PlayerRef::AttackingPlayer(_))
+                )
+        });
+        (matches!(
+            self.paths.player(&anaphor.path),
+            Some(ast::PlayerRef::ThatPlayer(_))
+        ) && names_attacker)
+            .then(|| attacked.as_ref().ok().cloned())
+            .flatten()
     }
 
     /// CR 608.2c: whether the mention at `at` is printed before `path`;
@@ -477,8 +518,16 @@ impl Walker<'_> {
         let grouped = trigger.is_some_and(ast::Trigger::grouped);
         let mut agreement = Agreement::default();
         let mut candidates: Vec<Referent> = vec![];
+        // An elided subject names what it named where it was printed, never
+        // an object its own sentence has since acted on.
+        let elided = self.elided_subject(path);
         for (named, at) in named {
-            if !self.visible(anaphor, named, at)? || !self.agrees(anaphor, named, at, trigger) {
+            if elided
+                .as_ref()
+                .is_some_and(|subject| sentence_of(at) == sentence_of(path) && !within(subject, at))
+                || !self.visible(anaphor, named, at)?
+                || !self.agrees(anaphor, named, at, trigger)
+            {
                 continue;
             }
             let Some(candidate) = self.referent(anaphor, named, at, grouped)? else {
@@ -577,15 +626,8 @@ impl Walker<'_> {
         let latest = sentences.last()?;
         let (pick, _) = ranked.iter().zip(&placed).find(|(_, (_, n))| n == latest)?;
 
-        let path = anaphor.path;
-        if let (Some(player), Some(step)) = (path.strip_suffix("/of"), mode_step(path)) {
-            let first = format!("{}/steps/0", sentence_of(path));
-            if step != first
-                && self.paths.player(player).is_some()
-                && self.paths.player(player) == self.paths.player(&format!("{first}/who"))
-            {
-                return None;
-            }
+        if self.elided_subject(anaphor.path).is_some() {
+            return None;
         }
         let sentence = self.paths.sentence(&sentence_of(&pick.at))?;
         if !matches!(
@@ -610,6 +652,23 @@ impl Walker<'_> {
             return None;
         }
         Some(pick)
+    }
+
+    /// CR 608.2c: the subject an earlier instruction of the sentence
+    /// printed, when `path` lies in a later one's elided repeat of it ("each
+    /// of its controller's opponents draws a card and gains 2 life").
+    fn elided_subject(&self, path: &str) -> Option<String> {
+        let first = format!("{}/steps/0", sentence_of(path));
+        if mode_step(path)? == first {
+            return None;
+        }
+        let subject = format!("{first}/who");
+        let who = self.paths.player(&subject)?;
+        std::iter::successors(path.strip_suffix("/of"), |player| {
+            player.strip_suffix("/of")
+        })
+        .any(|player| self.paths.player(player) == Some(who))
+        .then_some(subject)
     }
 
     /// CR 608.2c, 614.15: the self-replacement at whose condition or
@@ -1306,44 +1365,75 @@ impl Walker<'_> {
         }))
     }
 
-    /// CR 608.2h: whether `path` is a present-tense "if it's a [filter]"
-    /// read of the one object the instruction at `step` exiled, with no
-    /// other move between them. Such a read names the step's result, read
-    /// as it is in exile while it stays there and by its last known
-    /// information after it leaves. The condition must be its own
-    /// instruction's resolving condition: a play permission's or an
+    /// CR 608.2c, 608.2h: whether `path` reads the one card the instruction
+    /// at `step` exiled, with no other move between them: a present-tense
+    /// "if it's a [filter]" condition, or the "remains exiled" bound of a play
+    /// permission whose subject names that step. Such a read names
+    /// the step's result, read as it is in exile while it stays there and by
+    /// its last known information after it leaves. A condition must be its
+    /// own instruction's resolving condition: a play permission's or an
     /// alternative cost's condition is read as the spell is cast (CR
     /// 601.3e), not as this instruction resolves. Whether the exile is face
     /// up is the lowering's check, on the step's kernel producer.
     fn exiled_read(&self, step: &str, path: &str) -> bool {
         let exiles = match self.paths.effect(step) {
-            Some(ast::Effect::Exile(_)) => true,
+            Some(ast::Effect::Exile(_) | ast::Effect::ExileUntil(_)) => true,
             Some(ast::Effect::MoveZone(effect)) => effect.to.zone == ast::Zone::Exile,
             _ => false,
         };
-        let Some(owner) = path.strip_suffix("/condition/what") else {
-            return false;
-        };
-        let resolving_condition = owner.rsplit_once("/effects/").is_some_and(|(_, index)| {
-            !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
-        });
-        let present = matches!(
-            self.paths.condition(&format!("{owner}/condition")),
-            Some(ast::Condition::IsFilter(is)) if is.time.is_none()
-        );
         let moved_since = self.moves.iter().any(|moved| {
             moved != step && after(step, moved) && after(moved, path) && in_scope(moved, path)
         });
         // One printed object: "the top card of your library" or a single
         // chosen or named object. The lowering also checks that one player's
         // library is meant.
-        let single = match self.paths.object(&format!("{step}/what")) {
-            Some(ast::ObjectRef::LibraryCards(cards)) => {
-                matches!(cards.count.as_ref(), ast::Amount::Fixed(fixed) if fixed.value == 1)
-            }
+        let one = |amount: &ast::Amount| matches!(amount, ast::Amount::Fixed(n) if n.value == 1);
+        let single = match (
+            self.paths.effect(step),
+            self.paths.object(&format!("{step}/what")),
+        ) {
+            // CR 610.3: an exile until the source leaves lists its subjects.
+            (Some(ast::Effect::ExileUntil(exile)), _) => matches!(
+                exile.what.as_slice(),
+                [ast::ObjectRef::Target(target)] if one(&target.count)
+            ),
+            (_, Some(ast::ObjectRef::LibraryCards(cards))) => one(&cards.count),
             _ => self.produced_number(step) == Some(true),
         };
-        exiles && resolving_condition && present && single && !moved_since
+        exiles
+            && single
+            && !moved_since
+            && (self.resolving_filter_test(path) || self.remains_bound(step, path))
+    }
+
+    /// "If it's a [filter]", the resolving condition of an instruction.
+    fn resolving_filter_test(&self, path: &str) -> bool {
+        let Some(owner) = path.strip_suffix("/condition/what") else {
+            return false;
+        };
+        owner.rsplit_once("/effects/").is_some_and(|(_, index)| {
+            !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+        }) && matches!(
+            self.paths.condition(&format!("{owner}/condition")),
+            Some(ast::Condition::IsFilter(is)) if is.time.is_none()
+        )
+    }
+
+    /// CR 611.2b, 400.7: "for as long as it remains exiled" bounding a play
+    /// permission whose subject already names the step at `step`.
+    fn remains_bound(&self, step: &str, path: &str) -> bool {
+        let Some(owner) = path.strip_suffix("/duration/condition/what") else {
+            return false;
+        };
+        let subject = format!("{owner}/permission/what");
+        let exiled = step_result(step, StepResultRole::Objects);
+        matches!(
+            self.paths.condition(&format!("{owner}/duration/condition")),
+            Some(ast::Condition::Remains(_))
+        ) && self.out.iter().any(|entry| {
+            matches!(entry, RefEntry::Ref(row)
+                if row.path == subject && *row.r#ref == exiled)
+        })
     }
 
     /// The referent the instruction at `step` acted on, as resolved.

@@ -5,7 +5,7 @@
 //! priority, and the resolution continues, which may cast another.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::engine::casting::ResolutionCast;
+use crate::engine::casting::{ResolutionCast, ResolutionCastEnd};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,10 +62,8 @@ impl RulesTxn {
         play_operands(self, task)
     }
 
-    /// The quality the cast spell must have, tested on the face being cast:
-    /// a filtered zone's "spell with [quality]" or an exiled result's
-    /// "if the resulting spell's mana value ..." (CR 601.3e, 702.85a,
-    /// 701.57a). A bound that names a number is read as the step is
+    /// The quality the cast spell must have, tested on the face being cast
+    /// (CR 601.3e, 702.85a, 701.57a). A bound that names a number is read as the step is
     /// performed (CR 608.2h); an empty filter admits every face.
     #[inline]
     fn play_spell(&self, task: &Task) -> Result<Resolved<Pred>, String> {
@@ -79,8 +77,9 @@ impl RulesTxn {
         play_offers(self, task, play)
     }
 
-    /// CR 406.3: while a face-down card is offered, its chooser is always
-    /// asked, so whether a choice appears reveals nothing about the card.
+    /// CR 406.3, 701.20e: while a face-down card or a card of a privately
+    /// looked-at pool remains, its chooser is always asked, so whether a
+    /// choice appears reveals nothing about the card.
     #[inline]
     fn play_prompted(&self, task: &Task, play: &PlayProgress) -> Result<bool, String> {
         play_prompted(self, task, play)
@@ -105,15 +104,15 @@ impl RulesTxn {
         finish_plays(self, task)
     }
 
-    /// CR 608.2g: a spell cast during resolution (or its rewound attempt)
+    /// CR 608.2g: a spell cast during resolution, or its ended attempt,
     /// returns to the suspended step; no player receives priority.
     #[inline]
     pub(in crate::engine) fn resume_resolution_cast(
         &mut self,
         resume: FrameLink,
-        cast: Option<StackId>,
+        ended: ResolutionCastEnd,
     ) -> Result<(), String> {
-        resume_resolution_cast(self, resume, cast)
+        resume_resolution_cast(self, resume, ended)
     }
 
     /// CR 800.4a, 608.2g: removed spells no longer sit above the resolving
@@ -138,27 +137,6 @@ impl RulesTxn {
 }
 
 fn begin_plays(txn: &mut RulesTxn, mut task: Task, what: &SetExpr) -> Result<(), String> {
-    // CR 601.3e, 709.3a, 716.3a: "a spell with [quality] from [zone]"
-    // asks of the spell each face would be, so the zone keeps only its
-    // controller atoms and each offer tests the face being cast.
-    let unfiltered;
-    let what = match what {
-        SetExpr::Matching { zone, filter } => {
-            unfiltered = SetExpr::Matching {
-                zone: zone.clone(),
-                filter: Pred(
-                    filter
-                        .0
-                        .iter()
-                        .filter(|atom| matches!(atom, Atom::ControlledBy { .. }))
-                        .cloned()
-                        .collect(),
-                ),
-            };
-            &unfiltered
-        }
-        other => other,
-    };
     let mut remaining = match txn.evaluated_objects(&task, what)? {
         Resolved::Present(objects) => objects,
         Resolved::Absent(_) => vec![],
@@ -193,23 +171,23 @@ fn play_operands(
     }
 }
 fn play_spell(txn: &RulesTxn, task: &Task) -> Result<Resolved<Pred>, String> {
+    let Node::Do(Verb::Play { spell, .. }) = txn.node_at(task)?.0 else {
+        return Err("missing admitted resolution play".into());
+    };
+    txn.measured_filter(task, &bound_values(task, spell)?)
+}
+/// CR 701.20e: whether a card of a pool only its looker saw is still there.
+fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
     let Node::Do(Verb::Play { what, .. }) = txn.node_at(task)?.0 else {
         return Err("missing admitted resolution play".into());
     };
-    match what {
-        SetExpr::Matching { filter, .. } | SetExpr::LiveResult { filter, .. } => {
-            let quality = Pred(
-                filter
-                    .0
-                    .iter()
-                    .filter(|atom| !matches!(atom, Atom::ControlledBy { .. }))
-                    .cloned()
-                    .collect(),
-            );
-            txn.measured_filter(task, &quality)
-        }
-        _ => Ok(Resolved::Present(Pred::default())),
-    }
+    Ok(matches!(what, SetExpr::Revealed { var, .. }
+        if matches!(task.bindings.get(var),
+            Some(Binding::Inspected { shown_to: Shown::Only(_), .. })))
+        && play
+            .remaining
+            .iter()
+            .any(|object| txn.current(*object).is_ok()))
 }
 fn play_open(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
     let (_, _, any_number, _) = txn.play_operands(task)?;
@@ -217,10 +195,12 @@ fn play_open(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, S
 }
 fn play_prompted(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
     Ok(play_open(txn, task, play)?
-        && (play.remaining.iter().any(|object| {
-            txn.current(*object)
-                .is_ok_and(|o| o.exiled_face_down.is_some())
-        }) || !txn.play_offers(task, play)?.is_empty()))
+        && (private_pool_remains(txn, task, play)?
+            || play.remaining.iter().any(|object| {
+                txn.current(*object)
+                    .is_ok_and(|o| o.exiled_face_down.is_some())
+            })
+            || !txn.play_offers(task, play)?.is_empty()))
 }
 fn play_offers(
     txn: &RulesTxn,
@@ -416,26 +396,35 @@ fn finish_plays(txn: &mut RulesTxn, task: &Task) -> Result<(), String> {
 fn resume_resolution_cast(
     txn: &mut RulesTxn,
     resume: FrameLink,
-    cast: Option<StackId>,
+    ended: ResolutionCastEnd,
 ) -> Result<(), String> {
     let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
         return Err("invalid resolution cast owner".into());
     };
     let mut task = *task;
-    let used_single_cast = cast.is_some() && !txn.play_operands(&task)?.2;
+    let any_number = txn.play_operands(&task)?.2;
     let Stage::Step(StepProgress::Plays { play }) = &mut task.stage else {
         return Err("resolution cast owner is not casting".into());
     };
     if !play.casting {
         return Err("resolution cast owner is not casting".into());
     }
-    if used_single_cast {
-        // This permission has been used even if the spell later leaves
-        // the game and its link to this resolution is removed.
-        play.remaining.clear();
+    match ended {
+        ResolutionCastEnd::Cast(spell) => {
+            if !any_number {
+                // This permission has been used even if the spell later
+                // leaves the game and its link to this resolution is removed.
+                play.remaining.clear();
+            }
+            play.cast.push(spell);
+        }
+        ResolutionCastEnd::Reversed(card) => {
+            play.remaining.push(card);
+            play.remaining.sort();
+        }
+        ResolutionCastEnd::Departed => {}
     }
     play.casting = false;
-    play.cast.extend(cast);
     txn.rules_mut().pending = None;
     txn.install_kernel(task);
     Ok(())
@@ -488,6 +477,15 @@ fn validate_plays(
         || play.casting != (depth < txn.state.rules.frames.len() && !land_entry)
     {
         return Err("snapshot resolution play invariant".into());
+    }
+    if let Node::Do(Verb::Play {
+        what: SetExpr::Revealed { var, .. },
+        ..
+    }) = txn.node_at(task)?.0
+        && !matches!(task.bindings.get(var), Some(Binding::Inspected { cards, .. })
+            if play.remaining.iter().all(|card| cards.contains(card)))
+    {
+        return Err("snapshot resolution play pool invariant".into());
     }
     txn.play_operands(task).map(|_| ())
 }

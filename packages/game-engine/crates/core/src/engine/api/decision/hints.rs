@@ -1,26 +1,30 @@
 //! Viewer-only hints. An announcement is still legal before its payment
 //! is known (CR 601.2). An unknown source or quote leaves the card alone.
 use super::*;
-use chosen_cost::bound_short;
+use chosen_cost::{Bound, bound_short};
 use face_down::SpecialActionKind;
+use mtg_contracts::mana_spend::payable;
 
-// An upper bound: a flexible source counts toward every colour it offers.
-// Overlap (including a creature also making mana) can only hide a hint.
+// An upper bound: each source counts once toward every set of colours
+// that holds one it offers. Overlap (a creature that both convokes and
+// makes mana) can only hide a hint.
 fn short(
     txn: &RulesTxn,
     player: PlayerId,
     def: &Definition,
     keywords: payments::TapKeywords,
     cost: &ManaCost,
-    (total, mut colors): (usize, [usize; 6]),
+    mut available: Bound,
 ) -> Option<bool> {
     let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
     for (_, pays) in &taps {
-        for pay in pays {
-            if let TapSymbol::Color(color) = pay.symbol {
-                colors[color as usize] = colors[color as usize].saturating_add(1);
-            }
-        }
+        let colors: Vec<_> = (pays.iter())
+            .filter_map(|pay| match pay.symbol {
+                TapSymbol::Color(color) => Some(color),
+                TapSymbol::Generic => None,
+            })
+            .collect();
+        available.add(Bound::tap(&colors))?;
     }
     let grave = if def.delve {
         txn.state
@@ -32,7 +36,7 @@ fn short(
     } else {
         0
     };
-    bound_short(cost, (total.saturating_add(taps.len()), colors), grave)
+    bound_short(cost, available, grave)
 }
 
 pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
@@ -66,6 +70,9 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
         (Reason::ManaCostChoices, Frame::HybridCost { cast }) => {
             return cost_outcomes(txn, d, cast);
         }
+        (Reason::AdditionalCosts, Frame::AdditionalCosts { .. }) => {
+            return alternative_short(txn, d);
+        }
         (Reason::Priority, _) => {}
         _ => return None,
     }
@@ -80,14 +87,6 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             };
             if let Action::ActivateAbility { object, ability } = action {
                 let activated = txn.object_activated(*object, *ability).ok()?;
-                if !activated
-                    .cost
-                    .0
-                    .iter()
-                    .all(|term| matches!(term, CostTerm::Mana { .. } | CostTerm::TapSource))
-                {
-                    return None;
-                }
                 let cost = txn.activation_quote(*object, player, activated).ok()??;
                 let supply = ceiling.for_use(|| {
                     payments::activation_mana_use(txn, *object, None, activated.x_mana > 0)
@@ -129,6 +128,86 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
     (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
 }
 
+/// The mana a player could pay for one spell, against its totals.
+struct CastBound<'a> {
+    player: PlayerId,
+    def: &'a Definition,
+    keywords: payments::TapKeywords,
+    spend: Option<mtg_contracts::kir::SpendAs>,
+    mana: Bound,
+}
+
+impl<'a> CastBound<'a> {
+    /// The bound for `source` cast from `from`, or `None` when a total
+    /// quoted before its targets, or what may pay it, is unknown.
+    fn new(
+        txn: &RulesTxn,
+        (player, source, from): (PlayerId, ObjectId, Zone),
+        permission: Option<&casting::PlayPermissionId>,
+        (def, face_down): (&'a Definition, bool),
+        keywords: payments::TapKeywords,
+        mana: Bound,
+    ) -> Option<Self> {
+        match from {
+            // CR 903.8: a commander is offered from its owner's command zone,
+            // and its quote already holds the tax.
+            Zone::Hand { owner } | Zone::Command { owner } if owner == player => {}
+            // CR 609.4b, 611.2a: a resolved permission says how mana pays.
+            Zone::Exile if matches!(permission?, casting::PlayPermissionId::Resolved(_)) => {}
+            _ => return None,
+        }
+        // CR 601.2c, 601.2f: targets are announced before the total, so a
+        // reduction that counts them can still drop this bound; leave the cast
+        // unmarked, as `activation_quote` does for abilities. A face-down spell
+        // has no targets (CR 708.4).
+        if !def.characteristics.hybrid_mana.is_empty()
+            || (!face_down && txn.cost_reduced_by_targets(source, player, from).ok()?)
+        {
+            return None;
+        }
+        Some(Self {
+            player,
+            def,
+            keywords,
+            spend: txn.permission_spend(permission),
+            mana,
+        })
+    }
+
+    fn short(&self, txn: &RulesTxn, total: &ManaCost) -> Option<bool> {
+        let total = payable(total, self.spend);
+        short(txn, self.player, self.def, self.keywords, &total, self.mana)
+    }
+}
+
+/// CR 601.2b, 601.2f, 118.9: marks a spell's alternative cost when the bound
+/// proves its total can't be paid even with nothing else announced.
+fn alternative_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
+    let player = d.player;
+    let entry = txn.top().ok()?;
+    let def = txn.stack_definition(entry).ok()?;
+    let alternative = txn.offered_alternative_cost(entry).ok()??;
+    let index = d.candidates.iter().position(
+        |c| matches!(c, Candidate::AdditionalCost { id, .. } if *id == alternative.identity),
+    )?;
+    alternative.mana_term()?;
+    let mana = chosen_cost::mana_ceiling(txn, player)?
+        .for_use(|| txn.announced_mana_use(entry))
+        .all;
+    CastBound::new(
+        txn,
+        (player, entry.source_id().ok()?, entry.cast_from),
+        entry.play_permission.as_ref(),
+        (def, false),
+        payments::spell_tap_keywords(txn, entry).ok()?,
+        mana,
+    )?
+    .short(txn, &txn.alternative_cost_quote(entry, alternative).ok()?)?
+    .then(|| ManaHint::ShortCasts {
+        candidates: vec![index as u32],
+    })
+}
+
 /// CR 601.2b, 601.2f, 118.9: whether every way to pay for this offered cast
 /// is short: its mana cost and, when offered, its alternative cost.
 fn cast_short(
@@ -139,34 +218,37 @@ fn cast_short(
     face: CardFace,
     face_down: bool,
 ) -> Option<bool> {
-    // CR 903.8: a commander is offered from its owner's command zone, and
-    // its quote already holds the tax.
     let object = txn.current(card).ok()?;
-    if !matches!(
-        object.zone,
-        Zone::Hand { owner } | Zone::Command { owner } if owner == player
-    ) {
-        return None;
-    }
+    let permission = match object.zone {
+        Zone::Exile => {
+            txn.priority_spell_announcement(player, card.card, face, face_down)
+                .ok()?
+                .play_permission
+        }
+        _ => None,
+    };
     let source = ObjectId { face, ..card };
     let def = txn.proposal_definition(source, face_down).ok()?;
-    if !def.characteristics.hybrid_mana.is_empty() {
-        return None;
-    }
-    let handle = txn.handle_for(player, card).ok()?;
-    // CR 601.2c, 601.2f: targets are announced before the total, so a
-    // reduction that counts them can still drop this bound; leave the cast
-    // unmarked, as `activation_quote` does for abilities. A face-down spell
-    // has no targets (CR 708.4).
-    if !face_down
-        && txn
-            .cast_cost_reduced_by_targets(player, &handle, face)
-            .ok()?
-    {
-        return None;
-    }
     let printed = &def.characteristics;
     let values = || casting::proposal_values(txn, object, face, face_down, player, printed);
+    let mana = ceiling
+        .for_use(|| {
+            Ok(payments::ManaUse::Spell {
+                spell: values()?.into_owned(),
+                x_cost: def.announces_x(),
+            })
+        })
+        .all;
+    let bound = CastBound::new(
+        txn,
+        (player, source, object.zone),
+        permission.as_ref(),
+        (def, face_down),
+        // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
+        payments::proposed_tap_keywords(txn, player, card, def).ok()?,
+        mana,
+    )?;
+    let handle = txn.handle_for(player, card).ok()?;
     let blocked = |program: &SpellProgram| {
         txn.spell_proposal_obstacle(program, player, &*values().ok()?, card)
             .ok()
@@ -194,18 +276,8 @@ fn cast_short(
             costs.push(cost);
         }
     }
-    let mana = ceiling
-        .for_use(|| {
-            Ok(payments::ManaUse::Spell {
-                spell: values()?.into_owned(),
-                x_cost: def.announces_x(),
-            })
-        })
-        .all;
-    // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
-    let keywords = payments::proposed_tap_keywords(txn, player, card, def).ok()?;
     for cost in &costs {
-        if !short(txn, player, def, keywords, cost, mana)? {
+        if !bound.short(txn, cost)? {
             return Some(false);
         }
     }
@@ -224,6 +296,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         .for_use(|| txn.announced_mana_use(entry))
         .all;
     let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
+    let spend = txn.permission_spend(entry.play_permission.as_ref());
     let mut unpayable = vec![];
     let mut open = vec![];
     for (i, candidate) in d.candidates.iter().enumerate() {
@@ -237,6 +310,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         if reducible {
             total.generic = Quantity::zero();
         }
+        let total = payable(&total, spend);
         if !txn.can_pay_life(player, life).ok()? || short(txn, player, def, keywords, &total, mana)?
         {
             unpayable.push(i as u32);

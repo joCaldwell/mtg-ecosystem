@@ -33,6 +33,99 @@ pub(super) fn double(
     }))
 }
 
+/// What each member of a printed group chooses to put counters on.
+pub(crate) fn member_placement(put: &ast::EffectPutCounters) -> Option<&ast::ObjectRefFilter> {
+    let ast::ObjectRef::Filter(selection) = put.on.as_ref() else {
+        return None;
+    };
+    matches!(
+        put.who.as_deref(),
+        Some(ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_))
+    )
+    .then_some(selection)
+}
+
+/// The counters one instruction puts on each object it names.
+pub(super) type Placed = (kir::CounterKind, Amount);
+
+/// CR 101.4, 122.6, 608.2d: "each player [may] put [counters] on a creature
+/// they control": each player in APNAP order chooses among their own
+/// permanents, then each puts the counters on what they chose; the steps
+/// after it can name those objects and the rest. `None` for every other
+/// placement, which is [`lower`]'s.
+pub(super) fn member_choice(
+    cx: &mut StepCx<'_>,
+    s: &ast::Effect,
+    put: &ast::EffectPutCounters,
+) -> Result<
+    Option<(
+        kir::ChoiceBy,
+        kir::ChoiceDomain,
+        crate::operands::ChosenObjects,
+        Placed,
+    )>,
+    Failure,
+> {
+    let ast::EffectPutCounters {
+        optional,
+        decided_by,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        counter,
+        count,
+        on: _,
+        who: Some(who),
+        up_to: None,
+        max_total: None,
+    } = put
+    else {
+        return Ok(None);
+    };
+    let Some(selection) = member_placement(put) else {
+        return Ok(None);
+    };
+    // CR 608.2d: "may" is each player's own; declining is choosing none.
+    let may = match (optional, decided_by) {
+        (None, None) => false,
+        (Some(_), Some(decider)) if decider == who => true,
+        _ => return Err(step("put-counters", "qualified")),
+    };
+    let one = matches!(selection.count.as_ref(), ast::Amount::Fixed(count) if count.value == 1);
+    if selection.group_constraints.is_some() || selection.random.is_some() || (may && !one) {
+        return Err(step("put-counters", "qualified"));
+    }
+    let counter = object_counter_kind(&counter.r#type)?;
+    let amount = pilot_amount(cx, count)?;
+    let players = pilot_player(cx, who)?;
+    let path =
+        crate::references::player_path(who).ok_or_else(|| step("put-counters", "qualified"))?;
+    let member = cx.vars.bind_named(&path);
+    let subject = PlayerExpr::Is {
+        who: Ref::BoundVar { id: member.id() },
+    };
+    let (set, rest) = choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?;
+    let up_to = may || selection.up_to == Some(true);
+    let domain = choose_object::selected(set, Some((&selection.count, up_to)), None)?;
+    Ok(Some((
+        kir::ChoiceBy::Each {
+            member: member.hold(),
+            players: players.clone(),
+            decider: None,
+        },
+        domain,
+        crate::operands::ChosenObjects {
+            rest,
+            whose: (players != PlayerExpr::EachPlayer).then_some(players),
+            step: crate::references::step_path(s),
+            placed: Some(0),
+        },
+        (counter, amount),
+    )))
+}
+
 /// CR 122.1, 122.6: a positive fixed number of +1/+1 counters, or a fixed
 /// or announced-X number of -1/-1 counters (CR 122.1a), on the exact source,
 /// one announced creature or a matching creature set.
@@ -267,7 +360,7 @@ pub(super) fn transfer(
 }
 
 /// CR 608.2d: "any number" with no printed maximum.
-fn any_number(count: &ast::Amount) -> bool {
+pub(super) fn any_number(count: &ast::Amount) -> bool {
     matches!(count, ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none())
 }
 

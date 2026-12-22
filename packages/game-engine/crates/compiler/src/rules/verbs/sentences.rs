@@ -13,16 +13,14 @@ fn resolve_sentence_x<'a>(
     let bound = pilot_x_binding(cx, sentence);
     // CR 608.2c, 608.2h: an X that counts an earlier step's result
     // ("where X is the number of creatures destroyed this way") is
-    // read by its one later step, which joins that step.
+    // read by each later step that prints it, which joins that step.
     let (bound, result_x) = match bound {
         Ok(bound) => (bound, None),
         Err(failure) => match (
             sentence.bindings.as_deref(),
             x_readers.iter().rposition(|r| *r),
         ) {
-            (Some([binding]), Some(_)) if x_readers.iter().filter(|r| **r).count() == 1 => {
-                (None, Some((&*binding.value, failure)))
-            }
+            (Some([binding]), Some(_)) => (None, Some((&*binding.value, failure))),
             _ => return Err(failure),
         },
     };
@@ -282,6 +280,7 @@ fn lower_sentence_steps<'a>(
     };
     let member_sequence = card_result::member_quantity_sequence(sentence);
     let mut members = None;
+    let mut deferred_x: Option<Amount> = None;
     let mut at = 0;
     while let Some(s) = sentence.steps.get(at) {
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
@@ -446,6 +445,18 @@ fn lower_sentence_steps<'a>(
                 }
                 None => bound.clone(),
             };
+            // CR 107.3i, 608.2h: every reader of a deferred X reads the
+            // number its first reader does.
+            if let (Some((_, original)), Some(x)) = (&result_x, &cx.x) {
+                match &deferred_x {
+                    None => {
+                        stable_rereads(&sentence.steps, &x_readers, x)?;
+                        deferred_x = Some(x.clone());
+                    }
+                    Some(first) if first != x => return Err(original.clone()),
+                    Some(_) => {}
+                }
+            }
         }
         if let ast::Effect::SetPt(setter) = s
             && let Some(next @ ast::Effect::ModifyCharacteristics(modify)) =
@@ -480,8 +491,10 @@ fn lower_sentence_steps<'a>(
             at = sentence.steps.len();
             continue;
         }
-        if try_lower_resolution_choice(&mut cx, s, sentence, at, sentences, reads(at..at + 2))? {
-            at += 2;
+        let taken =
+            try_lower_resolution_choice(&mut cx, s, sentence, at, sentences, reads(at..at + 2))?;
+        if taken > 0 {
+            at += taken;
             continue;
         }
         // CR 614.15: an alternative lowers as though its original never

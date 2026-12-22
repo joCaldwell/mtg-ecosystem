@@ -8,7 +8,7 @@ import presentation from '../fixtures/foundations-opening/presentation.json' wit
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
 import { facesOf } from '../web/src/presentation/live-faces.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
-import { decisionImage, departedToken, ownOriginImages, printedCards, printedSources } from '../web/src/presentation/live-printings.ts';
+import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource } from '../web/src/presentation/live-printings.ts';
 import { stackAliases } from '../web/src/presentation/live-stack.ts';
 
 const resume = opening.resume as SeatResume;
@@ -150,9 +150,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });
   assert.equal(hidden.hiddenFace?.name, printed.get(obj.oracle_id)?.name, 'its controller sees a face-down card (CR 708.5)');
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
-  // CR 613.2b, 702.140e: a pile showing its face-down card has no ability of the cards beneath, and names only what this seat may see.
-  obj.merged = [{ oracle_id: '', face_down: true }, { oracle_id: 'under', name: 'Under', text: 'Flying' }, { oracle_id: '', face_down: true }];
-  assert.deepEqual(findCard(livePlayModel(fd, metadata, route)!).facts?.filter(f => /Merged|Flying/.test(f)), ['Merged with Under, a face-down card']);
+  // A pile names only what this seat may see.
+  obj.merged = [{ oracle_id: '', face_down: true }, { oracle_id: 'under', name: 'Under' }, { oracle_id: '', face_down: true }];
+  assert.deepEqual(findCard(livePlayModel(fd, metadata, route)!).covered?.map(c => [c.face.name, c.hiddenFace]), [['Under', undefined], ['Face-down card', undefined]]);
   obj.merged = [];
   assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/private/grid/'));
   // CR 406.3, 702.143a: a foretold card is a card back to every seat, its face only to its owner, marked for all.
@@ -255,6 +255,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Multikicker {1}{G} ×2'));
   assert.ok(stackSpell.facts!.includes('Payment choices: Blue'));
   assert.ok(stackSpell.onStack!.lines!.includes('Convoked by 2 Rats'));
+  // A row says X and the extra costs paid first; convoke only paid the mana.
+  const said = stackSpell.onStack!.paid!.map((i) => stackSpell.onStack!.lines![i]!);
+  assert.deepEqual([said[0], said.includes('Paid 4 life'), said.includes('Convoked by 2 Rats')], ['X = 9007199254740993', true, false]);
   for (const line of ['Sacrificed Relentless Rats', 'Returned Treasure Token to hand', 'Discarded hidden card', 'Removed 3 quest counters', 'Paid 4 life']) {
     assert.ok(stackSpell.onStack!.lines!.includes(line), line);
   }
@@ -281,9 +284,14 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
   // Only an object named by its source says what it is.
   assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger']);
-  // A pass the host logged names the same token once its ability has left.
-  const passed = departedToken({ source_name: 'Blood Token', creator_oracle_id: creator }, bloods, route);
-  assert.deepEqual([passed?.name, passed?.image], ['Blood Token', art]);
+  // A pass the host logged names the same token once its ability has left, and a borrowed ability's own source, by the face it showed.
+  const face = grantor.faces[0]!, twoFaced: typeof grantor = { ...grantor, oracle_id: 'two-faced', faces: [{ ...face, name: 'Day' }, { ...face, name: 'Night' }] };
+  const passed = (named: NamedSource) => departedSource(named, printedCards({ ...metadata, cards: [...metadata.cards, twoFaced] }, bloods), route);
+  const blood = passed({ oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator });
+  assert.deepEqual([blood?.name, blood?.image], ['Blood Token', art]);
+  assert.equal(passed({ oracle_id: grantor.oracle_id, source_oracle_id: 'two-faced', names: ['Night'] })?.name, 'Night');
+  // An emblem's trigger is named by the card that made the emblem, never by its text.
+  assert.equal(departedSource({ oracle_id: '', emblem: 'Lose 2 life.' }, printedCards(metadata), route, [{ owner: 0, creator: grantor.oracle_id, abilities: ['Lose 2 life.'] }])?.name, `${face.name} emblem`);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
   // A trigger names the ability its event saw (ward's, CR 702.21a), a Curse's whom it enchants.
   assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Ability: Blood Token', 'Enchanted player: You']);

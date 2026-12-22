@@ -64,6 +64,8 @@ export interface RowAction {
   readonly card?: PlayCard;
   /** Said before it, over the options from it on. */
   readonly heading?: string;
+  /** A cast short on mana: quieter, still clickable, as its card is. */
+  readonly short?: boolean;
   readonly onSelect: () => void;
 }
 export interface RowGroup {
@@ -113,8 +115,8 @@ export interface Row {
   readonly layout?: string;
 }
 
-function payLine({ cost, life, pool }: PayShape): string {
-  return `${costText(cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
+function payLine({ cost, tap_cost, life, pool }: PayShape): string {
+  return `${costText(tap_cost ?? cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
 }
 
 export interface DecisionRowInput {
@@ -361,6 +363,7 @@ export function useDecisionRow({
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
+    const quiet = asked.mana_hint?.kind === 'short_casts' ? asked.mana_hint.candidates : [];
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
@@ -369,6 +372,7 @@ export function useDecisionRow({
       const name = explanation.candidates?.[option.index]?.text;
       const gone = left ? departed?.(option.handle!, option.oracle, name) : undefined;
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
+        ...(quiet.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
         ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
     };
@@ -416,6 +420,28 @@ export function useDecisionRow({
       const same = option.handle ? offered(option.handle).filter((other) => other.index === option.index) : [option];
       return same.length > 1 ? { ...button(option), id: option.handle!, pressed: same.some(picked), disabled: !current || short.includes(option.index) || !takes(same), onSelect: () => take(same) } : button(option);
     });
+    // A candidate offered to one target slot only sits under that slot's name,
+    // so it does not read as another slot's button.
+    const slotAt = (option: TableOption) => pick.options.some((o) => o.index === option.index && o.handle === option.handle && o.slot !== option.slot)
+      ? -1 : slots?.findIndex(({ slot }) => slot === option.slot) ?? -1;
+    // The heading says where those cards are, short enough for the bar; core's
+    // slot name where that would not tell two slots apart.
+    const placeOf = (option: TableOption) => {
+      const zone = view.objects.find((o) => o.handle === option.handle)?.zone;
+      return zone?.zone === 'graveyard' ? zone.owner === view.viewer ? 'In your graveyard' : 'In a graveyard' : zone?.zone === 'exile' ? 'In exile' : undefined;
+    };
+    const places = (slots ?? []).map((_, at) => {
+      const all = new Set(listed.filter((option) => slotAt(option) === at).map(placeOf));
+      return all.size === 1 ? [...all][0] : undefined;
+    });
+    const headingAt = (at: number) => places[at] && places.indexOf(places[at]) === places.lastIndexOf(places[at]) ? places[at] : slots![at]!.name;
+    const bySlot = (list: readonly TableOption[]) => {
+      const sorted = [...list].sort((a, b) => slotAt(a) - slotAt(b));
+      return asButtons(sorted).map((row, i) => {
+        const at = slotAt(sorted[i]!);
+        return at < 0 || (i > 0 && slotAt(sorted[i - 1]!) === at) ? row : { ...row, heading: headingAt(at) };
+      });
+    };
     const printedRows = !focused?.length && (asked.reason.reason === 'choose_modes'
       || (asked.reason.reason === 'additional_costs' && !pick.single));
     const choices = printedRows ? <>
@@ -441,7 +467,7 @@ export function useDecisionRow({
       : [
         ...slotButtons,
         ...(stage.galleryShown ? [galleryToggle(stage.galleryShown.noun, stage.galleryOpen, stage.toggleGallery)] : []),
-        ...asButtons(matching.filter((option) => !hasLeft(asked, option, view.objects))),
+        ...bySlot(matching.filter((option) => !hasLeft(asked, option, view.objects))),
         ...asButtons(matching.filter((option) => hasLeft(asked, option, view.objects))).map((option, i) => i ? option : { ...option, heading: 'Left the battlefield' }),
       ];
     const empty = state.picks.every((slot) => !slot.length);

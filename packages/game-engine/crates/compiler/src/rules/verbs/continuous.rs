@@ -74,15 +74,21 @@ pub(super) fn late_until(
 /// condition lowering ([`crate::compose::condition::lower`]). The checker
 /// admits it at [`kir::CondSite::Duration`]. "This permanent remains on the
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
-/// source is never on the battlefield, so only a permanent's ability has a
-/// bound.
+/// source is never on the battlefield, so its only bound is one on the
+/// objects its choice chose, each read as its own [`Ref::Recipient`].
 pub(super) fn as_long_as(
     cx: &StepCx<'_>,
     condition: &ast::Condition,
     recipient: Option<&SetExpr>,
 ) -> Option<kir::Cond> {
     let context = cx.context;
-    if context == Context::Spell {
+    let chosen = matches!(
+        recipient,
+        Some(SetExpr::Pool {
+            pool: Ref::BoundVar { .. }
+        })
+    );
+    if context == Context::Spell && !chosen {
         return None;
     }
     if let ast::Condition::Remains(remains) = condition {
@@ -112,6 +118,9 @@ pub(super) fn as_long_as(
         _ => None,
     };
     let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
+        if chosen && !previous && crate::operands::names_chosen(what) {
+            return Ok(Ref::Recipient);
+        }
         let named = referent::permanent(cx, what).map_err(|_| reject())?;
         (!previous && recipient == Some(&named))
             .then_some(named)
@@ -124,7 +133,7 @@ pub(super) fn as_long_as(
         set: &|_, _| Err(reject()),
         amount: &|_, _| Err(reject()),
         reject: &|_| reject(),
-        object: recipient.is_some().then_some(&object),
+        object: (chosen || recipient.is_some()).then_some(&object),
         at: crate::compose::condition::ReadAt::Duration,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),

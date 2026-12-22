@@ -29,6 +29,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
     }
     let mut pay = Shape::Pay {
         anchor: None,
+        tap_cost: None,
         life: None,
         cost: ManaCost {
             generic: 1.into(),

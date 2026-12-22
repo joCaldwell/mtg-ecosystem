@@ -58,6 +58,12 @@ const TOP: LibraryRow = { id: 'top', label: 'Top of library', short: 'Top', key:
 const BOTTOM: LibraryRow = { id: 'bottom', label: 'Bottom of library', short: 'Bottom', key: 'b', ordered: true, last: 'Deepest', put: 'Put on bottom' };
 const GRAVEYARD: LibraryRow = { id: 'graveyard', label: 'Graveyard', short: 'Graveyard', key: 'g', ordered: false, put: 'Put in graveyard' };
 const HAND: LibraryRow = { id: 'from', label: 'Hand', short: 'Hand', key: 'h', ordered: false };
+/** The order row when its first card goes below the top; no later card claims a place. */
+function deepRow(place: string): LibraryRow {
+  const titled = `${place[0]!.toUpperCase()}${place.slice(1)}`;
+  return { ...TOP, label: titled, short: 'Card', first: titled, put: `Keep ${place}` };
+}
+
 const pileRow = (n: number): LibraryRow => ({ id: `pile${n}`, label: `Pile ${n}`, short: `Pile ${n}`, key: `${n}`, ordered: false });
 const PILE_1 = pileRow(1), PILE_2 = pileRow(2);
 
@@ -74,13 +80,32 @@ function pileChoice(request: Decision, shown: (handle: string) => boolean, conte
     draft: (chosen) => [chosen.map((id) => ids.indexOf(id))], progress: () => null };
 }
 
+/** The library cards core shows the viewer: those in `h`'s library, or with
+ * no `h` those of the one library it shows any of. */
+export function libraryCards(view: { readonly objects: readonly { readonly handle: string; readonly owner: number; readonly zone: { readonly zone: string } }[] },
+  shown: (handle: string) => boolean, h?: string): readonly string[] {
+  const held = view.objects.filter((o) => o.zone.zone === 'library' && shown(o.handle));
+  const owners = new Set(held.filter((o) => h === undefined || o.handle === h).map((o) => o.owner));
+  return owners.size === 1 ? held.filter((o) => owners.has(o.owner)).map((o) => o.handle) : [];
+}
+
+/** A look with no card it may take: core still asks, and the cards are shown. */
+export const emptyLook = (request: Decision): boolean => request.reason.reason === 'choose_inspected' && !request.candidates.length;
+
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. `piled`: the
  * card sits in a library, graveyard, exile or another player's revealed hand;
- * `hand`: every card shown in that revealed hand, none for a card elsewhere. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null, hand: (handle: string) => readonly string[] = () => []): LibraryLayout | null {
+ * `hand`: every card shown in that revealed hand, `looked`: every card core
+ * shows in that library; each none for a card elsewhere. `placed` words
+ * core's library depth. */
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null, hand: (handle: string) => readonly string[] = () => [], looked: (handle?: string) => readonly string[] = () => [], placed?: (depth: number) => string): LibraryLayout | null {
   const choice = pileChoice(request, shown, context);
   if (choice) return choice;
+  if (emptyLook(request) && request.shape.shape === 'pick') {
+    const seen = looked(), slots = request.shape.slots, draft = (): TableDraft => slots.map(() => []);
+    if (!seen.length || seen.length >= STAGE_PICKS) return null;
+    return { mode: 'choose', label: 'Cards you looked at', stage: CARDS, ids: seen, off: new Set(seen), max: 0, draft, progress: () => null };
+  }
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
   if (!handles.length || handles.some((h) => h === null)) return null;
   const ids = handles as string[];
@@ -111,11 +136,13 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   }
   if ((reason === 'order_library_top' || reason === 'order_library_bottom') && shape.shape === 'order') {
     const items = shape.items.map((i) => ids[i]!);
-    const row = reason === 'order_library_top' ? TOP : BOTTOM;
+    // Core's `depth` comes only with a top order that starts below the top.
+    const place = context?.depth ? placed?.(context.depth) : undefined;
+    const row = reason !== 'order_library_top' ? BOTTOM : place ? deepRow(place) : TOP;
     const draft = (p: LibraryPlacement): TableDraft => [(p[row.id] ?? []).map(index)];
     // Every card goes there: one row in core's order. Fewer (Brainstorm's
     // two of a hand): the rest wait in a row of their own.
-    const label = `${row.short} of your library`;
+    const label = `${place ? row.label : row.short} of your library`;
     if (shape.min === items.length) return { mode: 'arrange', label, stage: CARDS, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
     const from: LibraryRow = items.every(inHand) ? HAND : { ...HAND, label: 'Cards', short: 'Back' };
     return { mode: 'arrange', label, stage: CARDS, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
@@ -129,7 +156,11 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     const slot = shape.slots[0]!;
     const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
     const label = inspected ? 'Cards you looked at' : reason === 'search_split_battlefield' ? 'Cards you found' : 'Cards to choose from';
-    const allowed = slot.allowed.map((i) => ids[i]!), whole = hand(allowed[0]!);
+    const allowed = slot.allowed.map((i) => ids[i]!);
+    // A look shows all it took in; past the stage's count, in the Gallery.
+    const seen = reason === 'search_split_battlefield' ? [] : looked(allowed[0]!);
+    if (seen.length >= STAGE_PICKS && allowed.every((id) => seen.includes(id))) return null;
+    const whole = seen.length > allowed.length ? seen : hand(allowed[0]!);
     const beside = allowed.every((id) => whole.includes(id)) ? { ids: whole, off: new Set(whole.filter((id) => !allowed.includes(id))) } : { ids: allowed };
     return { mode: 'choose', label, stage: CARDS, ...beside, max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
   }

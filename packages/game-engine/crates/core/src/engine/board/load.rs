@@ -24,20 +24,46 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.monarch = board.monarch;
     load_tokens(txn, loaded)?;
     // An attachment names its host by the face that host entered with.
+    let mut prepare_spells = vec![];
     for permanent in &board.battlefield {
-        load_face(txn, loaded.card(&permanent.handle)?, permanent)?;
+        for part in permanent.parts() {
+            load_face(txn, loaded.card(part.handle)?, part)?;
+        }
+        if permanent.prepared {
+            // CR 723.3c: merged values have no prepare spell.
+            for part in permanent.parts() {
+                let id = battlefield_object(txn, loaded.card(part.handle)?)?.id;
+                if let Some(spell) = crate::engine::tokens::prepare_spell(txn, id)? {
+                    prepare_spells.push((loaded.row(&permanent.handle)?, spell));
+                }
+            }
+        }
+        load_merges(txn, loaded, permanent)?;
     }
     for permanent in &board.battlefield {
         load_permanent(txn, loaded, permanent)?;
     }
-    load_default_controllers(txn, loaded)?;
-    load_phased_out(txn, loaded)?;
-    for permanent in board.battlefield.iter().filter(|p| p.prepared) {
-        let object = battlefield_object(txn, loaded.card(&permanent.handle)?)?;
+    for link in &loaded.links {
+        let source = battlefield_object(txn, link.source)?.id;
+        let exiled = object_mut(txn, link.exiled)?.id;
+        txn.link_exile_return(source, exiled, None, link.linked_ability);
+    }
+    let held = board.battlefield.iter().map(|permanent| {
+        Ok(Held {
+            id: battlefield_object(txn, loaded.row(&permanent.handle)?)?.id,
+            owner: permanent.owner,
+            controller: permanent.controller,
+            phased_out: permanent.phased_out,
+        })
+    });
+    let held = held.collect::<Result<Vec<_>, String>>()?;
+    load_held(txn, &held)?;
+    for (card, spell) in prepare_spells {
+        let object = battlefield_object(txn, card)?;
         // CR 723.3c: phasing in makes a new copy.
         if object.phased_out.is_none() {
             let id = object.id;
-            crate::engine::tokens::create_prepare_copy(txn, id)?;
+            crate::engine::tokens::create_prepare_copy(txn, id, spell)?;
         }
     }
     let resume = txn.save_frame(Frame::Priority);
@@ -112,13 +138,11 @@ fn load_player(
         };
         let object = object_mut(txn, card)?;
         match facts.exiled {
-            // CR 716.3d.
-            Some(BoardExile::OnAdventure) => {
-                object.exile_permission = Some(permission(
-                    ExileDesignation::Adventure,
-                    PlayAction::Play,
-                    None,
-                ));
+            Some(BoardExile::OnAdventure { by }) => {
+                object.exile_permission = Some(ExilePermission {
+                    player: by.unwrap_or(seat),
+                    ..permission(ExileDesignation::Adventure, PlayAction::Play, None)
+                });
             }
             // CR 702.143a: castable once the turn it was foretold is over.
             Some(BoardExile::Foretold { this_turn }) => {
@@ -154,8 +178,34 @@ fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     Ok(())
 }
 
-/// CR 702.146b, 708.2, 712.10: which face of its card a permanent shows.
-fn load_face(txn: &mut RulesTxn, card: CardId, facts: &BoardPermanent) -> Result<(), String> {
+/// CR 731.2: the cards and tokens of one permanent become one object, the
+/// one its first was. Those over it go first: what merged under a face-down
+/// one keeps its abilities once the permanent is face up (CR 702.140e).
+fn load_merges(
+    txn: &mut RulesTxn,
+    loaded: &LoadedBoard,
+    permanent: &BoardPermanent,
+) -> Result<(), String> {
+    if permanent.merged.is_empty() {
+        return Ok(());
+    }
+    let ids = permanent
+        .parts()
+        .map(|part| Ok(battlefield_object(txn, loaded.card(part.handle)?)?.id))
+        .collect::<Result<Vec<_>, String>>()?;
+    let row = loaded.row(&permanent.handle)?;
+    let first = ids.iter().position(|id| id.card == row);
+    let first = first.ok_or("board permanent has no first card")?;
+    let over = ids[..first].iter().rev().map(|id| (*id, true));
+    let under = ids[first + 1..].iter().map(|id| (*id, false));
+    for (part, over) in over.chain(under) {
+        merge::join(txn, ids[first], part, over, None)?;
+    }
+    Ok(())
+}
+
+/// CR 702.146b, 708.2, 712.10: which face of itself a card or token shows.
+fn load_face(txn: &mut RulesTxn, card: CardId, facts: Part<'_>) -> Result<(), String> {
     let back_up = facts.back_face && enters_back_up(txn.physical_definition(card)?);
     let object = object_mut(txn, card)?;
     if back_up {
@@ -174,33 +224,17 @@ fn load_face(txn: &mut RulesTxn, card: CardId, facts: &BoardPermanent) -> Result
     Ok(())
 }
 
-/// CR 702.26g: a phased-out permanent takes its attachments with it.
-fn load_phased_out(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
-    let marked = loaded.board.battlefield.iter().filter(|p| p.phased_out);
-    let marked = marked
-        .map(|p| Ok(battlefield_object(txn, loaded.card(&p.handle)?)?.id))
-        .collect::<Result<Vec<_>, String>>()?;
-    if marked.is_empty() {
-        return Ok(());
-    }
-    for (id, status) in txn.phase_out_members(&marked)? {
-        object_mut(txn, id.card)?.phased_out = Some(status);
-    }
-    // What phased out no longer explains who controls what is still here.
-    load_default_controllers(txn, loaded)
-}
-
 fn load_permanent(
     txn: &mut RulesTxn,
     loaded: &LoadedBoard,
     facts: &BoardPermanent,
 ) -> Result<(), String> {
-    let card = loaded.card(&facts.handle)?;
+    let card = loaded.row(&facts.handle)?;
     let host = match &facts.attached_to {
         None => None,
         Some(BoardHost::Player(player)) => Some(AttachmentHost::Player { player: *player }),
         Some(BoardHost::Permanent(host)) => Some(AttachmentHost::Object(
-            battlefield_object(txn, loaded.card(host)?)?.id,
+            battlefield_object(txn, loaded.row(host)?)?.id,
         )),
     };
     let time = txn.allocate_timestamp(None)?;
@@ -252,22 +286,49 @@ fn load_counters(
     Ok(())
 }
 
+/// What a board says of a permanent's control and phasing.
+pub(super) struct Held {
+    pub id: ObjectId,
+    pub owner: PlayerId,
+    pub controller: PlayerId,
+    pub phased_out: bool,
+}
+
+/// CR 702.26g: a phased-out permanent takes its attachments with it. The
+/// export asks what this gives too.
+pub(super) fn load_held(txn: &mut RulesTxn, permanents: &[Held]) -> Result<(), String> {
+    for held in permanents {
+        let object = object_mut(txn, held.id.card)?;
+        object.default_controller = held.controller;
+        object.phased_out = None;
+    }
+    load_default_controllers(txn, permanents)?;
+    let marked = permanents.iter().filter(|held| held.phased_out);
+    let marked: Vec<_> = marked.map(|held| held.id).collect();
+    if marked.is_empty() {
+        return Ok(());
+    }
+    for (id, status) in txn.phase_out_members(&marked)? {
+        object_mut(txn, id.card)?.phased_out = Some(status);
+    }
+    // What phased out no longer explains who controls what is still here.
+    load_default_controllers(txn, permanents)
+}
+
 /// A permanent its owner lost to an effect still on the board goes back when
 /// that effect ends (CR 613.1b); one no effect here explains stays.
-fn load_default_controllers(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
-    for permanent in &loaded.board.battlefield {
-        if permanent.owner == permanent.controller {
+fn load_default_controllers(txn: &mut RulesTxn, permanents: &[Held]) -> Result<(), String> {
+    for held in permanents {
+        if held.owner == held.controller {
             continue;
         }
-        let card = loaded.card(&permanent.handle)?;
-        let object = object_mut(txn, card)?;
+        let object = object_mut(txn, held.id.card)?;
         if object.phased_out.is_some() {
             continue;
         }
-        object.default_controller = permanent.owner;
-        let id = object.id;
-        if txn.derived_controllers()?.get(&id) != Some(&permanent.controller) {
-            object_mut(txn, card)?.default_controller = permanent.controller;
+        object.default_controller = held.owner;
+        if txn.derived_controllers()?.get(&held.id) != Some(&held.controller) {
+            object_mut(txn, held.id.card)?.default_controller = held.controller;
         }
     }
     Ok(())

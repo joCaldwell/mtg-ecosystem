@@ -16,6 +16,7 @@ mod each;
 mod execution;
 mod in_turn;
 mod inspect;
+mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
@@ -24,6 +25,7 @@ use mtg_contracts::kir::{
 };
 mod evaluated;
 pub(super) use evaluated::denoted_players_in_frame;
+pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
 use evaluated::{StepDecisions, StepProgress, StepResults};
@@ -80,7 +82,8 @@ pub(in crate::engine) struct PublicChoice<'a> {
     pub chooser: PlayerId,
     pub member: PlayerId,
     pub picks: &'a [Pick],
-    pub fate: mtg_contracts::PickFate,
+    /// None when the instruction acts on what was picked.
+    pub fate: Option<mtg_contracts::PickFate>,
     pub answers: Vec<(PlayerId, bool)>,
 }
 
@@ -384,6 +387,14 @@ enum AskKind {
         total: Quantity,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         up_to: bool,
+    },
+    /// CR 106.4, 608.2d: the recipient names one of `colors` for the whole
+    /// `amount`, or with `split` one for each mana.
+    Mana {
+        recipient: PlayerId,
+        colors: Vec<Color>,
+        amount: Quantity,
+        split: bool,
     },
     /// CR 608.2d: any number of the live `candidates`, chosen together.
     #[serde(rename = "choose_players")]
@@ -868,14 +879,14 @@ impl Task {
                 if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
         })
     }
-    pub(in crate::engine) fn public_choice(&self) -> Option<PublicChoice<'_>> {
+    pub(in crate::engine) fn public_choice(&self, node: &Node) -> Option<PublicChoice<'_>> {
         let (decider, remaining, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
                 chosen,
                 shown: Some(fate),
                 ..
-            }) => (None, remaining, chosen.as_slice(), *fate, vec![]),
+            }) => (None, remaining, chosen.as_slice(), Some(*fate), vec![]),
             Stage::Ask(AskKind::Each {
                 decider,
                 remaining,
@@ -886,14 +897,14 @@ impl Task {
                 *decider,
                 remaining,
                 picks.as_slice(),
-                mtg_contracts::PickFate::Kept,
+                node.keeps_chosen().then_some(mtg_contracts::PickFate::Kept),
                 answers.clone(),
             ),
             Stage::Ask(AskKind::OptionalDraws { remaining, choices }) => (
                 None,
                 remaining,
                 &[][..],
-                mtg_contracts::PickFate::Kept,
+                None,
                 choices
                     .iter()
                     .map(|(p, n)| (*p, draw_accepted(n)))
@@ -999,7 +1010,10 @@ impl Task {
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::PickPlayers { chooser, .. })
-            | Stage::Ask(AskKind::Divide { chooser, .. }) => Some(chooser),
+            | Stage::Ask(AskKind::Divide { chooser, .. })
+            | Stage::Ask(AskKind::Mana {
+                recipient: chooser, ..
+            }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. })
             | Stage::Ask(AskKind::Vote { ref remaining, .. }) => remaining.first().copied(),
             Stage::Ask(AskKind::Each {
@@ -1085,6 +1099,9 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         match to {
             mtg_contracts::kir::Destination::OwnerLibraryTop => return Some("Top".into()),
             mtg_contracts::kir::Destination::OwnerLibraryBottom => return Some("Bottom".into()),
+            mtg_contracts::kir::Destination::OwnerLibraryNth { depth } => {
+                return Some(crate::engine::effects::display::from_top(*depth));
+            }
             _ => {}
         }
     }

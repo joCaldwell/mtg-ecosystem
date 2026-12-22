@@ -1,7 +1,7 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, Node, Pred, SetExpr, Verb,
+    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 mod decline;
@@ -92,7 +92,7 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
                 && face_down.is_none()
                 && chooser.is_none_or(|p| p == controller)
         }
-        BattlefieldWithEffects { .. } => false,
+        BattlefieldWithEffects { .. } | OwnerLibraryNth { .. } => false,
     };
     whole.then_some(PickRoute::To(to))
 }
@@ -130,26 +130,43 @@ fn kind_name(kind: &CardKind) -> &'static str {
     }
 }
 
-/// CR 101.4: a counted keep names its domain's one card type, if it has one.
-fn kept_kinds(node: Option<&Node>) -> String {
-    let Some(Node::Choose {
-        domain:
-            ChoiceDomain::Objects {
-                set: SetExpr::Matching { filter, .. },
-                ..
-            },
-        ..
-    }) = node
-    else {
-        return "permanents".into();
+/// CR 101.4: a counted choice names its domain's one card type, if it has one.
+fn chosen_kinds(node: Option<&Node>, one: bool) -> String {
+    let (noun, filter) = match node {
+        Some(Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Matching { filter, zone },
+                    ..
+                },
+            ..
+        }) if *zone == ZoneExpr::Graveyards => ("card", Some(filter)),
+        Some(Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::Matching { filter, .. },
+                    ..
+                },
+            ..
+        }) => ("permanent", Some(filter)),
+        _ => ("permanent", None),
     };
-    let mut kinds = filter.0.iter().filter_map(|atom| match atom {
-        Atom::Type { kind } => Some(kind),
-        _ => None,
-    });
-    match (kinds.next(), kinds.next()) {
-        (Some(kind), None) => format!("{}s", kind_name(kind)),
-        _ => "permanents".into(),
+    let mut kinds = filter
+        .into_iter()
+        .flat_map(|filter| &filter.0)
+        .filter_map(|atom| match atom {
+            Atom::Type { kind } => Some(kind_name(kind)),
+            _ => None,
+        });
+    let noun = match (kinds.next(), kinds.next()) {
+        (Some(kind), None) if noun == "card" => format!("{kind} card"),
+        (Some(kind), None) => kind.into(),
+        _ => noun.into(),
+    };
+    if one {
+        format!("{} {noun}", nouns::article(&noun))
+    } else {
+        format!("{noun}s")
     }
 }
 
@@ -625,6 +642,7 @@ pub(super) fn describe(
     let mut empty = None;
     let mut verb = None;
     let mut direction = None;
+    let mut place = None;
     let (heading, prompt) = match &d.reason {
         Priority => ("Your priority", "Act or pass priority".into()),
         OpeningHand {
@@ -800,8 +818,22 @@ pub(super) fn describe(
         }
         OrderLibraryTop => {
             direction = Some(OrderDirection::TopFirst);
-            commit = Some("Put back");
-            ("Library", format!("Put {n} back · first ends on top"))
+            if let Some(Verb::Move {
+                to: Destination::OwnerLibraryNth { depth },
+                ..
+            }) = node.and_then(Node::verb)
+            {
+                commit = Some("Set order");
+                // CR 401.7: a shorter library takes them at its bottom.
+                let held = txn.state.rules.libraries.get(&viewer).map_or(0, Vec::len);
+                place = Some(u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth)))
+                    .filter(|&place| place > 1);
+                let named = crate::engine::effects::display::from_top(*depth);
+                ("Library", format!("Put {named} · top first"))
+            } else {
+                commit = Some("Put back");
+                ("Library", format!("Put {n} back · first ends on top"))
+            }
         }
         OrderLibraryBottom => {
             direction = Some(OrderDirection::BottomGroupTopFirst);
@@ -976,10 +1008,15 @@ pub(super) fn describe(
                 .into(),
             )
         }
-        // CR 101.4: the chosen permanents stay; the rest are sacrificed.
+        // CR 101.4: chosen permanents stay when the rest are acted on.
         ChooseForEach { slot, member } => {
-            commit = Some("Keep");
-            empty = Some("Keep none");
+            let (verb, none) = if node.is_some_and(Node::keeps_chosen) {
+                ("Keep", "Keep none")
+            } else {
+                ("Choose", "Choose none")
+            };
+            commit = Some(verb);
+            empty = Some(none);
             let who = if *member == viewer {
                 "you".to_owned()
             } else {
@@ -995,9 +1032,15 @@ pub(super) fn describe(
                     };
                     format!("{article} {name}")
                 }
-                None => kept_kinds(node),
+                None => chosen_kinds(node, n == 1),
             };
-            ("Selection", format!("Keep {what} for {who}"))
+            // Everyone chooses their own; only a keep says for whom.
+            let prompt = if *member == d.player && verb == "Choose" {
+                format!("{verb} {what}")
+            } else {
+                format!("{verb} {what} for {who}")
+            };
+            ("Selection", prompt)
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
         | SeparatePiles => {
@@ -1225,6 +1268,7 @@ pub(super) fn describe(
     };
     debug_assert!(!ctx.prompt.is_empty() && ctx.prompt.chars().count() <= PROMPT_LIMIT);
     ctx.direction = direction;
+    ctx.depth = place;
     if d.cancel {
         let root = txn.underlying_mana_frame(frame).ok();
         ctx.cancel = Some(

@@ -772,11 +772,15 @@ fn search_hand_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'
         _ => &[],
     }
 }
+/// The found cards whose front faces enter and may ask an entry question.
 fn entry_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [ObjectId] {
-    if *destination == Destination::OneTappedRestOwnerHand {
-        &found[..found.len().min(1)]
-    } else {
-        found
+    match destination {
+        Destination::OneTappedRestOwnerHand => &found[..found.len().min(1)],
+        // CR 701.40a, g: a face-down entry reads no front face.
+        Destination::Battlefield {
+            face_down: Some(_), ..
+        } => &[],
+        _ => found,
     }
 }
 fn search_enters(destination: &Destination) -> bool {
@@ -844,7 +848,11 @@ fn settle_found_cards(
     } else {
         &[]
     };
-    let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield {
+    let face_down = match destination {
+        Destination::Battlefield { face_down, .. } => face_down.as_ref(),
+        _ => None,
+    };
+    let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield && face_down.is_none() {
         txn.search_entrants(
             RulesTxn::entry_cards(destination, found),
             &answers.hosts,
@@ -872,7 +880,9 @@ fn settle_found_cards(
             destination: Zone::Hand { owner: player },
         })
         .collect();
-    let batch = if battlefield {
+    let batch = if let Some(entry) = face_down {
+        crate::engine::face_down::commit_entry(txn, cause, player, entry, found)?
+    } else if battlefield {
         txn.commit_entry_group(
             cause,
             Some(player),
@@ -890,7 +900,7 @@ fn settle_found_cards(
         let occurrences = found
             .iter()
             .rev()
-            .map(|&object| ProposedEvent::PutOnTopOwnerLibrary { object })
+            .map(|&object| ProposedEvent::PutInOwnerLibrary { object, depth: 1 })
             .collect();
         txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?
     } else {
@@ -939,7 +949,8 @@ fn settle_found_cards(
             if let Some(movement) = &occurrence.actual.movement
                 && movement.destination == Zone::Exile
             {
-                txn.link_exile_return(source, movement.successor, occurrence.id.clone(), true);
+                let moved = Some(occurrence.id.clone());
+                txn.link_exile_return(source, movement.successor, moved, true);
             }
         }
     }

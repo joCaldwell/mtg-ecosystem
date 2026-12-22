@@ -2,8 +2,8 @@
 //! start (registry, lifecycle, worker bootstrap) is this one type.
 use mtg_contracts::Catalog;
 use mtg_core::{
-    BOARD_PROFILE, BoardHandle, BoardHost, BoardPermanentKind, BoardSeat, BoardStart, DeckEntry,
-    Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
+    BOARD_PROFILE, BoardCopyOf, BoardHandle, BoardHost, BoardPermanentKind, BoardSeat, BoardStart,
+    DeckEntry, Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -134,8 +134,17 @@ impl MatchStart {
 /// Whether a board's handles, rows and token lists are few and short enough to
 /// look at.
 pub fn bounded(board: &BoardStart) -> bool {
-    let mut rows = board.battlefield.len();
+    let covered = || board.battlefield.iter().flat_map(|p| &p.merged);
+    let exiled = || {
+        board
+            .battlefield
+            .iter()
+            .filter_map(|p| p.exiled_with.as_ref())
+    };
+    let mut rows = board.battlefield.len() + covered().count() + exiled().flatten().count();
     let mut handles: Vec<_> = board.battlefield.iter().map(|p| &p.handle).collect();
+    handles.extend(covered().map(|part| &part.handle));
+    handles.extend(exiled().flatten());
     handles.extend(
         board
             .battlefield
@@ -161,8 +170,14 @@ pub fn bounded(board: &BoardStart) -> bool {
             handles.extend(list.iter().map(|card| &card.handle));
         }
     }
-    let tokens_fit = board.battlefield.iter().all(|p| match &p.kind {
-        BoardPermanentKind::Token(token) => {
+    let kinds = board.battlefield.iter().map(|p| &p.kind);
+    let mut kinds = kinds.chain(covered().map(|part| &part.kind));
+    let tokens_fit = kinds.all(|kind| match kind {
+        BoardPermanentKind::Token(token)
+        | BoardPermanentKind::Copy {
+            of: BoardCopyOf::Token(token),
+            ..
+        } => {
             let keywords = token.keywords.as_ref().map_or(0, Vec::len);
             token.makers.len().max(keywords) <= MAX_TOKEN_NAMES
         }

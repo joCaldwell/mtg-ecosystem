@@ -444,7 +444,7 @@ pub(super) fn explore(
         visibility: InspectVisibility::Public,
         source: InspectSource::LibraryTop {
             player: viewer.clone(),
-            count: 1,
+            count: Amount::fixed(1),
             until: None,
         },
         body: Box::new(Node::If {

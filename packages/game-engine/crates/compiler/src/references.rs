@@ -118,8 +118,8 @@ struct Table {
     /// later "it" or "that card" reads them.
     inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
     /// The inspections of a library's top cards (CR 401.2, 701.20a,
-    /// 701.20e), by bound variable.
-    prefixes: Vec<u32>,
+    /// 701.20e), by bound variable, with a fixed number of cards inspected.
+    prefixes: Vec<(u32, Option<u32>)>,
     /// Each pick made among the cards of a library-prefix inspection
     /// (CR 608.2d), in printed order. A later pick and "the rest" leave
     /// out what an earlier one took (CR 608.2c).
@@ -353,6 +353,39 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
     lookup(Node::Object(node))
+}
+
+/// CR 608.2c: the earlier step whose result the account names by this node.
+pub(crate) fn step_result(
+    node: &ast::ObjectRef,
+) -> Option<crate::resolution::vocabulary::ResolvedRefStepResult> {
+    let RefEntry::Ref(entry) = object(node)?.entry else {
+        return None;
+    };
+    match *entry.r#ref {
+        ResolvedRef::StepResult(result) => Some(*result),
+        _ => None,
+    }
+}
+
+/// CR 608.2c: whether `sentence` mentions an object the account resolves to
+/// what the earlier step `step` acted on.
+pub(crate) fn names_objects_of(sentence: &ast::Sentence, step: &ast::Effect) -> bool {
+    use crate::resolution::vocabulary::StepResultRole;
+    let Some(path) = step_path(step) else {
+        return false;
+    };
+    let mut named = false;
+    sentence.visit_operands(|_, node| {
+        named |= typed_node(&node).and_then(lookup).is_some_and(|resolved| {
+            matches!(&resolved.entry, RefEntry::Ref(entry)
+                if matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
+                    if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
+                        && result.step.strip_prefix(path.as_str())
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))))
+        });
+    });
+    named
 }
 
 /// CR 201.5, 700.7: the account names this object node the ability's
@@ -769,6 +802,9 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
             return;
         };
         if let Some(path) = placed(table, step) {
+            // A step lowered again (`control::apply` counts a wrap's
+            // instructions so) is one of its own until a reader joins it.
+            table.joined.remove(&path);
             table.lowered.insert(path, instruction);
         }
     });
@@ -1057,13 +1093,24 @@ pub(crate) fn selected(what: &ast::ObjectRef, var: u32, owner: mtg_contracts::ki
 }
 
 /// CR 401.2, 701.20e: the inspection bound to `var` looked at or revealed
-/// the top cards of a library.
-pub(crate) fn inspected_prefix(var: u32) {
+/// the top `count` cards of a library.
+pub(crate) fn inspected_prefix(var: u32, count: &mtg_contracts::kir::Amount) {
+    let fixed = count.as_fixed().and_then(mtg_contracts::Quantity::to_u32);
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            table.prefixes.push(var);
+            table.prefixes.push((var, fixed));
         }
     });
+}
+
+/// How many cards the library-prefix inspection bound to `var` looks at or
+/// reveals, when that number is fixed ([`inspected_prefix`]).
+pub(crate) fn prefix_count(var: u32) -> Option<u32> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let mut prefixes = block.as_ref()?.prefixes.iter();
+        prefixes.find(|(prefix, _)| *prefix == var)?.1
+    })
 }
 
 /// Whether `var` is the variable of a library-prefix inspection
@@ -1073,7 +1120,7 @@ pub(crate) fn is_prefix(var: u32) -> bool {
         block
             .borrow()
             .as_ref()
-            .is_some_and(|table| table.prefixes.contains(&var))
+            .is_some_and(|table| table.prefixes.iter().any(|(prefix, _)| *prefix == var))
     })
 }
 
@@ -1082,7 +1129,7 @@ pub(crate) fn is_prefix(var: u32) -> bool {
 pub(crate) fn library_cards(var: u32) -> bool {
     BLOCK.with(|block| {
         block.borrow().as_ref().is_some_and(|table| {
-            table.prefixes.contains(&var)
+            table.prefixes.iter().any(|(prefix, _)| *prefix == var)
                 || table
                     .prefix_choices
                     .iter()
@@ -1101,6 +1148,9 @@ pub(crate) struct PrefixPick {
     pub(crate) chosen: Option<u32>,
     /// Its cards can still be in the library once it has acted.
     pub(crate) stays: bool,
+    /// It put its cards at an end of the library, or left it to a later
+    /// step to say where they go: a shuffle could lose their place.
+    pub(crate) placed: bool,
 }
 
 /// Record a pick the block just lowered.
@@ -1155,6 +1205,17 @@ pub(crate) fn objects_step(what: &ast::ObjectRef) -> Option<String> {
 /// and those cards' owner.
 pub(crate) fn inspection(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr)> {
     inspected_entry(what).map(|(var, owner, _)| (var, owner))
+}
+
+/// The owner of the cards the inspection bound to `var` showed.
+pub(crate) fn inspected_owner(var: u32) -> Option<mtg_contracts::kir::PlayerExpr> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let mut inspected = block.as_ref()?.inspected.values();
+        inspected
+            .find(|(bound, ..)| *bound == var)
+            .map(|(_, owner, _)| owner.clone())
+    })
 }
 
 /// [`inspection`], when the step inspected a whole hand (CR 402.3).

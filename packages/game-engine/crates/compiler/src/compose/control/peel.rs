@@ -496,6 +496,13 @@ fn paid_sentence<'e>(
         }
         ast::Effect::Sacrifice(sacrifice)
             if !optional_named_sacrifice(sacrifice)
+                // CR 608.2c, 608.2h: a payment names no object, so "if you
+                // do" text that reads the sacrificed one lowers as the
+                // action and its recorded decision.
+                && !(sacrifice.optional.is_some()
+                    && !reflexive
+                    && outcome == Outcome::Performed
+                    && crate::references::names_objects_of(next, step))
                 && sacrifice
                     .chosen_by
                     .as_deref()
@@ -782,7 +789,14 @@ pub(crate) fn may_decider(step: &ast::Effect) -> Option<Option<&ast::PlayerRef>>
 /// CR 115.1, 601.2c: a chooser that is a target player is announced with
 /// the spell's other targets, so the peeled step keeps it for
 /// [`announced_decider`] to bind before the step lowers.
+///
+/// "Each player may put a counter on a creature they control" keeps its may:
+/// it is each player's own choice of none.
 fn peel_may(step: &mut ast::Effect, path: &str) -> Option<Option<String>> {
+    if matches!(step, ast::Effect::PutCounters(put) if crate::rules::member_placement(put).is_some())
+    {
+        return None;
+    }
     let (optional, chooser) =
         may_fields!(step, effect => (&mut effect.optional, &mut effect.decided_by), return None);
     optional.take()?;

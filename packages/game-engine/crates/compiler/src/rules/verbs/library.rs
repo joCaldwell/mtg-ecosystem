@@ -346,8 +346,8 @@ pub(super) fn shuffle(
     }))
 }
 
-/// CR 401.1, 404.1, 608.2c, 701.24c: shuffle the checked object's cards or
-/// the announced player's whole graveyard into the corresponding owner's library.
+/// CR 401.1, 404.1, 608.2c, 701.24c: shuffle the checked object's cards, your
+/// whole hand or a whole graveyard into the corresponding owner's library.
 pub(super) fn shuffle_into(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
@@ -355,6 +355,13 @@ pub(super) fn shuffle_into(
     library: &ast::ZoneRef,
 ) -> Result<Instruction, Failure> {
     let reject = || step("shuffle-into-library", "object_or_owner");
+    if matches!(who, ast::PlayerRef::You(_))
+        && let [one] = what
+        && zone_is(library, ast::Zone::Library, Some(&Owner::Your), None)
+        && let Some(shuffled) = selection::shuffle_rest(cx, one)?
+    {
+        return Ok(shuffled);
+    }
     // CR 701.24d: keep a single optional occurrence as a set. Combining
     // separate operands canonicalizes a lone slot to an individual target.
     let what = match what {
@@ -433,6 +440,33 @@ fn shuffle_part(
                 return Err(reject());
             }
             SetExpr::target(slot)
+        }
+        // CR 402.1, 701.24d: your whole hand.
+        (ast::PlayerRef::You(_), ast::ObjectRef::ZoneCards(cards))
+            if cards.zone == ast::ObjectRefZoneCardsZone::Hand
+                && matches!(&*cards.owner, ast::PlayerRef::You(_))
+                && (into(Owner::Your) || into(Owner::ItsOwner)) =>
+        {
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Hand {
+                    of: PlayerExpr::you(cx.context),
+                },
+                filter: Pred::default(),
+            }
+        }
+        // CR 101.4, 608.2c: "their" is each acting player, so together they
+        // shuffle every graveyard.
+        (ast::PlayerRef::EachPlayer(_), ast::ObjectRef::ZoneCards(cards))
+            if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard
+                && into(Owner::Their)
+                && crate::references::player(&cards.owner)
+                    .zip(crate::references::player_path(who))
+                    .is_some_and(|(owner, who)| owner.names_member(&who)) =>
+        {
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyards,
+                filter: Pred::default(),
+            }
         }
         (_, ast::ObjectRef::ZoneCards(cards))
             if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard =>

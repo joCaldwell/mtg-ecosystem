@@ -12,7 +12,7 @@ export interface AutopilotAsk {
   readonly answer?: string;
 }
 
-export type { AutopilotResult, PassStops, PaymentActivation, PaymentAdviceResponse, PilotPass, PilotStatus } from '@multiverse/game-server-sdk';
+export type { AutopilotResult, PassStops, PaymentActivation, PaymentAdviceResponse, PilotNamed, PilotPass, PilotStatus } from '@multiverse/game-server-sdk';
 
 type View = Observation['view'];
 export type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;
@@ -73,6 +73,22 @@ export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed:
   const colored = [...cost.colored.map((color, at) => ({ color, at: at as number | null })),
     ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [{ color: pay.symbol.color, at: null }] : [])];
   return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length) };
+}
+/** CR 609.4b: with `tap_cost`, core counts the symbols any mana pays as generic
+ * in `cost`, and reports the mana paid the same way. Told on `owed`'s symbols
+ * instead: each unit fills one, its own color's first, then the generic, then
+ * any other. A symbol still in `cost.colored` ({C}, under any color) keeps
+ * core's answer. */
+export function onOwedSymbols(cost: ManaCost, owed: ManaCost, progress: PaymentProgress): PaymentProgress {
+  const exact = [...progress.colored], units = progress.generic.map(({ color, amount }) => ({ color, left: BigInt(amount) }));
+  const spend = (color?: string) => { const unit = units.find(u => u.left > 0n && (!color || u.color === color)); if (unit) unit.left--; return !!unit; };
+  // Null: any mana pays it, and none of its own color has.
+  const own = owed.colored.map(color => cost.colored.includes(color) ? exact.shift()! : spend(color) || null);
+  let room = BigInt(owed.generic);
+  const generic = units.flatMap((unit) => { const n = unit.left < room ? unit.left : room; unit.left -= n; room -= n; return n ? [{ color: unit.color, amount: String(n) }] : []; });
+  // A covered projection counts proposed taps, which name no unit here.
+  const colored = own.map(paid => progress.covered || (paid ?? spend()));
+  return { ...progress, colored, generic, remaining: { generic: String(progress.covered ? 0n : room), colored: owed.colored.filter((_, i) => !colored[i]) } };
 }
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {

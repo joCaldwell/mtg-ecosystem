@@ -47,8 +47,10 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         ("to" | "controller", "owner") => Relation::MovedOwner,
         ("control", "opponent")
         | ("owner", "an-opponent")
-        | ("during" | "whose", "each-opponent") => Relation::Derived(PlayerRelation::Opponents),
-        ("control", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
+        | ("during" | "owner" | "whose", "each-opponent") => {
+            Relation::Derived(PlayerRelation::Opponents)
+        }
+        ("control" | "own", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
         ("owner", "their") => Relation::Their,
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
@@ -109,8 +111,8 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         // alternative or additional cost a keyword prints (CR 702.35a,
         // 702.94a: the owner casting a madness or miracle card).
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
-        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "overload"
-        | "spectacle" | "squad" | "disturb" => {
+        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate"
+        | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" => {
             KeywordCost::Payer(ControllerRole::ProspectiveCaster)
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the

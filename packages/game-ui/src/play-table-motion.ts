@@ -33,12 +33,16 @@ export function useSlide(scope: { readonly current: HTMLElement | null }, order:
   const committed = useRef(order);
   const first = useRef<{ lefts: Map<string, number>; cards: ReturnType<typeof cardPlaces> } | null>(null);
   if (order !== committed.current && scope.current && !first.current) first.current = { lefts: slotLefts(scope.current, slots), cards: cardPlaces(scope.current) };
+  const sliding = useRef<(Animation | undefined)[]>([]);
   useLayoutEffect(() => {
     const from = first.current, element = scope.current;
     committed.current = order;
     first.current = null;
     if (!from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    // Every new place is read before any slide starts, as a slide moves what it measures.
+    // Every new place is read before any slide starts, as a slide moves what
+    // it measures; a slide still running ends first, the old places having
+    // caught where it had brought each card.
+    for (const slide of sliding.current) slide?.cancel();
     const to = slotLefts(element, slots), cards = cardPlaces(element), shifts = new Map<HTMLElement, number>();
     for (const slot of element.querySelectorAll<HTMLElement>(slots)) {
       const was = from.lefts.get(slot.dataset.playFirst ?? ''), now = to.get(slot.dataset.playFirst ?? '');
@@ -61,7 +65,7 @@ export function useSlide(scope: { readonly current: HTMLElement | null }, order:
       const dx = source.x - card.x - lane, dy = source.y - card.y;
       return source.tapped !== card.tapped || Math.abs(dx) > .5 || Math.abs(dy) > .5 ? [{ slot: card.slot, node: card.node, dx, dy, from: source.tapped, to: card.tapped }] : [];
     });
-    for (const [slot, shift] of shifts) if (shift) slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out', id: SLIDE });
+    sliding.current = [...shifts].map(([slot, shift]) => shift ? slot.animate?.([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out', id: SLIDE }) : undefined);
     for (const { slot, node, dx, dy, from: was, to: now } of turns) {
       slot.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 160, easing: 'ease-out', id: SLIDE });
       if (was !== now) node.animate?.([{ transform: `rotate(${was ? 90 : 0}deg)` }, { transform: `rotate(${now ? 90 : 0}deg)` }], { duration: 160, easing: 'ease-out', id: SLIDE });
@@ -98,7 +102,8 @@ export function useEase(target: number, edges = false): number {
 }
 
 /** Fits the rail's zone cards to their names: no card is narrower than its
- * longest name word or cost (`--game-rail-word`), and each card covered by
+ * longest name word or cost, nor the column than an emblem's longest word
+ * (`--game-rail-word`), and each card covered by
  * the next shows its whole name as a band above it (`--game-band`). The rail
  * budgets those bands (`--game-rail-bands`) at that narrowest width, where
  * names wrap most, so its cards never depend on their own size. */
@@ -110,9 +115,19 @@ export function useRailNames(rail: { readonly current: HTMLElement | null }, key
     const fit = () => {
       const names = [...box.querySelectorAll<HTMLElement>('[data-play-cascade] [data-face-name]')];
       const text = names[0]?.closest<HTMLElement>('[data-face-text]');
-      if (!ctx || !text) { box.style.removeProperty('--game-rail-word'); box.style.removeProperty('--game-rail-bands'); return; }
-      const css = getComputedStyle(text), font = getComputedStyle(names[0]!);
-      ctx.font = `${font.fontStyle} ${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+      const emblems = [...box.querySelectorAll<HTMLElement>('[data-emblem-words]')];
+      if (!ctx || (!text && !emblems.length)) { box.style.removeProperty('--game-rail-word'); box.style.removeProperty('--game-rail-bands'); return; }
+      const use = (element: HTMLElement) => {
+        const font = getComputedStyle(element);
+        ctx.font = `${font.fontStyle} ${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+        return font;
+      };
+      const widest = (elements: HTMLElement[]) => Math.ceil(Math.max(0, ...elements.flatMap((name) => (name.textContent ?? '').split(/\s+/))
+        .map((word) => ctx.measureText(word).width))) + 1;
+      // Measured first: the card names below leave their own font set.
+      const emblem = emblems.length ? (use(emblems[0]!), widest(emblems)) : 0;
+      if (!text) { box.style.setProperty('--game-rail-word', `${emblem}px`); box.style.removeProperty('--game-rail-bands'); return; }
+      const css = getComputedStyle(text), font = use(names[0]!);
       const pad = parseFloat(css.paddingInlineStart) + parseFloat(css.paddingInlineEnd);
       const line = parseFloat(font.lineHeight) || parseFloat(font.fontSize) * 1.25;
       const top = parseFloat(css.paddingBlockStart), gap = parseFloat(css.rowGap) || 0;
@@ -129,7 +144,7 @@ export function useRailNames(rail: { readonly current: HTMLElement | null }, key
         return n;
       };
       const bands = names.reduce((sum, name, i) => name.closest('[data-play-slot]')?.nextElementSibling ? sum + top + lines(words[i]!) * line + gap : sum, 0);
-      box.style.setProperty('--game-rail-word', `${inner + pad}px`);
+      box.style.setProperty('--game-rail-word', `${Math.max(inner + pad, emblem)}px`);
       box.style.setProperty('--game-rail-bands', `${Math.ceil(bands)}px`);
       for (const name of names) {
         const slot = name.closest<HTMLElement>('[data-play-slot]');

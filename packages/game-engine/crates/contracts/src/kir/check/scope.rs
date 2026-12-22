@@ -42,6 +42,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             .is_some_and(PermanentFilter::requires_creature))
     }
 
+    // CR 208.3, 301.7b: an announced Vehicle has its own printed stats.
+    pub(super) fn vehicle_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(self.permanent_target(slot)?
+            && self.env.targets[slot as usize]
+                .filter
+                .as_ref()
+                .is_some_and(PermanentFilter::requires_vehicle))
+    }
+
     // CR 109.2, 608.2b: one announced battlefield permanent, its filter
     // checked at both target boundaries.
     pub(super) fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
@@ -464,9 +473,11 @@ impl<'a, 'e> Walk<'a, 'e> {
         self.player(player)
     }
 
+    /// Whether `player` is one the trigger's event names. A scan, which knows
+    /// no event, takes every such reference.
     pub(super) fn supplies_event_player(&self, player: &PlayerExpr) -> bool {
         matches!(player, PlayerExpr::Is { who: Ref::EventPlayer { role } }
-            if self.env.event.is_some_and(|event| event_supplies(event, *role)))
+            if self.scan || self.env.event.is_some_and(|event| event_supplies(event, *role)))
     }
 
     /// Bind `var` over a body. The one scope rule for every binder: an id
@@ -486,6 +497,14 @@ impl<'a, 'e> Walk<'a, 'e> {
     pub(super) fn chosen_permanents(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
             if self.permanent_choices.iter().any(|(var, ..)| var == id))
+    }
+
+    /// CR 109.2, 608.2d, 701.15a: a pool chosen from among creatures.
+    pub(super) fn chosen_creatures(&self, what: &SetExpr) -> bool {
+        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+        if self.permanent_choices.iter().any(|(var, set, _)| {
+            var == id && matches!(set, SetExpr::Matching { filter, .. } if filter.only_creatures())
+        }))
     }
 
     /// The variable kind supplied by the enclosing binder.

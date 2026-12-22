@@ -763,10 +763,12 @@ fn committed_counter_changes(
         .map(|damage| committed_damage_placements(prior, occurrence, damage))
         .transpose()?
         .unwrap_or_default();
+    let chosen_by = counter_placement::chosen_placer(prior, proposed)?;
     let putter = match cause {
         BatchCause::Instruction { .. } if let Some(binding) = &outcome.placement_action => {
             Some(binding.participant.controller)
         }
+        BatchCause::Instruction { .. } if chosen_by.is_some() => chosen_by,
         BatchCause::Instruction { player, .. }
         | BatchCause::AbilityActivation { player, .. }
         | BatchCause::Payment { player, .. }
@@ -1372,12 +1374,7 @@ fn occurrence_actuals(
                 Facet::Counters(change) if change.current > change.previous => Some(change),
                 _ => None,
             }) {
-                Some(change) => Some(counter_placement_route(
-                    before.state.rules.active,
-                    cause,
-                    occurrence,
-                    change,
-                )?),
+                Some(change) => Some(counter_placement_route(before, cause, occurrence, change)?),
                 None => None,
             };
             Ok(Actual {
@@ -1397,7 +1394,7 @@ fn occurrence_actuals(
 }
 
 fn counter_placement_route(
-    active: Option<PlayerId>,
+    before: &RulesTxn,
     cause: &BatchCause,
     occurrence: &OccurrenceResult,
     change: &CounterChange,
@@ -1460,7 +1457,8 @@ fn counter_placement_route(
                 }
                 (Route::Instruction, binding.participant.controller)
             } else {
-                (Route::Instruction, *player)
+                let chooser = counter_placement::chosen_placer(before, &occurrence.proposed)?;
+                (Route::Instruction, chooser.unwrap_or(*player))
             }
         }
         (
@@ -1487,7 +1485,7 @@ fn counter_placement_route(
             },
         ) if *object == holder
             && change.counter == CounterKind::Lore
-            && active == Some(controller) =>
+            && before.state.rules.active == Some(controller) =>
         {
             // CR 505.4, 703.4f, 715.3c.
             (Route::MainPhaseLore, controller)

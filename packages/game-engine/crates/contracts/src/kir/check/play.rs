@@ -24,6 +24,24 @@ fn requires_instant_or_sorcery(filter: &Pred) -> bool {
     })
 }
 
+/// CR 107.3a, 601.3e, 608.2h: the quality of the spell cast reads its
+/// characteristics; a bound may be the X announced for the resolving object
+/// or a characteristic of its source.
+fn audited_quality(spell: &Pred) -> Result<(), KirError> {
+    let fixed = spell.measured(&mut |bound| match bound {
+        Amount::StatOf {
+            object: Ref::Source,
+            ..
+        } => Ok(Some(Resolved::Present(Quantity::zero()))),
+        bound if bound.is_announced_x() => Ok(Some(Resolved::Present(Quantity::zero()))),
+        _ => unaudited("resolution cast quality"),
+    })?;
+    match fixed {
+        Resolved::Present(fixed) => Walk::audited_filter(&ZoneExpr::Graveyards, &fixed),
+        Resolved::Absent(_) => unaudited("resolution cast quality"),
+    }
+}
+
 impl VerbDesc for Play {
     /// CR 400.7h, 608.2g: the spell one resolution cast put onto the stack.
     fn step(&self, verb: &Verb) -> StepFacts {
@@ -42,7 +60,11 @@ impl VerbDesc for Play {
 
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::GrantPlay { what, .. } | Verb::Play { what, .. } => walk.set(what),
+            Verb::GrantPlay { what, .. } => walk.set(what),
+            Verb::Play { what, spell, .. } => {
+                walk.set(what)?;
+                walk.pred(spell)
+            }
             Verb::AdditionalLandPlays { player, amount } => {
                 walk.player(player)?;
                 walk.amount(amount)
@@ -72,7 +94,7 @@ impl VerbDesc for Play {
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
-            // successors of an earlier step and lasts through a stated turn,
+            // successors of an earlier step, whoever owns them, and lasts through a stated turn,
             // until a stated step of the controller's, while that card
             // remains exiled, or for as long as a bound on
             // the source or its controller holds.
@@ -80,6 +102,7 @@ impl VerbDesc for Play {
                 what,
                 action,
                 cost,
+                spend,
                 until,
             } => {
                 let exile = matches!(
@@ -149,6 +172,9 @@ impl VerbDesc for Play {
                         return unaudited("flashback requires instant or sorcery cards");
                     }
                 }
+                if spend.is_some() && (!exile || matches!(until, Until::AsLongAs { .. })) {
+                    return unaudited("play permission spending");
+                }
                 if !exile && !graveyard {
                     return unaudited("play permission subject or duration");
                 }
@@ -156,15 +182,23 @@ impl VerbDesc for Play {
             }
             // CR 608.2g, 400.7: the cards are the live exiled results of an
             // earlier step, an announced target, the controller's own hand or
-            // graveyard, a linked pool or the source's linked exile; each is
-            // read as it is offered.
+            // graveyard, a linked pool, the source's linked exile or every
+            // card an enclosing inspection shows; each is read as it is
+            // offered. CR 601.3e: the quality is `spell`'s, so a zone or an
+            // inspection offers every card.
             // A cast paying its own mana cost is not executed yet; free and
             // alternative-cost casts are (CR 118.9).
             Evaluated::Play {
                 cost: PlayCost::Printed,
                 ..
             } => unaudited("resolution cast paying its mana cost"),
-            Evaluated::Play { what, .. } => {
+            // CR 305.1: a land is no spell, so its play can't ask for a quality.
+            Evaluated::Play {
+                action: PlayAction::Play,
+                spell,
+                ..
+            } if !spell.is_empty() => unaudited("resolution play quality"),
+            Evaluated::Play { what, spell, .. } => {
                 let admitted = match what {
                     SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
                     SetExpr::One {
@@ -174,15 +208,17 @@ impl VerbDesc for Play {
                     SetExpr::Matching {
                         zone: ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of },
                         filter,
-                    } => of.is_you() && Walk::audited_filter(&ZoneExpr::Graveyards, filter).is_ok(),
+                    } => of.is_you() && filter.is_empty(),
                     SetExpr::Pool { .. } | SetExpr::One { .. } => true,
                     // CR 607.2a, 406.3a-b: a linked ability plays the cards
                     // its pair exiled, face up or face down.
                     SetExpr::LinkedExile { .. } => {
                         matches!(walk.env.context, Context::Triggered | Context::Activated)
                     }
+                    SetExpr::Revealed { filter, except, .. } => {
+                        filter.is_empty() && except.is_none()
+                    }
                     SetExpr::Matching { .. }
-                    | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
                     | SetExpr::TappedFor { .. }
@@ -191,6 +227,11 @@ impl VerbDesc for Play {
                 };
                 if !admitted {
                     return unaudited("resolution cast subject");
+                }
+                // CR 701.57a, 702.85a: the pool already asks the quality the
+                // exiled card was found by.
+                if !matches!(what, SetExpr::LiveResult { filter, .. } if filter == spell) {
+                    audited_quality(spell)?;
                 }
                 Ok(Tiers::EXECUTES)
             }

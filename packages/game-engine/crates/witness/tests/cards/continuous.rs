@@ -77,6 +77,13 @@ fn continuous_layers_expiry_control_protection_and_lieutenants() {
             "kind 3=Land; no_pt 3=y",
         ),
         (
+            "a trigger animates its own Vehicle with its printed stats until end of turn (CR 301.7b)",
+            &[record!("9b0abb58-4e2c-45dc-99b1-61a4cb79354b")],
+            "0B The Fantasticar; 0H Lightning Bolt; 0B Mountain; libs Forest*6",
+            "chk no_pt 0=y; play 1 t=p1 pay=2 prio; to_choice; opt y; settle; chk has_type 0=Creature; chk pt 0=4/4; next_turn",
+            "kind 0=Artifact; no_pt 0=y",
+        ),
+        (
             "avacyn grants indestructible to other own permanents including lands",
             &[AVACYN],
             "0B Avacyn, Angel of Hope; 0H Murder; 0B Grizzly Bears; 1B Grizzly Bears; 0B Swamp*3; libs Forest*6",

@@ -617,6 +617,21 @@ fn move_event(from: Option<&ZoneExpr>, to: &ZoneExpr) -> Option<&'static str> {
     None
 }
 
+/// CR 401.7: a card's place counted from the top of a library.
+pub(in crate::engine) fn from_top(depth: u32) -> String {
+    let ordinal = match depth {
+        1 => return "on top".into(),
+        2 => "second".into(),
+        3 => "third".into(),
+        4 => "fourth".into(),
+        5 => "fifth".into(),
+        6 => "sixth".into(),
+        7 => "seventh".into(),
+        _ => format!("number {depth}"),
+    };
+    format!("{ordinal} from the top")
+}
+
 fn destination_text(to: &Destination, source: &str) -> Option<String> {
     Some(match to {
         Destination::Exile { .. } | Destination::ExileLinkedToSource { .. } => "exile it".into(),
@@ -627,6 +642,12 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
         Destination::OwnerLibraryTop => "put it on top of its owner\u{2019}s library".into(),
         Destination::OwnerLibraryBottom | Destination::OwnerLibraryBottomRandom => {
             "put it on the bottom of its owner\u{2019}s library".into()
+        }
+        Destination::OwnerLibraryNth { depth } => {
+            format!(
+                "put it into its owner\u{2019}s library {}",
+                from_top(*depth)
+            )
         }
         Destination::OwnerLibraryShuffled => "shuffle it into its owner\u{2019}s library".into(),
         Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),
@@ -649,6 +670,21 @@ fn requirement_text(
             if plural { "attack" } else { "attacks" },
             player_name(viewer, player)
         ),
+        CombatRequirement::CantAttackPlayer {
+            player,
+            planeswalkers,
+        } => {
+            let (who, theirs) = if player == viewer {
+                ("you".into(), "planeswalkers you control")
+            } else {
+                (player_name(viewer, player), "their planeswalkers")
+            };
+            if planeswalkers {
+                format!("can\u{2019}t attack {who} or {theirs}")
+            } else {
+                format!("can\u{2019}t attack {who}")
+            }
+        }
         CombatRequirement::AdditionalBlocks(n) => {
             if n == 1 {
                 "can block an additional creature each combat".into()
@@ -793,7 +829,7 @@ fn prevention_followup(
 fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
     match r {
         Ref::Source => Some(source.to_owned()),
-        Ref::Target { slot: 0 } => recipient.map(str::to_owned),
+        Ref::Target { slot: 0 } | Ref::Recipient => recipient.map(str::to_owned),
         _ => None,
     }
 }
@@ -835,6 +871,14 @@ pub(in crate::engine) fn format_condition(
                     Atom::ControlledBy { player } if filter.0.len() == 1 => {
                         let who = controller_of(player, controller)?;
                         return Some(format!("{} {obj}", controls(viewer, who)));
+                    }
+                    Atom::Counters {
+                        counter: Some(kind),
+                        cmp: Cmp::AtLeast,
+                        value,
+                    } if filter.0.len() == 1 && *value == Quantity::from(1) => {
+                        let counter = format!("{} counter", counter_kind_label(kind));
+                        return Some(format!("{obj} has {} on it", article(&counter)));
                     }
                     _ => return None,
                 }
@@ -1541,6 +1585,7 @@ where
                     EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral)
                 }
                 CombatRequirement::CantAttack
+                | CombatRequirement::CantAttackPlayer { .. }
                 | CombatRequirement::CantBlock
                 | CombatRequirement::CantAttackOrBlock => {
                     EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)

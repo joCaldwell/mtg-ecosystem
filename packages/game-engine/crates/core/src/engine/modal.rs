@@ -324,8 +324,9 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         None,
         &lock,
     )?;
+    let spend = txn.permission_spend(entry.play_permission.as_ref());
     txn.chosen_cost_funding(
-        &mana,
+        &mtg_contracts::mana_spend::payable(&mana, spend),
         ChosenFunding {
             player: entry.controller,
             use_on: txn.announced_mana_use(entry)?,
@@ -593,7 +594,7 @@ fn bind_modes(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
     if program.targets.is_empty() {
         txn.continue_activation_after_targets(cast)
     } else {
-        txn.rules_mut().frame = stack_costs::target_frame(program, cast)?;
+        txn.rules_mut().frame = stack_costs::target_frame(txn, cast)?;
         Ok(())
     }
 }
@@ -611,11 +612,7 @@ fn bind_trigger_modes(
         );
     }
     if !txn.program()?.targets.is_empty() {
-        txn.rules_mut().frame = Frame::TriggerTargets {
-            placement,
-            stack_id,
-        };
-        return Ok(());
+        return txn.begin_trigger_targets(placement, stack_id);
     }
     let top = txn
         .rules_mut()
@@ -695,7 +692,11 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
                 .as_ref()
                 .map(|range| (modal, mask, range))
         })
-        .filter(|_| entry.kind.is_spell() && !txn.is_spell_copy(entry));
+        // CR 700.2g: a copy of a spell or trigger keeps its modes and chose none.
+        .filter(|_| match entry.kind {
+            StackKind::Triggered { .. } => entry.copy_of.is_none(),
+            _ => entry.kind.is_spell() && !txn.is_spell_copy(entry),
+        });
     match (conditional, entry.mode_condition.as_ref()) {
         (None, None) => Ok(()),
         (Some((modal, mask, range)), Some(evidence)) => {

@@ -56,7 +56,7 @@ impl VerbDesc for Library {
                 walk.player(player)?;
                 walk.pred(&search.filter)?;
                 walk.amount(&search.maximum)?;
-                walk.destination(&search.to)
+                walk.search_destination(search)
             }
             Verb::Shuffle { player } => walk.player(player),
             _ => foreign(verb),

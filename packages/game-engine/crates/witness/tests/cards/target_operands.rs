@@ -56,6 +56,13 @@ fn target_operands_and_independent_domains() {
             "zone 4=G1; zone 5=G0",
         ),
         (
+            "CR 601.2c: X = 0 takes no targets, so payment is asked next",
+            &[BY_FORCE],
+            "empty; 0H By Force; 0B Mountain; 1B Sol Ring",
+            "cast 0; x 0; req; chk reason=0:Mana; recover; pay 1; settle",
+            "zone 0=G0; zone 2=B",
+        ),
+        (
             "a target's mana value must equal the announced X",
             &[record!("b1f2b26c-91b2-4f3c-9f48-6429ec3fde48")],
             "empty; 0H Repeal; 0B Island*3; 1B Grizzly Bears; 1B Sol Ring; libs Island*2",

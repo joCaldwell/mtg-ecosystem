@@ -5,9 +5,9 @@ impl Walk<'_, '_> {
     /// CR 608.2h: when scanning, the references a history query reads
     /// ([`member_amount`]): "you" for an actor or defender that is the
     /// controller or their opponents and for "during your turn", the event's
-    /// caster for the event player, and an object an appearance names
-    /// ("other than this spell"). Any player and the counted candidate's
-    /// controller are no fixed reference.
+    /// caster for the event player, an object an appearance names ("other
+    /// than this spell") and the source whose own cast a window names. Any
+    /// player and the counted candidate's controller are no fixed reference.
     pub(super) fn history_reads(&mut self, query: &HistoryQuery) {
         fn named(pred: &Pred, out: &mut BTreeSet<Ref>) {
             for atom in &pred.0 {
@@ -28,6 +28,12 @@ impl Walk<'_, '_> {
         let you = Ref::Controller {
             role: self.env.context.controller_role(),
         };
+        if matches!(
+            query.window,
+            HistoryWindow::CommittedCast | HistoryWindow::CastInProgress
+        ) {
+            self.reads.insert(Ref::Source);
+        }
         let mut players = vec![query.player];
         let mut preds = Vec::new();
         match &query.event {
@@ -180,6 +186,7 @@ impl Walk<'_, '_> {
             Cond::Exists { set } => self.set(set),
             // CR 726.3: "you" or a domain; [`crate::kir::check_cond`] admits the
             // players, and the holder is read from the game state.
+            Cond::Designated { players, .. } if self.scan => self.player(players),
             Cond::Designated { .. } => Ok(()),
             // CR 118.12: [`crate::kir::check_cond`] asks the scope for the step.
             Cond::Decision { step, .. } => {
@@ -192,11 +199,12 @@ impl Walk<'_, '_> {
             Cond::All { conditions } => conditions
                 .iter()
                 .try_for_each(|c| self.condition_operands(c)),
-            Cond::Satisfies { object, .. } => {
+            Cond::Satisfies { object, filter } => {
                 self.expect(object, &[RefKind::Object], "condition object")?;
-                if !self.scan {
-                    self.out.tiers = Tiers::EXECUTES;
+                if self.scan {
+                    return self.pred(filter);
                 }
+                self.out.tiers = Tiers::EXECUTES;
                 Ok(())
             }
             Cond::Among { player, players } => {
@@ -214,6 +222,16 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 checked
             }
+            // CR 508.3d: [`crate::kir::check_cond`] asks the scope.
+            Cond::DeclaredAttackers { .. } => {
+                self.reads_declaration = true;
+                Ok(())
+            }
+            // Your life total is always readable.
+            Cond::Measured {
+                measure: crate::kir::Measure::LifeAboveStarting {},
+                ..
+            } => Ok(()),
             // No resolving reader: a scan stops here, as the check rejects.
             Cond::Measured { .. } => {
                 if self.scan {
@@ -410,5 +428,12 @@ impl ResolutionScope for Walk<'_, '_> {
             Some(Some(guarded)) => Ok(*guarded),
             _ => scope("decision step does not precede its reader"),
         }
+    }
+
+    /// CR 603.4, 603.7: a delayed or reflexive ability has its own event.
+    fn whole_declaration(&self) -> bool {
+        self.env.context == Context::Triggered
+            && !self.nested_trigger
+            && (self.env.event).is_some_and(EventPattern::is_whole_declaration)
     }
 }

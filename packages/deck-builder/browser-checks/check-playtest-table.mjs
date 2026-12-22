@@ -213,8 +213,78 @@ try {
     assert.ok(await section.getByText("Nothing on the stack").isVisible(), "the stack closed itself");
   }
 
+  // ---- 5. Play on with rules: closing it changes nothing; a refusal is fixed by its row, then the same table starts a game ----
+  {
+    const hand = await setupLanes(1, 3);
+    await act({ type: "opponents", count: 1 });
+    for (const name of ["hexproof", "shroud"]) await act({ type: "toggle-keyword", name, seat: 0 });
+    const [stray] = view.session.frame.zones.battlefield, game = "b".repeat(32), sent = { boards: [], launch: null };
+    const refused = (board) => {
+      const refusals = [...(board.battlefield.some((c) => c.handle === stray) ? [{ at: { card: stray }, code: "zone_not_allowed" }] : []),
+        ...board.seats[0].playing.unexplained.map((fact) => ({ at: { player: 0 }, code: { unexplained: { fact } } }))];
+      return refusals.length ? { state: "refused", refusals } : { state: "supported", launch_ready: true };
+    };
+    await page.route("**/api/games/board/check", (route) => {
+      const { board } = route.request().postDataJSON();
+      sent.boards.push(board);
+      return route.fulfill({ json: { admission: refused(board) } });
+    });
+    await page.route("**/api/games", (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: { games: [] } });
+      sent.launch = route.request().postDataJSON();
+      return route.fulfill({ json: { admission: refused(sent.launch.board), game: { id: game, state: "active", deck: { deck_id: DECK, revision: 1 }, bots: null } } });
+    });
+    await page.route(`**/api/games/${game}/**`, (route) => route.fulfill({ status: 503, json: { error: "No host" } }));
+    await openTable();
+    const panel = page.getByRole("complementary", { name: "Play on with rules" }), start = panel.getByRole("button", { name: "Start game" });
+    const openPanel = async () => {
+      await page.getByRole("button", { name: "Game", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Play on with rules…" }).click();
+    };
+    const before = await api("GET");
+    await openPanel();
+    const fix = panel.getByRole("button", { name: "Move to graveyard" });
+    await fix.waitFor();
+    assert.equal(await start.count(), 0, "a table to fix can't start");
+    await panel.getByRole("combobox", { name: "Lands played this turn" }).click();
+    await page.getByRole("option", { name: "1", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector("[aria-label='Lands played this turn']")?.textContent.includes("1"));
+    await panel.getByRole("button", { name: "Close" }).click();
+    await panel.waitFor({ state: "detached" });
+    assert.deepEqual(await api("GET"), before, "closing the panel changes nothing");
+    await openPanel();
+    // The board sends one fact for both keywords: the row still moves on to the second.
+    for (const button of [panel.getByRole("button", { name: "Clear hexproof" }), panel.getByRole("button", { name: "Clear shroud" }), fix]) {
+      const fixed = savedAction(page);
+      await button.click();
+      await fixed;
+    }
+    await page.evaluate(async () => {
+      const read = async (path, init) => (await fetch(path, init)).json();
+      const [card] = await read("/api/search?identity=off&q=" + encodeURIComponent('!"Keruga, the Macrosage"')), decks = await read("/api/decks");
+      const { id } = (decks.decks ?? decks).find((deck) => deck.name === "Kinnan Midrange");
+      await read(`/api/decks/${id}/cards`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ oracle_id: card.oracle_id, role: "companion" }) });
+    });
+    await panel.getByRole("combobox", { name: "Opponent 1 plays" }).click();
+    await page.getByRole("option", { name: "Choose a deck…" }).click();
+    const decks = page.getByRole("dialog");
+    await decks.getByRole("combobox").click();
+    await page.getByRole("option", { name: "Kinnan Midrange" }).click();
+    await decks.getByRole("button", { name: "Deal" }).click();
+    await panel.getByText("Bot, keeps 40 life and board").waitFor();
+    await panel.getByText("Plays without its companion, Keruga, the Macrosage").waitFor();
+    await start.and(page.locator(":enabled")).click();
+    await page.waitForURL(`**/play/games/${game}`);
+    const { board, opponents, deck_id } = sent.launch;
+    assert.deepEqual([deck_id, opponents, board.seats[2], board.lands_played], [DECK, ["bot", "passive", "passive"], "unused", 0]);
+    assert.equal(board.seats[1].playing.hand.length, 7);
+    assert.ok(board.seats[1].playing.library.length > 0);
+    assert.deepEqual([board.seats[0].playing.hand.map((c) => c.handle).sort(), board.seats[0].playing.graveyard.map((c) => c.handle)], [[...hand].sort(), [stray]]);
+    assert.deepEqual((await api("GET")).session.frame.zones.graveyard, [stray], "the playtest stays as it was");
+  }
+
   assert.deepEqual(errors, []);
-  console.log("PASS: playtest table (counters, library look, crowded board, drops, the stack).");
+  console.log("PASS: playtest table (counters, library look, crowded board, drops, the stack, play on with rules).");
 } finally {
   await closeBrowser(browser);
 }

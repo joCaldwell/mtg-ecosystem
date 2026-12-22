@@ -333,7 +333,7 @@ impl RulesTxn {
         };
         let mut game = Self {
             opening_library_sizes,
-            card_index: Self::card_index(&prepared.catalog, &state.rules.cards),
+            card_index: Self::card_index(&prepared, &state.rules.cards),
             prepared,
             sampled_history_origin: None,
             state,
@@ -424,6 +424,12 @@ impl RulesTxn {
             .players
             .get(player.0 as usize)
             .map(|p| p.mana.get(&color).cloned().unwrap_or_default())
+    }
+    /// CR 608.2d: whether an instruction of a resolving spell or stack
+    /// ability asks the pending question, rather than a mana ability
+    /// (CR 605.3b) or a payment.
+    pub fn instruction_asks(&self) -> bool {
+        matches!(self.state.rules.frame, Frame::Kernel { .. })
     }
     pub fn characteristics(&self, object: ObjectId) -> Result<Characteristics, String> {
         self.characteristics_with_sources(object, None)

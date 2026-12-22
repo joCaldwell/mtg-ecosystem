@@ -272,9 +272,9 @@ ok|{"if":{"condition":{"cond":"not","condition":{"cond":"among","player":{"playe
 scope|{"do":{"verb":"gain_life","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":3}},"players":$YS}}},"amount":{"amount":"fixed","value":"1"}}}
 condition:negated_absent|{"if":{"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":{"player":"is","who":{"ref":"target","slot":0}}}},"then":$G1S}}
 ua|{"do":{"verb":"gain_life","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":2}},"players":{"player":"where","players":{"player":"each_player"},"var":3,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":3}},"players":$YS}}}}}},"amount":{"amount":"fixed","value":"1"}}}
-ok|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1,"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
-ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1,"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":4,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
-ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":1},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
+ok|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":{"amount":"fixed","value":"1"},"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
+ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":{"amount":"fixed","value":"1"},"until":{"filter":[{"atom":"type","kind":"land"}],"found":4}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":4,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
+ua|{"inspect":{"var":3,"viewer":$YS,"source":{"from":"library_top","player":$OS,"count":{"amount":"fixed","value":"1"}},"visibility":"public","body":{"seq":[{"do":{"verb":"move","what":{"set":"revealed","var":3,"filter":[]},"to":{"to":"owner_graveyard"}}}]}}}
 type|{"do":{"verb":"gain_life","player":{"player":"opponents_of","of":{"player":"each_player"}},"amount":{"amount":"fixed","value":"1"}}}
 ua|{"if":{"condition":{"cond":"among","player":$YS,"players":{"player":"is","who":{"ref":"active_player"}}},"then":$G1S}}
 ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"life_of","player":{"player":"where","players":{"player":"each_player"},"var":2,"condition":{"cond":"not","condition":{"cond":"among","player":{"player":"is","who":{"ref":"bound_var","id":2}},"players":$YS}}}}}}
@@ -486,6 +486,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         fn decision(&self, _: u32) -> Result<bool, KirError> {
             self.object(&Ref::Source, &Pred::default()).map(|()| false)
         }
+        fn whole_declaration(&self) -> bool {
+            self.0
+        }
     }
     let (upkeep, open_s, closed_s) = (EventPattern::your_upkeep(), Scope(true), Scope(false));
     let own =
@@ -508,9 +511,9 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
     for l in lines(
         r#"
 ok|act,trig|{"cond":"compare","left":{"amount":"history","query":{"window":"turn","player":"controller","event":{"event":"life","gain":true},"aggregate":{"aggregate":"sum","field":{"field":"amount"}}}},"cmp":"at_least","right":{"amount":"fixed","value":"1"}}
-ok|act|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
+ok|act,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"4294967296"}
 err|act,trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"0"}
-err|trig,open|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
+err|trig|{"cond":"measured","measure":{"measure":"life_above_starting"},"cmp":"at_least","value":"7"}
 ok|trig,cast|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[]}}
 err|trig|{"cond":"exists","set":{"set":"matching","zone":{"zone":"hand","of":$YT},"filter":[{"atom":"token"}]}}
 ok|trig|{"cond":"satisfies","object":{"ref":"source"},"filter":[{"atom":"tapped"}]}
@@ -524,6 +527,8 @@ err|dur|{"cond":"exists","set":{"set":"matching","zone":{"zone":"graveyard","of"
 ok|open|{"cond":"all","conditions":[{"cond":"exists","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},{"cond":"satisfies","object":{"ref":"target","slot":0},"filter":$C}]}
 ok|open|{"cond":"decision","step":0,"is":"accepted"}
 err|closed,stat,ent,dur|{"cond":"decision","step":0,"is":"accepted"}
+ok|open|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
+err|closed,trig,cast,act,stat,ent,dur|{"cond":"declared_attackers","defender":{"player":{"test":"player","who":$YS}},"read":"current","cmp":"at_least","count":2}
 err|open|{"cond":"among","player":{"player":"is","who":{"ref":"active_player"}},"players":$YS}
 err|open|{"cond":"all","conditions":[]}
 "#,

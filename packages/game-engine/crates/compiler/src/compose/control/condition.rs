@@ -733,7 +733,8 @@ pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool
         | Cond::Exists { .. }
         | Cond::Designated { .. }
         | Cond::Measured { .. }
-        | Cond::Decision { .. } => false,
+        | Cond::Decision { .. }
+        | Cond::DeclaredAttackers { .. } => false,
     }
 }
 
@@ -770,6 +771,7 @@ fn moved_to_hidden(nodes: &[Node], slot: u32) -> bool {
                     to: kir::Destination::OwnerHand
                         | kir::Destination::OwnerLibraryTop
                         | kir::Destination::OwnerLibraryBottom
+                        | kir::Destination::OwnerLibraryNth { .. }
                         | kir::Destination::OwnerLibraryBottomRandom
                         | kir::Destination::OwnerLibraryShuffled,
                 },

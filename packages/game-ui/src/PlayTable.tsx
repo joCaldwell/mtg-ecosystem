@@ -146,7 +146,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { layout, overlayRef, box, tableWidth, prompted, promptRef, band, promptRow, revealRoom, setRevealRoom, setNoticeRoom, noticeRow } = useTableLayout({
     root, overlay: Boolean(overlay), onOverlayDismiss, opening, prompt: Boolean(prompt), revealShown,
   });
-  const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, plain, sizing } = useTableSeats({
+  const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, fitted, plain, sizing } = useTableSeats({
     model, view, adapter, settings, access, cards, selected, focusId, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
@@ -162,7 +162,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   const board = shownSeat?.seat, zones = board?.zones ?? model.player.zones, piles = board?.piles ?? model.piles;
   const railRef = useRef<HTMLElement>(null);
-  useRailNames(railRef, zones.map((zone) => zone.cards.map((card) => `${card.id}:${card.face.name}`).join(',')).join('|'));
+  useRailNames(railRef, zones.map((zone) => [...zone.cards.map((card) => `${card.id}:${card.face.name}`), ...(zone.emblems ?? []).map((emblem) => `${emblem.name}:${emblem.text}`)].join(',')).join('|'));
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield, stack = model.stack;
@@ -178,7 +178,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     setShown(null);
   }, [covered]);
   const counterCard = counters ? cards.get(counters.id) : undefined;
-  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
+  const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} fitted={opening ? undefined : fitted} />;
   return <PlayContext.Provider value={context}>
     <div ref={root} tabIndex={-1} className={`${surface.surface} ${styles.table}`} role="region" aria-label={label} data-play-table=""
       data-dragging={dragging ? '' : undefined} data-drawer={aside || undefined} data-highlight={highlight ? '' : undefined}
@@ -241,7 +241,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       </div>
       <PlayTableDrawer root={root} asideRef={asideRef} aside={aside} opened={opened} listed={listed} listId={listId} fitHand={fit?.hand ?? null}
         opening={opening} stackOrder={stackOrder} stackDots={stackDots} stackAction={stackAction} pointed={pointed} setPointed={setPointed} closeList={closeList} />
-      <PlayTablePopups tip={tip} tipEffects={tipEffects} tipRef={tipRef} tipBox={tipBox} live={live} dock={dock}
+      <PlayTablePopups tip={tip} tipEffects={tipEffects} tipRef={tipRef} tipBox={tipBox} live={live} covered={shown?.covered} dock={dock}
         overlayPlacement={overlayPlacement} onOverlayDismiss={onOverlayDismiss} dragging={dragging} menu={menu} menuLabel={menuLabel}
         menuItems={menuItems} pendingCounters={pendingCounters} openCounters={openCounters} refocus={refocus} setMenu={setMenu}
         counters={counters} counterCard={counterCard} setCounters={setCounters} adapter={adapter} model={model}

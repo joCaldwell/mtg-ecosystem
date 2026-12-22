@@ -213,7 +213,22 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
     let phrase: &[&str] = match who {
         You(_) => &["you"],
         EachPlayer(_) => &["each", "player"],
-        EachOpponent(_) => &["each", "opponent"],
+        EachOpponent(_) => {
+            return matches!(
+                head,
+                ["each", "opponent"] | ["each", "of", "your", "opponents"]
+            );
+        }
+        // CR 102.3: "each of that player's opponents", by the printed
+        // possessive of the one player they oppose.
+        EachOpponentOf(player) => {
+            let ["each", "of", inner @ .., last, "opponents"] = head else {
+                return false;
+            };
+            return last
+                .strip_suffix("'s")
+                .is_some_and(|last| explicit_recipient(&player.of, &[inner, &[last]].concat()));
+        }
         TargetPlayer(player) => {
             return target_recipient(head, player.count.as_deref(), "player", "players");
         }
@@ -233,7 +248,9 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
             return explicit_recipient(first, &head[..and])
                 && explicit_recipient(second, &head[and + 1..]);
         }
-        ThatPlayer(_) => &["that", "player"],
+        // CR 102.2-102.3: an opponent named again is "that opponent".
+        ThatPlayer(_) => return matches!(head, ["that", "player" | "opponent"]),
+        AttackingPlayer(_) => return matches!(head, ["that" | "the", "attacking", "player"]),
         They(_) => &["they"],
         DefendingPlayer(_) => &["defending", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
@@ -343,6 +360,17 @@ fn related_recipient(head: &[&str], role: &str, of: &ast::ObjectRef) -> bool {
                 Some([kind]) => noun.strip_suffix("'s") == Some(kind.as_str()),
                 _ => false,
             }
+        }
+        // CR 115.1, 608.2c: "the owner of target ..." names one player by
+        // the announced object. Only one plain noun phrase may stand between
+        // the target and the predicate it governs.
+        (["the", actual, "of", "target", noun @ ..], ast::ObjectRef::Target(target)) => {
+            *actual == role
+                && matches!(&*target.count, ast::Amount::Fixed(count) if count.value == 1)
+                && !noun.is_empty()
+                && !noun
+                    .iter()
+                    .any(|word| matches!(*word, "," | "and" | "or" | "and/or" | "then" | "target"))
         }
         _ => false,
     }
@@ -601,6 +629,7 @@ fn imperative_prefix(words: &[&str]) -> bool {
                 | "sacrifice"
                 | "scry"
                 | "search"
+                | "shuffle"
                 | "surveil"
                 | "tap"
                 | "untap",
@@ -621,6 +650,19 @@ fn preceding_predicate(words: &[&str]) -> bool {
         })
 }
 
+/// CR 608.2c: a leading explicit subject governs the next predicate even
+/// when its own first predicate is outside the count families.
+fn leading_subject(who: &ast::PlayerRef, prior: &[&str]) -> bool {
+    let governs = |length: usize| {
+        explicit_recipient(who, &prior[..length]) && preceding_predicate(&prior[length..=length])
+    };
+    // The target phrase ends at the first predicate after it.
+    let target = matches!(prior, ["the", _, "of", "target", ..])
+        .then(|| (4..prior.len()).find(|at| preceding_predicate(&prior[*at..=*at])))
+        .flatten();
+    (1..prior.len().min(4)).any(governs) || target.is_some_and(governs)
+}
+
 fn proves_recipient(
     action: &Action<'_>,
     head: &[&str],
@@ -639,7 +681,8 @@ fn proves_recipient(
         .iter()
         .rposition(|word| matches!(*word, "," | "and" | "then"));
     let (prior, subject) = separator.map_or((&[][..], head), |i| (&head[..i], &head[i + 1..]));
-    if !conjunction(head) && previous.is_none() && !preceding_predicate(prior) {
+    let leading = previous.is_none() && leading_subject(action.who, prior);
+    if !conjunction(head) && previous.is_none() && !leading && !preceding_predicate(prior) {
         return false;
     }
     if explicit_recipient(action.who, subject) {
@@ -653,12 +696,7 @@ fn proves_recipient(
         None if imperative && matches!(action.who, ast::PlayerRef::You(_)) => {
             conjunction(head) || imperative_prefix(prior)
         }
-        // A leading explicit subject can govern the next predicate even
-        // when the first predicate is outside the count families.
-        None => (1..prior.len().min(4)).any(|length| {
-            explicit_recipient(action.who, &prior[..length])
-                && preceding_predicate(&prior[length..length + 1])
-        }),
+        None => leading,
     }
 }
 

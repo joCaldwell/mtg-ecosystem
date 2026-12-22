@@ -130,6 +130,19 @@ impl RulesTxn {
     pub(in crate::engine) fn target_decision(&self) -> Result<Decision<Rules>, String> {
         target_decision(self)
     }
+
+    /// CR 601.2c: the fewest and most targets `entry` may announce for its
+    /// counted occurrence among `eligible` ones. Once announced, the number
+    /// never changes.
+    #[inline]
+    pub(in crate::engine) fn announced_target_bounds(
+        &self,
+        entry: &StackInstance,
+        program: &SpellProgram,
+        eligible: u32,
+    ) -> Result<(u32, u32), String> {
+        announced_target_bounds(self, entry, program, eligible)
+    }
 }
 
 fn decision(
@@ -170,15 +183,13 @@ fn public_candidate_order(
     // These choices already present the sequence of cards the viewer
     // looked at (CR 701.20e, 701.22a, 701.25a). Searching a library
     // does not grant that positional information (CR 701.23a).
-    // Ordering cards from hand also uses OrderLibraryTop. In that
-    // case present the usual viewer-handle order, never physical IDs.
+    // Ordering cards that enter the library from another zone uses the
+    // same reasons. In that case present the usual viewer-handle order,
+    // never physical IDs.
     if matches!(
         reason,
-        Reason::ChooseInspected
-            | Reason::SeparatePiles
-            | Reason::LibraryPartition { .. }
-            | Reason::OrderLibraryBottom
-    ) || (matches!(reason, Reason::OrderLibraryTop)
+        Reason::ChooseInspected | Reason::SeparatePiles | Reason::LibraryPartition { .. }
+    ) || (matches!(reason, Reason::OrderLibraryTop | Reason::OrderLibraryBottom)
         && candidates.iter().filter_map(object).all(|id| {
             txn.current(id)
                 .is_ok_and(|o| matches!(o.zone, Zone::Library { .. }))
@@ -392,6 +403,7 @@ fn public_candidate_order(
         Shape::Pay {
             anchor,
             cost,
+            tap_cost,
             life,
             pool,
             step:
@@ -416,6 +428,7 @@ fn public_candidate_order(
             Shape::Pay {
                 anchor,
                 cost,
+                tap_cost,
                 life,
                 pool,
                 step: PayStep::Produce {
@@ -596,10 +609,13 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        // CR 723.3c: only prepare copies can be cast from exile by a
-        // different player after control of the prepared permanent changes.
+        // CR 723.3c, 611.2a, 716.3d: only a prepare copy, a resolved
+        // permission or an Adventure's exile lets a player use an exiled
+        // card another player owns.
         let exile = obj.zone == Zone::Exile
             && (txn.card_owner(id.card) == Some(player)
+                || !txn.state.rules.effects.is_empty()
+                || obj.exile_permission.is_some_and(|p| p.player == player)
                 || (has_tokens
                     && txn
                         .state
@@ -825,6 +841,7 @@ fn payment_decision(
 ) -> Result<Decision<Rules>, String> {
     let use_on = payments::payment_use(txn)?;
     let pool = txn.mana_payment_pool(player, use_on.clone())?;
+    let mut tap_cost = None;
     let (reason, step, candidates) = if produce {
         let mut candidates = txn.beginning_candidates(player, false)?;
         let mut plain = true;
@@ -851,7 +868,11 @@ fn payment_decision(
             && cast.origin.is_spell()
         {
             let staged = cast.tap_payment.as_deref().unwrap_or_default();
-            let eligible = txn.tap_payment_candidates(txn.top()?)?;
+            let entry = txn.top()?;
+            let eligible = txn.tap_payment_candidates(entry)?;
+            // CR 609.4b, 702.51a: only mana is spent as though of another
+            // kind, so taps still pay the symbols the spell owes.
+            tap_cost = Some(txn.mana_owed(entry, cast)?).filter(|owed| *owed != cost);
             // Use local indices until the full-cost domains have excluded
             // impossible payers. Each staged object still gets just one row.
             for (candidate, (_, pays)) in eligible.iter().enumerate() {
@@ -870,7 +891,7 @@ fn payment_decision(
                     pay: Some(pay),
                 });
             }
-            TapPayer::retain_payable(&mut tap_payers, &cost, &tapped)?;
+            TapPayer::retain_payable(&mut tap_payers, tap_cost.as_ref().unwrap_or(&cost), &tapped)?;
             tap_payers.retain(|p| !p.pays.is_empty());
             let mut indices = vec![None; eligible.len()];
             let mut candidate = |index: u32| {
@@ -916,6 +937,7 @@ fn payment_decision(
         Shape::Pay {
             anchor,
             cost,
+            tap_cost,
             life,
             pool,
             step,
@@ -966,6 +988,27 @@ fn hybrid_pick(
             rules: vec![],
         },
     ))
+}
+fn announced_target_bounds(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    program: &SpellProgram,
+    eligible: u32,
+) -> Result<(u32, u32), String> {
+    let variable = program.variable_target_count();
+    let announced = match variable {
+        Some(_) => txn.announced_x(entry)?,
+        None => None,
+    };
+    let (min, max) = program
+        .target_count_bounds(eligible, announced.as_ref())
+        .ok_or("invalid X target count")?;
+    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) = variable else {
+        return Ok((min, max));
+    };
+    let count = txn.announcement_amount(entry, count)?;
+    let count = (count.to_u32()).unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
+    Ok((min, max.min(count)))
 }
 fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
@@ -1079,25 +1122,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         // announces one object, or none when optional.
         let (min, max) = if grouped || program.variable_target_count().is_some() {
             let eligible = u32::try_from(candidates.len()).map_err(|_| "target choice limit")?;
-            let announced = match program.variable_target_count() {
-                Some(_) => txn.announced_x(entry)?,
-                None => None,
-            };
-            let (min, max) = program
-                .target_count_bounds(eligible, announced.as_ref())
-                .ok_or("invalid X target count")?;
-            // CR 601.2c: once announced, the number never changes.
-            match program.variable_target_count() {
-                Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) => {
-                    let count = txn.announcement_amount(entry, count)?;
-                    let count =
-                        count
-                            .to_u32()
-                            .unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
-                    (min, max.min(count))
-                }
-                _ => (min, max),
-            }
+            announced_target_bounds(txn, entry, program, eligible)?
         } else {
             (u32::from(!spec.announcement.optional), 1)
         };

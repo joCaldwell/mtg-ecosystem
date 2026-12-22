@@ -118,6 +118,13 @@ fn tap_payment_plan<'a>(
     )
 }
 
+/// How many mana symbols a cost holds, generic included.
+fn symbols(cost: &ManaCost) -> Quantity {
+    let mut count = cost.generic.clone();
+    count.add(&(cost.colored.len() as i64).into());
+    count
+}
+
 fn delve_mana_due(
     mut cost: ManaCost,
     view: &mtg_core::PermittedView,
@@ -222,6 +229,9 @@ struct PaymentAttempt {
     announced_cost: Option<ManaCost>,
     turn: u64,
     failed: [Vec<PaymentAction>; 4],
+    /// CR 734.1: casts chosen from a resolving instruction this turn. The
+    /// same one is offered again only once it was reversed.
+    resolution_casts: Vec<Action<Viewer>>,
 }
 impl PaymentAttempt {
     fn next_priority(&mut self, view: &mtg_core::PermittedView) {
@@ -232,7 +242,13 @@ impl PaymentAttempt {
         if self.turn != view.turn.number {
             self.turn = view.turn.number;
             self.failed.iter_mut().for_each(Vec::clear);
+            self.resolution_casts.clear();
         }
+    }
+
+    /// Whether a resolving instruction's cast has not been tried this turn.
+    fn untried(&self, candidate: &Candidate<Viewer>) -> bool {
+        !matches!(candidate, Candidate::Action { action } if self.resolution_casts.contains(action))
     }
 
     fn abandoned(&mut self, player: PlayerId) {
@@ -500,18 +516,28 @@ impl Strategy<'_> {
             // A filtered discard can avoid the larger default discard.
             (Reason::OptionalEffect, Shape::Pick { slots, .. })
                 if slots.first().is_some_and(|slot| {
-                    slot.allowed
-                        .iter()
-                        .any(|i| d.candidate(*i).is_ok_and(optional_object))
+                    slot.allowed.iter().any(|i| {
+                        d.candidate(*i).is_ok_and(|candidate| {
+                            optional_object(candidate) && self.memory.payment.untried(candidate)
+                        })
+                    })
                 }) =>
             {
                 let index = slots[0]
                     .allowed
                     .iter()
                     .copied()
-                    .find(|i| d.candidate(*i).is_ok_and(optional_object))
+                    .find(|i| {
+                        d.candidate(*i).is_ok_and(|candidate| {
+                            optional_object(candidate) && self.memory.payment.untried(candidate)
+                        })
+                    })
                     .ok_or("missing optional object")?;
-                d.pick_one(d.candidate(index)?)?
+                let chosen = d.candidate(index)?;
+                if let Candidate::Action { action } = chosen {
+                    self.memory.payment.resolution_casts.push(action.clone());
+                }
+                d.pick_one(chosen)?
             }
             (Reason::OptionalEffect, _)
                 if d.candidates
@@ -776,6 +802,7 @@ impl Strategy<'_> {
                 },
                 Shape::Pay {
                     cost,
+                    tap_cost,
                     step:
                         PayStep::Produce {
                             tap_payers, tapped, ..
@@ -799,16 +826,27 @@ impl Strategy<'_> {
                         _ => None,
                     })
                     .collect();
+                let owed = tap_cost.as_ref().unwrap_or(cost);
                 let (due, reserved) = if !staged.is_empty() {
-                    (cost.clone(), staged.clone())
+                    (owed.clone(), staged.clone())
                 } else if spell.is_some_and(|d| d.convoke) {
-                    tap_payment_plan(v, cost, CardKind::Creature)
+                    tap_payment_plan(v, owed, CardKind::Creature)
                 } else if spell.is_some_and(|d| d.improvise) {
-                    tap_payment_plan(v, cost, CardKind::Artifact)
+                    tap_payment_plan(v, owed, CardKind::Artifact)
                 } else if spell.is_some_and(|d| d.delve) {
-                    (delve_mana_due(cost.clone(), v, None), vec![])
+                    (delve_mana_due(owed.clone(), v, None), vec![])
                 } else {
-                    (cost.clone(), vec![])
+                    (owed.clone(), vec![])
+                };
+                // CR 609.4b: taps and delve pay the owed symbols; mana pays
+                // `cost`, which is as large.
+                let due = if tap_cost.is_some() {
+                    let mut left = cost.clone();
+                    left.generic.subtract(&symbols(owed));
+                    left.generic.add(&symbols(&due));
+                    left
+                } else {
+                    due
                 };
                 let payable = if spell.is_some_and(|d| d.convoke || d.delve || d.improvise)
                     && let Some(game) = game

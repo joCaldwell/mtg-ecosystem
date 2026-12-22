@@ -12,11 +12,12 @@ import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
 import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
 import {
-  PLAYER_SEAT, activeSide, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
+  PLAYER_SEAT, activeSide, buildModel, cardMaker, openingOf, opponentsOf, ownedIds, playsDeck, publicNames, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
 import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
 import { logCard, PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
+import { PlaytestRules } from "./PlaytestRules.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
 import { RollTray, type TableRoll } from "./RollTray.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
@@ -87,6 +88,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [drawn, setDrawn] = useState<string[]>([]),
     // The side drawer: notes or the log, or closed.
     [drawer, setDrawer] = useState<TableDrawer | null>(null),
+    // The number each card to fix wears while the rules panel is open.
+    [fixes, setFixes] = useState<ReadonlyMap<string, number>>(new Map()),
     // The Effects line the table lights, and the cards or seat an effect is being added to.
     [lit, setLit] = useState<string | null>(null),
     [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
@@ -109,7 +112,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     [pickState, setPick] = useState<PlaytestPick | null>(null),
     // The permanent whose mana chooser is open.
     [manaFor, setManaFor] = useState<string | null>(null),
-    // Its combination being split: the count, the cost and each colour's share so far.
+    // A permanent about to merge, and the one it merges with: over or under?
+    [mergeAsk, setMerging] = useState<{ id: string; into: string } | null>(null),
+    // The mana combination being split: the count, the cost and each colour's share so far.
     [combining, setCombining] = useState<{ total: number; cost: string; counts: number[] } | null>(null);
   // A focused seat that plays a deck shows its own side: its hand, piles and
   // panel in place of yours (you play every seat). A focused board-only seat
@@ -235,9 +240,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, []);
 
   // The selection is what the shown side can act on: the shared zones and its
-  // own cards, never a hand or pile of a seat no longer shown.
+  // own cards, never a hand or pile of a seat no longer shown, nor a card merged under another.
   const selectedIds = c.ui.selected.filter((id) =>
-    !!f.objects[id] && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
+    !!f.objects[id] && !f.zones.battlefield.some((top) => f.objects[top]!.covered?.includes(id)) && (f.objects[id]!.owner === side || f.zones.battlefield.includes(id) || f.zones.stack.includes(id)));
   const selected = useMemo(() => new Set(selectedIds), [selectedIds.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = c.ui.pinned && f.objects[c.ui.pinned] ? c.ui.pinned : null;
   const looking = scry !== null;
@@ -246,16 +251,20 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
   useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
   const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A pick's source wears the accent ring while it lasts.
+  // A pick's source wears the accent ring while it lasts, and a card the rules
+  // panel lists its number, apart from the stack it would join.
   const model = useMemo(() => {
     const sources = new Set(!picking ? [] : picking.kind === "control" ? picking.ids : [picking.id]);
-    if (!sources.size) return built;
-    const ring = (x: PlayCard): PlayCard => ({ ...x, ...(sources.has(x.id) ? { current: true } : {}), ...(x.attachments ? { attachments: x.attachments.map(ring) } : {}) });
+    if (!sources.size && !fixes.size) return built;
+    const ring = (x: PlayCard): PlayCard => ({ ...x, ...(sources.has(x.id) ? { current: true } : {}),
+      ...(fixes.has(x.id) ? { stackKey: null, marks: [{ key: "rules", short: String(fixes.get(x.id)), label: "To fix", tone: "alert" as const, choice: true }, ...settings.cardMarks ? x.marks ?? [] : []] }
+        : fixes.size && !settings.cardMarks ? { marks: [] } : {}),
+      ...(x.attachments ? { attachments: x.attachments.map(ring) } : {}) });
     const rows = (field: PlayTableModel["battlefield"]) => field.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(ring) })));
-    return { ...built, battlefield: rows(built.battlefield),
+    return { ...built, battlefield: rows(built.battlefield), hand: { ...built.hand, cards: built.hand.cards.map(ring) },
       ...(built.opponents ? { opponents: built.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: rows(seat.battlefield) } : seat) } : {}),
       ...(built.stack ? { stack: { ...built.stack, cards: built.stack.cards.map(ring) } } : {}) };
-  }, [built, picking]);
+  }, [built, picking, fixes, settings.cardMarks]);
   // The pointed-at Effects line, its alike effects joined, as the table lights it.
   const litLine = useMemo(() => lit ? effectLine(model.effects ?? [], lit) : null, [model, lit]);
   const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -318,11 +327,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const play = playtestActions(v, act, { browsing: viewer, openGallery, openLibrary, openToken, tokenFor: token, tapAttackers: toggles.tapAttackers, askAttack, chooseDeck,
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
-    addMana: (id: string) => { setCombining(null); setManaFor(id); } }, boardShown ? focusSeat : side, side);
+    addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
   // The chooser closes for good once its permanent leaves: a redo never reopens it.
   const closeMana = () => { setManaFor(null); setCombining(null); };
   useEffect(() => { if (manaFor && !mana) closeMana(); }, [manaFor, mana]);
+  const merging = mergeAsk && [mergeAsk.id, mergeAsk.into].every((id) => f.zones.battlefield.includes(id)) ? mergeAsk : null;
+  useEffect(() => { if (mergeAsk && !merging) setMerging(null); }, [mergeAsk, merging]);
+  const mergeChoice = (label: string, over: boolean) => ({ mana: [], label, choose: () => { setMerging(null); act({ type: "merge", ...merging!, over }); } });
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
@@ -348,6 +360,21 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const setSelection = (ids: Iterable<string>) => {
     const list = [...ids];
     c.editUi({ selected: list, pinned: list.length === 1 ? list[0] : list.includes(pinned ?? "") ? pinned : null });
+  };
+  const closeDrawer = () => { setDrawer(null); setLit(null); };
+  /** Shows what a row of the rules panel is about: a seat's side, or the card
+   * chosen on the board or hand it is on, or in its pile's Gallery. */
+  const showFix = (at: { card: string } | { seat: number }) => {
+    if ("seat" in at) return showSeat(at.seat)();
+    const obj = f.objects[at.card], zone = (Object.keys(f.zones) as Zone[]).find((z) => f.zones[z].includes(at.card));
+    if (!obj || !zone) return;
+    const seat = zone === "battlefield" ? obj.controller : obj.owner;
+    showSeat(seat)();
+    setSelection([at.card]);
+    if (zone === "graveyard" || zone === "exile" || zone === "library") {
+      setScry(null);
+      setBrowse({ pile: seat && !playsDeck(v, seat) ? `${zone}:${seatId(seat)}` : zone, open: true });
+    }
   };
   /** Card hotkeys act on the card under the pointer, otherwise the selection. */
   const targets = () => {
@@ -422,7 +449,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     4: showSeat(4),
     5: showSeat(5),
     // A look or the mana chooser owns the keyboard (its own keys, Esc to view the table or close).
-  }, { enabled: scry === null && !mana });
+  }, { enabled: scry === null && !mana && !merging });
 
   const current = rolls[0];
   // A revealed top card or hand cards show beside the seat's chip for a
@@ -551,7 +578,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           revealNotice={revealNotice}
           model={model}
           adapter={play.adapter}
-          settings={settings}
+          settings={fixes.size ? { ...settings, cardMarks: true } : settings}
           selected={selected}
           onSelectionChange={setSelection}
           onHoverChange={(id) => { hovered.current = id; }}
@@ -566,10 +593,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onTableMenu={(x, y) => gameMenuAt.current?.(x, y)}
           focus={boardShown ? focus : null}
           onFocusChange={(id) => setFocus(id === PLAYER_SEAT ? null : id)}
-          overlayAnchor={mana ? mana : splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : counting ? "library" : null}
-          overlayPlacement={mana ? "card" : token !== null || counting || splitting ? "popover" : "pile"}
-          onOverlayDismiss={mana ? closeMana : undefined}
-          overlay={mana && combining ? <PlayManaSplit key={mana} title={`Add ${combining.total} mana`} total={combining.total} colors={COMBINED}
+          overlayAnchor={merging ? merging.into : mana ? mana : splitting ? seatId(splitting.seat) : token !== null ? seatId(token) : counting ? "library" : null}
+          overlayPlacement={mana || merging ? "card" : token !== null || counting || splitting ? "popover" : "pile"}
+          onOverlayDismiss={merging ? () => setMerging(null) : mana ? closeMana : undefined}
+          overlay={merging ? <PlayManaChooser key="merge" label={`Merge with ${publicNames(v)(merging.into)}`} choices={[mergeChoice("On top", true), mergeChoice("On the bottom", false)]} />
+          : mana && combining ? <PlayManaSplit key={mana} title={`Add ${combining.total} mana`} total={combining.total} colors={COMBINED}
             counts={combining.counts} onCount={(i, n) => setCombining({ ...combining, counts: combining.counts.map((x, at) => at === i ? n : x) })}
             onConfirm={() => { play.recordMana(mana, Object.fromEntries(COMBINED.flatMap((c, i) => combining.counts[i] ? [[c, combining.counts[i]]] : [])), combining.cost); closeMana(); }} />
           : mana ? <PlayManaChooser key={mana} choices={play.manaChoices(mana, closeMana, (total, cost) => setCombining({ total, cost, counts: COMBINED.map(() => 0) }))} /> : splitting ? (
@@ -598,11 +626,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           highlight={drawer === "effects" ? litLine : null}
           drawer={{
             open: drawer !== null,
-            title: drawer === "log" ? "Log" : drawer === "effects" ? "Effects" : "Notes",
+            title: drawer === "log" ? "Log" : drawer === "effects" ? "Effects" : drawer === "rules" ? "Play on with rules" : "Notes",
             fill: true,
             // The bar's Notes, Log and Effects buttons switch and close it.
             bare: true,
-            onClose: () => { setDrawer(null); setLit(null); },
+            onClose: closeDrawer,
             content: drawer === "log" ? <PlaytestLog view={v} />
               : drawer === "effects" ? <PlayEffects effects={model.effects ?? []} active={lit} seats={model.opponents}
                 onHover={(effect) => setLit(effect?.id ?? null)}
@@ -610,6 +638,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
                 // A player attachment's line ends by detaching its card.
                 onRemove={(effect) => act(effect.id === `attached:${effect.source.id}` ? { type: "attach", id: effect.source.id!, host: null }
                   : { type: "effect-remove", ids: [effect.id] })} />
+              : drawer === "rules" ? <PlaytestRules key={game} view={v} busy={busy} act={act} printings={printings} onMarks={setFixes} onShow={showFix} onClose={closeDrawer} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />

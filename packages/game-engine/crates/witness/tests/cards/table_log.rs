@@ -9,6 +9,8 @@ use mtg_witness::{check, exec, record, setup};
 #[derive(Clone, Debug, PartialEq)]
 enum Told {
     End(Option<LibraryEnd>),
+    /// CR 401.7: the place counted from the top.
+    Nth(u32),
     Placed(LibraryEnd, u32, Vec<String>),
     /// The shuffling player, and the batch that carries it.
     Shuffled(u8, char),
@@ -47,8 +49,9 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         E::Moved {
             to: Zone::Library { .. },
             position,
+            depth,
             ..
-        } => Some(Told::End(position)),
+        } => Some(depth.map_or(Told::End(position), Told::Nth)),
         E::LibraryPlaced {
             end, count, cards, ..
         } => Some(Told::Placed(end, count, cards)),
@@ -78,6 +81,7 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
 #[test]
 fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
     const ETHER_WELL: &str = record!("a2b6faca-3321-45d2-a027-ff3a8ae61f10");
+    const LOST_TO_LEGEND: &str = record!("a92edf30-6c7f-481c-855e-2a7dc4963ea7");
     let well = "0H Ether Well; 0B Island*4; 1L Island; 1B";
     let named = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
     let plains = "bc71ebf6-2056-41f7-be35-b2e5c34afa99";
@@ -85,7 +89,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 12] = [
+    let rows: [Row; 14] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -132,6 +136,11 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Act of Treason: stolen as it resolves, returned in the cleanup step.
         (&[record!("9d08af23-9f4a-4097-9abc-3b17475ab744")], "0H Act of Treason; 0B Mountain*3; 1B Grizzly Bears; libs Forest*6".into(),
             "play 0 t=4 pay=1..=3 check; next_turn", "ctrl 4=1", vec![Told::Control(1, 0, 'r'), Told::Control(0, 1, 't')]),
+        // Lost to Legend: fourth from the top, or the bottom of a library with fewer than three cards.
+        (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*5".into(), "play 0 t=1 pay=2,3 check",
+            "lib_order 1=9,10,11,1,12,13", vec![Told::Nth(4)]),
+        (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*2".into(), "play 0 t=1 pay=2,3 check",
+            "lib_order 1=6,7,1", vec![Told::End(Some(LibraryEnd::Bottom))]),
     ];
     for (cards, board, script, state, want) in rows {
         let mut g = setup(cards, &board);
@@ -147,13 +156,26 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
 fn no_opponent_is_told_a_merged_permanents_library_order() {
     const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
     const TIME_EBB: &str = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
-    let told = ["0,1", "1,0"].map(|order| {
-        let mut g = setup(
-            &[HERON, TIME_EBB],
-            "any; 0H Dreamtail Heron; 0H Time Ebb; 0B Grizzly Bears; 0B Island*7; libs Forest*3",
-        );
-        exec(&mut g, "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1; t 2; pay 7..=9; choice");
-        g.capture_table_events(|g| exec(g, &format!("order {order}; settle")))
-    });
-    assert_eq!(told[0][1..], told[1][1..]);
+    const RIDER: &str = record!("1080c5b5-6651-4c6a-93e6-099fbe389e26");
+    const MERGE: &str = "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order";
+    for (card, cards, more) in [
+        (TIME_EBB, "0H Time Ebb; 0B Grizzly Bears", ""),
+        (
+            RIDER,
+            "0H Murder; 0B Murderous Rider",
+            "; order 0,1; choice",
+        ),
+    ] {
+        let told = ["0,1", "1,0"].map(|order| {
+            let board =
+                format!("any; 0H Dreamtail Heron; {cards}; 0B Island*5; 0B Swamp*2; libs Forest*3");
+            let mut g = setup(&[HERON, card], &board);
+            exec(
+                &mut g,
+                &format!("{MERGE}; cast 1; t 2; pay 7..=9; choice{more}"),
+            );
+            g.capture_table_events(|g| exec(g, &format!("order {order}; settle")))
+        });
+        assert_eq!(told[0][1..], told[1][1..]);
+    }
 }

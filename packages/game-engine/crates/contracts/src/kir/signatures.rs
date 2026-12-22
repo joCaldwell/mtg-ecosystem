@@ -38,6 +38,9 @@ pub enum EvaluatedVerb {
     /// CR 611.2c: a resolved continuous effect. Its step result is the set
     /// it captured; the evaluator does not perform it.
     Continuous,
+    /// CR 122.1, 609.3: counters taken off one object. Its step result is
+    /// the number removed; the evaluator does not perform it.
+    RemoveCounters,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -489,6 +492,7 @@ const PLAY: VerbSignature = VerbSignature {
             OperandClass::Target,
             OperandClass::Measure,
             OperandClass::ObjectRelation,
+            OperandClass::Bound,
         ],
         quantity: None,
         absent: Absent::SkipVerb,
@@ -560,6 +564,13 @@ const CONTINUOUS: VerbSignature = VerbSignature {
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[StepRole::Objects],
+};
+/// CR 608.2c, 609.3: how many counters of one kind one object lost.
+const REMOVE_COUNTERS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::RemoveCounters,
+    distribution: Distribution::Single,
+    projections: &[StepRole::Amount],
+    ..CONTINUOUS
 };
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
@@ -810,11 +821,13 @@ pub enum Evaluated<'a> {
         what: &'a SetExpr,
         action: PlayAction,
         cost: Option<&'a PermissionCost>,
+        spend: Option<SpendAs>,
         until: &'a Until,
     },
     Play {
         what: &'a SetExpr,
         action: PlayAction,
+        spell: &'a Pred,
         cost: &'a PlayCost,
         any_number: bool,
     },
@@ -1103,6 +1116,7 @@ impl Verb {
             Self::Play {
                 what,
                 action,
+                spell,
                 cost,
                 any_number,
                 ..
@@ -1111,6 +1125,7 @@ impl Verb {
                 Evaluated::Play {
                     what,
                     action: *action,
+                    spell,
                     cost,
                     any_number: *any_number,
                 },
@@ -1122,6 +1137,7 @@ impl Verb {
                 what,
                 action,
                 cost,
+                spend,
                 until,
             } => Some((
                 &GRANT_PLAY,
@@ -1129,6 +1145,7 @@ impl Verb {
                     what,
                     action: *action,
                     cost: cost.as_ref(),
+                    spend: *spend,
                     until,
                 },
             )),
@@ -1417,10 +1434,16 @@ fn settled_player_quantity(amount: &Amount) -> bool {
 }
 
 /// The signature whose projections a step of `verb` records: an evaluated
-/// verb's, or a continuous effect's captured set.
+/// verb's, a continuous effect's captured set, or the counters of one kind
+/// one object lost.
 pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
     match verb {
         Verb::Continuous { .. } => Some(&CONTINUOUS),
+        Verb::RemoveCounters {
+            from: SetExpr::One { .. },
+            counter: Some(_),
+            ..
+        } => Some(&REMOVE_COUNTERS),
         verb => Some(verb.evaluated()?.0),
     }
 }
@@ -1532,7 +1555,7 @@ pub fn mass_return(verb: &Verb) -> bool {
 /// Eligibility to read that successor is checked separately.
 pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
     match to {
-        Destination::Exile { .. } => Some(ResultZone::Exile),
+        Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => Some(ResultZone::Exile),
         Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
         _ => None,
     }
@@ -1584,6 +1607,7 @@ pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryNth { .. }
             | Destination::OwnerLibraryBottomRandom
             | Destination::OwnerLibraryShuffled => ObjectResult::Hidden,
             Destination::OneTappedRestOwnerHand => return None,
@@ -1670,8 +1694,9 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 ///   that can change state (CR 701.26a-b, 122.1), a damage source and a
 ///   recipient (CR 120.1).
 /// * A sacrifice (CR 701.21a): one player's, of one permanent the text
-///   names; as the whole action, offered only while that player controls
-///   it. A choice of what to sacrifice is a resolution payment
+///   names, or that the player chooses from a battlefield set; as the whole
+///   action, offered only while that player controls a candidate. A choice
+///   whose object no later text reads is a resolution payment
 ///   ([`Node::IfPays`]).
 /// * The source transforms only if it can (CR 701.27d-g).
 /// * A continuous effect on one object (the source, a target or the event's
@@ -1816,7 +1841,12 @@ pub fn optional_feasible(node: &Node) -> bool {
                     Evaluated::Sacrifice {
                         player,
                         count: Some(count),
-                        what: SetExpr::One { .. },
+                        what:
+                            SetExpr::One { .. }
+                            | SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            },
                     },
                 ) => !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)),
                 (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {

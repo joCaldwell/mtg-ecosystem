@@ -248,6 +248,7 @@ fn decides(node: &Node) -> bool {
                 | Node::Choose { .. }
                 | Node::IfPays { .. }
                 | Node::UnlessPays { .. }
+                | Node::Do(kir::Verb::Play { .. })
         )
     })
 }
@@ -364,6 +365,7 @@ fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
             to:
                 D::OwnerLibraryTop
                 | D::OwnerLibraryBottom
+                | D::OwnerLibraryNth { .. }
                 | D::OwnerLibraryBottomRandom
                 | D::OwnerLibraryShuffled,
         }) = node
@@ -390,6 +392,7 @@ fn hides(chosen: u32, node: &Node) -> bool {
                 to: D::OwnerHand
                     | D::OwnerLibraryTop
                     | D::OwnerLibraryBottom
+                    | D::OwnerLibraryNth { .. }
                     | D::OwnerLibraryBottomRandom
                     | D::OwnerLibraryShuffled
                     | D::OneTappedRestOwnerHand,

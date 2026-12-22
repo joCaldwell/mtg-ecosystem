@@ -1,5 +1,15 @@
 import type { ReactElement, ReactNode } from 'react';
 
+/** The way out of the game. `end`, `rulesOff` and `playtest` are its bar's
+ * further choices: end the game, end it and return to its playtest, do that
+ * with this board (`ask` gets the round being played, `notNow` says why it
+ * can't be done), and the return once it is over. */
+export interface GameWayBack {
+  readonly label: string; readonly href?: string | undefined; readonly go: () => void;
+  readonly end?: (() => void) | undefined; readonly rulesOff?: (() => void) | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly ask: (round: number | null) => void } | undefined;
+  readonly playtest?: (() => void) | undefined;
+}
 export interface GameSessionProps {
   readonly gameId: string;
   readonly bootstrapFile: File;
@@ -23,7 +33,7 @@ export interface GameSessionProps {
   readonly account?: string;
   /** The way out of the game: a link at the start of the table's bar, and
    * `go` for its ⋯ menu. */
-  readonly back?: { readonly label: string; readonly href?: string | undefined; readonly go: () => void } | undefined;
+  readonly back?: GameWayBack | undefined;
 }
 /** Real session through the host-selected authenticated game endpoint. Requires
  * the coordinator's human-only bootstrap; authorization stays in memory. */
@@ -42,7 +52,7 @@ export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 
 /** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */
 export declare function LiveTableShell(props: {
   readonly account?: string | undefined;
-  readonly back?: { readonly label: string; readonly href?: string | undefined; readonly go: () => void } | undefined;
+  readonly back?: GameWayBack | undefined;
   readonly status?: ReactNode;
   readonly busy?: boolean | undefined;
   readonly starting?: boolean | undefined;

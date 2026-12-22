@@ -232,14 +232,44 @@ fn lower_delayed_trigger(
     )
 }
 
+/// CR 106.4, 605.5a, 608.2h: mana from a spell or ability that uses the
+/// stack. The named player gets it, and is the "they" of its amount.
+fn lower_resolving_mana(
+    cx: &mut StepCx<'_>,
+    s: &ast::Effect,
+    e: &ast::EffectAddMana,
+) -> Result<Instruction, Failure> {
+    let player = match e.who.as_ref() {
+        ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+        who => referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))?,
+    };
+    let own = player.is_you();
+    let subject = (!own).then_some(&player);
+    let (production, spend_restriction, kept_until_end_of_turn) =
+        super::super::activations::lower_resolving_mana_output(s, e, cx.context, own, |amount| {
+            match &e.for_each {
+                Some(filter) => pilot_each_filter(cx, filter, amount, subject),
+                None => pilot_amount_relative(cx, amount, subject),
+            }
+        })?;
+    Ok(cx.act(Verb::AddMana {
+        player,
+        production,
+        spend_restriction,
+        kept_until_end_of_turn,
+    }))
+}
+
 fn lower_add_mana(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
     e: &ast::EffectAddMana,
 ) -> Result<Instruction, Failure> {
-    let mana_child = cx.event.supplies_object(kir::EventObjectRole::ManaProducer);
+    if !cx.event.supplies_object(kir::EventObjectRole::ManaProducer) {
+        return lower_resolving_mana(cx, s, e);
+    }
     let mut bound_production = None;
-    let player = if mana_child {
+    let player = {
         match &*e.mana {
             ast::ManaProduction::What(what)
                 if what.mana == ast::ManaProductionWhatMana::Produced =>
@@ -262,8 +292,12 @@ fn lower_add_mana(
                 }
                 bound_production = Some(ManaProduction::EventProducedType {});
             }
-            ast::ManaProduction::ChosenColor(_) => {
-                return Err(unsupported("mana", "verb:add-mana:unproved-entry-color"));
+            // CR 106.12a, 607.2d: "of that color" is the chosen color only
+            // when the event names it.
+            ast::ManaProduction::TriggerEventColor(mana)
+                if cx.event.source_chosen_mana() && fixed_count(&mana.amount) == Some(1) =>
+            {
+                bound_production = Some(ManaProduction::SourceChosenColor);
             }
             ast::ManaProduction::TriggerEventColor(_) => {
                 // The parent settles a bundle, not a color choice.
@@ -292,10 +326,6 @@ fn lower_add_mana(
             }
             _ => referent::player(cx, &e.who)?.ok_or_else(|| operand("player", "unresolved"))?,
         }
-    } else if matches!(&*e.who, ast::PlayerRef::You(_)) {
-        PlayerExpr::you(cx.context)
-    } else {
-        return Err(unsupported("mana", "unsupported mana recipient"));
     };
     let (production, spend_restriction, kept_until_end_of_turn) =
         super::super::activations::lower_mana_output(
@@ -382,7 +412,12 @@ fn dispatch_continuous_and_rules(
         }
         E::CombatRule(e) => {
             reads_only(s, &["what", "rule", "duration"])?;
-            combat::lower_rule(cx, &e.what, &e.rule, required(name, &e.duration)?)
+            match &*e.rule {
+                ast::CombatRule::AttackRestriction(x) if e.duration.is_none() => {
+                    combat::cant_attack_you(cx, &e.what, x)
+                }
+                rule => combat::lower_rule(cx, &e.what, rule, required(name, &e.duration)?),
+            }
         }
         E::PlayerRule(e) => {
             reads_only(s, &["rule", "duration"])?;

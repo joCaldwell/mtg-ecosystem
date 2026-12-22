@@ -9,6 +9,7 @@ import { passLabel } from '../../presentation/your-move.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
+import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
 import { canonical, nothingToChoose, sourceName, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
@@ -127,7 +128,9 @@ export function useLiveAutopilot({
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
-  const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request);
+  // A look that took in cards waits, though none may be taken: they are seen.
+  const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request)
+    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length);
   const step = forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
   const forcing = forced && step !== 'player';
@@ -209,10 +212,7 @@ export function useLiveAutopilot({
   const removeRule = (key: TriggerKey) => onRulesChange?.({ ...rules, every: dropRule(rules.every, key), game: dropRule(rules.game, key) });
   // Taking a yield passes this decision now, even at a forced stop (the
   // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
-  // The name each object yield was taken under, for the passed list once the object has gone.
-  const yieldNames = useRef(new Map<string, string>());
   const takeYield = (y: PriorityYield) => {
-    if (y.kind === 'object') yieldNames.current.set(y.id, y.name);
     const next = addYield(yields, { ...y, at: asked?.token ?? null });
     setYields(next);
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
@@ -245,7 +245,6 @@ export function useLiveAutopilot({
     pilotStatus, verdict, askState, passIndex, step, forcing, passing, skipping,
     topEntry, topId, topCard, topSource, passes, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
-    yieldName: (id: string) => yieldNames.current.get(id),
   };
 }
 

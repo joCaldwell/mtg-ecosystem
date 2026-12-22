@@ -49,7 +49,7 @@ pub(in crate::engine) enum Beat {
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
     Depart(StackId, Exit, Option<Zone>, Option<ObjectId>),
     /// The seats shown the card as it moved and that card, whether it was
-    /// sacrificed, and the library end it went to when proven.
+    /// sacrificed, and the library place it went to when proven.
     Move(
         Zone,
         Zone,
@@ -58,7 +58,7 @@ pub(in crate::engine) enum Beat {
         Option<ZoneRedirect>,
         ([bool; 4], ObjectId),
         bool,
-        Option<LibraryEnd>,
+        Option<library::Place>,
     ),
     /// CR 401.4: owner, end, count and each seat's already shown names.
     Placed(PlayerId, LibraryEnd, u32, Box<[Vec<String>; 4]>),
@@ -407,7 +407,7 @@ impl TableEvents {
                                     m.redirect.clone().filter(|_| whole),
                                     ([true; 4], part.previous),
                                     sacrificed,
-                                    library::position(&facts.proposed, m).filter(|_| whole),
+                                    library::place(before, &facts.proposed, m).filter(|_| whole),
                                 ));
                             }
                             continue;
@@ -424,7 +424,7 @@ impl TableEvents {
                                 m.redirect.clone(),
                                 (shown(m), m.previous),
                                 sacrificed,
-                                library::position(&facts.proposed, m),
+                                library::place(before, &facts.proposed, m),
                             )
                         }
                         Facet::Created { creator, .. } => {
@@ -717,7 +717,7 @@ impl Beat {
                     .filter(|_| !destination.is_some_and(hidden))
                     .and_then(new),
             },
-            Self::Move(from, to, prev, next, ref redirect, (shown, card), sacrificed, position) => {
+            Self::Move(from, to, prev, next, ref redirect, (shown, card), sacrificed, place) => {
                 let previous = old(prev).filter(|_| !hidden(from));
                 let successor = new(next).filter(|_| !hidden(to));
                 // The card that moved, read where it has left, so a face-down
@@ -730,6 +730,11 @@ impl Beat {
                 if previous.is_none() && successor.is_none() && oracle_id.is_none() {
                     return None;
                 }
+                let (position, depth) = match place {
+                    Some(library::Place::End(end)) => (Some(end), None),
+                    Some(library::Place::Nth(depth)) => (None, Some(depth)),
+                    None => (None, None),
+                };
                 Event::Moved {
                     from,
                     to,
@@ -746,6 +751,7 @@ impl Beat {
                             .collect(),
                     }),
                     position,
+                    depth,
                 }
             }
             Self::Placed(owner, end, count, ref names) => Event::LibraryPlaced {

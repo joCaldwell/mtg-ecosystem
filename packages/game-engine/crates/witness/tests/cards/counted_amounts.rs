@@ -211,5 +211,39 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "play 0 pay=1..=3 check",
             "zone 0=B; ctr 0:+1=2; pt 0=4/4",
         ),
+        (
+            // CR 402.3: hand sizes are public.
+            "Entry counters count the land cards in every graveyard, and the cards in all players' hands",
+            &[
+                record!("90629e9c-83c0-4eca-b4ed-d0494ded6704"), // Centaur Vinecrasher
+                record!("ccb66cdc-909a-42c1-a10f-3886e9ed1936"), // Realm Seekers
+            ],
+            "any; 0H Centaur Vinecrasher; 0H Realm Seekers; 0B Forest*10; 0H Forest*2; 1H Forest*3; 3H Forest; 0G Forest; 0G Lightning Bolt; 1G Forest*2",
+            "play 0 pay=2..=5 check; play 1 pay=6..=11 check",
+            "ctr 0:+1=3; ctr 1:+1=6",
+        ),
+        (
+            // CR 700.4: both players' creatures died; the next turn counts afresh.
+            "Sautekh Immortal counts every creature that died this turn",
+            &[
+                record!("7388a797-d40d-4783-a281-d17bc159b856"),
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"), // Pyroclasm
+            ],
+            "any; 0H Sautekh Immortal*2; 0H Pyroclasm; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*2; 0B Swamp*6",
+            "play 2 pay=5,6; play 0 pay=7..=9 check; chk ctr 0:+1=2; to_turn 1; pass 3; play 1 pay=10..=12 check",
+            "ctr 1:+1=0; zone 1=B",
+        ),
+        (
+            // CR 400.7d, 202.3: Murder is 3, and creature cards count nothing.
+            "Entry counters add up the mana spent on the cast, none if there was no cast, or your instants' mana values",
+            &[
+                record!("ab9cba15-4393-4cc5-8324-dae98a9e7642"), // The Spike Cactus
+                record!("36d641d4-d3f5-4394-81d7-3209955a1628"), // Inferno Project
+                record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0"), // Reanimate
+            ],
+            "any; 0G The Spike Cactus; 0H The Spike Cactus; 0G Inferno Project; 0H Reanimate*2; 0B Swamp*2; 0B Forest*3; 0G Murder; 0G Lightning Bolt; 0G Grizzly Bears; 1G Murder",
+            "play 3 t=2 pay=5 check; play 4 t=0 pay=6 check; chk zone 0=G0; play 1 pay=7..=9 check",
+            "ctr 1:+1=3; ctr 2:+1=4",
+        ),
     ]);
 }

@@ -88,7 +88,7 @@ function Tile({ card }: { card: PlayCard | undefined }) {
   const retry = useRetry(() => setFailed(true));
   const image = failed || settings.textCards ? null : card?.face.art ?? card?.face.image;
   if (!card || !image) return <TableBarIcon name="stack" />;
-  return <PlayEffectArt key={retry.attempt} image={image} onError={retry.error} className={`${styles.tile} ${card.onStack?.ability ? styles.round : ''}`} style={seatStyle(card.onStack?.tone)} />;
+  return <PlayEffectArt key={retry.attempt} image={image} name={stackName(card)} onError={retry.error} className={`${styles.tile} ${card.onStack?.ability ? styles.round : ''}`} style={seatStyle(card.onStack?.tone)} />;
 }
 
 function StackPreview({ root, id, button, onPeek, cards, order, action, onClose, onEnter, onLeave }: {
@@ -153,14 +153,13 @@ function PreviewRow({ card, count }: { card: PlayCard; count: number }) {
   // Art that fails to load, asked again, gives way to the face's image.
   const [failed, setFailed] = useState(false);
   const retry = useRetry(() => setFailed(true));
-  const art = failed || settings.textCards ? null : card.face.art, line = stackLine(card), info = card.onStack;
-  const arrow = info?.targets?.length && !info.modes && info.lines?.[0] !== 'Copy';
+  const art = failed || settings.textCards ? null : card.face.art, info = card.onStack;
   return <>
     <PlayEffectArt key={art ? retry.attempt : 'face'} image={art ?? card.face.image} name={card.face.name} onError={art ? retry.error : undefined}
       className={`${styles.thumb} ${info?.ability ? styles.round : ''}`} />
     <span className={styles.text}>
       <b className={styles.name}>{stackName(card)}{count > 1 && ` · ×${count}`}</b>
-      <span className={styles.sub}>{owned(card)}{line && <>{arrow ? ' ' : ' · '}{line}</>}{info?.casting && ` · ${info.casting}`}</span>
+      <span className={styles.sub}>{stackLine(card, owned(card)) ?? owned(card)}{info?.casting && ` · ${info.casting}`}</span>
     </span>
   </>;
 }

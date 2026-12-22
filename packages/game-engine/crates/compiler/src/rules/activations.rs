@@ -209,7 +209,7 @@ fn mana_symbols(symbols: &[String]) -> Result<Vec<Color>, Failure> {
     symbols.iter().map(|symbol| mana_symbol(symbol)).collect()
 }
 
-fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
+pub(crate) fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
     match symbol {
         "W" => Ok(Color::W),
         "U" => Ok(Color::U),
@@ -378,29 +378,10 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
         // CR 106.1a, 605.3b, 608.2h: the count is read and the split among
         // the listed colors chosen as the ability resolves. X is the
         // ability's bound count; without one it rejects by name.
-        M::Combination(combination) => {
-            let mut colors = match &*combination.options {
-                ast::ManaProductionCombinationOptions::Colors => ALL_COLORS.to_vec(),
-                ast::ManaProductionCombinationOptions::Array(listed) => {
-                    let colors = mana_symbols(listed)?;
-                    if colors.len() < 2
-                        || colors.contains(&Color::C)
-                        || (1..colors.len()).any(|i| colors[..i].contains(&colors[i]))
-                    {
-                        return Err(unsupported_production());
-                    }
-                    colors
-                }
-                ast::ManaProductionCombinationOptions::Types => {
-                    return Err(unsupported_production());
-                }
-            };
-            colors.sort();
-            ManaProduction::Combination {
-                colors,
-                count: Box::new(bound_count(&combination.amount, x)?),
-            }
-        }
+        M::Combination(combination) => ManaProduction::Combination {
+            colors: combination_colors(&combination.options)?,
+            count: Box::new(bound_count(&combination.amount, x)?),
+        },
         M::AnyOneColor(any) => ManaProduction::Choose {
             colors: ALL_COLORS.to_vec(),
             amount: Box::new(bound_count(&any.amount, x)?),
@@ -440,6 +421,85 @@ fn production(mana: &ast::ManaProduction, x: Option<&Amount>) -> Result<ManaProd
             }
         }
         _ => return Err(unsupported_production()),
+    })
+}
+
+/// The distinct colors "in any combination of" names, in color order.
+fn combination_colors(
+    options: &ast::ManaProductionCombinationOptions,
+) -> Result<Vec<Color>, Failure> {
+    let colors = match options {
+        ast::ManaProductionCombinationOptions::Colors => ALL_COLORS.to_vec(),
+        ast::ManaProductionCombinationOptions::Array(listed) => mana_symbols(listed)?,
+        ast::ManaProductionCombinationOptions::Types => vec![],
+    };
+    split_colors(colors)
+}
+
+/// CR 106.1a: a split is among two or more different colors.
+fn split_colors(mut colors: Vec<Color>) -> Result<Vec<Color>, Failure> {
+    colors.sort();
+    if colors.len() < 2
+        || colors.contains(&Color::C)
+        || colors.windows(2).any(|pair| pair[0] == pair[1])
+    {
+        return Err(unsupported("mana", "unsupported complete mana production"));
+    }
+    Ok(colors)
+}
+
+/// CR 106.4, 605.5a, 608.2d, 608.2h: the production of a spell or ability
+/// that uses the stack. `count` reads the printed amount, for each member of
+/// the printed set. A color chosen again for each one is a split, and "any
+/// one color" is one choice for the whole amount.
+fn resolving_production(
+    added: &ast::EffectAddMana,
+    count: impl FnOnce(&ast::Amount) -> Result<Amount, Failure>,
+) -> Result<ManaProduction, Failure> {
+    use ast::ManaProduction as M;
+    let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
+    let repeated = added.for_each.is_some();
+    Ok(match &*added.mana {
+        M::Fixed(fixed) if repeated && !fixed.symbols.is_empty() => ManaProduction::Repeated {
+            symbols: mana_symbols(&fixed.symbols)?,
+            count: Box::new(count(&one)?),
+        },
+        M::ScaledSymbol(scaled) => ManaProduction::Repeated {
+            symbols: vec![mana_symbol(&scaled.symbol)?],
+            count: Box::new(count(&scaled.amount)?),
+        },
+        M::Choice(choice) if repeated => ManaProduction::Combination {
+            colors: split_colors(
+                choice
+                    .options
+                    .iter()
+                    .map(|option| match option {
+                        M::Fixed(fixed) if fixed.symbols.len() == 1 => {
+                            mana_symbol(&fixed.symbols[0])
+                        }
+                        _ => Err(unsupported("mana", "repeated mana choice")),
+                    })
+                    .collect::<Result<_, _>>()?,
+            )?,
+            count: Box::new(count(&one)?),
+        },
+        M::AnyColor(any) if repeated || fixed_count(&any.amount).is_none() => {
+            ManaProduction::Combination {
+                colors: ALL_COLORS.to_vec(),
+                count: Box::new(count(&any.amount)?),
+            }
+        }
+        M::Combination(combination) => ManaProduction::Combination {
+            colors: combination_colors(&combination.options)?,
+            count: Box::new(count(&combination.amount)?),
+        },
+        M::AnyOneColor(any) => ManaProduction::Choose {
+            colors: ALL_COLORS.to_vec(),
+            amount: Box::new(count(&any.amount)?),
+            source_chosen: false,
+        },
+        mana if !repeated => production(mana, None)?,
+        _ => return Err(unsupported("mana", "repeated mana requires a fixed bundle")),
     })
 }
 
@@ -937,6 +997,50 @@ pub(super) fn lower_mana_output(
     bound_choice: Option<ManaProduction>,
     x: Option<&Amount>,
 ) -> Result<ManaOutput, Failure> {
+    mana_output(step, added, trigger, || {
+        match (bound_choice, &added.for_each) {
+            (Some(production), None) => Ok(production),
+            (Some(_), Some(_)) => Err(unsupported("mana", "repeated mana choice")),
+            (None, _) => printed_production(added, context, x),
+        }
+    })
+}
+
+fn printed_production(
+    added: &ast::EffectAddMana,
+    context: kir::Context,
+    x: Option<&Amount>,
+) -> Result<ManaProduction, Failure> {
+    match &added.for_each {
+        Some(filter) => repeated_production(&added.mana, filter, context),
+        None => production(&added.mana, x),
+    }
+}
+
+/// CR 605.5a: the output of a spell or ability that uses the stack. `own`
+/// marks the controller's own mana, whose counts need no player but "you".
+pub(super) fn lower_resolving_mana_output(
+    step: &ast::Effect,
+    added: &ast::EffectAddMana,
+    context: kir::Context,
+    own: bool,
+    count: impl FnOnce(&ast::Amount) -> Result<Amount, Failure>,
+) -> Result<ManaOutput, Failure> {
+    mana_output(step, added, None, || {
+        match printed_production(added, context, None) {
+            Ok(production) if own => Ok(production),
+            _ => resolving_production(added, count),
+        }
+    })
+}
+
+/// The unit rule and retention around one production.
+fn mana_output(
+    step: &ast::Effect,
+    added: &ast::EffectAddMana,
+    trigger: Option<u32>,
+    production: impl FnOnce() -> Result<ManaProduction, Failure>,
+) -> Result<ManaOutput, Failure> {
     super::verbs::reads_only(
         step,
         &[
@@ -960,12 +1064,7 @@ pub(super) fn lower_mana_output(
             ));
         }
     };
-    let production = match (bound_choice, &added.for_each) {
-        (Some(production), None) => production,
-        (Some(_), Some(_)) => return Err(unsupported("mana", "repeated mana choice")),
-        (None, Some(filter)) => repeated_production(&added.mana, filter, context)?,
-        (None, None) => production(&added.mana, x)?,
-    };
+    let production = production()?;
     let rule = lower_spend_rule(
         added.restriction.as_deref(),
         added.riders.as_deref(),

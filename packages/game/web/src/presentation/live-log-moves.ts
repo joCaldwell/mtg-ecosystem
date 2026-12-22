@@ -1,4 +1,5 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
+import { fromTop } from './library-words.ts';
 import { drew, END_WORDS, ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
 import { cast } from './live-log-stack.ts';
 import { cardPart, isType, seatOwns, seatWords, type Card, type Did, type LogPart, type VisibleObject } from './log-lines.ts';
@@ -318,6 +319,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
       if (where === 'exile') lines.group(source === 'battlefield' ? from!.controller : from!.owner, ' was exiled', part ? left : from!, { after: why, subject: true, what: 'exiled' });
       else if (where === 'graveyard' && source === 'battlefield') buried(from!, part ? left : from!, why, part?.covered);
       else if (where === 'hand') returned(left);
+      // CR 401.7: cards that went in together share a depth, in no order, so they read as one line.
+      else if (where === 'library' && host?.depth) lines.group(from!.owner, ` was put ${fromTop(host.depth)}`, left, { after: why, subject: true, what: 'library' });
       else if (where === 'library') leads(from!.owner, 'library', left, host?.position ? ` was put${END_WORDS[host.position]}` : ' was put into the library', ...why);
       else leads(source === 'battlefield' ? from!.controller : from!.owner, 'left', from!, ` left ${ZONE_WORDS[source!]}`, ...why);
       continue;

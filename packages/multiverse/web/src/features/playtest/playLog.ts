@@ -157,6 +157,13 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     return [before, ...inline, after, ...(listed ? [": "] : []), ...list].filter((part) => part !== "");
   };
   switch (entry.kind) {
+    case "merge": {
+      // The host is the last label; a face-down permanent goes by its own.
+      const labels = entry.labels ?? [], side = ` ${entry.on ? "over" : "under"} ${labels.at(-1)}`;
+      return entry.cards?.length ? ["Merged ", ...chipsOf(session, entry), side] : [`Merged ${labels[0]}${side}`];
+    }
+    case "board": return ["Kept the board from a rules game"];
+    case "split": return ["Split ", ...(entry.cards?.length ? chipsOf(session, entry) : [entry.labels?.[0] ?? "a pile"]), ` into its ${entry.value} cards`];
     case "draw": return line("Drew ", entry.position === "bottom" ? " from the bottom" : "", true);
     case "mill": return line("Milled ", "", true);
     case "reveal": return line("Revealed ", entry.from === "hand" ? from : "", true);

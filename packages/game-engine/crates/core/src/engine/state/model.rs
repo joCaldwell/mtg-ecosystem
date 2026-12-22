@@ -153,6 +153,16 @@ impl EntrySelection {
         }
     }
 
+    /// CR 607.2d: the chosen creature type or color a linked trigger event
+    /// reads.
+    pub fn event_choice(&self) -> Option<mtg_contracts::kir::ChosenValue> {
+        self.chosen_type().or_else(|| {
+            Some(mtg_contracts::kir::ChosenValue::Colors {
+                colors: vec![self.color()?],
+            })
+        })
+    }
+
     pub fn to_visible(&self) -> mtg_view::VisibleEntrySelection {
         match self {
             Self::Color { color } => mtg_view::VisibleEntrySelection::Color { color: *color },

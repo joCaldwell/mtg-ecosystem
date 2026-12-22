@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { BoardAdmission, GameAdmission, GameBoard, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
 import { openGame } from "../shared/open-game.ts";
 import { precon, precons } from "./precons.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
@@ -1025,6 +1025,19 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const current = await sql(() => read(actor, id));
       if (current.state !== "active" || adapterFor(current) !== native) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
+    },
+    /** The owner's board game as a board, or why not now. Changes nothing. */
+    async board(actor: Actor, id: string): Promise<GameBoard> {
+      const game = await sql(() => read(actor, id));
+      if (game.bots) throw new ServiceError("This game did not start from a playtest.", 409);
+      if (ended(game)) return { state: "not_now", reason: "game_over" };
+      // A server on another build may not know this request.
+      if (game.server && options.servers?.status(game.server).status === "update_required") throw new ServiceError("Your server is on an older version, which can't do this. Games started after it updates can.", 503);
+      const native = adapterFor(game), away = () => new ServiceError("The game isn't answering right now. Try again in a minute.", 503);
+      if (closed || game.state !== "active" || !native?.lifecycle_qualified || !sameIdentity(game.identity, native.identity)) throw away();
+      const { started, answer } = await call(signal => native.board(structuredClone(game), signal)).catch(() => { throw away(); });
+      await sql(() => read(actor, id));
+      return answer.state === "ready" ? { state: "ready", started, export: answer.export } : { state: "not_now", reason: answer.reason };
     },
     get: (actor: Actor, id: string) => sql(() => read(actor, id)),
     list: (actor: Actor) => sql(() => { authorize(actor); return (db.prepare("SELECT record_json FROM game_launches WHERE user_id=? ORDER BY rowid DESC LIMIT 100").all(actor.user_id) as { record_json: string }[]).map(row => JSON.parse(row.record_json) as GameRecord); }),

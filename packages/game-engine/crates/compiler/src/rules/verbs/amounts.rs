@@ -197,6 +197,11 @@ pub(super) fn pilot_amount_relative(
         ast::Amount::Variant(event) if let ast::AmountVariant::CoinFlip(wins) = event.as_ref() => {
             coin::wins(cx, wins)
         }
+        ast::Amount::Variant(event)
+            if let ast::AmountVariant::CounterRemoval(removed) = event.as_ref() =>
+        {
+            card_result::counters_removed(cx, removed)
+        }
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
         ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
@@ -381,7 +386,10 @@ pub(super) fn pilot_x_binding(
         is_evaluated(step)
             || matches!(
                 step,
-                ast::Effect::Pump(_) | ast::Effect::Amass(_) | ast::Effect::GainAbilities(_)
+                ast::Effect::Pump(_)
+                    | ast::Effect::Amass(_)
+                    | ast::Effect::GainAbilities(_)
+                    | ast::Effect::AddMana(_)
             )
     }) {
         return Err(original);

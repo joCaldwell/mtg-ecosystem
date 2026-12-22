@@ -233,10 +233,11 @@ impl RulesTxn {
         static_amount(self, source, amount, types)
     }
 
-    /// CR 601.2f: a cost change's count, read once as the total cost is
-    /// determined: a static count, or the greatest or total power or
-    /// toughness among public permanents by their current characteristics.
-    /// A negative total counts as zero (CR 107.1b).
+    /// CR 601.2f, 614.12: an amount read once, as a total cost is determined
+    /// or a permanent enters: a static count, a history read once, the
+    /// greatest or total power or toughness among public permanents by their
+    /// current characteristics, or a total mana value. A negative total
+    /// counts as zero (CR 107.1b).
     #[inline]
     pub(in crate::engine) fn cost_amount(
         &self,
@@ -1440,6 +1441,25 @@ fn cost_amount(
                 greatest.greatest_stat() =>
         {
             (set, stat)
+        }
+        // CR 400.7: "another" excludes the reader's own incarnation.
+        Amount::History { query } if query.read_once() => {
+            let context = history_query::HistoryContext {
+                source: Some(source.id),
+                ..history_query::HistoryContext::for_controller(source.controller)
+            };
+            return txn.read_history(query, context).map(Some);
+        }
+        // CR 202.3b, 202.3e: a permanent's or a card's X is zero.
+        Amount::Total {
+            set,
+            stat: Stat::ManaValue,
+        } => {
+            let mut total = Quantity::zero();
+            for (_, c) in txn.characteristic_set(source, set)? {
+                total.add(&c.printed_mana_value());
+            }
+            return Ok(Some(total));
         }
         Amount::Total {
             set,

@@ -115,13 +115,15 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
   }, []);
   const [listOpen, setListOpen] = useState(false);
-  const fit = useMemo(() => {
-    if (!box) return null;
+  // The table's fit, and the one it would have with another hand count.
+  const fitted = useMemo(() => {
+    if (!box) return undefined;
     const split = candidateSplit(adapter);
     const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
-    return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
+    return (hand: number) => fitCards({ ...box, rows, hand, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
       prompt: promptRow, notice: noticeRow, rowSetting: settings.rows ?? 'auto', ...tableWidth ? { handWidth: tableWidth } : {} });
   }, [box, model, adapter, opening, seats, shownSeat, promptRow, noticeRow, settings.rows, tableWidth]);
+  const fit = useMemo(() => fitted?.(model.hand.cards.length) ?? null, [fitted, model]);
   const roomWanted = revealShown ? revealRoom : 0;
   const roomCap = fit ? fit.spare + noticeRow : 0;
   useLayoutEffect(() => setNoticeRoom(Math.max(0, Math.min(roomWanted, Math.floor(roomCap)))), [roomWanted, roomCap]);
@@ -134,7 +136,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
     ...promptRow ? { '--game-prompt-row': `${promptRow}px` } : {},
     ...noticeRow ? { '--game-notice-room': `${noticeRow}px` } : {},
   } as CSSProperties;
-  return { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, plain, sizing };
+  return { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, fitted, plain, sizing };
 }
 
 /** Stack drawer open/close, keyboard focus handoff and Escape dismissal. */

@@ -1,9 +1,9 @@
-//! "[Player] manifests the top N cards of [their] library" (CR 701.40) and
-//! "[Player] manifests dread" (CR 701.62).
+//! "[Player] manifests the top N cards of [a player's] library" or "a card
+//! from your hand" (CR 701.40) and "[Player] manifests dread" (CR 701.62).
 //! The cards are bound without being shown to anyone and put onto the
 //! battlefield face down one at a time under the manifesting player's
-//! control (CR 701.40a, 701.40e). Cloak (CR 701.58) uses the same prefix. Other players, zone or count
-//! reject under `verb:manifest:<detail>`.
+//! control (CR 701.40a, 701.40e). Cloak (CR 701.58) uses the same lowering.
+//! Other players, zones or counts reject under `verb:manifest:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -14,9 +14,24 @@ fn reject(detail: &str) -> Failure {
     step("manifest", detail)
 }
 
+/// CR 701.40a, 708.2a: a card entering face down under `controller`.
+fn face_down(controller: PlayerExpr, ward: bool) -> Destination {
+    Destination::Battlefield {
+        attacking: None,
+        controller,
+        tapped: false,
+        counters: vec![],
+        face_down: Some(kir::FaceDownEntry {
+            listing: None,
+            ward,
+        }),
+    }
+}
+
 /// CR 701.40a, 701.40e: you, or the controller of the one object an earlier
 /// step named, manifest the top fixed positive number of cards of their own
-/// library.
+/// library; you may also manifest from the library of the event's player,
+/// or cards you choose from your hand.
 pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     let ast::Effect::Variant27(manifest) = s else {
         return Err(reject("unlowered"));
@@ -26,7 +41,19 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         ast::EffectVariant27Effect::Cloak => true,
     };
     reads_only(s, &["who", "what"])?;
-    let ast::ObjectRef::LibraryCards(prefix) = manifest.what.as_ref() else {
+    let what = manifest.what.as_ref();
+    if let ast::ObjectRef::Filter(cards) = what
+        && matches!(manifest.who.as_ref(), ast::PlayerRef::You(_))
+        && cards
+            .filter
+            .zone
+            .as_deref()
+            .is_some_and(|zone| zone.zone == ast::Zone::Hand)
+    {
+        let entry = face_down(PlayerExpr::you(cx.context), ward);
+        return move_zone::chosen(cx, what, entry, None)?.ok_or_else(|| reject("hand"));
+    }
+    let ast::ObjectRef::LibraryCards(prefix) = what else {
         return Err(reject("library_prefix"));
     };
     let ast::ObjectRefLibraryCards {
@@ -46,9 +73,20 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     else {
         return Err(reject("library_owner"));
     };
-    let player = match (manifest.who.as_ref(), owner.as_ref()) {
-        (ast::PlayerRef::You(_), Owner::Your) => PlayerExpr::you(cx.context),
-        (who @ ast::PlayerRef::Controller(_), Owner::Their) => pilot_player(cx, who)?,
+    let you = PlayerExpr::you(cx.context);
+    // CR 701.40a: the manifesting player controls the permanent, whoever
+    // owns the library.
+    let (manifester, player) = match (manifest.who.as_ref(), owner.as_ref()) {
+        (ast::PlayerRef::You(_), Owner::Your) => (you.clone(), you),
+        (ast::PlayerRef::You(_), Owner::ThatPlayer) => {
+            let owner =
+                crate::references::library_owner(what).ok_or_else(|| reject("library_owner"))?;
+            (you, referent::answer(cx, &owner)?)
+        }
+        (who @ ast::PlayerRef::Controller(_), Owner::Their) => {
+            let player = pilot_player(cx, who)?;
+            (player.clone(), player)
+        }
         _ => return Err(reject("library_owner")),
     };
     let count = look::count(count)?;
@@ -57,10 +95,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     Ok(Instruction::Kernel {
         node: kir::Node::Inspect {
             var,
-            viewer: player.clone(),
+            viewer: manifester.clone(),
             source: kir::InspectSource::LibraryTop {
-                player: player.clone(),
-                count,
+                player,
+                count: kir::Amount::fixed(i64::from(count)),
                 until: None,
             },
             visibility: kir::InspectVisibility::Unshown,
@@ -77,16 +115,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                     what: SetExpr::One {
                         object: Ref::BoundVar { id: member.id() },
                     },
-                    to: Destination::Battlefield {
-                        attacking: None,
-                        controller: player,
-                        tapped: false,
-                        counters: vec![],
-                        face_down: Some(kir::FaceDownEntry {
-                            listing: None,
-                            ward,
-                        }),
-                    },
+                    to: face_down(manifester, ward),
                 })),
             }),
         },
@@ -98,13 +127,20 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
 /// step targeted, look at the top two cards of their library, put exactly
 /// one onto the battlefield face down when any can be, and put the rest of
 /// those cards still there into their graveyard. The action completes even
-/// when nothing was manifested.
+/// when nothing was manifested. "Twice" is that many actions, one after
+/// another.
 pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     use kir::{ChoiceBy, ChoiceDomain, Domain, Node};
     let ast::Effect::ManifestDread(dread) = s else {
         return Err(step("manifest-dread", "unlowered"));
     };
-    reads_only(s, &["who"])?;
+    reads_only(s, &["who", "times"])?;
+    let times = match dread.times.as_deref() {
+        None => 1,
+        Some(times) => crate::operands::fixed_count(times)
+            .filter(|times| *times > 0)
+            .ok_or_else(|| step("manifest-dread", "times"))?,
+    };
     let participant = match dread.who.as_ref() {
         ast::PlayerRef::You(_) => Ref::controller(cx.context),
         who @ ast::PlayerRef::Controller(_) => match pilot_player(cx, who)? {
@@ -136,16 +172,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             what: SetExpr::One {
                 object: Ref::BoundVar { id: member.id() },
             },
-            to: Destination::Battlefield {
-                attacking: None,
-                controller: player.clone(),
-                tapped: false,
-                counters: vec![],
-                face_down: Some(kir::FaceDownEntry {
-                    listing: None,
-                    ward: false,
-                }),
-            },
+            to: face_down(player.clone(), false),
         })),
     };
     let look = Node::Inspect {
@@ -153,7 +180,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         viewer: player.clone(),
         source: kir::InspectSource::LibraryTop {
             player: player.clone(),
-            count: 2,
+            count: kir::Amount::fixed(2),
             until: None,
         },
         visibility: kir::InspectVisibility::Private,
@@ -174,12 +201,16 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             }),
         ])),
     };
+    let once = Node::Perform {
+        actor: actor.id(),
+        participant,
+        action: kir::KeywordAction::ManifestDread,
+        body: Box::new(look),
+    };
     Ok(Instruction::Kernel {
-        node: Node::Perform {
-            actor: actor.id(),
-            participant,
-            action: kir::KeywordAction::ManifestDread,
-            body: Box::new(look),
+        node: match times {
+            1 => once,
+            _ => Node::Seq(vec![once; times as usize]),
         },
         source_block: cx.source_block,
     })

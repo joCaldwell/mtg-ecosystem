@@ -1,5 +1,5 @@
 import type { GameBrowserHost, GameOpening, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
-import { useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { api, ApiError, type GameRecord, type SeatChoice } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
@@ -138,6 +138,7 @@ function useErrorToast(durationMs?: number) {
   }, [toast, durationMs]);
 }
 
+const keepBoardModule = () => import("../features/playtest/KeepBoard.tsx");
 export const gameBrowserHost: GameBrowserHost = {
   api: {
     ...api,
@@ -177,6 +178,8 @@ export const gameBrowserHost: GameBrowserHost = {
   },
   takeLaunch,
   navigateBack: () => navigate({ page: "play" }),
+  navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
+  keepBoard: { notNow: async gameId => (await keepBoardModule()).notNow(gameId), Dialog: lazy(keepBoardModule) },
   useSavedGames: () => {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
     return useQuery(() => api.listGames(), [version]);

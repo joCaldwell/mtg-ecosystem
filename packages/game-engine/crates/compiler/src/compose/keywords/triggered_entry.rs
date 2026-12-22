@@ -172,29 +172,25 @@ pub(in crate::compose) fn partner_with(
     })
 }
 
-/// CR 702.157a, 603.4: each payment creates a copy. CR 113.7a, 608.2h:
-/// the source-copy recipe reads last known copiable values after departure.
-pub(in crate::compose) fn squad(block: u32) -> TriggeredAbility {
-    let condition = TriggerCondition::on_if(
-        EventPattern::self_enters(),
-        Some(
-            kir::HistoryQuery::paid_cost(mtg_contracts::SQUAD_COST)
-                .compare(kir::Cmp::AtLeast, 1.into()),
-        ),
-    );
-    let count = Amount::CostPayments {
-        identity: mtg_contracts::SQUAD_COST.into(),
+/// CR 702.157a, 702.175a, 603.4: when this permanent enters, if `cost` was
+/// paid, create a token copy for each payment. An offspring token is 1/1.
+/// CR 113.7a, 608.2h: the recipe reads last known copiable values.
+pub(in crate::compose) fn paid_tokens(cost: &OptionalCostDeclaration) -> TriggeredAbility {
+    let exceptions = if cost.identity == mtg_contracts::OFFSPRING_COST {
+        vec![kir::CopyException::BasePowerToughness {
+            power: 1.into(),
+            toughness: 1.into(),
+        }]
+    } else {
+        vec![]
     };
-    TriggeredAbility {
-        chapter: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition,
-        modal: None,
-        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(
-            source_copy(Context::Triggered, count, false, None, vec![]),
-            block,
-        )]),
-    }
+    let tokens = source_copy(Context::Triggered, payments(cost), false, None, exceptions);
+    trigger_on_if(
+        EventPattern::self_enters(),
+        Some(was_paid(cost)),
+        SpellProgram::instructions(SpellTiming::Instant)
+            .with_instructions([kernel(tokens, cost.source_block)]),
+    )
 }
 
 /// CR 107.1b: one more than the source's signed power or toughness, the
@@ -227,7 +223,7 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
             viewer: you.clone(),
             source: kir::InspectSource::LibraryTop {
                 player: you.clone(),
-                count: n,
+                count: Amount::fixed(i64::from(n)),
                 until: None,
             },
             visibility: kir::InspectVisibility::Private,

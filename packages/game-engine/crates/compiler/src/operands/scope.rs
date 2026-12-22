@@ -36,6 +36,10 @@ pub(crate) struct EventRoles {
     objects: u16,
     battlefield_objects: u16,
     source_objects: u16,
+    /// CR 400.3: every permanent the event sees die is a card you own.
+    your_dead: bool,
+    /// CR 607.2d: the event's mana is of the color the source chose.
+    source_chosen_mana: bool,
     amount: Option<kir::EventAmountRole>,
 }
 
@@ -68,6 +72,15 @@ impl EventRoles {
             objects,
             battlefield_objects,
             source_objects,
+            your_dead: pattern.alternatives().all(|leaf| {
+                leaf.object_role_predicate(kir::EventObjectRole::Died)
+                    .is_some_and(|object| {
+                        object.0.contains(&kir::Atom::OwnedBy {
+                            player: PlayerExpr::you(Context::Triggered),
+                        })
+                    })
+            }),
+            source_chosen_mana: pattern.produces_source_chosen(),
             amount: pattern
                 .supplies_amount(kir::EventAmountRole::Occurrence)
                 .then_some(kir::EventAmountRole::Occurrence),
@@ -88,6 +101,14 @@ impl EventRoles {
 
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
         self.source_objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn your_dead(self) -> bool {
+        self.your_dead
+    }
+
+    pub(crate) fn source_chosen_mana(self) -> bool {
+        self.source_chosen_mana
     }
 
     pub(crate) fn has_source_object(self) -> bool {
@@ -120,9 +141,24 @@ pub(crate) enum Chosen {
     /// CR 701.38a-b: a finished vote between these words, read by "for each
     /// <word> vote" and "if <word> gets more votes".
     Vote(Vec<String>),
-    /// CR 608.2c-d: objects picked at random from the battlefield objects
-    /// `pool` matches, read by "the rest" (the pool without them).
-    Pool(Pred),
+    /// CR 608.2c-d: objects chosen or picked at random.
+    Objects(ChosenObjects),
+}
+
+/// What the steps after a choice of objects can name.
+#[derive(Clone, Default)]
+pub(crate) struct ChosenObjects {
+    /// The battlefield objects the choice was made among: "the rest" is
+    /// this pool without the chosen ones. `None` when no such set is named.
+    pub(crate) rest: Option<Pred>,
+    /// Whose permanents the pool is, when not every player had a choice.
+    pub(crate) whose: Option<PlayerExpr>,
+    /// The archive path of the choice, by which the block account names
+    /// the chosen objects ("those creatures", "that card").
+    pub(crate) step: Option<String>,
+    /// The step of the choice's body that put counters on the chosen
+    /// objects, read by "that had counters put on it this way".
+    pub(crate) placed: Option<u32>,
 }
 
 thread_local! {
@@ -250,47 +286,148 @@ pub(crate) fn read_vote_count(word: &str) -> Result<Amount, Failure> {
 /// CR 608.2c: "all other [pool]" after a kept set ("sacrifices all other
 /// nonland permanents they control", "sacrifices the rest" of a per-type
 /// choice): `pool` without the kept objects. None when no pick is in scope.
-pub(crate) fn kept_rest(mut pool: Pred) -> Option<SetExpr> {
-    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))?;
+pub(crate) fn kept_rest(pool: Pred) -> Option<SetExpr> {
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Objects(_)))?;
+    Some(without_chosen(pool, var))
+}
+
+fn without_chosen(mut pool: Pred, var: u32) -> SetExpr {
     pool.0.push(Atom::IsNot {
         object: Ref::BoundVar { id: var },
     });
-    Some(SetExpr::battlefield(pool))
+    SetExpr::battlefield(pool)
 }
 
-/// CR 608.2c: "the rest" after a random pick or a kept set: the battlefield
-/// objects its pool matches, without the picked ones. None when no pick is
-/// in scope or `what` names another rest.
-pub(crate) fn picked_rest(what: &ast::ObjectRef) -> Option<SetExpr> {
-    let ast::ObjectRef::Rest(rest) = what else {
-        return None;
-    };
-    if !matches!(
-        rest.as_ref(),
-        ast::ObjectRefRest {
-            of: None,
-            exclude: None
-        }
-    ) {
+/// CR 608.2c: "the rest" after a random pick or a choice of objects: the
+/// battlefield objects its pool matches, without the picked ones. None when
+/// no pick is in scope or `what` names another rest. A choice only some
+/// players had is among their permanents, which `sacrificed` leaves to the
+/// sacrificing player (CR 701.21a).
+pub(crate) fn picked_rest(what: &ast::ObjectRef, sacrificed: bool) -> Option<SetExpr> {
+    if !rest_of_pick(what) {
         return None;
     }
-    let (var, Chosen::Pool(mut pool)) = read_chosen(|kind| matches!(kind, Chosen::Pool(_)))? else {
+    let (var, Chosen::Objects(chosen)) = read_chosen(|kind| matches!(kind, Chosen::Objects(_)))?
+    else {
         return None;
     };
-    pool.0.push(Atom::IsNot {
-        object: Ref::BoundVar { id: var },
-    });
-    Some(SetExpr::battlefield(pool))
+    let mut pool = chosen.rest?;
+    if let Some(player) = chosen.whose.filter(|_| !sacrificed) {
+        pool.0.push(Atom::ControlledBy { player });
+    }
+    Some(without_chosen(pool, var))
 }
 
-/// An "all"/"each" set operand.
+/// CR 608.2c: the objects the enclosing choice chose, when the block account
+/// resolved `what` ("those creatures", "that card") to that choice.
+pub(crate) fn chosen_objects(what: &ast::ObjectRef) -> Option<SetExpr> {
+    if !names_chosen(what) {
+        return None;
+    }
+    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Objects(_)))?;
+    Some(SetExpr::Pool {
+        pool: Ref::BoundVar { id: var },
+    })
+}
+
+/// CR 608.2c: "each of those creatures" names "those creatures", one by one.
+pub(crate) fn each_of(what: &ast::ObjectRef) -> Option<&ast::ObjectRef> {
+    match what {
+        ast::ObjectRef::Each(each) if present_fields(&each.filter) == ["from_among"] => {
+            each.filter.from_among.as_deref()
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
+    use crate::resolution::vocabulary::StepResultRole;
+
+    let what = each_of(what).unwrap_or(what);
+    matches!(
+        what,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+    ) && CHOSEN.with_borrow(|chosen| {
+        let Some((
+            _,
+            Chosen::Objects(ChosenObjects {
+                step: Some(step), ..
+            }),
+            _,
+        )) = chosen
+        else {
+            return false;
+        };
+        crate::references::step_result(what)
+            .is_some_and(|result| result.role == StepResultRole::Selection && result.step == *step)
+    })
+}
+
+/// CR 608.2c: "each creature that had counters put on it this way": the
+/// chosen objects that got a counter from the enclosing choice's own step.
+/// `Err` when the choice has no such step.
+pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, Failure>> {
+    let filter = match what {
+        ast::ObjectRef::All(set) => &set.filter,
+        ast::ObjectRef::Each(set) => &set.filter,
+        _ => return None,
+    };
+    let Some(ast::ObjectRelation::CountersPut(relation)) = filter.relation.as_deref() else {
+        return None;
+    };
+    let reject = || Some(Err(operand("filter", "relation:counters-put")));
+    // The body's placement is on creatures, as the checker proves.
+    if relation.period.is_some()
+        || relation.who.is_some()
+        || !matches!(
+            &*relation.counter,
+            ast::ObjectFilterCounterConstraintsItemCounter::Any
+        )
+        || present_fields(filter) != ["types", "relation"]
+        || filter.types.as_deref() != Some(&["creature".to_owned()])
+    {
+        return reject();
+    }
+    let Some((
+        _,
+        Chosen::Objects(ChosenObjects {
+            placed: Some(step), ..
+        }),
+    )) = read_chosen(|kind| matches!(kind, Chosen::Objects(chosen) if chosen.placed.is_some()))
+    else {
+        return reject();
+    };
+    Some(Ok(SetExpr::Pool {
+        pool: Ref::StepResult {
+            step,
+            role: kir::StepRole::Objects,
+        },
+    }))
+}
+
+/// Whether `what` names what the enclosing choice of objects binds: the
+/// chosen objects, the rest, or those its own step put counters on.
+pub(crate) fn reads_chosen(what: &ast::ObjectRef) -> bool {
+    names_chosen(what)
+        || rest_of_pick(what)
+        || matches!(what, ast::ObjectRef::Each(set)
+            if matches!(set.filter.relation.as_deref(), Some(ast::ObjectRelation::CountersPut(_)))
+                && CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Objects(chosen), _))
+                    if chosen.placed.is_some())))
+}
+
+/// An "all"/"each" set operand, or one an enclosing choice binds.
 pub(crate) fn is_set(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_)) || rest_of_pick(what)
+    matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
+        || rest_of_pick(what)
+        || names_chosen(what)
 }
 
-/// "The rest" while an enclosing random pick binds its pool.
+/// "The rest" while an enclosing choice or random pick binds its pool.
 fn rest_of_pick(what: &ast::ObjectRef) -> bool {
     matches!(what, ast::ObjectRef::Rest(rest)
         if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None }))
-        && CHOSEN.with_borrow(|chosen| matches!(chosen, Some((_, Chosen::Pool(_), _))))
+        && CHOSEN.with_borrow(|chosen| {
+            matches!(chosen, Some((_, Chosen::Objects(chosen), _)) if chosen.rest.is_some())
+        })
 }

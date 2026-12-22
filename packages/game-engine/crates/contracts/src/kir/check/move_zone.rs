@@ -49,7 +49,7 @@ impl VerbDesc for MoveZone {
                 {
                     return scope("move has no zone-change event successor");
                 }
-                walk.move_destination(to, true)
+                walk.move_destination(to, true, false)
             }
             Verb::Move {
                 what:
@@ -158,10 +158,23 @@ impl VerbDesc for MoveZone {
 
 impl Walk<'_, '_> {
     pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
-        self.move_destination(to, false)
+        self.move_destination(to, false, false)
     }
 
-    fn move_destination(&mut self, to: &Destination, successor: bool) -> Result<(), KirError> {
+    /// CR 701.40a: a card a player chooses from their hand may enter face
+    /// down. Several would arrive in an order read from their hidden faces
+    /// (CR 708.5), so only one may.
+    pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
+        let one = search.maximum.as_fixed().and_then(Quantity::to_u32) == Some(1);
+        self.move_destination(&search.to, false, one && search.from == SelectionZone::Hand)
+    }
+
+    fn move_destination(
+        &mut self,
+        to: &Destination,
+        successor: bool,
+        hand: bool,
+    ) -> Result<(), KirError> {
         match to {
             Destination::Battlefield {
                 controller,
@@ -171,14 +184,15 @@ impl Walk<'_, '_> {
                 face_down,
             } => {
                 // CR 708.2a: only a successor move supplies a listing.
-                // Manifest's audited member uses the default (CR 701.40a).
+                // Manifest's audited member, or a card chosen from a hand,
+                // uses the default (CR 701.40a).
                 if let Some(entry) = face_down {
                     if *tapped || !counters.is_empty() || attacking.is_some() {
                         return unaudited("face-down entry modifiers");
                     }
                     match entry.listing.as_deref() {
                         Some(listing) if successor && !entry.ward => listing.check()?,
-                        None if !self.manifested.is_empty() => {}
+                        None if hand || !self.manifested.is_empty() => {}
                         _ => return unaudited("face-down entry"),
                     }
                 }
@@ -191,8 +205,11 @@ impl Walk<'_, '_> {
             Destination::Exile { counters } => counters
                 .iter()
                 .try_for_each(|entry| self.amount(&entry.amount)),
+            // CR 401.7: the first card from the top is the top.
+            Destination::OwnerLibraryNth { depth: 0 | 1 } => unaudited("library depth"),
             Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource { .. }
+            | Destination::OwnerLibraryNth { .. }
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
@@ -244,6 +261,10 @@ impl Walk<'_, '_> {
         // CR 607.2a: a triggered or activated ability's face-up linked exile
         // moves the same cards as its plain exile; the link only records them.
         if let Some(plain) = self.linked_as_plain(to) {
+            // A link the source itself carries into exile has no reader.
+            if what.parts().contains(&SetExpr::source()) {
+                return unaudited("source exile linked to itself");
+            }
             return self.audit_move(what, &plain);
         }
         if let Destination::Battlefield { attacking, .. } = to {
@@ -432,13 +453,14 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryShuffled | Destination::Exile { .. },
             ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
-            // CR 113.7a, 400.7e, 603.6c: a source, or the card a
-            // permanent became when it died, in its expected zone.
+            // CR 113.7a, 400.7, 400.7e, 603.6c: a source while it is still
+            // that permanent, or the card a permanent became when it died,
+            // in its expected zone.
             (
                 SetExpr::One {
                     object: Ref::Source,
                 },
-                Destination::OwnerLibraryShuffled,
+                Destination::OwnerLibraryShuffled | Destination::Exile { .. },
             ) if self.env.source_zone == FunctioningZone::Battlefield
                 && self.env.context != Context::Spell =>
             {
@@ -485,6 +507,24 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 402.1, 404.1, 701.24d: your whole hand, or each player's
+            // whole graveyard, even if no card moves.
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { of },
+                    filter,
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if filter.is_empty() && *of == PlayerExpr::you(self.env.context) => {
+                Ok(Tiers::EXECUTES)
+            }
+            (
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyards,
+                    filter,
+                },
+                Destination::OwnerLibraryShuffled,
+            ) if filter.is_empty() => Ok(Tiers::EXECUTES),
             // CR 400.3, 400.7, 608.2b: one announced object to the
             // destination its domain was reviewed for.
             (
@@ -590,6 +630,19 @@ impl Walk<'_, '_> {
                         },
                 },
                 Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
+            ) => Ok(Tiers::EXECUTES),
+            // CR 400.7e, 401.4, 731.3c: the card the permanent became, or
+            // each card of a merged one, which their one owner orders.
+            (
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        },
+                },
+                Destination::OwnerLibraryTop
+                | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryNth { .. },
             ) => Ok(Tiers::EXECUTES),
             // CR 400.7e, 603.6c, 110.2a: a dies or exile-leave trigger
             // returns the card the permanent became from its graveyard or
@@ -932,7 +985,9 @@ impl Walk<'_, '_> {
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
             (
-                Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
+                Destination::OwnerLibraryTop
+                | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryNth { .. },
                 TargetDomain::BattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
             (
@@ -948,22 +1003,23 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Exiling or shuffling one announced player's graveyard has its own
-/// capability (CR 404.1, 701.24c). Board-wide movement shares the reviewed
-/// wipe surface. A single object's capability follows its destination.
+/// Exiling one announced player's graveyard has its own capability, as has
+/// shuffling a hand or graveyards (CR 404.1, 701.24c). Board-wide movement
+/// shares the reviewed wipe surface. A single object's capability follows its
+/// destination.
 fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
     for entry in to.entry_counters() {
         super::counters::capabilities(&entry.counter, &entry.amount, out);
     }
     match what {
+        SetExpr::Matching { .. } if *to == Destination::OwnerLibraryShuffled => {
+            out.insert(Capability::OwnerLibraryShuffleMoveV1);
+        }
         SetExpr::Matching {
             zone: ZoneExpr::Graveyard { .. },
             ..
         } => {
-            out.insert(match to {
-                Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
-                _ => Capability::EntryGraveyardExileV1,
-            });
+            out.insert(Capability::EntryGraveyardExileV1);
         }
         SetExpr::Matching { .. } => {
             out.insert(Capability::BoardWipesV1);
@@ -984,7 +1040,9 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                 }
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
                 Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,
-                Destination::OwnerLibraryBottom => Capability::OwnerLibraryBottomMoveV1,
+                Destination::OwnerLibraryBottom | Destination::OwnerLibraryNth { .. } => {
+                    Capability::OwnerLibraryBottomMoveV1
+                }
                 Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
                 Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
                     Capability::GraveyardRecursionV1

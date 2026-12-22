@@ -90,6 +90,9 @@ export interface PlayAdapter {
   readonly cardDrops?: boolean;
   /** Whether a drop here would be carried out; targets highlight only then. */
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
+  /** Of a drag's cards, those a drop on the hand would put or reorder there.
+   * Absent: all of them. */
+  intoHand?(ids: readonly string[]): readonly string[];
   /** The counter rows the panel offers for a card, with current values:
    * its counters first, then the common kinds. */
   counterKinds?(id: string): readonly PlayBadge[];
@@ -206,8 +209,9 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     const seat = card.seat ?? area;
     seats.set(card.id, seat);
     const attachments = card.attachments?.map(see(area));
-    const { hiddenFace: _, ...open } = card;
-    return { ...(may(seat) ? card : open), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
+    const { hiddenFace: _, covered, ...open } = card;
+    const closed = covered?.map((under) => under.faceDown ? { face: under.face, faceDown: true } : under);
+    return { ...(may(seat) ? card : { ...open, ...(closed ? { covered: closed } : {}) }), ...(seat !== undefined ? { seat } : {}), ...(attachments ? { attachments } : {}) };
   };
   const zone = (z: PlayZone, area?: string): PlayZone => ({ ...z, cards: z.cards.map(see(area)) });
   // A hand card of a player the viewer may not act for is a back: never its

@@ -5,7 +5,8 @@ use super::BoardRefusalCode as Code;
 use super::BoardSubject as At;
 use super::*;
 use mtg_contracts::RememberedFact;
-use mtg_contracts::kir::{ObjectDesignation, Verb};
+use mtg_contracts::kir::{ObjectDesignation, SetExpr, StaticEffect, StaticRule, Verb};
+use std::borrow::Cow;
 
 /// Turn numbers stay exact in every client's number type.
 const TURN_LIMIT: u64 = 1 << 48;
@@ -86,19 +87,20 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
     );
     out.unless(board.players().count() > 1, &At::Board, Code::NoOpponent);
     // CR 723.3c: a prepared permanent's copy takes a token's place too.
-    let slots = board.battlefield.iter().filter(|p| {
-        let token = matches!(p.kind, BoardPermanentKind::Token(_));
-        token || p.prepared
+    let slots = board.battlefield.iter().map(|p| {
+        let tokens = p.parts().filter(|part| part.kind.card().is_none());
+        tokens.count() + usize::from(p.prepared)
     });
     out.unless(
-        slots.count() <= capacities::TOKEN_CAPACITY as usize,
+        slots.sum::<usize>() <= capacities::TOKEN_CAPACITY as usize,
         &At::Board,
         Code::TooManyTokens,
     );
     out.unexplained(&At::Board, &board.unexplained);
 
     let mut handles = BTreeSet::new();
-    let permanents = board.battlefield.iter().map(|p| &p.handle);
+    let parts = board.battlefield.iter().flat_map(BoardPermanent::parts);
+    let permanents = parts.map(|part| part.handle);
     let listed = board
         .players()
         .flat_map(|(seat, player)| player.lists(seat))
@@ -178,11 +180,15 @@ fn player_facts(
                     match card.exiled {
                         Some(BoardExile::FaceUp) => {}
                         Some(BoardExile::FaceDown) => out.add(at, Code::ExileStatusUnknown),
-                        Some(BoardExile::OnAdventure) => out.unless(
-                            definition.is_none_or(adventurer),
-                            at,
-                            Code::StatusNotAllowed,
-                        ),
+                        Some(BoardExile::OnAdventure { by }) => {
+                            out.unless(
+                                definition.is_none_or(adventurer),
+                                at,
+                                Code::StatusNotAllowed,
+                            );
+                            let known = by.is_none_or(|by| board.player(by).is_some());
+                            out.unless(known, at, Code::BadValue);
+                        }
                         Some(BoardExile::Foretold { .. }) => {
                             out.unless(definition.is_none_or(foretells), at, Code::StatusNotAllowed)
                         }
@@ -241,11 +247,6 @@ fn permanent_facts(
     );
     out.counters(at, &permanent.counters);
     out.unexplained(at, &permanent.unexplained);
-    out.unless(
-        permanent.face_down != Some(BoardFaceDown::Unknown),
-        at,
-        Code::FaceDownKindUnknown,
-    );
     // CR 701.54a: a tempted player chooses one bearer.
     if permanent.ring_bearer {
         let controller = permanent.controller;
@@ -273,22 +274,59 @@ fn permanent_facts(
         at,
         Code::StatusNotAllowed,
     );
-    let oracle_id = match &permanent.kind {
-        BoardPermanentKind::Card { oracle_id } => oracle_id,
-        BoardPermanentKind::Token(token) => {
+    let parts: Vec<_> = permanent.parts().collect();
+    let first = first_part(&parts, lookup);
+    let cards: Vec<_> = (parts.iter().enumerate())
+        .map(|(place, part)| {
+            let at = &At::Card(part.handle.clone());
+            out.unless(
+                part.owner == permanent.owner && (place == first || part.mutates(lookup)),
+                at,
+                Code::CannotMerge,
+            );
+            out.unless(
+                part.face_down != Some(BoardFaceDown::Unknown),
+                at,
+                Code::FaceDownKindUnknown,
+            );
+            part_definition(out, at, part, lookup)
+        })
+        .collect();
+    let shown: Vec<_> = (parts.iter().zip(&cards))
+        .filter_map(|(part, card)| Some(part_facts(out, part, card.as_deref()?)))
+        .collect();
+    // What the permanent may have is judged by all of its cards.
+    if shown.len() == parts.len() {
+        status_facts(out, at, permanent, &shown, &shown[first]);
+        exiled_facts(out, at, board, permanent, &shown, lookup);
+    }
+}
+
+/// The definition of a card or token a permanent is, unless it is refused.
+fn part_definition<'a>(
+    out: &mut Refusals,
+    at: &At,
+    part: &Part<'_>,
+    lookup: &Lookup<'a>,
+) -> Option<Cow<'a, Definition>> {
+    let id = match (part.kind, part.kind.token()) {
+        (BoardPermanentKind::Card { oracle_id }, _) => oracle_id,
+        (_, Some(BoardTokenIs::CopyOf(id))) => id,
+        (_, Some(BoardTokenIs::Described(token))) => {
             return match tokens::find(token, lookup) {
-                Ok(found) => {
-                    let definition = found.recipe.definition(String::new());
-                    card_facts(out, at, permanent, &definition)
+                Ok(found) => Some(Cow::Owned(found.recipe.definition(String::new()))),
+                Err(code) => {
+                    out.add(at, code);
+                    None
                 }
-                Err(code) => out.add(at, code),
             };
         }
-        BoardPermanentKind::Copy { .. } => return out.add(at, Code::CopyNotLoaded),
+        (_, None) => {
+            out.add(at, Code::CopyNotLoaded);
+            return None;
+        }
     };
-    if let Some(definition) = out.definition(at, oracle_id, lookup) {
-        card_facts(out, at, permanent, definition);
-    }
+    out.definition(at, id, lookup).map(Cow::Borrowed)
 }
 
 /// CR 702.143a.
@@ -297,19 +335,218 @@ fn foretells(card: &Definition) -> bool {
     action.is_some_and(|action| action.designation() == Some(ExileDesignation::Foretold))
 }
 
-/// The facts of a permanent that depend on which card it is.
-fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &Definition) {
+/// CR 701.27: the faces whose past can still matter to a permanent of
+/// `card` showing `shown`; it keeps what its other face did to it.
+pub(super) fn lasting_faces<'a>(
+    card: &'a Definition,
+    shown: &'a Definition,
+    face_down: bool,
+) -> Vec<&'a Definition> {
+    if face_down || !card.transforms() {
+        return vec![shown];
+    }
+    std::iter::once(card)
+        .chain(card.back_face.as_deref())
+        .collect()
+}
+
+/// CR 614.12a: the face a permanent of `card` showing `shown` entered with,
+/// which asks for its choices. A face-down one has no text.
+pub(super) fn entered_face<'a>(
+    card: &'a Definition,
+    shown: &'a Definition,
+    back_up: bool,
+    face_down: bool,
+) -> &'a Definition {
+    match face_down || back_up && enters_back_up(card) {
+        true => shown,
+        false => card,
+    }
+}
+
+/// What one card or token of a permanent shows, and what its text keeps.
+struct Shown<'a> {
+    face: &'a Definition,
+    entered: &'a Definition,
+    lasting: Vec<&'a Definition>,
+}
+
+impl Shown<'_> {
+    fn subtype(&self, name: &str) -> bool {
+        self.face.characteristics.has_subtype(name)
+    }
+
+    fn does(&self, wanted: &dyn Fn(&Verb) -> bool) -> bool {
+        self.lasting.iter().any(|face| face_does(face, wanted))
+    }
+
+    fn has_monstrosity(&self) -> bool {
+        self.does(&|verb| {
+            matches!(
+                verb,
+                Verb::DesignateObjects {
+                    designation: ObjectDesignation::Monstrous,
+                    ..
+                }
+            )
+        })
+    }
+
+    fn has_level(&self, level: u8) -> bool {
+        self.subtype("Class")
+            && (level == 1
+                || self.does(
+                    &|verb| matches!(verb, Verb::SetClassLevel { level: to } if *to == level),
+                ))
+    }
+}
+
+fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
+    face.face_programs().into_iter().any(|program| {
+        program
+            .instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| wanted(verb)))
+    })
+}
+
+/// How the text of all a permanent's cards remembers the cards it exiled.
+#[derive(Default)]
+pub(super) struct ExileMemory {
+    until_it_leaves: bool,
+    linked_ability: bool,
+    copies: bool,
+    face_down: bool,
+}
+
+impl ExileMemory {
+    /// Adds what one of its [`lasting_faces`] does.
+    pub(super) fn read(&mut self, face: &Definition) {
+        let facts = face.remembered_facts();
+        self.until_it_leaves |= facts.contains(&RememberedFact::ExiledUntilItLeaves);
+        self.linked_ability |= facts.contains(&RememberedFact::LinkedExile);
+        self.copies |= face_does(face, &|verb| {
+            matches!(
+                verb,
+                Verb::CopyCard {
+                    what: SetExpr::LinkedExile { .. },
+                    ..
+                }
+            )
+        });
+        self.face_down |= face.static_abilities.iter().any(|ability| {
+            matches!(
+                ability.effect,
+                StaticEffect::Rule {
+                    rule: StaticRule::LinkedExileLook,
+                    ..
+                }
+            )
+        });
+    }
+
+    fn any(&self) -> bool {
+        self.until_it_leaves || self.linked_ability
+    }
+
+    /// Whether a linked ability exiled its cards (CR 607.2a), not an effect
+    /// that lasts until it leaves (CR 610.3). `None`: neither, or both, and a
+    /// board can't tell which card is whose.
+    pub(super) fn kind(&self) -> Option<bool> {
+        (self.until_it_leaves != self.linked_ability).then_some(self.linked_ability)
+    }
+
+    /// Whether the permanent could name `card`, in exile with `status`. A card
+    /// there needn't look like what was exiled, so what the ability can exile
+    /// says nothing.
+    pub(super) fn names(&self, status: Option<BoardExile>, card: Option<&Definition>) -> bool {
+        // CR 304.4, 307.4: the copy of any other card would be a permanent.
+        let castable_copy = card.is_some_and(|card| {
+            matches!(
+                card.characteristics.kind,
+                CardKind::Instant | CardKind::Sorcery
+            )
+        });
+        matches!(status, None | Some(BoardExile::FaceUp))
+            && !self.face_down
+            && (!self.copies || castable_copy)
+    }
+}
+
+/// The [`ExileMemory`] of a permanent nothing refused.
+pub(super) fn exile_memory(permanent: &BoardPermanent, lookup: &Lookup<'_>) -> ExileMemory {
+    let mut memory = ExileMemory::default();
+    let out = &mut Refusals::default();
+    for part in permanent.parts() {
+        if let Some(card) = part_definition(out, &At::Board, &part, lookup) {
+            for face in part_facts(out, &part, &card).lasting {
+                memory.read(face);
+            }
+        }
+    }
+    memory
+}
+
+/// CR 607.2a, 607.3, 610.3: the cards `permanent` exiled, by the text of all
+/// its cards.
+fn exiled_facts(
+    out: &mut Refusals,
+    at: &At,
+    board: &BoardStart,
+    permanent: &BoardPermanent,
+    shown: &[Shown<'_>],
+    lookup: &Lookup<'_>,
+) {
+    let faces = || shown.iter().flat_map(|card| &card.lasting);
+    let mut memory = ExileMemory::default();
+    faces().for_each(|face| memory.read(face));
+    if !memory.any() {
+        return out.unless(permanent.exiled_with.is_none(), at, Code::BadValue);
+    }
+    let exiled = board.players().flat_map(|(_, player)| &player.exile);
+    let could_name: Vec<_> = exiled
+        .filter(|card| memory.names(card.exiled, lookup(&card.oracle_id).ok()))
+        .map(|card| card.handle.clone())
+        .collect();
+    let named_once = |card: &BoardHandle| {
+        let lists = board
+            .battlefield
+            .iter()
+            .filter_map(|p| p.exiled_with.as_ref());
+        lists.flatten().filter(|named| *named == card).count() == 1
+    };
+    let answered = (permanent.exiled_with.as_ref()).is_some_and(|cards| {
+        (cards.iter()).all(|card| could_name.contains(card) && named_once(card))
+    });
+    let refused_anyway = faces()
+        .flat_map(|face| face.remembered_facts())
+        .any(|fact| {
+            !matches!(
+                fact,
+                RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile
+            )
+        });
+    let one_kind = memory.kind().is_some();
+    let ask = (one_kind && !refused_anyway).then_some(could_name);
+    out.unless(one_kind && answered, at, Code::RemembersExiledCard { ask });
+}
+
+/// The facts of one card or token of a permanent, by which `card` it is.
+fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> Shown<'a> {
+    let at = &At::Card(part.handle.clone());
     let back = card.back_face.as_deref().filter(|_| {
-        permanent.back_face
-            && permanent.face_down.is_none()
+        part.back_face
+            && part.face_down.is_none()
             && (enters_back_up(card) || card.supports_permanent_face_change())
     });
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
-    let down_allowed = match permanent.face_down {
+    let down_allowed = match part.face_down {
         None | Some(BoardFaceDown::Unknown) => true,
-        // CR 701.40a, 701.58a: any card can be manifested or cloaked, and
-        // CR 111.6: a token isn't one.
-        Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => permanent.kind.card().is_some(),
+        // CR 111.6, 708.2a: only an effect turns a token face down, and no
+        // loader takes that yet.
+        Some(_) if part.kind.card().is_none() => false,
+        // CR 701.40a, 701.58a: any card can be manifested or cloaked.
+        Some(BoardFaceDown::Manifest | BoardFaceDown::Cloak) => true,
         Some(BoardFaceDown::Morph) => matches!(
             printed_down,
             Some(FaceDownKind::Morph | FaceDownKind::Megamorph)
@@ -317,59 +554,62 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         Some(BoardFaceDown::Disguise) => printed_down == Some(FaceDownKind::Disguise),
     };
     out.unless(
-        down_allowed && back.is_some() == permanent.back_face,
+        down_allowed && back.is_some() == part.back_face,
         at,
         Code::StatusNotAllowed,
     );
     // CR 708.2: a face-down permanent has none of its card's text, and
     // turning up is no entry, so its card remembers nothing.
-    let shown = match permanent.face_down {
-        Some(_) => face_down::face_down_definition(),
-        None => back.unwrap_or(card),
+    let down = part.face_down.is_some();
+    let face = match down {
+        true => crate::query::face_down_definition(),
+        false => back.unwrap_or(card),
     };
-    let characteristics = &shown.characteristics;
     // CR 304.4, 307.4.
     out.unless(
-        !matches!(characteristics.kind, CardKind::Instant | CardKind::Sorcery),
+        !matches!(
+            face.characteristics.kind,
+            CardKind::Instant | CardKind::Sorcery
+        ),
         at,
         Code::ZoneNotAllowed,
     );
-    // CR 701.27: a permanent keeps what its other face did to it.
-    let mut faces = vec![shown];
-    if permanent.face_down.is_none() && card.transforms() {
-        faces = std::iter::once(card)
-            .chain(card.back_face.as_deref())
-            .collect();
+    let lasting = lasting_faces(card, face, down);
+    for fact in lasting.iter().flat_map(|face| face.remembered_facts()) {
+        let code = match fact {
+            // By `exiled_facts`, for the whole permanent.
+            RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile => continue,
+            RememberedFact::PaidCost => Code::RemembersPaidCost,
+            RememberedFact::X => Code::RemembersX,
+            RememberedFact::Effect => Code::RemembersEffect,
+        };
+        out.add(at, code);
     }
-    let subtype = |name| characteristics.has_subtype(name);
-    let does = |wanted: &dyn Fn(&Verb) -> bool| {
-        let programs = faces.iter().flat_map(|face| face.face_programs());
-        programs.into_iter().any(|program| {
-            program
-                .instructions
-                .iter()
-                .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| wanted(verb)))
-        })
-    };
-    let monstrosity = does(&|verb| {
-        matches!(
-            verb,
-            Verb::DesignateObjects {
-                designation: ObjectDesignation::Monstrous,
-                ..
-            }
-        )
-    });
-    let level_allowed = |level: u8| {
-        subtype("Class")
-            && (level == 1
-                || does(&|verb| matches!(verb, Verb::SetClassLevel { level: to } if *to == level)))
-    };
+    Shown {
+        face,
+        entered: entered_face(card, face, back.is_some(), down),
+        lasting,
+    }
+}
+
+/// The status `permanent` has, by what each of its cards shows, topmost
+/// first; only the `first` one entered. What another's text gave it stays
+/// when a card merges over that one (CR 702.140e, 723.3c).
+fn status_facts(
+    out: &mut Refusals,
+    at: &At,
+    permanent: &BoardPermanent,
+    shown: &[Shown<'_>],
+    first: &Shown<'_>,
+) {
+    let one = |allows: &dyn Fn(&Shown<'_>) -> bool| shown.iter().any(allows);
+    let monstrosity = shown.iter().any(Shown::has_monstrosity);
+    let attaches = shown[0].subtype("Aura") || shown[0].subtype("Equipment");
     out.unless(
-        (permanent.attached_to.is_none() || subtype("Aura") || subtype("Equipment"))
-            && permanent.class_level.is_none_or(level_allowed)
-            && (permanent.unlocked.is_empty() || shown.room.is_some())
-            && (!permanent.prepared || shown.layout == FaceLayout::Preparation)
+        (permanent.attached_to.is_none() || attaches)
+            && (permanent.class_level).is_none_or(|level| one(&|card| card.has_level(level)))
+            && (permanent.unlocked.is_empty() || one(&|card| card.face.room.is_some()))
+            && (!permanent.prepared || one(&|card| card.face.layout == FaceLayout::Preparation))
             && (monstrosity || permanent.monstrous != Some(true)),
         at,
         Code::StatusNotAllowed,
@@ -379,30 +619,20 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
         at,
         Code::StatusUnknown,
     );
-    // CR 614.12a: asked of the face it entered with. A face-down one has no text.
-    let entered = match permanent.face_down {
-        Some(_) => shown,
-        None => back.filter(|_| enters_back_up(card)).unwrap_or(card),
-    };
-    match entered.entry_choice() {
+    match first.entered.entry_choice() {
+        Some(_) if permanent.nothing_chosen => {
+            out.unless(permanent.remembered.is_none(), at, Code::BadValue);
+        }
         Some(spec) => {
             let ask = ChoiceAsk::of(spec);
             let given = ask.as_ref().zip(permanent.remembered.as_ref());
             let answered = given.is_some_and(|(ask, answer)| ask.admits(answer));
             out.unless(answered, at, Code::RemembersChoice { ask });
         }
-        None => out.unless(permanent.remembered.is_none(), at, Code::BadValue),
-    }
-    for fact in faces.iter().flat_map(|face| face.remembered_facts()) {
-        out.add(
-            at,
-            match fact {
-                RememberedFact::ExiledCard => Code::RemembersExiledCard,
-                RememberedFact::PaidCost => Code::RemembersPaidCost,
-                RememberedFact::X => Code::RemembersX,
-                RememberedFact::Effect => Code::RemembersEffect,
-            },
-        );
+        None => {
+            let silent = permanent.remembered.is_none() && !permanent.nothing_chosen;
+            out.unless(silent, at, Code::BadValue);
+        }
     }
 }
 
@@ -412,7 +642,9 @@ fn card_facts(out: &mut Refusals, at: &At, permanent: &BoardPermanent, card: &De
 pub(super) fn opening(prepared: &Prepared) -> Result<Vec<BoardRefusal>, String> {
     let loaded = prepared.loaded_board().ok_or("not a game from a board")?;
     let txn = RulesTxn::build(std::sync::Arc::new(prepared.clone()))?;
-    let handles: BTreeMap<_, _> = loaded.cards.iter().map(|(h, card)| (*card, h)).collect();
+    // A permanent's object is named by the permanent, not by its first card.
+    let handles = loaded.cards.iter().chain(&loaded.firsts);
+    let handles: BTreeMap<_, _> = handles.map(|(handle, card)| (*card, handle)).collect();
     let handle = |object: ObjectId| match handles.get(&object.card) {
         Some(handle) => Ok((*handle).clone()),
         None => Err("a board refusal names no board card".to_owned()),

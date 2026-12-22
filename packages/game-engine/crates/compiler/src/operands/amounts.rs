@@ -362,21 +362,25 @@ pub(crate) fn lower_devotion(
     })
 }
 
-/// CR 400.3, 401.4: a destination zone the move verbs perform.
-/// CR 400.3, 401.4: the top or bottom of the object's owner's library.
+/// CR 400.3, 401.4, 401.7: the top or bottom of the object's owner's library,
+/// a numbered place from its top, or its owner's graveyard.
 pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destination, Failure> {
     match zone.clone() {
         ast::ZoneRef {
             zone: ast::Zone::Library,
             position: Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top),
-            depth: None,
+            depth,
             owner: Some(owner),
         } if matches!(
             *owner,
             ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner
         ) =>
         {
-            Ok(kir::Destination::OwnerLibraryTop)
+            match depth.map(u32::try_from) {
+                None => Ok(kir::Destination::OwnerLibraryTop),
+                Some(Ok(depth)) if depth > 1 => Ok(kir::Destination::OwnerLibraryNth { depth }),
+                Some(_) => Err(operand("destination", "library_depth")),
+            }
         }
         ast::ZoneRef {
             zone: ast::Zone::Library,
@@ -389,6 +393,18 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
         ) =>
         {
             Ok(kir::Destination::OwnerLibraryBottom)
+        }
+        ast::ZoneRef {
+            zone: ast::Zone::Graveyard,
+            position: None,
+            depth: None,
+            owner: Some(owner),
+        } if matches!(
+            *owner,
+            ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner
+        ) =>
+        {
+            Ok(kir::Destination::OwnerGraveyard)
         }
         other => Err(operand("destination", variant(&other.zone))),
     }

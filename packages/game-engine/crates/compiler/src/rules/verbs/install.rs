@@ -221,7 +221,7 @@ pub(super) fn grant_cast_keyword(
     e: &ast::EffectGrantCastKeyword,
 ) -> Result<Instruction, Failure> {
     let name = cast_keyword_name(e);
-    let ability = crate::compose::keywords::cast_keyword_trigger(name, true, cx.source_block)
+    let ability = crate::compose::keywords::cast_keyword_trigger(name, cx.source_block)
         .ok_or_else(|| step("grant-cast-keyword", &format!("keyword:{name}")))?;
     Ok(cx.act(Verb::InstallRule {
         rule: InstallableRule::SpellRule(SpellRule {
@@ -239,9 +239,8 @@ pub(super) fn grant_cast_keyword(
 /// this turn has [cast keyword]" or "can't be countered". The rule waits
 /// for the first matching spell put on the stack, read from the
 /// characteristics it has as it moves there (CR 601.2a), so its filter is
-/// characteristics only. One gained cast keyword per instruction; storm
-/// only where no permanent spell matches (CR 702.40a). A zone and any
-/// other occurrence reject by name.
+/// characteristics only. One gained cast keyword per instruction. A zone
+/// and any other occurrence reject by name.
 pub(super) fn modify_spells_cast(
     cx: &mut StepCx<'_>,
     e: &ast::EffectModifySpellsCast,
@@ -300,10 +299,8 @@ pub(super) fn modify_spells_cast(
             _ => return Err(step(S, "cant")),
         },
         M::Abilities(m) => {
-            let permanent = !crate::rules::statics::instant_or_sorcery(&spells);
             let [gift] = <[_; 1]>::try_from(crate::rules::statics::granted_cast_triggers(
                 &m.abilities,
-                permanent,
                 cx.source_block,
             )?)
             .map_err(|_| step(S, "abilities"))?;

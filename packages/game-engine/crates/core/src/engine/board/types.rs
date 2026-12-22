@@ -86,8 +86,15 @@ pub struct BoardCard {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardExile {
     FaceUp,
-    OnAdventure,
-    Foretold { this_turn: bool },
+    /// CR 716.3d.
+    OnAdventure {
+        /// Who cast the Adventure and may play the card; `None`: its owner.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerId>,
+    },
+    Foretold {
+        this_turn: bool,
+    },
     FaceDown,
 }
 
@@ -116,6 +123,7 @@ pub struct BoardPermanent {
     pub goaded_by: Vec<PlayerId>,
     pub back_face: bool,
     pub face_down: Option<BoardFaceDown>,
+    /// CR 702.26g: what is attached to it phases out with it, marked or not.
     pub phased_out: bool,
     pub ring_bearer: bool,
     /// CR 614.12a: what was chosen as it entered, from the answers a
@@ -123,7 +131,30 @@ pub struct BoardPermanent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<mtg_view::VisibleEntrySelection>")]
     pub remembered: Option<EntrySelection>,
+    /// CR 607.5a: it was never asked, as a card turned face up isn't, so an
+    /// ability that reads the choice does nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nothing_chosen: bool,
+    /// CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it
+    /// exiled none. `None`: the sender does not know, or it exiles none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exiled_with: Option<Vec<BoardHandle>>,
+    /// CR 731.2: the cards and tokens under this one, topmost first. This
+    /// row is the top one, with everything the one permanent has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<BoardComponent>,
     pub unexplained: Vec<UnexplainedFact>,
+}
+
+/// A card or token a permanent's topmost one covers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardComponent {
+    pub handle: BoardHandle,
+    pub kind: BoardPermanentKind,
+    pub owner: PlayerId,
+    pub back_face: bool,
+    pub face_down: Option<BoardFaceDown>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -204,8 +235,6 @@ pub enum UnexplainedFact {
     DayNight,
     Experience,
     Rad,
-    /// CR 731.2: cards under the one listed.
-    MergedCards,
 }
 
 /// What a permanent's controller chose as it entered, with every legal
@@ -303,11 +332,18 @@ pub enum BoardRefusalCode {
         ask: Option<ChoiceAsk>,
     },
     RemembersPaidCost,
-    RemembersExiledCard,
+    /// CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is
+    /// every card it could name, or `None` when no answer can load.
+    RemembersExiledCard {
+        ask: Option<Vec<BoardHandle>>,
+    },
     RemembersX,
     RemembersNamedCard,
     RemembersEffect,
     CopyNotLoaded,
+    /// CR 702.140a: no game merges this card with the others it is with:
+    /// all but one were mutating spells with that one's owner.
+    CannotMerge,
     TokenNotLoaded,
     TokenSizeUnknown,
     TooManyTokens,
@@ -332,4 +368,69 @@ pub enum BoardRefusalCode {
     NoLoyalty,
     SagaFinished,
     CountersCancel,
+}
+
+/// A running game as a board to start from, and all that board can't hold.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardExport {
+    pub board: BoardStart,
+    pub dropped: Vec<BoardDrop>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoardDrop {
+    pub at: BoardSubject,
+    /// The Oracle ID of the card that caused it.
+    pub source: Option<String>,
+    pub kind: DropKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DropKind {
+    /// Ends at a stated time.
+    TemporaryEffect,
+    /// Lasts "as long as" something holds, or has no end and no card here
+    /// that keeps it.
+    LastingEffect,
+    DelayedTrigger,
+    PlayPermission,
+    LinkedExile,
+    /// A choice no board can give, such as a player.
+    RememberedChoice,
+    /// What was paid for it, or its X.
+    RememberedPayment,
+    FaceDownExile,
+    FaceDownKind,
+    /// It is not quite what it copies, or stops being a copy.
+    CopiedValues,
+    Emblem,
+    AddedPhase,
+    /// Mana with a limit on its use, or that a step's end doesn't empty.
+    ManaRule,
+    /// CR 613.7: its keywords or granted abilities depend on when a keyword
+    /// counter was put on it, or when a card that grants them from a
+    /// graveyard went there.
+    AbilityOrder,
+    /// CR 702.26: it phases in at another time than a game started from the
+    /// board gives it, or never.
+    PhaseIn,
+    /// An ability of it that works once a turn was used this turn.
+    UsedThisTurn,
+}
+
+/// Why a game can't be turned into a board now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotNow {
+    NotMainPhase,
+    StackNotEmpty,
+    /// Something is waiting to be decided or to happen, not just a player to
+    /// act.
+    Deciding,
+    /// CR 800.4j: the turn goes on without its player.
+    ActivePlayerLeft,
+    GameOver,
 }

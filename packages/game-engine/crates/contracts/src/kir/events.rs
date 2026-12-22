@@ -22,6 +22,30 @@ pub struct TapPayment {
     pub source: Pred,
 }
 
+/// CR 106.12a: the type of mana a tap for mana must have produced.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProducedType {
+    Is {
+        color: Color,
+    },
+    /// CR 607.2d: the color the source chose as it entered, read in by
+    /// [`EventPattern::with_source_choice`].
+    SourceChosen {},
+}
+
+impl ProducedType {
+    /// Whether one of the `produced` types is this one. An unread chosen
+    /// color is no type, so it matches none.
+    pub fn among(self, mut produced: impl Iterator<Item = Color>) -> bool {
+        match self {
+            Self::Is { color } => produced.any(|mana| mana == color),
+            Self::SourceChosen {} => false,
+        }
+    }
+}
+
 /// CR 115.1: the kind of stack object that announced a target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -191,6 +215,10 @@ pub enum EventPattern {
         /// Never set together with `untapped`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activator: Option<PlayerExpr>,
+        /// CR 106.12a: a type that mana must include, whatever the amount.
+        /// Set only with `activator`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        produced: Option<ProducedType>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         payment: Option<TapPayment>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -430,12 +458,50 @@ pub enum EventPattern {
 }
 
 impl EventPattern {
-    /// CR 607.2d: the pattern with its source's linked chosen type read in
-    /// ([`Pred::with_source_choice`]).
+    /// CR 607.2d: the pattern with its source's linked choice read in: a
+    /// chosen type ([`Pred::with_source_choice`]) or a chosen color
+    /// ([`ProducedType::SourceChosen`]).
     pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Self {
         let mut linked = self.clone();
         linked.each_pred(&mut |p| *p = p.with_source_choice(chosen));
+        if let Some(ChosenValue::Colors { colors }) = chosen
+            && let [color] = colors.as_slice()
+        {
+            linked.bind_produced(*color);
+        }
         linked
+    }
+
+    fn bind_produced(&mut self, color: Color) {
+        match self {
+            Self::BecomesTapped {
+                produced: Some(produced @ ProducedType::SourceChosen {}),
+                ..
+            } => *produced = ProducedType::Is { color },
+            Self::Grouped { pattern, .. } => pattern.bind_produced(color),
+            Self::AnyOf { first, second } => {
+                first.bind_produced(color);
+                second.bind_produced(color);
+            }
+            _ => {}
+        }
+    }
+
+    /// CR 607.2d: whether every alternative is a tap for mana of the color
+    /// the source chose, so that color is the triggering mana's.
+    pub fn produces_source_chosen(&self) -> bool {
+        self.alternatives().all(Self::names_source_chosen)
+    }
+
+    /// Whether this one event names the color the source chose.
+    pub(crate) fn names_source_chosen(&self) -> bool {
+        matches!(
+            self,
+            Self::BecomesTapped {
+                produced: Some(ProducedType::SourceChosen {}),
+                ..
+            }
+        )
     }
 
     fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
@@ -856,6 +922,13 @@ impl EventPattern {
             | (Self::Dies { object }, Role::Died | Role::LeftBattlefield)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
+            | (
+                Self::BecomesStatus {
+                    object,
+                    status: ObjectStatus::FaceUp,
+                },
+                Role::TurnedFaceUp,
+            )
             | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
             | (Self::IsDealtDamage { object, .. }, Role::Damaged)
             | (Self::Cast { spell: object, .. }, Role::CastSpell)
@@ -959,7 +1032,8 @@ impl EventPattern {
                     | Role::Attacked
                     | Role::CombatCounterpart
                     | Role::ManaProducer
-                    | Role::AbilitySource,
+                    | Role::AbilitySource
+                    | Role::TurnedFaceUp,
                 ) => true,
                 _ => false,
             })
@@ -968,27 +1042,30 @@ impl EventPattern {
     /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
     /// appearance in this role.
     pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
-        self.alternatives().all(|event| {
-            match event {
-                Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
-                // CR 508.1m: the whole declaration, without partitioning
-                // or filtering the attackers by controller or destination.
-                Self::AttackDeclaration {
-                    attackers,
-                    defender: None,
-                    per_defender: false,
-                    ..
-                } => {
-                    role == EventObjectRole::Attacked
-                        && matches!(
-                            attackers.0.as_slice(),
-                            [] | [Atom::Type {
-                                kind: CardKind::Creature
-                            }]
-                        )
-                }
-                _ => false,
+        self.alternatives().all(|event| match event {
+            Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
+            Self::AttackDeclaration { .. } => {
+                role == EventObjectRole::Attacked && event.is_whole_declaration()
             }
+            _ => false,
+        })
+    }
+
+    /// CR 508.1m: every alternative is the whole declaration, without
+    /// partitioning or filtering the attackers by controller or destination.
+    pub(super) fn is_whole_declaration(&self) -> bool {
+        self.alternatives().all(|event| {
+            matches!(event, Self::AttackDeclaration {
+                attackers,
+                defender: None,
+                per_defender: false,
+                ..
+            } if matches!(
+                attackers.0.as_slice(),
+                [] | [Atom::Type {
+                    kind: CardKind::Creature
+                }]
+            ))
         })
     }
 
@@ -1006,7 +1083,9 @@ impl EventPattern {
         self.alternatives().all(|event| match role {
             Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
             Role::ControllerOfEventObject if at_match => matches!(event, Self::Enters { .. }),
-            _ if at_match => false,
+            _ if at_match && !matches!(role, Role::AttackingPlayer | Role::DefendingPlayer) => {
+                false
+            }
             Role::Caster => matches!(
                 event,
                 Self::Cast { .. } | Self::Copy { .. } | Self::LandPlayed { .. }
@@ -1335,8 +1414,9 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         }
         Atom::ControlledBy { player } => event_players(player),
         Atom::OwnedBy { player } => {
-            (reads.graveyard_owner && *player == PlayerExpr::opponents(Context::Triggered))
-                || (reads.token_owner && *player == PlayerExpr::you(Context::Triggered))
+            let you = *player == PlayerExpr::you(Context::Triggered);
+            (reads.graveyard_owner && (you || *player == PlayerExpr::opponents(Context::Triggered)))
+                || (reads.token_owner && you)
         }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
@@ -1886,6 +1966,7 @@ fn check_event_branches(
             activator: Some(_),
             payment: None,
             untapped: false,
+            produced: _,
         } => {
             compared = Pred(
                 object
@@ -1930,10 +2011,11 @@ fn check_event_branches(
                 linked_type,
                 graveyard_owner: matches!(
                     pattern,
-                    EventPattern::Moves {
-                        to: Some(HistoryZone::Graveyard),
-                        ..
-                    }
+                    EventPattern::Dies { .. }
+                        | EventPattern::Moves {
+                            to: Some(HistoryZone::Graveyard),
+                            ..
+                        }
                 ),
                 token_owner: matches!(pattern, EventPattern::Enters { created: true, .. }),
             },
@@ -2049,8 +2131,20 @@ fn check_event_branches(
         ) {
             return Err(KirError::Unaudited("untapped mana producer".into()));
         }
-        // CR 702.37e: the collector observes only the source turning face up.
+        if matches!(
+            pattern,
+            EventPattern::BecomesTapped {
+                activator: None,
+                produced: Some(_),
+                ..
+            }
+        ) {
+            return Err(KirError::Scope("mana type of a tap for no mana".into()));
+        }
+        // CR 603.2, 708.8: any permanent can watch another turn face up; the
+        // collector observes every other status only on its source.
         if let EventPattern::BecomesStatus { status, .. } = pattern
+            && *status != ObjectStatus::FaceUp
             && (*object != Pred::source()
                 || matches!(status, ObjectStatus::ClassLevel(0 | 1))
                 || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))

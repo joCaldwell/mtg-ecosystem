@@ -508,8 +508,27 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
             .get(&source.card)
             .is_some_and(|c| c.owner == player)
 }
-/// CR 601.2c, 602.2b: casts and activations use the selected program's routes.
-pub(super) fn target_frame(program: &SpellProgram, cast: Casting) -> Result<Frame, String> {
+/// CR 601.2c, 602.2b: casts and activations use the selected program's
+/// routes. A count announced as zero has nothing to ask: the empty choice is
+/// made here, and the frame is the one after it.
+pub(super) fn target_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
+    let frame = target_route_frame(txn.program()?, cast.clone())?;
+    if !announces_zero_targets(txn)? {
+        return Ok(frame);
+    }
+    txn.rules_mut().frame = frame;
+    txn.after_targets(cast)?;
+    Ok(txn.state.rules.frame.clone())
+}
+/// CR 601.2c, 603.3d: the top entry's target count is variable and is zero as
+/// announced. A modal entry's modes are bound first.
+pub(super) fn announces_zero_targets(txn: &RulesTxn) -> Result<bool, String> {
+    let entry = txn.top()?;
+    let program = txn.program_for(entry)?;
+    Ok(program.variable_target_count().is_some()
+        && txn.announced_target_bounds(entry, program, u32::MAX)?.1 == 0)
+}
+fn target_route_frame(program: &SpellProgram, cast: Casting) -> Result<Frame, String> {
     if program.uses_mixed_entity_targets() {
         return Ok(Frame::EntityTargets { cast });
     }
@@ -705,7 +724,7 @@ fn announce_ability(
         spending_restricted: vec![],
         stack_id: id,
         original_object: object,
-        graveyard_slot: None,
+        pile_slot: None,
         prior_passes: txn.state.rules.passes.to_vec(),
         mana_activations: vec![],
         undo_mana: false,
@@ -755,7 +774,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
         Frame::AnnounceCounterRemoval { cast }
     } else if !txn.program_for(entry)?.targets.is_empty() {
-        stack_costs::target_frame(txn.program_for(entry)?, cast)?
+        stack_costs::target_frame(txn, cast)?
     } else {
         return txn.continue_activation_after_targets(cast);
     };
@@ -1196,7 +1215,12 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
-            entry.controller == owner
+            // CR 108.3, 601.3: `valid_stack_play_permission` checks that the
+            // permission covers this card.
+            let granted_exile = entry.cast_from == Zone::Exile
+                && (entry.play_permission.as_ref())
+                    .is_some_and(casting::PlayPermissionId::names_exiled_cards);
+            (entry.controller == owner || granted_exile)
                 && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
                 && match entry.cast_from {
                     Zone::Hand { owner: from } => from == owner,
