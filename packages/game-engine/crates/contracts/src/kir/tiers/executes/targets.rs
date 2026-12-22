@@ -381,14 +381,11 @@ fn validate_variable_targets(p: &SpellProgram) -> Result<(), String> {
         return cell("target", "variable_count_requires_one_batch_occurrence");
     }
     // CR 601.2c: one optional pick per player of an admitted set, each
-    // limited to the objects its player controls.
+    // limited to the permanents its player controls or the cards in its
+    // player's graveyard.
     if let Some(players) = p.per_player_targets() {
-        let pick = kir::Atom::ControlledBy {
-            player: kir::PlayerExpr::Is {
-                who: kir::Ref::PickPlayer,
-            },
-        };
         let spec = &p.targets[0];
+        let pick = spec.domain.pick_atom();
         if !(matches!(players, kir::PlayerExpr::EachPlayer)
             || matches!(players, kir::PlayerExpr::OpponentsOf { player } if player.is_you()))
         {

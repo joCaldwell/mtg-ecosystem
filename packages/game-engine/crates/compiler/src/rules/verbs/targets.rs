@@ -26,20 +26,24 @@ pub(super) fn printed_target(
         Ok((printed, ..)) => printed_controller(cx, printed, None)?,
         Err(_) => None,
     };
-    // CR 601.2c: "that player" in a per-player pick is the pick's player.
-    let controller = match controller {
-        Some(PlayerExpr::Is {
-            who: Ref::BoundVar { id },
-        }) if cx.pick_player == Some(id) => Some(PlayerExpr::Is {
-            who: Ref::PickPlayer,
-        }),
-        other => other,
-    };
+    let controller = controller.map(|player| picked(cx, player));
     let reads = match crate::operands::target_occurrence(what) {
         Ok((printed, ..)) => target_reads(cx, printed, controller.as_ref()),
         Err(_) => TargetReads::new(cx.context, cx.x.is_none()),
     };
     bind_printed_target(cx.program, cx.slots, what, requirement, &reads)
+}
+
+/// CR 601.2c: "that player" in a per-player pick is the pick's player.
+fn picked(cx: &StepCx<'_>, player: PlayerExpr) -> PlayerExpr {
+    match player {
+        PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        } if cx.pick_player == Some(id) => PlayerExpr::Is {
+            who: Ref::PickPlayer,
+        },
+        other => other,
+    }
 }
 
 /// CR 601.2c, 608.2b: what a target's printed description reads. "That
@@ -71,14 +75,39 @@ pub(super) fn target_reads<'a>(
     }
 }
 
-/// CR 115.2, 601.2c: a printed target card in a graveyard.
+/// CR 115.2, 601.2c: a printed target card in a graveyard, with the player
+/// its zone's "that player" or "defending player" resolved to.
 pub(super) fn graveyard_target(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     own_only: bool,
 ) -> Result<u32, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let (printed, ..) = crate::operands::target_occurrence(what)?;
-    let reads = target_reads(cx, printed, None);
+    let zone = crate::operands::target_zone(printed);
+    let owner = match zone.and_then(|zone| zone.owner.as_deref()) {
+        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) if !own_only => {
+            referent::zone_owner(cx, printed)?
+        }
+        _ => None,
+    };
+    owned_graveyard_target(cx, what, own_only, owner)
+}
+
+/// [`graveyard_target`] whose named owner the caller resolved from the
+/// printed node.
+pub(super) fn owned_graveyard_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    own_only: bool,
+    owner: Option<PlayerExpr>,
+) -> Result<u32, Failure> {
+    let (printed, ..) = crate::operands::target_occurrence(what)?;
+    let owner = owner.map(|player| picked(cx, player));
+    let reads = TargetReads {
+        owner: owner.as_ref(),
+        ..target_reads(cx, printed, None)
+    };
     bind_graveyard_target(cx.program, cx.slots, what, own_only, &reads)
 }
 

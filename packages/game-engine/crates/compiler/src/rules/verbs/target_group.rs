@@ -440,8 +440,18 @@ fn variable_batch(
     Ok(Some(vec![instruction]))
 }
 
+/// "[from] that player's graveyard".
+fn their_graveyard(
+    zone: ast::Zone,
+    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    zone == ast::Zone::Graveyard && owner == Some(&Owner::ThatPlayer)
+}
+
 /// CR 601.2c: "for each opponent, [act on] up to one target [object]
-/// that player controls" announces one optional pick per member of
+/// that player controls" or "[card] from that player's graveyard"
+/// announces one optional pick per member of
 /// `players` (opponents or each player), each pick's filter reading its
 /// own player ([`Ref::PickPlayer`]). The step is then performed once over
 /// the legal picks, as any variable occurrence is. `None` when the step's
@@ -453,18 +463,30 @@ pub(super) fn per_player(
     step: &ast::Effect,
 ) -> Result<Option<Instruction>, Failure> {
     let mut probe = step.clone();
+    let mut graveyard = false;
     let slot = match &mut probe {
         ast::Effect::ExileUntil(exile) => match exile.what.as_mut_slice() {
             [what] => Some(what),
             _ => None,
         },
+        ast::Effect::PlayCard(play) => {
+            graveyard = matches!(play.instruction.from.as_deref(),
+                Some(ast::CardPlayInstructionFrom::ZoneRef(zone)) if their_graveyard(zone.zone, zone.owner.as_deref()));
+            Some(&mut *play.instruction.what)
+        }
         step => field(step),
     };
     let Some(ast::ObjectRef::Target(target)) = slot else {
         return Ok(None);
     };
+    graveyard |= target
+        .filter
+        .zone
+        .as_deref()
+        .is_some_and(|zone| their_graveyard(zone.zone, zone.owner.as_deref()));
     if target.filter.control != Some(ast::ObjectFilterControl::ThatPlayer)
         && target.filter.controlled_by.is_none()
+        && !graveyard
     {
         return Ok(None);
     }
@@ -481,16 +503,15 @@ pub(super) fn per_player(
     if !cx.program.targets.is_empty() {
         return Err(operand("target_count", "per_player:shared_announcement"));
     }
+    let entry = reanimation(step);
     let member = cx.vars.bind_named(path);
     let outer = cx.pick_player.replace(member.id());
-    let leaf = lower_step(cx, step);
+    let leaf = lower_step(cx, entry.as_deref().unwrap_or(step));
     cx.pick_player = outer;
     drop(member);
-    let instruction = occurrence(cx, step, leaf?, true)?;
-    let pick = Atom::ControlledBy {
-        player: PlayerExpr::Is {
-            who: Ref::PickPlayer,
-        },
+    let instruction = match entry {
+        Some(_) => chosen_entry(cx, &leaf?)?,
+        None => occurrence(cx, step, leaf?, true)?,
     };
     let [slot] = cx.program.targets.as_mut_slice() else {
         return Err(operand("target_count", "per_player:slots"));
@@ -499,7 +520,7 @@ pub(super) fn per_player(
         .filter
         .as_ref()
         .and_then(|filter| filter.predicate.as_ref())
-        .is_some_and(|pred| pred.0.contains(&pick));
+        .is_some_and(|pred| pred.0.contains(&slot.domain.pick_atom()));
     if !picked {
         return Err(operand("target_count", "per_player:pick_unbound"));
     }
@@ -510,8 +531,60 @@ pub(super) fn per_player(
     Ok(Some(instruction))
 }
 
+/// "You may put [the pick] onto the battlefield", without its "may".
+fn reanimation(step: &ast::Effect) -> Option<crate::references::Copied<ast::Effect>> {
+    let mut copy = step.clone();
+    let ast::Effect::MoveZone(entry) = &mut copy else {
+        return None;
+    };
+    if entry.to.zone != ast::Zone::Battlefield || entry.decided_by.is_some() {
+        return None;
+    }
+    entry.optional.take()?;
+    Some(crate::references::copied(step, copy))
+}
+
+/// CR 608.2d, 608.2f: a "may" printed for each player's pick is one choice
+/// per legal pick. You choose any number of them, and the chosen cards
+/// enter together.
+fn chosen_entry(cx: &mut StepCx<'_>, leaf: &Instruction) -> Result<Instruction, Failure> {
+    let Some(Verb::Move { what, to }) = leaf.verb() else {
+        return Err(operand("target_count", "per_player:optional"));
+    };
+    if *what != SetExpr::target(0) {
+        return Err(operand("target_count", "per_player:optional"));
+    }
+    let picks = SetExpr::Targets { slots: vec![0] };
+    let chosen = cx.vars.bind();
+    let node = kir::Node::Choose {
+        var: chosen.id(),
+        chooser: kir::ChoiceBy::Decision {
+            player: PlayerExpr::you(cx.context),
+        },
+        domain: kir::ChoiceDomain::Objects {
+            set: picks.clone(),
+            minimum: Amount::fixed(0),
+            maximum: Amount::Count { set: picks },
+        },
+        body: Box::new(kir::Node::Do(Verb::Move {
+            what: SetExpr::Pool {
+                pool: Ref::BoundVar { id: chosen.id() },
+            },
+            to: to.clone(),
+        })),
+    };
+    if !cx.program.whole_target_set(&node) {
+        return Err(operand("target_count", "per_player:optional"));
+    }
+    Ok(Instruction::Kernel {
+        node,
+        source_block: cx.source_block,
+    })
+}
+
 /// The verb of a single-target leaf over the legal members of the sole
-/// occurrence: a linked exile, or one damage event (CR 120.3, 608.2b).
+/// occurrence: a linked exile, one damage event (CR 120.3, 608.2b), or free
+/// casts made one at a time in the caster's order (CR 608.2g).
 fn member_batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
     let one = kir::Ref::Target { slot: 0 };
     let verb = match leaf.verb()? {
@@ -521,6 +594,21 @@ fn member_batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
         } if *what == SetExpr::target(0) => Verb::Move {
             what: SetExpr::Targets { slots: vec![0] },
             to: to.clone(),
+        },
+        Verb::Play {
+            what,
+            action,
+            spell,
+            cost,
+            any_number: false,
+            graveyard_exile,
+        } if *what == SetExpr::target(0) => Verb::Play {
+            what: SetExpr::Targets { slots: vec![0] },
+            action: *action,
+            spell: spell.clone(),
+            cost: cost.clone(),
+            any_number: true,
+            graveyard_exile: *graveyard_exile,
         },
         Verb::Damage { source, hits } => match hits.as_slice() {
             [kir::DamageHit { to, amount }]

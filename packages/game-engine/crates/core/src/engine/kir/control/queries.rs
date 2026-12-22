@@ -564,6 +564,8 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
                 Vec::new()
             }
         }
+        // CR 608.2b: the announced targets that are still legal.
+        SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {
             object: Ref::BoundVar { id },
         }

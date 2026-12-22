@@ -2,12 +2,13 @@
 //! mana costs" while the instruction resolves. The controller chooses one
 //! card at a time from a set read once; each cast follows 601.2a-i, its X
 //! is 0, and the resolution then continues.
-//! Supported sets: your hand or graveyard, an announced target in your
-//! graveyard, the cards an earlier local step exiled or inspected in a
-//! library or a hand, and the source's linked exile. A printed quality is
-//! the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
-//! (CR 305.2a). Other owners' graveyards, other holders, paid costs, timing and
-//! cost riders reject by name; a condition is peeled as an "if" sentence.
+//! Supported sets: your hand or graveyard, an announced target in a printed
+//! player's graveyard, the cards an earlier local step exiled or inspected
+//! in a library or a hand, and the source's linked exile. A printed quality
+//! is the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
+//! (CR 305.2a). Untargeted cards in other owners' graveyards, other holders,
+//! paid costs, timing and cost riders reject by name; a condition is peeled
+//! as an "if" sentence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -136,22 +137,24 @@ pub(super) fn lower(
         }
         // CR 608.2c: "it", the one card the step just before exiled.
         (it @ ast::ObjectRef::It(_), None, None) => (exiled_cards(cx, it)?, any(), false),
-        // "target [card] from your graveyard"
+        // "target [card] from [a player's] graveyard"
         (target @ ast::ObjectRef::Target(chosen), Some(from), None) => {
-            if count(&chosen.count, chosen.up_to)? {
+            // CR 601.2c, 115.6: a per-player pick's "up to one" is the
+            // announcement's; no other cast target is optional.
+            let up_to = chosen.up_to.filter(|_| cx.pick_player.is_none());
+            if count(&chosen.count, up_to)? {
                 return Err(operand("play_card_subject", "target_count"));
             }
-            let kir::ZoneExpr::Graveyard { .. } = own_zone(cx, from)? else {
-                return Err(operand("play_card_subject", "target_zone"));
-            };
-            let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
-                unreachable!("own_zone admits one zone");
-            };
-            if chosen.filter.zone.is_some() {
+            let zone = plain_zone(from)?;
+            if zone.zone != ast::Zone::Graveyard || chosen.filter.zone.is_some() {
                 return Err(operand("play_card_subject", "target_zone"));
             }
-            // CR 601.2c: the printed "from your graveyard" restricts the
-            // target itself.
+            // The account answers for the printed zone, not for its copy.
+            let owner = crate::references::possessive(zone.owner.as_deref())
+                .map(|owner| referent::answer(cx, &owner))
+                .transpose()?;
+            // CR 601.2c: the printed "from [a player's] graveyard"
+            // restricts the target itself.
             let mut printed = target.clone();
             let ast::ObjectRef::Target(card) = &mut printed else {
                 unreachable!("matched a target");
@@ -162,7 +165,7 @@ pub(super) fn lower(
                 depth: None,
                 owner: zone.owner.clone(),
             }));
-            let slot = graveyard_target(cx, &printed, true)?;
+            let slot = owned_graveyard_target(cx, &printed, false, owner)?;
             (
                 SetExpr::One {
                     object: Ref::Target { slot },
@@ -245,6 +248,19 @@ fn count(count: &ast::Amount, up_to: Option<bool>) -> Result<bool, Failure> {
     }
 }
 
+/// The one whole zone a card is printed as played from.
+fn plain_zone(
+    from: &ast::CardPlayInstructionFrom,
+) -> Result<&ast::CardPlayInstructionFromZoneRef, Failure> {
+    let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
+        return Err(operand("play_card_from", "any_of"));
+    };
+    if zone.position.is_some() || zone.depth.is_some() {
+        return Err(operand("play_card_from", "position"));
+    }
+    Ok(zone)
+}
+
 /// CR 108.3, 400.3: only your own hand or graveyard; the resolution offers
 /// cards there only to their owner.
 fn own_zone(
@@ -252,12 +268,7 @@ fn own_zone(
     from: &ast::CardPlayInstructionFrom,
 ) -> Result<kir::ZoneExpr, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
-        return Err(operand("play_card_from", "any_of"));
-    };
-    if zone.position.is_some() || zone.depth.is_some() {
-        return Err(operand("play_card_from", "position"));
-    }
+    let zone = plain_zone(from)?;
     let Some(Owner::Your) = zone.owner.as_deref() else {
         return Err(operand("play_card_from", "owner"));
     };
@@ -362,11 +373,8 @@ pub(crate) fn move_exile(
     }
     if from.is_none()
         && duration.is_none()
-        && matches!(to.owner.as_deref(), None | Some(Owner::Your))
-        && matches!(&**what, ast::ObjectRef::That(that)
-            if that.plural.is_none()
-                && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
-                && crate::operands::present_fields(&that.filter) == ["cls"])
+        && matches!(to.owner.as_deref(), None | Some(Owner::Your | Owner::Any))
+        && names_cast_spell(what)
     {
         return Ok(MoveExile::CastSpell);
     }
@@ -410,6 +418,31 @@ pub(crate) fn move_exile(
         }
         ast::ObjectRef::It(_) => Err("move_subject:conditional"),
         _ => Err("move_subject"),
+    }
+}
+
+/// "That spell", or "a spell cast this way": what the casts just before made.
+fn names_cast_spell(what: &ast::ObjectRef) -> bool {
+    let spell = |filter: &ast::ObjectFilter, fields: &[&str]| {
+        filter.cls == Some(ast::ObjectFilterCls::Spell)
+            && crate::operands::present_fields(filter) == fields
+    };
+    match what {
+        ast::ObjectRef::That(that) => that.plural.is_none() && spell(&that.filter, &["cls"]),
+        ast::ObjectRef::Filter(one) => {
+            crate::operands::fixed_count(&one.count) == Some(1)
+                && one.up_to.is_none()
+                && one.group_constraints.is_none()
+                && one.random.is_none()
+                && spell(&one.filter, &["cls", "relation"])
+                && matches!(one.filter.relation.as_deref(),
+                    Some(ast::ObjectRelation::EventResult(result))
+                        if result.period.is_none()
+                            && result.who.is_none()
+                            && result.event == ast::ObjectRelationEventResultEvent::Cast
+                            && result.scope == ast::ObjectRelationEventResultScope::ThisWay)
+        }
+        _ => false,
     }
 }
 

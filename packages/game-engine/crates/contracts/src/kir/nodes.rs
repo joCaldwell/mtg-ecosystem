@@ -1221,7 +1221,8 @@ impl Node {
     /// CR 115.3, 608.2b: the node acts once on every announced slot,
     /// `0..count`, as one set. A value chosen once for the whole set (CR
     /// 608.2d: "the color of your choice") may lead a uniform continuous
-    /// effect over it.
+    /// effect over it, and a choice among the whole set may lead the move of
+    /// the chosen members.
     pub fn batches_targets(&self, count: usize) -> bool {
         match self {
             Self::Do(verb) => verb.batches_targets(count),
@@ -1231,6 +1232,22 @@ impl Node {
                 ..
             } => matches!(&**body, Self::Do(verb)
                 if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
+            Self::Choose {
+                var,
+                domain:
+                    ChoiceDomain::Objects {
+                        set: SetExpr::Targets { slots },
+                        ..
+                    },
+                body,
+                ..
+            } => {
+                slots.iter().copied().eq(0..count as u32)
+                    && matches!(body.verb(), Some(Verb::Move {
+                        what: SetExpr::Pool { pool: Ref::BoundVar { id } },
+                        to: Destination::Battlefield { .. },
+                    }) if id == var)
+            }
             _ => false,
         }
     }
