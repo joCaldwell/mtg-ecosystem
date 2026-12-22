@@ -1,5 +1,5 @@
 import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
-import { anyManaText, costText, costWithTaps, hybridToken, onOwedSymbols, type PayShape, type PaymentProgress } from '../../decisions/payment.ts';
+import { anyManaText, costText, costWithTaps, hybridToken, type PayShape, type PaymentProgress } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import styles from './PaymentStrip.module.css';
 
@@ -22,7 +22,8 @@ function genericPip(amount: bigint, offset: bigint, committed: Preview, projecte
   if (!amount) return null;
   let start = tapped - offset;
   const fill: { color: PlayManaColor; percent: number }[] = tapped ? [{ color: 'C', percent: Number(tapped * 10000n / amount) / 100 }] : [];
-  for (const { color, amount: paid } of committed?.generic ?? []) {
+  for (const { color: made, amount: paid } of committed?.generic ?? []) {
+    const color = made ?? 'C';
     const end = start + BigInt(paid);
     const covered = (end < amount ? end : amount) - (start > 0n ? start : 0n);
     const percent = Number(covered * 10000n / amount) / 100, same = fill.find(f => f.color === color);
@@ -63,8 +64,6 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
 }) {
   // CR 609.4b: mana of any kind pays; the symbols shown are those still owed.
   const owed = shape.any_mana?.owed ?? shape.cost;
-  const onPips = (p: Preview) => p && shape.any_mana ? onOwedSymbols(shape.cost, owed, p) : p;
-  const made = onPips(committed), next = onPips(projected);
   const anyKind = anyManaText(shape);
   const total = BigInt(owed.generic);
   // The life this payment will still take, as core counts it (CR 119.4).
@@ -93,12 +92,12 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
     {showPrinted && symbols.map((symbol, i) => <PlayCostPip key={i} symbol={symbol} />)}
     {changes.map((text, i) => <PlayManaText key={i} text={text} />)}
     {(showPrinted || changes.length > 0) && '→'}
-    {genericPip(generic, 0n, made, next, baseTaps)}
+    {genericPip(generic, 0n, committed, projected, baseTaps)}
     {full.colored.map(({ color, at }, i) => <PlayCostPip key={i} symbol={color}
-      fill={at === null || made?.colored[at] ? [{ color, percent: 100 }] : []}
-      dotted={at !== null && !made?.colored[at] && !!next?.colored[at]} />)}
+      fill={at === null || committed?.colored[at] ? [{ color, percent: 100 }] : []}
+      dotted={at !== null && !committed?.colored[at] && !!projected?.colored[at]} />)}
     {life && <span className={styles.life}>· {life} life</span>}
-    {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, made, next, full.generic - baseTaps)}</>}
+    {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, committed, projected, full.generic - baseTaps)}</>}
     {anyKind && <span className={styles.note}><PlayManaText text={anyKind} /></span>}
   </span>;
 }

@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     AbilityRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work, active_face,
-    definition_faces, departure_stable, granted_ability, no_mana_text, object_rows,
+    add_mana, definition_faces, departure_stable, granted_ability, no_mana_text, object_rows,
     possible_ability_loss,
 };
 use crate::query::production::{
@@ -15,16 +15,17 @@ use mtg_contracts::kir::{
     Atom, Change, EventChange, EventPattern, GrantedAbility, Pred, ProducedType, Ref,
     ReplacedEvent, Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
 };
+use mtg_contracts::mana_spend::spend;
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
-    Definition, FunctioningZone, ManaProduction, ObjectCost, Quantity, QuantityModification,
-    TriggerCondition, TriggeredAbility,
+    Definition, FunctioningZone, ManaCost, ManaProduction, ObjectCost, Quantity,
+    QuantityModification, TriggerCondition, TriggeredAbility,
 };
 use mtg_view::{
-    Action, Answer, Candidate, CreaturePayer, Decision, MadeMana, ManaEffect, ManaOption,
-    ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView,
-    PlayerId, Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind,
-    VisibleObject, VisibleStackEntry, Zone,
+    Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
+    ManaOption, ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
+    PermittedView, PlayerId, Reason, Shape, Staging, TapPick, Viewer, VisibleAbility,
+    VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,11 +60,41 @@ pub struct ActivationAdvice {
     pub hybrid: Vec<mtg_contracts::HybridPayment>,
 }
 
+impl From<ActivationAdvice> for mtg_view::PlannedMana {
+    fn from(advice: ActivationAdvice) -> Self {
+        Self {
+            source: advice.source,
+            option: advice.option,
+            output: advice.output,
+            hybrid: advice.hybrid,
+            pays: None,
+        }
+    }
+}
+
 /// A preview for the viewer's current mana payment: a spell or ability being
 /// put on the stack, a payment while the top entry resolves, a special
 /// action, or a cost to attack or block.
 pub fn payment_advice(catalog: &Catalog, observation: &Observation) -> Option<PaymentAdvice> {
-    advice(catalog, observation, MAX_STEPS)
+    let decision = observation.decision.as_ref()?;
+    advice(catalog, &observation.view, decision, None, MAX_STEPS)
+}
+
+/// A preview of the rest of a payment whose first activations, and some of
+/// what their mana and the reserve pay, the viewer picked.
+pub fn advice_around(
+    catalog: &Catalog,
+    observation: &Observation,
+    staging: &Staging<'_>,
+) -> Option<PaymentAdvice> {
+    (staging.around()?.iter()).find_map(|around| {
+        let picked = Picked {
+            staging,
+            debts: &around.debts,
+        };
+        let view = &observation.view;
+        advice(catalog, view, &around.decision, Some(picked), MAX_STEPS)
+    })
 }
 
 #[cfg(feature = "testkit")]
@@ -72,15 +103,28 @@ pub fn payment_advice_with_limit(
     observation: &Observation,
     limit: usize,
 ) -> Option<PaymentAdvice> {
-    advice(catalog, observation, limit)
+    let decision = observation.decision.as_ref()?;
+    advice(catalog, &observation.view, decision, None, limit)
 }
 
-fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<PaymentAdvice> {
+/// What the viewer already picked for a payment.
+#[derive(Clone, Copy)]
+struct Picked<'a> {
+    staging: &'a Staging<'a>,
+    /// Picked sources whose own cost is still due, the newest first.
+    debts: &'a [Debt],
+}
+
+fn advice(
+    catalog: &Catalog,
+    view: &PermittedView,
+    decision: &Decision<Viewer>,
+    picked: Option<Picked<'_>>,
+    steps: usize,
+) -> Option<PaymentAdvice> {
     let mut work = Work {
         remaining: Some(steps),
     };
-    let view = &observation.view;
-    let decision = observation.decision.as_ref()?;
     let Shape::Pay {
         anchor,
         cost,
@@ -132,7 +176,9 @@ fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<
         return None;
     }
     work.charge(1 + cost.colored.len() + pool.restricted.len())?;
-    if let Some(spend) = pool.spend(cost) {
+    if picked.is_none_or(|picked| picked.debts.is_empty())
+        && let Some(spend) = pool.spend(cost)
+    {
         let pay = match step {
             PayStep::Produce { .. } => PayAnswer::Finish {
                 undo_on_failure: true,
@@ -152,6 +198,7 @@ fn advice(catalog: &Catalog, observation: &Observation, steps: usize) -> Option<
         own: entry
             .and_then(|entry| entry.ability.as_ref())
             .and_then(|ability| ability.source.current.as_ref()),
+        picked,
     };
     if let Some(plan) = plan(&payment, first, false, &mut work)? {
         return Some(plan);
@@ -259,6 +306,7 @@ struct Payment<'a> {
     objects: &'a Objects<'a>,
     /// The source of the ability being activated.
     own: Option<&'a ObjectHandle>,
+    picked: Option<Picked<'a>>,
 }
 
 /// One pass over the offered sources, with the options that remove counters
@@ -277,6 +325,7 @@ fn plan(
         decision,
         objects,
         own,
+        picked,
     } = *payment;
     let Shape::Pay {
         anchor: Some(anchor),
@@ -303,6 +352,21 @@ fn plan(
             return None;
         }
         (offered.creatures).extend(offer.creature.map(|creature| (index, creature)));
+    }
+    let mut used = vec![false; view.objects.len()];
+    let mut departed = BTreeSet::new();
+    let mut counters_removed = false;
+    for step in picked.iter().flat_map(|picked| picked.staging.steps()) {
+        let (index, _) = *objects.get(&step.source.0)?;
+        let offer = offered.sources.get(&step.source.0)?;
+        let effects = &offer.options.get(step.option as usize)?.effects;
+        work.charge(1 + effects.len())?;
+        used[index] = true;
+        if effects.contains(&ManaEffect::Sacrifice { source: true }) {
+            departed.insert(index);
+        }
+        counters_removed |= effects.contains(&ManaEffect::RemoveCounters);
+        offered.picked.push((&step.source, step.option));
     }
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
     let mut proved = Vec::new();
@@ -350,11 +414,11 @@ fn plan(
             }
             seen.push(pay.symbol);
             let color = match &pay.symbol {
-                TapSymbol::Generic if allow_generic => Color::C,
+                CostPart::Generic if allow_generic => Color::C,
                 _ if joint.is_some() && allow_generic => Color::C,
                 _ if joint.is_some() => continue,
-                TapSymbol::Generic | TapSymbol::Color(Color::C) => continue,
-                TapSymbol::Color(c) => *c,
+                CostPart::Generic | CostPart::Color(Color::C) => continue,
+                CostPart::Color(c) => *c,
             };
             proved.push(Source {
                 energy: Quantity::zero(),
@@ -389,12 +453,14 @@ fn plan(
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
+    // What a picked sacrifice takes is gone before a later source counts it.
+    proved.retain(|source| departed.is_empty() || !source.counts_departing);
     let leaving = taps_for_mana.leaving(&offers);
     if proved.is_empty() || counters && !proved.iter().any(|source| source.removes_counters) {
         return Some(None);
     }
     // Production that taps can change is no steadier once counters move.
-    if !stable_production(&taps_for_mana, &leaving, counters, work)? {
+    if !stable_production(&taps_for_mana, &leaving, counters || counters_removed, work)? {
         return None;
     }
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
@@ -411,10 +477,10 @@ fn plan(
         reserved: &[],
         exclude: None,
         sources: proved,
-        used: vec![false; view.objects.len()],
-        tapped: vec![false; view.objects.len()],
-        departed: Default::default(),
-        counters_removed: false,
+        tapped: used.clone(),
+        used,
+        departed,
+        counters_removed,
         pool: pool.unrestricted.clone(),
         scoped_mana,
         held: BTreeMap::new(),
@@ -436,27 +502,8 @@ fn plan(
     let Some(Found { plan, taps, .. }) = spare(planner, payment, &offered, start, first) else {
         return Some(None);
     };
-    let activations = plan
-        .into_iter()
-        .map(|row| {
-            let (option, output) = row.offer?;
-            let offer = offered.sources.get(&row.source.0)?;
-            let symbols = offer
-                .options
-                .get(option as usize)?
-                .outputs
-                .get(output as usize)?;
-            Some(ActivationAdvice {
-                color: symbols
-                    .first()
-                    .filter(|first| symbols.iter().all(|c| c == *first))
-                    .copied(),
-                source: row.source,
-                option,
-                output: Some(output),
-                hybrid: row.hybrid,
-            })
-        })
+    let activations = (plan.into_iter())
+        .map(|row| offered.activation(row))
         .collect::<Option<_>>()?;
     Some(Some(PaymentAdvice::Plan {
         anchor: anchor.clone(),
@@ -471,6 +518,30 @@ struct Offers<'a> {
     sources: BTreeMap<&'a String, &'a ManaSource>,
     /// The creatures among the sources and tap payers, by view index.
     creatures: BTreeMap<usize, CreaturePayer>,
+    /// The activations the seat picked.
+    picked: Vec<(&'a ObjectHandle, u32)>,
+}
+
+impl Offers<'_> {
+    fn activation(&self, row: PlannedMana) -> Option<ActivationAdvice> {
+        let (option, output) = row.offer?;
+        let offer = self.sources.get(&row.source.0)?;
+        let symbols = offer
+            .options
+            .get(option as usize)?
+            .outputs
+            .get(output as usize)?;
+        Some(ActivationAdvice {
+            color: symbols
+                .first()
+                .filter(|first| symbols.iter().all(|c| c == *first))
+                .copied(),
+            source: row.source,
+            option,
+            output: Some(output),
+            hybrid: row.hybrid,
+        })
+    }
 }
 
 /// How many of a plan's sources lose a counter, are sacrificed, do harm, are
@@ -496,14 +567,33 @@ fn attempt(
     work: &mut Work,
 ) -> Option<Option<Found>> {
     let shape = &payment.decision.shape;
-    let Shape::Pay { cost, pool, .. } = shape else {
+    let Shape::Pay { cost, .. } = shape else {
         return None;
     };
-    if !planner.plan_cost(cost, work)?
-        || planner.plan.len() > MAX_ACTIVATIONS
-        || !planner.count_before_departures(&pool.unrestricted, cost, work)?
-        || planner.chosen.is_empty()
-    {
+    let debts = payment.picked.map_or(&[][..], |picked| picked.debts);
+    let start = planner.save();
+    let mut paid = false;
+    // The mana that pays a picked source's own cost is found first; else last,
+    // from what the payment leaves.
+    let orders: &[bool] = if debts.is_empty() {
+        &[true]
+    } else {
+        &[true, false]
+    };
+    for debts_first in orders {
+        planner.restore(start.clone());
+        paid = if *debts_first {
+            planner.pay_debts(debts, true, work)? && planner.plan_after(cost, work)?
+        } else {
+            planner.plan_before(debts, cost, work)?
+        } && planner.plan.len() + offers.picked.len() <= MAX_ACTIVATIONS
+            && !planner.chosen.is_empty()
+            && follows_picks(planner, payment, offers, work)?;
+        if paid {
+            break;
+        }
+    }
+    if !paid {
         return Some(None);
     }
     work.charge(planner.plan.len() + planner.taps.len())?;
@@ -536,6 +626,103 @@ fn attempt(
         plan: planner.plan.clone(),
         taps: planner.taps.clone(),
     }))
+}
+
+/// Whether the planner's activations and taps pay after what the seat picked.
+fn follows_picks(
+    planner: &Planner<'_>,
+    payment: &Payment<'_>,
+    offers: &Offers<'_>,
+    work: &mut Work,
+) -> Option<bool> {
+    let Some(Picked { staging, .. }) = payment.picked else {
+        return Some(true);
+    };
+    let count = planner.plan.len() + offers.picked.len();
+    work.charge(count * count)?;
+    let steps = (planner.plan.iter())
+        .map(|row| Some(offers.activation(row.clone())?.into()))
+        .collect::<Option<Vec<_>>>()?;
+    staging.covers(&steps, &planner.taps)
+}
+
+impl Planner<'_> {
+    /// Plans `cost` after the activations already planned, which stay first.
+    fn plan_after(&mut self, cost: &ManaCost, work: &mut Work) -> Option<bool> {
+        let mut plan = std::mem::take(&mut self.plan);
+        let mut flows = std::mem::take(&mut self.flows);
+        let pool = self.pool.clone();
+        let paid =
+            self.plan_cost(cost, work)? && self.count_before_departures(&pool, cost, work)?;
+        let keeps_counts = !flows.iter().any(|flow| flow.sacrifices)
+            || !(flows.iter().chain(&self.flows)).any(|flow| flow.counts_departing);
+        plan.append(&mut self.plan);
+        flows.append(&mut self.flows);
+        (self.plan, self.flows) = (plan, flows);
+        Some(paid && keeps_counts)
+    }
+
+    /// Pays the own costs of picked sources, the newest first, each with what
+    /// is made for it and, with `chain`, what the ones before it make.
+    fn pay_debts(&mut self, debts: &[Debt], chain: bool, work: &mut Work) -> Option<bool> {
+        self.holds = false;
+        for debt in debts {
+            if self.pay_nested(&debt.cost, work)?.is_none() {
+                return Some(false);
+            }
+            if chain {
+                self.credit(debt);
+            }
+        }
+        Some(true)
+    }
+
+    fn credit(&mut self, debt: &Debt) {
+        let pool = if debt.restricted {
+            &mut self.scoped_mana
+        } else {
+            &mut self.pool
+        };
+        add_mana(pool, &debt.made);
+    }
+
+    /// Plans `cost` with the mana that `debts` will make, then pays their own
+    /// costs with other mana, whose activations come first.
+    fn plan_before(&mut self, debts: &[Debt], cost: &ManaCost, work: &mut Work) -> Option<bool> {
+        debts.iter().for_each(|debt| self.credit(debt));
+        if !self.plan_after(cost, work)? {
+            return Some(false);
+        }
+        let mut whole = self.pool.clone();
+        add_mana(&mut whole, &self.scoped_mana);
+        let Some(mut spent) = spend(cost, &whole) else {
+            return Some(false);
+        };
+        for (color, scoped) in &self.scoped_mana {
+            if let Some(spent) = spent.get_mut(color) {
+                spent.subtract(&scoped.clone().min(spent.clone()));
+            }
+        }
+        let unmade = (debts.iter()).filter(|debt| !debt.restricted);
+        for taken in [&spent].into_iter().chain(unmade.map(|debt| &debt.made)) {
+            for (color, amount) in taken {
+                if let Some(mana) = self.pool.get_mut(color) {
+                    let amount = amount.clone().min(mana.clone());
+                    mana.subtract(&amount);
+                }
+            }
+        }
+        let outer = self.plan.len();
+        if !self.pay_debts(debts, false, work)? {
+            return Some(false);
+        }
+        let mut flows = self.flows.iter();
+        let counts = flows.any(|flow| flow.counts_departing);
+        let leaves = self.flows[outer..].iter().any(|flow| flow.sacrifices);
+        self.plan.rotate_left(outer);
+        self.flows.rotate_left(outer);
+        Some(!(counts && leaves))
+    }
 }
 
 /// The best plan among `first` and others that leave creatures out. One pass
@@ -663,6 +850,15 @@ fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana])
     let Shape::Pay { life, .. } = &payment.decision.shape else {
         return None;
     };
+    let mut due = life.clone().unwrap_or_default();
+    // What the seat's own picks cost is its choice, as the payment's life is.
+    let mut known = true;
+    for (source, option) in &offers.picked {
+        match life_cost(offers, source, *option) {
+            Some(cost) => due.add(&cost),
+            None => known = false,
+        }
+    }
     let mut sources = Quantity::zero();
     for row in plan {
         let Some(cost) = life_cost(offers, &row.source, row.offer?.0) else {
@@ -670,14 +866,13 @@ fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana])
         };
         sources.add(&cost);
     }
-    let mut due = life.clone().unwrap_or_default();
     due.add(&sources);
     let view = payment.view;
     let you = (view.players.iter()).find(|player| player.player == view.viewer)?;
     Some(if sources.is_zero() {
         due.is_zero() || you.life >= due
     } else {
-        you.life > due
+        known && you.life > due
     })
 }
 
