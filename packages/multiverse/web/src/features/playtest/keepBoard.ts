@@ -120,6 +120,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const inGame = new Set([...started.battlefield.flatMap(parts).map((p) => p.handle),
     ...started.seats.flatMap((seat) => typeof seat === "object" ? PLAY_ZONES.flatMap((zone) => seat.playing[zone].map((card) => card.handle)) : [])]);
   const sentAsCard = new Set(started.battlefield.flatMap(parts).flatMap((p) => "card" in p.kind ? [p.handle] : []));
+  const sentTokens = new Map(started.battlefield.flatMap(parts).flatMap((p) => "token" in p.kind ? [[p.handle, p.kind.token] as const] : []));
   const commanders = new Map(playersOf(board).flatMap(({ player }) => player.commanders.map((c) => [c.card, c] as const)));
   /** A handle the game began with is the playtest's own object; any other is
    * one the game made or a deck dealt. An id is a handle too, of 64 bytes. */
@@ -131,6 +132,10 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const wasOf = (handle: string): TableObject | undefined => f.objects[idOf(handle)];
   /** A copy sent as the card it copies; a dealt commander is that card for good. */
   const printedCopy = (handle: string) => !!wasOf(handle)?.token && sentAsCard.has(handle) && !commanders.has(handle);
+
+  /** The game keeps no order in these: cards still there stay as the player arranged them, and new ones follow. */
+  const arranged = (zone: Zone) => zone === "hand" || zone === "exile" || zone === "command";
+  const place = (zone: Zone, id: string) => { const at = f.zones[zone].indexOf(id); return at < 0 ? f.zones[zone].length : at; };
 
   // ---------- what is lost ----------
   const seatNames = (seat: number) => seat ? f.opponents[seat - 1]?.name ?? makeOpponent(seat).name : "You";
@@ -213,11 +218,11 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       if (cardIds(kind)[1] !== kind.copy.card) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
       return { oracle_id: kind.copy.card, token: printedCopy(handle) };
     }
-    const token = tokenOf(kind), was = wasOf(handle);
+    const token = tokenOf(kind), was = wasOf(handle), sent = sentTokens.get(handle);
     if (!token) return { oracle_id: cardIds(kind)[0]!, token: true };
     // The playtest's own token, unless it has become another.
-    const own = was?.token && !sentAsCard.has(handle) ? cards[was.oracle_id] : undefined;
-    return { oracle_id: own && own.name.split(" // ")[0] === printedName(token) ? own.oracle_id : tokenCard(token), token: true };
+    const own = was?.token && sent && sameToken(sent, token) && (sent.power ?? token.power) === token.power && (sent.toughness ?? token.toughness) === token.toughness;
+    return { oracle_id: own ? was.oracle_id : tokenCard(token), token: true };
   }
   const objects: Record<string, TableObject> = {};
   function put(handle: string, owner: number, card: Pick<TableObject, "oracle_id" | "token">, more: Partial<TableObject>): string {
@@ -316,10 +321,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const { life, starting_life: _forty, poison, energy, mana, citys_blessing, ring_temptations, commanders: _read, library, hand, graveyard, exile, command, unexplained: _none, ...rest } = player;
     nothingLeft(rest);
     const seat = seatOf(at), zones = { library, hand, graveyard, exile, command }, on = { player: at };
-    // The game keeps no order in a hand or in exile: cards still there stay as the player arranged them.
-    const place = (zone: PlayZone, { handle }: OutCard) => { const at = f.zones[zone].indexOf(idOf(handle)); return at < 0 ? f.zones[zone].length : at; };
-    for (const zone of ["hand", "exile"] as const) zones[zone] = [...zones[zone]].sort((a, b) => place(zone, a) - place(zone, b));
-    for (const zone of PLAY_ZONES) for (const card of zones[zone]) {
+    for (const zone of PLAY_ZONES) for (const card of arranged(zone) ? [...zones[zone]].sort((a, b) => place(zone, idOf(a.handle)) - place(zone, idOf(b.handle))) : zones[zone]) {
       if (dealtDeck(card.handle)) dealt.set(seat, dealtDeck(card.handle));
       putCard(card, zone, seat);
     }
@@ -355,8 +357,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       attached_to: obj.attached_to && onField.has(obj.attached_to) ? obj.attached_to : null, ...(attached_player !== undefined && live(attached_player) ? { attached_player } : {}),
       ...(covered?.length ? { covered } : {}), ...(goaded?.length ? { goaded } : {}), ...(zone === "battlefield" ? { timestamp: oldest.indexOf(id) + 1 } : {}) };
     if (zone === "battlefield") continue;
-    const list = listOf(zone, obj.owner);
-    list.splice(Math.min(list.length, f.zones[zone].filter((other) => f.objects[other]!.owner === obj.owner).indexOf(id)), 0, id);
+    const list = listOf(zone, obj.owner), next = list.findIndex((other) => place(zone, other) > place(zone, id));
+    list.splice(!arranged(zone) ? f.zones[zone].filter((other) => f.objects[other]!.owner === obj.owner).indexOf(id) : next < 0 ? list.length : next, 0, id);
   }
   const effects = f.effects?.filter((e) => sameTable && e.cards.length && !e.seats.length && e.cards.every((id) => present.has(id) && !played(id)))
     .map((e) => e.source?.id && !present.has(e.source.id) ? { ...e, source: { ...e.source, id: null } } : e);

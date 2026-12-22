@@ -790,7 +790,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   const { view, f } = midGame(), choices = { ...NO_CHOICES, removed: new Set(["spare"]), adventure: { trip: false } };
   Object.assign(f.objects, { heron: object("heron", "creature", { covered: ["king"], timestamp: 10 }), king: object("king", "walker", { role: "commander", cast_count: 1 }), z: object("z", "land"), y: object("y", "land") });
   f.zones.battlefield.push("heron");
-  f.zones.hand.push("z", "y");
+  f.zones.hand = ["z", "spare", "y"];
   f.objects.heron!.remembered = { answer: { chosen: "color", color: "R" }, shown: shownBy(f, "heron") };
   const before = structuredClone(view);
   const start = (session: typeof view.session) => JSON.parse(JSON.stringify(boardStart(session, { treasure } as never, choices), (key, value) => key === "unexplained" ? [] : value));
@@ -801,13 +801,15 @@ test("a game's board goes back into the playtest: one just begun there and back 
   sorted.seats[0].playing.hand.reverse();
   const same = keep(sorted);
   assert.deepEqual(start({ ...view.session, frame: { ...f, ...same.action.frame } as never }), started);
-  assert.deepEqual([same.action.frame.zones.hand, same.rows.map((row) => row.reason)], [["spare", "z", "y"], ["The playtest won't remember how it was turned face down."]], "the hand keeps its order, and a card left out of the game stays where it was");
+  assert.deepEqual([same.action.frame.zones.hand, same.rows.map((row) => row.reason)], [["z", "spare", "y"], ["The playtest won't remember how it was turned face down."]], "the hand keeps its order, and a card left out of the game stays where it was");
 
   const played = structuredClone(started), at = (handle: string) => played.battlefield.find((p: { handle: string }) => p.handle === handle);
   const token = Object.assign(at("gold").kind.token, { name: "Treasure Token" }), [you, bot] = played.seats.map((seat: { playing: object }) => seat.playing);
   played.battlefield = played.battlefield.filter((p: { handle: string }) => !["odd", "copy", "hidden"].includes(p.handle));
   Object.assign(at("bot"), { controller: 0, merged: [{ handle: "odd", kind: at("aura").kind, owner: 0, back_face: false, face_down: null }] });
   for (const [handle, name] of [["e1", "Treasure Token"], ["e2", "Golem Token"], ["e3", "Golem Token"]]) played.battlefield.push({ ...structuredClone(at("gold")), handle, kind: { token: { ...token, name } } });
+  you.hand = you.hand.filter((card: { handle: string }) => card.handle === "y");
+  you.hand.unshift({ handle: "drawn", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
   you.exile.push({ handle: "copy", oracle_id: "creature", counters: [], exiled: "face_up", unexplained: [] });
   bot.library.push({ handle: "dealt:1:9:1:0", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
   played.seats[3] = "unused";
@@ -817,8 +819,10 @@ test("a game's board goes back into the playtest: one just begun there and back 
     "2 Golem: Something due to happen later won't. Test Aura", "1 A card in Opponent 1's library: Permission to play it is lost. null"], "alike rows are one, each card counted once, and a card you can't see stays unnamed");
   assert.partialDeepStrictEqual(frame, { turn: 8, objects: { bot: { controller: 0, control: [0], covered: ["odd"] }, copy: { token: false } } });
   assert.deepEqual(frame.zones.battlefield.map((id) => frame.objects[id]!).filter((o) => o.token).map((o) => o.oracle_id), ["treasure", "treasure", made[0]!.oracle_id, made[0]!.oracle_id], "the catalog's token, or one made from the facts");
-  assert.deepEqual([made.length, frame.opponents.map((o) => o.defeated_turn), frame.zones.library.length], [1, [null, 4, 8], 2], "a player who left is out, and the added lands are gone");
+  assert.deepEqual([made.length, frame.opponents.map((o) => o.defeated_turn), frame.zones.library.length, frame.zones.hand], [1, [null, 4, 8], 2, ["spare", "y", "game:drawn"]], "a player who left is out, the added lands are gone, and a drawn card comes last");
   assert.deepEqual(keep(played, [], 8, { ...view.session, cards: { ...view.session.cards, ...Object.fromEntries(made.map((card) => [card.oracle_id, card])) }, frame: { ...f, ...frame } as never }).action, { type: "board", frame, made: [] }, "keeping it again changes nothing");
+  token.colors = ["R"];
+  assert.notEqual(keep(played).action.frame.objects.gold!.oracle_id, "treasure", "a token that became another of its name isn't the old card");
   assert.deepEqual(view, before);
 });
 
