@@ -89,8 +89,7 @@ pub(super) fn spell_ability_grant(
     if !kir::cast_spell_filter_admitted(&spells) {
         return Err(gap("spell-grant:spell-filter"));
     }
-    let permanent = !instant_or_sorcery(&spells);
-    let gifts = granted_cast_triggers(&m.abilities, permanent, site.block)?;
+    let gifts = granted_cast_triggers(&m.abilities, site.block)?;
     // A tap payment is read before X is announced (a cast's hint), so its
     // filter reads characteristics alone.
     if gifts
@@ -168,7 +167,7 @@ pub(super) fn cast_spell_abilities(
             .ok_or_else(|| gap("cast-spell-abilities:ordinal"))?,
         _ => return Err(gap("cast-spell-abilities:occurrence")),
     };
-    let gifts = granted_cast_triggers(&x.abilities, true, site.block)?;
+    let gifts = granted_cast_triggers(&x.abilities, site.block)?;
     // An ordinal tap grant has no producer.
     if gifts
         .iter()
@@ -196,12 +195,9 @@ pub(super) fn cast_spell_abilities(
 
 /// CR 702.40a, 702.85a, 702.51a, 702.126a: each gained ability as what it
 /// gives a spell: a cast keyword's own cast trigger, or convoke or
-/// improvise as a tap payment. Storm needs a filter no permanent spell
-/// matches, as a printed storm does; any other gained ability rejects by
-/// name.
+/// improvise as a tap payment; any other gained ability rejects by name.
 pub(crate) fn granted_cast_triggers(
     abilities: &[ast::GainedAbility],
-    permanent: bool,
     block: u32,
 ) -> Result<Vec<SpellRuleGift>, Failure> {
     abilities
@@ -222,12 +218,9 @@ pub(crate) fn granted_cast_triggers(
             if let Some(keyword) = keyword {
                 return Ok(SpellRuleGift::TapPayment { keyword });
             }
-            crate::compose::keywords::cast_keyword_trigger(name, permanent, block)
+            crate::compose::keywords::cast_keyword_trigger(name, block)
                 .map(|ability| SpellRuleGift::Trigger { ability })
-                .ok_or_else(|| match name {
-                    "storm" => gap("grant:storm:permanent_spell"),
-                    _ => gap(&format!("grant:keyword:{name}")),
-                })
+                .ok_or_else(|| gap(&format!("grant:keyword:{name}")))
         })
         .collect()
 }
@@ -244,17 +237,4 @@ fn cast_zone(zone: &ast::ZoneRef, caster: &PlayerExpr) -> Result<HistoryZone, Fa
         }
         Some(zone) => Ok(zone),
     }
-}
-
-/// CR 702.40a: whether `spells` admits only instant and sorcery spells.
-pub(crate) fn instant_or_sorcery(spells: &Pred) -> bool {
-    let spell = |kind: &CardKind| matches!(kind, CardKind::Instant | CardKind::Sorcery);
-    spells.0.iter().any(|atom| match atom {
-        kir::Atom::Type { kind } => spell(kind),
-        kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(spell),
-        kir::Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(instant_or_sorcery)
-        }
-        _ => false,
-    })
 }

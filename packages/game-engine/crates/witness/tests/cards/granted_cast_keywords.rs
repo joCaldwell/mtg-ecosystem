@@ -123,6 +123,14 @@ fn static_cast_keyword_grants_filters_and_storm() {
     assert_eq!(triggers(&g), [Some(CardId(0))]);
     settle_decline(&mut g);
     check(&g, "life 1=34; life 2=37");
+
+    // Demonstrate granted to creature spells gives both players a token (CR 608.3f).
+    mtg_witness::run(
+        &[r7!("ac230b68-f945-4a1a-bd89-33e6d62e3c36")],
+        "0B Silverquill Lecturer; 0H Grizzly Bears; 0B Forest*2",
+        "cast 1; pay 2,3; choice; opt y; choice; pickp 1; settle; recover",
+        "zone 1=B; tok 0:Grizzly Bears=1; tok 1:Grizzly Bears=1",
+    );
 }
 
 #[test]
