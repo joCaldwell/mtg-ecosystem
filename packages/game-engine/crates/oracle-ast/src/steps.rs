@@ -2151,6 +2151,7 @@ rewrite! { GroupConstraint, |this, path, f| match this { GroupConstraint::Attrib
 rewrite! { ObjectRefCardExtractionGroupSource, |this, path, f| match this { ObjectRefCardExtractionGroupSource::Pool(member) => member.rewrite(path, f), ObjectRefCardExtractionGroupSource::Zone(member) => member.rewrite(path, f), } }
 rewrite! { ObjectRefTargetedBySource, |this, path, f| match this { ObjectRefTargetedBySource::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ObjectRef, |this, path, f| match this { ObjectRef::SelfObject(_) => f(path, SelfReference::ObjectRef(this)), ObjectRef::ChoiceResult(member) => member.rewrite(path, f), ObjectRef::LibraryCards(member) => member.rewrite(path, f), ObjectRef::GraveyardCards(member) => member.rewrite(path, f), ObjectRef::Variant(member) => member.rewrite(path, f), ObjectRef::That(member) => member.rewrite(path, f), ObjectRef::FromPool(member) => member.rewrite(path, f), ObjectRef::CardExtractionGroup(member) => member.rewrite(path, f), ObjectRef::Target(member) => member.rewrite(path, f), ObjectRef::AnyTarget(member) => member.rewrite(path, f), ObjectRef::TargetedBy(member) => member.rewrite(path, f), ObjectRef::Related(member) => member.rewrite(path, f), ObjectRef::SoulbondPair(member) => member.rewrite(path, f), ObjectRef::Rest(member) => member.rewrite(path, f), ObjectRef::ZoneCards(member) => member.rewrite(path, f), ObjectRef::Commander(member) => member.rewrite(path, f), ObjectRef::Each(member) => member.rewrite(path, f), ObjectRef::VoteLeaders(member) => member.rewrite(path, f), ObjectRef::All(member) => member.rewrite(path, f), ObjectRef::Filter(member) => member.rewrite(path, f), ObjectRef::Extremum(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { PlayerFilterDamageHistorySource, |this, path, f| match this { PlayerFilterDamageHistorySource::ObjectRef(member) => member.rewrite(path, f), PlayerFilterDamageHistorySource::Array(member) => member.rewrite(path, f), } }
 rewrite! { PlayerFilterZoneChangeHistorySubject, |this, path, f| match this { PlayerFilterZoneChangeHistorySubject::Filter(member) => member.rewrite(path, f), PlayerFilterZoneChangeHistorySubject::Object(member) => member.rewrite(path, f), } }
 rewrite! { PlayerRef, |this, path, f| match this { PlayerRef::PlayerOfChoice(member) => member.rewrite(path, f), PlayerRef::Filtered(member) => member.rewrite(path, f), PlayerRef::EachOpponentOf(member) => member.rewrite(path, f), PlayerRef::TargetPlayer(member) => member.rewrite(path, f), PlayerRef::TargetOpponent(member) => member.rewrite(path, f), PlayerRef::AnyOneOf(member) => member.rewrite(path, f), PlayerRef::ThatPlayerOrController(member) => member.rewrite(path, f), PlayerRef::Definite(member) => member.rewrite(path, f), PlayerRef::Group(member) => member.rewrite(path, f), PlayerRef::Controller(member) => member.rewrite(path, f), PlayerRef::Owner(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AmountVariant, |this, path, f| match this { AmountVariant::LifeChange(member) => member.rewrite(path, f), AmountVariant::CoinFlip(member) => member.rewrite(path, f), AmountVariant::ManaPaid(member) => member.rewrite(path, f), AmountVariant::Damage(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -13721,6 +13722,16 @@ impl Visit for ObjectRef {
             Self::Fortified(member) => member.visit(path, walk),
             Self::Extremum(member) => member.visit(path, walk),
             _ => {}
+        }
+    }
+}
+
+impl Visit for PlayerFilterDamageHistorySource {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ObjectRef(member) => member.visit(path, walk),
+            Self::Array(member) => member.visit(path, walk),
         }
     }
 }

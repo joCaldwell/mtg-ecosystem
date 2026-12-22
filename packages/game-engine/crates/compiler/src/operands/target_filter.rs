@@ -407,6 +407,7 @@ pub(crate) fn zone_change_history(
         to,
         controller_at_move,
         during: ast::LitThisTurn::ThisTurn,
+        negated,
     } = history;
     let unsupported = |why: &str| operand(name, format!("zone_change_history:{why}"));
     let route = match (event, graveyard) {
@@ -437,6 +438,11 @@ pub(crate) fn zone_change_history(
     if controller_at_move.is_some() {
         return Err(unsupported("controller_at_move"));
     }
+    // "that didn't enter this turn": the same read finds no entry.
+    let (cmp, value) = match negated {
+        None => (kir::Cmp::AtLeast, 1),
+        Some(_) => (kir::Cmp::Exactly, 0),
+    };
     Ok(Atom::History {
         query: Box::new(HistoryQuery {
             window: HistoryWindow::Turn,
@@ -449,8 +455,8 @@ pub(crate) fn zone_change_history(
             player: HistoryPlayer::Any,
             aggregate: HistoryAggregate::Exists {},
         }),
-        cmp: kir::Cmp::AtLeast,
-        value: Quantity::from(1),
+        cmp,
+        value: Quantity::from(value),
     })
 }
 

@@ -82,6 +82,22 @@ test("turn-history player qualifiers, library-origin graveyard pools, per-turn c
     ["Each player who had two or more creatures enter the battlefield under their control this turn loses 2 life.", a => assert.match(json(a), /"filter":\{"zoneChangeHistory":\{"event":"enters"/)],
     ["Exile all cards in graveyards that were put there from libraries this turn.", a => assert.match(json(a), /"from":\{"zone":"library","owner":"any"\}/)],
     ["During each of your turns, you may cast an instant spell from among cards in your graveyard.", a => assert.match(json(a), /"useLimit":\{"maximum":1,"period":"turn","during":"your"\}/)],
+    ["Create X 1/1 white Soldier creature tokens, where X is the number of nontoken creatures you had enter the battlefield under your control this turn.", a => assert.match(json(a), /"event":"enters","to":{"zone":"battlefield"},"controllerAtMove":{"player":"you"},"during"/)],
+    ["Destroy each creature that didn't enter this turn.", a => assert.match(json(a), /"event":"enters","to":{"zone":"battlefield"},"negated":true/)],
+    ["Draw a card for each opponent who was dealt combat damage by this creature or a Dragon this turn.", a => assert.match(json(a), /"source":\[{"ref":"this","noun":"creature"},{"ref":"filter","filter":{"subtypes":\["Dragon"\]}/)],
+    ["At the beginning of your end step, if a counter was put on this creature this turn, draw a card.", a => assert.match(json(a), /"who":{"player":"a-player"},"action":{"action":"put-counters","counter":"any","on":{"match":"object"/)],
+    ["For each spell you've cast this turn, create a Treasure token.", a => assert.match(json(a), /"factors":\[.*"amount":"cast-count"/)],
+    ["For any number of opponents, destroy target nonland permanent that player controls.", a => assert.match(json(a), /"each":{"player":"each-opponent"}.*"control":"that-player"}.*"upTo":true/)],
+  ]);
+  runRejects([
+    ["Draw a card for each creature you had enter this turn."],
+    ["Destroy each creature that didn't enter the battlefield under your control this turn."],
+    ["Draw a card for each opponent who was dealt combat damage by this creature and a Dragon this turn."],
+    ["At the beginning of your end step, if two counters were put on this creature this turn, draw a card."],
+    ["For each spell you've cast this turn, create a Treasure token, then draw a card."],
+    ["For each spell you've cast this turn, draw a card."],
+    ["For any number of opponents, destroy target nonland permanent that player controls and that player loses 1 life."],
+    ["For any number of opponents, that player loses 1 life."],
   ]);
   const [line] = parseOracleText("Destroy target creature. Its controller loses life equal to that mana value.").lines;
   assert.deepEqual(line.ok ? null : [line.construct, line.token], ["refs.parseAmountTerm", "mana"]);

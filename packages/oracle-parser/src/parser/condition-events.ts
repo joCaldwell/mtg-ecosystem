@@ -31,9 +31,33 @@ function parseEnteredFrom(c: Cursor, g: ConditionGrammar): Condition | null {
   });
 }
 
-/** "You put a counter on a creature this turn" (CR 122.6). Only "a" / "one
- * or more" is read: a larger number would not say whether it is counted on
- * one recipient or across all of them. */
+type CountersPut = Extract<PlayerHistoryAction, { action: "put-counters" }>;
+
+/** "A [kind] counter" / "one or more [kind] counters". Only that much is
+ * read: a larger number would not say whether it is counted on one recipient
+ * or across all of them. */
+function parseCountersPutQuantity(c: Cursor, g: ConditionGrammar): { counter: CountersPut["counter"]; comparison: Comparison } | null {
+  if (c.word("a", "an") === null && !c.words("one", "or", "more")) return null;
+  const comparison: Comparison = { op: "ge", value: { amount: "fixed", value: 1 } };
+  const counter = c.isWord("counter", "counters") ? "any" as const : g.parseCounterSpec(c);
+  return counter && c.word("counter", "counters") !== null ? { counter, comparison } : null;
+}
+
+/** "on a creature this turn", "on ~ last turn". */
+function parseCountersPutRecipient(c: Cursor, g: ConditionGrammar): { on: CountersPut["on"]; during: "this-turn" | "last-turn" } | null {
+  if (c.word("on") === null) return null;
+  let on: CountersPut["on"];
+  const what = g.parseObjectRef(c);
+  if (!what) return null;
+  if (what.ref === "self" || what.ref === "this" || what.ref === "it" || (what.ref === "that" && !what.plural)) on = { match: "object", what };
+  else if (what.ref === "filter" && what.count.amount === "fixed" && what.count.value === 1 && !what.upTo && !what.random && !what.groupConstraints)
+    on = { match: "filter", filter: what.filter };
+  else return null;
+  const during = c.words("this", "turn") ? "this-turn" as const : c.words("last", "turn") ? "last-turn" as const : null;
+  return during && { on, during };
+}
+
+/** "You put a counter on a creature this turn" (CR 122.6). */
 function parseCountersPut(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt((c): Condition | null => {
     let who: PlayerRef | null;
@@ -46,27 +70,27 @@ function parseCountersPut(c: Cursor, g: ConditionGrammar): Condition | null {
       else c.word("have", "has");
     }
     if (c.word("put") === null) return null;
-    let comparison: Comparison | null = null;
-    if (c.word("a", "an") !== null) comparison = { op: "ge", value: { amount: "fixed", value: 1 } };
-    else if (c.words("one", "or", "more")) comparison = { op: "ge", value: { amount: "fixed", value: 1 } };
-    if (!comparison) return null;
-    const counter = c.isWord("counter", "counters") ? "any" as const : g.parseCounterSpec(c);
-    if (!counter || c.word("counter", "counters") === null || c.word("on") === null) return null;
-    type Recipient = Extract<PlayerHistoryAction, { action: "put-counters" }>["on"];
-    let on: Recipient;
-    const what = g.parseObjectRef(c);
-    if (!what) return null;
-    if (what.ref === "self" || what.ref === "this" || what.ref === "it" || (what.ref === "that" && !what.plural)) on = { match: "object", what };
-    else if (what.ref === "filter" && what.count.amount === "fixed" && what.count.value === 1 && !what.upTo && !what.random && !what.groupConstraints)
-      on = { match: "filter", filter: what.filter };
-    else return null;
-    const during = c.words("this", "turn") ? "this-turn" as const : c.words("last", "turn") ? "last-turn" as const : null;
-    if (!during) return null;
-    const history: Condition = { condition: "player-action-history", who, action: { action: "put-counters", counter, on }, comparison, during };
+    const put = parseCountersPutQuantity(c, g);
+    const at = put && parseCountersPutRecipient(c, g);
+    if (!put || !at) return null;
+    const history: Condition = { condition: "player-action-history", who, action: { action: "put-counters", counter: put.counter, on: at.on }, comparison: put.comparison, during: at.during };
     return negate ? { condition: "not", of: history } : history;
   });
 }
 
+/** "A counter was put on ~ this turn" (CR 122.6): the passive names no
+ * player, so whoever put it. */
+function parseCountersWerePut(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt((c): Condition | null => {
+    const put = parseCountersPutQuantity(c, g);
+    const verb = c.pos;
+    if (!put || c.word("was", "were") === null || c.word("put") === null) return null;
+    const who = c.mark({ player: "a-player" as const }, verb);
+    const at = parseCountersPutRecipient(c, g);
+    return at && { condition: "player-action-history", who, action: { action: "put-counters", counter: put.counter, on: at.on }, comparison: put.comparison, during: at.during };
+  });
+}
+
 export function parseEventCondition(c: Cursor, g: ConditionGrammar): Condition | null {
-  return parseEnteredFrom(c, g) ?? parseCountersPut(c, g);
+  return parseEnteredFrom(c, g) ?? parseCountersPut(c, g) ?? parseCountersWerePut(c, g);
 }

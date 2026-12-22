@@ -5,6 +5,7 @@
 import type { DamageHistoryPredicate, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 
+type DamageSource = Extract<DamageHistoryPredicate, { role: "recipient" }>["source"];
 interface ReferenceGrammar {
   parseRelationObject(c: Cursor): ObjectRef | null;
   parsePlayerRef(c: Cursor): PlayerRef | null;
@@ -81,12 +82,19 @@ export function parseDamageHistoryPredicate(c: Cursor, grammar: ReferenceGrammar
     if (c.word("dealt") === null) return null;
     const damage = c.word("combat", "noncombat") as "combat" | "noncombat" | null;
     if (c.word("damage") === null) return null;
-    let source: ObjectRef | undefined;
+    let source: DamageSource | undefined;
     let to: ObjectRef | PlayerRef | undefined;
     if (passive && c.word("by") !== null) {
       const operand = grammar.parseRelationObject(c);
       if (!operand) return null;
-      source = operand;
+      // "by ~ or a Dragon": damage from any one of the printed sources.
+      const sources = [operand];
+      while (c.word("or") !== null) {
+        const next = grammar.parseRelationObject(c);
+        if (!next) return null;
+        sources.push(next);
+      }
+      source = sources.length === 1 ? operand : sources;
     } else if (!passive && c.word("to") !== null) {
       const operand = grammar.parsePlayerRef(c) ?? grammar.parseRelationObject(c);
       if (!operand) return null;

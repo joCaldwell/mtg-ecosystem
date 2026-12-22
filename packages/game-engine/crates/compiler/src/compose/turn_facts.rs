@@ -263,8 +263,9 @@ fn counted_action(action: &ast::PlayerHistoryAction) -> Result<HistoryEvent, Str
 }
 
 // CR 122.1, 122.6: "if you put a counter on a creature this turn" asks
-// whether the controller placed any counter on a permanent that matched as it
-// was just after the placement (CR 608.2i). Only existence this turn is read.
+// whether that player placed any counter on a permanent that matched as it
+// was just after the placement (CR 608.2i); "if a counter was put on this
+// creature" asks it of any player. Only existence this turn is read.
 fn counters_placed(
     put: &ast::PlayerHistoryActionPutCounters,
     player: HistoryPlayer,
@@ -273,19 +274,18 @@ fn counters_placed(
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Check, Failure> {
     let reject = |detail: &str| reject(&format!("player_action_history:{detail}"));
-    if player != HistoryPlayer::Controller {
-        return Err(reject("counter_placer"));
-    }
     if !matches!(
         *put.counter,
         ast::ObjectFilterCounterConstraintsItemCounter::Any
     ) {
         return Err(reject("counter_kind"));
     }
-    let ast::PlayerHistoryActionPutCountersOn::Filter(on) = put.on.as_ref() else {
-        return Err(reject("counter_holder"));
+    use ast::PlayerHistoryActionPutCountersOn as On;
+    let holder = match put.on.as_ref() {
+        On::Filter(on) => crate::operands::lower_event_filter(&on.filter)?,
+        On::Object(on) if crate::references::names_source(&on.what) => Pred::source(),
+        On::Object(_) => return Err(reject("counter_holder")),
     };
-    let holder = crate::operands::lower_event_filter(&on.filter)?;
     if during != ast::ConditionLifeChangeDuring::ThisTurn {
         return Err(reject("counters_window"));
     }
@@ -355,15 +355,29 @@ fn count_occurrences(
     Ok(check)
 }
 
-/// CR 120.1: the damage's source, any source, this object, or one filtered
-/// source as it was when it dealt the damage.
-fn damage_source(source: Option<&ast::ObjectRef>) -> Option<Pred> {
+/// CR 120.1: the damage's source: any, a printed one, or one of a printed
+/// list ("~ or a Dragon").
+fn damage_source(source: Option<&ast::PlayerFilterDamageHistorySource>) -> Option<Pred> {
+    use ast::PlayerFilterDamageHistorySource::{Array, ObjectRef};
+    match source {
+        None => Some(Pred::default()),
+        Some(ObjectRef(source)) => one_damage_source(source),
+        Some(Array(sources)) => Some(Pred(vec![kir::Atom::AnyOf {
+            alternatives: sources
+                .iter()
+                .map(one_damage_source)
+                .collect::<Option<_>>()?,
+        }])),
+    }
+}
+
+/// This object, or one filtered source as it was when it dealt the damage.
+fn one_damage_source(source: &ast::ObjectRef) -> Option<Pred> {
     Some(match source {
-        None => Pred::default(),
-        Some(ast::ObjectRef::This(_)) => Pred(vec![kir::Atom::Is {
-            object: kir::Ref::Source,
-        }]),
-        Some(ast::ObjectRef::Filter(source))
+        ast::ObjectRef::This(_) => Pred::source(),
+        // The card's own name, which a quoted ability's holder does not have.
+        ast::ObjectRef::SelfObject(_) if crate::references::names_source(source) => Pred::source(),
+        ast::ObjectRef::Filter(source)
             if !source.up_to.unwrap_or(false)
                 && source.group_constraints.is_none()
                 && source.random.is_none()
@@ -895,8 +909,8 @@ fn zone_change(
     .map(Some)
 }
 
-/// CR 603.10a, 608.2h: the recorded moves along `route` of objects
-/// matching `object` as they last existed, under `player` at the move.
+/// CR 603.6a, 603.10a, 608.2h: the recorded moves along `route` of objects
+/// matching `object` as they entered or last existed, under `player` then.
 fn move_count(
     window: HistoryWindow,
     (from, to): (HistoryZone, HistoryZone),
@@ -924,16 +938,27 @@ pub(crate) fn departure(
     owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
 ) -> bool {
     use ast::ObjectFilterZoneChangeHistoryEvent as Event;
+    let ast::ObjectFilterZoneChangeHistory {
+        event,
+        from,
+        to,
+        controller_at_move: _,
+        during: ast::LitThisTurn::ThisTurn,
+        negated: None,
+    } = history
+    else {
+        return false;
+    };
     let from_battlefield = matches!(
-        history.from.as_deref(),
+        from.as_deref(),
         Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
             if zone.zone == ast::Zone::Battlefield
                 && zone.position.is_none()
                 && zone.depth.is_none()
                 && zone.owner.is_none()
     );
-    let to_graveyard = match history.to.as_deref() {
-        None => history.event == Event::Dies,
+    let to_graveyard = match to.as_deref() {
+        None => *event == Event::Dies,
         Some(zone) => {
             zone.zone == ast::Zone::Graveyard
                 && zone.position.is_none()
@@ -941,29 +966,39 @@ pub(crate) fn departure(
                 && (zone.owner.is_none() || zone.owner.as_deref() == owner)
         }
     };
-    matches!(history.event, Event::Dies | Event::PutIntoZone) && from_battlefield && to_graveyard
+    matches!(event, Event::Dies | Event::PutIntoZone) && from_battlefield && to_graveyard
 }
 
-/// CR 608.2h, 700.4: "the number of [creatures] that died [under your
-/// control] this turn", one count of recorded departures read as the step
-/// is performed. `Ok(None)`: the filter counts no departures.
-pub(crate) fn departures(filter: &ast::ObjectFilter) -> Result<Option<kir::Amount>, Failure> {
+/// CR 608.2h-i, 700.4: "the number of [creatures] that died [under your
+/// control] this turn", or that "you had enter": one count of recorded moves
+/// read as the step is performed. `Ok(None)`: the filter counts no moves, as
+/// "creatures you control that entered this turn" counts the board.
+pub(crate) fn moves_this_turn(filter: &ast::ObjectFilter) -> Result<Option<kir::Amount>, Failure> {
     use ast::ObjectFilterZoneChangeHistoryEvent as Event;
     let Some(history) = filter.zone_change_history.as_deref() else {
         return Ok(None);
     };
-    if filter.zone.is_some() || history.event == Event::Enters {
+    let arrival = history.event == Event::Enters;
+    if filter.zone.is_some() || arrival && history.controller_at_move.is_none() {
         return Ok(None);
     }
     let reject = |detail: &str| {
         crate::operands::operand("amount", format!("count:zone_change_history:{detail}"))
     };
-    if !departure(
-        history,
-        Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any),
-    ) {
-        return Err(reject("route"));
+    let any_owner = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
+    let route = match history {
+        ast::ObjectFilterZoneChangeHistory {
+            negated: Some(_), ..
+        } => None,
+        history if arrival => move_route(
+            ast::PlayerFilterZoneChangeHistoryEvent::Enters,
+            history.from.as_deref(),
+            history.to.as_deref(),
+        ),
+        history => departure(history, Some(&any_owner))
+            .then_some((HistoryZone::Battlefield, HistoryZone::Graveyard)),
     }
+    .ok_or_else(|| reject("route"))?;
     let ast::LitThisTurn::ThisTurn = history.during;
     // CR 608.2h: "under your control" names the controller at each move.
     let player = match history.controller_at_move.as_deref() {
@@ -973,7 +1008,6 @@ pub(crate) fn departures(filter: &ast::ObjectFilter) -> Result<Option<kir::Amoun
     };
     let mut object = filter.clone();
     object.zone_change_history = None;
-    let route = (HistoryZone::Battlefield, HistoryZone::Graveyard);
     let query = move_count(HistoryWindow::Turn, route, &object, player, &reject)?;
     Ok(Some(query.amount()))
 }
@@ -1101,7 +1135,10 @@ fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
         ast::PlayerRef::APlayer(_) => HistoryPlayer::Any,
         _ => return None,
     };
-    let source = damage_source(source.as_deref())?;
+    let source = match source.as_deref() {
+        None => Pred::default(),
+        Some(source) => one_damage_source(source)?,
+    };
     let combat = combat_damage(*damage)?;
     let window = match during {
         During::ThisTurn => HistoryWindow::Turn,

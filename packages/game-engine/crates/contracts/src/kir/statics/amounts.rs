@@ -335,7 +335,7 @@ pub(super) fn pt_operand(mut amount: &Amount) -> &Amount {
 #[doc(hidden)]
 pub fn pt_modifier_amount(amount: &Amount) -> bool {
     match pt_operand(amount) {
-        Amount::History { query } => query.static_read(),
+        Amount::History { query } => query.static_read() && !query.counts_arrivals(),
         source @ Amount::CountersOn { .. } => condition_amount(source),
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
         other => cda_amount(other),

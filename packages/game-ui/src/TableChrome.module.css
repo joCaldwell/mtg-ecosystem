@@ -32,8 +32,3 @@
 @container (max-width: 68.6875rem) {
   .header { gap: var(--game-space-2) var(--game-space-3); padding-inline: var(--game-space-3); }
 }
-@container (max-width: 44.9375rem) {
-  .header { padding: var(--game-space-3); }
-  .actions { margin-inline-start: 0; }
-  .rail { border-inline-start: 0; }
-}
