@@ -61,10 +61,6 @@ impl PhaseSchedule {
         let to_come = begun.split_off(current.map_or(0, |index| index + 1));
         Self { begun, to_come }
     }
-    /// The index of the current phase in `begun`.
-    pub fn current(&self) -> usize {
-        self.begun.len().saturating_sub(1)
-    }
     /// CR 505.1b: how many main phases of this turn have begun.
     pub fn main_phases(&self) -> usize {
         self.begun
