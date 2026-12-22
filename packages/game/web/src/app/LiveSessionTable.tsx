@@ -4,9 +4,9 @@ import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
 import { livePlayModel, liveStackCards } from '../presentation/live-play.ts';
-import { departedToken, printedCards, printedSources, textOnlyImages, type CardImages, type TokenNamed } from '../presentation/live-printings.ts';
+import { departedSource, printedCards, printedSources, textOnlyImages, type CardImages, type NamedSource } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
-import { galleryDisplay, GameSurface, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
+import { galleryDisplay, GameSurface, TableAction, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { useTokenPrintings } from './use-token-printings.ts';
@@ -49,7 +49,7 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -108,10 +108,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => { if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
   // The host's passes name tokens that can have left before this page's first view.
-  const [passed, setPassed] = useState<readonly TokenNamed[]>([]);
+  const [passed, setPassed] = useState<readonly NamedSource[]>([]);
   const pilot = useCallback<typeof session.autopilot>(async (ask, signal) => {
     const result = await session.autopilot(ask, signal);
-    const named = result?.status?.passed.filter((pass) => pass.creator_oracle_id);
+    const named = result?.status?.passed.flatMap((pass) => [pass.named, pass.until].flatMap((n) => n?.creator_oracle_id ? [n] : []));
     if (named?.length) setPassed(named);
     return result;
   }, [session]);
@@ -153,6 +153,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // game that has an outcome drops its own rules from storage.
   const game = snapshot.read?.match_id ?? null;
   const ended = !!snapshot.read?.outcome;
+  // The table reads the outcome before the host's record says so: nothing is
+  // left to end then, and what is left to end keeps its question.
+  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined } : { playtest: undefined }) };
   const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
   if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);
@@ -172,8 +175,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
   const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
-  const tokenSource = useCallback((named: TokenNamed) => departedToken(named, tokens, images), [tokens, images]);
   const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
+  const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images), [prints, images]);
   // Each committed view's stack zone, once per view, for the resolution beats.
   const stackAt = useMemo(() => {
     const stacks = new WeakMap<TrailStep, readonly PlayCard[] | null>();
@@ -222,7 +225,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   </>;
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
-        status={notes.length ? notes : null} command={snapshot.command} printed={printed} tokenSource={tokenSource}
+        status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
         stops={stops} onStopsChange={(next) => { setStops(next); saveStops(account, next); }}
@@ -255,5 +258,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
           {waiting.detail && <p>{waiting.detail}</p>}
           {waiting.httpStatus && <small>HTTP {waiting.httpStatus}</small>}
           {waiting.canRetry && emptyActions}
+          {back?.playtest && <TableAction onClick={back.playtest}>Back to playtest</TableAction>}
         </section></>}</GameSurface></TableMinWidth>;
 }

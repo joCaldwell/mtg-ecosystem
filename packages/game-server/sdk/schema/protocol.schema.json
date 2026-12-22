@@ -996,6 +996,44 @@
       ],
       "type": "object"
     },
+    "BoardComponent": {
+      "additionalProperties": false,
+      "description": "A card or token a permanent's topmost one covers.",
+      "properties": {
+        "back_face": {
+          "type": "boolean"
+        },
+        "face_down": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardFaceDown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handle": {
+          "$ref": "#/$defs/BoardHandle"
+        },
+        "kind": {
+          "$ref": "#/$defs/BoardPermanentKind"
+        },
+        "owner": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "handle",
+        "kind",
+        "owner",
+        "back_face"
+      ],
+      "type": "object"
+    },
     "BoardCopyOf": {
       "oneOf": [
         {
@@ -1215,6 +1253,13 @@
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKind"
+        },
+        "merged": {
+          "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
+          "items": {
+            "$ref": "#/$defs/BoardComponent"
+          },
+          "type": "array"
         },
         "monstrous": {
           "description": "`None`: the sender does not know.",
@@ -1622,6 +1667,11 @@
             "remembers_choice"
           ],
           "type": "object"
+        },
+        {
+          "const": "cannot_merge",
+          "description": "CR 702.140a: no game merges this card with the others it is with:\nall but one were mutating spells with that one's owner.",
+          "type": "string"
         },
         {
           "const": "no_opponent",
@@ -6344,14 +6394,73 @@
       ],
       "type": "object"
     },
-    "PilotPass": {
+    "PilotNamed": {
       "additionalProperties": false,
-      "description": "One host answer this turn: the stack object on top (its id and card, as\nthe seat saw them) or the step, and how many times.",
+      "description": "What names a stack entry in the seat's view, kept by a pass as the entry\nmay have left since: a spell's `oracle_id`, or its ability's own fields\n(`VisibleAbility`, `VisibleTriggered`). A visible token that copies no card\nis named by its own name and creator, a face-down object by `face_down`\nalone.",
       "properties": {
         "creator_oracle_id": {
           "type": [
             "string",
             "null"
+          ]
+        },
+        "emblem": {
+          "description": "An emblem trigger's label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "face_down": {
+          "type": "boolean"
+        },
+        "label": {
+          "description": "A rule trigger's label, or an anonymous trigger's line (CR 708.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "names": {
+          "description": "CR 201.2: the visible object's names, which tell the faces it showed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PilotPass": {
+      "additionalProperties": false,
+      "description": "One host answer this turn: the stack object on top (its id and what\nnames it) or the step, and how many times. `until` names the object an\nobject yield waits on, which is not always the top.",
+      "properties": {
+        "named": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "object": {
@@ -6360,21 +6469,8 @@
             "null"
           ]
         },
-        "oracle": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "own": {
           "type": "boolean"
-        },
-        "source_name": {
-          "description": "The ability's `source_name` and `creator_oracle_id`: what names a\ntoken source that may have left since (CR 111.4).",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "step": {
           "$ref": "#/$defs/TurnStep"
@@ -6390,6 +6486,16 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "why": {
           "$ref": "#/$defs/PilotWhy"

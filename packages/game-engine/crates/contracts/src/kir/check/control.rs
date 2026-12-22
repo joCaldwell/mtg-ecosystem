@@ -309,6 +309,7 @@ impl Walk<'_, '_> {
                 to,
                 Destination::OwnerLibraryTop
                     | Destination::OwnerLibraryBottom
+                    | Destination::OwnerLibraryNth { .. }
                     | Destination::OwnerLibraryBottomRandom
                     | Destination::OwnerLibraryShuffled
             )

@@ -207,6 +207,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
   copy_not_loaded: (s) => ({ reason: "The game can't start with a copy yet.", ask: "Choose a fix",
     fixes: s.obj ? [{ label: "Use the printed card", choose: (c) => ({ ...c, printed: plus(c.printed, s.id!) }) }, leaveOut(s.id!)] : [] }),
+  cannot_merge: (s) => remove(s, "The game can't merge these cards."),
   token_not_loaded: (s) => tokenGone(s, "The game can't make this token yet."),
   token_size_unknown: (s) => tokenGone(s, "This token's size isn't a fixed number."),
   too_many_tokens: (s) => {

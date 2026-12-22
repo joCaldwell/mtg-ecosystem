@@ -13,12 +13,16 @@ import styles from './LiveBar.module.css';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 
 /** The way out of the game: a link where the host has one, and the same
- * place as a command for the ⋯ menu. `end` asks to end the game for good. */
+ * place as a command for the ⋯ menu. `end` asks to end the game for good. A
+ * game begun from a playtest also has the way back there: `rulesOff` asks
+ * first, as it ends the game; `playtest` goes once the game is over. */
 export interface LiveBack {
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;
   readonly end?: (() => void) | undefined;
+  readonly rulesOff?: (() => void) | undefined;
+  readonly playtest?: (() => void) | undefined;
 }
 
 /** One row of Pass ▾: a yield, Always pass for the top trigger, or Full
@@ -338,7 +342,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         <TableBarRule />
         {/* The primary command from the track's edge; its notes sit on the lead's side. */}
         <div className={styles.act}>
-          <span className={styles.primary}><Primary primary={primary} full={!!full} /></span>
+          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} /></span>
         </div>
       </>}
       end={<>
@@ -391,6 +395,8 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       ...menu,
       ...(back ? [{ kind: 'action', id: 'leave', label: 'Leave game', onSelect: back.go } as const] : []),
       ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End game…', onSelect: back.end } as const] : []),
+      ...(back?.rulesOff ? [{ kind: 'separator', id: 'rules-off-rule' } as const, { kind: 'action', id: 'rules-off', label: 'Switch rules off, go back',
+        sub: 'Returns to the board you started from.', onSelect: back.rulesOff } as const] : []),
     ]} />
     {editing && <StopsDialog stops={stops} onChange={onStopsChange} rules={rules} current={setup ? null : { side, step }}
       onClose={() => setEditing(false)} />}
@@ -402,8 +408,8 @@ export function LiveBackControl({ back }: { readonly back: LiveBack }) {
   return back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />;
 }
 
-function Primary({ primary, full }: { primary: LivePrimary; full: boolean }) {
-  if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} />;
+function Primary({ primary, full, playtest }: { primary: LivePrimary; full: boolean; playtest: LiveBack['playtest'] }) {
+  if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} playtest={playtest} />;
   if (primary.kind === 'yield') return <TableBarStatus tone="good"
     action={<button type="button" onClick={primary.onCancel} aria-label={`Cancel: ${yieldLabel(primary.held)}`}>Cancel</button>}>
     {yieldLabel(primary.held)}
@@ -422,9 +428,10 @@ function useCue(on: boolean) {
   return cue;
 }
 
-function Status({ primary }: { primary: Extract<LivePrimary, { kind: 'status' }> }) {
+function Status({ primary, playtest }: { primary: Extract<LivePrimary, { kind: 'status' }>; playtest: LiveBack['playtest'] }) {
   const cue = useCue(primary.move !== undefined);
-  return <TableBarStatus busy={primary.busy} title={primary.title} seat={primary.seat !== undefined} cue={cue}>{primary.text}</TableBarStatus>;
+  return <TableBarStatus busy={primary.busy} title={primary.title} seat={primary.seat !== undefined} cue={cue}
+    action={playtest && <button type="button" onClick={playtest}>Back to playtest</button>}>{primary.text}</TableBarStatus>;
 }
 
 /** Pass and its menu. Its own component, so the menu's open state ends

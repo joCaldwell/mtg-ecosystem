@@ -191,8 +191,11 @@ impl Walk<'_, '_> {
             Destination::Exile { counters } => counters
                 .iter()
                 .try_for_each(|entry| self.amount(&entry.amount)),
+            // CR 401.7: the first card from the top is the top.
+            Destination::OwnerLibraryNth { depth: 0 | 1 } => unaudited("library depth"),
             Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource { .. }
+            | Destination::OwnerLibraryNth { .. }
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
@@ -591,6 +594,19 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 400.7e, 401.4, 731.3c: the card the permanent became, or
+            // each card of a merged one, which their one owner orders.
+            (
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        },
+                },
+                Destination::OwnerLibraryTop
+                | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryNth { .. },
+            ) => Ok(Tiers::EXECUTES),
             // CR 400.7e, 603.6c, 110.2a: a dies or exile-leave trigger
             // returns the card the permanent became from its graveyard or
             // exile, under the trigger's controller or that card's owner. An
@@ -932,7 +948,9 @@ impl Walk<'_, '_> {
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
             (
-                Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
+                Destination::OwnerLibraryTop
+                | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryNth { .. },
                 TargetDomain::BattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
             (
@@ -984,7 +1002,9 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
                 }
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
                 Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,
-                Destination::OwnerLibraryBottom => Capability::OwnerLibraryBottomMoveV1,
+                Destination::OwnerLibraryBottom | Destination::OwnerLibraryNth { .. } => {
+                    Capability::OwnerLibraryBottomMoveV1
+                }
                 Destination::OwnerLibraryShuffled => Capability::OwnerLibraryShuffleMoveV1,
                 Destination::Battlefield { .. } | Destination::BattlefieldWithEffects { .. } => {
                     Capability::GraveyardRecursionV1
