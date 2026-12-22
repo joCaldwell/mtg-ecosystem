@@ -481,6 +481,12 @@ impl Task {
         let (PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object }) = player else {
             return None;
         };
+        self.named_object(txn, object)
+    }
+
+    /// CR 400.7, 608.2b: the exact object `object` names as its step is
+    /// performed. Its identity still requires viewer permission.
+    pub(in crate::engine) fn named_object(&self, txn: &RulesTxn, object: &Ref) -> Option<ObjectId> {
         match txn.evaluated_object(self, object).ok()? {
             Resolved::Present(id) => Some(id),
             Resolved::Absent(_) => None,

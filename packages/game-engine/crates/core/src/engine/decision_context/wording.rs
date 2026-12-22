@@ -972,18 +972,13 @@ pub(super) fn describe(
                 _ => "one of each type".into(),
             };
             let prompt = question(&what);
-            let prompt = match offers::one_graveyard(txn, d) {
-                Some(owner) => {
-                    let whose = if owner == viewer {
-                        "your".to_owned()
-                    } else {
-                        format!("{}'s", player_name(owner))
-                    };
-                    let full = format!("{prompt} in {whose} graveyard");
+            let prompt = match offers::one_place(txn, d) {
+                Some(place) => {
+                    let full = format!("{prompt} in {place}");
                     if full.chars().count() <= PROMPT_LIMIT {
                         full
                     } else {
-                        ctx.detail = Some(format!("In {whose} graveyard"));
+                        ctx.detail = Some(format!("In {place}"));
                         prompt
                     }
                 }
@@ -1012,7 +1007,19 @@ pub(super) fn describe(
             .flatten()
             .collect();
             let whole = put.iter().find(|p| p.chars().count() <= PROMPT_LIMIT);
-            let prompt = whole.map_or(prompt, String::as_str);
+            // The button already says where they go, so the zone comes first.
+            let from = (whole.is_none() && prompt == "Choose what to put into play")
+                .then(|| offers::one_place(txn, d))
+                .flatten()
+                .and_then(|place| {
+                    [
+                        format!("Put into play from {place}"),
+                        format!("Choose from {place}"),
+                    ]
+                    .into_iter()
+                    .find(|p| p.chars().count() <= PROMPT_LIMIT)
+                });
+            let prompt = whole.or(from.as_ref()).map_or(prompt, String::as_str);
             if whole.is_none() {
                 ctx.detail = both(ctx.detail.take(), put.first().cloned());
             }

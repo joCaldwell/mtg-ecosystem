@@ -11,6 +11,9 @@ const HAUNTED_FENGRAF: &str = record!("7c6143f3-ad2c-4d7f-9041-aa59f01d8fb7");
 const KONA: &str = record!("76372327-41ec-4516-abff-3b612e073629");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SEED_OF_HOPE: &str = record!("863d6607-912b-4186-9874-87d5473ec481");
+const VOIDMAGE: &str = record!("d9fabfa8-b930-428d-af4e-640fb310a5b2");
+const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
+const TINKERER: &str = record!("0afc2d2f-4fdb-440f-9c35-45bf103c0437");
 const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
 fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) {
@@ -241,4 +244,34 @@ fn resolution_moves_privacy_commander_aura_and_random_selection() {
         }
     }
     panic!("random return never resolved");
+}
+
+/// CR 708.5, 707.2: a question names the card it moves only to a player who
+/// may see it; a button names both steps of its effect.
+#[test]
+fn questions_and_buttons_name_what_they_do() {
+    let prompt = |g: &Game| g.observe_seat(0).decision_context.unwrap().prompt;
+    for (name, down) in [("Grizzly Bears", ""), ("Thelonite Hermit", "_down")] {
+        let mut g = setup(
+            &[VOIDMAGE, HERMIT],
+            &format!("any; 1H {name}; 1B Forest*3; 0H Separatist Voidmage; 0B Island*4"),
+        );
+        exec(
+            &mut g,
+            &format!(
+                "to_main 1; cast{down} 0; pay; settle_stack; to_main 0; play 4 pay=5..=8 prio; choice; t 0; choice"
+            ),
+        );
+        check(&g, "reason=0:OptionalEffect");
+        assert_eq!(prompt(&g).contains(name), down.is_empty());
+    }
+
+    let mut g = setup(
+        &[TINKERER],
+        "any; 0B Goblin Tinkerer; 0B Mountain; 1B Sol Ring",
+    );
+    g.req();
+    let labels = g.observe_seat(0).decision_context.unwrap().candidates;
+    let both = |text: &str| text.contains("Destroy") && text.contains("damage");
+    assert!(labels.iter().any(|label| both(&label.text)));
 }

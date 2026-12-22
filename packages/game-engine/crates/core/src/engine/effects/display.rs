@@ -301,6 +301,11 @@ pub(in crate::engine) fn noun_phrase(
     viewer: Option<PlayerId>,
     controller: PlayerId,
 ) -> Option<String> {
+    // CR 903.3: a commander is one card, so no plural follows it.
+    if let ([Atom::CommanderOf { player }], NounBase::Spells) = (pred.0.as_slice(), base) {
+        let who = controller_of(player, controller)?;
+        return Some(format!("{} commander", possessive(viewer?, who)));
+    }
     let mut before: Vec<String> = Vec::new();
     let mut subtypes: Vec<String> = Vec::new();
     let mut after: Vec<String> = Vec::new();
@@ -2008,6 +2013,7 @@ where
             filter,
             action,
             spend,
+            cost,
             ..
         } => {
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
@@ -2099,6 +2105,9 @@ where
                 Some(SpendAs::AnyType) => ", spending mana of any type",
                 None => "",
             };
+            // CR 702.34a: a granted flashback is more than a permission to cast.
+            let flashback = cost.as_ref().is_some_and(|cost| cost.own_mana_flashback());
+            let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
             text = perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + paid;
         }
     }
