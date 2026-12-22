@@ -277,7 +277,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
           <span className={styles.words}><b>{name}</b><span>{what}</span></span>
           <Button size="sm" aria-label={`Undo: ${name}, ${what.toLowerCase()}`} disabled={launching} onClick={() => setHeld(undo)}>Undo</Button>
         </li>}
-      </ByOwner>{commanderless(view, choices) && <p className={styles.note}>Without your commander, cards that use its colors, such as Command Tower, make no mana.</p>}</Group>}
+      </ByOwner>{commanderless(view, choices) && <div className={styles.seat}><span className={styles.note}>Without your commander, cards that use its colors, such as Command Tower, make no mana.</span></div>}</Group>}
       {down.length > 0 && <Group title="Turned face down"><ByOwner all={down}>
         {({ id, name, now, fixes }) => <li key={id} className={styles.seat}>
           <span className={styles.words}><b>{name}</b></span>
