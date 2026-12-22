@@ -53,7 +53,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:options.modes ? [0,1].map(i=>({...pick.slots[0]!,role:{role:'target' as const,spec:i},allowed:[i]})) : [{...pick.slots[0]!,allowed:[0,1]}]}}
     // Which of two permanents' replacement effects applies first (CR 616.1).
     : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
-    : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature'},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,types:options.modes ? ['Artifact','Creature'] : ['Creature']},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:(options.modes ? [[0],[0,1]] : [[0,1]]).map(allowed=>({...pick.slots[0]!,allowed}))}}
     : mode === 'scry' ? {...base,reason:{reason:'library_partition',destination:'bottom'},candidates:hand.slice(1,1+(options.looked ?? 1)).map(object=>({candidate:'object' as const,object:object.handle})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
     // Brainstorm: two of three hand cards back on top, first on top.
@@ -758,6 +758,14 @@ test('a set kept for another seat opens its board, the earlier keep marked', asy
   await expect(page.getByRole('button', { name: "Show Seat 2's board" })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: /Kept for Seat 2/ })).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Test' })).toContainText('Seat 2 → yes');
+});
+
+test('keeping one of each type: a type with one candidate is taken, the other is chosen on the table', async ({ page }) => {
+  const proof = await host(page, 'keep', { modes: ['Artifact', 'Creature'] }), bar = page.getByRole('region', { name: 'Test' });
+  await expect(bar.getByRole('button', { name: /^Card 1/ })).toBeDisabled();
+  await page.getByRole('button', { name: /^Choosable: Card 2/ }).click();
+  await bar.getByRole('button', { name: 'Pay', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0], [1]] }]);
 });
 
 test('a seat that watches another choice sees its announced pick and fate, and the answers given before it', async ({ page }) => {

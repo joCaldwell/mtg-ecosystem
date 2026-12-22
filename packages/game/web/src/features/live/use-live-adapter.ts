@@ -118,11 +118,13 @@ export function useLiveAdapter({
         if (!current || !pick || !asked) return [];
         const pile = pileItems(target);
         if (pile.length) return pile;
-        const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
+        const all = offered(id), here = [...new Map(all.map((option) => [option.index, option])).values()];
         return [...here.map((option): PlayMenuItem => {
-          const picked = state.picks[option.slot]?.includes(option.index) ?? false;
+          // One candidate may fill several slots.
+          const same = all.filter((other) => other.index === option.index);
+          const picked = same.some((other) => state.picks[other.slot]?.includes(other.index));
           return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
-            ...(option.detail ? { title: option.detail } : {}), disabled: !takes([option]), onSelect: () => take([option]) };
+            ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) };
         }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }
