@@ -855,7 +855,7 @@ pub(super) fn describe(
             }
             let prompt = match frame {
                 Frame::UntapStep { choice } if choice.limits.len() == 1 => {
-                    format!("Untap up to {} permanents", choice.limits[0].maximum)
+                    counted("Untap", n, "permanent")
                 }
                 _ => "Choose the next untap".into(),
             };
@@ -1396,6 +1396,9 @@ pub(super) fn describe(
         }
     };
 
+    if let Some(limit) = offers::outer_payment_limit(txn, frame, &d.shape) {
+        ctx.detail = Some(limit);
+    }
     ctx.name = name.unwrap_or_else(|| heading.into());
     ctx.prompt = if prompt.chars().count() <= PROMPT_LIMIT {
         prompt

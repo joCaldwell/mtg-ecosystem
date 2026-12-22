@@ -120,6 +120,20 @@ test('a tap draft can go over the required power and unmark a contributor', () =
   assert.deepEqual(click(request, pick, over, 'b-c'), short);
 });
 
+test('a cost counts its picks and refuses one more object the outer payment still needs', () => {
+  const request: Decision = {
+    token: 'tap', player: 0, reason: { reason: 'chosen_object_cost', action: 'tap' },
+    candidates: labels.map(({handle}) => ({ candidate: 'object', object: handle })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 2, max: 2, repeat: false }],
+      rules: [{ rule: 'weight_at_least', weights: ['-1', '-1', '0'], min: '-1' }] },
+  };
+  const pick = tablePick(request, labels, null)!;
+  const first = click(request, pick, emptyTableDraft(request), 'h-a')!;
+  assert.equal(tableProgress(request, first), '1 of 2');
+  assert.equal(click(request, pick, first, 'h-b'), null);
+  assert.ok(tableDraftComplete(request, click(request, pick, first, 'b-c')!));
+});
+
 test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt names the next filled slot', () => {
   type Slot = Extract<Decision['shape'], { shape: 'pick' }>['slots'][number];
   const slot = (spec: number, min = 1): Slot => ({ role: { role: 'target', spec }, subject: null, allowed: [0, 1, 2], min, max: 1, repeat: false });
@@ -412,11 +426,10 @@ test('choosing a separated pile shows each pile\'s cards, an empty one too, and 
   assert.equal(layout(undefined, ['r1']), null);
 });
 
-test('a repeated instruction counts its round and its picks; a cost\'s steps count alone', () => {
-  const asked = (reason: string) => ({ reason: { reason } }) as Decision, at = { chosen: 0, total: 3 };
-  assert.deepEqual([stepProgress(asked('resolve_entity_choice'), at, '2 chosen'), stepProgress(asked('resolve_discard'), at, '1 of 2'), stepProgress(asked('choose_value'), at, null),
-    stepProgress(asked('sacrifice_cost'), at, '0 of 1'), stepProgress(asked('resolve_entity_choice'), undefined, '2 chosen')],
-  ['Round 1 of 3 · 2 chosen', 'Round 1 of 3 · 1 of 2 chosen', 'Round 1 of 3', '1 of 3', '2 chosen']);
+test('a repeated instruction counts its round and its picks', () => {
+  const at = { chosen: 0, total: 3 };
+  assert.deepEqual([stepProgress(at, '2 chosen'), stepProgress(at, '1 of 2'), stepProgress(at, null), stepProgress(undefined, '2 chosen')],
+    ['Round 1 of 3 · 2 chosen', 'Round 1 of 3 · 1 of 2 chosen', 'Round 1 of 3', '2 chosen']);
 });
 
 test('a small pick among cards in piles (Seed of Hope\'s milled cards) shows on the stage, offering only what core allows', () => {
