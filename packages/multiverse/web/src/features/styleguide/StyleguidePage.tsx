@@ -527,6 +527,7 @@ function Forms() {
             <Select aria-label="Select with a disabled option" options={[{ value: "a", label: "Available" }, { value: "b", label: "Unavailable", disabled: true }, { value: "c", label: "Also available" }]} value={withDisabled} onChange={setWithDisabled} />
             <Select aria-label="Select with markers and details" options={[{ value: "a", label: "Den PC", marker: <Dot tone="add" pulse /> }, { value: "b", label: "Laptop", marker: <Dot />, detail: "Offline", disabled: true }, { value: "c", label: "Basement box", marker: <Dot tone="warn" />, detail: "Needs update", disabled: true }]} value="a" onChange={() => undefined} />
             <Select aria-label="Long select example" options={LONG_OPTIONS} value={long} onChange={setLong} />
+            <Select aria-label="Select with a find field" find options={LONG_OPTIONS} value={long} onChange={setLong} />
             <Select aria-label="Open select example" defaultOpen options={[{ value: "a", label: "Commander" }, { value: "b", label: "Brawl" }, { value: "c", label: "A longer label that wraps when space is limited" }]} value="a" onChange={() => undefined} />
           </Row>
         </Demo>

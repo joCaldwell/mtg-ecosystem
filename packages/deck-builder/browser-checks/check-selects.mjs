@@ -132,6 +132,12 @@ try {
       const a = option.getBoundingClientRect(), b = list.getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom + 1;
     }), true, 'The active option is scrolled into view');
     await page.keyboard.press('Escape');
+    // With a find field, a letter opens it, Enter picks the match and Tab or Escape picks nothing.
+    const finds = combo('Select with a find field');
+    for (const [keys, wanted] of [['17', '17'], ['22', '17', 'Tab'], ['22', '17', 'Escape']].map(([text, value, leave = 'Enter']) => [[...text, leave], value])) {
+      await finds.focus(); for (const key of keys) await page.keyboard.press(key);
+      assert.deepEqual([await value(finds), await expanded(finds)], [wanted, false], keys.join(' '));
+    }
     await session.context.close();
     results.push({ keyboardContract: true });
   }
