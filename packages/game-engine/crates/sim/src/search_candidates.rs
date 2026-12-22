@@ -461,7 +461,7 @@ pub fn generate(
             definition(catalog, o.values_oracle_id())
                 .map(|d| d.characteristics.kind != CardKind::Creature)
                 .unwrap_or(true),
-            o.handle.0.clone(),
+            o.handle.clone(),
         )
     });
     for object in sources {

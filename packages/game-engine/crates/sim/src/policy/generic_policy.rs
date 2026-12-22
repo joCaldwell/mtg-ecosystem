@@ -963,7 +963,7 @@ impl Strategy<'_> {
                                 .map(|(d, _)| d.characteristics.printed_mana_value())
                         })
                         .unwrap_or_default(),
-                    s.handle.clone().map(|h| h.0),
+                    s.handle.clone(),
                 )
             })
             .and_then(|s| s.handle.clone())
