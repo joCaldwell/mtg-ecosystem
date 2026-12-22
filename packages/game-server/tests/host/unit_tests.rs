@@ -1228,6 +1228,51 @@ mod policy {
         let answer = super::seats("bot,person,person,person").decide(0, &observation, 0);
         assert_eq!(answer.unwrap(), Answer::Pick { picks });
     }
+    // CR 608.2d: "up to N" of its own permanents and an opponent's.
+    #[test]
+    fn scripted_picks_by_what_happens_to_the_chosen() {
+        use mtg_core::VisiblePickFate::{Destroyed, Kept};
+        use serde_json::json;
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        for at in [0, 1, 2] {
+            o["view"]["objects"][at]["zone"] = json!({"zone": "battlefield"});
+        }
+        o["view"]["objects"][2]["controller"] = 1.into();
+        o["decision"]["reason"] = json!({"reason": "resolve_entity_choice"});
+        o["decision"]["candidates"] = [0, 1, 2]
+            .map(|at| json!({"candidate": "object", "object": o["view"]["objects"][at]["handle"]}))
+            .to_vec()
+            .into();
+        let mut observation: mtg_core::Observation = serde_json::from_value(o).unwrap();
+        let slot = Slot {
+            role: mtg_core::SlotRole::Choice,
+            subject: None,
+            allowed: vec![0, 1, 2],
+            min: 0,
+            max: 3,
+            repeat: false,
+        };
+        for (fate, picks) in [
+            (None, vec![]),
+            (Some(Destroyed), vec![2]),
+            (Some(Kept), vec![0, 1]),
+        ] {
+            observation.decision_context = Some(mtg_core::DecisionContext {
+                fate,
+                ..Default::default()
+            });
+            observation.decision.as_mut().unwrap().shape = Shape::Pick {
+                slots: vec![slot.clone()],
+                rules: vec![],
+            };
+            let answer = super::seats("bot,person,person,person").decide(0, &observation, 0);
+            let Ok(Answer::Pick { picks: mut got }) = answer else {
+                panic!("{answer:?}")
+            };
+            got[0].sort_unstable();
+            assert_eq!(got, [picks]);
+        }
+    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]
