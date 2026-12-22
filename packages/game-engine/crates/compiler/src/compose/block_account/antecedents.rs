@@ -317,6 +317,7 @@ pub(super) fn affected_move(
     let (subject, moved) = match static_body(ability, path)? {
         ast::ReplacementEvent::MoveZone(event) => (&*event.what, Some(event)),
         ast::ReplacementEvent::Destroy(event) => (&*event.what, None),
+        ast::ReplacementEvent::Discard(event) => (&*event.what, None),
         _ => return None,
     };
     match subject {

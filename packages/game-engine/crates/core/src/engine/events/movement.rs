@@ -86,15 +86,20 @@ fn apply_move(
             battlefield_entry::EntryCopy::Hostless => return Ok(None),
         }
     }
-    let entrant = (proposed == Zone::Battlefield).then_some(&entering);
+    // CR 614.12: what a card would be on the battlefield, should an effect
+    // put it there instead of discarding it.
+    let instead = (movement.discard)
+        .then(|| draft(txn, Zone::Battlefield))
+        .transpose()?;
+    let entrant = match &instead {
+        None => (proposed == Zone::Battlefield).then_some(&entering),
+        instead => instead.as_ref(),
+    };
     let prior = movement.prior.unwrap_or(txn);
     let settlement = super::replacement::settle_move(prior, *object, proposed, movement, entrant);
     let redirect = txn.defer_replacement(settlement)?;
     let settled = redirect.as_ref().map_or(proposed, |r| r.destination);
     if settled != destination {
-        if settled == Zone::Battlefield {
-            return Err("a move redirected to the battlefield".into());
-        }
         entering = draft(txn, settled)?;
         copied = None;
     }
@@ -103,6 +108,14 @@ fn apply_move(
     let settled = movement.prior.unwrap_or(txn);
     let bodies = replacement::body::move_bodies(settled, *object, redirect.as_ref())?;
     let revealed = replacement::body::reveals(settled, redirect.as_ref())?;
+    let given = replacement::body::entry_counters(settled, redirect.as_ref())?;
+    let modifiers = match given.as_slice() {
+        [] => modifiers,
+        counters => battlefield_entry::EntryModifiers {
+            counters,
+            ..modifiers
+        },
+    };
     let destination = &destination;
     let successor = entering.id;
     let face_down_entry = entering.face_down.is_some();

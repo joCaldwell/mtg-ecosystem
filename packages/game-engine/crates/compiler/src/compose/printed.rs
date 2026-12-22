@@ -258,7 +258,8 @@ fn printed(text: &str, statics: bool) -> Counts {
     };
     // A replacement or per-event prevention prints its event as "if ...
     // would ..." within one clause. CR 106.12b also permits a static mana
-    // replacement to name the tap event directly in its "if" clause.
+    // replacement to name the tap event directly in its "if" clause, and
+    // "causes you to discard" names a discard's.
     let clauses: Vec<Vec<&str>> = text
         .split(['.', ',', ';', ':', '\u{2014}'])
         .map(|clause| {
@@ -289,6 +290,10 @@ fn printed(text: &str, statics: bool) -> Counts {
                     let event = &words[i + 1..];
                     words[i] == "if"
                         && (event.contains(&"would")
+                            || (statics
+                                && event
+                                    .windows(4)
+                                    .any(|w| w == ["causes", "you", "to", "discard"]))
                             || (statics
                                 && event.ends_with(&["for", "mana"])
                                 && event.iter().any(|word| matches!(*word, "tap" | "tapped"))))

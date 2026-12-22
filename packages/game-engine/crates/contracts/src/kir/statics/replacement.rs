@@ -98,19 +98,35 @@ pub(super) fn validate_replacement(
             },
             EventChange::Destination { to: instead, .. },
         ) => {
-            matches!(
-                instead,
+            let settled = match instead {
                 Destination::Exile {
                     face_down: false,
-                    ..
-                } | Destination::OwnerHand
-                    | Destination::OwnerLibraryTop
-            ) && instead.entry_counters().is_empty()
+                    counters,
+                } => counters.is_empty(),
+                Destination::OwnerHand | Destination::OwnerLibraryTop => true,
+                // CR 110.2a, 614.12: under the control of the player whose
+                // hand it is in, with a stated number of counters.
+                Destination::Battlefield {
+                    controller,
+                    tapped: false,
+                    counters,
+                    attacking: None,
+                    face_down: None,
+                } => {
+                    matches!(cause, Some(MoveCause::Discard { .. }))
+                        && *controller == PlayerExpr::static_controller()
+                        && counters
+                            .iter()
+                            .all(|given| given.amount.as_fixed().is_some())
+                }
+                _ => false,
+            };
+            settled
                 && move_functions(
                     object,
                     from.as_ref(),
                     to,
-                    *cause,
+                    cause.as_ref(),
                     functioning_zone,
                     definition,
                 )
@@ -236,7 +252,7 @@ fn move_functions(
     object: &Scope,
     from: Option<&ZoneExpr>,
     to: &ZoneExpr,
-    cause: Option<MoveCause>,
+    cause: Option<&MoveCause>,
     zone: crate::FunctioningZone,
     definition: &crate::Definition,
 ) -> bool {
@@ -258,8 +274,11 @@ fn move_functions(
         }
         // CR 702.35a: madness's discard replacement functions while the card
         // is in hand.
-        (Scope::Source, Some(MoveCause::Discard)) => {
-            zone == crate::FunctioningZone::Hand && from.is_none() && graveyard
+        (Scope::Source, Some(MoveCause::Discard { by })) => {
+            zone == crate::FunctioningZone::Hand
+                && from.is_none()
+                && graveyard
+                && by.as_ref().is_none_or(player_is_bound)
         }
         (
             Scope::Matching {

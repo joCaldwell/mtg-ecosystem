@@ -461,7 +461,7 @@ impl Replacement {
                 then: None,
                 optional: false,
                 uses: ReplacementUses::Each,
-            } if counters.is_empty() => Some((object, from.as_ref(), to.as_ref(), *cause)),
+            } if counters.is_empty() => Some((object, from.as_ref(), to.as_ref(), cause.as_ref())),
             _ => None,
         }
     }
@@ -472,17 +472,24 @@ type ExiledMove<'a> = (
     &'a Scope,
     Option<&'a ZoneExpr>,
     Option<&'a ZoneExpr>,
-    Option<MoveCause>,
+    Option<&'a MoveCause>,
 );
 
 /// What a replaced move must be caused by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "cause", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MoveCause {
     /// CR 701.9a: the card is discarded.
-    Discard,
+    Discard {
+        /// CR 609.1: only as an effect of a spell or ability these players
+        /// control. None: also as a cost or a game action.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerExpr>,
+    },
     /// CR 601.2a, 614.12: a permanent would enter other than by the
     /// resolution of a spell that was cast.
+    #[serde(deserialize_with = "no_operands")]
     NotCast,
 }
 

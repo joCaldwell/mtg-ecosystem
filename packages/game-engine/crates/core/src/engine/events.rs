@@ -98,6 +98,8 @@ pub(super) struct MoveContext<'a> {
     pub(super) placer: Option<PlayerId>,
     /// CR 731.3b: the player whose instruction, cost or action moves it.
     pub(super) player: Option<PlayerId>,
+    /// CR 609.1: whose spell or ability moves it as an effect.
+    pub(super) effect_of: Option<PlayerId>,
 }
 
 impl MoveContext<'_> {
@@ -141,6 +143,10 @@ impl MoveContext<'_> {
             discard: false,
             placer: None,
             player: cause.player(),
+            effect_of: match cause {
+                BatchCause::Instruction { player, .. } => Some(*player),
+                _ => None,
+            },
         }
     }
 }

@@ -167,6 +167,132 @@ pub(super) fn move_replacement(
     ))
 }
 
+/// CR 614.12, 701.9c: "If a spell or ability an opponent controls causes you
+/// to discard this card, put it onto the battlefield [with counters] instead
+/// of putting it into your graveyard."
+pub(super) fn discard_replacement(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventDiscard,
+) -> Result<StaticAbility, Failure> {
+    let reject = |reason| {
+        unsupported(
+            "static.replacement",
+            format!("replacement:discard:{reason}"),
+        )
+    };
+    if !matches!(&*event.who, ast::PlayerRef::You(_))
+        || !crate::references::names_source(&event.what)
+        || !opponents_effect(&event.cause)
+        || replacement.optional.is_some()
+        || replacement.condition.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+    {
+        return Err(reject("event_qualifier"));
+    }
+    let ast::ReplacementInstructionReplace::Effects(result) = replacement.replace.as_ref() else {
+        return Err(reject("result"));
+    };
+    let Some([ast::Effect::MoveZone(entry)]) = plain_steps(&result.effects) else {
+        return Err(reject("result"));
+    };
+    let ast::EffectMoveZone {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        what,
+        to,
+        from: None,
+        tapped: None,
+        controller: None,
+        order: None,
+        who: None,
+        entry,
+    } = entry.as_ref()
+    else {
+        return Err(reject("result"));
+    };
+    let its_own = matches!(crate::references::object(what), Some(crate::references::Resolved {
+        entry: crate::resolution::RefEntry::Ref(row),
+    }) if matches!(row.r#ref.as_ref(), crate::resolution::ResolvedRef::Source(_)));
+    let battlefield = ast::ZoneRef {
+        zone: ast::Zone::Battlefield,
+        position: None,
+        depth: None,
+        owner: None,
+    };
+    if !its_own || **to != battlefield {
+        return Err(reject("result"));
+    }
+    let counters = match entry.as_deref() {
+        None => vec![],
+        Some(ast::BattlefieldEntryModifiers {
+            counters: Some(counters),
+            attacking: None,
+            blocking: None,
+            attached_to: None,
+            face: None,
+            face_down: None,
+        }) => crate::rules::verbs::fixed_entry_counters(counters)?,
+        Some(_) => return Err(reject("result")),
+    };
+    let you = PlayerExpr::static_controller();
+    Ok(rule(
+        FunctioningZone::Hand,
+        StaticRule::Replacement {
+            replacement: kir::Replacement::each(
+                kir::ReplacedEvent::Move {
+                    object: Scope::Source,
+                    from: None,
+                    to: Some(ZoneExpr::Graveyards),
+                    cause: Some(kir::MoveCause::Discard {
+                        by: Some(PlayerExpr::opponents_of(you.clone())),
+                    }),
+                },
+                kir::EventChange::Destination {
+                    to: kir::Destination::Battlefield {
+                        controller: you,
+                        tapped: false,
+                        counters,
+                        attacking: None,
+                        face_down: None,
+                    },
+                    reveal: false,
+                },
+            ),
+        },
+        None,
+    ))
+}
+
+/// "a spell or ability an opponent controls"
+fn opponents_effect(cause: &ast::ObjectRef) -> bool {
+    use ast::ObjectFilterCls as Class;
+    let ast::ObjectRef::Filter(selection) = cause else {
+        return false;
+    };
+    let filter = &selection.filter;
+    let class = |filter: &ast::ObjectFilter, class| {
+        filter.cls == Some(class) && present_fields(filter) == ["cls"]
+    };
+    let spell_or_ability = matches!(filter.all_of.as_deref(), Some([both])
+        if present_fields(both) == ["any_of"]
+            && matches!(both.any_of.as_deref(), Some([spell, ability])
+                if class(spell, Class::Spell) && class(ability, Class::Ability)));
+    let mut fields = present_fields(filter);
+    fields.sort_unstable();
+    one(&selection.count)
+        && selection.up_to.is_none()
+        && selection.group_constraints.is_none()
+        && selection.random.is_none()
+        && spell_or_ability
+        && fields == ["all_of", "control"]
+        && filter.control == Some(ast::ObjectFilterControl::Opponent)
+}
+
 /// What a replaced move's result does once the object is where it says.
 enum Then<'a> {
     Nothing,

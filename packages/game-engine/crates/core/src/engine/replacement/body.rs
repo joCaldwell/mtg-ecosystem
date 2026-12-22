@@ -6,7 +6,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::matching::{AppliedReplacement, applied_replacement};
 use crate::engine::*;
-use mtg_contracts::kir::{EventChange, EventObjectRole, EventPlayerRole, Node, ReplacedEvent};
+use mtg_contracts::kir::{
+    CounterKind, Destination, EventChange, EventObjectRole, EventPlayerRole, Node, ReplacedEvent,
+};
 
 /// The frames of one run of work, with the input accepted for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +276,31 @@ pub(in crate::engine) fn reveals(
         }
     }
     Ok(false)
+}
+
+/// CR 122.6: the counters the effects that replaced the move with an entry
+/// give the entrant.
+pub(in crate::engine) fn entry_counters(
+    txn: &RulesTxn,
+    redirect: Option<&ZoneRedirect>,
+) -> Result<Vec<(CounterKind, Quantity)>, String> {
+    let mut given = Vec::new();
+    for key in redirect.map_or(&[][..], |redirect| &redirect.applied) {
+        let Some(applied) = applied_replacement(txn, key)? else {
+            continue;
+        };
+        if let EventChange::Destination {
+            to: Destination::Battlefield { counters, .. },
+            ..
+        } = &applied.replacement.change
+        {
+            for counter in counters {
+                let amount = counter.amount.as_fixed().ok_or("nonfixed entry counters")?;
+                given.push((counter.counter.clone(), amount.clone()));
+            }
+        }
+    }
+    Ok(given)
 }
 
 /// [`queue`] for [`move_bodies`] once the move has happened. CR 400.7j,

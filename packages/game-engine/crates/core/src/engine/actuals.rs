@@ -1153,9 +1153,15 @@ fn occurrence_actuals(
             ..
         } => match action {
             ZoneAction::Discard { .. } | ZoneAction::Sacrifice { .. } => {
-                let [member] = members.as_mut_slice() else {
-                    return Err("single-card zone action must move one card".into());
+                // CR 122.6, 701.9c: a card put onto the battlefield instead of
+                // being discarded may have entered with counters.
+                let placed = occurrence.counter_changes.len();
+                let [member, rest @ ..] = members.as_mut_slice() else {
+                    return Err("a zone action moved no card".into());
                 };
+                if rest.len() != placed {
+                    return Err("single-card zone action must move one card".into());
+                }
                 member.push(Facet::ZoneAction(*action));
             }
             ZoneAction::Mill { player } => {

@@ -267,3 +267,49 @@ fn creatures_that_were_not_cast_are_exiled_instead_of_entering() {
         ),
     ]);
 }
+
+#[test]
+fn cards_an_opponent_makes_you_discard_enter_instead() {
+    const DODECAPOD: &str = record!("2c189e3b-90d3-49b4-bebe-a4f14c8a275b");
+    const BALOTH: &str = record!("ee2ab1ab-be1e-4e56-99f2-7784f7350b41");
+    const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
+    run_cases(&[
+        (
+            "CR 122.6, 614.12, 701.9c: they enter at once, with their counters",
+            &[DODECAPOD, BALOTH, HYMN],
+            "any; 0H Hymn to Tourach; 1H Dodecapod; 1H Obstinate Baloth; 0B Swamp*2; libs Island*5",
+            "play 0 t=p1 pay=3,4; settle",
+            "zone 1=B; zone 2=B; ctrl 1=1; ctr 1:+1/+1=2; life 1=44; gy 1=0",
+        ),
+        (
+            "CR 609.1: your own spell discards yours as usual",
+            &[BALOTH, record!("08becc07-28bc-4a2f-a6b0-28a2998d2f50")],
+            "any; 0H Windfall; 0H Obstinate Baloth; 1H Obstinate Baloth; 0B Island*3; libs Island*5",
+            "play 0 pay=3..=5; settle",
+            "zone 1=G0; zone 2=B; life 0=40; life 1=44",
+        ),
+        (
+            "CR 616.1: its owner picks",
+            &[
+                DODECAPOD,
+                BALOTH,
+                HYMN,
+                record!("087f9ad7-e74f-40e2-8102-1ed2925d0418"),
+            ],
+            "any; 2B Rest in Peace; 0H Hymn to Tourach; 1H Dodecapod; 0B Swamp*2; libs Island*5",
+            "cast 1; t p1; pay 3,4; choice; pick 1; settle",
+            "zone 2=B; ctr 2:+1/+1=2",
+        ),
+        (
+            "CR 616.2: put onto the battlefield, it wasn't cast",
+            &[
+                BALOTH,
+                HYMN,
+                record!("8a76a9b9-3127-45fe-b20f-a8f643276281"),
+            ],
+            "any; 2B Containment Priest; 0H Hymn to Tourach; 1H Obstinate Baloth; 0B Swamp*2; libs Island*5",
+            "play 1 t=p1 pay=3,4; settle",
+            "zone 2=E; life 1=40",
+        ),
+    ]);
+}

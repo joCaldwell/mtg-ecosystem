@@ -722,7 +722,7 @@ impl StaticAbility {
                             object: kir::Scope::Source,
                             from: None,
                             to: Some(kir::ZoneExpr::Graveyards),
-                            cause: Some(kir::MoveCause::Discard),
+                            cause: Some(kir::MoveCause::Discard { by: None }),
                         },
                         kir::EventChange::Destination {
                             to: kir::Destination::exile(),

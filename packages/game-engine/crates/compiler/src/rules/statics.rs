@@ -45,7 +45,7 @@ use grants::{hand_size, keyword};
 pub(super) use modify::bare_keyword;
 pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
-use move_replacement::move_replacement;
+use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{move_subject, uncast_entry};
 use permissions::{
     cast_permission, granted_graveyard_flashback, library_top_look, look_permission,
@@ -375,6 +375,7 @@ pub(crate) fn lower_static(
             ast::ReplacementEvent::Destroy(event) => {
                 destruction_replacement(&x.replacement, event)?
             }
+            ast::ReplacementEvent::Discard(event) => discard_replacement(&x.replacement, event)?,
             _ => {
                 let mut by = site;
                 let replacement = stated_replacement(&x.replacement, &mut by)?;

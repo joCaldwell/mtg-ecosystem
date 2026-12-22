@@ -492,7 +492,7 @@ fn move_candidates(
     {
         add(MoveRule::Commander, Zone::Command { owner });
     }
-    let mover = Mover::live(txn, subject, owner, context.discard, entrant);
+    let mover = Mover::live(txn, subject, owner, context, entrant);
     for (effect, replacement, bound) in installed_replacements(txn) {
         let key = EffectKey::Resolved { id: effect.id };
         if mover.meets_installed(effect, replacement, bound, destination)? {
@@ -576,6 +576,7 @@ fn instead(replacement: &Replacement, owner: PlayerId) -> Result<Zone, String> {
         Destination::Exile { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
         Destination::OwnerLibraryTop => Zone::Library { owner },
+        Destination::Battlefield { .. } => Zone::Battlefield,
         _ => return Err("unchecked move replacement destination".into()),
     })
 }
@@ -587,6 +588,8 @@ struct Mover<'a> {
     zone: Zone,
     owner: PlayerId,
     discard: bool,
+    /// CR 609.1: whose spell or ability moves it as an effect, not a cost.
+    effect_of: Option<PlayerId>,
     /// CR 614.12: the permanent it would be, while it would enter.
     entrant: Option<&'a Object>,
     facts: MoveSubjectFacts<'a>,
@@ -600,7 +603,7 @@ impl<'a> Mover<'a> {
         txn: &'a RulesTxn,
         subject: &'a Object,
         owner: PlayerId,
-        discard: bool,
+        context: MoveContext<'_>,
         entrant: Option<&'a Object>,
     ) -> Self {
         Self {
@@ -608,7 +611,8 @@ impl<'a> Mover<'a> {
             object: subject.id,
             zone: subject.zone,
             owner,
-            discard,
+            discard: context.discard,
+            effect_of: context.effect_of,
             entrant,
             facts: MoveSubjectFacts::live(txn, subject),
             before: std::cell::OnceCell::new(),
@@ -623,6 +627,7 @@ impl<'a> Mover<'a> {
             zone: before.zone,
             owner: before.owner,
             discard,
+            effect_of: None,
             entrant: None,
             facts: MoveSubjectFacts::Before { before, token },
             before: std::cell::OnceCell::new(),
@@ -673,7 +678,15 @@ impl<'a> Mover<'a> {
         // only a discard.
         let caused = match cause {
             None => true,
-            Some(MoveCause::Discard) => self.discard && matches!(self.zone, Zone::Hand { .. }),
+            Some(MoveCause::Discard { by }) => {
+                self.discard
+                    && matches!(self.zone, Zone::Hand { .. })
+                    && by.as_ref().is_none_or(|by| {
+                        (self.effect_of).is_some_and(|of| {
+                            you.is_none_or(|you| self.txn.static_player(by, you, of))
+                        })
+                    })
+            }
             // CR 608.3, 707.10: only a resolving spell enters from the stack,
             // and a copy of a spell was never cast.
             Some(MoveCause::NotCast) => {
