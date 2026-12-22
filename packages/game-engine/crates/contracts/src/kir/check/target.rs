@@ -95,6 +95,21 @@ pub(in crate::kir) fn audit_target_predicate(
         {
             Ok(())
         }
+        // CR 601.2c, 603.3d: the player whose graveyard it is: the one a
+        // per-player pick is for, or the one the trigger's event froze.
+        Atom::OwnedBy {
+            player: PlayerExpr::Is { who },
+        } if graveyard
+            && match who {
+                Ref::PickPlayer => site.per_player,
+                Ref::EventPlayer { role } => {
+                    site.event.is_some_and(|event| event_supplies(event, *role))
+                }
+                _ => false,
+            } =>
+        {
+            Ok(())
+        }
         _ if graveyard => Walk::library_card_atom(atom, false),
         // CR 108.3, 903.3d: any player's commander, and what you own.
         Atom::CommanderOf {

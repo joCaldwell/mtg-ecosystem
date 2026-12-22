@@ -540,9 +540,10 @@ pub(crate) fn filter_control(node: &ast::ObjectFilter) -> Option<Resolved> {
     lookup(Node::Filter(node))
 }
 
-/// CR 401.1: the account's player for a possessive printed directly on a zone.
-pub(crate) fn possessive(zone: &ast::ZoneRef) -> Option<Resolved> {
-    lookup(Node::ZoneOwner(zone.owner.as_deref()?))
+/// CR 401.1: the account's player for a possessive printed directly on a
+/// zone, the zone's own `owner` node.
+pub(crate) fn possessive(owner: Option<&Owner>) -> Option<Resolved> {
+    lookup(Node::ZoneOwner(owner?))
 }
 
 /// CR 401.2: the owner printed in "the top N cards of their library".

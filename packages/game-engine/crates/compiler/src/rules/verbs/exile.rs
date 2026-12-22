@@ -560,8 +560,10 @@ pub(super) fn printed_until(
         library::zone_is(zone, ast::Zone::Library, Some(word), position)
             && match word {
                 Owner::Your => player.is_you(),
-                Owner::Their | Owner::ThatPlayer => crate::references::possessive(zone)
-                    .is_some_and(|r| referent::answer(cx, &r).is_ok_and(|p| p == player)),
+                Owner::Their | Owner::ThatPlayer => {
+                    crate::references::possessive(zone.owner.as_deref())
+                        .is_some_and(|r| referent::answer(cx, &r).is_ok_and(|p| p == player))
+                }
                 _ => false,
             }
     };

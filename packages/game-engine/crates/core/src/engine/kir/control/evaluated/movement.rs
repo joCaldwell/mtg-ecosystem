@@ -312,19 +312,17 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
             while binder.path.pop().is_some() {
                 if let Node::Choose {
                     var,
-                    domain:
-                        ChoiceDomain::Objects {
-                            set: SetExpr::Matching { zone, .. },
-                            ..
-                        },
+                    domain: ChoiceDomain::Objects { set, .. },
                     ..
                 } = txn.node_at(&binder)?.0
                     && var == id
                 {
-                    return Ok(matches!(
-                        zone,
-                        ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }
-                    ));
+                    return match set {
+                        SetExpr::Matching { .. } | SetExpr::Targets { .. } => {
+                            moves_graveyard_cards(txn, &binder, set)
+                        }
+                        _ => Ok(false),
+                    };
                 }
             }
             false
