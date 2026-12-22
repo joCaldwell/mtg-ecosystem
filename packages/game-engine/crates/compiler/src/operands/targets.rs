@@ -163,6 +163,9 @@ pub(crate) struct TargetReads<'a> {
     /// The player a printed "that player" or "defending player" resolved
     /// to, when the caller has the block account.
     pub controller: Option<&'a PlayerExpr>,
+    /// The player a graveyard's printed owner resolved to, when it names
+    /// one.
+    pub owner: Option<&'a PlayerExpr>,
     pub context: Context,
     /// CR 107.3: a printed X is the announced X; no sentence binds it.
     pub announced: bool,
@@ -175,6 +178,7 @@ impl TargetReads<'_> {
     pub(crate) fn new(context: Context, announced: bool) -> Self {
         Self {
             controller: None,
+            owner: None,
             context,
             announced,
             measured: vec![],
@@ -534,7 +538,32 @@ pub(crate) fn bind_graveyard_target(
         Some(Owner::AnOpponent) if !own_only => Some(TargetDomain::GraveyardCard {
             opponents_only: true,
         }),
+        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) if !own_only => {
+            Some(TargetDomain::GraveyardCard {
+                opponents_only: false,
+            })
+        }
         _ => return Err(invalid_filter()),
+    };
+    // CR 601.2c, 603.3d: a named owner is the player the trigger bound or
+    // the one a per-player pick is made for. Other players stay refused.
+    let named = match zone.owner.as_deref() {
+        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) => {
+            let player = reads.owner.ok_or_else(invalid_filter)?;
+            let pick = matches!(
+                player,
+                PlayerExpr::Is {
+                    who: Ref::PickPlayer
+                }
+            );
+            if !player.is_event_player() && !pick {
+                return Err(invalid_filter());
+            }
+            Some(Atom::OwnedBy {
+                player: player.clone(),
+            })
+        }
+        _ => None,
     };
     // CR 400.7e: only the account's proved successor can be excluded
     // here. A grant has a separate source scope (CR 113.10).
@@ -579,6 +608,8 @@ pub(crate) fn bind_graveyard_target(
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());
     }
+    let owned = named.is_some();
+    predicate.0.extend(named);
     let domain = if let Some(domain) = foreign {
         domain
     } else if predicate.0.contains(&Atom::Type {
@@ -591,6 +622,7 @@ pub(crate) fn bind_graveyard_target(
     // Preserve the existing wire shape for unqualified cards and type-only
     // alternatives. Everything else keeps its exact conjunction.
     let simple = if permanent.is_none()
+        && !owned
         && present_fields(filter)
             .iter()
             .all(|field| matches!(*field, "cls" | "zone" | "types" | "all_of"))

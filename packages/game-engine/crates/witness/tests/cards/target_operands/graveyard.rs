@@ -136,4 +136,16 @@ fn graveyard_reanimation_exile_and_entry_choices() {
     assert_eq!(g.req().objects_offered(), [g.obj(2), g.obj(3)]);
     exec(&mut g, "t 3; pay 1; settle");
     check(&g, "zone 3=B; ctrl 3=0; life 0=34");
+
+    // Rakshasa Debaser targets only the defending player's creature cards (CR 508.5).
+    let mut g = setup(
+        &[record!("db286eef-f0df-4f7c-8e06-957447166950")],
+        "any; step=BeginCombat; 0B Rakshasa Debaser; 0G Grizzly Bears; 1G Grizzly Bears; \
+         2G Grizzly Bears; 2G Lightning Bolt; libs Island*4",
+    );
+    exec(
+        &mut g,
+        "atk 0->2; to_choice; chk offer_objs=3; t 3; recover; settle",
+    );
+    check(&g, "zone 3=B; ctrl 3=0; zone 2=G1");
 }
