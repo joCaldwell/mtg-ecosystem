@@ -713,10 +713,9 @@ fn payment_advice_pays_what_it_names() {
     let mut g = setup(&chosen_tap, board);
     exec(&mut g, "cast 0; mode 0,1; t 5 | 6");
     let view = read(&mut g, 0);
-    let mut pick = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
-    pick.pays = Some(mtg_core::CostPart::Generic);
+    let mut pick = [step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0))];
+    pick[0].pays = Some(mtg_core::CostPart::Generic);
     let (decision, made) = (view.decision.as_ref().unwrap(), Default::default());
-    let pick = [pick];
     let staging = mtg_core::Staging::new(decision, &pick, &[], None, &made).unwrap();
     assert_eq!(advice_around(&g.prepared.catalog, &view, &staging), None);
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
