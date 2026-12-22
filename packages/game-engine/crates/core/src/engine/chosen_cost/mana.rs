@@ -327,8 +327,14 @@ pub(super) fn board_interference(
     if emblems.iter().any(|(triggered, statics)| {
         (triggered.iter()).any(|ability| ability.immediate_mana_output().is_some())
             || statics.iter().any(|ability| {
-                static_interference(&ability.effect, Holder::Stays, board, |_| Some(()))
-                    .unwrap_or(true)
+                static_interference(
+                    &ability.effect,
+                    Holder::Stays,
+                    board,
+                    |_| true,
+                    |_| Some(()),
+                )
+                .unwrap_or(true)
             })
     }) {
         return Ok(None);
@@ -344,7 +350,8 @@ pub(super) fn board_interference(
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
                     // Every source may be a producer in the unbounded ceiling.
-                    static_interference(effect, Holder::Bound, board, |_| Some(())).unwrap_or(true)
+                    static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
+                        .unwrap_or(true)
                 })
         {
             return Ok(None);
