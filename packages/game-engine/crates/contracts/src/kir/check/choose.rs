@@ -540,6 +540,11 @@ impl Walk<'_, '_> {
                         minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
                     self.permanent_choices.push((*var, from.clone(), single));
                 }
+                // `audit_control_set` admits graveyard cards alone.
+                let graveyard = matches!(from, SetExpr::Targets { .. });
+                if graveyard {
+                    self.graveyard_pools.push(*var);
+                }
                 let binding_attachment = attachment.is_some();
                 if binding_attachment {
                     self.attachment_choices.push(*var);
@@ -575,6 +580,9 @@ impl Walk<'_, '_> {
                 }
                 if permanents {
                     self.permanent_choices.pop();
+                }
+                if graveyard {
+                    self.graveyard_pools.pop();
                 }
                 self.bound.pop();
                 result
@@ -914,6 +922,7 @@ impl Walk<'_, '_> {
                 | SetExpr::LiveResult { .. }
                 | SetExpr::Union { .. }
                 | SetExpr::DamageSources { .. }
+                | SetExpr::Targets { .. }
         ) {
             return unaudited("choice needs a current public object set");
         }
@@ -936,6 +945,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 ..
             } | SetExpr::Union { .. }
+                | SetExpr::Targets { .. }
         ) && minimum.as_fixed() == Some(&Quantity::zero())
             && matches!(maximum, Amount::Count { set } if set == from)
         {

@@ -468,8 +468,8 @@ test("permanents holding different cards never pile", () => {
   const [a, b] = buildModel(view, options).battlefield[0][0].cards;
   assert.notEqual(a.stackKey, b.stackKey);
 });
-test("a Room's door locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
-  const view = table([object("r1", "room", { locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });
+test("a door of a Room, or of a copy of one, locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
+  const view = table([object("r1", "creature", { copied: "room", locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });
   const [locked, open] = buildModel(view, options).battlefield[0][0].cards;
   assert.deepEqual([locked.doors, open.doors], [[{ name: "Hall", locked: false, cost: "{1}{R}" }, { name: "Yard", locked: true, cost: "{4}{R}" }], undefined]);
   assert.notEqual(locked.stackKey, open.stackKey);
@@ -960,9 +960,21 @@ test("a game's board goes back into the playtest: one just begun there and back 
   token.colors = ["R"];
   assert.notEqual(keep(played).action.frame.objects.gold!.oracle_id, "treasure", "a token that became another of its name isn't the old card");
   assert.equal(at("heron").remembered.color, "R");
-  at("heron").kind = { copy: { of: { card: { oracle_id: "walker" } }, card: "creature" } };
-  const { remembered, copied } = keep(played).action.frame.objects.heron!;
-  assert.deepEqual([remembered, copied], [undefined, "walker"], "a card that chose as a copy comes back as itself, without the choice, and says what it copied");
+  // Cards that are copies: of a card's back with a choice, of the catalog's token, and one under another.
+  const copyOf = (handle: string, of: object) => { at(handle).kind = { copy: { of, card: at(handle).kind.card.oracle_id } }; };
+  copyOf("heron", { card: { oracle_id: "twoFaced" } });
+  at("heron").back_face = true;
+  copyOf("big", { token: { ...token, colors: [] } });
+  copyOf("aura", { card: { oracle_id: "room" } });
+  at("aura").unlocked = ["left"];
+  at("bot").merged[0].kind = { copy: { of: { card: { oracle_id: "walker" } }, card: "aura" } };
+  const copies = keep(played), again = start({ ...view.session, cards: { ...view.session.cards, ...Object.fromEntries(copies.action.made.map((card) => [card.oracle_id, card])) }, frame: { ...f, ...copies.action.frame } as never });
+  assert.deepEqual(["heron", "big", "aura", "odd"].map((id) => copies.action.frame.objects[id]!.copied), ["twoFaced", "treasure", "room", "walker"]);
+  assert.deepEqual(copies.rows, []);
+  for (const handle of ["heron", "aura", "bot"]) {
+    const { kind, back_face, remembered, unlocked, merged } = again.battlefield.find((p: { handle: string }) => p.handle === handle), was = at(handle);
+    assert.deepEqual({ kind, back_face, remembered, unlocked, merged }, { kind: was.kind, back_face: was.back_face, remembered: was.remembered, unlocked: was.unlocked, merged: was.merged });
+  }
   assert.deepEqual(view, before);
 });
 
@@ -1005,20 +1017,24 @@ test("Fix all makes every clear fix once, in one step, takes nothing twice, and 
     { type: "attack", ids: ["lone"], defender: null }]]);
 });
 
-test("a kept Clone is offered as a token copy of what it copied, or of a permanent it could have; Fix all leaves it", () => {
-  const view = table([object("clone", "clone", { copied: "walker" }), object("bear", "creature"), object("land", "land"), object("hidden", "creature", { face_down: true })], { battlefield: ["clone", "bear", "land", "hidden"] });
-  view.session.cards.clone = { oracle_id: "clone", name: "Clone", type_line: "Creature — Shapeshifter", oracle_text: "You may have this creature enter as a copy of any creature on the battlefield.", faces: [] };
-  const refusal = { at: { card: "clone" }, code: { would_die: { reason: "zero_toughness" } } } as never, row = () => fixRow(view, NO_CHOICES, refusal), labels = () => row().fixes.map((x) => x.label);
-  const rest = ["Move to graveyard", "Remove from this game"], [first] = row().fixes;
-  assert.deepEqual([labels(), first!.act, fixAll(view, [row()]).rows], [["Make it a token copy of Test Walker", ...rest], { type: "token-copy", id: "clone", oracle_id: "walker", face: 0 }, 0]);
-  Object.assign(view.session.frame.objects.clone!, { copied: "twoFaced", face: 1 });
-  const back = fixRow(view, NO_CHOICES, { at: { card: "clone" }, code: "status_not_allowed" } as never).fixes[0]!;
-  assert.deepEqual([back.label, back.act], ["Make it a token copy of Back", { type: "token-copy", id: "clone", oracle_id: "twoFaced", face: 1 }], "the side it copied");
-  view.session.frame.objects.clone!.face = 0;
-  delete view.session.frame.objects.clone!.copied;
-  assert.deepEqual(labels(), ["Make it a token copy of Test Creature", ...rest]);
-  view.session.frame.objects.clone!.role = "commander";
-  assert.deepEqual(labels(), rest.slice(0, 1), "a commander stays a card");
+test("a Clone nobody knows the copy of is asked what it copied, and one the game refuses as a copy is played as itself", () => {
+  const view = table([object("clone", "clone", { role: "commander" }), object("bear", "creature"), object("land", "land"), object("other", "clone", { copied: "twoFaced", face: 1 }), object("hidden", "creature", { face_down: true })],
+    { battlefield: ["clone", "bear", "land", "other", "hidden"] }), { objects } = view.session.frame;
+  view.session.cards = { ...cards, clone: { oracle_id: "clone", name: "Clone", type_line: "Creature — Shapeshifter", oracle_text: "You may have this creature enter as a copy of any creature on the battlefield.", power: "0", toughness: "0", faces: [] } };
+  const row = (card: string, code: unknown) => fixRow(view, NO_CHOICES, { at: { card }, code } as never), labels = (card: string, code: unknown) => row(card, code).fixes.map((x) => x.label);
+  const dies = row("clone", { would_die: { reason: "zero_toughness" } }), leave = "Remove from this game", itself = { type: "copied", id: "other", oracle_id: null };
+  assert.deepEqual([dies.fixes.map((x) => x.label), dies.fixes[1]!.act, fixAll(view, [dies]).rows], [["It copied Test Creature", "It copied Back", "Move to graveyard", leave], { type: "copied", id: "clone", oracle_id: "twoFaced", face: 1 }, 0]);
+  const refused = row("other", "copy_not_loaded");
+  assert.deepEqual([refused.fixes.map((x) => x.label), refused.fixes[0]!.act, fixAll(view, [refused]).act], [["Play it as itself", leave], itself, { type: "batch", actions: [itself] }]);
+  Object.assign(objects.bear!, { copied: "clone", counters: { p1p1: 1 } });
+  assert.equal(cardMaker(view, options)("bear").liveStats, "1/1", "counters change the size it copied");
+  delete objects.bear!.copied;
+  assert.deepEqual([publicNames(view)("other"), cardMaker(view, options)("other").marks!.map((mark) => mark.label)], ["Clone", ["Copy of Back"]]);
+  for (const code of ["card_not_supported", "token_not_loaded", "token_size_unknown"]) assert.deepEqual(labels("other", code), ["Play it as itself", leave], "it is the copied card the game can't load");
+  objects.other!.face_down = true;
+  assert.deepEqual(labels("other", "status_not_allowed"), ["Turn face up", "Play it as itself", leave]);
+  Object.assign(objects.other!, { face_down: false, face: 0, copied: "aura", attached_to: "bear" });
+  assert.deepEqual([labels("other", "illegal_attachment"), labels("other", "status_not_allowed")], [["Move to graveyard"], [leave]], "a copy of an Aura is one");
 });
 
 test("a remembered choice is picked from the engine's own answers, one card at a time, and sent only while it fits", () => {

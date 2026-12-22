@@ -168,6 +168,10 @@ impl SpellProgram {
                 ..
             })
         );
+        // CR 608.2d, 608.2g: cards in any graveyard are cast one at a time,
+        // or enter together once chosen among the targets.
+        let graveyard = matches!(node, kir::Node::Choose { .. })
+            || matches!(node.verb(), Some(kir::Verb::Play { .. }));
         // CR 115.4, 120.3: only damage acts on players and permanents alike.
         let damage = self.variable_target_count.is_some()
             && matches!(node.verb(), Some(kir::Verb::Damage { .. }));
@@ -179,6 +183,7 @@ impl SpellProgram {
                         TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
                     )
                 || reanimate && target.domain == TargetDomain::OwnGraveyardCreatureCard
+                || graveyard && matches!(target.domain, TargetDomain::GraveyardCard { .. })
                 || damage && target.domain == TargetDomain::AnyDamageTarget
         }) && node.batches_targets(self.targets.len())
     }
