@@ -239,6 +239,7 @@ pub(crate) fn static_interference(
         | StaticEffect::EntersDesignated { .. }
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
+        | StaticEffect::GiveToEnter { .. }
         | StaticEffect::EntersWithCounters { .. }
         | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
         StaticEffect::DefinePowerToughness { .. } => own && reads_pt,

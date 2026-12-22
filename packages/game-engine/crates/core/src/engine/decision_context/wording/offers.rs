@@ -728,7 +728,11 @@ pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Optio
         return None;
     };
     let request = order.request.as_ref()?;
-    let (ReplacementChoice::EntryCopy { .. } | ReplacementChoice::Entry { .. }) = &request.choice
+    let (ReplacementChoice::EntryCopy { .. }
+    | ReplacementChoice::Entry { .. }
+    | ReplacementChoice::EntryQuestion {
+        question: kir::EntryQuestion::Give { .. },
+    }) = &request.choice
     else {
         return None;
     };
@@ -739,6 +743,16 @@ pub(super) fn entering(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Optio
     }
     let handle = txn.handle_for(viewer, id).ok()?;
     Some(object_candidate_text(txn, viewer, &handle, false))
+}
+
+/// CR 614.12a: what is given for the entry the question is about.
+pub(super) fn entry_gift(frame: &Frame) -> Option<&ChosenObjectCost> {
+    match request(frame)? {
+        ReplacementChoice::EntryQuestion {
+            question: kir::EntryQuestion::Give { cost, .. },
+        } => Some(cost),
+        _ => None,
+    }
 }
 
 /// CR 702.140c: the question where the resolving spell merges, naming the
@@ -1822,6 +1836,12 @@ pub(super) fn optional(
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Pay { .. },
                 }) => offer("Pay life as the token enters?", "Pay life", "Don't pay"),
+                Some(ReplacementChoice::EntryQuestion {
+                    question: kir::EntryQuestion::Give { cost, .. },
+                }) => {
+                    let (verb, skip) = object_action(cost.action);
+                    offer(&format!("{}?", object_cost_name(cost)), verb, skip)
+                }
                 _ => offer("Reveal a qualifying card?", "Reveal", "Keep private"),
             },
         }

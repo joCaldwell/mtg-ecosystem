@@ -460,6 +460,17 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
             return (Quantity::Fixed(n), 2);
         }
     }
+    // "Discard a land card": the filter's own spans prove its qualities.
+    if matches!(verb, ActionVerb::Discard)
+        && let [count, rest @ ..] = tail
+        && let Some(n) = number(count)
+        && let Some(noun) = rest.iter().position(|word| *word == verb.noun(n == 1))
+        && rest[..noun]
+            .iter()
+            .all(|word| number(word).is_none() && !matches!(*word, "," | "." | ";" | ":"))
+    {
+        return (Quantity::Fixed(n), noun + 2);
+    }
     if matches!(verb, ActionVerb::Draw)
         && let [count, "additional", noun, ..] = tail
         && let Some(n) = number(count)

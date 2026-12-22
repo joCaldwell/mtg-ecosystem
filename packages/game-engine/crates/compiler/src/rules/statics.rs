@@ -46,7 +46,7 @@ pub(super) use modify::bare_keyword;
 pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
-pub(crate) use move_replacement::{move_subject, uncast_entry};
+pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 use permissions::{
     cast_permission, granted_graveyard_flashback, library_top_look, look_permission,
 };
@@ -262,6 +262,7 @@ fn lower_conditional(
             }
             StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
+            | StaticEffect::GiveToEnter { .. }
             | StaticEffect::ChooseOnEntry { .. }
             | StaticEffect::EnterAsCopy { .. } => {
                 return Err(gap("entry-choice:conditional"));
@@ -369,9 +370,13 @@ pub(crate) fn lower_static(
         S::StationBand(_) => return Err(gap("station-band")),
         S::Replacement(x) => match &*x.replacement.event {
             ast::ReplacementEvent::TapForMana(event) => mana_replacement(&x.replacement, event)?,
-            ast::ReplacementEvent::MoveZone(event) => {
-                move_replacement(&x.replacement, event, site)?
-            }
+            ast::ReplacementEvent::MoveZone(event) => match entry_gift(&x.replacement) {
+                Some((cost, optional)) => {
+                    let cost = crate::compose::costs::chosen::lower(&cost)?;
+                    ability(Battlefield, StaticEffect::GiveToEnter { cost, optional })
+                }
+                None => move_replacement(&x.replacement, event, site)?,
+            },
             ast::ReplacementEvent::Destroy(event) => {
                 destruction_replacement(&x.replacement, event)?
             }

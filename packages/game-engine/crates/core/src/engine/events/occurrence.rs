@@ -1301,23 +1301,8 @@ fn apply_occurrence_leaf(
             object,
             destination,
         } => {
-            let intended = match authority {
-                BatchAuthority::SpellToStack { player, face, .. } => Some((player, face)),
-                BatchAuthority::BattlefieldEntry {
-                    land: Some((source, player, face)),
-                    ..
-                } if source == *object && *destination == Zone::Battlefield => Some((player, face)),
-                _ => None,
-            };
-            let entry = if matches!(destination, Zone::Battlefield | Zone::Exile) {
-                entry_override(authority.entry_overrides(), *object)
-            } else {
-                EntryOverride::default()
-            };
-            let intended = entry
-                .controller
-                .map(|player| (player, object.face))
-                .or(intended);
+            let (intended, entry) = entry_gift::entry_terms(authority, *object, *destination);
+            let (attached_to, attacking) = (entry.attached_to, entry.attacking);
             let face_down = matches!(
                 authority,
                 BatchAuthority::SpellToStack {
@@ -1325,7 +1310,7 @@ fn apply_occurrence_leaf(
                     ..
                 }
             );
-            if let Some(target) = entry.attached_to {
+            if let Some(target) = attached_to {
                 // CR 110.2a, 303.4e: "you" is the player it enters under.
                 let state = entry_state.unwrap_or(_txn);
                 let you = match intended {
@@ -1339,16 +1324,7 @@ fn apply_occurrence_leaf(
                 *destination,
                 (intended, face_down),
                 movement,
-                battlefield_entry::EntryModifiers {
-                    tapped: entry.tapped,
-                    counters: entry.counters,
-                    accepted: entry.accepted,
-                    attached_to: entry.attached_to,
-                    resolving_spell: authority.resolving_spell(*object),
-                    attacking: entry.attacking,
-                    face_down: entry.face_down,
-                    exiled_face_down: entry.exiled_face_down,
-                },
+                entry,
             )?;
             // CR 303.4g: a copied Aura with nothing to enchant stays put.
             let Some(movement) = movement else {
@@ -1361,8 +1337,8 @@ fn apply_occurrence_leaf(
                 _ => None,
             };
             if movement.destination == Zone::Battlefield
-                && entry.attached_to.is_some()
-                && entered_attached != entry.attached_to
+                && attached_to.is_some()
+                && entered_attached != attached_to
             {
                 return Err("unsupported replaced attached entry".into());
             }
@@ -1382,7 +1358,7 @@ fn apply_occurrence_leaf(
                 None
             };
             // CR 508.4: the defender an entrant attacking attacks.
-            let defender = match (entry.attacking, movement.destination) {
+            let defender = match (attacking, movement.destination) {
                 (Some(_), Zone::Battlefield) => _txn
                     .state
                     .rules

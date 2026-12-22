@@ -753,10 +753,7 @@ fn ask_token_entry(
 ) -> Result<bool, RuleError> {
     let (id, controller) = (draft.id, draft.controller);
     // CR 707.8a: the face the copy enters with up.
-    let definition = identity
-        .generated_definition()?
-        .face(id.face)
-        .ok_or("token has no entered face")?;
+    let definition = entered_face(identity, id)?;
     let choice = RulesTxn::printed_entry_choice(definition);
     if definition.characteristics.has_subtype("Aura") {
         let preview = battlefield_entry::entry_preview(prior, draft, Some(identity))?;
@@ -821,6 +818,13 @@ fn ask_token_entry(
     Ok(true)
 }
 
+fn entered_face(identity: &TokenIdentity, id: ObjectId) -> Result<&Definition, String> {
+    identity
+        .generated_definition()?
+        .face(id.face)
+        .ok_or_else(|| "token has no entered face".into())
+}
+
 fn enter_token(
     txn: &mut RulesTxn,
     (prior, timestamp): (&RulesTxn, u64),
@@ -866,12 +870,29 @@ fn enter_token(
         Some(timestamp),
         &modifiers,
     );
-    let copied =
-        match txn.defer_replacement(prior.enter_as_copy(id, &mut entrant, Some(&identity)))? {
-            battlefield_entry::EntryCopy::Entered(copied) => copied,
-            // CR 303.4g: a token that would enter as a hostless Aura is not created.
-            battlefield_entry::EntryCopy::Hostless => return Ok(None),
-        };
+    let settled = match entry_gift::take(txn, id) {
+        Some(settled) => settled,
+        None => {
+            let entered = prior.enter_as_copy(id, &mut entrant, Some(&identity));
+            let battlefield_entry::EntryCopy::Entered(copied) = txn.defer_replacement(entered)?
+            else {
+                // CR 303.4g: a token that would enter as a hostless Aura is
+                // not created.
+                return Ok(None);
+            };
+            let settled = entry_gift::settle(txn, (id, &entrant), Some(&identity), copied, &[]);
+            let settled = txn.defer_replacement(settled)?;
+            if entry_gift::may_ask(entered_face(&identity, id)?) {
+                txn.settled_entries.push(settled.clone());
+            }
+            settled
+        }
+    };
+    // CR 614.6, 111.1: a token only ever exists on the battlefield.
+    if !settled.paid {
+        return Ok(None);
+    }
+    let copied = settled.enter(&mut entrant);
     let replacements =
         prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity), copied);
     for placed in txn.defer_replacement(replacements)? {
@@ -1019,17 +1040,18 @@ fn create_evaluated_tokens(
     });
     let mut group = EventGroup::Simultaneous { occurrences };
     // CR 119.4, 614.12a: life a copy pays as it enters is lost before it is
-    // created, in the same batch, as for a moved card. A trial creation asks
+    // created, in the same batch, as for a moved card; what it is given
+    // leaves in the batch before. A trial creation asks
     // the questions; the batch applies exactly those answers.
     let trial = match copy {
         Some(original)
             if txn.token_copy_view(original).and_then(|view| {
-                Ok(RulesTxn::printed_entry_choice(
-                    view.definition
-                        .face(view.face)
-                        .ok_or("card has no selected face")?,
-                )
-                .is_some())
+                let entered = view
+                    .definition
+                    .face(view.face)
+                    .ok_or("card has no selected face")?;
+                Ok(RulesTxn::printed_entry_choice(entered).is_some()
+                    || entry_gift::may_ask(entered))
             })? =>
         {
             let mut trial = txn.fork();
@@ -1061,6 +1083,8 @@ fn create_evaluated_tokens(
                         children.push(group);
                         group = EventGroup::Ordered { children };
                     }
+                    txn.settled_entries = std::mem::take(&mut trial.settled_entries);
+                    entry_gift::give(txn, &cause)?;
                     Some(created_tokens(&batch))
                 }
                 Err(error) => {

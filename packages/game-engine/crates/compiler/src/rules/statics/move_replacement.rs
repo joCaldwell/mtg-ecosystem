@@ -447,3 +447,135 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
     }
     Some(Pred(atoms))
 }
+
+/// CR 614.12a, 614.13: "if this would enter, [give something] instead. If
+/// you do, put it onto the battlefield. If you don't, put it into its
+/// owner's graveyard": what is given, as a cost, and whether it is a "may".
+pub(crate) fn entry_gift(replacement: &ast::ReplacementInstruction) -> Option<(ast::Cost, bool)> {
+    let ast::ReplacementEvent::MoveZone(event) = &*replacement.event else {
+        return None;
+    };
+    let plain = |zone: &ast::ZoneRef| zone.position.is_none() && zone.depth.is_none();
+    let own = matches!(&*event.what, ast::ObjectRef::This(_))
+        && event.from.is_none()
+        && event.not_controlled_by_before.is_none()
+        && event.resolving.is_none()
+        && event
+            .to
+            .as_deref()
+            .is_some_and(|to| to.zone == ast::Zone::Battlefield && plain(to) && to.owner.is_none());
+    let ast::ReplacementInstructionReplace::Effects(result) = &*replacement.replace else {
+        return None;
+    };
+    let [gift, done, declined] = result.effects.as_slice() else {
+        return None;
+    };
+    let lands = |sentence: &ast::Sentence, performed: bool| {
+        let ast::Sentence {
+            condition: Some(condition),
+            condition_kind: Some(ast::SentenceConditionKind::If),
+            condition_position: None,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+            steps,
+        } = sentence
+        else {
+            return false;
+        };
+        let [ast::Effect::MoveZone(step)] = steps.as_slice() else {
+            return false;
+        };
+        let to = &step.to;
+        let place = if performed {
+            matches!(&**condition, ast::Condition::YouDo(_))
+                && to.zone == ast::Zone::Battlefield
+                && to.owner.is_none()
+        } else {
+            use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+            matches!(&**condition, ast::Condition::YouDont(_))
+                && to.zone == ast::Zone::Graveyard
+                && to.owner.as_deref() == Some(&Owner::ItsOwner)
+        };
+        let expected = ast::EffectMoveZone {
+            what: step.what.clone(),
+            to: step.to.clone(),
+            optional: None,
+            decided_by: None,
+            starting_with: None,
+            for_each: None,
+            for_each_beyond: None,
+            for_each_vote: None,
+            duration: None,
+            from: None,
+            tapped: None,
+            controller: None,
+            order: None,
+            who: None,
+            entry: None,
+        };
+        place
+            && plain(to)
+            && matches!(&*step.what, ast::ObjectRef::ReplacementEventObject(affected)
+                if affected.role == ast::ObjectRefReplacementEventObjectRole::Affected)
+            && **step == expected
+    };
+    if !own
+        || replacement.condition.is_some()
+        || replacement.optional.is_some()
+        || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+        || !lands(done, true)
+        || !lands(declined, false)
+    {
+        return None;
+    }
+    let [step] = plain_steps(std::slice::from_ref(gift))? else {
+        return None;
+    };
+    match step {
+        ast::Effect::Sacrifice(step) => {
+            let ast::EffectSacrifice {
+                optional,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                who,
+                what,
+                chosen_by: None,
+            } = &**step
+            else {
+                return None;
+            };
+            let what = what.clone();
+            let cost = ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }));
+            matches!(**who, ast::PlayerRef::You(_)).then_some((cost, optional.is_some()))
+        }
+        ast::Effect::Discard(step) => {
+            let ast::EffectDiscard {
+                optional,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                who,
+                what,
+                random,
+            } = &**step
+            else {
+                return None;
+            };
+            let cost = ast::CostDiscard {
+                what: what.clone(),
+                random: *random,
+            };
+            let cost = ast::Cost::Discard(Box::new(cost));
+            matches!(**who, ast::PlayerRef::You(_)).then_some((cost, optional.is_some()))
+        }
+        _ => None,
+    }
+}

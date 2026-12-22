@@ -3395,6 +3395,7 @@
             "enters_tapped_v1",
             "entry_life_payment_v1",
             "entry_reveal_v1",
+            "entry_gift_v1",
             "conditional_entry_tapped_v1",
             "entry_counters_v1",
             "entry_choice_v1",

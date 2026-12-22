@@ -1200,16 +1200,13 @@ fn commit_batch_inner(
         } else {
             BatchAuthority::Ordinary
         };
-    let before = Shared::new(txn.facts(&events, authority)?);
-    let batch_id = txn.state.rules.next_batch_id;
-    let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
     if txn.in_rule_step {
         // The enclosing rule-step staging owns rollback. No intermediate
         // state is observable, and every failed batch aborts that step.
-        return txn.apply_batch(cause, group, before, batch_id, next_batch, authority);
+        return settle_batch(txn, cause, &group, &events, authority);
     }
     let mut staged = txn.fork();
-    match staged.apply_batch(cause, group, before, batch_id, next_batch, authority) {
+    match settle_batch(&mut staged, cause, &group, &events, authority) {
         Ok(result) => {
             txn.commit_staged_state(staged);
             txn.state_token = crate::engine::next_identity_token();
@@ -1221,6 +1218,28 @@ fn commit_batch_inner(
             Err(error)
         }
     }
+}
+
+/// Commits what the batch's entrants are given, then the batch.
+fn settle_batch(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: &EventGroup,
+    events: &[&ProposedEvent],
+    authority: BatchAuthority<'_>,
+) -> Result<CommittedBatch, String> {
+    entry_gift::settle_moves(txn, &cause, events, authority)?;
+    let before = Shared::new(txn.facts(events, authority)?);
+    let batch_id = txn.state.rules.next_batch_id;
+    let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
+    txn.apply_batch(
+        cause,
+        group.clone(),
+        before,
+        batch_id,
+        next_batch,
+        authority,
+    )
 }
 
 fn apply_batch(

@@ -73,7 +73,17 @@ fn apply_move(
     let mut attacking = None;
     // CR 616.1c: entering as a copy is applied before any other replacement
     // of the entry.
-    if proposed == Zone::Battlefield {
+    let given = (proposed == Zone::Battlefield)
+        .then(|| entry_gift::take(txn, *object))
+        .flatten();
+    if let Some(given) = given {
+        // CR 614.6: without its gift it goes to the graveyard instead.
+        if given.paid {
+            copied = given.enter(&mut entering);
+        } else {
+            proposed = Zone::Graveyard { owner };
+        }
+    } else if proposed == Zone::Battlefield {
         let prior = movement.prior.unwrap_or(txn);
         let entered = prior.enter_as_copy(*object, &mut entering, None);
         match txn.defer_replacement(entered)? {

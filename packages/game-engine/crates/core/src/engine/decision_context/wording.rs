@@ -867,6 +867,7 @@ pub(super) fn describe(
         }
         OptionalEffect | OptionalResolution { .. } => {
             let (prompt, yes) = offers::optional(txn, d, ctx, node, object);
+            name = offers::entering(txn, viewer, frame).or(name);
             if matches!(d.shape, Shape::Number { .. }) {
                 optional_yes = yes;
                 commit = Some(optional_yes.as_str());
@@ -881,6 +882,7 @@ pub(super) fn describe(
             };
             let cost = match (frame, node) {
                 (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
+                (Frame::ReplacementOrder { .. }, _) => offers::entry_gift(frame),
                 (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
                     payment.chosen_object()
                 }
@@ -900,6 +902,7 @@ pub(super) fn describe(
                 (None, false)
             };
             commit = Some("Sacrifice");
+            name = offers::entering(txn, viewer, frame).or(name);
             ("Sacrifice", offers::sacrifice(n, filter, another))
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {

@@ -192,6 +192,7 @@ fn commit_staged_state(txn: &mut RulesTxn, mut staged: RulesTxn) {
     txn.trace = staged.trace;
     txn.cast_reversals = staged.cast_reversals;
     txn.actual_journal = staged.actual_journal;
+    txn.settled_entries = staged.settled_entries;
     txn.stream_buffer.append(&mut staged.stream_buffer);
 }
 fn execute_step(txn: &mut RulesTxn, coalesce: bool) -> Result<(), RuleError> {
@@ -369,6 +370,7 @@ fn pre_event(txn: &RulesTxn) -> PreEvent {
         step_first_batch: None,
         replacement_answers: None,
         replacement_request: None,
+        settled_entries: vec![],
         quantity_log: vec![],
         #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
         skip_projection_check: false,

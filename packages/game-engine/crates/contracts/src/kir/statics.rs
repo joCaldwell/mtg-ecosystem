@@ -126,6 +126,14 @@ pub enum StaticEffect {
     RevealOrEnterTapped {
         filter: Pred,
     },
+    /// CR 614.1c, 614.12a, 614.13: as the source would enter, its controller
+    /// sacrifices or discards what `cost` names, or may when `optional`.
+    /// Unless they do, it is put into its owner's graveyard instead.
+    GiveToEnter {
+        cost: crate::ChosenObjectCost,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        optional: bool,
+    },
     /// CR 122.6, 614.1c–d, 614.12: the source's own entry or a group
     /// of entrants matched by an existing permanent. One placement per kind.
     EntersWithCounters {
@@ -532,6 +540,7 @@ impl StaticEffect {
             | Self::EntersDesignated { .. }
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
+            | Self::GiveToEnter { .. }
             | Self::EntersWithAnnouncedXCounters { .. } => true,
             Self::EntersTapped { affects, .. } | Self::EntersWithCounters { affects, .. } => {
                 matches!(affects, Scope::Source)
@@ -560,6 +569,7 @@ impl StaticEffect {
             } => Capability::ConditionalEntryTappedV1,
             Self::PayLifeOrEnterTapped { .. } => Capability::EntryLifePaymentV1,
             Self::RevealOrEnterTapped { .. } => Capability::EntryRevealV1,
+            Self::GiveToEnter { .. } => Capability::EntryGiftV1,
             Self::EntersTapped {
                 condition: None, ..
             } => Capability::EntersTappedV1,
@@ -737,6 +747,7 @@ impl crate::StaticAbility {
             | StaticEffect::EntersDesignated { .. }
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
+            | StaticEffect::GiveToEnter { .. }
             | StaticEffect::EntersWithAnnouncedXCounters { .. }
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)

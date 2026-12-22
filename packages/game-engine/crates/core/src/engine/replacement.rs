@@ -1255,6 +1255,13 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
             chosen: ReplacementAnswer::Arrange { order },
         });
     }
+    if let ReplacementChoice::EntryQuestion { question } = &request.choice {
+        let given = RulesTxn::entry_question_answer(question, input)?;
+        return Ok(OrderAnswer {
+            request: request.clone(),
+            chosen: ReplacementAnswer::EntryQuestion { given },
+        });
+    }
     let chosen = match (&request.choice, input.one()?) {
         (
             ReplacementChoice::Order { offered, .. },
@@ -1322,9 +1329,6 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
             selection: EntrySelection::Anchor {
                 word: options[usize::from(*index)].word.clone(),
             },
-        },
-        (ReplacementChoice::EntryQuestion { question }, _) => ReplacementAnswer::EntryQuestion {
-            given: RulesTxn::entry_question_answer(question, input)?,
         },
         (
             ReplacementChoice::Destroy { offered },
@@ -1441,6 +1445,9 @@ fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(), String> {
                     kir::EntryAnswer::Attach {
                         host: AttachmentHost::Player { player },
                     } => txn.is_live(*player),
+                    kir::EntryAnswer::Give { objects } => {
+                        objects.iter().all(|object| txn.current(*object).is_ok())
+                    }
                     // CR 508.4a: a chosen defender that left is asked about
                     // again on the replay.
                     kir::EntryAnswer::Attack { defender } => {

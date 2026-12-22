@@ -72,6 +72,7 @@ impl CompletedAction {
     }
 }
 
+pub(super) mod entry_gift;
 mod move_draft;
 mod movement;
 mod occurrence;

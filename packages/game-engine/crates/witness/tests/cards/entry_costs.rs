@@ -92,3 +92,53 @@ fn linked_entry_payments_copies_and_reanimation() {
         ),
     ]);
 }
+
+#[test]
+fn an_entrant_is_given_something_or_goes_to_the_graveyard() {
+    const MOX: &str = record!("f3c5978a-70fa-431f-933b-b954bd0db0ea");
+    const VALE: &str = record!("01fc5bb3-ebd7-4ab4-8aef-2ece1e1d9b7c");
+    run_cases(&[
+        (
+            "CR 614.12a: the discard comes first, and only a land card pays",
+            &[MOX],
+            "any; 0H Mox Diamond; 0H Forest; 0H Grizzly Bears",
+            "cast 0; choice; chk prompt 0=Discard a land card?; chk offer_objs=1; restore; pickc 1; settle",
+            "zone 0=B; zone 1=G0; zone 2=H0",
+        ),
+        (
+            "CR 616.1: declined, its move to the graveyard is still open to other replacements",
+            &[MOX, record!("087f9ad7-e74f-40e2-8102-1ed2925d0418")],
+            "any; 0H Mox Diamond; 0H Forest; 1B Rest in Peace",
+            "cast 0; choice; opt n; settle",
+            "zone 0=E; zone 1=H0",
+        ),
+        (
+            "CR 614.12, 707.5: it is asked of what enters as a copy, which is asked only once",
+            &[MOX, record!("6c85271c-c711-49b0-a72e-9e576c33714d")],
+            "any; 0B Mox Diamond; 0H Sculpting Steel; 0H Forest; 0B Island*3",
+            "cast 1; pay 3..=5; choice; pickc 0; choice; chk prompt 0=Discard a land card?; pickc 2; settle",
+            "zone 1=B; zone 2=G0; mana_abils 1=W,U,B,R,G",
+        ),
+        (
+            "CR 614.12a: a played land takes two of the untapped lands",
+            &[VALE],
+            "any; 0H Lotus Vale; 0B Forest*3",
+            "land 0; choice; pickc 1,2; settle",
+            "zone 0=B; zone 1=G0; zone 2=G0; zone 3=B",
+        ),
+        (
+            "CR 609.3: too few lands are sacrificed all the same",
+            &[VALE],
+            "any; 0H Lotus Vale; 0B Forest",
+            "land 0; settle",
+            "zone 0=G0; zone 1=G0",
+        ),
+        (
+            "CR 614.12: a token copy takes them too",
+            &[VALE, record!("dd6601c6-810d-4883-89d2-5d31419fb1cc")],
+            "any; 0B Lotus Vale; 0H Relm's Sketching; 0B Island*4; 0B Forest*2",
+            "cast 1; t 0; pay 2..=5; choice; pickc 6,7; settle",
+            "tok 0:Lotus Vale=1; zone 0=B; zone 6=G0; zone 7=G0",
+        ),
+    ]);
+}

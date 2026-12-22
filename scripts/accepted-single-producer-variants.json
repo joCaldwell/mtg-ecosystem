@@ -40,6 +40,7 @@
  {"variant": "QuantityModification::Half", "item": "AMB-1"},
  {"variant": "ReplacedEvent::PutCounters", "item": "AMB-1"},
  {"variant": "ReplacedEvent::ProduceMana", "item": "AMB-1"},
+ {"variant": "StaticEffect::GiveToEnter", "item": "AMB-1"},
  {"variant": "StaticRule::Designate", "item": "AMB-2"},
  {"variant": "Verb::ExchangeLife", "item": "CAP-345"},
  {"variant": "Verb::SetLife", "item": "CAP-345"},

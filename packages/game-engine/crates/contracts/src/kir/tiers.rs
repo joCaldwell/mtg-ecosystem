@@ -275,6 +275,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ConditionalEntryTappedV1
         | C::EntryLifePaymentV1
         | C::EntryRevealV1
+        | C::EntryGiftV1
         | C::EntersTappedV1
         | C::TypedNonbasicIntrinsicManaV1
         | C::FlashV1

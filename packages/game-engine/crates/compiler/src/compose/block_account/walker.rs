@@ -318,7 +318,12 @@ pub(super) fn refs(
         slots: vec![],
         out: vec![],
     };
-    if !decisions_linked(paths) {
+    // CR 614.12a: "if you don't" after "if you do" reads what the entrant's
+    // controller gave, not the sentence before it.
+    let gift = matches!(typed, ast::Ability::Static(block)
+        if matches!(&*block.effect, ast::StaticEffect::Replacement(x)
+            if crate::rules::entry_gift(&x.replacement).is_some()));
+    if !gift && !decisions_linked(paths) {
         return Err(no("decision:unlinked"));
     }
     walker.walk(0, role)?;

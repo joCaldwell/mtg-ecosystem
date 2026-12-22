@@ -46,6 +46,7 @@ pub enum Capability {
     EntersTappedV1,
     EntryLifePaymentV1,
     EntryRevealV1,
+    EntryGiftV1,
     ConditionalEntryTappedV1,
     EntryCountersV1,
     EntryChoiceV1,
