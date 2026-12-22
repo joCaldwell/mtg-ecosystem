@@ -167,13 +167,9 @@ pub(super) fn static_redirect(r: &ast::DamageRedirection) -> Result<StaticAbilit
         return Err(gap("redirect-damage:destination"));
     };
     let recipients = r.to.as_deref().ok_or_else(damage_recipient_battle)?;
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::RedirectDamage {
-            event: damage_event(r.kind, by, Some(recipients), None, true)?,
-            to,
-        },
-        None,
+    Ok(replacement_rule(
+        kir::ReplacedEvent::Damage(damage_event(r.kind, by, Some(recipients), None, true)?),
+        kir::EventChange::Redirect { to },
     ))
 }
 
@@ -223,7 +219,7 @@ pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbili
         p.involving.as_deref(),
         prevent == kir::PreventionAmount::All,
     )?;
-    let after = match p.after.as_deref() {
+    let then = match p.after.as_deref() {
         None => None,
         Some(after) => Some(crate::rules::verbs::prevention::follow_up(
             after,
@@ -233,10 +229,13 @@ pub(super) fn static_prevention(p: &ast::DamagePrevention) -> Result<StaticAbili
     };
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PreventDamage {
-            event,
-            prevent,
-            after,
+        StaticRule::Replacement {
+            replacement: kir::Replacement {
+                event: kir::ReplacedEvent::Damage(event),
+                change: kir::EventChange::Prevent { amount: prevent },
+                then,
+                uses: kir::ReplacementUses::Each,
+            },
         },
         None,
     ))

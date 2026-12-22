@@ -74,7 +74,7 @@ export interface PlayCandidate {
 /** The host's meaning for each gesture. The table never decides what is allowed. */
 export interface PlayAdapter {
   /** Whether the viewer may act for this seat. A seat it may not act for is
-   * shown read-only: its board previews but offers no drag, menu or edit,
+   * shown read-only: its board previews but offers no drag or edit, no menu but `offerMenu`,
    * and face-down cards show no hidden face. Absent, every seat is granted,
    * as in a playtest where one person plays the whole table. */
   canAct?(seat: string): boolean;
@@ -83,6 +83,10 @@ export interface PlayAdapter {
    * single click selects the card. */
   activate(id: string, zone: string, gesture: PlayGesture, primary: boolean): boolean;
   menu(target: PlayMenuTarget): readonly PlayMenuItem[];
+  /** The menu on a card of a seat the viewer may not act for: only what the
+   * host offers there for its current choice, such as several targets of one
+   * stack. Absent: none. */
+  offerMenu?(target: PlayMenuTarget): readonly PlayMenuItem[];
   canDrag(id: string, zone: string): boolean;
   /** Carries out a drop. A returned target opens that card menu at the drop
    * point instead, such as when a dropped card could mean several things. */
@@ -248,7 +252,7 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
 }
 
 /** The adapter as this viewer may use it, whatever a gesture claims: a card
- * the viewer may not act on opens no menu and neither drags nor drops; a
+ * the viewer may not act on opens only `offerMenu` and neither drags nor drops; a
  * drop lands only on a board the viewer may act for; a move or counter step
  * carries only the cards the viewer may act on; and only the viewer's own
  * seats take edits. Seats are dropped on to attack them, so a seat's own
@@ -262,7 +266,7 @@ export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => bool
   return {
     ...adapter,
     activate: (id, zone, gesture, primary) => actable(id) ? adapter.activate(id, zone, gesture, primary) : true,
-    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : [],
+    menu: (target) => actable(target.id) && target.ids.every(actable) ? adapter.menu(target) : adapter.offerMenu?.(target) ?? [],
     canDrag: (id, zone) => actable(id) && adapter.canDrag(id, zone),
     canDrop: (ids, place) => ids.length > 0 && ids.every(actable) && may(place.seat) && (adapter.canDrop?.(ids, place) ?? true),
     move: (ids, place) => {

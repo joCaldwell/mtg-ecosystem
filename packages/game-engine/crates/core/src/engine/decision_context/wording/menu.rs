@@ -2,8 +2,8 @@
 //! are menu labels only; an optional question keeps its own words.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Change, ColorsValue, CombatRequirement, DestroyedInstead, FaceChange, PlayAction,
-    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacementRule, ZoneExpr,
+    Amount, Change, ColorsValue, CombatRequirement, FaceChange, PlayAction, PlayerCounterKind,
+    PlayerExpr, PlayerResult, Ref, ReplacedEvent, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -280,12 +280,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         }
         .into(),
-        Verb::InstallReplacement { rule, .. } => match rule {
-            ReplacementRule::Damage { .. } => "Prevent damage",
-            ReplacementRule::Destroyed {
-                instead: DestroyedInstead::Regenerate,
-                ..
-            } => "Regenerate",
+        Verb::InstallReplacement { replacement, .. } => match replacement.event {
+            ReplacedEvent::Damage(_) => "Prevent damage",
             _ => return None,
         }
         .into(),

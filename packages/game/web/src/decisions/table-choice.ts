@@ -320,6 +320,23 @@ export function chooseTablePick(request: Decision, draft: TableDraft, options: r
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }
 
+/** Picking a pile's cards together: each copy a click could still add, the
+ * pile's last first, with the draft once it is in. Empty for an order and
+ * for several targets, where each card's place matters. */
+export function pileTablePicks(request: Decision, draft: TableDraft, ids: readonly string[], offered: (id: string) => readonly Pick<TableOption, 'index' | 'slot'>[]): { readonly id: string; readonly picks: TableDraft }[] {
+  if (request.shape.shape !== 'pick' || targetSlots(request, null)) return [];
+  const size = (picks: TableDraft) => picks.reduce((n, slot) => n + slot.length, 0);
+  let all = draft;
+  return [...ids].reverse().flatMap((id) => {
+    const options = offered(id);
+    if (new Set(options.map((option) => option.index)).size !== 1 || options.some((option) => all[option.slot]?.includes(option.index))) return [];
+    const next = chooseTablePick(request, all, options);
+    if (!next || size(next) <= size(all)) return [];
+    all = next;
+    return [{ id, picks: next }];
+  });
+}
+
 /** A click no open slot takes, placed by moving one held pick to another
  * slot it also fits ({G}{W}: a G/W creature first in W, then a W-only one).
  * Null when no single move makes room. */

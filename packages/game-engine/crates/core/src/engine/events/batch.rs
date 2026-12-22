@@ -308,8 +308,8 @@ fn facts(
                 .iter()
                 .filter(|effect| {
                     events.iter().any(|event| {
-                            matches!(effect.kind, ResolvedEffectKind::RegenerationShield { target }
-                                if destruction::destruction_object(event) == Some(target)) ||
+                            destruction::destruction_object(event).is_some_and(|object|
+                                effect.kind.shields() == Some(object)) ||
                             matches!(event, ProposedEvent::LandPlayed { player }
                                 if effect.additional_land_plays(*player, txn.state.rules.turn.number).is_some())
                         })
@@ -1408,7 +1408,7 @@ fn apply_group(
                 }
                 let members = occurrences.iter().chain(&auras);
                 if let Some(aura) =
-                    destruction::appended_aura(&common, event, members, &before, authority)?
+                    destruction::appended_destruction(&common, event, members, &before, authority)?
                 {
                     auras.push(aura);
                     let (requested, capacity) =

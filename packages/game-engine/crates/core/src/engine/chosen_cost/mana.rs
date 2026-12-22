@@ -268,10 +268,17 @@ pub(super) fn board_interference(
                     .iter()
                     .any(|change| matches!(change, ResolvedChange::GrantAbility { .. }));
             }
-            ResolvedEffectKind::MoveReplacement { .. } if proof => return Ok(None),
-            // CR 615.5: a prevention follow-up can put counters.
-            ResolvedEffectKind::PreventDamage { after, .. } => {
-                board.counters_move |= after.is_some();
+            ResolvedEffectKind::Replacement { replacement, .. } => {
+                if proof
+                    && matches!(
+                        replacement.event,
+                        mtg_contracts::kir::ReplacedEvent::Move { .. }
+                    )
+                {
+                    return Ok(None);
+                }
+                // CR 615.5: a replacement's follow-up can put counters.
+                board.counters_move |= replacement.then.is_some();
             }
             _ => {}
         }
