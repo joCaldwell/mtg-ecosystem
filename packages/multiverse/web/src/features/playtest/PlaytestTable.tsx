@@ -9,6 +9,7 @@ import { EffectDialog } from "./EffectDialog.tsx";
 import { PLAYTEST_HOTKEYS } from "./playtestHotkeys.ts";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
+import { tableOffers } from "./tableOffers.ts";
 import { decodeToggles, nextTurn, stepBack, stepForward } from "./phaseTrack.ts";
 import { livePick, playtestActions, type Destination, type PlaytestPick } from "./playAdapter.ts";
 import {
@@ -332,6 +333,14 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
     addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);
+  // The standing offers: a lost commander's "Command zone", a search's "Shuffle".
+  const actNow = useRef(act);
+  actNow.current = act;
+  const [offers] = useState(() => tableOffers({ act: (a) => actNow.current(a), toast, dismiss }));
+  useEffect(() => () => offers.close(), [offers]);
+  useEffect(() => { offers.seen(v); }, [v, offers]);
+  const searching = viewer && viewZone === "library" ? viewSeat : null;
+  useEffect(() => { offers.searching(searching, latest.current); }, [searching, offers]);
   // An Aura asks what it goes on as it resolves: a click on the table says, and
   // Skip or Escape resolves it onto nothing. Escape ends any other pick.
   const asking = picking?.kind === "attach" && picking.resolving ? picking.id : null;

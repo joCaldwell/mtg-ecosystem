@@ -8,6 +8,7 @@ import { fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest
 import { boardStart, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
 import { keepBoard } from "../web/src/features/playtest/keepBoard.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
+import { tableOffers } from "../web/src/features/playtest/tableOffers.ts";
 import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo } from "../web/src/features/playtest/phaseTrack.ts";
 
 // Placeholder cards: the adapter reads only type lines and face counts.
@@ -573,6 +574,49 @@ function offerOn(start: PlaytestView) {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const library = () => table([object("a", "land", { row: "lands" }), object("b", "land", { row: "lands" })], { library: ["a", "b"] });
+
+/** The standing offers over a series of tables: what shows, and what taking it sends. */
+function standingOffers() {
+  const shown = new Map<number, { text: string; main: boolean | undefined; take: () => void }>(), sent: (PlaytestAction | null)[] = [];
+  let id = 0, now: PlaytestView;
+  const offers = tableOffers({ act: (build) => { sent.push(build(now)); }, dismiss: (gone) => shown.delete(gone),
+    toast: (text, { action }) => { shown.set(++id, { text, main: action.main, take: action.onAction }); return id; } });
+  return { offers, sent, now: () => [...shown.values()], texts: () => [...shown.values()].map((x) => x.text), see(view: PlaytestView) { now = view; offers.seen(view); } };
+}
+test("commanders that go to a graveyard or exile, whoever's, get one offer to the command zone until they leave it or the turn moves on", () => {
+  const at = (zones: Partial<Frame["zones"]>, turn = 1) => {
+    const view = table([object("mine", "walker", { role: "commander" }), object("theirs", "creature", { role: "commander", owner: 1, controller: 1 })], zones, [opponent(1)]);
+    view.session.frame.turn = turn;
+    return view;
+  };
+  const both = { battlefield: ["mine", "theirs"] }, t = standingOffers();
+  t.see(at(both));
+  t.see(at({ graveyard: ["mine"], exile: ["theirs"] }));
+  assert.deepEqual(t.texts(), ["Test Walker & Test Creature went to the graveyard and exile."]);
+  t.now()[0]!.take();
+  assert.deepEqual(t.sent, [{ type: "move", ids: ["mine", "theirs"], zone: "command" }]);
+  t.see(at({ graveyard: ["mine"], command: ["theirs"] }));
+  assert.deepEqual(t.texts(), ["Test Walker went to the graveyard."]);
+  t.see(at({ graveyard: ["mine"], command: ["theirs"] }, 2));
+  assert.deepEqual(t.texts(), []);
+});
+test("closing a library search offers Shuffle, the main choice once a card was taken, until it is shuffled", () => {
+  const start = table(["a", "b", "c"].map((id) => object(id, "land")), { library: ["a", "b", "c"] }), t = standingOffers();
+  const search = (closed: PlaytestView) => { t.see(start); t.offers.searching(0, start); t.see(closed); t.offers.searching(null, closed); };
+  search(start);
+  assert.deepEqual(t.now().map((x) => x.main), [false]);
+  const took = structuredClone(start);
+  Object.assign(took.session.frame, { step: 1, zones: { ...took.session.frame.zones, library: ["b", "c"], hand: ["a"] } });
+  search(took);
+  assert.deepEqual(t.now().map((x) => x.main), [true]);
+  t.now()[0]!.take();
+  assert.deepEqual(t.sent, [{ type: "shuffle" }]);
+  const shuffled = structuredClone(took);
+  shuffled.session.frame.step = 2;
+  shuffled.session.log.push({ step: 2, turn: 1, seat: 0, kind: "shuffle" } as LogEntry);
+  t.see(shuffled);
+  assert.deepEqual(t.texts(), []);
+});
 
 test("a draw's Undo undoes the draw, never an edit that landed after it", async () => {
   const plain = offerOn(library());
