@@ -1614,8 +1614,7 @@ fn optional_step(node: &Node) -> Option<&Node> {
     }
 }
 
-// CR 115.1, 400.7: the pronoun names the verb's own announced
-// operand, never a host or another target of the same instruction.
+/// The question with its one object named, or `None` to keep it as it is.
 fn named_prompt(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -1648,6 +1647,8 @@ fn named_prompt(
         let handle = txn.handle_for(viewer, id).ok()?;
         return prompt_with_name("Move", object_candidate_text(txn, viewer, &handle, false));
     }
+    // CR 115.1, 400.7: the pronoun names the verb's own announced
+    // operand, never a host or another target of the same instruction.
     let stem = prompt.strip_suffix(" it?")?;
     let target_slot = |set: &SetExpr| match set {
         SetExpr::One {
