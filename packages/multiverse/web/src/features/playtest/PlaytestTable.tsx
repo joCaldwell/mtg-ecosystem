@@ -343,15 +343,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   useEffect(() => { offers.seen(v); }, [v, offers]);
   const searching = viewer && viewZone === "library" ? viewSeat : null;
   useEffect(() => { offers.searching(searching, latest.current); }, [searching, offers]);
-  // An Aura asks what it goes on as it resolves: a click on the table says, and
-  // Skip or Escape resolves it onto nothing. Escape ends any other pick.
-  const asking = picking?.kind === "attach" && picking.resolving ? picking.id : null;
+  // An Aura asks what it goes on as it resolves or is cast: a click on the table
+  // says, and Skip or Escape lets it arrive on nothing. Escape ends any other pick.
+  const ask = picking?.kind === "attach" && picking.arriving ? picking : null, asking = ask?.id ?? null;
   const skipAsk = useRef(() => {});
-  skipAsk.current = () => { if (asking) play.resolve([asking]); };
+  skipAsk.current = () => { if (ask) (ask.arriving === "stack" ? play.resolve : play.cast)([ask.id]); };
   const endPick = () => (asking ? skipAsk.current() : setPick(null));
   const askingName = asking && publicNames(v)(asking);
   useEffect(() => {
     if (!asking) return;
+    // Cast from a browsed pile, the table it asks about shows.
+    setBrowse((pile) => pile && { ...pile, open: false });
     const id = toast(`What does ${askingName} go on?`, { standing: true, action: { label: "Skip", onAction: () => skipAsk.current() } });
     return () => dismiss(id);
   }, [asking, askingName, toast, dismiss]);
