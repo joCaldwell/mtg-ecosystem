@@ -19,7 +19,7 @@ export type LogPart = string | { readonly object: VisibleObject; readonly half?:
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'control' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
     | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted'
-    | 'prevented' | 'kept';
+    | 'prevented' | 'kept' | 'turned';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
