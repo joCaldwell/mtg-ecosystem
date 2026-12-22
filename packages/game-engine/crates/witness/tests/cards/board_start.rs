@@ -1,6 +1,7 @@
 //! Starting a Commander game from a board set up by hand.
 //! CR 111.3-111.4, 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
 use super::mana_production::UTOPIA_SPRAWL;
+use super::permanent_copies::{CACKLING_COUNTERPART, CLONE};
 use BoardRefusalCode::*;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record, reject_forged, setup};
@@ -42,6 +43,7 @@ const ANGER: &str = record!("eaabd151-2160-4bff-82c0-3fa88659be98");
 const REALMWALKER: &str = record!("b81eaa2f-0554-41c6-bdf6-d1cb73b8f56f");
 const TIDAL_WAVE: &str = record!("c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e");
 const RECKLESS_IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
+const DARK_DEPTHS: &str = record!("c9b82110-7dfd-4617-9399-9510be449043");
 const OB_NIXILIS: &str = record!("65481ae1-54b2-44d2-91e1-20cd486386da");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
@@ -170,6 +172,16 @@ fn add_token(
     }));
     board.battlefield.push(token);
     (1 << 31) + u32::try_from(nth).unwrap()
+}
+
+/// Make the permanent at `at` a token that copies its card.
+fn as_token_copy(board: &mut BoardStart, at: usize) {
+    let kind = &mut board.battlefield[at].kind;
+    let BoardPermanentKind::Card { oracle_id } = kind.clone() else {
+        panic!()
+    };
+    let of = BoardCopyOf::Card { oracle_id };
+    *kind = BoardPermanentKind::Copy { of, card: None };
 }
 
 /// Put the battlefield's last permanent under the one at `top`.
@@ -1320,4 +1332,109 @@ fn what_a_permanent_exiled_is_asked_for() {
     board.battlefield.truncate(2);
     let both = [asks("0", any()), asks("1", any())];
     assert_eq!(refused(&cards, &board), both);
+}
+
+/// CR 603.8, 610.3, 707.2, 723.3c: the card a token copies isn't in the game.
+#[test]
+fn a_token_copy_has_all_of_its_cards_text() {
+    let raws = [
+        BANISHING_LIGHT,
+        NATURALIZE,
+        DARK_DEPTHS,
+        FIRESINGER,
+        CAPTIVE,
+    ];
+    let cards = catalog(&raws);
+    let built = |on: &str| {
+        let built = format!("unstarted; {on}; 2H Naturalize; libs Island*2");
+        let mut board = sent_as(setup(&raws, &built).config());
+        player(&mut board, 2).mana = [(Color::R, 3.into()), (Color::G, 2.into())].into();
+        as_token_copy(&mut board, 0);
+        board
+    };
+    let mut light = built("2B Banishing Light; 0E Grizzly Bears");
+    light.battlefield[0].exiled_with = exiled(&["1"]);
+    let mut depths = built("2B Dark Depths");
+    depths.battlefield[0].counters = vec![("ice".into(), 1.into())];
+    let mut faces = built("2B Blazing Firesinger; 2B Ulvenwald Captive");
+    as_token_copy(&mut faces, 1);
+    faces.battlefield[0].prepared = true;
+    faces.battlefield[1].back_face = true;
+    for (board, script) in [
+        (
+            light,
+            "cast [Naturalize]; t T0; finish; settle_stack; chk zone T0=gone; chk zone [Grizzly Bears]=B",
+        ),
+        (
+            depths,
+            "act T0; finish; settle; chk zone T0=gone; chk tok 2:Marit Lage=1; recover",
+        ),
+        (
+            faces,
+            "chk pt T1=4/6; recover; cast T2; finish; recover; settle_stack; chk prepared T0=n",
+        ),
+    ] {
+        run(&mut loaded_as_sent(&cards, &board), &cards, script);
+    }
+
+    let mut board = built("2B Grizzly Bears");
+    board.battlefield[0].face_down = Some(BoardFaceDown::Manifest);
+    assert_eq!(refused(&cards, &board), [(card("0"), StatusNotAllowed)]);
+    board.battlefield[0].face_down = None;
+    let kind = |copied, card| BoardPermanentKind::Copy {
+        of: BoardCopyOf::Card {
+            oracle_id: oracle_id(&cards, copied).into(),
+        },
+        card,
+    };
+    let bears = oracle_id(&cards, "Grizzly Bears").to_owned();
+    for (kind, code) in [
+        (kind("Dark Depths", Some(bears)), CopyNotLoaded),
+        (kind("Naturalize", None), ZoneNotAllowed),
+    ] {
+        board.battlefield[0].kind = kind;
+        assert_eq!(refused(&cards, &board), [(card("0"), code)]);
+    }
+}
+
+/// CR 707.2, 707.8a: only a copy of a Clone lacks the card's other face.
+#[test]
+fn a_token_copy_made_in_a_game_exports_and_is_copied_again() {
+    let raws = [CAPTIVE, CACKLING_COUNTERPART, CLONE];
+    let cards = catalog(&raws);
+    let built = "unstarted; 2B Ulvenwald Captive; 2H Cackling Counterpart; 2H Clone; 2H Murder; libs Island*2";
+    let export = |mana: [(Color, i64); 2], script| {
+        let mut board = sent_as(setup(&raws, built).config());
+        player(&mut board, 2).mana = mana.map(|(color, n)| (color, n.into())).into();
+        let mut g = start(&cards, &board);
+        run(&mut g, &cards, script);
+        exported(&g)
+    };
+    let mut out = export(
+        [(Color::U, 3), (Color::B, 3)],
+        "cast [Cackling Counterpart]; t [Ulvenwald Captive]; finish; settle_stack; cast [Murder]; t [Ulvenwald Captive]; finish; settle_stack",
+    );
+    assert_eq!(out.dropped, []);
+    let caster = player(&mut out.board, 2);
+    caster.hand.append(&mut caster.graveyard);
+    caster.mana = [(Color::U, 3.into()), (Color::G, 7.into())].into();
+    let mut g = start(&cards, &out.board);
+    let script = "cast [Cackling Counterpart]; t T0; finish; settle_stack; act T1; finish; settle_stack; chk pt T1=4/6; recover";
+    run(&mut g, &cards, script);
+    let other = |state: &mut serde_json::Value| {
+        state["tokens"][(1_u32 << 31).to_string()]["spec"]["board_oracle_id"] =
+            oracle_id(&cards, "Clone").into();
+    };
+    reject_forged(&g, other, "snapshot board token");
+
+    let out = export(
+        [(Color::U, 7), (Color::B, 0)],
+        "cast [Clone]; finish; choice; pickc [Ulvenwald Captive]; settle_stack; cast [Cackling Counterpart]; t [Clone]; finish; settle_stack",
+    );
+    let token = BoardSubject::Card(out.board.battlefield.last().unwrap().handle.clone());
+    let source = Some(oracle_id(&cards, "Cackling Counterpart"));
+    assert_eq!(
+        out.dropped,
+        [dropped(token, source, DropKind::CopiedValues)]
+    );
 }
