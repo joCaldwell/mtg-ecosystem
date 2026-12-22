@@ -314,7 +314,7 @@ fn proliferate(
     if !objects.is_empty() {
         let d = next(g);
         let mut offered: Vec<_> = objects.iter().map(|&(id, _)| id).collect();
-        offered.sort_by_key(|&id| g.handle_for(d.player, id).unwrap().0);
+        offered.sort_by_key(|&id| g.handle_for(d.player, id).unwrap());
         assert_eq!(d.objects_offered(), offered);
         let chosen = objects
             .iter()

@@ -7,7 +7,7 @@ use mtg_contracts::{CardKind, Color, Quantity};
 use mtg_core::{
     Action, Answer, Candidate, CommittedObservation, Decision, Declare, Flag, JointRule, ManaHint,
     ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, Reason, Shape, Slot, TurnStep,
-    Viewer, VisibleObject, Zone, declare,
+    Viewer, VisibleObject, VisiblePickFate, Zone, declare,
 };
 use std::collections::BTreeMap;
 use std::{
@@ -125,21 +125,9 @@ impl SeatPolicy for Scripted {
                     }) {
                         return (by_value(&table, d, &slot.allowed, true), slot.max as usize);
                     }
-                    if slot.max as usize == slot.allowed.len() {
-                        let own = slot
-                            .allowed
-                            .iter()
-                            .copied()
-                            .filter(|&c| {
-                                table.candidate_object(d, c).is_some_and(|o| {
-                                    o.zone == Zone::Battlefield && o.controller == table.v().viewer
-                                })
-                            })
-                            .collect();
-                        return (own, slot.max as usize);
-                    }
                 }
-                (hostile_first(&table, d, &slot.allowed), 0)
+                let fate = observation.decision_context.as_ref().and_then(|c| c.fate);
+                by_fate(&table, d, fate, &slot.allowed)
             })),
             // Losing something of its own: the least valuable, as few as allowed.
             (
@@ -740,6 +728,36 @@ fn hostile_first(table: &Table<'_>, d: &Decision<Viewer>, allowed: &[u32]) -> Ve
         _ => (3, 0),
     });
     ranked
+}
+/// CR 608.2c-d: a resolution choice by what happens to the picks: its own
+/// permanents where that helps them, others' where it hurts, and as few as
+/// allowed when the seat isn't told.
+fn by_fate(
+    table: &Table<'_>,
+    d: &Decision<Viewer>,
+    fate: Option<VisiblePickFate>,
+    allowed: &[u32],
+) -> (Vec<u32>, usize) {
+    use VisiblePickFate::{Destroyed, Kept, Proliferated, Sacrificed, Tapped, Untapped};
+    let wanted = |c: &u32| {
+        table.candidate_object(d, *c).is_some_and(|o| {
+            let own = o.controller == table.v().viewer;
+            match fate {
+                Some(Kept | Proliferated) => own,
+                Some(Untapped) => own && o.tapped,
+                Some(Tapped) => !own && !o.tapped,
+                Some(Destroyed) => !own,
+                Some(Sacrificed) | None => false,
+            }
+        })
+    };
+    let mut ranked = match fate {
+        Some(Kept | Proliferated | Untapped) => by_value(table, d, allowed, true),
+        _ => hostile_first(table, d, allowed),
+    };
+    ranked.sort_by_key(|c| !wanted(c));
+    let want = ranked.iter().filter(|c| wanted(c)).count();
+    (ranked, want)
 }
 fn by_value(table: &Table<'_>, d: &Decision<Viewer>, allowed: &[u32], best: bool) -> Vec<u32> {
     let mut ranked = allowed.to_vec();
