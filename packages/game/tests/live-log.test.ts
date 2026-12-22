@@ -187,7 +187,7 @@ test('a trigger passed in the update that crosses a turn files under the new one
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
-  const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2' }], stack_targets: [{ announced: 'k2', current: 'k2' }],
+  const relic = spell('s2', 1, { handle: 'k2' }), zap = spell('s3', 0, { handle: 'k3', targets: [{ announced: 'b2', current: 'b2', legal: true }], stack_targets: [{ announced: 'k2', current: 'k2', legal: true }],
     chosen_mode_labels: ['Counter target spell.', 'Tap target creature.', 'Draw a card.'], mode_targets: [[{ list: 'stack_targets', index: 0 }], [{ list: 'targets', index: 0 }], []] });
   const a = view({ objects: [card('b2', 'bear', field), card('s2', 'relic', stack, 1), card('s3', 'bolt', stack)], stack: [relic, zap] });
   const b = view({ objects: [card('b2', 'bear', field), card('g2', 'relic', yard(1), 1), card('g3', 'bolt', yard())] });
@@ -471,7 +471,7 @@ test('attacks, blocks, life and dice', () => {
   ]);
 });
 
-test('triggers about different players read apart, each naming its player, going on the stack and resolving', () => {
+test('triggers about different players or creatures read apart, each naming what it is about, going on the stack and resolving', () => {
   const about = (handle: string, player: number) => spell('', 0, { spell: null, handle, triggered: { ability: { origin: 'intrinsic', index: 0 }, handle, oracle_id: 'alpha', source: { announced: 'gone', current: null } },
     event_reads: [{ kind: 'player', label: 'Defending player', player, role: 'defending' }] });
   const [a, b, c] = steps(view(), view({ stack: [about('t1', 1), about('t2', 0)] }), view());
@@ -479,6 +479,10 @@ test('triggers about different players read apart, each naming its player, going
     'You: [Alpha] triggered\u00a0· Defending player: Seat 2', 'You: [Alpha] triggered\u00a0· Defending player: you',
     'You: [Alpha] trigger resolved\u00a0· Defending player: you', 'You: [Alpha] trigger resolved\u00a0· Defending player: Seat 2',
   ]);
+  // Exalted: the attacker it is about, but never the trigger's own source.
+  const attacked = (handle: string, object: string) => spell('', 0, { ...about(handle, 1), event_reads: [{ kind: 'object', label: 'Attacked', object, role: 'attacked' }] });
+  const [d, e] = steps(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b1', 'bear', field)], stack: [attacked('t3', 'b1'), attacked('t4', 'gone')] }));
+  assert.deepEqual(lines(read(d!.observation.view as View, e!.observation.view as View)), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered']);
 });
 
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {
@@ -589,7 +593,7 @@ test('face-down cards pair by a shared identity, or as a face-down spell resolvi
   assert.deepEqual(lines(observeLog(null, 'match', [up!, { ...gone!, events: [reveal, trigger] }])).filter((l) => /triggered|Revealed/.test(l)),
     ['Seat 2: Revealed from the battlefield: [Bear]', 'Seat 2: [Bear] triggered']);
 });
-test('core\'s damage reads per hit before the life it costs, a line per life change; one source\'s alike hits in a resolution say each; a face-down exile reads the zone core names', () => {
+test('core\'s damage reads per hit before the life it costs, a line per life change; one source\'s alike hits in a resolution say each; a face-down exile reads the zone core names, and the card to a seat that may look at it (CR 406.3)', () => {
   const objects = [card('x', 'alpha', field), card('w', 'alpha', field), card('v', 'alpha', field), card('y', 'bravo', field)], down = { face_down: true } as Partial<VisibleObject>, exile: Zone = { zone: 'exile' };
   const hit = (source: string, amount: number, recipient: { entity: 'player', player: number } | { entity: 'object', object: string }, controller = 0, combat = true) =>
     ({ kind: 'damage_dealt' as const, source, ...(source === 'z' && { oracle_id: 'bolt' }), controller, recipient, amount: String(amount), combat });
@@ -600,9 +604,9 @@ test('core\'s damage reads per hit before the life it costs, a line per life cha
     'You: Combat damage · 5 to Seat 2, 1 died', '  [Alpha] ×3 dealt 1 each to Seat 2', '  [Bravo] dealt 2 to Seat 2', "  Seat 2's [Bear] died", 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Dealt 2 damage each to [Alpha] ×2', 'Seat 2: Dealt 2 damage to [Bravo]', 'Seat 2: Lost 2 life (38)', 'Seat 2: Lost 1 life (37)',
   ]);
   for (const owner of [0, 1]) {
-    const [c, d] = steps(view(), view({ objects: [card('e1', '', exile, owner, down)], players: [seat(0, { library_count: 80 - (owner ? 0 : 1) }), seat(1, { library_count: 80 - owner })] }));
+    const [c, d] = steps(view(), view({ objects: [card('e1', owner ? '' : 'bear', exile, owner, down)], players: [seat(0, { library_count: 80 - (owner ? 0 : 1) }), seat(1, { library_count: 80 - owner })] }));
     const event: NonNullable<LogStep['events']>[number] = { kind: 'moved', from: { zone: 'library', owner }, to: exile, successor: 'e1' };
-    assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [event] }])).map((l) => l.replace(/\[.*\]/, '[card]')), [`${owner ? 'Seat 2' : 'You'}: Exiled [card] from the library`]);
+    assert.deepEqual(lines(observeLog(null, 'match', [c!, { ...d!, events: [event] }])), [owner ? 'Seat 2: Exiled [Face-down card] from the library' : 'You: Exiled [Bear] from the library']);
   }
 });
 test('prevented combat hits fold into one line holding each hit', () => {

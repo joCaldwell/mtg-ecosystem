@@ -244,6 +244,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return true;
   };
 
+  // Esc undoes in the order things were done: a pick made on the shown board goes back before that board closes.
+  const shownAt = useRef({ focus, identity, steps: 0 });
+  if (shownAt.current.focus !== focus || shownAt.current.identity !== identity) shownAt.current = { focus, identity, steps: state.past.length };
+  const pickedHere = state.past.length > shownAt.current.steps;
+
   const [browse, setBrowse] = useState<BrowseState | null>(null);
   const [moved, setMoved] = useState<Move | null>(null);
   // The decision the last answer went to (a refusal shows only there).
@@ -409,7 +414,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   });
 
   const drawers = useLiveDrawers({
-    scope, model, shown, log, effectsAuto, setFocus,
+    scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere,
     current, paymentRunning: !!payment.running, hasChoices: payment.choices.length > 0,
     produce: !!payment.produce, undo: payment.undo, stepBack,
   });
@@ -447,7 +452,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
-        focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
+        focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
         {...form.overlay} />
     </div>
