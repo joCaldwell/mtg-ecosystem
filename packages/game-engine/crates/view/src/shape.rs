@@ -1,6 +1,7 @@
 //! The public legality contract. Every index refers to this decision's ordered
 //! candidate table, except for slot and bucket references within joint rules.
 use crate::{RestrictedSpend, TapPayKind, VisibleRestrictedMana};
+use mtg_contracts::kir::Declaration;
 use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ pub enum Shape<S: Space = Viewer> {
         slots: Vec<Slot>,
         rules: Vec<JointRule>,
     },
+    /// Which creatures attack or block, and whom (CR 508.1, 509.1). The
+    /// answer is one list of candidates per row.
+    Declare(Declare),
     Order {
         items: Vec<u32>,
         min: u32,
@@ -92,6 +96,7 @@ impl<S: Space> Shape<S> {
     ) -> Result<Shape<T>, E> {
         Ok(match self {
             Self::Pick { slots, rules } => Shape::Pick { slots, rules },
+            Self::Declare(problem) => Shape::Declare(problem),
             Self::Order { items, min, max } => Shape::Order { items, min, max },
             Self::Distribute {
                 total,
@@ -152,6 +157,84 @@ pub enum SlotRole {
     Target { spec: u32 },
     AttackWith,
     BlockWith,
+}
+
+/// Everything that decides whether an attack or block declaration is legal
+/// (CR 508.1c-d, 509.1b-c). `wants` is how many requirements a thing obeys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Declare {
+    pub act: Declaration,
+    /// One creature each, in answer order.
+    pub rows: Vec<DeclareRow>,
+    /// The pairs with a requirement or a price.
+    pub pairs: Vec<DeclarePair>,
+    /// The candidates with a requirement or a number of creatures of their own.
+    pub ends: Vec<DeclareEnd>,
+    /// For any two that name candidates, one holds the other or they are apart.
+    pub limits: Vec<DeclareLimit>,
+    /// A legal answer that pays nothing, when some requirement exists. Without
+    /// one, declaring nothing is legal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Vec<Vec<u32>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclareRow {
+    pub subject: u32,
+    pub allowed: Vec<u32>,
+    /// Candidates it may be declared at: one for an attack.
+    pub most: u32,
+    /// Obeyed by declaring it at all.
+    pub wants: u32,
+    /// Other creatures that must be declared with it.
+    pub others: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarePair {
+    pub row: u32,
+    pub candidate: u32,
+    pub wants: u32,
+    /// 0 when free. One payment covers a row's pairs that share a charge.
+    pub charge: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclareEnd {
+    pub candidate: u32,
+    /// Creatures declared at it, when any are.
+    pub least: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<u32>,
+    /// Obeyed when any creature is declared at it.
+    pub wants: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exactly: Vec<DeclareExactly>,
+}
+
+/// Obeyed when exactly `count` creatures are declared at the candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclareExactly {
+    pub count: u32,
+    pub wants: u32,
+}
+
+/// Counts the creatures declared at some candidates, each creature once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclareLimit {
+    /// None for every candidate. Only attacks name some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidates: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<u32>,
+    /// Obeyed when any creature is declared at one of them.
+    pub wants: u32,
 }
 
 /// One allowed edge in a one-pick-per-slot assignment (CR 508.1d).

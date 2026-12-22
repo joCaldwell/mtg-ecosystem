@@ -1,0 +1,1119 @@
+//! CR 508.1c-d, 509.1b-c: which attack and block declarations are legal. A
+//! legal one breaks no restriction and obeys as many requirements as any
+//! declaration could, counting a priced pair only where the draft elected to
+//! pay for it (a requirement never forces a payment).
+//!
+//! Alike creatures are one kind, so the work grows with the number of kinds.
+//! A best flow answers every rule but four: at least n blockers, exactly n
+//! blockers, a limit on creatures some of which block several, and creatures
+//! declared only with others. Those are tried case by case, and only where the
+//! flow without the rule breaks it and could still beat the best case so far.
+use crate::{Declare, Unmet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// Whether a declaration obeys the rules, else why not.
+pub(super) fn check(problem: &Declare, picks: &[Vec<u32>]) -> Result<(), String> {
+    let board = Board::new(problem, picks);
+    if board.picks != picks.iter().map(|p| board.positions(p)).collect::<Vec<_>>()
+        || picks.len() != problem.rows.len()
+        || picks
+            .iter()
+            .flatten()
+            .any(|c| !board.places.contains_key(c))
+    {
+        return Err("invalid declaration selection".into());
+    }
+    if !board.permits(&board.picks) {
+        return Err("declaration breaks a restriction".into());
+    }
+    if board.best_above(board.score(&board.picks)).is_some() {
+        return Err("declaration could obey more requirements".into());
+    }
+    Ok(())
+}
+
+/// The draft itself when it is legal, else a legal declaration that keeps
+/// what it can of the draft. It never elects a payment the draft did not.
+pub fn repair(problem: &Declare, draft: &[Vec<u32>]) -> Vec<Vec<u32>> {
+    if check(problem, draft).is_ok() {
+        return draft.to_vec();
+    }
+    let board = Board::new(problem, draft);
+    // Keep the draft's own cases when they reach the best score.
+    let kept = board.realize(&board.drafted());
+    let floor = kept.as_ref().map_or(-1, |(score, _)| *score);
+    let picks = match board.best_above(floor) {
+        Some(plan) => board.realize(&board.planned(&plan)),
+        None => kept,
+    }
+    .expect("the solver's own case holds a declaration")
+    .1;
+    picks
+        .into_iter()
+        .map(|row| row.into_iter().map(|c| board.candidates[c]).collect())
+        .collect()
+}
+
+/// CR 508.1d, 509.1c: how far a draft that breaks no restriction is from the
+/// most requirements it could obey, and the rows that could close the gap.
+pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
+    let board = Board::new(problem, draft);
+    let score = board.score(&board.picks);
+    if board.picks.len() != draft.len() || !board.permits(&board.picks) {
+        return None;
+    }
+    // A legal draft comes back as it was, so this is the best score.
+    let repaired: Vec<Vec<usize>> = repair(problem, draft)
+        .iter()
+        .map(|p| board.positions(p))
+        .collect();
+    let shortfall = u32::try_from(board.score(&repaired) - score).ok()?;
+    if shortfall == 0 {
+        return None;
+    }
+    // The best change to each row alone that obeys more.
+    let mut open: BTreeMap<usize, (i64, Vec<usize>)> = BTreeMap::new();
+    for (row, picked) in board.picks.iter().enumerate() {
+        for c in (0..board.candidates.len()).filter(|c| board.worth[row][*c].is_some()) {
+            if picked.contains(&c) {
+                continue;
+            }
+            // One more pick, or this one in place of another.
+            let replaced = (0..picked.len()).map(Some).chain([None]);
+            for out in replaced.filter(|o| o.is_some() || picked.len() < board.most[row]) {
+                let mut changed = board.picks.clone();
+                match out {
+                    Some(i) => changed[row][i] = c,
+                    None => changed[row].push(c),
+                }
+                let gain = board.score(&changed) - score;
+                if gain > open.get(&row).map_or(0, |best| best.0) && board.permits(&changed) {
+                    open.insert(row, (gain, changed.swap_remove(row)));
+                }
+            }
+        }
+    }
+    let mut together = board.picks.clone();
+    for (row, (_, picks)) in &open {
+        together[*row].clone_from(picks);
+    }
+    let rows = |rows: Vec<usize>, joint| {
+        let slots = rows.into_iter().map(|row| row as u32).collect();
+        Some(Unmet {
+            shortfall,
+            slots,
+            joint,
+        })
+    };
+    if board.permits(&together) && board.score(&together) == score + i64::from(shortfall) {
+        return rows(open.into_keys().collect(), true);
+    }
+    let changed: Vec<usize> = (0..repaired.len())
+        .filter(|&row| {
+            let set = |picks: &[usize]| picks.iter().copied().collect::<BTreeSet<_>>();
+            set(&repaired[row]) != set(&board.picks[row])
+        })
+        .collect();
+    let most = open.values().map(|(gain, _)| *gain).max();
+    open.retain(|_, (gain, _)| Some(*gain) == most);
+    if changed.iter().all(|row| open.contains_key(row)) {
+        return rows(open.into_keys().collect(), false);
+    }
+    // A row the repair only empties makes way for the others.
+    let filled: Vec<usize> = (changed.iter().copied())
+        .filter(|row| !repaired[*row].is_empty())
+        .collect();
+    rows(if filled.is_empty() { changed } else { filled }, true)
+}
+
+/// Requirements obeyed and room left by one candidate being chosen.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct End {
+    least: usize,
+    most: usize,
+    wants: i64,
+    /// Requirements to be chosen by exactly this many, largest first.
+    exactly: Vec<(i64, usize)>,
+    /// The smallest limit over some candidates that holds it.
+    group: Option<usize>,
+}
+
+/// A limit over some candidates, inside the next larger one.
+struct Group {
+    most: usize,
+    wants: i64,
+    parent: Option<usize>,
+}
+
+/// The problem by position, holding only the pairs one draft may use: the
+/// free ones, and those whose price it elected.
+struct Board<'a> {
+    problem: &'a Declare,
+    candidates: Vec<u32>,
+    places: BTreeMap<u32, usize>,
+    /// The draft's usable picks.
+    picks: Vec<Vec<usize>>,
+    /// Row by candidate: what the pair obeys, or `None` when it is closed.
+    worth: Vec<Vec<Option<i64>>>,
+    most: Vec<usize>,
+    ends: Vec<End>,
+    groups: Vec<Group>,
+    /// Creatures the whole declaration may hold, and what one of them obeys.
+    total: usize,
+    total_wants: i64,
+}
+
+impl<'a> Board<'a> {
+    fn new(problem: &'a Declare, draft: &[Vec<u32>]) -> Self {
+        let rows = problem.rows.len();
+        let candidates: BTreeSet<u32> = problem
+            .rows
+            .iter()
+            .flat_map(|r| r.allowed.iter().copied())
+            .collect();
+        let candidates: Vec<u32> = candidates.into_iter().collect();
+        let places: BTreeMap<u32, usize> = candidates
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (*c, i))
+            .collect();
+        let mut worth = vec![vec![None; candidates.len()]; rows];
+        for (row, r) in problem.rows.iter().enumerate() {
+            for c in &r.allowed {
+                worth[row][places[c]] = Some(0);
+            }
+        }
+        let picks: Vec<Vec<usize>> = (0..rows)
+            .map(|row| {
+                let mut picked: Vec<usize> = vec![];
+                for c in draft.get(row).into_iter().flatten() {
+                    if let Some(&c) = places.get(c)
+                        && worth[row][c].is_some()
+                        && !picked.contains(&c)
+                        && picked.len() < problem.rows[row].most as usize
+                    {
+                        picked.push(c);
+                    }
+                }
+                picked
+            })
+            .collect();
+        let place = |c: &u32| places.get(c).copied();
+        // CR 509.1c-d: what one payment buys is every pair it covers.
+        let elected: BTreeSet<(u32, u32)> = (problem.pairs.iter())
+            .filter(|p| place(&p.candidate).is_some_and(|c| picks[p.row as usize].contains(&c)))
+            .map(|p| (p.row, p.charge))
+            .collect();
+        for pair in &problem.pairs {
+            if let Some(c) = place(&pair.candidate) {
+                let open = pair.charge == 0 || elected.contains(&(pair.row, pair.charge));
+                worth[pair.row as usize][c] = open.then_some(i64::from(pair.wants));
+            }
+        }
+        let most = (problem.rows.iter().zip(&worth))
+            .map(|(r, w)| (r.most as usize).min(w.iter().flatten().count()))
+            .collect();
+        let mut board = Self {
+            problem,
+            picks,
+            worth,
+            most,
+            ends: vec![],
+            groups: vec![],
+            total: rows,
+            total_wants: 0,
+            places,
+            candidates,
+        };
+        board.read_limits();
+        board.read_ends();
+        board
+    }
+
+    fn read_limits(&mut self) {
+        let rows = self.problem.rows.len();
+        let mut sets = vec![];
+        for limit in &self.problem.limits {
+            let most = limit.most.map_or(rows, |m| rows.min(m as usize));
+            let wants = i64::from(limit.wants);
+            match &limit.candidates {
+                None => {
+                    self.total = self.total.min(most);
+                    self.total_wants += wants;
+                }
+                Some(c) => sets.push((
+                    self.positions(c).into_iter().collect::<BTreeSet<_>>(),
+                    most,
+                    wants,
+                )),
+            }
+        }
+        sets.sort_by_key(|(set, ..)| set.len());
+        self.ends = (0..self.candidates.len())
+            .map(|c| End {
+                least: 0,
+                most: rows,
+                wants: 0,
+                exactly: vec![],
+                group: sets.iter().position(|(set, ..)| set.contains(&c)),
+            })
+            .collect();
+        // A combat rule names one defending player, so limits nest or are apart.
+        self.groups = (0..sets.len())
+            .map(|i| Group {
+                most: sets[i].1,
+                wants: sets[i].2,
+                parent: (i + 1..sets.len()).find(|&j| !sets[i].0.is_disjoint(&sets[j].0)),
+            })
+            .collect();
+        debug_assert!(self.groups.iter().zip(&sets).all(|(group, (set, ..))| {
+            group
+                .parent
+                .is_none_or(|parent| set.is_subset(&sets[parent].0))
+        }));
+    }
+
+    fn read_ends(&mut self) {
+        let rows = self.problem.rows.len();
+        for end in &self.problem.ends {
+            let Some(&c) = self.places.get(&end.candidate) else {
+                continue;
+            };
+            let to = &mut self.ends[c];
+            to.least = end.least as usize;
+            to.most = end.most.map_or(rows, |m| rows.min(m as usize));
+            to.wants = i64::from(end.wants);
+            let mut exactly = BTreeMap::new();
+            for e in &end.exactly {
+                if (to.least.max(1)..=to.most).contains(&(e.count as usize)) {
+                    *exactly.entry(e.count as usize).or_default() += i64::from(e.wants);
+                }
+            }
+            to.exactly = exactly
+                .into_iter()
+                .map(|(count, wants)| (wants, count))
+                .collect();
+            to.exactly.sort_unstable_by(|a, b| b.cmp(a));
+        }
+    }
+
+    fn positions(&self, picks: &[u32]) -> Vec<usize> {
+        picks
+            .iter()
+            .filter_map(|c| self.places.get(c).copied())
+            .collect()
+    }
+
+    /// How many creatures chose each candidate.
+    fn chosen(&self, picks: &[Vec<usize>]) -> Vec<usize> {
+        let mut chosen = vec![0; self.candidates.len()];
+        picks.iter().flatten().for_each(|c| chosen[*c] += 1);
+        chosen
+    }
+
+    /// Creatures inside each limit over some candidates.
+    fn grouped(&self, chosen: &[usize]) -> Vec<usize> {
+        let mut inside = vec![0; self.groups.len()];
+        for (end, count) in self.ends.iter().zip(chosen) {
+            let mut at = end.group;
+            while let Some(group) = at {
+                inside[group] += count;
+                at = self.groups[group].parent;
+            }
+        }
+        inside
+    }
+
+    /// Whether these picks break no restriction.
+    fn permits(&self, picks: &[Vec<usize>]) -> bool {
+        let declared = picks.iter().filter(|p| !p.is_empty()).count();
+        let chosen = self.chosen(picks);
+        declared <= self.total
+            && picks.iter().zip(&self.problem.rows).all(|(p, row)| {
+                p.len() <= row.most as usize && (p.is_empty() || declared > row.others as usize)
+            })
+            && (self.ends.iter().zip(&chosen))
+                .all(|(end, n)| *n == 0 || (end.least..=end.most).contains(n))
+            && (self.groups.iter().zip(self.grouped(&chosen))).all(|(g, n)| n <= g.most)
+    }
+
+    /// The requirements these picks obey.
+    fn score(&self, picks: &[Vec<usize>]) -> i64 {
+        let chosen = self.chosen(picks);
+        let mut score = 0;
+        for ((picked, worth), row) in picks.iter().zip(&self.worth).zip(&self.problem.rows) {
+            if !picked.is_empty() {
+                score += i64::from(row.wants);
+            }
+            score += picked.iter().filter_map(|c| worth[*c]).sum::<i64>();
+        }
+        for (end, &n) in self.ends.iter().zip(&chosen).filter(|(_, n)| **n > 0) {
+            let exact = end.exactly.iter().filter(|(_, count)| *count == n);
+            score += end.wants + exact.map(|(wants, _)| wants).sum::<i64>();
+        }
+        for (group, n) in self.groups.iter().zip(self.grouped(&chosen)) {
+            score += if n > 0 { group.wants } else { 0 };
+        }
+        if picks.iter().any(|p| !p.is_empty()) {
+            score += self.total_wants;
+        }
+        score
+    }
+}
+
+/// Feasibility first, then requirements obeyed, then draft picks kept.
+type Gain = [i64; 3];
+
+fn plus(a: Gain, b: Gain) -> Gain {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+struct Arc {
+    from: usize,
+    to: usize,
+    room: usize,
+    gain: Gain,
+}
+
+#[derive(Default)]
+struct Flow {
+    arcs: Vec<Arc>,
+    out: Vec<Vec<usize>>,
+}
+
+impl Flow {
+    fn node(&mut self) -> usize {
+        self.out.push(vec![]);
+        self.out.len() - 1
+    }
+
+    fn arc(&mut self, from: usize, to: usize, room: usize, gain: Gain) -> usize {
+        let id = self.arcs.len();
+        let back = gain.map(|g| -g);
+        for (from, to, room, gain) in [(from, to, room, gain), (to, from, 0, back)] {
+            self.out[from].push(self.arcs.len());
+            self.arcs.push(Arc {
+                from,
+                to,
+                room,
+                gain,
+            });
+        }
+        id
+    }
+
+    /// The first unit obeys `wants`; the rest are free.
+    fn first(&mut self, from: usize, to: usize, first: usize, room: usize, wants: i64) {
+        let first = if wants > 0 { first.min(room) } else { 0 };
+        if first > 0 {
+            self.arc(from, to, first, [0, wants, 0]);
+        }
+        if room > first {
+            self.arc(from, to, room - first, [0; 3]);
+        }
+    }
+
+    fn used(&self, arc: usize) -> usize {
+        self.arcs[arc ^ 1].room
+    }
+
+    /// Fill along best paths until none gains. Each best path keeps the flow
+    /// the best of its size, so no cycle ever gains.
+    fn fill(&mut self, source: usize, sink: usize) -> Gain {
+        let mut total = [0; 3];
+        let mut steps = 0;
+        loop {
+            let mut best: Vec<Option<Gain>> = vec![None; self.out.len()];
+            let mut via = vec![0; self.out.len()];
+            let mut waiting = vec![false; self.out.len()];
+            let mut queue = VecDeque::from([source]);
+            best[source] = Some([0; 3]);
+            while let Some(node) = queue.pop_front() {
+                waiting[node] = false;
+                let Some(at) = best[node] else { continue };
+                steps += self.out[node].len();
+                for &id in &self.out[node] {
+                    let arc = &self.arcs[id];
+                    if arc.room == 0 || arc.to == source {
+                        continue;
+                    }
+                    let gain = plus(at, arc.gain);
+                    if best[arc.to].is_none_or(|b| gain > b) {
+                        best[arc.to] = Some(gain);
+                        via[arc.to] = id;
+                        if arc.to != sink && !std::mem::replace(&mut waiting[arc.to], true) {
+                            queue.push_back(arc.to);
+                        }
+                    }
+                }
+            }
+            let Some(gain) = best[sink].filter(|g| *g > [0; 3]) else {
+                work::add(1, steps);
+                return total;
+            };
+            let mut path = vec![];
+            let mut node = sink;
+            while node != source {
+                path.push(via[node]);
+                node = self.arcs[via[node]].from;
+            }
+            let units = path.iter().map(|id| self.arcs[*id].room).min().unwrap_or(0);
+            for id in path {
+                self.arcs[id].room -= units;
+                self.arcs[id ^ 1].room += units;
+            }
+            total = plus(total, gain.map(|g| g * units as i64));
+        }
+    }
+}
+
+/// Some alike creatures. Without `counted`, the case already reserved them
+/// room under the limit on creatures.
+struct Supply {
+    count: usize,
+    most: usize,
+    wants: i64,
+    counted: bool,
+}
+
+/// Some alike candidates that a case holds between these counts. One that
+/// must be chosen (`least` above 0) always earns `wants`.
+#[derive(Clone)]
+struct Part {
+    count: usize,
+    least: usize,
+    most: usize,
+    wants: i64,
+    group: Option<usize>,
+}
+
+struct Routed {
+    score: i64,
+    /// By supply and part.
+    units: Vec<Vec<usize>>,
+    /// Creatures counted as declared, by supply.
+    declared: Vec<usize>,
+}
+
+impl Board<'_> {
+    /// The best flow for one case, or none when it can't hold.
+    fn route(
+        &self,
+        supplies: &[Supply],
+        parts: &[Part],
+        worth: impl Fn(usize, usize) -> Option<Gain>,
+        company: usize,
+        room: usize,
+    ) -> Option<Routed> {
+        let any: usize = supplies.iter().map(|s| s.count * s.most).sum();
+        let mut flow = Flow::default();
+        let [source, sink, all, counted, root] = std::array::from_fn(|_| flow.node());
+        flow.arc(source, all, company, [1, 0, 0]);
+        flow.arc(source, all, any, [0; 3]);
+        flow.arc(all, counted, room, [0; 3]);
+        flow.first(root, sink, 1, any, self.total_wants);
+        let groups: Vec<usize> = self.groups.iter().map(|_| flow.node()).collect();
+        for (group, &node) in self.groups.iter().zip(&groups) {
+            let to = group.parent.map_or(root, |p| groups[p]);
+            flow.first(node, to, 1, group.most, group.wants);
+        }
+        let mut needed = company as i64;
+        let mut score = 0;
+        let ends: Vec<usize> = (parts.iter())
+            .map(|part| {
+                let node = flow.node();
+                let to = part.group.map_or(root, |g| groups[g]);
+                let least = part.count * part.least;
+                if least > 0 {
+                    needed += least as i64;
+                    score += part.count as i64 * part.wants;
+                    flow.arc(node, to, least, [1, 0, 0]);
+                    flow.arc(node, to, part.count * part.most - least, [0; 3]);
+                } else {
+                    flow.first(node, to, part.count, part.count * part.most, part.wants);
+                }
+                node
+            })
+            .collect();
+        let mut declared = vec![];
+        let mut pairs = vec![];
+        for (i, s) in supplies.iter().enumerate() {
+            let node = flow.node();
+            let from = if s.counted { counted } else { all };
+            declared.push(flow.arc(from, node, s.count, [0, s.wants, 0]));
+            flow.arc(source, node, s.count * (s.most - 1), [0; 3]);
+            pairs.push(
+                (ends.iter().zip(parts).enumerate())
+                    .map(|(j, (&end, part))| {
+                        worth(i, j).map(|gain| flow.arc(node, end, s.count * part.count, gain))
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let gain = flow.fill(source, sink);
+        (gain[0] == needed).then(|| Routed {
+            score: score + gain[1],
+            units: (pairs.iter())
+                .map(|row| {
+                    row.iter()
+                        .map(|arc| arc.map_or(0, |a| flow.used(a)))
+                        .collect()
+                })
+                .collect(),
+            declared: declared.into_iter().map(|a| flow.used(a)).collect(),
+        })
+    }
+}
+
+/// Group positions by key, in order of first appearance.
+fn kinds<K: Ord>(items: impl Iterator<Item = usize>, key: impl Fn(usize) -> K) -> Vec<Vec<usize>> {
+    let mut order = BTreeMap::new();
+    let mut kinds: Vec<Vec<usize>> = vec![];
+    for item in items {
+        let at = *order.entry(key(item)).or_insert_with(|| {
+            kinds.push(vec![]);
+            kinds.len() - 1
+        });
+        kinds[at].push(item);
+    }
+    kinds
+}
+
+/// One combination of the rules a flow can't state, by kind.
+#[derive(Clone)]
+struct Case {
+    /// Creatures declared at least; those needing more company stay home.
+    company: usize,
+    /// How each kind of candidate is met; none until a flow breaks its rule.
+    ends: Vec<Option<Vec<Part>>>,
+    /// How many of a kind that can block several do block.
+    rows: Vec<Option<usize>>,
+}
+
+struct Search<'a> {
+    board: &'a Board<'a>,
+    rows: Vec<Vec<usize>>,
+    ends: Vec<Vec<usize>>,
+    best: i64,
+    plan: Option<Case>,
+}
+
+/// A solved case: the kinds and how each is used.
+struct Plan {
+    rows: Vec<Vec<usize>>,
+    ends: Vec<Vec<usize>>,
+    case: Case,
+}
+
+/// Every row and candidate settled: what `realize` fills.
+struct Spec {
+    company: usize,
+    /// Rows that may be declared, and whether the case reserved them room.
+    rows: Vec<Option<bool>>,
+    ends: Vec<Option<Part>>,
+}
+
+impl Board<'_> {
+    /// The best case scoring above `floor`.
+    fn best_above(&self, floor: i64) -> Option<Plan> {
+        let problem = self.problem;
+        let wanted = |c: usize| self.ends[c].wants > 0 || !self.ends[c].exactly.is_empty();
+        if floor >= 0
+            && self.total_wants == 0
+            && problem.rows.iter().all(|r| r.wants == 0)
+            && self.groups.iter().all(|g| g.wants == 0)
+            && !(0..self.ends.len()).any(wanted)
+            && self.worth.iter().flatten().flatten().all(|w| *w == 0)
+        {
+            return None;
+        }
+        let rows = kinds((0..self.worth.len()).filter(|r| self.most[*r] > 0), |r| {
+            let row = &problem.rows[r];
+            (self.most[r], row.wants, row.others, &self.worth[r])
+        });
+        let ends = kinds(0..self.ends.len(), |c| {
+            let column: Vec<_> = rows.iter().map(|kind| self.worth[kind[0]][c]).collect();
+            (&self.ends[c], column)
+        });
+        let companies: BTreeSet<u32> = (rows.iter())
+            .map(|kind| problem.rows[kind[0]].others)
+            .chain([0])
+            .collect();
+        let mut search = Search {
+            board: self,
+            rows,
+            ends,
+            best: floor,
+            plan: None,
+        };
+        for others in companies {
+            let company = if others == 0 { 0 } else { others as usize + 1 };
+            let case = Case {
+                company,
+                ends: (0..search.ends.len())
+                    .map(|j| search.start(j, company))
+                    .collect(),
+                rows: vec![None; search.rows.len()],
+            };
+            search.explore(case);
+        }
+        search.plan.map(|case| Plan {
+            rows: search.rows,
+            ends: search.ends,
+            case,
+        })
+    }
+}
+
+impl Search<'_> {
+    fn end(&self, j: usize) -> &End {
+        &self.board.ends[self.ends[j][0]]
+    }
+
+    fn worth(&self, i: usize, j: usize) -> Option<i64> {
+        self.board.worth[self.rows[i][0]][self.ends[j][0]]
+    }
+
+    fn joins(&self, i: usize, company: usize) -> bool {
+        let others = self.board.problem.rows[self.rows[i][0]].others as usize;
+        others == 0 || others < company
+    }
+
+    /// Whether some requirement names this kind, beside exact counts.
+    fn wanted(&self, j: usize) -> bool {
+        self.end(j).wants > 0 || (0..self.rows.len()).any(|i| self.worth(i, j) > Some(0))
+    }
+
+    /// Whether choosing this kind could obey a rule that names no candidate of
+    /// it: "blocks if able", or keeping another creature company.
+    fn absorbs(&self, j: usize, company: usize) -> bool {
+        let board = self.board;
+        let mut group = self.end(j).group;
+        while let Some(g) = group {
+            if board.groups[g].wants > 0 {
+                return true;
+            }
+            group = board.groups[g].parent;
+        }
+        company > 0
+            || board.total_wants > 0
+            || (0..self.rows.len()).any(|i| {
+                self.worth(i, j).is_some() && board.problem.rows[self.rows[i][0]].wants > 0
+            })
+    }
+
+    fn part(&self, j: usize, count: usize, least: usize, most: usize, wants: i64) -> Part {
+        Part {
+            count,
+            least,
+            most,
+            wants,
+            group: self.end(j).group,
+        }
+    }
+
+    /// A kind no flow can break, or that nothing asks for, is settled at once.
+    fn start(&self, j: usize, company: usize) -> Option<Vec<Part>> {
+        let end = self.end(j);
+        if end.least > end.most {
+            return Some(vec![]);
+        }
+        if !end.exactly.is_empty() {
+            return None;
+        }
+        if end.least < 2 {
+            return Some(vec![self.part(
+                j,
+                self.ends[j].len(),
+                0,
+                end.most,
+                end.wants,
+            )]);
+        }
+        (!self.wanted(j) && !self.absorbs(j, company)).then(Vec::new)
+    }
+
+    /// Every way to divide a kind between met exactly, chosen and left alone.
+    fn splits(&self, j: usize, company: usize) -> Vec<Vec<Part>> {
+        let end = self.end(j);
+        let mut splits = vec![(self.ends[j].len(), vec![])];
+        for (wants, count) in &end.exactly {
+            splits = (splits.into_iter())
+                .flat_map(|(left, parts)| {
+                    (0..=left).rev().map(move |n| {
+                        let mut parts = parts.clone();
+                        if n > 0 {
+                            parts.push(self.part(j, n, *count, *count, end.wants + wants));
+                        }
+                        (left - n, parts)
+                    })
+                })
+                .collect();
+        }
+        (splits.into_iter())
+            .flat_map(|(left, parts)| {
+                let least = if end.least < 2 { 0 } else { end.least };
+                let counts = if least == 0 {
+                    left..=left
+                } else if self.wanted(j) {
+                    0..=left
+                } else if !self.absorbs(j, company) {
+                    0..=0
+                } else if end.most < self.board.problem.rows.len() {
+                    0..=left
+                } else {
+                    // One of them can take every blocker of the others.
+                    0..=left.min(1)
+                };
+                counts.rev().map(move |n| {
+                    let mut parts = parts.clone();
+                    if n > 0 {
+                        parts.push(self.part(j, n, least, end.most, end.wants));
+                    }
+                    parts
+                })
+            })
+            .collect()
+    }
+
+    /// The division a flow without this kind's rule already obeys.
+    fn settled(&self, j: usize, units: &[usize], counts: &[usize]) -> Option<Vec<Part>> {
+        let end = self.end(j);
+        let all = self.ends[j].len();
+        let sum: usize = units.iter().sum();
+        if sum == 0 {
+            return Some(vec![]);
+        }
+        if let Some((wants, count)) = end.exactly.first() {
+            return (sum == count * all)
+                .then(|| vec![self.part(j, all, *count, *count, end.wants + wants)]);
+        }
+        (1..=all)
+            .rev()
+            .find(|&n| {
+                (n * end.least..=n * end.most).contains(&sum)
+                    && units.iter().zip(counts).all(|(u, count)| *u <= count * n)
+                    && (end.wants == 0 || n == sum.min(all))
+            })
+            .map(|n| vec![self.part(j, n, end.least, end.most, end.wants)])
+    }
+
+    fn explore(&mut self, case: Case) {
+        let board = self.board;
+        let open: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| self.joins(i, case.company))
+            .collect();
+        // Creatures that block one attacker each count as they flow.
+        let limited = open.iter().map(|i| self.rows[*i].len()).sum::<usize>() > board.total;
+        let reserved: usize = case.rows.iter().flatten().sum();
+        let supplies: Vec<Supply> = (open.iter())
+            .map(|&i| {
+                let row = self.rows[i][0];
+                Supply {
+                    count: case.rows[i].unwrap_or(self.rows[i].len()),
+                    most: board.most[row],
+                    wants: i64::from(board.problem.rows[row].wants),
+                    counted: case.rows[i].is_none(),
+                }
+            })
+            .collect();
+        let mut of = vec![];
+        let mut parts = vec![];
+        for (j, decided) in case.ends.iter().enumerate() {
+            let end = self.end(j);
+            // Without its rule, a kind earns the most it ever could.
+            let exact = end.exactly.first().map_or(0, |e| e.0);
+            let loose = || vec![self.part(j, self.ends[j].len(), 0, end.most, end.wants + exact)];
+            for part in decided.clone().unwrap_or_else(loose) {
+                of.push(j);
+                parts.push(part);
+            }
+        }
+        let gain = |i: usize, p: usize| self.worth(open[i], of[p]).map(|w| [0, w, 0]);
+        let Some(routed) = board.route(
+            &supplies,
+            &parts,
+            gain,
+            case.company,
+            board.total - reserved,
+        ) else {
+            return;
+        };
+        if routed.score <= self.best {
+            return;
+        }
+        let counts: Vec<usize> = supplies.iter().map(|s| s.count).collect();
+        let mut solved = case.clone();
+        for p in 0..parts.len() {
+            let j = of[p];
+            if case.ends[j].is_some() {
+                continue;
+            }
+            let units: Vec<usize> = routed.units.iter().map(|row| row[p]).collect();
+            let Some(settled) = self.settled(j, &units, &counts) else {
+                for split in self.splits(j, case.company) {
+                    let mut next = case.clone();
+                    next.ends[j] = Some(split);
+                    self.explore(next);
+                }
+                return;
+            };
+            parts[p].count = settled.first().map_or(1, |part| part.count);
+            solved.ends[j] = Some(settled);
+        }
+        if limited && !self.fits(&case, &mut solved, &open, &supplies, &parts, &routed) {
+            // Creatures that block several count once: fix how many block.
+            let i = (open.iter().copied().zip(&supplies))
+                .find(|(i, s)| s.most > 1 && case.rows[*i].is_none())
+                .expect("only an undecided kind can miscount")
+                .0;
+            for count in (0..=self.rows[i].len().min(board.total - reserved)).rev() {
+                let mut next = case.clone();
+                next.rows[i] = Some(count);
+                self.explore(next);
+            }
+            return;
+        }
+        self.best = routed.score;
+        self.plan = Some(solved);
+    }
+
+    /// Whether few enough creatures can carry this flow under the limit on
+    /// creatures; if so, `solved` says how many of each kind.
+    fn fits(
+        &self,
+        case: &Case,
+        solved: &mut Case,
+        open: &[usize],
+        supplies: &[Supply],
+        parts: &[Part],
+        routed: &Routed,
+    ) -> bool {
+        let mut held = 0;
+        let mut declared = 0;
+        for (s, (&i, supply)) in open.iter().zip(supplies).enumerate() {
+            let units: usize = routed.units[s].iter().sum();
+            let count = if supply.most == 1 {
+                units
+            } else if let Some(count) = case.rows[i] {
+                count
+            } else {
+                let wanted = if supply.wants > 0 {
+                    routed.declared[s]
+                } else {
+                    0
+                };
+                let shares = routed.units[s].iter().zip(parts);
+                let count = (shares.map(|(u, part)| u.div_ceil(part.count)))
+                    .fold(units.div_ceil(supply.most).max(wanted), usize::max);
+                solved.rows[i] = Some(count);
+                count
+            };
+            held += count;
+            declared += count.min(units);
+        }
+        // Let more of a kind share its blocks until there is company enough.
+        for (s, (&i, supply)) in open.iter().zip(supplies).enumerate() {
+            if let (None, Some(count)) = (case.rows[i], &mut solved.rows[i]) {
+                let units: usize = routed.units[s].iter().sum();
+                let more = (case.company.saturating_sub(declared))
+                    .min(units.min(supply.count).saturating_sub(*count));
+                *count += more;
+                held += more;
+                declared += more;
+            }
+        }
+        held <= self.board.total && declared >= case.company
+    }
+}
+
+impl Board<'_> {
+    /// Settle each row and candidate the way the draft uses them.
+    fn drafted(&self) -> Spec {
+        let chosen = self.chosen(&self.picks);
+        let declared: Vec<usize> = (0..self.picks.len())
+            .filter(|r| !self.picks[*r].is_empty())
+            .collect();
+        let company = (declared.iter())
+            .map(|r| self.problem.rows[*r].others as usize)
+            .filter(|others| (1..declared.len()).contains(others))
+            .max()
+            .map_or(0, |others| others + 1);
+        let several = (declared.iter().copied()).filter(|r| self.most[*r] > 1);
+        let blocking: BTreeSet<usize> = several.take(self.total).collect();
+        Spec {
+            company,
+            rows: self.spec_rows(company, |r| blocking.contains(&r)),
+            ends: (self.ends.iter().zip(&chosen))
+                .map(|(end, &n)| {
+                    let exact = end.exactly.iter().find(|(_, count)| *count == n);
+                    let (least, most) = match exact {
+                        Some(_) => (n, n),
+                        None if end.least < 2 => (0, end.most),
+                        None if (end.least..=end.most).contains(&n) => (end.least, end.most),
+                        None => return None,
+                    };
+                    Some(Part {
+                        count: 1,
+                        least,
+                        most,
+                        wants: end.wants + exact.map_or(0, |e| e.0),
+                        group: end.group,
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    /// Settle a solved case on the rows and candidates the draft uses most.
+    fn planned(&self, plan: &Plan) -> Spec {
+        let chosen = self.chosen(&self.picks);
+        let mut blocking = BTreeSet::new();
+        for (kind, count) in plan.rows.iter().zip(&plan.case.rows) {
+            let mut kind = kind.clone();
+            kind.sort_by_key(|r| self.picks[*r].is_empty());
+            blocking.extend(kind.into_iter().take(count.unwrap_or(0)));
+        }
+        let mut ends = vec![None; self.ends.len()];
+        for (kind, parts) in plan.ends.iter().zip(&plan.case.ends) {
+            let mut left = kind.clone();
+            for part in parts.iter().flatten() {
+                // Exact counts take the nearest candidates, others the most chosen.
+                let exact = part.least > 0 && part.least == part.most;
+                let far = |c: &usize| {
+                    if exact {
+                        chosen[*c].abs_diff(part.least)
+                    } else {
+                        self.picks.len() - chosen[*c]
+                    }
+                };
+                left.sort_by_key(far);
+                for c in left.drain(..part.count) {
+                    ends[c] = Some(Part {
+                        count: 1,
+                        ..part.clone()
+                    });
+                }
+            }
+        }
+        Spec {
+            company: plan.case.company,
+            rows: self.spec_rows(plan.case.company, |r| blocking.contains(&r)),
+            ends,
+        }
+    }
+
+    fn spec_rows(&self, company: usize, blocking: impl Fn(usize) -> bool) -> Vec<Option<bool>> {
+        let others = |r: usize| self.problem.rows[r].others as usize;
+        let joins = |r: usize| self.most[r] > 0 && (others(r) == 0 || others(r) < company);
+        let limited = (0..self.most.len()).filter(|r| joins(*r)).count() > self.total;
+        (0..self.most.len())
+            .map(|r| {
+                let several = limited && self.most[r] > 1;
+                (joins(r) && (!several || blocking(r))).then_some(several)
+            })
+            .collect()
+    }
+
+    /// The best declaration of a settled case that keeps the most of the
+    /// draft, with what the flow counts it for.
+    fn realize(&self, spec: &Spec) -> Option<(i64, Vec<Vec<usize>>)> {
+        let problem = self.problem;
+        let open = (0..spec.rows.len()).filter(|r| spec.rows[*r].is_some());
+        let rows = kinds(open, |r| {
+            let mut kept = self.picks[r].clone();
+            kept.sort_unstable();
+            let row = &problem.rows[r];
+            (self.most[r], row.wants, spec.rows[r], &self.worth[r], kept)
+        });
+        let keeps = |kind: &Vec<usize>, c: usize| self.picks[kind[0]].contains(&c);
+        let ends = kinds(
+            (0..spec.ends.len()).filter(|c| spec.ends[*c].is_some()),
+            |c| {
+                let column: Vec<_> = (rows.iter())
+                    .map(|kind| (self.worth[kind[0]][c], keeps(kind, c)))
+                    .collect();
+                let part = spec.ends[c]
+                    .as_ref()
+                    .map(|p| (p.least, p.most, p.wants, p.group));
+                (part, column)
+            },
+        );
+        let supplies: Vec<Supply> = (rows.iter())
+            .map(|kind| Supply {
+                count: kind.len(),
+                most: self.most[kind[0]],
+                wants: i64::from(problem.rows[kind[0]].wants),
+                counted: spec.rows[kind[0]] == Some(false),
+            })
+            .collect();
+        let parts: Vec<Part> = (ends.iter())
+            .filter_map(|kind| {
+                let part = spec.ends[kind[0]].clone()?;
+                Some(Part {
+                    count: kind.len(),
+                    ..part
+                })
+            })
+            .collect();
+        let held = (supplies.iter().filter(|s| !s.counted))
+            .map(|s| s.count)
+            .sum::<usize>();
+        let worth = |i: usize, j: usize| {
+            let (row, c) = (&rows[i], ends[j][0]);
+            self.worth[row[0]][c].map(|w| [0, w, i64::from(keeps(row, c))])
+        };
+        let room = self.total.saturating_sub(held);
+        let routed = self.route(&supplies, &parts, worth, spec.company, room)?;
+        Some((routed.score, self.deal(&rows, &ends, &routed.units)))
+    }
+
+    /// Turn units between kinds into picks. Dealing a kind's units round its
+    /// candidates gives each an even share, at most one from each creature;
+    /// dealing them round its creatures then never repeats a pick.
+    fn deal(
+        &self,
+        rows: &[Vec<usize>],
+        ends: &[Vec<usize>],
+        units: &[Vec<usize>],
+    ) -> Vec<Vec<usize>> {
+        let mut shares = vec![vec![0; self.candidates.len()]; rows.len()];
+        for (j, kind) in ends.iter().enumerate() {
+            let mut turn = kind.iter().cycle();
+            for (row, share) in units.iter().zip(&mut shares) {
+                for c in turn.by_ref().take(row[j]) {
+                    share[*c] += 1;
+                }
+            }
+        }
+        let mut picks = vec![vec![]; self.picks.len()];
+        for (kind, share) in rows.iter().zip(shares) {
+            let mut turn = kind.iter().cycle();
+            for (c, count) in share.into_iter().enumerate() {
+                for r in turn.by_ref().take(count) {
+                    picks[*r].push(c);
+                }
+            }
+        }
+        picks
+    }
+}
+
+/// Flows run and arcs looked at, so a test can hold the solver to its bound.
+pub mod work {
+    #[cfg(feature = "test-intents")]
+    thread_local! {
+        static DONE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+    #[cfg(feature = "test-intents")]
+    pub(super) fn add(flows: usize, steps: usize) {
+        DONE.with(|d| d.set((d.get().0 + flows, d.get().1 + steps)));
+    }
+    #[cfg(not(feature = "test-intents"))]
+    pub(super) fn add(_: usize, _: usize) {}
+    /// The flows and steps since the last call.
+    #[cfg(feature = "test-intents")]
+    pub fn take() -> (usize, usize) {
+        DONE.with(std::cell::Cell::take)
+    }
+}

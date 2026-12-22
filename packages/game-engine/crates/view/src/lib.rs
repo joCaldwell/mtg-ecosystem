@@ -21,6 +21,7 @@ mod intent;
 #[cfg(feature = "test-intents")]
 pub use intent::TestRulesSpace;
 mod assignment;
+pub mod declare;
 pub use assignment::{free_assignment, maximum_weight};
 mod pick_search;
 pub use pick_search::{first_legal_pick, pick_feasible, pick_permits};

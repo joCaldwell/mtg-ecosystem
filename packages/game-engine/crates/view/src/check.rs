@@ -31,6 +31,9 @@ impl<S: Space> Shape<S> {
             (Self::Pick { slots, rules }, Answer::Pick { picks }) => {
                 check_picks(slots, rules, picks)
             }
+            (Self::Declare(problem), Answer::Pick { picks }) => {
+                crate::declare::check(problem, picks)
+            }
             (Self::Order { items, min, max }, Answer::Order { order }) => {
                 if within(order.len(), *min, *max)
                     && order.iter().all(|i| items.contains(i))
