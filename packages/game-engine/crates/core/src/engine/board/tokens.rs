@@ -40,7 +40,7 @@ impl LoadedBoard {
 /// maker a token's recipe comes from.
 pub(super) fn catalog_ids<'a>(board: &'a BoardStart, lookup: &Lookup<'_>) -> BTreeSet<&'a str> {
     let mut ids = board.oracle_ids();
-    ids.extend(tokens(board).filter_map(|(_, token)| find(token, lookup).ok()?.maker));
+    ids.extend(tokens(board).filter_map(|(_, _, token)| find(token, lookup).ok()?.maker));
     ids
 }
 
@@ -50,11 +50,11 @@ pub(super) fn loaded(
     lookup: &Lookup<'_>,
 ) -> Result<Vec<(BoardHandle, CardId, LoadedToken)>, String> {
     let rows = tokens(board).zip(TOKEN_ID_START..);
-    rows.map(|((permanent, token), id)| {
+    rows.map(|((permanent, part, token), id)| {
         let found = find(token, lookup).map_err(|code| format!("board token: {code:?}"))?;
         let card = CardId(id);
         let loaded = LoadedToken {
-            owner: permanent.owner,
+            owner: part.owner,
             controller: permanent.controller,
             identity: TokenIdentity {
                 source: ObjectId {
@@ -69,14 +69,19 @@ pub(super) fn loaded(
             },
             maker: found.maker.map(str::to_owned),
         };
-        Ok((permanent.handle.clone(), card, loaded))
+        Ok((part.handle.clone(), card, loaded))
     })
     .collect()
 }
 
-fn tokens(board: &BoardStart) -> impl Iterator<Item = (&BoardPermanent, &BoardToken)> {
-    board.battlefield.iter().filter_map(|p| match &p.kind {
-        BoardPermanentKind::Token(token) => Some((p, &**token)),
+/// Each token, with the permanent it is or is part of.
+fn tokens(board: &BoardStart) -> impl Iterator<Item = (&BoardPermanent, Part<'_>, &BoardToken)> {
+    let parts = board
+        .battlefield
+        .iter()
+        .flat_map(|p| p.parts().map(move |part| (p, part)));
+    parts.filter_map(|(permanent, part)| match part.kind {
+        BoardPermanentKind::Token(token) => Some((permanent, part, &**token)),
         _ => None,
     })
 }

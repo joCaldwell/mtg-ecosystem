@@ -16,8 +16,13 @@ impl Object {
 
     /// CR 731.2e: the component that is face down, on top or covered.
     pub(super) fn face_down_component(&self) -> Option<ObjectId> {
-        let covered = self.copy.as_ref().is_some_and(CopiedValues::is_covered);
-        (self.face_down.is_some() || covered).then_some(self.id)
+        self.component_face_down().map(|_| self.id)
+    }
+
+    /// CR 731.2e: how that component is face down.
+    pub(super) fn component_face_down(&self) -> Option<FaceDown> {
+        let covered = || self.copy.as_ref().and_then(CopiedValues::covered);
+        self.face_down.or_else(covered)
     }
 }
 
@@ -216,37 +221,23 @@ fn merge_place_step(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String> 
     Ok(txn.complete_spell_resolution(id, true)?)
 }
 
-/// CR 731.2b-c, 702.140c: the spell's row goes; the permanent stays the
-/// object it was, with one more component.
-pub(super) fn apply(
+/// CR 731.2: `part` becomes one more component of the permanent `object`,
+/// and its own row goes. Nothing is recorded as having happened.
+pub(super) fn join(
     txn: &mut RulesTxn,
     object: ObjectId,
-    spell: ObjectId,
+    part: ObjectId,
     over: bool,
-    movement: MoveContext<'_>,
-) -> Result<EventFacts, String> {
-    let host = txn.current(object)?.clone();
-    let stack = movement
-        .completing_spell
-        .ok_or("a merge outside its spell's resolution")?;
-    let entry = txn.entry(stack)?;
-    if !host.present_on_battlefield()
-        || txn.current(spell)?.zone != Zone::Stack
-        || entry.source != Some(spell)
-        || entry.targets != [object]
-        || txn.program_for(entry)?.resolution != SpellResolution::Merge
-    {
-        return Err("a merge needs its resolving spell and target".into());
-    }
-    let timestamp = txn.allocate_timestamp(movement.prior)?;
+    prior: Option<&RulesTxn>,
+) -> Result<(), String> {
+    let timestamp = txn.allocate_timestamp(prior)?;
+    let host = txn.current(object)?;
     // CR 731.2e: a face-up component on top turns the permanent face up,
     // which is not turning it face up; what it covers stays face down.
     let covered = host.face_down.filter(|_| over);
-    let copy = copiable_identity::merge_values(txn, &host, spell, over, covered, timestamp)?;
-    txn.retain_source_lki(spell, false)?;
-    txn.remove_object_bound_effects(spell);
+    let copy = copiable_identity::merge_values(txn, host, part, over, covered, timestamp)?;
     let rules = txn.rules_mut();
-    rules.objects.remove(&spell.card);
+    rules.objects.remove(&part.card);
     let row = rules
         .objects
         .get_mut(&object.card)
@@ -259,7 +250,35 @@ pub(super) fn apply(
         row.merged.push(object);
     }
     let place = if over { 0 } else { row.merged.len() };
-    row.merged.insert(place, spell);
+    row.merged.insert(place, part);
+    Ok(())
+}
+
+/// CR 731.2b-c, 702.140c: the spell's row goes; the permanent stays the
+/// object it was, with one more component.
+pub(super) fn apply(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    spell: ObjectId,
+    over: bool,
+    movement: MoveContext<'_>,
+) -> Result<EventFacts, String> {
+    let host = txn.current(object)?;
+    let stack = movement
+        .completing_spell
+        .ok_or("a merge outside its spell's resolution")?;
+    let entry = txn.entry(stack)?;
+    if !host.present_on_battlefield()
+        || txn.current(spell)?.zone != Zone::Stack
+        || entry.source != Some(spell)
+        || entry.targets != [object]
+        || txn.program_for(entry)?.resolution != SpellResolution::Merge
+    {
+        return Err("a merge needs its resolving spell and target".into());
+    }
+    txn.retain_source_lki(spell, false)?;
+    txn.remove_object_bound_effects(spell);
+    join(txn, object, spell, over, movement.prior)?;
     // CR 400.7a, 702.140f: what changed the spell goes on changing what it
     // became part of.
     txn.carry_spell_changes(spell, object)?;

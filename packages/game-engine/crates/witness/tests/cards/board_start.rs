@@ -27,6 +27,8 @@ const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+const FIRESINGER: &str = record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 const TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
@@ -105,6 +107,7 @@ fn sent(built: Board) -> BoardStart {
         ring_bearer: false,
         remembered: None,
         nothing_chosen: false,
+        merged: vec![],
         unexplained: vec![],
     });
     BoardStart {
@@ -159,6 +162,18 @@ fn add_token(
     (1 << 31) + u32::try_from(nth).unwrap()
 }
 
+/// Put the battlefield's last permanent under the one at `top`.
+fn cover(board: &mut BoardStart, top: usize) {
+    let under = board.battlefield.pop().unwrap();
+    board.battlefield[top].merged.push(BoardComponent {
+        handle: under.handle,
+        kind: under.kind,
+        owner: under.owner,
+        back_face: under.back_face,
+        face_down: under.face_down,
+    });
+}
+
 /// Admit `board` with the cards of `from` it needs.
 fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionError> {
     let cards = board_catalog(from, board).unwrap();
@@ -199,15 +214,19 @@ fn dropped(at: BoardSubject, source: Option<&str>, kind: DropKind) -> BoardDrop 
 /// The id of `seat`'s only card called `name`.
 #[track_caller]
 fn id(game: &Game, cards: &Catalog, seat: u8, name: &str) -> u32 {
-    let wanted = oracle_id(cards, name);
-    let owned = game
-        .config()
-        .cards
-        .iter()
-        .filter(|c| c.owner == PlayerId(seat));
-    let found: Vec<_> = owned.filter(|c| c.oracle_id == wanted).collect();
+    let found = ids(game, cards, seat, name);
     assert_eq!(found.len(), 1, "{name}");
-    found[0].id.0
+    found[0]
+}
+
+/// The ids of `seat`'s cards called `name`, one after the other.
+fn ids(game: &Game, cards: &Catalog, seat: u8, name: &str) -> Vec<u32> {
+    let wanted = oracle_id(cards, name);
+    let mut owned = game.config().cards.clone();
+    owned.retain(|c| c.owner == PlayerId(seat) && c.oracle_id == wanted);
+    let mut ids: Vec<_> = owned.iter().map(|c| c.id.0).collect();
+    ids.sort_unstable();
+    ids
 }
 
 #[test]
@@ -764,6 +783,156 @@ fn a_loaded_board_exports_as_it_was_sent() {
     );
 }
 
+/// CR 731.2, 702.140e, 903.3c: a commander under a mutate card.
+#[test]
+fn a_mutated_commander_loads_exports_and_leaves_as_both_cards() {
+    let cards = catalog(&[HERON, ESSENCE_WARDEN, SWIFTFOOT_BOOTS, MURDER]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Dreamtail Heron")
+            .battlefield(2, "Swiftfoot Boots")
+            .battlefield_n(2, "Swamp", 3)
+            .battlefield_n(2, "Forest", 7)
+            .battlefield(2, "Essence Warden")
+            .hand(2, "Grizzly Bears")
+            .hand(2, "Murder")
+            .libraries("Island", 3),
+    );
+    cover(&mut board, 0);
+    let commander = board.battlefield[0].merged[0].handle.clone();
+    player(&mut board, 2).commanders.push(BoardCommander {
+        card: commander,
+        casts: 2.into(),
+        damage: [(PlayerId(3), 4.into())].into(),
+    });
+    let creature = &mut board.battlefield[0];
+    creature.counters = vec![("+1/+1".into(), 1.into())];
+    creature.damage = 2.into();
+    board.battlefield[1].attached_to = host("0");
+
+    let mut g = start(&cards, &board);
+    let out = exported(&g);
+    assert_eq!((out.board, out.dropped), (board, vec![]));
+    let [warden, heron, boots, bears, murder, swamp, forest] = [
+        "Essence Warden",
+        "Dreamtail Heron",
+        "Swiftfoot Boots",
+        "Grizzly Bears",
+        "Murder",
+        "Swamp",
+        "Forest",
+    ]
+    .map(|name| ids(&g, &cards, 2, name)[0]);
+    assert_eq!(under(&g, 0), ["Dreamtail Heron", "Essence Warden"]);
+    let (swamps, forests) = (swamp + 2, forest + 2);
+    let script = format!(
+        "chk hand 2=2; chk pt {warden}=4/5; chk dmg {warden}=2; chk attach {boots}={warden}; chk kw {warden}=Flying,Haste,Hexproof; recover; \
+             cast {bears}; pay {forest},{}; settle; chk life 2=41; cast {murder}; t {warden}; pay {swamp}..={swamps}; choice; order 0,1; choice; restore; flag cmd; settle; \
+             chk zone {heron}=G2; chk zone {warden}=C2; cast {warden}; req; chk cost=4+G; pay {forests}..={}; settle; chk zone {warden}=B",
+        forest + 1,
+        forest + 6,
+    );
+    exec(&mut g, &script);
+    g.checked_recoverable();
+}
+
+/// CR 702.140c, 723.3c, 731.2d-e: what a pile is depends on what is on top,
+/// and a game's own pile loads as a board's does.
+#[test]
+fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
+    let cards = catalog(&[HERON, HERMIT, FIRESINGER]);
+    let built = |under: &str| {
+        let built = Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Dreamtail Heron")
+            .battlefield_n(2, "Island", 5)
+            .battlefield_n(2, "Mountain", 5)
+            .battlefield(2, under)
+            .libraries("Island", 3);
+        sent(built)
+    };
+    let mut morph = built("Thelonite Hermit");
+    morph.battlefield.last_mut().unwrap().face_down = Some(BoardFaceDown::Morph);
+    cover(&mut morph, 0);
+    let g = loaded_as_sent(&cards, &morph);
+    let hermit = id(&g, &cards, 2, "Thelonite Hermit");
+    check(&g, &format!("face_down {hermit}=n; pt {hermit}=3/4"));
+    assert_eq!(under(&g, 2), ["Dreamtail Heron", "Thelonite Hermit"]);
+    assert_eq!(under(&g, 0), ["Dreamtail Heron", "?"]);
+
+    let mut token = built("Grizzly Bears");
+    let spirit = add_token(&mut token, ("Spirit", Color::W), Some(1), "", &[]);
+    token.battlefield.swap(0, 12);
+    cover(&mut token, 0);
+    let out = exported(&start(&cards, &token));
+    assert_eq!(out.dropped, []);
+    let g = loaded_as_sent(&cards, &out.board);
+    check(&g, &format!("tok 2=1; pt {spirit}=1/1; kw {spirit}=Flying"));
+
+    let mut prepared = built("Blazing Firesinger");
+    cover(&mut prepared, 0);
+    prepared.battlefield[0].prepared = true;
+    let g = loaded_as_sent(&cards, &prepared);
+    let singer = id(&g, &cards, 2, "Blazing Firesinger");
+    check(
+        &g,
+        &format!("prepared {singer}=y; zone T0=E; can_cast T0=y"),
+    );
+
+    let covered = prepared.battlefield[0].merged[0].handle.0.clone();
+    let mut owners = prepared.clone();
+    owners.battlefield[0].merged[0].owner = PlayerId(0);
+    let mut cast = prepared;
+    cast.battlefield[0].kind = BoardPermanentKind::Card {
+        oracle_id: oracle_id(&cards, "Grizzly Bears").into(),
+    };
+    for board in [owners, cast] {
+        assert_eq!(refused(&cards, &board), [(card(&covered), CannotMerge)]);
+    }
+
+    let mut g = start(
+        &cards,
+        &sent(
+            Board::from_catalog(cards.clone(), "board")
+                .battlefield(2, "Grizzly Bears")
+                .battlefield_n(2, "Island", 4)
+                .hand(2, "Dreamtail Heron")
+                .libraries("Mountain", 3),
+        ),
+    );
+    let [bears, heron] = ["Grizzly Bears", "Dreamtail Heron"].map(|n| id(&g, &cards, 2, n));
+    let island = ids(&g, &cards, 2, "Island")[0];
+    let script = format!(
+        "cast {heron}; add_cost mutate; t {bears}; pay {island}..={}; choice; inst 1; settle_order",
+        island + 3
+    );
+    exec(&mut g, &script);
+    let out = exported(&g);
+    assert_eq!(out.dropped, []);
+    let again = loaded_as_sent(&cards, &out.board);
+    assert_eq!(under(&g, 0), ["Grizzly Bears", "Dreamtail Heron"]);
+    assert_eq!(under(&g, 0), under(&again, 0));
+}
+
+/// Start `board` and see that it exports as it was sent.
+#[track_caller]
+fn loaded_as_sent(cards: &Catalog, board: &BoardStart) -> Game {
+    let game = start(cards, board);
+    let out = exported(&game);
+    assert_eq!((&out.board, out.dropped), (board, vec![]));
+    game
+}
+
+/// The names `seat` sees of the cards in the one pile, `?` for a hidden one.
+fn under(game: &Game, seat: u8) -> Vec<String> {
+    let view = game.observe_seat(seat).view;
+    let merged = view.objects.iter().filter(|o| !o.merged.is_empty());
+    let [pile] = merged.collect::<Vec<_>>()[..] else {
+        panic!("not one pile");
+    };
+    let names = pile.merged.iter().map(|part| part.name.clone());
+    names.map(|name| name.unwrap_or("?".into())).collect()
+}
+
 /// What `seat` sees of each card outside the libraries, and of each player.
 fn seen(game: &Game, seat: u8) -> Vec<String> {
     let view = game.observe_seat(seat).view;
@@ -814,11 +983,7 @@ fn an_export_names_what_it_leaves_out() {
     let emblem = row(opponent, "Ob Nixilis Reignited", DropKind::Emblem);
     let loyalty = row(card("0"), "Ob Nixilis Reignited", DropKind::UsedThisTurn);
     assert_eq!(used, [emblem.clone(), loyalty]);
-    let lands = |name| {
-        let wanted = oracle_id(&cards, name);
-        let mut lands = g.config().cards.iter().filter(|c| c.oracle_id == wanted);
-        lands.next().unwrap().id.0
-    };
+    let lands = |name| ids(&g, &cards, 2, name)[0];
     let [island, mountain, forest] = ["Island", "Mountain", "Forest"].map(lands);
     let script = format!(
         "to_turn 0; to_turn 2; to Main; play {wave} pay={island}..={} check; play {impulse} pay={mountain}..={} check; cast {growth}; t {bears}; pay {forest}",

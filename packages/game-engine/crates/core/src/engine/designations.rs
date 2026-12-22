@@ -552,7 +552,9 @@ pub(super) fn apply_designation(
             ..
         } if !marks.prepared => {
             marks.prepared = true;
-            tokens::create_prepare_copy(txn, *object)?;
+            if let Some(spell) = tokens::prepare_spell(txn, *object)? {
+                tokens::create_prepare_copy(txn, *object, spell)?;
+            }
         }
         ProposedEvent::DesignateObject {
             designation: ObjectDesignation::Goaded,
