@@ -92,7 +92,7 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
                 && face_down.is_none()
                 && chooser.is_none_or(|p| p == controller)
         }
-        BattlefieldWithEffects { .. } => false,
+        BattlefieldWithEffects { .. } | OwnerLibraryNth { .. } => false,
     };
     whole.then_some(PickRoute::To(to))
 }
@@ -817,8 +817,18 @@ pub(super) fn describe(
         }
         OrderLibraryTop => {
             direction = Some(OrderDirection::TopFirst);
-            commit = Some("Put back");
-            ("Library", format!("Put {n} back · first ends on top"))
+            if let Some(Verb::Move {
+                to: Destination::OwnerLibraryNth { depth },
+                ..
+            }) = node.and_then(Node::verb)
+            {
+                commit = Some("Set order");
+                let place = crate::engine::effects::display::from_top(*depth);
+                ("Library", format!("Put {place} · top first"))
+            } else {
+                commit = Some("Put back");
+                ("Library", format!("Put {n} back · first ends on top"))
+            }
         }
         OrderLibraryBottom => {
             direction = Some(OrderDirection::BottomGroupTopFirst);
