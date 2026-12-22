@@ -30,7 +30,7 @@ The same command answers `operation: "check_board"` for a hand-built board (Rust
 
 - [`protocol::ROUTES`](../packages/game-server/src/protocol.rs) defines protocol routes.
 - The acting seat receives its `Decision` inside its `Observation`.
-- `GET /v1/matches/{id}/board` answers the operator capability alone, never a seat: it exports a one-person board match whole (Rust `BoardExport`) or says why not now, and changes nothing. A rule fault leaves such a match's last main-phase board in its worker directory as owner-only `kept-board.json`; the coordinator reads that, whether or not the host runs. When any match's worker halts, it appends the reason to owner-only `halt-reason.txt` in that directory; it can show hidden cards and is never logged or served.
+- `GET /v1/matches/{id}/board` answers the operator capability alone, never a seat: it exports a one-person board match whole (Rust `BoardExport`) or says why not now, and changes nothing. A rule fault leaves such a match's last main-phase board in its worker directory as owner-only `kept-board.json`; the coordinator reads that, whether or not the host runs. When any match's worker halts on an error or panic, it appends the reason to owner-only `halt-reason.txt` in that directory; it can show hidden cards and is never logged or served.
 - Callers never choose a seat; authorization alone binds viewer identity.
 - Transport counters and core quantities encode as exact decimal strings.
 - Each authenticated seat has a private revisioned stream: ≤64 entries per page, ≤20 s long poll.

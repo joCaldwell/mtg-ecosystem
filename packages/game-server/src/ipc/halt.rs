@@ -1,5 +1,7 @@
 //! Why a worker halted, kept only in its match's private worker folder. A
-//! reason can name hidden cards: it never enters a reply, HTTP, stdout or stderr.
+//! reason can name hidden cards, so it never enters a reply, HTTP or stdout. An
+//! `Err` from `run_child` and a panic still print to the worker's own stderr,
+//! which `process.rs` must therefore keep closed.
 use super::{WorkerErrorCode, WorkerReply};
 use std::{
     fs::OpenOptions,
