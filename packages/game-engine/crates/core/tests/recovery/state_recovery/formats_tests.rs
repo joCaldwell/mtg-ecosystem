@@ -538,7 +538,7 @@ fn suspended_cast_order() -> Game {
 
 fn stack_target_and_shields() -> Game {
     let mut cat = W.get().clone();
-    let i0 = r#"[{"node":{"do":{"rule":{"event":"destruction","what":{"object":{"ref":"target","slot":0},"set":"one"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#;
+    let i0 = r#"[{"node":{"do":{"replacement":{"change":{"instead":"regenerate"},"event":{"event":"destroy","object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"}},"uses":{"uses":"next"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#;
     let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
     let sp = [
         ("Unsummon", TargetDomain::BattlefieldPermanent, i0),
@@ -667,9 +667,9 @@ fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() 
 
 fn installed_move_replacement_shape(nested: bool) -> Game {
     let raw = if nested {
-        r#"[{"node":{"if":{"condition":{"cond":"satisfies","filter":[{"atom":"type","kind":"artifact"}],"object":{"ref":"target","slot":0}},"then":{"do":{"rule":{"affects":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"event":"move","from":{"zone":"battlefield"},"instead":{"to":"exile"},"to":{"zone":"graveyards"}},"until":"end_of_turn","verb":"install_replacement"}}}},"op":"kernel","source_block":0}]"#
+        r#"[{"node":{"if":{"condition":{"cond":"satisfies","filter":[{"atom":"type","kind":"artifact"}],"object":{"ref":"target","slot":0}},"then":{"do":{"replacement":{"change":{"instead":"destination","to":{"to":"exile"}},"event":{"event":"move","from":{"zone":"battlefield"},"object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"to":{"zone":"graveyards"}}},"until":"end_of_turn","verb":"install_replacement"}}}},"op":"kernel","source_block":0}]"#
     } else {
-        r#"[{"node":{"do":{"rule":{"affects":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"event":"move","from":{"zone":"battlefield"},"instead":{"to":"exile"},"to":{"zone":"graveyards"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
+        r#"[{"node":{"do":{"replacement":{"change":{"instead":"destination","to":{"to":"exile"}},"event":{"event":"move","from":{"zone":"battlefield"},"object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"to":{"zone":"graveyards"}}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
     };
     let cat = edit_sp(W, "Unsummon", |p| {
         (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
@@ -1277,13 +1277,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // Turn draw + damage step + member damage step + source grouped damage
-    let td_sa = r#"{"effect":{"rule":{"rule":{"change":{"amount":"1","operation":"add"},"event":{"event":"draw_cards","max_hand_size":1},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
-    let mut draws = add_sa(B, "Grizzly Bears", td_sa);
-    patch_def(&mut draws, "Grizzly Bears", |d| {
-        d.static_abilities.push(j(
-        r#"{"effect":{"rule":{"rule":{"change":{"factor":"2","operation":"multiply"},"event":{"event":"draw_card","except_first_in_draw_step":false},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#,
-    ))
-    });
+    let td_sa = r#"{"effect":{"rule":{"rule":{"replacement":{"change":{"change":{"factor":"2","operation":"multiply"},"instead":"amount"},"event":{"event":"draw_card","except_first_in_draw_step":false}},"rule":"replacement"}}},"functioning_zone":"battlefield"}"#;
+    let draws = add_sa(B, "Grizzly Bears", td_sa);
     let p = step_p(
         draws,
         TurnStep::Upkeep,
@@ -1292,7 +1287,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     );
     let mut g = Game::with_trace(p, TraceMode::Detailed);
     for _ in 0..64 {
-        if matches!(&g.state.rules.frame, Frame::TurnDraw { player: PlayerId(0), remaining } if remaining.originals == 2.into())
+        if matches!(&g.state.rules.frame, Frame::TurnDraw { player: PlayerId(0), remaining } if remaining.originals == 1.into())
         {
             break;
         }

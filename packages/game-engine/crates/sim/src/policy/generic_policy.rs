@@ -626,10 +626,9 @@ impl Strategy<'_> {
                     ..
                 },
                 ..
-            }) => object
-                .named()
-                .iter()
-                .any(|what| matches!(what, target_object!(target_slot) if *target_slot == slot)),
+            }) => object.named().iter().any(
+                |(what, _)| matches!(what, kir::Ref::Target { slot: target } if *target == slot),
+            ),
             i if let Some((
                 target_object!(target_slot),
                 kir::Change::PowerToughness {
