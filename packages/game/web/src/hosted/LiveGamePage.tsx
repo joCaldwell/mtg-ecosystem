@@ -6,7 +6,7 @@ import { openGame } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
-type Grant = { gameId: string; attempt: number; file?: File; opening?: GameOpeningReads; error?: string };
+type Grant = { gameId: string; attempt: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
 type Saved = { gameId: string; attempt: number; game?: GameRecord; error?: string; denied?: boolean };
 function savedStatus(game: GameRecord): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "The game ended in a draw."
@@ -159,7 +159,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
       clearTimeout(timer);
       const file = new File([stashedOpening.bootstrap_file], "human-seat.json", { type: "application/json" });
       const opening: GameOpeningReads = { client_config: stashedOpening.client_config, resume: stashedOpening.resume, presentation_descriptor: stashedOpening.presentation_descriptor, presentation_body: stashedOpening.presentation_body };
-      setGrant({ gameId, attempt, file, opening });
+      setGrant({ gameId, attempt, file, opening, hand: stashed?.hand });
     } else {
       void api.humanGameSeat(gameId, controller.signal).then(result => {
         if (!current || controller.signal.aborted || revoked) return;
@@ -251,7 +251,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {record?.error && (denied ? current?.file || inactive : !current?.file) && <div className={styles.notice}>
       <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
     </div>}
-    {current?.file ? <div className={styles.workspace}><GameSession retryAction={<Button onClick={retry}>Try again</Button>} gameId={gameId} bootstrapFile={current.file} {...(current.opening ? { opening: current.opening } : {})} headingLevel={2} over={!!game && !endable} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
+    {current?.file ? <div className={styles.workspace}><GameSession retryAction={<Button onClick={retry}>Try again</Button>} gameId={gameId} bootstrapFile={current.file} {...(current.opening ? { opening: current.opening } : {})} startHand={current.hand} headingLevel={2} over={!!game && !endable} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.tokenPrintings ? { tokenPrintings: host.tokenPrintings } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : showShell ? <div className={styles.workspace}><LiveTableShell account={host.account} back={back} status="Opening game" busy /></div>
       : final ? <div className={styles.workspace}><FinalGameTable final={kept} stopped={stoppedLabel(game)}

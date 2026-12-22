@@ -5,6 +5,9 @@ export type { GameOpening };
 export interface StashedLaunch {
   readonly game?: GameRecord | undefined;
   readonly opening?: GameOpening | undefined;
+  /** The viewer's hand by card name, as they arranged it in the playtest the
+   * game starts from; core's view gives a hand no order of its own. */
+  readonly hand?: readonly string[] | undefined;
 }
 /** An in-flight game launch shown inside the immediate table shell before the
  * server has minted a game id. Memory only; never stored in URL or storage. */
@@ -46,7 +49,7 @@ export interface GameBrowserHost {
    * when the host took over the launch and navigation, false to stay inline. */
   beginLaunch?(seats: SeatChoice[], requestId: string, server?: string): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
-  navigateGame(id: string, opening?: GameOpening, game?: GameRecord): void;
+  navigateGame(id: string, opening?: GameOpening, game?: GameRecord, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
   backHref: string;

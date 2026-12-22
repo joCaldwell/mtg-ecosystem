@@ -153,7 +153,9 @@ export function PlaytestRules({ view, busy, act, printings, onMarks, onShow, onC
     try {
       const { admission, game, opening } = await api.launchBoard(board, modes, s.deck_id, request.current, server);
       if (!mounted.current) return;
-      if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game);
+      // The rules game opens with the hand in the order it has here.
+      const hand = f.zones.hand.map((id) => s.cards[f.objects[id]!.oracle_id]!.name);
+      if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game, hand);
       request.current = null;
       check.answer(check.key, admission);
       if (game) games.reload();

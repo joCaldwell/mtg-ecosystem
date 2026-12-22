@@ -161,9 +161,9 @@ export const gameBrowserHost: GameBrowserHost = {
   tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
   beginLaunch,
-  navigateGame: (gameId: string, opening?: GameOpening, game?: GameRecord) => {
+  navigateGame: (gameId: string, opening?: GameOpening, game?: GameRecord, hand?: readonly string[]) => {
     cancelDeckImagePrefetch();
-    if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}) });
+    if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}), hand });
     else clearPendingLaunches();
     markStartingCancelled = null;
     // Leave `startingLaunch` intact until the route commit leaves `/play`
