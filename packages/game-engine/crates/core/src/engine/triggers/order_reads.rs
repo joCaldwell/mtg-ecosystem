@@ -209,8 +209,7 @@ impl OrderReads {
                 // CR 603.4: the players the "if" is about; what else it
                 // reads is not shown.
                 if let Some(condition) = definition.condition.intervening_if() {
-                    let named = kir::event_players(condition).map_err(|err| err.to_string())?;
-                    reads.players.extend(named);
+                    reads.players.extend(kir::event_players(condition));
                 }
             }
             EffectiveTriggerAbility::Followup { creator, cursor } => {

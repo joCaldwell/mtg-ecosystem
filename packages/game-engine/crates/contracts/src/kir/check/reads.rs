@@ -21,25 +21,34 @@ pub struct EventReads {
 /// Delayed and reflexive children get their own invocation's operands. Reads
 /// in those bodies do not distinguish options for the enclosing trigger.
 pub fn event_reads(program: &SpellProgram) -> Result<EventReads, KirError> {
-    scan_event(|walk| walk.program(program))
-}
-
-/// The event players an intervening "if" names (CR 603.4).
-pub fn event_players(condition: &Cond) -> Result<BTreeSet<EventPlayerRole>, KirError> {
-    Ok(scan_event(|walk| walk.condition(condition))?.players)
-}
-
-fn scan_event(
-    read: impl FnOnce(&mut Walk) -> Result<(), KirError>,
-) -> Result<EventReads, KirError> {
-    let env = Env {
-        context: Context::Triggered,
-        ..scan_env()
-    };
+    let env = trigger_env();
     let mut walk = Walk::scan(&env, None);
     walk.event_reads = Some(EventReads::default());
-    read(&mut walk)?;
+    walk.program(program)?;
     Ok(walk.event_reads.expect("event read scan initialized"))
+}
+
+/// The event players an intervening "if" names (CR 603.4). Each part is
+/// scanned on its own: one that only a trigger's condition may read, such
+/// as a control history, stops its own scan and hides no other part's.
+pub fn event_players(condition: &Cond) -> BTreeSet<EventPlayerRole> {
+    let env = trigger_env();
+    let mut players = BTreeSet::new();
+    condition.any_cond(&mut |part| {
+        let mut walk = Walk::scan(&env, None);
+        walk.event_reads = Some(EventReads::default());
+        let _ = walk.condition(part);
+        players.extend(walk.event_reads.unwrap_or_default().players);
+        false
+    });
+    players
+}
+
+fn trigger_env() -> Env<'static> {
+    Env {
+        context: Context::Triggered,
+        ..scan_env()
+    }
 }
 
 /// CR 601.2h, 608.2h: a scalar operand supplied by the paid cost.
