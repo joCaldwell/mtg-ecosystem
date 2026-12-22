@@ -1,6 +1,6 @@
 //! Resolution-time free casts (hand, graveyard with exile rider, libraries), exile card copies,
 //! suspend, and time travel.
-//! CR 107.3b, 108.3, 110.2, 118.9, 406.3, 601.3e, 608.2g, 614.1a, 701.56a, 702.62, 704.5e, 707.12.
+//! CR 107.3b, 108.3, 110.2, 118.9, 402.3, 406.3, 601.3e, 608.2g, 614.1a, 701.56a, 702.62, 704.5e, 707.12.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -58,6 +58,16 @@ fn resolution_free_casts_exile_copies_suspend_and_time_travel() {
     cast_card(&mut g, &d, 8);
     exec(&mut g, "choice; t p1; settle");
     check(&g, "life 1=37; zone 8=G0; zone 9=H0");
+
+    // CR 402.3: seat 0 is asked whatever it holds, so nobody learns whether it could cast.
+    crate::assert_pool_hidden(
+        &[RISHKARS_EXPERTISE],
+        [("Colossal Dreadmaw", 1), ("Lightning Bolt", 2)].map(|(held, offers)| {
+            (format!("any; empty; 0H Rishkar's Expertise; 0B Forest*6; 0B Grizzly Bears; 0H {held}; 0H Forest; 0L Island*4"), offers)
+        }),
+        "play 0 pay=1..=6 prio; choice",
+        "hand 0=4; zone 8=H0; zone 0=G0",
+    );
 
     // Goblin Dark-Dwellers casts from graveyard with exile rider.
     let mut g = setup(
