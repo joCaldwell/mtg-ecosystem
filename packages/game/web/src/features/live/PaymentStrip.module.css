@@ -27,7 +27,8 @@
 .info b { color: var(--game-text); white-space: normal; font-weight: 600; }
 .cost { padding: .25rem; --game-mana-size: 1.375rem; gap: .25rem .375rem; }
 .tax { padding-inline-start: .75rem; margin-inline-start: .375rem; border-inline-start: 1px solid transparent; }
-.life { white-space: nowrap; }
+.life, .note { white-space: nowrap; }
+.note { padding-inline-start: .25rem; }
 .info > [data-play-pool] { flex: none; padding-inline-start: .75rem; border-inline-start: 1px solid transparent; }
 /* The buttons' zone, each button its content's width. */
 .actions { display: flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
