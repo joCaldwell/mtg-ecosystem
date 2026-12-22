@@ -183,12 +183,9 @@ impl RulesTxn {
 
     /// CR 702.26i: whether `object`, phased out directly, will phase in
     /// unattached because its host has gone.
+    #[inline]
     pub(super) fn lost_host(&self, object: &Object) -> bool {
-        matches!(object.phased_out, Some(PhaseReturn::Direct { .. }))
-            && object.attached_to.is_some_and(|host| match host {
-                AttachmentHost::Object(host) => self.zone(host) != Some(Zone::Battlefield),
-                AttachmentHost::Player { player } => !self.is_live(player),
-            })
+        lost_host(self, object)
     }
 
     #[inline]
@@ -214,6 +211,14 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         phase_in_for_next_untap(self, previous_owner)
     }
+}
+
+fn lost_host(txn: &RulesTxn, object: &Object) -> bool {
+    matches!(object.phased_out, Some(PhaseReturn::Direct { .. }))
+        && object.attached_to.is_some_and(|host| match host {
+            AttachmentHost::Object(host) => txn.zone(host) != Some(Zone::Battlefield),
+            AttachmentHost::Player { player } => !txn.is_live(player),
+        })
 }
 
 #[inline]
