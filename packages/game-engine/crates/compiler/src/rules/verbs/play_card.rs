@@ -2,12 +2,13 @@
 //! mana costs" while the instruction resolves. The controller chooses one
 //! card at a time from a set read once; each cast follows 601.2a-i, its X
 //! is 0, and the resolution then continues.
-//! Supported sets: your hand or graveyard, an announced target in any
-//! printed player's graveyard, the cards an earlier local step exiled or inspected in a
-//! library or a hand, and the source's linked exile. A printed quality is
-//! the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
-//! (CR 305.2a). Untargeted cards in other owners' graveyards, other holders, paid costs, timing and
-//! cost riders reject by name; a condition is peeled as an "if" sentence.
+//! Supported sets: your hand or graveyard, an announced target in a printed
+//! player's graveyard, the cards an earlier local step exiled or inspected
+//! in a library or a hand, and the source's linked exile. A printed quality
+//! is the cast spell's, not the card's (CR 601.3e). "Play" also offers lands
+//! (CR 305.2a). Untargeted cards in other owners' graveyards, other holders,
+//! paid costs, timing and cost riders reject by name; a condition is peeled
+//! as an "if" sentence.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
