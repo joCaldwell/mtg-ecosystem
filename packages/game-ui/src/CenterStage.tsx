@@ -115,7 +115,7 @@ function reveal(item: HTMLElement) {
   else if (end > list.scrollTop + list.clientHeight) list.scrollTop = end - list.clientHeight;
 }
 /** Px from a list's edge where a drag scrolls it. */
-const DRAG_EDGE = 28;
+const DRAG_EDGE = 28, DRAG_STEP = 8;
 
 /** Px a press travels before it drags rather than inspects. */
 const DRAG_FROM = 5;
@@ -310,10 +310,10 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
 
   function key(e: KeyEvent<HTMLElement>, id: string) {
     if (fixed || choose || e.ctrlKey || e.metaKey || e.altKey) return;
-    const row = rowOf(id), list = placement[row.id]!, at = list.indexOf(id);
+    const row = rowOf(id), ids = placement[row.id]!, at = ids.indexOf(id);
     const step = e.key === 'ArrowLeft' || (list && e.key === 'ArrowUp') ? -1 : e.key === 'ArrowRight' || (list && e.key === 'ArrowDown') ? 1 : 0;
     const to = rows.find((r) => r.key === e.key.toLowerCase());
-    if (step && row.ordered) { if (at + step >= 0 && at + step < list.length) put(id, row, at + step); }
+    if (step && row.ordered) { if (at + step >= 0 && at + step < ids.length) put(id, row, at + step); }
     else if (to && !step) { if (to !== row) put(id, to); }
     else return;
     e.preventDefault();
@@ -344,32 +344,33 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     const d = drag;
     if (!d || e.pointerId !== d.pointer) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y, ids = placement[d.row] ?? [];
-    const item = (id: string) => box.current!.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(id)}"]`)!;
     let slots = d.moved?.slots;
     if (!slots) {
       if (Math.hypot(dx, dy) < DRAG_FROM) return;
       play.hover(null, null);
       slots = ids.map((id) => {
-        const at = item(id).getBoundingClientRect();
+        const at = cardAt(id).getBoundingClientRect();
         return at.left + at.width / 2;
       });
     }
     setDrag({ ...d, moved: { slots, dx, dy } });
-    let to: number;
-    if (list) {
-      // Its place: how many other rows' middles lie above the pointer. The
-      // list scrolls under a pointer at its edge.
-      const column = item(d.id).parentElement!, edge = column.getBoundingClientRect();
-      if (e.clientY < edge.top + DRAG_EDGE) column.scrollTop -= DRAG_EDGE / 2;
-      else if (e.clientY > edge.bottom - DRAG_EDGE) column.scrollTop += DRAG_EDGE / 2;
-      const y = e.clientY - edge.top + column.scrollTop;
-      to = ids.filter((id) => id !== d.id && item(id).offsetTop + item(id).offsetHeight / 2 < y).length;
-    } else to = slots.reduce((best, x, j) => Math.abs(x - e.clientX) < Math.abs(slots[best]! - e.clientX) ? j : best, 0);
-    if (ids.indexOf(d.id) !== to) {
-      const next = ids.filter((x) => x !== d.id);
-      next.splice(to, 0, d.id);
-      onChange({ ...placement, [d.row]: next });
-    }
+    pointerY.current = e.clientY;
+    if (list) follow(d, e.clientY);
+    else shift(d, slots.reduce((best, x, j) => Math.abs(x - e.clientX) < Math.abs(slots[best]! - e.clientX) ? j : best, 0));
+  }
+  const cardAt = (id: string) => box.current!.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(id)}"]`)!;
+  /** Moves the dragged card to a place in its row. */
+  function shift(d: Drag, to: number) {
+    const ids = placement[d.row] ?? [];
+    if (ids.indexOf(d.id) === to) return;
+    const next = ids.filter((x) => x !== d.id);
+    next.splice(to, 0, d.id);
+    onChange({ ...placement, [d.row]: next });
+  }
+  /** In a list its place is how many other rows' middles lie above the pointer. */
+  function follow(d: Drag, clientY: number) {
+    const column = cardAt(d.id).parentElement!, y = clientY - column.getBoundingClientRect().top + column.scrollTop;
+    shift(d, (placement[d.row] ?? []).filter((id) => id !== d.id && cardAt(id).offsetTop + cardAt(id).offsetHeight / 2 < y).length);
   }
   function up(e: PointerEvent<HTMLElement>) {
     const d = drag;
@@ -392,6 +393,20 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     addEventListener('keydown', esc, true);
     return () => removeEventListener('keydown', esc, true);
   }, [moving]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A drag held at the list's edge scrolls it frame by frame, its row following.
+  const pointerY = useRef(0), scroll = useRef(() => {});
+  scroll.current = () => {
+    if (!drag) return;
+    const column = cardAt(drag.id).parentElement!, edge = column.getBoundingClientRect(), was = column.scrollTop;
+    column.scrollTop += pointerY.current < edge.top + DRAG_EDGE ? -DRAG_STEP : pointerY.current > edge.bottom - DRAG_EDGE ? DRAG_STEP : 0;
+    if (column.scrollTop !== was) follow(drag, pointerY.current);
+  };
+  useEffect(() => {
+    if (!moving || !list) return;
+    let frame = requestAnimationFrame(function step() { scroll.current(); frame = requestAnimationFrame(step); });
+    return () => cancelAnimationFrame(frame);
+  }, [moving, list]);
 
   const { textFace, onFail } = useTextFace(), textOnly = (shown: PlayCard) => textFace(shown.face);
   // Notes that only repeat what every text face already says are left out.

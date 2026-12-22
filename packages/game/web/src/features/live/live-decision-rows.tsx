@@ -424,11 +424,22 @@ export function useDecisionRow({
     // so it does not read as another slot's button.
     const slotAt = (option: TableOption) => pick.options.some((o) => o.index === option.index && o.handle === option.handle && o.slot !== option.slot)
       ? -1 : slots?.findIndex(({ slot }) => slot === option.slot) ?? -1;
+    // The heading says where those cards are, short enough for the bar; core's
+    // slot name where that would not tell two slots apart.
+    const placeOf = (option: TableOption) => {
+      const zone = view.objects.find((o) => o.handle === option.handle)?.zone;
+      return zone?.zone === 'graveyard' ? zone.owner === view.viewer ? 'In your graveyard' : 'In a graveyard' : zone?.zone === 'exile' ? 'In exile' : undefined;
+    };
+    const places = (slots ?? []).map((_, at) => {
+      const all = new Set(listed.filter((option) => slotAt(option) === at).map(placeOf));
+      return all.size === 1 ? [...all][0] : undefined;
+    });
+    const headingAt = (at: number) => places[at] && places.indexOf(places[at]) === places.lastIndexOf(places[at]) ? places[at] : slots![at]!.name;
     const bySlot = (list: readonly TableOption[]) => {
       const sorted = [...list].sort((a, b) => slotAt(a) - slotAt(b));
       return asButtons(sorted).map((row, i) => {
         const at = slotAt(sorted[i]!);
-        return at < 0 || (i > 0 && slotAt(sorted[i - 1]!) === at) ? row : { ...row, heading: slots![at]!.name };
+        return at < 0 || (i > 0 && slotAt(sorted[i - 1]!) === at) ? row : { ...row, heading: headingAt(at) };
       });
     };
     const printedRows = !focused?.length && (asked.reason.reason === 'choose_modes'
