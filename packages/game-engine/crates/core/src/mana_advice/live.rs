@@ -1982,7 +1982,8 @@ fn emblem_rows<'a>(
 }
 
 /// The offered sources whose mana may change before the payment ends because
-/// power may: those that read it. `None` when any other source's may.
+/// power may, those that read it, or because haste may, those that need it.
+/// `None` when any other source's may.
 /// CR 605.3b, 608.2h, 611.3a: each mana ability reads the board as it resolves.
 fn unsteady_sources<'a>(
     taps_for_mana: &ManaTaps<'a>,
@@ -1998,23 +1999,33 @@ fn unsteady_sources<'a>(
     // CR 122.1: a counter may be a source's cost.
     board.counters_move |= counters;
     // CR 302.6: a creature that isn't offered can only become a source.
-    board.haste_matters = view.objects.iter().any(|object| {
-        offered.contains_key(&object.handle.0)
-            && !object.attack_ready
+    let hasty = |object: &VisibleObject| {
+        !object.attack_ready
             && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
-    });
+    };
+    board.haste_matters = offers.iter().any(|(_, object, _)| hasty(object));
+    let mut haste_moves = false;
     let mut power_moves = view.objects.iter().any(|object| {
         let text = object.token.as_ref().and_then(|token| token.mana_text);
         text == Some(TokenManaText::PowerOnly) && !object.phased_out
     });
     let mut judge = |rows: &AbilityRows<'_>, object: Option<&_>, holder, work: &mut Work| {
+        let steady = BoardReads {
+            haste_matters: false,
+            ..board
+        };
         if rows_interfere(taps_for_mana, rows, object, holder, board, work)? {
-            return None;
+            if !board.haste_matters
+                || rows_interfere(taps_for_mana, rows, object, holder, steady, work)?
+            {
+                return None;
+            }
+            haste_moves = true;
         }
         if !readers.is_empty() && !power_moves {
             let board = BoardReads {
                 reads_pt: true,
-                ..board
+                ..steady
             };
             // CR 611.3a: a permanent's own power may move though no plan uses
             // it. Defined power functions in every zone (CR 604.3), where it
@@ -2065,6 +2076,10 @@ fn unsteady_sources<'a>(
     }
     if !power_moves {
         readers.clear();
+    }
+    if haste_moves {
+        let hasty = offers.iter().filter(|(_, object, _)| hasty(object));
+        readers.extend(hasty.map(|(_, object, _)| &object.handle.0));
     }
     Some(readers)
 }

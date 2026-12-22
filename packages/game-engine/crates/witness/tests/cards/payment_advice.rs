@@ -647,6 +647,20 @@ fn payment_advice_pays_what_it_names() {
              to_turn 0; to_main 0; cast 1",
             "",
         ),
+        (
+            // CR 903.3: no payment changes which card is a commander.
+            &[record!("1682cf24-17a3-49ad-8b6f-9b7f13ebf53c")][..],
+            "any; 0H Grizzly Bears; 0B Raised by Giants; 0B Forest*2",
+            "cast 0",
+            "",
+        ),
+        (
+            // CR 302.6: only the Elves' mana needs haste.
+            &[record!("a972630e-651e-439d-9412-5be50da9b934"), lotus_ring][..],
+            "any; 0H Llanowar Elves; 0H Grizzly Bears; 0B Invigorating Hot Spring; 0B Lotus Ring; 0B Forest*6",
+            "play 0 pay=4; use 3 t=0 pay=5,6,7; cast 1",
+            "chk tap 0=n",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
