@@ -584,12 +584,12 @@ impl Planner<'_> {
         // announcement) is skipped, and its object stays free for another
         // announcement of the same ability (CR 107.4e, 605.3a). Every
         // iteration that continues skips a candidate, uses its object, or
-        // switches picks. A switch leaves less missing, or `reopened`, for
-        // which the next iteration uses or skips a source.
+        // switches picks, which leaves less missing or a color to do so for.
         let mut skipped = vec![false; self.sources.len()];
         let picks = self.chosen.len();
         let mut reopened = None;
         loop {
+            let before = work.remaining;
             work.charge(1 + cost.colored.len())?;
             if self.can_fund(cost, nested) {
                 return Some(true);
@@ -726,8 +726,10 @@ impl Planner<'_> {
                     let costly = others.map(|(_, s)| s.costly() || s.cost.is_some()).min()?;
                     (chosen.is_none() || !costly).then_some(costly)
                 };
-                if let Some((found, color)) = self.recolor(missing, picks, end, work)? {
+                // The plan keeps its steps: it may already pay without a switch.
+                if let Some((found, color)) = self.recolor(missing, picks, end, Work { ..*work }) {
                     self.switch(&found, color);
+                    work.remaining = before;
                     reopened = Some(color);
                     continue;
                 }
@@ -824,17 +826,16 @@ impl Planner<'_> {
         }
     }
 
-    /// The switches to try among the picks since `picks` so that one makes the
-    /// `missing` color: an augmenting path of a matching, and the color where
-    /// it ends. `end` says whether going without one mana of a color is
-    /// costly, or `None` when it can't be done; costly is the last resort.
+    /// Switches among the picks since `picks` that make the `missing` color, an
+    /// augmenting path of a matching, and the color where it ends. `end`: is
+    /// one mana less of a color costly (the last resort), `None` if impossible.
     fn recolor(
         &self,
         missing: Color,
         picks: usize,
         end: impl Fn(Color) -> Option<bool>,
-        work: &mut Work,
-    ) -> Option<Option<(Switches, Color)>> {
+        mut work: Work,
+    ) -> Option<(Switches, Color)> {
         work.charge(self.chosen.len() - picks)?;
         // CR 605.3a: a source's own cost was paid from what came before it,
         // so only the picks after the last such source can change.
@@ -873,13 +874,13 @@ impl Planner<'_> {
                 open.push_back(from);
                 work.charge(self.sources.len())?;
                 match end(from) {
-                    Some(false) => return Some(Some((found, from))),
+                    Some(false) => return Some((found, from)),
                     Some(true) => last_resort = last_resort.or(Some(from)),
                     None => {}
                 }
             }
         }
-        Some(last_resort.map(|color| (found, color)))
+        last_resort.map(|color| (found, color))
     }
 
     /// Makes the switches in `found` that lead from `color` to the first.
