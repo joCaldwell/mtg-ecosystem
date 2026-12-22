@@ -1927,8 +1927,24 @@
           },
           "type": "array"
         },
-        "energy": {
-          "$ref": "#/$defs/ExactQuantity"
+        "counters": {
+          "additionalProperties": false,
+          "description": "CR 122.1.",
+          "properties": {
+            "energy": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "experience": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "poison": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "rad": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "type": "object"
         },
         "exile": {
           "items": {
@@ -1983,9 +1999,6 @@
           },
           "type": "object"
         },
-        "poison": {
-          "$ref": "#/$defs/ExactQuantity"
-        },
         "ring_temptations": {
           "$ref": "#/$defs/ExactQuantity"
         },
@@ -2007,8 +2020,7 @@
       "required": [
         "life",
         "starting_life",
-        "poison",
-        "energy",
+        "counters",
         "mana",
         "citys_blessing",
         "ring_temptations",
@@ -2041,8 +2053,24 @@
           },
           "type": "array"
         },
-        "energy": {
-          "$ref": "#/$defs/ExactQuantity"
+        "counters": {
+          "additionalProperties": false,
+          "description": "CR 122.1.",
+          "properties": {
+            "energy": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "experience": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "poison": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "rad": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "type": "object"
         },
         "exile": {
           "items": {
@@ -2097,9 +2125,6 @@
           },
           "type": "object"
         },
-        "poison": {
-          "$ref": "#/$defs/ExactQuantity"
-        },
         "ring_temptations": {
           "$ref": "#/$defs/ExactQuantity"
         },
@@ -2121,8 +2146,7 @@
       "required": [
         "life",
         "starting_life",
-        "poison",
-        "energy",
+        "counters",
         "mana",
         "citys_blessing",
         "ring_temptations",
@@ -11162,9 +11186,7 @@
         "companion",
         "initiative",
         "dungeon",
-        "day_night",
-        "experience",
-        "rad"
+        "day_night"
       ],
       "type": "string"
     },
@@ -13553,6 +13575,25 @@
         "citys_blessing": {
           "type": "boolean"
         },
+        "counters": {
+          "additionalProperties": false,
+          "description": "CR 122.1: a kind this player has none of has no entry.",
+          "properties": {
+            "energy": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "experience": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "poison": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "rad": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "type": "object"
+        },
         "emptying_mana": {
           "additionalProperties": false,
           "description": "CR 106.4, 500.5, 514.2: the mana by color, restricted units included,\nthe engine empties from this pool as the current step ends; mana kept\nuntil end of turn stays out of it until a cleanup step ends. Absent\nwhen nothing would empty.",
@@ -13577,9 +13618,6 @@
             }
           },
           "type": "object"
-        },
-        "energy_counters": {
-          "$ref": "#/$defs/ExactQuantity"
         },
         "exile": {
           "description": "Public viewer handles, grouped by physical owner (CR406.1–3).",
@@ -13656,9 +13694,6 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
-        },
-        "poison_counters": {
-          "$ref": "#/$defs/ExactQuantity"
         },
         "restricted_mana": {
           "description": "CR 106.4a-b: players announce the mana left in their pools, so pools\nare public. CR 106.6: restricted units keep their canonical order.",

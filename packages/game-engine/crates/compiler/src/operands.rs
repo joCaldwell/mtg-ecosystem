@@ -22,8 +22,8 @@ mod tokens;
 
 use amounts::source_stat;
 pub(crate) use amounts::{
-    fixed_positive_amount, fixed_product, lower_count, lower_count_with, lower_counter_amount,
-    lower_devotion, lower_for_each, lower_greatest, lower_history_amount,
+    CounterHolder, fixed_positive_amount, fixed_product, lower_count, lower_count_with,
+    lower_counter_amount, lower_devotion, lower_for_each, lower_greatest, lower_history_amount,
     lower_other_casts_mana_value, lower_x_binding, lower_zone_destination, measured_attribute,
     object_counter_kind, signed_fixed, source_counter_amount,
 };
@@ -38,7 +38,8 @@ use filters::{
     only_field,
 };
 pub(crate) use players::{
-    filtered_players, lower_player_count, lower_player_ref, player_filter_fields, selector,
+    filtered_players, lower_player_count, lower_player_ref, named_player_counter,
+    player_filter_fields, selector,
 };
 use printed::excludes_this;
 pub(crate) use printed::{

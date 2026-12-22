@@ -773,6 +773,8 @@ pub(in crate::engine) enum BatchAuthority<'a> {
     ScalarPayment,
     BoundPayment(&'a [Option<activation_payment::BoundCostTerm>]),
     RemoveCounters,
+    /// CR 729.1: an instruction removes a player's own counters; no cost.
+    RemovePlayerCounters,
     /// CR 614.1c, 614.12: the entry replacements chosen for each entrant
     /// of one entry batch, all read against the same prior state.
     BattlefieldEntry {

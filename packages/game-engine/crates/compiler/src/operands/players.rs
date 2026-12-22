@@ -102,6 +102,18 @@ pub(crate) fn filtered_players(
     })
 }
 
+/// CR 122.1: the one kind of counter players have that `counter` names.
+pub(crate) fn named_player_counter(
+    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
+) -> Option<kir::PlayerCounterKind> {
+    match counter {
+        ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
+            kir::PlayerCounterKind::named(&spec.r#type)
+        }
+        _ => None,
+    }
+}
+
 // CR 122.1f, 608.2h: the member's own public counters, permanents or hand size.
 fn player_measure(
     filter: &ast::PlayerFilter,
@@ -140,15 +152,13 @@ fn player_measure(
             let Some([constraint]) = filter.counter_constraints.as_deref() else {
                 return Err(operand("player", "counter_constraints:count"));
             };
-            if !matches!(constraint.counter.as_ref(),
-                ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) if spec.r#type == "poison")
-            {
-                return Err(operand("player", "counter_constraints:kind"));
-            }
             (
                 Amount::PlayerCounters {
                     player: who,
-                    counter: Some(kir::PlayerCounterKind::Poison),
+                    counter: Some(
+                        named_player_counter(&constraint.counter)
+                            .ok_or_else(|| operand("player", "counter_constraints:kind"))?,
+                    ),
                 },
                 constraint.comparison.as_ref(),
             )

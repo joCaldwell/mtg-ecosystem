@@ -246,31 +246,30 @@ fn apply_occurrence_leaf(
             counter,
             amount,
         } => {
-            if !matches!(
-                authority,
-                BatchAuthority::BoundPayment(_) | BatchAuthority::ScalarPayment
-            ) || !_txn.can_pay_counters(*player, *counter, amount)
-            {
-                return Err("unpayable player counter cost".into());
+            let allowed = match authority {
+                BatchAuthority::BoundPayment(_) | BatchAuthority::ScalarPayment => {
+                    _txn.can_pay_counters(*player, *counter, amount)
+                }
+                BatchAuthority::RemovePlayerCounters => {
+                    amount.is_positive()
+                        && *amount <= _txn.player_counter_total(*player, Some(*counter))
+                }
+                _ => false,
+            };
+            if !allowed {
+                return Err("invalid player counter removal".into());
             }
-            _txn.rules_mut().players[player.0 as usize]
-                .energy_counters
-                .subtract(amount);
+            _txn.rules_mut().players[player.0 as usize].remove_counters(*counter, amount);
             EventFacts::default()
         }
-        ProposedEvent::GivePlayerCounters {
-            player,
-            poison,
-            energy,
-        } => {
+        ProposedEvent::GivePlayerCounters { player, counters } => {
             if !matches!(authority, BatchAuthority::PlaceCounters) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            use mtg_contracts::kir::PlayerCounterKind::{Energy, Poison};
-            for (kind, amount) in [(Poison, poison), (Energy, energy)] {
-                if *amount == Quantity::zero() {
-                    continue;
-                }
+            if !counters.values().all(Quantity::is_positive) {
+                return Err("invalid player counter placement".into());
+            }
+            for (kind, amount) in counters {
                 let counter = CounterAmount {
                     counter: kind.counter(),
                     amount: amount.clone(),
@@ -704,7 +703,8 @@ fn apply_occurrence_leaf(
                         .combat_loss_candidates()
                         .contains(player),
                     PlayerLossReason::Poison => {
-                        _txn.state.rules.players[player.0 as usize].poison_counters
+                        _txn.state.rules.players[player.0 as usize]
+                            .counter_count(mtg_contracts::kir::PlayerCounterKind::Poison)
                             < Quantity::from(10)
                     }
                     PlayerLossReason::FailedDraw => {

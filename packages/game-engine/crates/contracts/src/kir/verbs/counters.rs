@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 /// CR 122.6: one counter clause, `amount` counters of `counter` on each
 /// object `on` names.
@@ -190,7 +191,7 @@ impl CounterKind {
     }
 }
 
-/// Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
+/// The counters a player can have (CR 107.14, 122.1, 122.1f, 122.1i, 704.5c).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -198,16 +199,33 @@ impl CounterKind {
 pub enum PlayerCounterKind {
     Poison,
     Energy,
+    Experience,
+    Rad,
 }
 
+/// CR 122.1: the counters a player has, a positive number of each kind held.
+pub type PlayerCounters = BTreeMap<PlayerCounterKind, Quantity>;
+
 impl PlayerCounterKind {
+    pub const ALL: [Self; 4] = [Self::Poison, Self::Energy, Self::Experience, Self::Rad];
+
+    /// The printed name of the counter.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Poison => "poison",
+            Self::Energy => "energy",
+            Self::Experience => "experience",
+            Self::Rad => "rad",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
     pub fn counter(self) -> CounterKind {
         CounterKind::Named {
-            name: match self {
-                Self::Poison => "poison",
-                Self::Energy => "energy",
-            }
-            .into(),
+            name: self.name().into(),
         }
     }
 }
@@ -215,8 +233,9 @@ impl PlayerCounterKind {
 impl CounterKind {
     /// CR 122.1: the kind as one a player gets.
     pub fn of_player(&self) -> Option<PlayerCounterKind> {
-        [PlayerCounterKind::Poison, PlayerCounterKind::Energy]
-            .into_iter()
-            .find(|kind| kind.counter() == *self)
+        match self {
+            Self::Named { name } => PlayerCounterKind::named(name),
+            _ => None,
+        }
     }
 }

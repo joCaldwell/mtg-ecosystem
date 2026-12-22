@@ -69,9 +69,12 @@ pub(super) fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
                 _ => Err(gap(&format!("amount:{}", variant(value)))),
             }
         }
-        // CR 122.1: counters of one kind on the source itself.
-        ast::Amount::CounterCount(_) => crate::operands::source_counter_amount(value)
-            .map_err(|_| gap("conditional:amount:counter_count")),
+        // CR 122.1: counters of one kind on the source itself, or that you
+        // or your opponents have.
+        ast::Amount::CounterCount(_) => {
+            crate::operands::source_counter_amount(value, &PlayerExpr::static_controller())
+                .map_err(|_| gap("conditional:amount:counter_count"))
+        }
         ast::Amount::Devotion(n) => {
             let colors = match &*n.colors {
                 ast::AmountDevotionColors::Array((a,)) => vec![color(a)],

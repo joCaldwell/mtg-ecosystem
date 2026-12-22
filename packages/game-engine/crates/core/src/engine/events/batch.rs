@@ -1087,6 +1087,14 @@ fn commit_batch_inner(
             return Err("unbound player counter payment".into());
         }
         BatchAuthority::BoundPayment(payment)
+    } else if debit.is_some()
+        && matches!(bound, BoundBatch::None)
+        && txn.active_kernel_node().is_ok_and(|(_, node, _)| {
+            matches!(node.verb(), Some(mtg_contracts::kir::Verb::RemovePlayerCounters { .. }))
+        })
+    {
+        txn.authorize_player_counter_removal(&cause, &group)?;
+        BatchAuthority::RemovePlayerCounters
     } else if debit.is_some() {
         if !matches!(bound, BoundBatch::None) || txn.accepted_counter_payment()? != (cause.clone(),group.clone()) {
             return Err("unbound resolution counter payment".into());

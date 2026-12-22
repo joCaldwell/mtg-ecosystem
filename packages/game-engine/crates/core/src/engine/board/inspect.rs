@@ -126,10 +126,10 @@ fn player_facts(
     lookup: &Lookup<'_>,
 ) {
     let at = &At::Player(seat);
-    let amounts = [&player.poison, &player.energy, &player.ring_temptations];
+    let amounts = player.counters.values().chain(player.mana.values());
     out.unless(
         player.starting_life > Quantity::zero()
-            && !(amounts.into_iter().chain(player.mana.values())).any(Quantity::is_negative),
+            && !(amounts.chain([&player.ring_temptations])).any(Quantity::is_negative),
         at,
         Code::BadValue,
     );

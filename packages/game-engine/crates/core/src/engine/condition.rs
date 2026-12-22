@@ -1059,6 +1059,18 @@ impl Walk<'_, '_, '_> {
         {
             return self.life_of(player).map(Some);
         }
+        if let Amount::PlayerCounters {
+            player:
+                player @ PlayerExpr::Is {
+                    who: Ref::BoundVar { .. },
+                },
+            counter,
+        } = amount
+            && matches!(self.ctx, CondCtx::Static { .. } | CondCtx::Entry { .. })
+        {
+            let player = self.one_player(player)?;
+            return Ok(Some(self.txn.player_counter_total(player, *counter)));
+        }
         match self.ctx {
             CondCtx::Static { source, types } => self.txn.static_amount(source, amount, *types),
             CondCtx::Resolution { task } => self.txn.signed_control_amount(task, amount).map(Some),

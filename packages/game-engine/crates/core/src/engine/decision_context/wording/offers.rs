@@ -1840,7 +1840,7 @@ fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) -> Option<Str
         }
         CostTerm::RemovePlayerCounters { counter, amount } => match counter {
             PlayerCounterKind::Energy => format!("Pay {amount} energy"),
-            PlayerCounterKind::Poison => format!("Remove {amount} poison"),
+            _ => format!("Remove {amount} {}", counter.name()),
         },
         CostTerm::RemoveSourceCounters { cost } => match &cost.amount {
             CounterCostAmount::Fixed(n) => format!("Remove {}", counters(n, Some(&cost.kind))),

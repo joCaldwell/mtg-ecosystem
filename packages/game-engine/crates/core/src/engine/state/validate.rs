@@ -378,7 +378,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     if rules
         .players
         .iter()
-        .any(|player| player.poison_counters.is_negative() || player.energy_counters.is_negative())
+        .any(|player| !player.counters.values().all(Quantity::is_positive))
     {
         return Err("snapshot player counter quantity invariant".into());
     }

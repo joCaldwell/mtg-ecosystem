@@ -952,19 +952,9 @@ fn committed_counter_changes(
     for player in counter_players {
         let previous = &prior.state.rules.players[player.0 as usize];
         let current = &txn.state.rules.players[player.0 as usize];
-        for (kind, before, after) in [
-            (
-                "poison",
-                &previous.poison_counters,
-                &current.poison_counters,
-            ),
-            (
-                "energy",
-                &previous.energy_counters,
-                &current.energy_counters,
-            ),
-        ] {
-            let counter = CounterKind::Named { name: kind.into() };
+        for kind in mtg_contracts::kir::PlayerCounterKind::ALL {
+            let (before, after) = (previous.counter_count(kind), current.counter_count(kind));
+            let counter = kind.counter();
             let mut added = Quantity::zero();
             for row in quantities.iter().filter(|row| {
                 row.holder.is_none()
@@ -975,7 +965,7 @@ fn committed_counter_changes(
             }
             if after > before || added > Quantity::zero() {
                 let mut delta = after.clone();
-                delta.subtract(before);
+                delta.subtract(&before);
                 if delta != added {
                     return Err("player counter addition differs from committed operation".into());
                 }
@@ -997,8 +987,8 @@ fn committed_counter_changes(
                 changes.push(CounterChange {
                     holder: CounterHolder::Player { player },
                     counter,
-                    previous: before.clone(),
-                    current: after.clone(),
+                    previous: before,
+                    current: after,
                     placed_by,
                     timestamp: None,
                     with_entry: None,
@@ -1494,14 +1484,12 @@ fn counter_placement_route(
             BatchCause::Instruction { player, .. },
             ProposedEvent::GivePlayerCounters {
                 player: recipient,
-                poison,
-                energy,
+                counters,
             },
             CounterHolder::Player { player: holder },
         ) if *recipient == holder
             && matches!(&change.counter, CounterKind::Named { name }
-                if (name == "poison" && *poison > Quantity::zero())
-                    || (name == "energy" && *energy > Quantity::zero())) =>
+            if counters.keys().any(|kind| name == kind.name())) =>
         {
             (Route::Instruction, *player)
         }
