@@ -145,12 +145,12 @@ export function askedPrompt(request: Decision, { prompt, detail }: Pick<Decision
 
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
- * question or `shown` elsewhere, after why a decline is all there is; for a choice of player, what its line says after
- * asking for one (Sylvan Offering asks twice). */
+ * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
+ * choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
-  const offer = flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
+  const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
   const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote(context) : null;
   if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
