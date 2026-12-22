@@ -595,7 +595,10 @@ fn stack_description(
         true => None,
         false => Some(txn.face_definition(entry.program_key().ok()?).ok()?),
     };
-    txn.described_face_source(viewer, source, face, kind, ability)
+    Some(DecisionSource {
+        oracle_id: (txn.kept_ability_oracle_id(source, entry.source_facts.as_ref())).ok()?,
+        ..txn.described_face_source(viewer, source, face, kind, ability)?
+    })
 }
 /// CR 113.7: a triggered or granted ability on the stack is described by
 /// the object that has it, with the line it shows; a granted one shows its
@@ -608,7 +611,7 @@ fn recipient_description(
 ) -> Option<DecisionSource> {
     Some(DecisionSource {
         kind,
-        oracle_id: txn.visible_ability_oracle_id(entry.source?).ok()?.into(),
+        oracle_id: (txn.kept_ability_oracle_id(entry.source?, entry.source_facts.as_ref())).ok()?,
         object: txn.handle_for(viewer, entry.source?).ok(),
         ability: None,
         text: stack_ability_line(txn, entry)?.into_owned(),
@@ -912,7 +915,7 @@ fn trigger_candidate_source(
                 EffectiveTriggerAbility::Granted { .. } | EffectiveTriggerAbility::Gained { .. }
             );
             let oracle_id = if granted || d.oracle_id.starts_with("token:") {
-                txn.visible_ability_oracle_id(source).ok()?.into()
+                (txn.kept_ability_oracle_id(source, trigger.source_facts.as_ref())).ok()?
             } else {
                 d.oracle_id.clone()
             };

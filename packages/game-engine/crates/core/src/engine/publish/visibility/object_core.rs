@@ -43,6 +43,18 @@ impl RulesTxn {
         visible_ability_oracle_id(self, object)
     }
 
+    /// CR 113.7a, 608.2h: the card an ability's source is named as: once it
+    /// has left, the one whose values `kept` last saw it with, not the card
+    /// it was a copy on; empty for a token no card made.
+    #[inline]
+    pub(in crate::engine) fn kept_ability_oracle_id(
+        &self,
+        object: ObjectId,
+        kept: Option<&ObjectBefore>,
+    ) -> Result<String, String> {
+        kept_ability_oracle_id(self, object, kept)
+    }
+
     /// CR 111.4: the name of a token source whose published `oracle_id` is
     /// empty, read from its effective definition or, once it has left, from
     /// the last-known facts its ability kept (CR 113.7a, 608.2h). Publish it
@@ -201,6 +213,19 @@ fn visible_ability_oracle_id(txn: &RulesTxn, object: ObjectId) -> Result<&str, S
     } else {
         &original.oracle_id
     })
+}
+fn kept_ability_oracle_id(
+    txn: &RulesTxn,
+    object: ObjectId,
+    kept: Option<&ObjectBefore>,
+) -> Result<String, String> {
+    // CR 708.9: one that was face down is named as it was revealed.
+    match kept.filter(|facts| facts.face_down.is_none() && txn.current(object).is_err()) {
+        Some(facts) => Ok(txn
+            .copied_oracle_id(&txn.copiable_values(facts.view())?)?
+            .unwrap_or_default()),
+        None => visible_ability_oracle_id(txn, object).map(str::to_owned),
+    }
 }
 fn visible_ability_source_name<'txn>(
     txn: &'txn RulesTxn,

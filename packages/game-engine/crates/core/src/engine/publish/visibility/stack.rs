@@ -79,22 +79,14 @@ fn visible_pending_trigger(
         EffectiveTriggerAbility::Rule { ability } => Some(ability.label().into()),
         _ => txn.trigger_source_label(trigger.source_key, trigger.ability, trigger.own_grant()),
     };
-    let kept = trigger.source_facts.as_ref();
-    let oracle_id = trigger
-        .source
-        .filter(|_| !matches!(trigger.ability, EffectiveTriggerAbility::FaceDown { .. }))
-        .map(
-            |source| match component_oracle_id(txn, kept, trigger.source_key)? {
-                Some(oracle_id) => Ok(oracle_id),
-                None => txn.visible_ability_oracle_id(source).map(str::to_owned),
-            },
-        )
-        .transpose()?;
-    let source_name = match (&oracle_id, trigger.source) {
-        (Some(oracle_id), Some(source)) => {
-            txn.visible_ability_source_name(oracle_id, source, kept)?
+    let named = match trigger.source {
+        Some(source) if !matches!(trigger.ability, EffectiveTriggerAbility::FaceDown { .. }) => {
+            let kept = trigger.source_facts.as_ref();
+            let printed = matches!(trigger.ability, EffectiveTriggerAbility::Intrinsic { .. })
+                && !source_face_down(txn, source, kept);
+            ability_source(txn, source, kept, trigger.source_key, printed)?
         }
-        _ => None,
+        _ => AbilitySource::default(),
     };
     Ok(VisiblePendingTrigger {
         label: label.map(std::borrow::Cow::into_owned),
@@ -107,8 +99,8 @@ fn visible_pending_trigger(
             .ok_or("missing trigger handle")?
             .clone(),
         source,
-        oracle_id,
-        source_name: source_name.map(str::to_owned),
+        oracle_id: named.oracle_id,
+        source_name: named.name,
         ability: txn.visible_trigger_ability(
             trigger.ability,
             trigger.grantor.as_deref(),
@@ -249,39 +241,87 @@ pub(in crate::engine) fn stack_ability_source(
         return Ok(AbilitySource::default());
     };
     let kept = instance.source_facts.as_ref();
-    let oracle_id = match instance.kind {
+    let printed = match instance.kind {
         // The announced object handle identifies the source even after CR 708.9.
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::FaceDown { .. },
             ..
-        } => {
-            return Ok(AbilitySource::default());
-        }
-        // CR 113.7a, 707.9a: a printed ability names the card whose values
-        // it was activated from, which a copy exception's ability is
-        // printed on.
+        } => return Ok(AbilitySource::default()),
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Intrinsic { .. },
+            ..
+        } => !source_face_down(txn, source, kept),
         StackKind::Activated {
             ability: ActivatedAbilityIdentity::Printed { .. },
             ..
-        } => txn
-            .key_oracle_id(instance.program_key()?)?
-            .unwrap_or_default(),
-        _ => match component_oracle_id(txn, kept, instance.source_key)? {
-            Some(oracle_id) => oracle_id,
-            None => txn.visible_ability_oracle_id(source)?.into(),
-        },
+        } => true,
+        _ => false,
     };
-    let name = txn.visible_ability_source_name(&oracle_id, source, kept)?;
+    let named = ability_source(txn, source, kept, instance.source_key, printed)?;
+    let ability = named.oracle_id.as_deref().unwrap_or_default();
     Ok(AbilitySource {
+        source_oracle_id: borrowing_oracle_id(txn, instance, source, ability)?,
+        ..named
+    })
+}
+
+/// CR 708.2: whether `source` is face down, now or as `kept` last saw it.
+fn source_face_down(txn: &RulesTxn, source: ObjectId, kept: Option<&ObjectBefore>) -> bool {
+    txn.is_face_down(source) || kept.is_some_and(|facts| facts.face_down.is_some())
+}
+
+/// CR 113.7a, 707.9a: a `printed` ability names the card, or the token, whose
+/// values `key` it is printed on; any other names what its source is, or was
+/// last known as.
+fn ability_source(
+    txn: &RulesTxn,
+    source: ObjectId,
+    kept: Option<&ObjectBefore>,
+    key: Option<copiable_identity::ValuesKey>,
+    printed: bool,
+) -> Result<AbilitySource, String> {
+    let (oracle_id, (name, creator_oracle_id)) = if printed {
+        let key = key.ok_or("this ability has no values key")?;
+        let oracle_id = txn.key_oracle_id(key)?.unwrap_or_default();
+        let token = match oracle_id.is_empty() && !source_face_down(txn, source, kept) {
+            true => token_source(txn, key)?,
+            false => (None, None),
+        };
+        (oracle_id, token)
+    } else {
+        let oracle_id = match component_oracle_id(txn, kept, key)? {
+            Some(oracle_id) => oracle_id,
+            None => txn.kept_ability_oracle_id(source, kept)?,
+        };
+        let name = txn.visible_ability_source_name(&oracle_id, source, kept)?;
         // CR 708.2: only values that name a token name its creator.
-        creator_oracle_id: match name {
+        let creator = match name {
             Some(_) => txn.source_creator_oracle_id(source, kept)?,
             None => None,
-        },
-        name: name.map(str::to_owned),
-        source_oracle_id: borrowing_oracle_id(txn, instance, source, &oracle_id)?,
+        };
+        (oracle_id, (name.map(str::to_owned), creator))
+    };
+    Ok(AbilitySource {
         oracle_id: Some(oracle_id),
+        source_oracle_id: None,
+        name,
+        creator_oracle_id,
     })
+}
+
+/// CR 111.4: the name of the token whose values `key` names, and its
+/// creator's card.
+fn token_source(
+    txn: &RulesTxn,
+    key: copiable_identity::ValuesKey,
+) -> Result<(Option<String>, Option<String>), String> {
+    let name = &txn.face_definition(key)?.name;
+    match txn.state.rules.tokens.get(&key.card()) {
+        Some(token) if !name.is_empty() => {
+            Ok((Some(name.clone()), txn.token_creator_oracle_id(token)?))
+        }
+        _ => Ok((None, None)),
+    }
 }
 
 /// CR 113.7a, 113.10, 608.2h: the card the source of a printed ability was
