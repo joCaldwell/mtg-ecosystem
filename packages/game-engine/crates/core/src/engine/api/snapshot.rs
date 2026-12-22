@@ -123,7 +123,7 @@ impl Game {
         let game = RulesTxn {
             sampled_history_origin: None,
             opening_library_sizes: prepared.config.initial_library_sizes(),
-            card_index: RulesTxn::card_index(&prepared.catalog, &s.state.rules.cards),
+            card_index: RulesTxn::card_index(&prepared, &s.state.rules.cards),
             prepared,
             state: s.state,
             trace: s.trace,

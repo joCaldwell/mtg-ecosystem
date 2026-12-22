@@ -2,8 +2,8 @@
 //! start (registry, lifecycle, worker bootstrap) is this one type.
 use mtg_contracts::Catalog;
 use mtg_core::{
-    BOARD_PROFILE, BoardHandle, BoardHost, BoardPermanentKind, BoardSeat, BoardStart, DeckEntry,
-    Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
+    BOARD_PROFILE, BoardCopyOf, BoardHandle, BoardHost, BoardPermanentKind, BoardSeat, BoardStart,
+    DeckEntry, Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -173,7 +173,11 @@ pub fn bounded(board: &BoardStart) -> bool {
     let kinds = board.battlefield.iter().map(|p| &p.kind);
     let mut kinds = kinds.chain(covered().map(|part| &part.kind));
     let tokens_fit = kinds.all(|kind| match kind {
-        BoardPermanentKind::Token(token) => {
+        BoardPermanentKind::Token(token)
+        | BoardPermanentKind::Copy {
+            of: BoardCopyOf::Token(token),
+            ..
+        } => {
             let keywords = token.keywords.as_ref().map_or(0, Vec::len);
             token.makers.len().max(keywords) <= MAX_TOKEN_NAMES
         }
