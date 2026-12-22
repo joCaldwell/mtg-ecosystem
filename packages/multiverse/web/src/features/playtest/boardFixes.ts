@@ -1,3 +1,4 @@
+import { predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
 import { engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
@@ -19,12 +20,16 @@ export interface Fix {
   label: string;
   act?: PlaytestAction;
   choose?: (choices: BoardChoices) => BoardChoices;
+  /** It leaves a card out of this game. */
+  out?: true;
 }
 interface Answer {
   reason: string;
   /** One is a button; several are asked for with `ask`; none is left to the player. */
   fixes: Fix[];
   ask?: string;
+  /** Only the player knows, or may decide: "Fix all" leaves it, however few its fixes. */
+  question?: true;
   /** Cards to tick, any number of them, beside the fixes. */
   pick?: { cards: { id: string; name: string }[]; choose: (ids: string[]) => Fix };
 }
@@ -47,7 +52,7 @@ const PRINTED = /^-?\d+$/;
 const TOKENS = 256, OWNED = 100;
 
 const plus = (set: ReadonlySet<string>, id: string) => new Set([...set, id]);
-const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
+const leaveOut = (id: string, label = "Remove from this game"): Fix => ({ label, out: true, choose: (c) => ({ ...c, removed: plus(c.removed, id) }) });
 const zoneOf = (s: Subject): Zone | null => {
   const zones = s.view.session.frame.zones;
   return (Object.keys(zones) as Zone[]).find((zone) => zones[zone].includes(permanentOf(s.view.session.frame, s.id!))) ?? null;
@@ -144,7 +149,7 @@ function ringTrouble({ view, obj }: Subject): Answer | null {
   if (!obj || chose === undefined || chose === null) return null;
   const by = obj.controller, who = by ? seatName(view, by) : "You", clear: Fix = { label: "Clear Ring-bearer", act: { type: "ring-bearer", seat: chose, id: null } };
   const rival = seats.map((seat) => playerState(view, seat).ring_bearer).find((id) => id && id !== obj.id && f.objects[id]?.controller === by);
-  if (rival) return { reason: `${who} can have only one Ring-bearer, and ${publicNames(view)(rival)} is one too.`, fixes: [clear] };
+  if (rival) return { reason: `${who} can have only one Ring-bearer, and ${publicNames(view)(rival)} is one too.`, question: true, fixes: [clear] };
   return playerState(view, by).temptations ? null : { reason: `It is a Ring-bearer, but the Ring never tempted ${by ? who : "you"}.`, ask: "Choose a fix",
     fixes: [{ label: "Tempted once", act: { type: "temptations", seat: by, delta: 1 } }, clear] };
 }
@@ -205,7 +210,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
   status_unknown: (s) => ({ reason: "The game must know if it is monstrous.", ask: "Is it?", fixes: s.obj ? [true, false].map((monstrous) => ({
     label: monstrous ? "Monstrous" : "Not monstrous", act: { type: "monstrous", ids: [s.obj!.id], monstrous } })) : [] }),
-  controller_mismatch: (s) => ({ reason: "A card here says another player controls it.", ask: "Who controls it?",
+  controller_mismatch: (s) => ({ reason: "A card here says another player controls it.", ask: "Who controls it?", question: true,
     fixes: s.obj ? liveSeats(s.view.session.frame).filter((seat) => seat !== s.obj!.controller).map((seat) => ({ label: seatName(s.view, seat), act: { type: "control", ids: [s.obj!.id], seat } })) : [] }),
   not_main_phase: (s) => {
     const late = s.view.session.frame.phase === "end";
@@ -225,7 +230,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     if (!ask.length && hidden) return remove(s, "The game can't be told which face-down card it exiled.");
     // Only one permanent exiled a card, so another's isn't offered.
     const taken = new Set(f.zones.battlefield.flatMap((other) => other === id ? [] : exiledBy(f, choices, other) ?? [])), free = ask.filter((card) => !taken.has(card));
-    return { reason: "Which cards did it exile?", ask: free.length ? "Choose cards" : "Choose a fix", fixes: [exiled([]), leaveOut(id)],
+    return { reason: "Which cards did it exile?", question: true, ask: free.length ? "Choose cards" : "Choose a fix", fixes: [exiled([]), leaveOut(id)],
       ...(free.length ? { pick: { cards: toTick(view, free), choose: exiled } } : {}) };
   },
   remembers_x: (s) => remove(s, "It depends on the X chosen for it."),
@@ -237,7 +242,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const shown = shownBy(s.view.session.frame, id);
     // `nothing_chosen` settles every such row, whatever the engine can list.
     const { answers, ...question } = ask ? asked(ask) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix", answers: [] };
-    return { ...question, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
+    return { ...question, question: true, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
       choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) })), leaveOut(id)] };
   },
   copy_not_loaded: (s) => remove(s, "The game can't start with a card that is a copy yet."),
@@ -248,7 +253,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const { frame: f } = s.view.session, name = nameIn(s.view), kinds = new Map<string, string[]>();
     for (const id of f.zones.battlefield.flatMap((top) => pileCards(f, top))) if (f.objects[id]!.token) kinds.set(name(id), [...(kinds.get(name(id)) ?? []), id]);
     const over = Math.max(1, [...kinds.values()].flat().length - TOKENS);
-    return { reason: `The game holds ${TOKENS} tokens.`, ask: "Remove some", fixes: [...kinds].map(([label, ids]) => ({
+    return { reason: `The game holds ${TOKENS} tokens.`, ask: "Remove some", question: true, fixes: [...kinds].map(([label, ids]) => ({
       label: `${Math.min(over, ids.length)} ${label}`, act: { type: "remove-token", ids: ids.slice(-over) } })) };
   },
   too_many_cards: (s) => {
@@ -338,6 +343,55 @@ export function fixRows(view: PlaytestView, choices: BoardChoices, refusals: rea
   const rows = refusals.map((refusal) => fixRow(view, choices, refusal));
   const keys = rows.map((row) => row.card && row.fixes.length === 1 && row.fixes[0]!.choose ? row.card : row.key);
   return rows.filter((_, i) => keys.indexOf(keys[i]!) === i);
+}
+type Edits = Extract<PlaytestAction, { type: "batch" }>["actions"];
+/** Every row with one clear fix, settled together. */
+export interface FixAll {
+  /** The rows it settles. */
+  rows: number;
+  /** Its changes, those that take something away first; alike ones once. */
+  lines: { title: string; label: string; count: number; loses: boolean }[];
+  /** The playtest's part, one undo step. */
+  act: PlaytestAction | null;
+  choose: (choices: BoardChoices) => BoardChoices;
+}
+/** The one fix a row has beside leaving its card out, if it asks nothing. */
+function clearFix({ question, fixes }: FixRow): Fix | null {
+  const steps = question ? [] : fixes.length === 1 ? fixes : fixes.filter((fix) => !fix.out);
+  return steps.length === 1 ? steps[0]! : null;
+}
+/** Whether a fix takes a card off the table or out of the game. */
+const loses = ({ out, act }: Fix) => !!out || act?.type === "remove-token" || act?.type === "move" && act.zone === "graveyard" && act.intent !== "resolve";
+export function fixAll(view: PlaytestView, rows: readonly FixRow[]): FixAll {
+  // A hand is kept before a card joins it, and a card that goes needs nothing more.
+  const order = (fix: Fix) => fix.out ? 0 : fix.act?.type === "keep" ? 1 : loses(fix) ? 2 : 3;
+  const clear = rows.flatMap((row) => { const fix = clearFix(row); return fix ? [{ row, fix }] : []; }).sort((a, b) => order(a.fix) - order(b.fix));
+  const gone = new Set<string>(), done = new Set<string>(), edits: Edits = [], chosen: Fix[] = [], lines = new Map<string, FixAll["lines"][number]>();
+  /** What no earlier row's fix already does: two rows may name one effect or pile. */
+  const fresh = (act: PlaytestAction) => {
+    const parts = act.type === "batch" ? act.actions : act.type === "effect-remove" ? act.ids.map((id) => ({ ...act, ids: [id] })) : [act];
+    return parts.filter((part) => !done.has(JSON.stringify(part)));
+  };
+  let now = view, settles = 0;
+  for (const { row, fix } of clear) {
+    const over = !!row.card && gone.has(row.card), mine = over || !fix.act ? [] : fresh(fix.act) as Edits;
+    if (mine.length) {
+      // What a batch can't hold, such as adding an opponent, keeps its own button.
+      const next = predict(now, { type: "batch", actions: mine });
+      if (!next) continue;
+      now = next;
+      edits.push(...mine);
+      for (const part of mine) done.add(JSON.stringify(part));
+    }
+    settles++;
+    if (over || fix.act && !mine.length) continue;
+    if (fix.choose) chosen.push(fix);
+    if (row.card && loses(fix)) gone.add(row.card);
+    const key = JSON.stringify([row.title, fix.label]), line = lines.get(key);
+    lines.set(key, { title: row.title, label: fix.label, loses: loses(fix), count: (line?.count ?? 0) + 1 });
+  }
+  return { rows: settles, lines: [...lines.values()].sort((a, b) => Number(b.loses) - Number(a.loses)), act: edits.length ? { type: "batch", actions: edits } : null,
+    choose: (choices) => chosen.reduce((c, fix) => fix.choose!(c), choices) };
 }
 /** What no board can say, settled before it is checked: more than four players, or
  * the turn, monarchy or initiative of one who left. */
