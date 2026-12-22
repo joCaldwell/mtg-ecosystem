@@ -211,5 +211,53 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
             "play 0 pay=1..=3 check",
             "zone 0=B; ctr 0:+1=2; pt 0=4/4",
         ),
+        (
+            "Centaur Vinecrasher counts the land cards in every graveyard",
+            &[record!("90629e9c-83c0-4eca-b4ed-d0494ded6704")],
+            "any; 0H Centaur Vinecrasher; 0B Forest*4; 0G Forest; 0G Lightning Bolt; 1G Forest*2",
+            "play 0 pay=1..=4 check",
+            "ctr 0:+1=3",
+        ),
+        (
+            // CR 700.4: both players' creatures died; the next turn counts afresh.
+            "Sautekh Immortal counts every creature that died this turn",
+            &[
+                record!("7388a797-d40d-4783-a281-d17bc159b856"),
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"), // Pyroclasm
+            ],
+            "any; 0H Sautekh Immortal*2; 0H Pyroclasm; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*2; 0B Swamp*6",
+            "play 2 pay=5,6; play 0 pay=7..=9 check; chk ctr 0:+1=2; to_turn 1; pass 3; play 1 pay=10..=12 check",
+            "ctr 1:+1=0; zone 1=B",
+        ),
+        (
+            // CR 400.7d: one that was not cast had no mana spent on it.
+            "The Spike Cactus counts all the mana spent to cast it, and none when it is put onto the battlefield",
+            &[
+                record!("ab9cba15-4393-4cc5-8324-dae98a9e7642"),
+                record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0"), // Reanimate
+            ],
+            "any; 0G The Spike Cactus; 0H The Spike Cactus; 0H Reanimate; 0B Swamp; 0B Forest*4",
+            "play 2 t=0 pay=3 check; chk zone 0=G0; play 1 pay=4..=6 check",
+            "ctr 1:+1=3",
+        ),
+        (
+            // CR 402.3: hand sizes are public.
+            "Realm Seekers counts the cards in all players' hands",
+            &[record!("ccb66cdc-909a-42c1-a10f-3886e9ed1936")],
+            "any; 0H Realm Seekers; 0B Forest*6; 0H Forest*2; 1H Forest*3; 3H Forest",
+            "play 0 pay=1..=6 check",
+            "ctr 0:+1=6",
+        ),
+        (
+            // CR 202.3, 614.12: Murder is 3 and the creature cards count nothing.
+            "Inferno Project adds the mana values of your instants and sorceries as it leaves your graveyard",
+            &[
+                record!("36d641d4-d3f5-4394-81d7-3209955a1628"),
+                record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0"), // Reanimate
+            ],
+            "any; 0G Inferno Project; 0H Reanimate; 0B Swamp; 0G Murder; 0G Lightning Bolt; 0G Grizzly Bears; 1G Murder",
+            "play 1 t=0 pay=2 check",
+            "ctr 0:+1=4",
+        ),
     ]);
 }

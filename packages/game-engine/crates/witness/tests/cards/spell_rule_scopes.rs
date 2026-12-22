@@ -122,5 +122,34 @@ fn a_cost_reduction_reads_its_cast_qualifiers() {
             "play 0 pay=2..=8 prio; choice; ctype Bear; settle; cast 1; req; chk cost=1; recover; pay 9; settle",
             "zone 1=B",
         ),
+        (
+            "Blood for the Blood God! costs less for each creature of any player that died this turn",
+            &[
+                record!("a6079dff-9479-4665-aba5-2cddefb9a2bc"),
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"), // Pyroclasm
+            ],
+            "any; 0H Blood for the Blood God!; 0H Pyroclasm; 0B Grizzly Bears; 1B Grizzly Bears*2; 0B Mountain*3; 0B Swamp*7; libs Island*9",
+            "play 1 pay=5,6; cast 0; req; chk cost=5+B,B,R; pay; settle",
+            "zone 0=E; life 1=32",
+        ),
+        (
+            // Four Forests pay for the six-mana spell only once life was gained.
+            "Ezzaroot Channeler reads the life gained before the cast",
+            &[record!("3e72ec1f-9941-42e6-b832-58b79b44066b")],
+            "any; 0B Ezzaroot Channeler; 0H Colossal Dreadmaw; 0B Forest*4",
+            "cast 1; req; chk cost=4+G,G; cancel; use 0; cast 1; req; chk cost=2+G,G; pay; settle",
+            "zone 1=B",
+        ),
+        (
+            // CR 202.3: Glorious Anthem is 3; Nyx Weaver is a creature.
+            "Nyxborn Behemoth adds the mana values of your noncreature enchantments",
+            &[
+                record!("58e20ca7-5fe3-49ff-bee0-0388722e3cab"),
+                record!("6f8bf968-0571-4582-8c04-9791e44d5df0"), // Nyx Weaver
+            ],
+            "any; 0H Nyxborn Behemoth; 0B Glorious Anthem; 0B Nyx Weaver; 1B Glorious Anthem; 0B Forest*9",
+            "cast 0; req; chk cost=7+G,G; pay; settle",
+            "zone 0=B",
+        ),
     ]);
 }

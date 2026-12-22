@@ -163,49 +163,24 @@ pub(super) fn enters_with_counters(
         if !matches!(*x.count, ast::Amount::X(_)) || condition.is_some() || x.multiplier.is_some() {
             return Err(gap("enters-with-counters:bindings"));
         }
-        match binding.value.as_ref() {
-            ast::Amount::Count(count) => entry_count(&count.of)?,
-            stat @ (ast::Amount::AttributeExtremum(_) | ast::Amount::AttributeSum(_)) => {
-                cost_amount(stat).map_err(|_| gap("enters-with-counters:stat"))?
-            }
-            _ => return Err(gap("enters-with-counters:bound-amount")),
-        }
+        entry_amount(&binding.value)?
     } else if matches!(*x.count, ast::Amount::X(_)) && x.multiplier.is_none() {
         return Ok(ability(
             FunctioningZone::Battlefield,
             StaticEffect::EntersWithAnnouncedXCounters { kind },
         ));
     } else {
-        let count = fixed_nonnegative(&x.count)?;
-        if count == Quantity::zero() {
-            return Err(gap("enters-with-counters:zero"));
-        }
-        match x.multiplier.as_deref() {
-            None => Amount::Fixed { value: count },
-            Some(multiplier) => {
-                let counted = match multiplier {
-                    ast::Amount::Count(amount) => entry_count(&amount.of)?,
-                    ast::Amount::KickerCount(amount)
-                        if crate::references::names_source(&amount.of) =>
-                    {
-                        Amount::CostPayments {
-                            identity: mtg_contracts::KICKER_COST.into(),
-                        }
-                    }
-                    history @ (ast::Amount::ManaSpent(_) | ast::Amount::CastCount(_)) => {
-                        entry_history(history)?
-                    }
-                    _ => return Err(gap("enters-with-counters:multiplier")),
-                };
-                if count == Quantity::from(1) {
-                    counted
-                } else {
-                    Amount::Times {
-                        factor: count,
-                        of: Box::new(counted),
-                    }
-                }
-            }
+        let count = entry_amount(&x.count)?;
+        match x.multiplier.as_deref().map(entry_amount).transpose()? {
+            None => count,
+            Some(counted) => match count {
+                Amount::Fixed { value } if value == Quantity::from(1) => counted,
+                Amount::Fixed { value } => Amount::Times {
+                    factor: value,
+                    of: Box::new(counted),
+                },
+                _ => return Err(gap("enters-with-counters:multiplier")),
+            },
         }
     };
     Ok(ability(
@@ -335,8 +310,31 @@ fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
     Err(gap(reason))
 }
 
-/// CR 614.1c, 105.1, 601.2h, 903.8: a cast-history multiplier read as the
-/// permanent enters: the colours of mana spent to cast it ("it" names the
+/// CR 107.3, 614.12: how many counters a permanent enters with, read once as
+/// it enters: a printed count, what a printed count is multiplied by, and a
+/// defined X alike.
+fn entry_amount(value: &ast::Amount) -> Result<Amount, Failure> {
+    match value {
+        ast::Amount::Fixed(_) => {
+            let value = fixed_nonnegative(value)?;
+            if value == Quantity::zero() {
+                return Err(gap("enters-with-counters:zero"));
+            }
+            Ok(Amount::Fixed { value })
+        }
+        ast::Amount::KickerCount(kicked) if crate::references::names_source(&kicked.of) => {
+            Ok(Amount::CostPayments {
+                identity: mtg_contracts::KICKER_COST.into(),
+            })
+        }
+        ast::Amount::ManaSpent(_) | ast::Amount::CastCount(_) => entry_history(value),
+        ast::Amount::Count(count) => entry_count(&count.of),
+        other => cost_amount(other),
+    }
+}
+
+/// CR 614.1c, 105.1, 601.2h, 903.8: a cast history read as the permanent
+/// enters: the mana or the colours of mana spent to cast it ("it" names the
 /// entrant), or your commander casts from the command zone this game.
 fn entry_history(amount: &ast::Amount) -> Result<Amount, Failure> {
     let refused = || gap("enters-with-counters:history");
@@ -359,7 +357,9 @@ fn entry_history(amount: &ast::Amount) -> Result<Amount, Failure> {
     };
     match query {
         Ok(Some(query))
-            if query == kir::HistoryQuery::colors_spent() || query.command_zone_casts() =>
+            if query == kir::HistoryQuery::colors_spent()
+                || query == kir::HistoryQuery::mana_spent(None)
+                || query.command_zone_casts() =>
         {
             Ok(query.amount())
         }
@@ -367,8 +367,8 @@ fn entry_history(amount: &ast::Amount) -> Result<Amount, Failure> {
     }
 }
 
-/// CR 400.7, 614.12: both a per-object multiplier and a defined X
-/// count the same objects as the permanent enters.
+/// CR 400.7, 614.12: a count of objects as the permanent enters, "other"
+/// than the entrant.
 fn entry_count(filter: &ast::ObjectFilter) -> Result<Amount, Failure> {
     // The account answers for the printed node, not a copy.
     if let Some(exclusion) = filter.other_than.as_deref()
@@ -381,21 +381,26 @@ fn entry_count(filter: &ast::ObjectFilter) -> Result<Amount, Failure> {
     if terms.other_than.take().is_some() {
         terms.other = Some(true);
     }
-    let set = counted_set(&terms, None)?;
+    let other = terms.other == Some(true);
+    let amount = cost_amount(&ast::Amount::Count(Box::new(ast::AmountCount {
+        of: Box::new(terms),
+    })))?;
     // CR 400.7: a card entering from the counted graveyard is
     // not the entrant, so "other" there cannot exclude it.
-    if terms.other == Some(true)
+    if other
         && matches!(
-            set,
-            kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
-                ..
+            amount,
+            Amount::Count {
+                set: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. },
+                    ..
+                }
             }
         )
     {
         return Err(gap("enters-with-counters:graveyard-other"));
     }
-    Ok(Amount::Count { set })
+    Ok(amount)
 }
 
 /// CR 614.12, 701.20a: "you may reveal a [filter] card from your hand":
