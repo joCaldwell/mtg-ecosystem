@@ -125,6 +125,8 @@ impl Worker {
         debit(&mut paused, elapsed);
         pause(&mut paused, &candidate, reason);
         drop(candidate);
+        // Before the commit, so whoever reads the pause finds the file.
+        self.keep_board();
         let pubs = publications(
             &self.game,
             &self.recent,

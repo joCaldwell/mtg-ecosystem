@@ -2367,6 +2367,23 @@ mod worker {
         let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
     }
+    /// Two records that leave the game as it was, for `Worker::step`.
+    fn pause_and_resume(w: &mut Worker, t: Instant) -> Result<ExecutionStatus, String> {
+        w.clock(ClockControl::Pause, t)?;
+        w.clock(ClockControl::Resume, now(w))
+    }
+    /// Submits the open decision's pass, or (`act`) its first other candidate.
+    fn pick(worker: &mut Worker, id: u64, act: bool) {
+        let (seat, offer) = decision(worker);
+        let pass = mtg_core::Candidate::Action {
+            action: mtg_core::Action::Pass,
+        };
+        let choice = (offer.candidates.iter()).find(|c| (**c != pass) == act);
+        let answer = offer.pick_one(choice.unwrap()).unwrap();
+        let token = offer.id;
+        let command = request(worker, seat, id, CommandBody::Decision { token, answer });
+        worker.submit(seat, command, now(worker)).unwrap();
+    }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
         const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
@@ -2446,18 +2463,7 @@ mod worker {
         assert_eq!(handles.collect::<Vec<_>>(), ["bears", "food"]);
         // Seat 0 plays its land, then taps it for mana.
         for id in 1..=2 {
-            let (seat, offer) = decision(&worker);
-            let pass = mtg_core::Candidate::Action {
-                action: mtg_core::Action::Pass,
-            };
-            let act = (offer.candidates.iter()).position(|c| *c != pass).unwrap();
-            let answer = Answer::Pick {
-                picks: vec![vec![act as u32]],
-            };
-            let token = offer.id;
-            let body = CommandBody::Decision { token, answer };
-            let command = request(&worker, seat, id, body);
-            worker.submit(seat, command, now(&worker)).unwrap();
+            pick(&mut worker, id, true);
             settle(&mut worker);
         }
         // CR 508.1d: the passive seat's goaded bears must attack seat 0. The turn
@@ -2481,13 +2487,42 @@ mod worker {
         assert_eq!(worker.board(), Ok(BoardAnswer::NotNow { reason }));
         let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
         drop(worker);
-        let recovered = Worker::recover(&temp.pod(), cards, "a1", Instant::now()).unwrap();
+        let open = |hook| {
+            Worker::recover_forcing_fault(&temp.pod(), cards.clone(), "a1", Instant::now(), hook)
+        };
+        let mut recovered = open(None).unwrap();
         assert_eq!(recovered.head, head);
         assert_eq!(recovered.state_sha256().unwrap(), state);
         let objects = observe(&recovered.game, 0).unwrap().view.objects;
         let mut tokens = objects.iter().filter_map(|object| object.token.as_ref());
         let food = tokens.next().unwrap();
         assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
+        // A rule fault keeps the last main phase, though from before the snapshot.
+        recovered.set_automation(super::seats("person,passive,bot,bot"));
+        let mut kept = None;
+        for id in 3.. {
+            settle(&mut recovered);
+            match recovered.board().unwrap() {
+                BoardAnswer::Ready { export } => kept = mtg_contracts::canonical(&export).ok(),
+                BoardAnswer::NotNow { .. } if kept.is_some() => break,
+                BoardAnswer::NotNow { .. } => {}
+            }
+            pick(&mut recovered, id, false);
+        }
+        for _ in 0..40 {
+            recovered.step(now(&recovered), pause_and_resume).unwrap();
+        }
+        drop(recovered);
+        let mut worker = open(None).unwrap();
+        pick(&mut worker, 99, false);
+        worker.forced_fault = Some(worker.state_sha256().unwrap());
+        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.advance(now(&worker)).unwrap();
+        let fault = worker.forced_fault.clone();
+        drop(worker);
+        open(fault).unwrap();
+        let file = temp.pod().join(mtg_server::worker::KEPT_BOARD_FILE);
+        assert_eq!(std::fs::read_to_string(file).ok(), kept);
     }
     #[test]
     fn rule_fault_pauses_at_the_last_good_boundary_and_replays() {
@@ -3049,11 +3084,7 @@ mod worker {
             worker.advance(now(&worker)).unwrap();
             id += 1;
         };
-        let snap = |w: &mut Worker, t| {
-            w.clock(ClockControl::Pause, t)?;
-            w.clock(ClockControl::Resume, now(w))
-        };
-        worker.step(now(&worker), snap).unwrap();
+        worker.step(now(&worker), pause_and_resume).unwrap();
         let req = request(&worker, seat, id, body);
         worker.submit(seat, req, now(&worker)).unwrap();
         let before = worker.host.viewer_cursors;
