@@ -85,7 +85,7 @@
 .chips { display: flex; gap: .1875rem; }
 .chips > button {
   flex: 1;
-  min-inline-size: 2rem;
+  min-inline-size: max-content;
   min-block-size: 2rem;
   padding: .375rem .25rem;
   border: 0;
@@ -96,7 +96,7 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.chips > button:hover:not(:disabled) { background: rgb(255 255 255 / .12); }
+.chips > button:hover:not(:disabled, [aria-pressed='true'], [data-current]) { background: rgb(255 255 255 / .12); }
 .chips > button:is([aria-pressed='true'], [data-current]) { background: var(--game-accent, #eeeae0); color: var(--game-ink, #111); font-weight: 650; }
 .chips > button:disabled { opacity: .38; cursor: default; }
 
