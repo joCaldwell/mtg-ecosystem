@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel } from "@multiverse/game-ui";
+import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
@@ -79,6 +79,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // other change shows at once and queues in order behind the last.
   const busy = c.behind > 0;
   const rollButton = useRef<HTMLButtonElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  useClickKeepsNoFocus(surface);
   const [throwState, setThrowState] = useState<"rolling" | "landed" | null>(null);
   // The bar's room for the stack's button, which PlayTable fills.
   const [stackRoom, setStackRoom] = useState<HTMLElement | null>(null);
@@ -194,7 +196,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, [offer]);
   // Edits queue behind any save in flight (such as a selection) and apply to
   // the latest table, so a control never looks enabled and drops the edit.
+  const acted = useRef(false);
   const act = (action: PlaytestAction | Build) => {
+    acted.current = true;
     // The top object moved off a closed stack lifts its art off the button, as live's departure beat does.
     const top = latest.current.session.frame.zones.stack.at(-1);
     if (top && typeof action !== "function" && leavesStack(action, top) && !document.querySelector("[data-play-stack]")) departStack(document, top, PEEK_DEPART_MS);
@@ -361,6 +365,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     const list = [...ids];
     c.editUi({ selected: list, pinned: list.length === 1 ? list[0] : list.includes(pinned ?? "") ? pinned : null });
   };
+  // A card that leaves the battlefield leaves the selection, or the next menu
+  // in its pile would act on every creature that died with it. Only the tab
+  // that acted says so: another would write its older selection over a new one.
+  const fieldSeen = useRef(f.zones.battlefield);
+  useEffect(() => {
+    const field = f.zones.battlefield, left = fieldSeen.current.filter((id) => !field.includes(id)), ours = acted.current;
+    fieldSeen.current = field;
+    acted.current = false;
+    if (ours && selectedIds.some((id) => left.includes(id))) setSelection(selectedIds.filter((id) => !left.includes(id)));
+  }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeDrawer = () => { setDrawer(null); setLit(null); };
   /** Shows what a row of the rules panel is about: a seat's side, or the card
    * chosen on the board or hand it is on, or in its pile's Gallery. */
@@ -555,7 +569,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       </>} />;
   })();
   return (
-    <GameSurface className={styles.page} data-toast-rail="">
+    <GameSurface ref={surface} className={styles.page} data-toast-rail="">
       <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={deck.deck.revision}
         side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}

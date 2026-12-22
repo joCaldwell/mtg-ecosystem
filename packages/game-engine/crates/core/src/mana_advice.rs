@@ -1110,11 +1110,12 @@ struct PossibleAbilityLoss<'a> {
 
 /// CR 111.3, 707.2, 709.4–5: interference scans need an upper bound
 /// on printed text. A source needs a single proved set of mana abilities.
-#[derive(Clone, Copy)]
 enum ObjectRows<'a> {
     Template(&'static PrintedAbilities),
     Active(&'a Definition),
-    Both(&'a Definition, &'a Definition),
+    /// Several texts, none of them proved to be the whole: both faces of a
+    /// card, or each card of a merged permanent (CR 702.140e).
+    Several(Vec<&'a Definition>),
 }
 
 struct AbilityRows<'a> {
@@ -1124,54 +1125,51 @@ struct AbilityRows<'a> {
 }
 
 impl<'a> ObjectRows<'a> {
-    fn possible(self) -> impl Iterator<Item = AbilityRows<'a>> {
-        let face = |d: &'a Definition| AbilityRows {
+    fn possible(&self) -> impl Iterator<Item = AbilityRows<'a>> {
+        let (template, texts) = match self {
+            Self::Template(t) => (Some(*t), &[][..]),
+            Self::Active(d) => (None, std::slice::from_ref(d)),
+            Self::Several(texts) => (None, texts.as_slice()),
+        };
+        let template = template.map(|t| AbilityRows {
+            mana: &t.mana_abilities,
+            statics: &t.static_abilities,
+            triggered: &t.triggered,
+        });
+        (template.into_iter()).chain(texts.iter().map(|d| AbilityRows {
             mana: &d.mana_abilities,
             statics: &d.static_abilities,
             triggered: &d.triggered,
-        };
-        let (first, second) = match self {
-            Self::Template(t) => (
-                AbilityRows {
-                    mana: &t.mana_abilities,
-                    statics: &t.static_abilities,
-                    triggered: &t.triggered,
-                },
-                None,
-            ),
-            Self::Active(d) => (face(d), None),
-            Self::Both(front, back) => (face(front), Some(face(back))),
-        };
-        std::iter::once(first).chain(second)
+        }))
     }
 
-    fn active(self) -> Option<&'a Definition> {
+    fn active(&self) -> Option<&'a Definition> {
         match self {
             Self::Active(face) => Some(face),
             _ => None,
         }
     }
 
-    fn mana(self) -> Option<&'a [ManaAbility]> {
+    fn mana(&self) -> Option<&'a [ManaAbility]> {
         match self {
             Self::Template(t) => Some(&t.mana_abilities),
             Self::Active(d) => Some(&d.mana_abilities),
-            Self::Both(..) => None,
+            Self::Several(_) => None,
         }
     }
 
-    fn activated(self) -> Option<&'a [ActivatedAbility]> {
+    fn activated(&self) -> Option<&'a [ActivatedAbility]> {
         match self {
             Self::Template(t) => Some(&t.activated),
             Self::Active(d) => Some(&d.activated),
-            Self::Both(..) => None,
+            Self::Several(_) => None,
         }
     }
 }
 
 fn printed_mana<'a>(
     object: &VisibleObject,
-    rows: Option<ObjectRows<'a>>,
+    rows: Option<&ObjectRows<'a>>,
     loss: &PossibleAbilityLoss<'_>,
 ) -> &'a [ManaAbility] {
     // The template already proves active printed text. Copies of cards
@@ -1213,7 +1211,9 @@ fn possible_ability_loss<'a>(
         }
     }
     let mut unknown_scanned_controllers = [false; 4];
-    for holder in board().filter(|object| !object.face_down) {
+    // A token whose recipe has no static ability removes nothing, and its
+    // unknown source must not bring in the match's other cards.
+    for holder in board().filter(|object| !no_mana_text(object)) {
         let rows = object_rows(catalog, holder);
         // Without a face proof, keep every checked possibility.
         let roots = if rows.is_some() {
@@ -1268,7 +1268,7 @@ fn possible_ability_loss<'a>(
             catalog.definitions.as_slice()
         };
         let checked = rows
-            .into_iter()
+            .iter()
             .flat_map(ObjectRows::possible)
             .map(|r| r.statics);
         for abilities in
@@ -1337,15 +1337,41 @@ fn possible_ability_loss<'a>(
     loss
 }
 
+/// CR 111.3, 708.2: whether an object's printed rows can't affect production.
+/// Its grants still can, whatever a token's recipe says.
+fn no_mana_text(object: &VisibleObject) -> bool {
+    object.face_down || object.token.as_ref().is_some_and(|token| token.mana_quiet)
+}
+
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
 fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
     object_rows(catalog, object)?.active()
 }
 
 fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<ObjectRows<'a>> {
-    // CR 702.140e: no one card prints a merged permanent's abilities.
-    if object.face_down || !object.merged.is_empty() {
+    if object.face_down {
         return None;
+    }
+    // CR 702.140e: a merged permanent has the abilities of each component
+    // that gives any. A token names no card here, and one that is a copy,
+    // or was as it merged, doesn't have its own card's text.
+    if !object.merged.is_empty() {
+        if object.copied_oracle_id.is_some() {
+            return None;
+        }
+        return (object.merged.iter())
+            .filter(|component| !component.face_down)
+            .map(|component| {
+                let card = catalog.definition_by_oracle_id(&component.oracle_id)?;
+                let labels = card.source_labels.as_ref();
+                let text = labels.map(|l| l.text.as_str()).filter(|t| !t.is_empty());
+                (component.text.as_deref() == text
+                    && card.layout == FaceLayout::Single
+                    && card.back_face.is_none())
+                .then_some(card)
+            })
+            .collect::<Option<_>>()
+            .map(ObjectRows::Several);
     }
     if let Some(token) = &object.token {
         if let Some(token) = token.predefined {
@@ -1363,7 +1389,7 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
         {
             match faces.active_face {
                 Some(face) => root.face(face.into()).map(ObjectRows::Active),
-                None => Some(ObjectRows::Both(root, back)),
+                None => Some(ObjectRows::Several(vec![root, back])),
             }
         }
         _ => None,
@@ -1411,7 +1437,7 @@ fn could_produce_table(
             .collect();
         // CR 106.7, 113.10a: granted abilities are abilities the land has.
         let granted = granted_mana(catalog, o).map(|(_, a)| a);
-        for ability in printed_mana(o, Some(rows), &loss).iter().chain(granted) {
+        for ability in printed_mana(o, Some(&rows), &loss).iter().chain(granted) {
             if let Some(colors) = ability.production.counter_removal_colors() {
                 // CR 106.7: the hypothetical type ignores the chosen cost.
                 types.extend(colors.colors());
@@ -1726,7 +1752,7 @@ fn plan_quote(
         if rows.is_none() && o.granted_abilities.is_empty() {
             continue;
         }
-        let d = rows.and_then(ObjectRows::active);
+        let d = rows.as_ref().and_then(ObjectRows::active);
         let (land, subtypes) = match (&o.characteristics, d) {
             (Some(c), _) => (c.has_type(CardKind::Land), c.subtypes.as_slice()),
             (None, Some(d)) => (
@@ -1744,7 +1770,7 @@ fn plan_quote(
             .filter(|p| !p.cant_lose_life)
             .map(|p| p.life.clone())
             .unwrap_or_default();
-        let printed = printed_mana(o, rows, &loss)
+        let printed = printed_mana(o, rows.as_ref(), &loss)
             .iter()
             .enumerate()
             .map(|(index, a)| {

@@ -295,7 +295,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   function doubleClick(e: MouseEvent<HTMLElement>) {
     if (candidate) return;
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-    play.adapter.activate(card.id, zone, 'double', play.settings.activation === 'double');
+    const acted = play.adapter.activate(card.id, zone, 'double', play.settings.activation === 'double');
+    // The clicks before it selected a card that has now left its pile.
+    if (acted && zone !== 'battlefield') play.select([], 'replace');
   }
   function keyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.target !== e.currentTarget) return;
@@ -500,7 +502,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
       onPointerLeave={() => { missed.current = false; play.hover(null, null); }}
       onFocus={(e) => play.hover(card, e.currentTarget)}
-      onBlur={() => play.hover(null, null)}
+      onBlur={(e) => { if (!e.currentTarget.matches(':hover')) play.hover(null, null); }}
       onPointerDown={(e) => {
         pointerDown(e);
         if (!draggable) return;

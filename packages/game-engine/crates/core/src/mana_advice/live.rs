@@ -2,28 +2,35 @@
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
-    AbilityRows, Planner, Source, Work, active_face, definition_faces, departure_stable,
-    object_rows,
+    AbilityRows, Planner, PossibleAbilityLoss, Source, Work, active_face, definition_faces,
+    departure_stable, granted_ability, no_mana_text, object_rows, possible_ability_loss,
 };
-use crate::query;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
     triggers_on_mana_tap,
 };
-use mtg_contracts::kir::{Change, GrantedAbility, Pred, StaticEffect, Verb, ZoneExpr};
+use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
+use mtg_contracts::kir::{
+    Atom, Change, EventPattern, GrantedAbility, Pred, ProducedType, QuantityEvent, Ref,
+    StaticEffect, StaticRule, Verb, ZoneExpr,
+};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
-    Definition, FunctioningZone, ManaProduction, ObjectCost, Quantity,
+    Definition, FunctioningZone, ManaProduction, ObjectCost, Quantity, QuantityModification,
+    TriggerCondition, TriggeredAbility,
 };
 use mtg_view::{
     Action, Answer, Candidate, Decision, ManaEffect, ManaSource, ObjectHandle, Observation,
     PayAnswer, PayStep, PaymentAnchor, PermittedView, Reason, Shape, TapPick, TapSymbol, Viewer,
     VisibleAbility, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_STEPS: usize = 10_000;
 const MAX_ACTIVATIONS: usize = 32;
+/// A multiplier that would take one tap past this many symbols is not counted.
+const MAX_MULTIPLIED: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaymentAdvice {
@@ -226,10 +233,16 @@ fn plan(
             departing.push(object);
         }
     }
+    let taps_for_mana = ManaTaps::read(catalog, view, departing, work)?;
     let mut proved = Vec::new();
     for (index, object, offer) in offers {
         proved.extend(source(
-            catalog, view, index, object, offer, &departing, counters, work,
+            &taps_for_mana,
+            index,
+            object,
+            offer,
+            counters,
+            work,
         )?);
     }
     // CR 702.51a-b, 702.126a: the offer already deducts reservations.
@@ -304,7 +317,12 @@ fn plan(
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
     let offered = (offered_sources.keys())
-        .map(|&handle| (handle, departing.iter().any(|o| o.handle.0 == *handle)))
+        .map(|&handle| {
+            (
+                handle,
+                (taps_for_mana.departing.iter()).any(|o| o.handle.0 == *handle),
+            )
+        })
         .collect();
     if proved.is_empty() || counters && !proved.iter().any(|source| source.removes_counters) {
         return Some(None);
@@ -614,17 +632,20 @@ fn cast_limit(
 /// source itself is unproved. Only eligible restricted mana can fund this
 /// purchase. Chosen objects and unknown effects need the seat. An option
 /// that removes counters from the source is named only under `counters`.
-/// `departing` are the objects some offered option sacrifices.
 fn source<'a>(
-    catalog: &Catalog,
-    view: &'a PermittedView,
+    taps_for_mana: &ManaTaps<'a>,
     object_index: usize,
     object: &'a VisibleObject,
     offer: &ManaSource,
-    departing: &[&VisibleObject],
     counters: bool,
     work: &mut Work,
 ) -> Option<Vec<Source<'a>>> {
+    let ManaTaps {
+        catalog,
+        view,
+        departing,
+        ..
+    } = taps_for_mana;
     if object.zone != Zone::Battlefield || object.controller != view.viewer || object.phased_out {
         return None;
     }
@@ -669,6 +690,17 @@ fn source<'a>(
             ability.condition.is_some() || departure_stable(ability, false, &may_leave)
         })
     }) && stable_after_departure;
+    // CR 106.12: only an ability with {T} in its cost taps for mana, and an
+    // option doesn't say which ability it is.
+    work.charge(object.granted_abilities.len())?;
+    let always_taps = object.gained_abilities.is_empty()
+        && printed.is_some_and(|abilities| abilities.iter().all(|ability| ability.taps_source()))
+        && (object.granted_abilities.iter())
+            .filter(|granted| granted.kind == mtg_view::GrantedAbilityKind::Mana)
+            .all(|granted| {
+                matches!(granted_ability(catalog, granted),
+                    Some(GrantedRef::Mana(ability)) if ability.taps_source())
+            });
     let mut rows = Vec::new();
     'options: for (option, offered) in (0u32..).zip(&offer.options) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
@@ -695,50 +727,307 @@ fn source<'a>(
         let announcements =
             mtg_contracts::mana_announcements(offered.cost.as_ref(), &offered.hybrid);
         work.charge(announcements.len() * offered.outputs.len())?;
-        for ((output, symbols), (cost, hybrid)) in ((0u32..).zip(&offered.outputs))
-            .flat_map(|output| announcements.iter().map(move |a| (output, a)))
-        {
+        let certain = always_taps && !offered.restricted && !sacrifices;
+        for (output, symbols) in (0u32..).zip(&offered.outputs) {
             if symbols.is_empty() {
                 continue;
             }
-            let cost = cost
-                .clone()
-                .filter(|cost| cost.generic != Quantity::zero() || !cost.colored.is_empty());
-            rows.push(Source {
-                energy: Quantity::zero(),
-                object_index,
-                ability: None,
-                offer: Some((option, output)),
-                handle: &object.handle,
-                land,
-                taps: true,
-                sacrifices,
-                scoped: offered.restricted,
-                payer: None,
-                stable_after_departure,
-                counts_departing,
-                removes_counters,
-                stable_after_counters,
-                tap_other: None,
-                amount: 1.into(),
-                production: ManaProduction::Fixed {
-                    symbols: symbols.clone(),
-                },
-                choose_bundle: false,
-                colors: symbols
-                    .iter()
-                    .copied()
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
-                flex,
-                cost,
-                hybrid: hybrid.clone(),
-                harm,
-            });
+            let Some((symbols, waits)) = taps_for_mana.made(object, symbols, certain, work)? else {
+                continue;
+            };
+            let colors: Vec<_> = (symbols.iter().copied())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            rows.extend(announcements.iter().map(|(cost, hybrid)| {
+                Source {
+                    energy: Quantity::zero(),
+                    object_index,
+                    ability: None,
+                    offer: Some((option, output)),
+                    handle: &object.handle,
+                    land,
+                    taps: true,
+                    sacrifices,
+                    scoped: offered.restricted,
+                    payer: None,
+                    stable_after_departure,
+                    counts_departing,
+                    removes_counters,
+                    stable_after_counters,
+                    tap_other: None,
+                    amount: 1.into(),
+                    production: ManaProduction::Fixed {
+                        symbols: symbols.clone(),
+                    },
+                    choose_bundle: false,
+                    colors: colors.clone(),
+                    flex,
+                    cost: (cost.clone()).filter(|cost| {
+                        cost.generic != Quantity::zero() || !cost.colored.is_empty()
+                    }),
+                    hybrid: hybrid.clone(),
+                    harm: harm || waits,
+                }
+            }));
         }
     }
     Some(rows)
+}
+
+/// CR 106.12a-b, 605.4a: what the battlefield does when the viewer taps a
+/// permanent for mana, besides that permanent's own ability.
+struct ManaTaps<'a> {
+    catalog: &'a Catalog,
+    view: &'a PermittedView,
+    /// The objects some offered option sacrifices.
+    departing: Vec<&'a VisibleObject>,
+    triggers: Vec<TapTrigger<'a>>,
+    /// The viewer's multipliers that surely last the payment.
+    factors: Vec<usize>,
+    loss: OnceCell<PossibleAbilityLoss<'a>>,
+}
+
+struct TapTrigger<'a> {
+    holder: &'a VisibleObject,
+    ability: &'a TriggeredAbility,
+    /// The holder has one active face.
+    one_text: bool,
+}
+
+impl<'a> ManaTaps<'a> {
+    /// `None` when a permanent's text can't be read.
+    fn read(
+        catalog: &'a Catalog,
+        view: &'a PermittedView,
+        departing: Vec<&'a VisibleObject>,
+        work: &mut Work,
+    ) -> Option<Self> {
+        let mut taps = Self {
+            catalog,
+            view,
+            departing,
+            triggers: vec![],
+            factors: vec![],
+            loss: OnceCell::new(),
+        };
+        for holder in &view.objects {
+            work.charge(1)?;
+            if holder.zone != Zone::Battlefield
+                || holder.phased_out
+                || !view.live_turn_order.contains(&holder.controller)
+            {
+                continue;
+            }
+            let rows = if no_mana_text(holder) {
+                None
+            } else {
+                Some(object_rows(catalog, holder)?)
+            };
+            let one_text = rows.as_ref().is_some_and(|rows| rows.mana().is_some());
+            for rows in rows.iter().flat_map(|rows| rows.possible()) {
+                for ability in rows.statics {
+                    work.charge(1)?;
+                    if let Some(factor) = mana_factor(&ability.effect)
+                        && functions_in(ability.functioning_zone, &holder.zone)
+                        && holder.controller == view.viewer
+                        && one_text
+                        && taps.lasts(holder)
+                    {
+                        taps.factors.extend(factor.to_usize());
+                    }
+                }
+                for ability in rows.triggered {
+                    work.charge(1)?;
+                    if functions_in(ability.functioning_zone, &holder.zone)
+                        && triggers_on_mana_tap(ability, |steps| work.charge(steps))?
+                    {
+                        taps.triggers.push(TapTrigger {
+                            holder,
+                            ability,
+                            one_text,
+                        });
+                    }
+                }
+            }
+            for grant in &holder.granted_abilities {
+                work.charge(1)?;
+                if grant.mana_tap_trigger {
+                    let GrantedRef::Triggered(ability) = granted_ability(catalog, grant)? else {
+                        return None;
+                    };
+                    taps.triggers.push(TapTrigger {
+                        holder,
+                        ability,
+                        one_text,
+                    });
+                }
+            }
+        }
+        Some(taps)
+    }
+
+    /// Whether `holder` surely has its printed text for the whole payment.
+    fn lasts(&self, holder: &VisibleObject) -> bool {
+        !(self.departing.iter()).any(|object| object.handle == holder.handle)
+            && (self.loss)
+                .get_or_init(|| possible_ability_loss(self.catalog, self.view))
+                .printed_is_proved(holder)
+    }
+
+    /// All the mana sure to be made as `object` is tapped for `symbols`, and
+    /// whether a trigger then waits for the payment to end (CR 603.3).
+    /// `certain`: this option surely taps the object, which stays, for mana
+    /// anything may spend. `None` inside when a trigger may ask for a color.
+    fn made(
+        &self,
+        object: &VisibleObject,
+        symbols: &[Color],
+        certain: bool,
+        work: &mut Work,
+    ) -> Option<Option<(Vec<Color>, bool)>> {
+        let types: BTreeSet<_> = symbols.iter().copied().collect();
+        let mut made = symbols.to_vec();
+        // CR 106.12b: a multiplier replaces only the tapped permanent's mana.
+        for factor in self.factors.iter().filter(|_| certain) {
+            if made.len().saturating_mul(*factor) <= MAX_MULTIPLIED {
+                made = made.repeat(*factor);
+            }
+        }
+        let mut waits = false;
+        for trigger in &self.triggers {
+            let matched = trigger.matches(self.view, object, &types, work)?;
+            if matched == Tri::No {
+                continue;
+            }
+            let Some((player, production)) = trigger.ability.immediate_mana_output() else {
+                waits = true;
+                continue;
+            };
+            let extra = match production.bind_color(chosen_color(trigger.holder)) {
+                ManaProduction::Fixed { symbols } => symbols,
+                ManaProduction::EventProducedType {} if types.len() == 1 => {
+                    types.iter().copied().collect()
+                }
+                _ => return Some(None),
+            };
+            // Every other recipient is the player who tapped `object`.
+            if certain
+                && matched.is_yes()
+                && (!player.is_you() || trigger.holder.controller == self.view.viewer)
+                && trigger.always_triggers()
+                && self.lasts(trigger.holder)
+            {
+                made.extend(extra);
+            }
+        }
+        work.charge(made.len())?;
+        Some(Some((made, waits)))
+    }
+}
+
+impl TapTrigger<'_> {
+    /// Whether it triggers each time its event matches, and the event keeps
+    /// matching the same permanents through the payment.
+    fn always_triggers(&self) -> bool {
+        self.one_text
+            && matches!(&self.ability.condition, TriggerCondition::Event {
+                pattern: EventPattern::BecomesTapped { object, .. },
+                intervening_if: None,
+                match_if: None,
+                once_each_turn: false,
+                action_once_each_turn: false,
+                turn: None,
+            } if tap_stable(object, true))
+    }
+
+    /// CR 106.12a: whether it triggers as the viewer taps `object` for mana
+    /// of these types. The event is matched after the tap.
+    fn matches(
+        &self,
+        view: &PermittedView,
+        object: &VisibleObject,
+        types: &BTreeSet<Color>,
+        work: &mut Work,
+    ) -> Option<Tri> {
+        let holder = self.holder;
+        let players = PlayerView {
+            you: holder.controller,
+            enchanted_player: holder.attached_player,
+        };
+        let facts = query::in_view(view, object).after_tap();
+        let mut patterns: Vec<_> = self.ability.condition.event().into_iter().collect();
+        while let Some(pattern) = patterns.pop() {
+            work.charge(1)?;
+            let (filter, activator, produced) = match pattern {
+                EventPattern::AnyOf { first, second } => {
+                    patterns.extend([&**first, &**second]);
+                    continue;
+                }
+                EventPattern::Grouped { pattern, .. } => {
+                    patterns.push(pattern);
+                    continue;
+                }
+                EventPattern::BecomesTapped {
+                    object,
+                    activator: Some(activator),
+                    produced,
+                    ..
+                } => (object, activator, produced),
+                _ => continue,
+            };
+            let named = match produced {
+                None => true,
+                Some(ProducedType::Is { color }) => types.contains(color),
+                Some(ProducedType::SourceChosen {}) => {
+                    chosen_color(holder).is_some_and(|color| types.contains(&color))
+                }
+            };
+            if !named || !query::player_in(activator, Some(view.viewer), players) {
+                continue;
+            }
+            work.charge(filter.0.len())?;
+            let known = match facts.copiable() {
+                Some(_) => Tri::Yes,
+                None => Tri::Unknown,
+            };
+            let matched = (filter.0.iter())
+                .map(|atom| match atom {
+                    Atom::Is {
+                        object: Ref::AttachedTo,
+                    } => (holder.attached_to.as_ref() == Some(&object.handle)).into(),
+                    Atom::Is {
+                        object: Ref::Source,
+                    } => (holder.handle == object.handle).into(),
+                    atom => query::matches_atom(&facts, players, atom),
+                })
+                .fold(known, Tri::and);
+            if matched != Tri::No {
+                return Some(matched);
+            }
+        }
+        Some(Tri::No)
+    }
+}
+
+/// CR 607.2d: the color an object's controller chose as it entered.
+fn chosen_color(object: &VisibleObject) -> Option<Color> {
+    object.entry_selection.as_ref()?.color()
+}
+
+/// CR 106.12b: how many times as much mana its controller's taps make.
+fn mana_factor(effect: &StaticEffect) -> Option<&Quantity> {
+    match effect {
+        StaticEffect::Rule {
+            rule:
+                StaticRule::ModifyQuantity {
+                    event: QuantityEvent::ProduceMana,
+                    change: QuantityModification::Multiply { factor },
+                },
+            condition: None,
+        } => Some(factor),
+        _ => None,
+    }
 }
 
 /// CR 114.3-114.4: the abilities each emblem may have: those of every emblem
@@ -806,9 +1095,7 @@ fn stable_production(
         {
             continue;
         }
-        // CR 111.3, 708.2: skip printed rows only when they cannot affect production.
-        // Grants below still apply independently of the token's recipe.
-        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
+        if !no_mana_text(object) {
             let holder = match offered.get(&object.handle.0) {
                 Some(&leaves) => Holder::Source { leaves },
                 None => Holder::Stays,
@@ -821,7 +1108,7 @@ fn stable_production(
         }
         for grant in &object.granted_abilities {
             work.charge(1)?;
-            if grant.mana_tap_trigger {
+            if grant.mana_tap_trigger && object.zone != Zone::Battlefield {
                 return Some(false);
             }
         }
@@ -836,7 +1123,8 @@ fn stable_production(
 }
 
 /// Whether an ability of one holder can change production mid-payment. An
-/// emblem, whose every ability functions (CR 114.4), has no `zone`.
+/// emblem, whose every ability functions (CR 114.4), has no `zone`. What a
+/// permanent does as another is tapped for mana is [`ManaTaps`]' to judge.
 fn rows_interfere(
     rows: &AbilityRows<'_>,
     zone: Option<&Zone>,
@@ -845,9 +1133,11 @@ fn rows_interfere(
     work: &mut Work,
 ) -> Option<bool> {
     let functions = |functioning| zone.is_none_or(|zone| functions_in(functioning, zone));
+    let permanent = zone == Some(&Zone::Battlefield);
     for ability in rows.statics {
         work.charge(1)?;
         if functions(ability.functioning_zone)
+            && !(permanent && mana_factor(&ability.effect).is_some())
             && static_interference(&ability.effect, holder, board, |steps| work.charge(steps))?
         {
             return Some(true);
@@ -855,7 +1145,8 @@ fn rows_interfere(
     }
     for ability in rows.triggered {
         work.charge(1)?;
-        if functions(ability.functioning_zone)
+        if !permanent
+            && functions(ability.functioning_zone)
             && triggers_on_mana_tap(ability, |steps| work.charge(steps))?
         {
             return Some(true);
@@ -878,7 +1169,7 @@ fn board_reads(
     }
     for object in view.objects.iter().filter(|o| relevant_zone(&o.zone)) {
         work.charge(1)?;
-        if !object.face_down && !object.token.as_ref().is_some_and(|token| token.mana_quiet) {
+        if !no_mana_text(object) {
             for rows in object_rows(catalog, object)?.possible() {
                 rows_read(&rows, &mut board, work)?;
             }
