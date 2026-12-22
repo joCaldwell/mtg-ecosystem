@@ -4,7 +4,7 @@ import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../we
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
-import { fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
+import { fixAll, fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
 import { boardStart, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
 import { keepBoard } from "../web/src/features/playtest/keepBoard.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
@@ -954,6 +954,19 @@ test("a merged pile goes to the rules engine whole, its cards are asked about un
   const copies = table([object("a", "walker", { token: true }), object("b", "walker", { token: true, face_down: true })], { battlefield: ["a", "b"] });
   const on = (card: string, code: unknown) => fixRow(copies, NO_CHOICES, { at: { card }, code } as never).fixes;
   assert.deepEqual([on("a", { same_legend: { with: ["b"] } })[0]!.act, on("b", "status_not_allowed").map((x) => x.label)], [{ type: "remove-token", ids: ["b"] }, ["Turn face up", "Remove token"]], "a token copy goes as a token");
+});
+
+test("Fix all makes every clear fix once, in one step, takes nothing twice, and leaves what only the player knows", () => {
+  const goblin = { token: true, counters: {} }, view = table([object("t1", "treasure", goblin), object("t2", "treasure", goblin), object("big", "creature", { damage: 5, attacking: 1 }), object("aura", "aura"), object("odd", "sorcery"), object("land", "land"),
+    object("lone", "creature", { attacking: 1 })], { battlefield: ["t1", "t2", "big", "aura", "odd", "land", "lone"] }, [opponent(1)]);
+  view.session.frame.effects = [{ id: "e", text: "Can't block", cards: ["odd", "lone"], seats: [], ends: "turn", tone: "bad", source: null, controller: 0 }] as never;
+  const note = { unexplained: { fact: "note" } }, attacking = { unexplained: { fact: "attacking" } };
+  const rows = fixRows(view, NO_CHOICES, [["t1", "token_not_loaded"], ["t2", "token_not_loaded"], ["big", attacking], ["big", "remembers_x"], ["odd", "zone_not_allowed"], ["odd", note], ["lone", note], ["lone", attacking],
+    ["aura", { remembers_choice: { ask: null } }], ["aura", { remembers_exiled_card: { ask: [] } }], ["aura", "controller_mismatch"], ["land", { unexplained: { fact: "opening_hand" } }], ["land", "no_opponent"]].map(([card, code]) => ({ at: { card }, code }) as never));
+  const plan = fixAll(view, rows), said = plan.lines.map((x) => `${x.count} ${x.title}: ${x.label}${x.loses ? " (gone)" : ""}`);
+  assert.deepEqual([rows.length, plan.rows, said], [13, 8, ["1 Test Creature: Remove from this game (gone)", "2 Treasure: Remove token (gone)", "1 Test Sorcery: Move to graveyard (gone)", "1 Test Sorcery: Clear effect", "1 Test Creature: Stop attacking"]]);
+  assert.deepEqual([[...plan.choose(NO_CHOICES).removed], (plan.act as { actions: object[] }).actions], [["big"], [{ type: "effect-remove", ids: ["e"] }, { type: "remove-token", ids: ["t1"] }, { type: "remove-token", ids: ["t2"] }, { type: "move", ids: ["odd"], zone: "graveyard" },
+    { type: "attack", ids: ["lone"], defender: null }]]);
 });
 
 test("a remembered choice is picked from the engine's own answers, one card at a time, and sent only while it fits", () => {
