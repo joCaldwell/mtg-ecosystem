@@ -142,6 +142,9 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   const modal = { ...request, reason: { reason: 'targets', specs: [{ slot: 0, mode: 1 }, { slot: 1, mode: 0 }] } as unknown as Decision['reason'] };
   const named = modeSlotNames({ slots: [{ name: 'a' }, { name: 'b' }] } as unknown as Parameters<typeof modeSlotNames>[0], modal, ['Drain.', 'Discard.']);
   assert.deepEqual(named!.slots!.map((s) => s.name), ['Discard', 'Drain']);
+  // A trigger's one mode says what the target is for; several slots already do in their names.
+  const aimed = { ...modal, shape: { ...request.shape, slots: [slot(0)] } } as Decision, trigger = { prompt: 'Choose a target', source: { kind: 'triggered', oracle_id: 'o', text: 'Choose one —' }, slots: [{ name: 'a' }, { name: 'b' }] } as unknown as NonNullable<Parameters<typeof modeSlotNames>[0]>;
+  assert.deepEqual([aimed, modal].map((asked) => offerNote(asked, modeSlotNames({ ...trigger, slots: trigger.slots!.slice(0, asked.shape === modal.shape ? 2 : 1) }, asked, ['Drain.', 'Discard.'])!)), ['Discard.', null]);
   const pick = tablePick(request, labels, null)!;
   let draft = emptyTableDraft(request);
   assert.equal(tableDraftComplete(request, draft), false);
