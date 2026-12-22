@@ -204,9 +204,11 @@ impl VerbDesc for Modify {
                             if walk.env.context != Context::Spell
                                 && walk.env.source_zone == FunctioningZone::Battlefield => {}
                         Ref::Target { slot } if walk.permanent_target(*slot)? => {}
-                        Ref::EventObject {
-                            role: EventObjectRole::Entered,
-                        } => {}
+                        Ref::EventObject { role }
+                            if walk.scan
+                                || walk.env.event.is_some_and(|event| {
+                                    event.supplies_battlefield_object(*role)
+                                }) => {}
                         Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
                         _ => return unaudited("attachment needs a single battlefield object"),
                     }

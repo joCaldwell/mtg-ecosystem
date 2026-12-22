@@ -161,9 +161,12 @@ impl Walk<'_, '_> {
         self.move_destination(to, false, false)
     }
 
-    /// CR 701.40a: cards a player chooses from their hand may enter face down.
+    /// CR 701.40a: a card a player chooses from their hand may enter face
+    /// down. Several would arrive in an order read from their hidden faces
+    /// (CR 708.5), so only one may.
     pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
-        self.move_destination(&search.to, false, search.from == SelectionZone::Hand)
+        let one = search.maximum.as_fixed().and_then(Quantity::to_u32) == Some(1);
+        self.move_destination(&search.to, false, one && search.from == SelectionZone::Hand)
     }
 
     fn move_destination(

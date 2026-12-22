@@ -18,6 +18,7 @@ const AMBUSHERS: &str = record!("2373e035-25f7-473a-9386-2093f77d3f94");
 const IDENTITY: &str = record!("901d3027-4394-481e-9a0e-dec4513d9f88");
 const SCROLL: &str = record!("c15c13d2-8db9-4801-a1f0-f087f2551c92");
 const AMALGAM: &str = record!("f60cd1d8-eeb6-41a3-af32-3e2a54937ca2");
+const WEAPON: &str = record!("104565b1-2db8-4c01-ae3d-14087768be45");
 const PIPES: &str = record!("1b8870fd-2d8a-42af-8173-b747d8d4c04f");
 
 fn seen(view: &Observation, zone: Zone) -> VisibleObject {
@@ -361,6 +362,16 @@ fn any_permanent_turned_face_up() {
         &mut g,
         "cast_down 0; pay 2..=4; settle; cast_down 1; pay 5..=7; settle; face_up 0; pay 8..=12; chk stack=0; chk ctr 0:+1=1; \
          face_up 1; pay 13; chk stack=1; to_choice; restore; pick -; settle; chk hand 0=1; chk ctr 0:+1=1",
+    );
+
+    // CR 701.3a: the turned permanent itself moves onto its target.
+    let mut g = setup(
+        &[WEAPON],
+        "any; empty; 0H Concealed Weapon; 0B Grizzly Bears; 0B Mountain*6",
+    );
+    exec(
+        &mut g,
+        "cast_down 0; pay 2..=4; settle; face_up 0; pay 5..=7; to_choice; t 1; settle; chk attach 0=1; chk pt 1=5/2",
     );
 }
 
