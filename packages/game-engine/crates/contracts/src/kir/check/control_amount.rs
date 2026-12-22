@@ -101,6 +101,11 @@ impl Walk<'_, '_> {
                     },
                 stat: Stat::Power | Stat::Toughness,
             } => self.audit_control_set(set),
+            // CR 607.2a, 607.3: the total over the linked exiled cards.
+            Amount::Total {
+                set: SetExpr::LinkedExile { .. },
+                ..
+            } => Ok(()),
             // CR 122.1, 800.4a: a player's counters; one who has left has
             // none, so no last-known read is needed.
             Amount::PlayerCounters { player, .. } if player.is_you() || member(player) => Ok(()),

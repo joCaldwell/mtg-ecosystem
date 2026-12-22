@@ -44,6 +44,15 @@ pub fn uses_links(node: &Node) -> bool {
         })
 }
 
+/// CR 607.2a: whether a body reads the cards its source's linked ability
+/// exiled: as a verb's or binding's set, in a condition or in a number.
+pub(crate) fn reads_linked_cards(node: &Node) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let _ = walk.node(node, false);
+    walk.linked_cards || node.any_verb(&mut |verb| *verb == Verb::ReturnFromLinkedExile)
+}
+
 /// CR 608.2b: a missing object may suppress a whole instruction only if
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.
