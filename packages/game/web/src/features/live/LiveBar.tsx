@@ -443,6 +443,7 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   const cue = useCue(true);
   const offered = primary.offers.length > 0 && !primary.disabled;
   const label = passParts(primary.label);
+  const verb = label.name.startsWith('Resolve ') ? 'Resolve ' : '';
   useEffect(() => { if (open && !offered) setOpen(false); }, [open, offered, setOpen]);
   useEffect(() => {
     if (!offered) return;
@@ -471,7 +472,7 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   return <>
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue}
       title={primary.label} aria-label={primary.label} tone={full ? 'warn' : undefined}>
-      {label.name}{label.title && <TableBarPrimaryMinor>{label.title}</TableBarPrimaryMinor>}{primary.twin ? label.kind : label.kind && <TableBarPrimaryMinor fit>{label.kind}</TableBarPrimaryMinor>}
+      {verb && <TableBarPrimaryMinor fit={3}>{verb}</TableBarPrimaryMinor>}{label.name.slice(verb.length)}{label.title && <TableBarPrimaryMinor>{label.title}</TableBarPrimaryMinor>}{primary.twin ? label.kind : label.kind && <TableBarPrimaryMinor fit={2}>{label.kind}</TableBarPrimaryMinor>}
     </TableBarPrimary>
     {/* Kept, disabled, with nothing to offer, as the command's one end. */}
     {offered ? <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" tone={full ? 'warn' : undefined} {...offers.trigger} />

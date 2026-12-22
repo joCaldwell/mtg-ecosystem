@@ -268,6 +268,12 @@ function RowBody({ card, count }: { card: PlayCard; count: number }) {
   </span>;
 }
 
+/** An object to order as the stage lists it: its art, name and whole line,
+ * `count` alike ones as one row. */
+export function StackRow({ card, count }: { readonly card: PlayCard; readonly count: number }) {
+  return <span className={styles.stageRow}><RowBody card={card} count={count} /></span>;
+}
+
 /** The objects being ordered, dashed, first to resolve on top. A row moves
  * by dragging it, or with ↑↓ while focused. */
 function OrderList({ order }: { order: PlayStackOrder }) {
