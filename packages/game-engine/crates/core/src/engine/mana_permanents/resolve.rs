@@ -640,23 +640,36 @@ fn perform_mana_riders(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
     txn.finish_mana_ability(a)
 }
 
+/// CR 120.3a: the hit a rider of `source` deals its controller, before any
+/// replacement. `source_handles` is empty when an offer only reads it.
+pub(super) fn mana_rider_damage(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    amount: Quantity,
+    source_handles: Vec<publish::StoredObjectHandle>,
+) -> Result<effects::PreparedDamage, String> {
+    Ok(effects::PreparedDamage {
+        source_appearance: None,
+        source_handles,
+        id: DamageId(0),
+        source: txn.object_before(source)?,
+        controller: player,
+        original_recipient: DamageRecipient::Player { player },
+        recipient: DamageRecipient::Player { player },
+        original_amount: amount.clone(),
+        amount,
+        applied: vec![],
+    })
+}
+
 fn begin_mana_rider_damage(
     txn: &mut RulesTxn,
     a: ManaActivation,
     amount: Quantity,
 ) -> Result<(), String> {
-    let damage = effects::PreparedDamage {
-        source_appearance: None,
-        source_handles: txn.capture_trigger_source_handles(a.source)?,
-        id: DamageId(0),
-        source: txn.object_before(a.source)?,
-        controller: a.player,
-        original_recipient: DamageRecipient::Player { player: a.player },
-        recipient: DamageRecipient::Player { player: a.player },
-        original_amount: amount.clone(),
-        amount,
-        applied: vec![],
-    };
+    let handles = txn.capture_trigger_source_handles(a.source)?;
+    let damage = mana_rider_damage(txn, a.player, a.source, amount, handles)?;
     let cause = a.cause();
     txn.propose_damage(
         DamageKind::Noncombat,
