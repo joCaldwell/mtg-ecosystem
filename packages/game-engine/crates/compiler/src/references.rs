@@ -802,8 +802,8 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
             return;
         };
         if let Some(path) = placed(table, step) {
-            // A step lowered again (a mode in each selection that holds it)
-            // is an instruction of its own until a reader joins it anew.
+            // A step lowered again (`control::apply` counts a wrap's
+            // instructions so) is one of its own until a reader joins it.
             table.joined.remove(&path);
             table.lowered.insert(path, instruction);
         }
