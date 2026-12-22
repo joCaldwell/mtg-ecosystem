@@ -363,7 +363,10 @@ fn bound_cost_change(
     multiplier: Option<&ast::Amount>,
 ) -> Result<(SpellCostChange, Option<Amount>), Failure> {
     match (bindings, multiplier) {
-        (None, multiplier) => Ok((cost_change(change)?, multiplier.map(amount).transpose()?)),
+        (None, multiplier) => Ok((
+            cost_change(change)?,
+            multiplier.map(cost_amount).transpose()?,
+        )),
         (Some([binding]), None) if change.symbols == ["X"] => {
             let mana = ManaCost {
                 generic: 1.into(),
@@ -385,17 +388,22 @@ fn bound_cost_change(
     }
 }
 
-/// CR 601.2f: what a cost change counts, read as the cost is determined:
-/// a static amount, or the greatest or total power or toughness among
-/// battlefield permanents.
+/// CR 601.2f, 614.12: an amount read once, as a cost is determined or a
+/// permanent enters: a static amount, the permanents that died this turn,
+/// life gained or lost this turn, the cards in all players' hands, the
+/// greatest or total power or toughness among battlefield permanents, or a
+/// total mana value.
 pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
     use ast::ObjectFilterImplicitComparisonAttribute as A;
     let stat = |attribute: &A| match attribute {
-        A::Power => Ok(kir::Stat::Power),
-        A::Toughness => Ok(kir::Stat::Toughness),
-        A::ManaValue => Err(gap("cost-modification:amount:mana-value")),
+        A::Power => kir::Stat::Power,
+        A::Toughness => kir::Stat::Toughness,
+        A::ManaValue => kir::Stat::ManaValue,
     };
     match value {
+        ast::Amount::AttributeExtremum(x) if x.attribute == A::ManaValue => {
+            Err(gap("cost-modification:amount:mana-value"))
+        }
         ast::Amount::AttributeExtremum(x)
             if x.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
         {
@@ -403,7 +411,7 @@ pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
             Ok(Amount::greatest_stat_of(
                 0,
                 counted_set(&x.among, None)?,
-                stat(&x.attribute)?,
+                stat(&x.attribute),
             ))
         }
         ast::Amount::AttributeSum(x) => {
@@ -414,11 +422,45 @@ pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
             };
             Ok(Amount::Total {
                 set: counted_set(filter, None)?,
-                stat: stat(&x.attribute)?,
+                stat: stat(&x.attribute),
             })
         }
+        ast::Amount::Count(count) => {
+            if let Some(died) = crate::compose::departures(&count.of)? {
+                return Ok(died);
+            }
+            if all_hands(&count.of) {
+                return Ok(Amount::Count {
+                    set: SetExpr::Matching {
+                        zone: ZoneExpr::Hand {
+                            of: PlayerExpr::EachPlayer,
+                        },
+                        filter: Pred::default(),
+                    },
+                });
+            }
+            amount(value)
+        }
+        // CR 119.3: only your own change; the checker takes no opponents'.
+        ast::Amount::LifeChange(_) => match crate::compose::history_amount(value) {
+            Ok(Some(query)) if query.read_once() => Ok(query.amount()),
+            _ => Err(gap("amount:life-change")),
+        },
         other => amount(other),
     }
+}
+
+/// CR 402.3: "cards in all players' hands", which no filter narrows.
+fn all_hands(filter: &ast::ObjectFilter) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    filter.cls == Some(ast::ObjectFilterCls::Card)
+        && present_fields(filter) == ["cls", "zone"]
+        && matches!(filter.zone.as_deref(), Some(ast::ZoneRef {
+            zone: ast::Zone::Hand,
+            depth: None,
+            position: None,
+            owner: Some(owner),
+        }) if matches!(**owner, Owner::AllPlayers | Owner::EachPlayer))
 }
 
 fn cost_change(change: &ast::CostModificationChange) -> Result<SpellCostChange, Failure> {
