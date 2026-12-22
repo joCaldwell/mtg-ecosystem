@@ -49,6 +49,8 @@ const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const FLAMEBLAST_DRAGON: &str = record!("3180ee4f-66d7-4b73-bc10-9ee0c790ec18");
 const MASK_OF_GRISELBRAND: &str = record!("b46da6bd-578c-4040-97c3-0005b78e31be");
+const COURSER: &str = record!("2f5bf099-2e01-4e1c-9ebf-0ce0ac66939e");
+const SALVE: &str = record!("8da8644c-75a1-4fe9-8e94-900d948d631c");
 
 #[test]
 fn core_cost_mechanics_table() {
@@ -130,29 +132,33 @@ fn core_cost_mechanics_table() {
         ),
         (
             "CR 107.3c: Mask of Griselbrand's X is the power 3, never chosen",
-            &[MASK_OF_GRISELBRAND],
-            "0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*6; 0H Murder; libs Island*9",
+            &[MASK_OF_GRISELBRAND, COURSER],
+            "any; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*6; 0H Murder; libs Island*9",
             "act 0; t 1; pay 2..=4; settle; cast 8; t 1; pay 5..=7; to_choice; opt y; settle",
             "life 0=37; hand 0=3",
         ),
         (
             "CR 119.4: 3 life is not offered at 2 life",
-            &[MASK_OF_GRISELBRAND],
-            "life 0=2; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*6; 0H Murder; libs Island*9",
+            &[MASK_OF_GRISELBRAND, COURSER],
+            "any; life 0=2; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*6; 0H Murder; libs Island*9",
             "act 0; t 1; pay 2..=4; settle; cast 8; t 1; pay 5..=7; settle",
             "zone 1=G0; life 0=2; hand 0=0",
         ),
         (
             "CR 107.1b, 119.4b: power -1 offers 0 life, which draws nothing",
-            &[MASK_OF_GRISELBRAND],
-            "life 0=2; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*8; 0H Death Wind; libs Island*9",
+            &[
+                MASK_OF_GRISELBRAND,
+                COURSER,
+                record!("a636b62a-340b-444d-9161-f6d3367b745c"),
+            ],
+            "any; life 0=2; 0B Mask of Griselbrand; 0B Centaur Courser; 0B Swamp*8; 0H Death Wind; libs Island*9",
             "act 0; t 1; pay 2..=4; settle; cast 10; x 4; t 1; pay 5..=9; to_choice; opt y; settle",
             "zone 1=G0; life 0=2; hand 0=0",
         ),
         (
             "CR 603.2h: G'raha Tia declines one spell, pays for the next, and is done this turn",
-            &[record!("f558c758-8f12-45f9-8683-eee33ba1fb0d")],
-            "0B G'raha Tia, Scion Reborn; 0B Plains*2; 0B Swamp*2; 0H Healing Salve*2; 0H Sign in Blood; libs Island*9",
+            &[record!("f558c758-8f12-45f9-8683-eee33ba1fb0d"), SALVE],
+            "any; 0B G'raha Tia, Scion Reborn; 0B Plains*2; 0B Swamp*2; 0H Healing Salve*2; 0H Sign in Blood; libs Island*9",
             "cast 5; mode 0; t p1; pay 1; to_choice; opt n; settle; cast 7; t p1; pay 3,4; to_choice; opt y; settle; chk life 0=38; cast 6; mode 0; t p1; pay 2; settle",
             "life 0=38; life 1=44; tok 0=1; pt T0=3/3",
         ),
@@ -207,10 +213,10 @@ fn core_cost_mechanics_table() {
 #[test]
 fn a_payment_x_stops_at_its_maximum() {
     // CR 107.3f: the player chooses X as the payment starts, up to the printed maximum.
-    for (card, board, ask, max, answer, expected) in [
+    for (cards, board, ask, max, answer, expected) in [
         (
-            record!("b0394cf2-12a0-4d4f-87e0-fe8937e6faff"),
-            "0B Well of Lost Dreams; 0B Plains*4; 0H Healing Salve*2; libs Island*9",
+            [record!("b0394cf2-12a0-4d4f-87e0-fe8937e6faff"), SALVE],
+            "any; 0B Well of Lost Dreams; 0B Plains*4; 0H Healing Salve*2; libs Island*9",
             "cast 5; mode 0; t p0; pay 1; to_choice; opt y; req",
             3,
             "num 2; pay 2,3; settle; chk hand 0=3; cast 6; mode 0; t p0; pay 4; to_choice; opt n; settle",
@@ -218,15 +224,18 @@ fn a_payment_x_stops_at_its_maximum() {
         ),
         (
             // The pain land loses 1 more life while X is being paid.
-            record!("588eecbf-dcfc-4b97-b81c-8b9f3d39e08f"),
-            "0B Mortarion, Daemon Primarch; 0B Swamp*3; 0B Caves of Koilos; 0H Sign in Blood; libs Island*9",
+            [
+                record!("588eecbf-dcfc-4b97-b81c-8b9f3d39e08f"),
+                record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
+            ],
+            "any; 0B Mortarion, Daemon Primarch; 0B Swamp*3; 0B Caves of Koilos; 0H Sign in Blood; libs Island*9",
             "cast 5; t p0; pay 1,2; settle; to_choice; opt y; req",
             2,
-            "num 2; mana 4.1; restore; pay 3; settle",
+            "num 2; mana 4.1=1; restore; pay 3; settle",
             "life 0=37; tok 0=2",
         ),
     ] {
-        let mut g = setup(&[card], board);
+        let mut g = setup(&cards, board);
         exec(&mut g, ask);
         let d = g.expect_decision(0, Reason::AnnounceX);
         assert!(

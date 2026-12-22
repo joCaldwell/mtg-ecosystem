@@ -623,10 +623,7 @@ pub(super) fn pays_x<'e>(
 /// CR 107.3c: `sentence` is a payment of an X its own "where X is ..."
 /// defines, which the "If you do" sentence `next` reads.
 pub(in super::super) fn pays_defined_x(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
-    matches!(
-        pays_x(sentence, Some(next)),
-        Some(PaymentX::Defined { .. })
-    )
+    matches!(pays_x(sentence, Some(next)), Some(PaymentX::Defined { .. }))
 }
 
 /// A sentence that is only "When you do, ...": a reflexive trigger whose
