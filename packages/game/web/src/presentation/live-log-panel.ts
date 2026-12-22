@@ -123,15 +123,16 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
       },
     };
   });
-  const since = log?.since ?? null;
+  // Named as the bar and the rows name it: "Round" at a table, whose engine turns count every seat's.
+  const since = log?.since ?? null, from = since === null ? null : view.players.length < 2 ? `turn ${since}` : `round ${roundNumbers([since], owners, view)[0]}`;
   return {
     turns: view.players.length < 2 ? rows : rounds(groups.map((g) => g.turn), rows, owners, view),
     round: currentRound(groups.map((g) => g.turn), owners, view),
     seats: view.players.filter((p) => p.player !== view.viewer).map((p) => [`Seat ${p.player + 1}`, tones.get(p.player) ?? 0] as const),
     follow: entries.at(-1)?.key ?? null,
-    empty: since !== null ? `Since turn ${since}` : 'Nothing yet',
-    totals: since !== null
-      ? { label: `Since T${since}`, 'aria-label': `Game totals since turn ${since}`, counts: totals }
+    empty: from !== null ? `Since ${from}` : 'Nothing yet',
+    totals: from !== null
+      ? { label: `Since ${from}`, 'aria-label': `Game totals since ${from}`, counts: totals }
       : { label: 'Game', 'aria-label': 'Game totals', counts: totals },
   };
 }
