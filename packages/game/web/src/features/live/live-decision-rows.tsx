@@ -246,11 +246,13 @@ export function useDecisionRow({
       : noneOk?.identity === identity && !noneOk.ok));
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
-    const options: RowAction[] = pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
+    const gallery = stage.galleryShown;
+    const options: RowAction[] = gallery ? [galleryToggle(gallery.noun, stage.galleryOpen, stage.toggleGallery)] : [];
+    if (!stage.galleryOpen) options.push(...pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
       id: `arm:${slot.slot}`, label: slot.subject.label, title: slot.requirement ?? undefined, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
       onSelect: () => draftStep({ armed: state.armed === slot.slot ? null : slot.slot }),
-    }));
-    if (armed) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
+    })));
+    if (armed && !stage.galleryOpen) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
       id: `pair:${armed.slot}:${end.index}`, label: `${gesture.partner}: ${end.label}`, disabled: !current,
       pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
       onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
