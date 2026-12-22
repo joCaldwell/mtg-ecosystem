@@ -2,7 +2,7 @@ import { castCostMark, commanderShort } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
-import { seatHandle, targetSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -187,7 +187,7 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
       const id = offered?.handle ?? original.object ?? original.stack;
       if (id) mark(id, { key: `original-${i}`, short: `↩${i + 1}`, label: name, tone: 'neutral' });
     });
-    targetSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
+    namedSlots(asked, explanation)?.forEach(({ slot, name }, i) => {
       for (const index of picks[slot] ?? []) {
         const handle = pick.options.find((option) => option.index === index && option.slot === slot)?.handle;
         if (handle) mark(handle, { key: `slot-${slot}`, short: String(i + 1), label: name, tone: 'accent' });
