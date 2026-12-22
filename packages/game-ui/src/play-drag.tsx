@@ -6,7 +6,7 @@ import styles from './play-drag.module.css';
 
 /** What a drop target tells the drag (useDrop registers one per target). */
 export interface DropTarget {
-  readonly takes: (ids: readonly string[], stack: readonly string[] | null) => boolean;
+  readonly takes: (ids: readonly string[], stack: readonly string[] | null, x: number, y: number) => boolean;
   /** The pointer is over it; ordered targets place their gap. */
   readonly point: (x: number, y: number, ids: readonly string[]) => void;
   readonly leave: () => void;
@@ -233,7 +233,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     let found: Session['over'];
     for (const element of doc.elementsFromPoint(s.x, s.y)) {
       const hit = targets.current.get(element as HTMLElement);
-      if (hit && hit.target.takes(s.ids, s.stack)) { found = { ...hit, element: element as HTMLElement }; break; }
+      if (hit && hit.target.takes(s.ids, s.stack, s.x, s.y)) { found = { ...hit, element: element as HTMLElement }; break; }
     }
     if (s.over && s.over.key !== found?.key) s.over.target.leave();
     if (s.over?.key !== found?.key) deps.current.setOver(found?.key ?? null);
@@ -252,7 +252,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     const id = s.source.dataset.playId ?? s.ids[0]!;
     const l: Landing = { s, id, from: find(root.current, id), to: undefined, at: { x: s.x, y: s.y }, phase: 'show', timer: undefined };
     landing.current = l;
-    if (release && over && over.target.takes(s.ids, s.stack)) {
+    if (release && over && over.target.takes(s.ids, s.stack, s.x, s.y)) {
       const { menu, before } = over.target.drop(s.ids, s.stack, s.x, s.y);
       // The host asks what the drop means: the copy fades where it fell.
       if (menu) { clear(l); fade(l); return; }
@@ -513,10 +513,11 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   const latest = useRef<string | null>(null);
   useEffect(() => { if (!dragging) { setCaret(null); slots.current = null; } }, [dragging]);
   // A card never takes itself.
-  const allowed = (ids: readonly string[]) => !(place.card && ids.includes(place.card)) && (adapter.canDrop?.(ids, { ...place, before: null }) ?? true);
+  const allowed = (ids: readonly string[], edge = false) => !(place.card && ids.includes(place.card))
+    && (adapter.canDrop?.(ids, { ...place, before: null, ...(edge ? { edge } : {}) }) ?? true);
   const eligible = dragging !== null && allowed(dragging);
   const live: DropTarget = {
-    takes: (ids, stack) => enabled && allowed(whole && stack ? stack : ids),
+    takes: (ids, stack, x) => enabled && allowed(whole && stack ? stack : ids, !!place.card && atEdge(ref.current, x)),
     point(x, y, ids) {
       if (!ordered || !ref.current) return;
       const element = ref.current;
@@ -568,6 +569,17 @@ function under<T>(element: HTMLElement, vars: Readonly<Record<string, string>> |
   const seen = read();
   for (const [name, value] of was) element.style.setProperty(name, value);
   return seen;
+}
+
+/** How much of a card's visible width is its edge, on each side. */
+const EDGE = .2;
+/** Whether `x` is on the left or right edge of what a lane shows of `card`:
+ * the next card may lie over its right. */
+function atEdge(card: HTMLElement | null, x: number) {
+  if (!card) return false;
+  const box = card.getBoundingClientRect(), next = card.closest('[data-play-slot]')?.nextElementSibling?.getBoundingClientRect();
+  const right = next && next.width && next.top < box.bottom && next.left > box.left ? Math.min(box.right, next.left) : box.right;
+  return Math.min(x - box.left, right - x) < (right - box.left) * EDGE;
 }
 
 /** Where `slot` rests: less any slide it is still making (useSlide). */

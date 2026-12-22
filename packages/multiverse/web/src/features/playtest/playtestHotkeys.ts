@@ -16,7 +16,7 @@ export const PLAYTEST_HOTKEYS = [
   { title: "Mouse", keys: [
     ["Click", "Tap or untap (setting)"], ["Double-click", "Play or cast from hand; resolve from the stack"],
     ["Ctrl click", "Add to selection"], ["Drag", "Move, or box-select on the battlefield"],
-    ["Right click", "Card or library menu"],
+    ["Drag onto a card", "Attach an Aura or Equipment"], ["Right click", "Card or library menu"],
   ] },
   { title: "Looking at the top cards", keys: [
     ["T / B", "To the top or bottom"], ["H / G / E", "To hand, graveyard or exile"], ["← / →", "Earlier or later"],

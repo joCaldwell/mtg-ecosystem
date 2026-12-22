@@ -29,6 +29,8 @@ function PlainToast({ message }: ComponentProps<typeof View>) {
 export interface ToastAction {
   label: string;
   kbd?: string;
+  /** The likely choice: a filled button. */
+  main?: boolean;
   onAction: () => void;
 }
 
@@ -36,6 +38,9 @@ export interface ToastOptions {
   action?: ToastAction;
   /** A second action after the first, such as showing what was just changed. */
   secondaryAction?: ToastAction;
+  /** An offer that stays until taken or dismissed. A passing toast shows in
+   * its place meanwhile, and so does a later offer. */
+  standing?: boolean;
   /** Milliseconds before it goes away. Default 6000; 10000 for an error. */
   duration?: number;
   /** The credited art of the one deck or card the toast is about. */
@@ -50,9 +55,9 @@ export interface ToastOptions {
 }
 
 interface ToastApi {
-  /** Shows the toast in place of any other; returns its id for `dismiss`. */
+  /** Shows the toast in place of any other (a standing one comes back after it); returns its id for `dismiss`. */
   toast: (message: ReactNode, opts?: ToastOptions) => number;
-  /** Removes the current toast, or with an id only that toast if it still shows. */
+  /** Removes the current toast, or with an id only that toast if it is still there. */
   dismiss: (id?: number) => void;
 }
 
@@ -67,17 +72,19 @@ const ToastContext = /* @__PURE__ */ createContext<ToastApi | null>(null);
 let nextId = 1;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [current, setCurrent] = useState<Current | null>(null);
+  // The standing offers, oldest first, then at most one passing toast; the last shows.
+  const [toasts, setToasts] = useState<readonly Current[]>([]);
+  const current = toasts.at(-1) ?? null;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const region = useRef<HTMLDivElement>(null);
 
   const toast = useCallback((message: ReactNode, opts: ToastOptions = {}) => {
     const id = nextId++;
-    setCurrent({ id, message, opts });
+    setToasts((all) => [...all.filter((t) => t.opts.standing), { id, message, opts }]);
     return id;
   }, []);
-  const dismiss = useCallback((id?: number) => setCurrent((c) => (id === undefined || c?.id === id ? null : c)), []);
+  const dismiss = useCallback((id?: number) => setToasts((all) => id === undefined ? all.slice(0, -1) : all.filter((t) => t.id !== id)), []);
   const api = useMemo(() => ({ toast, dismiss }), [toast, dismiss]);
 
   // One timer per toast; a replacement toast has a new id, so it restarts.
@@ -88,12 +95,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setFocused(region.current?.contains(document.activeElement) ?? false);
     setHovered(region.current?.matches(":hover") ?? false);
   }, [id]);
+  const standing = current?.opts.standing ?? false;
   const duration = current?.opts.duration ?? (current?.opts.tone === "error" ? 10000 : 6000);
   useEffect(() => {
-    if (id === undefined || hovered || focused) return;
-    const t = setTimeout(() => setCurrent((c) => (c?.id === id ? null : c)), duration);
+    if (id === undefined || standing || hovered || focused) return;
+    const t = setTimeout(() => dismiss(id), duration);
     return () => clearTimeout(t);
-  }, [id, duration, hovered, focused]);
+  }, [id, standing, duration, hovered, focused, dismiss]);
 
   useEffect(() => { const t = setTimeout(() => void loadView(), 1500); return () => clearTimeout(t); }, []);
   const error = current?.opts.tone === "error";

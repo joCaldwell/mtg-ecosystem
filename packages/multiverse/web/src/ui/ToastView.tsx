@@ -44,7 +44,7 @@ export function ToastView({ id, message, opts, region, dismiss }: {
       <span className={styles.message}>{message}{art && <small className={styles.credit}>Art by {art.artist}</small>}</span>
       {actions.length > 0 && <span className={styles.actions}>
         {actions.map((action, index) => (
-          <Button key={action.label} variant={failed && index === 0 ? "primary" : "ghost"} size="sm" kbd={action.kbd}
+          <Button key={action.label} variant={action.main || (failed && index === 0) ? "primary" : "ghost"} size="sm" kbd={action.kbd}
             onClick={() => { action.onAction(); dismiss(id); }}>
             {action.label}
           </Button>

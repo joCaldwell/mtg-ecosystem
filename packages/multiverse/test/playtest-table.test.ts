@@ -14,6 +14,7 @@ import { DEFAULT_TOGGLES, decodeToggles, nextTurn, stepBack, stepForward, stepTo
 const cards: Record<string, TableCard> = {
   creature: { oracle_id: "creature", name: "Test Creature", type_line: "Creature — Test", faces: [] },
   walker: { oracle_id: "walker", name: "Test Walker", type_line: "Legendary Planeswalker — Test", faces: [] },
+  sword: { oracle_id: "sword", name: "Test Sword", type_line: "Artifact — Equipment", faces: [] },
   aura: { oracle_id: "aura", name: "Test Aura", type_line: "Enchantment — Aura", faces: [] },
   twoFaced: { oracle_id: "twoFaced", name: "Front // Back", faces: [{ name: "Front", type_line: "Creature" }, { name: "Back", type_line: "Creature" }] },
   instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
@@ -327,6 +328,45 @@ test("the log is worded from its public view: face-down permanents are never nam
   assert.equal(lineText(up), "Turned Test Creature face up");
   assert.deepEqual(up.filter((p) => typeof p !== "string"), [{ oracle: "creature", name: "Test Creature" }]);
 });
+test("an Aura or Equipment dropped on a card's middle attaches in one step and at its edge only moves; an Aura also goes on a player or straight from the hand", () => {
+  const view = table([
+    object("sword", "sword", { row: "permanents" }), object("on", "aura", { row: "permanents", attached_to: "bear" }), object("bear", "creature"),
+    object("foe", "creature", { owner: 1, controller: 1, attacking: 0 }), object("held", "aura"), object("grip", "sword"),
+  ], { battlefield: ["sword", "on", "bear", "foe"], hand: ["held", "grip"] }, [opponent(1)]);
+  const { play: { adapter }, sent } = recorder(view);
+  const drop = (id: string, at: { card: string } | { zone: string }) => {
+    const place = { zone: "battlefield", before: null, ...at };
+    if (!adapter.canDrop!([id], place)) return null;
+    adapter.move([id], place);
+    return sent.splice(0);
+  };
+  const arrive = { type: "move", ids: ["held"], zone: "battlefield", intent: "cast" };
+  assert.deepEqual(drop("sword", { card: "foe" }), [{ type: "attach", id: "sword", host: "foe" }]);
+  assert.deepEqual(drop("on", { zone: "opponent:1" }), [{ type: "attach", id: "on", host: null, player: 1 }]);
+  assert.deepEqual(drop("held", { card: "bear" }), [{ type: "batch", actions: [arrive, { type: "attach", id: "held", host: "bear" }] }]);
+  // Where it already is, an Equipment still in the hand, and a card's edge are the lane's: the card is only put there.
+  assert.deepEqual([drop("on", { card: "bear" }), drop("grip", { card: "bear" })], [null, null]);
+  assert.equal(adapter.canDrop!(["sword"], { zone: "battlefield", before: null, card: "bear", edge: true }), false);
+  // Any other card still blocks.
+  assert.deepEqual(drop("bear", { card: "foe" }), [{ type: "block", ids: ["bear"], attackers: ["foe"] }]);
+});
+
+test("a resolving Aura asks what it goes on and arrives attached in one step; resolved again it goes on nothing, and a recorded target needs no question", () => {
+  const view = table([object("a", "aura"), object("bear", "creature")], { stack: ["a"], battlefield: ["bear"] });
+  let picking: TableHost["picking"] = null;
+  const pick = (next: typeof picking) => { picking = next; };
+  recorder(view, 0, 0, { pick }).play.resolve(["a"]);
+  const asked = recorder(view, 0, 0, { pick, picking });
+  assert.deepEqual([asked.sent, asked.play.adapter.candidate!("bear")?.label], [[], "Attach"]);
+  const resolve = { type: "move", ids: ["a"], zone: "battlefield", intent: "resolve" }, both = { type: "batch", actions: [resolve, { type: "attach", id: "a", host: "bear" }] };
+  asked.play.adapter.choose!("bear");
+  asked.play.resolve(["a"]);
+  view.session.frame.objects.a!.targets = [{ id: "bear" }];
+  const told = recorder(view, 0, 0, { pick });
+  told.play.resolve(["a"]);
+  assert.deepEqual([asked.sent, told.sent, picking], [[both, resolve], [both], null]);
+});
+
 test("dragging permanents onto a seat marks them attacking it; the table judges no eligibility", () => {
   const view = table([
     object("bear", "creature"),

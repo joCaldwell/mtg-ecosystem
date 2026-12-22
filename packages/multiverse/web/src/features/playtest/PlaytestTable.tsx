@@ -332,6 +332,18 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }), picking, pick: setPick,
     putBack: (ids) => { setBrowse(null); setScry({ verb: "put", looked: [...ids], placement: { top: [...ids] }, hidden: false }); },
     addMana: (id: string) => { setCombining(null); setManaFor(id); }, askMerge: (id, into) => { closeMana(); setMerging({ id, into }); } }, boardShown ? focusSeat : side, side);
+  // An Aura asks what it goes on as it resolves: a click on the table says, and
+  // Skip or Escape resolves it onto nothing. Escape ends any other pick.
+  const asking = picking?.kind === "attach" && picking.resolving ? picking.id : null;
+  const skipAsk = useRef(() => {});
+  skipAsk.current = () => { if (asking) play.resolve([asking]); };
+  const endPick = () => (asking ? skipAsk.current() : setPick(null));
+  const askingName = asking && publicNames(v)(asking);
+  useEffect(() => {
+    if (!asking) return;
+    const id = toast(`What does ${askingName} go on?`, { standing: true, action: { label: "Skip", onAction: () => skipAsk.current() } });
+    return () => dismiss(id);
+  }, [asking, askingName, toast, dismiss]);
   const mana = manaFor && f.zones.battlefield.includes(manaFor) ? manaFor : null;
   // The chooser closes for good once its permanent leaves: a redo never reopens it.
   const closeMana = () => { setManaFor(null); setCombining(null); };
@@ -453,7 +465,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     // An open zone panel, where targets may be picked too, closes before picking ends.
     // A browsed pile takes Esc itself (PlayTable's stage): it closes.
     escape: (e) => {
-      if (picking || counting) { e.preventDefault(); return picking ? setPick(null) : closePanel(); }
+      if (picking || counting) { e.preventDefault(); return picking ? endPick() : closePanel(); }
       if (!browse) return selectedIds.length || focus === null ? setSelection([]) : setFocus(null);
     },
     0: showSeat(0),
@@ -581,7 +593,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       <div className={styles.area} onKeyDownCapture={(e) => {
         if (!picking || viewer || e.key !== "Escape" || (e.target as HTMLElement).closest('input, textarea, [role="dialog"], [data-play-overlay]')) return;
         e.preventDefault();
-        setPick(null);
+        endPick();
       }}>
         <PlayTable key={game}
           label="Playtest table"
