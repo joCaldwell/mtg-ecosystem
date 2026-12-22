@@ -113,12 +113,18 @@ impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
     }
 }
 
-/// CR 101.4c, 400.2: public fate of an announced pick.
+/// What happens to a pick: another player's announced one (CR 101.4c, 400.2:
+/// only `kept` or `sacrificed`), or one this seat is asked for (CR 608.2c-d:
+/// never `sacrificed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VisiblePickFate {
     Kept,
     Sacrificed,
+    Untapped,
+    Tapped,
+    Destroyed,
+    Proliferated,
 }
 
 impl From<mtg_contracts::PickFate> for VisiblePickFate {
