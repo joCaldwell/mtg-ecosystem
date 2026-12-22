@@ -326,8 +326,8 @@ export interface Frame {
 export interface GameStart { step: number; deck_revision: number }
 /** An effect the player records by hand: what it does, tersely, its source
  * card if any, the cards and players it applies to, and whether it lasts the
- * turn. Nothing ends it by itself: the player removes it, or clears the
- * turn's effects. A source keeps its card's name after the card is gone. */
+ * turn: such an effect ends with the turn, or when the player clears the
+ * turn's effects; any effect ends when the player removes it. A source keeps its card's name after the card is gone. */
 export interface ManualEffect {
   id: string;
   text: string;
@@ -1100,6 +1100,15 @@ function setGoaded(obj: TableObject, by: number, goaded: boolean): boolean {
   else delete obj.goaded;
   return true;
 }
+/** Effects end, each with its own log line. */
+function endEffects(f: Frame, ends: (effect: ManualEffect) => boolean): LogDraft[] {
+  const gone = (f.effects ?? []).filter(ends);
+  if (f.effects) f.effects = f.effects.filter((e) => !gone.includes(e));
+  if (!f.effects?.length) delete f.effects;
+  return gone.map((e) => ({ kind: "effect", name: e.text, on: false, ...(e.controller ? { seat: e.controller } : {}) }));
+}
+/** "Until end of turn" and "this turn" effects end with the turn (CR 514.2). */
+const endTurnEffects = (f: Frame): LogDraft[] => endEffects(f, (e) => e.ends === "turn");
 /** A player's goads end as their next turn starts (CR 701.15a). */
 function endGoads(f: Frame, by: number, isPrivate: (id: string) => boolean): LogDraft[] {
   return byVisibility(f, f.zones.battlefield.filter((id) => setGoaded(f.objects[id]!, by, false)), isPrivate, { kind: "goad", on: false, ...(by ? { seat: by } : {}) });
@@ -1604,7 +1613,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       f.phase = "untap";
       f.fired = { untap: action.untap !== false, draw: false };
       delete f.lands_played;
-      log.push(...endGoads(f, next, unknown));
+      log.push(...endTurnEffects(f), ...endGoads(f, next, unknown));
       // Combat ends with the turn (CR 511.3); the new active player's
       // permanents untap (CR 502.3).
       for (const id of f.zones.battlefield) {
@@ -1799,7 +1808,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         f.active = 0;
         if (f.turn) f.turn++;
         delete f.lands_played;
-        log.push(...endGoads(f, 0, unknown));
+        log.push(...endTurnEffects(f), ...endGoads(f, 0, unknown));
       }
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
       log.push({ kind: "opponents", value: action.count });
@@ -2056,15 +2065,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         ...(labels ? { labels, private: true } : source ? { cards: [source.oracle_id] } : {}) });
       break;
     }
-    case "effect-remove":
-    case "effect-clear": {
-      const gone = (f.effects ?? []).filter((e) => action.type === "effect-clear" ? e.ends === "turn" : action.ids.includes(e.id));
-      if (action.type === "effect-remove" && gone.length !== action.ids.length) throw new ServiceError("That effect has already ended");
-      for (const e of gone) log.push({ kind: "effect", name: e.text, on: false, ...(e.controller ? { seat: e.controller } : {}) });
-      f.effects = (f.effects ?? []).filter((e) => !gone.includes(e));
-      if (!f.effects.length) delete f.effects;
+    case "effect-remove": {
+      const gone = endEffects(f, (e) => action.ids.includes(e.id));
+      if (gone.length !== action.ids.length) throw new ServiceError("That effect has already ended");
+      log.push(...gone);
       break;
     }
+    case "effect-clear":
+      log.push(...endTurnEffects(f));
+      break;
     case "ability": {
       // The player puts any ability on the stack; the table checks only
       // that its source can be shown: a card nobody's library hides, and no

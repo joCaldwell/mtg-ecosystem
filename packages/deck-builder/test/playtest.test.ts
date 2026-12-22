@@ -888,7 +888,7 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   assert.equal(saved.session.ui.draft.deck_revision, before.deck_revision);
 });
 
-test("effects are recorded by hand: nothing ends one but the player, and a gone token leaves only its name", () => {
+test("effects are recorded by hand: this turn's end with the turn and Undo brings them back, and a gone token leaves only its name", () => {
   const t = table(["id-squadron-hawk"], 1);
   const [hawk] = field(t, "id-squadron-hawk");
   t.act({ type: "token", oracle_id: "id-llanowar" });
@@ -897,6 +897,8 @@ test("effects are recorded by hand: nothing ends one but the player, and a gone 
   t.act({ ...effect, source: elf, cards: [hawk], ends: "turn" });
   t.act({ ...effect, source: null, cards: [], seats: [1], ends: "ongoing" });
   t.act({ type: "next-turn" });
+  assert.deepEqual(reload(t).frame.effects!.map((e) => e.ends), ["ongoing"]);
+  t.act({ type: "undo" });
   assert.equal(reload(t).frame.effects!.length, 2);
   t.act({ type: "remove-token", ids: [elf] });
   assert.deepEqual(t.view.session.frame.effects![0]!.source, { oracle_id: "id-llanowar", id: null });
