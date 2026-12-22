@@ -304,6 +304,15 @@ impl<C> CopiedValues<C> {
 }
 
 impl CopiedValues {
+    /// CR 707.8: the values of the one face `key` names, with no exceptions.
+    pub(in crate::engine) fn plain(key: ValuesKey) -> Self {
+        Self::Card {
+            key,
+            gained: vec![],
+            changes: vec![],
+        }
+    }
+
     /// CR 707.2, 707.3: the values `original` has now, which a copy of it
     /// takes, what its exceptions gained and changed included.
     pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
@@ -342,6 +351,34 @@ impl CopiedValues {
             | Self::FaceDown { changes: own, .. }
             | Self::Merged { changes: own, .. } => own.extend_from_slice(changes),
         }
+    }
+
+    /// CR 707.9a-b: adds what `exceptions` gain and change, which is part of
+    /// the copied values. They are those of the "enters as a copy" ability at
+    /// `static_index` in the values of `key`.
+    pub(in crate::engine) fn except(
+        &mut self,
+        (key, static_index): (ValuesKey, u32),
+        exceptions: &[CopyException],
+    ) -> Result<(), String> {
+        for (index, exception) in exceptions.iter().enumerate() {
+            match exception {
+                CopyException::Ability { .. } => self.gain(AbilityKey {
+                    key,
+                    location: GainedAbilityLocation::Exception {
+                        static_index,
+                        exception_index: index
+                            .try_into()
+                            .map_err(|_| "copy exception index limit")?,
+                    },
+                }),
+                CopyException::ThisAbility {} => {
+                    return Err("entry copy cannot retain an activation".into());
+                }
+                change => self.change(std::slice::from_ref(change)),
+            }
+        }
+        Ok(())
     }
 
     /// CR 707.2: the printed card these values came from, which a copy

@@ -33,7 +33,7 @@ async function plan(gameId: string, deckId: number, round: () => number | null):
   ]);
   const printings: Record<string, TokenPrinting[]> = Object.assign({}, ...made.map(({ creators }) => creators));
   const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export,
-    // The log's round may be past a board from before the error.
+    // The round may be past a board from before the error.
     round: board.before_error ? null : at, cards: Object.fromEntries(cards), printings,
     decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), game: gameId, newId: () => crypto.randomUUID() });
   return { board, playtest, ...kept };
@@ -49,7 +49,7 @@ const landed = ({ session: { frame } }: PlaytestView, kept: BoardAction["frame"]
  * playtest takes the board, and only then the game ends. */
 export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
   gameId: string; deckId: number;
-  /** The round being played now, as the game's log numbers it. */
+  /** The round being played now, as the game's view gives it. */
   round: () => number | null;
   end: () => Promise<void>; onDone: () => void; onClose: () => void;
 }) {

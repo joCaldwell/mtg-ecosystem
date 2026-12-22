@@ -20,6 +20,8 @@ import { alike, type LogEntry, type LogPart } from './log-lines.ts';
  * the host's recent entries left behind). */
 export interface LogStep { readonly cursor: string; readonly observation: Observation; readonly events?: readonly VisibleTableEvent[] }
 
+export type ShownTurns = Readonly<Record<number, { readonly owner: number; readonly round: number }>>;
+
 export interface LiveLog {
   /** The match and seat the log belongs to. */
   readonly scope: string;
@@ -33,8 +35,8 @@ export interface LiveLog {
   readonly casting: Readonly<Record<string, ZoneName | null>>;
   /** Abilities on the stack, by the name their own line gave them, or the first view that showed them. */
   readonly called: ReadonlyMap<string, LogPart>;
-  /** Each turn's owner, as core's events and the views showed it. */
-  readonly owners: Readonly<Record<number, number>>;
+  /** Each turn's owner and round, as core's events and the views showed them. */
+  readonly turns: ShownTurns;
   readonly entries: readonly LogEntry[];
   /** The resolution core paused, for a choice. */
   readonly open: OpenResolution | null;
@@ -53,7 +55,7 @@ const MAX_ENTRIES = 3000;
  * A view without events (a gap) can span any number of moves, so none is
  * read from it (`advance`). */
 export function observeLog(log: LiveLog | null, scope: string, steps: readonly LogStep[]): LiveLog {
-  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), owners: {}, entries: [], open: null, offer: {} };
+  let next: LiveLog = log?.scope === scope ? log : { scope, cursor: null, view: null, since: null, rolled: -1, casting: {}, called: new Map(), turns: {}, entries: [], open: null, offer: {} };
   for (const { cursor, observation, events } of steps) {
     if (next.cursor !== null && BigInt(cursor) <= BigInt(next.cursor)) continue;
     next = { ...advance(next, cursor, observation.view, events), offer: offerOf(observation) };
@@ -107,12 +109,13 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
   const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at) })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
-  const owners = view.setup ? log.owners : { ...log.owners, ...Object.fromEntries(events.flatMap((e) => (e.kind === 'turn_began' ? [[e.number, e.player]] : []))), [view.turn.number]: view.turn_owner };
+  const began = Object.fromEntries(events.flatMap((e) => (e.kind === 'turn_began' ? [[e.number, { owner: e.player, round: e.round }]] : [])));
+  const turns = view.setup ? log.turns : { ...log.turns, ...began, [view.turn.number]: { owner: view.turn_owner, round: view.turn.round } };
   const called = new Map(view.stack.flatMap((row) => {
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
   }));
-  return { scope: log.scope, cursor, view, since, rolled, casting, called, owners, entries, open: filed.open, offer: {} };
+  return { scope: log.scope, cursor, view, since, rolled, casting, called, turns, entries, open: filed.open, offer: {} };
 }
 
 /** What changed on the table between two views of the game. */

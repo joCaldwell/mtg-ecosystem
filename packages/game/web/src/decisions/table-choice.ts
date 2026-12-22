@@ -113,7 +113,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const label = context?.candidates?.[index];
     const slotLabel = context?.slots?.[i];
     // The tray names the prior target. Seat chips use the shorter action.
-    const role = slot.role.role === 'target' && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
+    const role = namedSlot(request, slot) && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
     const verb = role ?? label?.verb;
     return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
@@ -186,9 +186,12 @@ export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, str
 /** One action a card offers, as its hover list shows it. */
 export interface CardOffer {
   readonly label: string;
-  /** Activating a mana ability: listed last, quieter. */
-  readonly mana: boolean;
+  /** A mana ability, listed last, or one core says the player can't pay for now. */
+  readonly quiet: boolean;
 }
+
+/** The candidates core says the player lacks the mana for: legal, marked as such wherever they are offered. */
+export const shortCasts = (request: Decision): readonly number[] => request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
 
 /** During priority, a mana ability or a cast short on mana stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
@@ -198,17 +201,17 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     const c = request.candidates[option.index];
     return c?.candidate === 'action' ? c.action.action : null;
   };
-  const seen = new Set<number>();
+  const seen = new Set<number>(), short = shortCasts(request);
   const offers = options.flatMap((option) => {
     const kind = action(option);
     if (kind === null || seen.has(option.index)) return [];
     seen.add(option.index);
-    return [{ label: option.label, mana: kind === 'activate_mana' }];
+    const mana = kind === 'activate_mana', unpaid = short.includes(option.index);
+    return [{ mana, offer: { label: unpaid ? `${option.label}: not enough mana` : option.label, quiet: mana || unpaid } }];
   });
-  const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
   return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
       options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
-    offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
+    offers: [false, true].flatMap((last) => offers.flatMap(({ mana, offer }) => mana === last ? [offer] : [])) };
 }
 
 /** The offered cards that picking would leave as they are, such as an untapped
@@ -259,11 +262,15 @@ export function lockedSlot(slot: PickShape['slots'][number]): boolean {
   return !slot.repeat && slot.min > 0 && slot.min === slot.max && slot.allowed.length === slot.min;
 }
 
-/** The draft a decision opens with: empty, except that a cost announcement's
- * required terms (CR 601.2b) start taken, locked. */
+/** Whether a slot opens taken and stays so: a cost announcement's required
+ * terms (CR 601.2b), or a type only one permanent can be kept for. */
+export function takenSlot(request: Decision, slot: PickShape['slots'][number]): boolean {
+  return (request.reason.reason === 'additional_costs' || request.reason.reason === 'choose_for_each') && lockedSlot(slot);
+}
+
+/** The draft a decision opens with: empty but for the taken slots. */
 export function openingTableDraft(request: Decision): TableDraft {
-  const shape = tableShape(request);
-  return shape?.slots.map((slot) => request.reason.reason === 'additional_costs' && lockedSlot(slot) ? [...slot.allowed] : []) ?? [];
+  return tableShape(request)?.slots.map((slot) => takenSlot(request, slot) ? [...slot.allowed] : []) ?? [];
 }
 
 /** The draft with the option picked `count` times in its slot, a repeatable
@@ -359,11 +366,11 @@ export function tableSlotOrder(request: Decision, draft: TableDraft): number[] {
  * in the earliest slot of `tableSlotOrder` that can take another pick does,
  * so a candidate core lets repeat fills the next open slot. Otherwise a held
  * one gives up its latest pick, else a held pick moves aside to make room.
- * Null when none applies. */
-export function chooseTablePick(request: Decision, draft: TableDraft, options: readonly Pick<TableOption, 'index' | 'slot'>[], prefer?: number | null): TableDraft | null {
+ * A taken slot never changes. Null when none applies. */
+export function chooseTablePick(request: Decision, draft: TableDraft, offered: readonly Pick<TableOption, 'index' | 'slot'>[], prefer?: number | null): TableDraft | null {
   const shape = tableShape(request);
   if (!shape) return null;
-  const all = lists(shape, draft);
+  const all = lists(shape, draft), options = offered.filter((option) => !takenSlot(request, shape.slots[option.slot]!));
   // A slot the player made active takes the click first, or gives it back.
   const there = prefer == null ? undefined : options.find((option) => option.slot === prefer);
   if (there && all[prefer!]?.includes(there.index)) return removeTablePick(all, prefer!, all[prefer!]!.lastIndexOf(there.index));
@@ -385,7 +392,7 @@ export function chooseTablePick(request: Decision, draft: TableDraft, options: r
  * pile's last first, with the draft once it is in. Empty for an order and
  * for several targets, where each card's place matters. */
 export function pileTablePicks(request: Decision, draft: TableDraft, ids: readonly string[], offered: (id: string) => readonly Pick<TableOption, 'index' | 'slot'>[]): { readonly id: string; readonly picks: TableDraft }[] {
-  if (request.shape.shape !== 'pick' || targetSlots(request, null)) return [];
+  if (request.shape.shape !== 'pick' || namedSlots(request, null)) return [];
   const size = (picks: TableDraft) => picks.reduce((n, slot) => n + slot.length, 0);
   let all = draft;
   return [...ids].reverse().flatMap((id) => {
@@ -488,8 +495,14 @@ export function modeSlotNames(context: DecisionContext | null, request: Decision
   }) };
 }
 
-/** Each target slot of a pick with several (CR 601.2c), named by core, for the bar's slot buttons; null for fewer than two. */
-export function targetSlots(request: Decision, context: DecisionContext | null | undefined): { slot: number; name: string }[] | null {
-  const slots = tableShape(request)?.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot: i, name: context?.slots?.[i]?.name ?? '' }] : []) ?? [];
+/** Whether core's name for the slot tells it apart: a target (CR 601.2c), or
+ * a type one object is kept for. */
+function namedSlot(request: Decision, slot: PickShape['slots'][number]): boolean {
+  return slot.role.role === 'target' || request.reason.reason === 'choose_for_each';
+}
+
+/** Each named slot of a pick with several, for the bar's slot buttons; null for fewer than two. */
+export function namedSlots(request: Decision, context: DecisionContext | null | undefined): { slot: number; name: string }[] | null {
+  const slots = tableShape(request)?.slots.flatMap((slot, i) => namedSlot(request, slot) ? [{ slot: i, name: context?.slots?.[i]?.name ?? '' }] : []) ?? [];
   return slots.length > 1 ? slots : null;
 }

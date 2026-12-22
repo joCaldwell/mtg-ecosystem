@@ -8929,7 +8929,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. The picks already announced are the view's\n`choosing`.",
+          "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: one permanent of each of the `types`, one type\nper slot, or with no types the objects a counted choice takes. The\npicks already announced are the view's `choosing`.",
           "properties": {
             "member": {
               "format": "uint8",
@@ -8941,17 +8941,17 @@
               "const": "choose_for_each",
               "type": "string"
             },
-            "slot": {
-              "type": [
-                "string",
-                "null"
-              ]
+            "types": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
             "reason",
             "member",
-            "slot"
+            "types"
           ],
           "type": "object"
         },
@@ -11124,6 +11124,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "round": {
+          "description": "The pass around the table this turn is in, from 1. A pass starts at the\nmatch's first player and keeps the original seating, players who left\nincluded. A table word, not a rules term: no rule may read it.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "schedule": {
           "$ref": "#/$defs/PhaseSchedule"
         },
@@ -11133,6 +11140,7 @@
       },
       "required": [
         "number",
+        "round",
         "step",
         "lands_played",
         "schedule"
@@ -14208,7 +14216,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 500.1, 502.1: `player`'s turn `number` (the view's `turn.number`)\nbegan. It comes before everything that happens in that turn. Like every\nevent it is absent from resume reads.",
+          "description": "CR 500.1, 502.1: `player`'s turn `number` began, in `round` (the\nview's `turn.number` and `turn.round`). It comes before everything that happens in that turn. Like every\nevent it is absent from resume reads.",
           "properties": {
             "kind": {
               "const": "turn_began",
@@ -14225,12 +14233,19 @@
               "maximum": 255,
               "minimum": 0,
               "type": "integer"
+            },
+            "round": {
+              "format": "uint64",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "kind",
             "player",
-            "number"
+            "number",
+            "round"
           ],
           "type": "object"
         },

@@ -1,13 +1,15 @@
 //! Objects chosen for each player in APNAP order, then the instruction
 //! performed once on them or on the rest. CR 101.4, 101.4b, 608.2c-d.
-use mtg_contracts::kir::{CombatOther, CombatRule};
+use mtg_contracts::kir::{CardTypeName, CombatOther, CombatRule};
 use mtg_core::testkit::{
-    BoundPlayer, CardId, Game, GameTestkit, PlayerId, ResolvedEffectKind,
+    Answer, BoundPlayer, CardId, Game, GameTestkit, PlayerId, Reason, ResolvedEffectKind, Shape,
     assert_recoverable_pending,
 };
 use mtg_witness::{check, exec, record, setup};
 
 const TRAGIC: &str = record!("8a29bd35-33ef-4317-9fe5-8aaff5d7d64d");
+const OPALESCENCE: &str = record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5");
+const GLORIOUS_ANTHEM: &str = record!("e3886fe8-9b76-4613-8891-4ec74657c087");
 const ARCHFIEND: &str = record!("af247e2f-b271-4f5b-ab98-4579d2c17c21");
 const DUNEBLAST: &str = record!("14104a52-c4e8-4755-8196-7fa5c5a35f36");
 const RECKONING: &str = record!("15d8b339-7520-43c9-b2dc-4a936357042b");
@@ -20,23 +22,38 @@ const HEXMAGE: &str = record!("fcb2a95b-cef0-4b29-8b2b-538f380aff2b");
 const YANLING: &str = record!("5f39accf-62fd-407a-a147-781210569d33");
 const PATRON: &str = record!("fb084141-cb80-479e-b5d4-114c1f31eb6c");
 
-/// Tragic Arrogance (ruling 2015-06-22): the Myr fills both the forced
-/// artifact slot and the chosen creature slot, but is kept only once.
+/// Tragic Arrogance (ruling 2015-06-22): one pick per player holds a slot for
+/// each type they have, the forced artifact too, and the Myr offered once can
+/// fill two (CR 205.2b). A player with no choice is not asked. A seat leaving
+/// with Opalescence drops a type, so an accepted answer is asked again even
+/// when that forces every slot left.
 #[test]
 fn tragic_arrogance_keeps_one_permanent_for_two_types() {
     let mut g = setup(
-        &[TRAGIC],
-        "any; 0H Tragic Arrogance; 0B Plains*5; 1B Darksteel Myr; 1B Grizzly Bears; 1B Forest; 3B Grizzly Bears*2",
+        &[TRAGIC, OPALESCENCE, GLORIOUS_ANTHEM],
+        "any; 0H Tragic Arrogance; 0B Plains*5; 1B Darksteel Myr; 1B Grizzly Bears; 1B Forest; \
+         2B Opalescence; 2>3B Grizzly Bears; 3B Glorious Anthem",
     );
     exec(&mut g, "play 0 pay=1,2,3,4,5 prio; pass 4; req");
-    check(
-        &g,
-        "prompt 0=Keep a creature for Seat 2; choosing 1=0,1,1,k",
-    );
-    exec(&mut g, "concede 2; chk offer_objs=6,7; pickc 6; req");
-    check(&g, "choosing 1=0,3,1,k");
-    exec(&mut g, "pickc 9; settle; chk zone 10=G3");
-    check(&g, "zone 6=B; zone 7=G1; zone 8=B; choosing 1=-");
+    let answer = |g: &mut Game, types: &[CardTypeName], slots: &[&[u32]], picks: &[u32]| {
+        let d = g.req();
+        let Shape::Pick { slots: offered, .. } = &d.shape else {
+            panic!("expected a pick");
+        };
+        assert!(offered.iter().map(|s| &s.allowed).eq(slots));
+        assert!(matches!(&d.reason, Reason::ChooseForEach { types: t, .. } if t == types));
+        let picks = picks.iter().map(|&pick| vec![pick]).collect();
+        g.reply(&d, Answer::Pick { picks });
+    };
+    check(&g, "offer_objs=6,7; choosing 1=0,1,0");
+    use CardTypeName::{Artifact, Creature, Enchantment};
+    answer(&mut g, &[Artifact, Creature], &[&[0], &[0, 1]], &[0, 0]);
+    exec(&mut g, "req; recover; chk offer_objs=10,11");
+    answer(&mut g, &[Creature, Enchantment], &[&[0, 1], &[1]], &[1, 1]);
+    exec(&mut g, "concede 2; req; recover; chk offer_objs=11");
+    answer(&mut g, &[Enchantment], &[&[0]], &[0]);
+    exec(&mut g, "settle; chk zone 6=B; chk zone 7=G1; chk zone 8=B");
+    check(&g, "zone 11=B; choosing 1=-");
 }
 
 /// Archfiend of Depravity: the opponent keeps up to two creatures at their
@@ -48,7 +65,7 @@ fn archfiend_of_depravity_keeps_two_creatures() {
         "any; 0B Archfiend of Depravity; 1B Grizzly Bears*3",
     );
     exec(&mut g, "to_turn 1; to_choice; req");
-    check(&g, "prompt 1=Keep creatures for you; choosing 0=1,1,0");
+    check(&g, "choosing 0=1,1,0");
     exec(&mut g, "chk offer_objs=1,2,3; pickc 1,3; settle");
     check(&g, "zone 1=B; zone 2=G1; zone 3=B");
 }
@@ -69,7 +86,7 @@ fn an_instruction_acts_on_the_chosen_objects_or_the_rest() {
         (
             RECKONING,
             "0H Divine Reckoning; 0B Plains*4; 0B Grizzly Bears*2; 1B Grizzly Bears*2",
-            "play 0 pay=1..=4 prio; pass 4; req; chk prompt 0=Keep a creature for you; pickc 5; req; \
+            "play 0 pay=1..=4 prio; pass 4; req; pickc 5; req; \
              chk choosing 0=1,1,1,k; pickc 8; settle; \
              chk zone 5=B; chk zone 6=G0; chk zone 7=G1; chk zone 8=B",
         ),
@@ -77,7 +94,7 @@ fn an_instruction_acts_on_the_chosen_objects_or_the_rest() {
         (
             FELIDAR,
             "0H Highcliff Felidar; 0B Plains*7; 1B Grizzly Bears*2; 1B Darksteel Myr; 2B Grizzly Bears*2",
-            "play 0 pay=1..=7 prio; to_choice; req; chk prompt 0=Choose a creature for Seat 2; \
+            "play 0 pay=1..=7 prio; to_choice; req; \
              chk offer_objs=8,9; pickc 8; req; chk choosing 1=0,2,1; pickc 12; settle; \
              chk zone 8=G1; chk zone 9=B; chk zone 10=B; chk zone 11=B; chk zone 12=G2; chk zone 0=B",
         ),
@@ -85,14 +102,14 @@ fn an_instruction_acts_on_the_chosen_objects_or_the_rest() {
         (
             VALEFOR,
             "0H Summon: Valefor; 0B Island*5; 1B Darksteel Myr*2; 1B Grizzly Bears; 2B Grizzly Bears",
-            "play 0 pay=1..=5 prio; to_choice; req; chk prompt 1=Choose a creature; chk offer_objs=6,7; \
+            "play 0 pay=1..=5 prio; to_choice; req; chk offer_objs=6,7; \
              pickc 7; settle; chk zone 6=B; chk zone 7=H1; chk zone 8=B; chk zone 9=H2",
         ),
         // A card in each opponent's graveyard, under your control.
         (
             DREDGE,
             "0H Dredge the Mire; 0B Swamp*4; 0G Grizzly Bears; 1G Grizzly Bears*2; 1G Forest; 2G Grizzly Bears",
-            "play 0 pay=1..=4 prio; pass 4; req; chk prompt 1=Choose a creature card; chk offer_objs=6,7; \
+            "play 0 pay=1..=4 prio; pass 4; req; chk offer_objs=6,7; \
              pickc 7; settle; chk zone 5=G0; chk zone 6=G1; chk zone 7=B; chk ctrl 7=0; chk zone 9=B; \
              chk ctrl 9=0",
         ),
@@ -112,7 +129,7 @@ fn agitator_ant_goads_what_each_player_chose_to_grow() {
         "any; 0B Agitator Ant; 0B Generous Patron; 1B Grizzly Bears; 2B Grizzly Bears; 3B Grizzly Bears",
     );
     exec(&mut g, "to_choice; req; chk offer_objs=0,1; pick -; req");
-    check(&g, "prompt 1=Choose a creature; offer_objs=2");
+    check(&g, "offer_objs=2");
     exec(&mut g, "pickc 2; req; pick -; req");
     assert_recoverable_pending(&g);
     exec(&mut g, "pickc 4; settle_stack");

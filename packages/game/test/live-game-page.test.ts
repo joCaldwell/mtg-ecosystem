@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 import { admissionMessage, refusalMessage, resumeMessage } from "../web/src/hosted/admission.ts";
-import { openGame } from "../shared/open-game.ts";
+import { opened, openGame, starting } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
 // responses. These are UI races, not native rules or gameplay acceptance.
@@ -92,7 +92,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
       if (name === "./admission.ts") return { admissionMessage, refusalMessage, resumeMessage };
-      if (name === "../../../shared/open-game.ts") return { openGame };
+      if (name === "../../../shared/open-game.ts") return { opened, openGame, starting };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", FinalGameTable: "FinalGameTable",
         loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
@@ -153,6 +153,20 @@ test("durable outcomes disable only commands; transport failure does not invent 
     assert.equal(session.props.stopped, "You win");
     assert.equal(session.props.bootstrapFile, originalFile, "Result updates preserve the independent session/journal lifetime");
     assert.equal(r.timers.size, 0);
+  } finally { r.stop(); }
+});
+test("a new game its server is not ready for opens by itself; a server that keeps refusing its seat is not called a lost connection", async () => {
+  const r = rig(), waiting = r.status("paused");
+  Object.assign(waiting.game, { pause: "native_unavailable", absent_since: 1 });
+  try {
+    r.reads[0]!.resolve(waiting); r.grants[0]!.reject(new r.ApiError(503)); await flush();
+    assert.equal(elements(r.render()).find(node => node.type === "LiveTableShell")?.props.status, "Waiting for the game server");
+    for (let ask = 1; ask <= 12; ask++) {
+      assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), false);
+      r.nextPoll(); r.reads[ask]!.resolve(r.status("active")); await flush();
+      r.grants[ask]!.reject(new r.ApiError(503)); await flush();
+    }
+    assert.match(text(r.render()), /game server isn’t answering/);
   } finally { r.stop(); }
 });
 test("switching the rules off opens the playtest only once the game has ended; a game from decks has no such way", async () => {
@@ -255,8 +269,8 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     assert.deepEqual(retries, [{ reqId: "req-1" }], "uncertain failure retry keeps exact requestId");
     const l2 = { id: 2, seats: l1.seats, requestId: "req-1", promise: d2.promise };
     renderStarting(l2);
-    d2.resolve({ admission: { state: "supported", launch_ready: true }, game: r.status("active").game, opening: { bootstrap_file: "{}" } }); await flush();
-    assert.deepEqual(navs, [{ id: gameId, hasGame: true }]);
+    d2.resolve({ admission: { state: "supported", launch_ready: true }, game: { ...r.status("paused").game, pause: "native_unavailable", absent_since: 1 } }); await flush();
+    assert.deepEqual(navs, [{ id: gameId, hasGame: true }], "a game its server has no room for yet opens its page too");
   } finally { r.stop(); }
   const p = rig(false);
   new vm.Script(code).runInContext(p.context);

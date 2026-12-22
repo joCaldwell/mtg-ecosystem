@@ -4,7 +4,7 @@ import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label }
 import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
-import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, pileTablePicks, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, pileTablePicks, seatHandle, tableAnswer, tableDraftComplete, tablePick, namedSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import { fromTop } from '../../presentation/library-words.ts';
@@ -316,14 +316,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     // In the Gallery a single card picked is drafted too, and confirmed.
     if ((pick.single && (!galleryOnRef.current || worded)) || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
     // A single pick in the Gallery: another card takes the slot, the same one gives it back.
-    const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : targetSlots(asked, explanation) ? state.armed : null);
+    const next = chooseTablePick(asked, state.picks, options, pick.single ? 0 : namedSlots(asked, explanation) ? state.armed : null);
     if (next) draftStep({ picks: next, focus: null, armed: null });
   }
   // Whether `take` would change the answer: a held pick stays lit as chosen;
   // otherwise core's bounds, such as a slot at its max, must leave it room.
   const takes = (options: readonly TableOption[]) => !asked || !pick || pick.single || openingAction
     || options.some((option) => state.picks[option.slot]?.includes(option.index))
-    || chooseTablePick(asked, state.picks, options, targetSlots(asked, explanation) ? state.armed : null) !== null;
+    || chooseTablePick(asked, state.picks, options, namedSlots(asked, explanation) ? state.armed : null) !== null;
 
   const autopilot = useLiveAutopilot({
     view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
@@ -441,7 +441,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
 
   return <div ref={scope} className={styles.live}>
-    <LiveBar turn={view.turn.number} round={log.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
+    <LiveBar turn={view.turn.number} round={view.setup || view.players.length < 2 ? null : view.turn.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
       owner={bar.ownerLabel}
       firstStrike={bar.firstStrike} combats={bar.combats} combatToCome={bar.combatToCome} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
       rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}

@@ -8,6 +8,10 @@ pub type Reveal = (PlayerId, Zone, Vec<String>, Option<ObjectHandle>, bool);
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     match decision.reason {
         Reason::Priority => decision.pass(),
+        Reason::OpeningHand { .. } => decision.select(Candidate::Flag { flag: Flag::Keep }),
+        Reason::OpeningHandAction => Answer::Pick {
+            picks: vec![vec![]],
+        },
         Reason::Attackers => decision.attack(vec![]),
         Reason::Blockers => decision.block(vec![]),
         Reason::OrderTriggers => Answer::Order {

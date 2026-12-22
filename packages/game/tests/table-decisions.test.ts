@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Decision, Observation } from '@multiverse/game-server-sdk';
+import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
 import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
-import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
+import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
 import { shownBoard } from '../web/src/features/live/board-focus.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey, type AbilityMute } from '../web/src/session/effects/priority-stops.ts';
@@ -81,21 +81,17 @@ test('a card glows unless every action it offers activates a mana ability; its h
   const pick = tablePick(request, labels, ctx)!;
   const on = (handle: string) => cardOffers(request, pick.options.filter(o => o.handle === handle));
   // Mana only: offered, unlit, listed quietly.
-  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: painland.text, mana: true }] });
+  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: painland.text, quiet: true }] });
   // A mana ability beside another ability: lit, the other listed first, each with the row's text.
-  const mixed = on('b-c');
-  assert.equal(mixed.quiet, false);
-  assert.deepEqual(mixed.offers.map(o => o.mana), [false, true]);
   const row = (index: number) => pick.options.find(o => o.index === index)!.label;
-  assert.deepEqual(mixed.offers.map(o => o.label), [row(3), row(2)]);
-  // No mana ability: lit, every action listed in offered order.
-  assert.deepEqual(on('h-b'), { quiet: false, offers: [{ label: row(4), mana: false }, { label: row(5), mana: false }] });
+  assert.deepEqual(on('b-c'), { quiet: false, offers: [{ label: row(3), quiet: false }, { label: row(2), quiet: true }] });
   assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
   // A hand card dropped on the board takes its one play or cast; an ability is not one.
   assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
   const short: Decision = { ...request, mana_hint: { kind: 'short_casts', candidates: [5] } };
   assert.equal(cardOffers(short, pick.options.filter(o => o.index === 5)).quiet, true);
-  assert.equal(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')).quiet, false);
+  // Listed in offered order; an action core says the player can't pay for says so on the card, as on the bar.
+  assert.deepEqual(cardOffers(short, pick.options.filter(o => o.handle === 'h-b')), { quiet: false, offers: [{ label: row(4), quiet: false }, { label: `${row(5)}: not enough mana`, quiet: true }] });
   // Outside priority a mana ability is the choice itself and stays lit.
   assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
   // A target or other choice lists no actions.
@@ -273,6 +269,11 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   // Several creatures moved at once push out none already declared.
   const limPair = tablePairing(lim, labels, null)!;
   assert.equal(dropTablePairs(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), null);
+  // A stack dropped where one may attack in all sends that one; with no such limit it may all go.
+  const oneAttacks = { ...atk, shape: { ...atk.shape, limits: [{ most: 1, wants: 0 }] } } as Decision;
+  assert.deepEqual([oneAttacks, atk].map((asked) => dropped(asked, atkPair, [], ['h-a', 'h-b'], 'seat:1')), [['h-a'], ['h-a', 'h-b']]);
+  // Another already declared there gives way, as to a single creature.
+  assert.deepEqual(dropped(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), [limPair.slots[1]!.subject.handle]);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 });
 
@@ -328,6 +329,21 @@ test('modes count repeats and exclude entwine; a required cost starts locked in 
   // A required alternative cost beside optional ones opens taken.
   const costs = { reason: { reason: 'additional_costs' }, player: 0, token: 'c', candidates: [], shape: { shape: 'pick', slots: [choice([0], 1, 1), choice([1, 2], 0, 2)], rules: [] } } as unknown as Decision;
   assert.deepEqual(openingTableDraft(costs), [[0], []]);
+});
+
+test('keeping one of each type opens with a forced type taken; a click never changes it, and one card can fill both', () => {
+  const kept = (allowed: number[]) => ({ role: { role: 'choice' as const }, subject: null, allowed, min: 1, max: 1, repeat: false });
+  const request: Decision = { token: 'k', player: 0, reason: { reason: 'choose_for_each', member: 1, types: ['Artifact', 'Creature'] },
+    candidates: labels.slice(0, 2).map(({ handle }) => ({ candidate: 'object', object: handle })), shape: { shape: 'pick', slots: [kept([0]), kept([0, 1])], rules: [] } };
+  const context = { slots: [{ name: 'Artifact' }, { name: 'Creature' }] } as DecisionContext;
+  const pick = tablePick(request, labels, context)!, opening = openingTableDraft(request);
+  assert.deepEqual([opening, namedSlots(request, context)?.map(({ name }) => name)], [[[0], []], ['Artifact', 'Creature']]);
+  const both = click(request, pick, opening, 'h-a')!;
+  assert.deepEqual(tableAnswer(request, both), { answer: 'pick', picks: [[0], [0]] });
+  // Giving the card back empties only the open slot; the other card has none to move.
+  assert.deepEqual(click(request, pick, both, 'h-a'), opening);
+  assert.equal(click(request, pick, both, 'h-b'), null);
+  assert.deepEqual(chooseTablePick(request, both, pick.options.filter((option) => option.index === 1), 1), [[0], [1]]);
 });
 
 test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order answered from the arrangement only on an exact match', () => {
