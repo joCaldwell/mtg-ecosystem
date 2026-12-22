@@ -35,6 +35,11 @@ for (const [w, h, deck] of OUT ? [[1440, 900, 3], [1280, 800, 4]] : [[1440, 900,
   await rule.waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0, 'no dialog on the first visit');
   await shot('1-first-visit');
+  // A look over the opening hand brings its own buttons, then hands the row back.
+  await page.keyboard.press('s');
+  await page.getByRole('dialog', { name: 'Library', exact: true }).getByRole('button', { name: /^Look/ }).last().click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: /^Keep/ }).waitFor();
   await rule.click();
   await page.getByRole('menuitemradio', { name: 'Practice' }).waitFor();
   assert.equal(await page.getByRole('menuitemradio', { name: 'Commander' }).getAttribute('aria-checked'), 'true');
