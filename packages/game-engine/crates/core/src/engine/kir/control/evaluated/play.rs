@@ -32,6 +32,15 @@ impl Task {
         }
     }
 
+    /// The cards the open play step is still over, by internal id: an order
+    /// that must not be published.
+    pub(in crate::engine) fn play_pool(&self) -> &[ObjectId] {
+        match &self.stage {
+            Stage::Step(StepProgress::Plays { play }) => &play.remaining,
+            _ => &[],
+        }
+    }
+
     /// The sole play subject, including a face-down card offered only for
     /// decline (CR 406.3). Its identity still requires viewer permission.
     pub(in crate::engine) fn sole_play_card(&self) -> Option<ObjectId> {
