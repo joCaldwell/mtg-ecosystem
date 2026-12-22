@@ -115,3 +115,20 @@ fn source_counter_count_condition() {
         "ctr 0:quest=7; pt 1=7/7; pt 6=7/7",
     );
 }
+
+/// CR 103.4, 611.3a: "at least 7 life more than your starting life total" is
+/// read whenever the effect is.
+#[test]
+fn life_above_starting_condition() {
+    mtg_witness::run(
+        &[
+            record!(witness_only "891d2690-7144-4f87-b6ef-96f2469780a9"), // Righteous Valkyrie
+            record!("236f318e-9bd1-4eb0-8b19-af015b3a74ea"),              // Marble Chalice
+            record!("30870ee5-6ad7-48a9-983e-d3b018f2344f"),              // Sacred Nectar
+        ],
+        "any; 0B Righteous Valkyrie; 0B Marble Chalice*3; 0H Sacred Nectar; 0H Lightning Bolt; 0B Plains*2; 0B Mountain; 1B Grizzly Bears",
+        "play 4 pay=6,7 check; act 1; settle; act 2; settle; chk life 0=46; chk pt 0=2/4; act 3; settle; \
+         chk life 0=47; chk pt 0=4/6; chk pt 9=2/2; play 5 t=p0 pay=8 check",
+        "life 0=44; pt 0=2/4",
+    );
+}

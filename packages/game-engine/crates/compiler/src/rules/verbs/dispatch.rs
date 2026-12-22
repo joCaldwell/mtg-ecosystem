@@ -102,6 +102,8 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Choice(_)
         | E::ForEach(_)
         | E::Variant99(_)
+        | E::SetLifeTotal(_)
+        | E::ExchangeValues(_)
         | E::Variant104(_)
         | E::GetEmblem(_)
         | E::AddPhases(_)
@@ -164,7 +166,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::SeparatePiles(_)
         | E::ChoosePile(_)
         | E::LoseUnspentMana(_)
-        | E::SetLifeTotal(_)
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
         | E::RemoveFromCombat(_)
@@ -173,7 +174,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::PutCountersOf(_)
         | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)
-        | E::ExchangeValues(_)
         | E::ExchangeZones(_)
         | E::ScanLibrary(_)
         | E::LookTopMayRevealForMana(_)
@@ -720,6 +720,8 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             for_each::lower(cx, &e.each, &e.effects)
         }
         E::Variant99(life) => life::lower(cx, life),
+        E::SetLifeTotal(set) => life::lower_set(cx, name, set),
+        E::ExchangeValues(exchange) => life::lower_exchange(cx, name, exchange),
         E::Variant104(result) => game_result::lower(cx, result),
         E::GetEmblem(e) => {
             reads_only(s, &["who", "abilities"])?;

@@ -514,6 +514,12 @@ fn characteristic_amount(
                 .map(|(_, c)| c.printed_mana_value())
                 .fold(Quantity::zero(), Quantity::max)
         }
+        // CR 604.3, 613.4a: a card outside the battlefield reads its owner.
+        Amount::LifeOf { player } if *player == PlayerExpr::static_controller() => {
+            txn.state.rules.players[usize::from(source.controller.0)]
+                .life
+                .clone()
+        }
         Amount::Devotion { player, colors } if *player == PlayerExpr::static_controller() => {
             txn.devotion(source.controller, colors)?
         }

@@ -6,7 +6,7 @@ use mtg_contracts::{Color, ManaCost};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-impl TapSymbol {
+impl CostPart {
     /// CR 702.51a and 702.126a: one tap pays one generic or matching coloured symbol.
     pub fn deduct(self, cost: &mut ManaCost) -> Result<(), String> {
         match self {

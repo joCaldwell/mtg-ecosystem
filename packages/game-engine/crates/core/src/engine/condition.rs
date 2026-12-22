@@ -1557,7 +1557,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The activation measures (CR 602.5), one of them also read by a
-    /// resolving "if" (CR 608.2c).
+    /// resolving "if" (CR 608.2c) and a static's "as long as" (CR 604.2).
     fn measured(&self, measure: &Measure) -> Result<Option<Quantity>, String> {
         let txn = self.txn;
         let (player, source) = match self.ctx {
@@ -1566,7 +1566,9 @@ impl Walk<'_, '_, '_> {
                 controller: player,
                 source,
             } => (*player, *source),
-            CondCtx::Resolution { .. } if matches!(measure, Measure::LifeAboveStarting {}) => {
+            CondCtx::Resolution { .. } | CondCtx::Static { .. }
+                if matches!(measure, Measure::LifeAboveStarting {}) =>
+            {
                 (self.ctx.you(txn)?, None)
             }
             _ => return Err("measure has no reader at this site".into()),

@@ -1,7 +1,7 @@
 //! Read-only payment advice preview: plan execution and ability/resolution payments.
 //! CR 601.2g-h, 602.2b, 605.3, 608.2d.
 use PayAnswer::{Finish, Spend};
-use mtg_core::mana_advice::{ActivationAdvice, PaymentAdvice, payment_advice, surely_made};
+use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::testkit::*;
 use mtg_witness::{exec, record, setup};
 
@@ -40,16 +40,6 @@ fn answer(g: &mut Game, view: &Observation, ans: Answer) {
     g.submit(rcpt).unwrap();
 }
 
-/// An advised activation as the seat stages it.
-fn planned(step: &ActivationAdvice) -> PlannedMana {
-    PlannedMana {
-        source: step.source.clone(),
-        option: step.option,
-        output: step.output,
-        hybrid: step.hybrid.clone(),
-    }
-}
-
 fn staged(
     g: &Game,
     view: &Observation,
@@ -59,7 +49,8 @@ fn staged(
 ) -> mtg_core::StagedPayment {
     let made = surely_made(&g.prepared.catalog, view);
     let decision = view.decision.as_ref().unwrap();
-    mtg_core::staged_payment(decision, plan, advice, taps, &made).unwrap()
+    let staging = mtg_core::Staging::new(decision, plan, &[], None, &made).unwrap();
+    staging.judge(advice, taps).unwrap()
 }
 
 fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
@@ -81,7 +72,7 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
 /// CR 107.4e, 605.3a: activates one planned source, announces its hybrid
 /// symbols as planned, then pays its own mana cost as automatic payments do:
 /// by the fixed rule, from all the mana floating.
-fn activate(g: &mut Game, view: &Observation, step: &ActivationAdvice) -> Observation {
+fn activate(g: &mut Game, view: &Observation, step: &PlannedMana) -> Observation {
     let d = view.decision.as_ref().unwrap();
     let mut next = Answer::Pay {
         pay: PayAnswer::Activate {
@@ -139,7 +130,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
     };
     assert!(taps.is_empty() && activations.len() == 4);
     for step in &activations {
-        view = activate(&mut g, &view, step);
+        view = activate(&mut g, &view, &step.clone().into());
     }
     for expect_finish in [true, false] {
         let Some(PaymentAdvice::Answer {
@@ -543,7 +534,7 @@ fn payment_advice_pays_what_it_names() {
                     activations, taps, ..
                 } => {
                     // The preview counts the plan's mana as the advice does.
-                    let plan: Vec<_> = activations.iter().map(planned).collect();
+                    let plan: Vec<_> = activations.iter().map(|step| step.clone().into()).collect();
                     let staged = staged(&g, &view, &plan, &[], &taps);
                     let after = staged.projected.unwrap_or(staged.paid);
                     assert!(after.covered, "{board}: {after:?}");
@@ -553,7 +544,7 @@ fn payment_advice_pays_what_it_names() {
                         view = read(&mut g, 0);
                     }
                     for step in activations {
-                        view = activate(&mut g, &view, &step);
+                        view = activate(&mut g, &view, &step.into());
                     }
                 }
                 PaymentAdvice::Answer { answer: next, .. } => {
@@ -580,6 +571,7 @@ fn payment_advice_pays_what_it_names() {
         option,
         output,
         hybrid: vec![],
+        pays: None,
     };
     for (other, kept) in [("Forest", 2), ("Mana Confluence", 1)] {
         let mut g = setup(
@@ -595,7 +587,8 @@ fn payment_advice_pays_what_it_names() {
             panic!("expected plan")
         };
         let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
-        let advised: Vec<_> = activations.iter().map(planned).collect();
+        let advised: Vec<PlannedMana> =
+            activations.iter().map(|step| step.clone().into()).collect();
         for n in [1, 2] {
             assert!(advised.iter().any(|row| row.source == handle(n)), "{other}");
         }
@@ -828,4 +821,118 @@ fn both_payment_steps_say_which_mana_may_pay() {
         }
         assert_recoverable((&g).into());
     }
+}
+
+/// CR 106.6, 601.2h: of two kinds of restricted mana, a part is paid by the
+/// one the seat picked for it, though the other was made first.
+#[test]
+fn the_picked_restricted_mana_pays() {
+    let cards = [
+        record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
+        record!(witness_only "acc9c16a-5e72-43bd-87e1-56a16aa892f5"),
+        record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"),
+    ];
+    let lands = "0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
+    let mut g = setup(&cards, &format!("any; 0H Woodland Changeling; {lands}"));
+    exec(&mut g, "cast 0");
+    let mut view = read(&mut g, 0);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let first = view.decision.clone().unwrap();
+    let green = CostPart::Color(Color::G);
+    let plan = [
+        (2, 0, 4, None),
+        (3, 0, 0, Some(CostPart::Generic)),
+        (1, 1, 4, Some(green)),
+    ]
+    .map(|(n, option, output, pays)| PlannedMana {
+        source: g.handle_for(PlayerId(0), g.obj(n)).unwrap(),
+        option,
+        output: Some(output),
+        hybrid: vec![],
+        pays,
+    });
+    let staging = mtg_core::Staging::new(&first, &plan, &[], Some(&[]), &made).unwrap();
+    let paid = staging.judge(&[], &[]).unwrap().paid;
+    let ziggurat = mtg_core::ManaFrom::Step {
+        source: plan[0].source.clone(),
+    };
+    assert!(paid.covered);
+    assert!(matches!(&paid.left[..], [left] if left.from == ziggurat));
+    let mut run = mtg_core::ManaRun::new(&staging);
+    for step in &plan {
+        run.activated(&step.source);
+        view = activate(&mut g, &view, step);
+    }
+    let undo_on_failure = true;
+    let pay = Finish { undo_on_failure };
+    answer(&mut g, &view, Answer::Pay { pay });
+    view = read(&mut g, 0);
+    let Shape::Pay { cost, pool, .. } = &view.decision.as_ref().unwrap().shape else {
+        panic!("mana to spend")
+    };
+    run.reached(None);
+    let pay = run.spend(None, cost, pool).unwrap();
+    answer(&mut g, &view, Answer::Pay { pay });
+    // Each option says the key its mana then has in the pool.
+    let Shape::Pay {
+        step: PayStep::Produce { sources, .. },
+        ..
+    } = &first.shape
+    else {
+        panic!("sources to activate")
+    };
+    let offer = source_index(&first, &plan[0].source);
+    let offer = sources.iter().find(|s| Some(s.candidate) == offer).unwrap();
+    let floating = read(&mut g, 0).view.players[0].restricted_mana.clone();
+    let keys: Vec<_> = floating.iter().map(|mana| &mana.key).collect();
+    assert_eq!(keys, [&offer.options[0].buckets[&Color::G]]);
+}
+
+/// CR 605.3a: two reserve picks for one source's own cost, the player's and
+/// the one Auto adds, pay it together, and the run goes on to the payment.
+#[test]
+fn two_picks_for_one_source_pay_together() {
+    let coffers = record!("7358e164-5704-4e78-9b21-6a9bf2a968ce");
+    let board = "any; 0H Drudge Skeletons; 0B Cabal Coffers; 0B Swamp*2";
+    let mut g = setup(&[DRUDGE_SKELETONS, coffers], board);
+    exec(&mut g, "cast 0; mana 2; mana 3");
+    let view = read(&mut g, 0);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let decision = view.decision.unwrap();
+    let source = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+    let plan = [PlannedMana {
+        source: source.clone(),
+        option: 0,
+        output: Some(0),
+        hybrid: vec![],
+        pays: None,
+    }];
+    let mut picks = vec![mtg_core::ReservePick {
+        color: Color::B,
+        bucket: None,
+        pays: mtg_core::ReserveUse::Source {
+            source: source.clone(),
+        },
+        amount: 1.into(),
+    }];
+    let staging = mtg_core::Staging::new(&decision, &plan, &[], Some(&picks), &made).unwrap();
+    let more = staging.judge(&[], &[]).unwrap().fill_reserve;
+    assert_eq!(more, picks);
+    picks.extend(more);
+    let staging = mtg_core::Staging::new(&decision, &plan, &[], Some(&picks), &made).unwrap();
+    assert!(staging.judge(&[], &[]).unwrap().paid.covered);
+    // The two Swamps' mana, then as much again from the Coffers.
+    let Shape::Pay { cost, pool, .. } = &decision.shape else {
+        panic!("mana to make")
+    };
+    let own = mtg_contracts::ManaCost {
+        generic: 2.into(),
+        colored: vec![],
+    };
+    let mut run = mtg_core::ManaRun::new(&staging);
+    run.activated(&source);
+    run.reached(Some(&source));
+    assert!(run.spend(Some(&source), &own, pool).is_some());
+    run.reached(None);
+    assert!(run.covers(None, cost, pool, true));
 }

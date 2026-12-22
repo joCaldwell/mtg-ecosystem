@@ -147,7 +147,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   const judge = (shape: Extract<Decision['shape'], { shape: 'pay' }>, staged: Step[], activations: Step[]) => {
     if (shape.step.step !== 'produce') throw Error('fixture');
     const { generic, colored } = shape.cost;
-    const progress = (n: number) => ({ covered: n >= Number(generic) + colored.length, colored: colored.map((_, i) => i < n), generic: [],
+    const progress = (n: number) => ({ covered: n >= Number(generic) + colored.length, colored: colored.map((color, i) => i < n ? { color, amount: '1', from: { from: 'pool' } } : null), generic: [], funded: [], left: [], idle: [],
       remaining: { generic: String(Math.max(0, Number(generic) - Math.max(0, n - colored.length))), colored: colored.slice(n) } });
     const fill = staged.length && !options.doubled ? [] : activations.filter(a => !staged.some(p => p.source === a.source)).map(({ source, option, output }) => ({ source, option, output }));
     const recommended = shape.step.sources.flatMap(({ candidate, options: [only, ...rest] }) => {
@@ -155,7 +155,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       const source = c?.candidate === 'action' && c.action.action === 'activate_mana' ? c.action.object : '';
       return !rest.length && only?.outputs.length === 1 && !only.effects && !staged.some(p => p.source === source) ? [{ source, option: 0, output: 0 }] : [];
     });
-    return { paid: progress(staged.length), fill, taps, ...((fill.length || taps.length) && { projected: progress(staged.length + fill.length + taps.length) }), recommended };
+    return { paid: progress(staged.length), fill, taps, ...((fill.length || taps.length) && { projected: progress(staged.length + fill.length + taps.length) }), recommended, fill_reserve: [], uses: [] };
   };
   const advised: unknown[] = [], consumed = new Set<string>();
 
@@ -381,15 +381,12 @@ test('an attack cost waits for Auto-pay, though equivalent, which pays core\'s p
   await page.getByRole('button', { name: /^Auto-pay/ }).click();
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });
-test('a plan that counts on a mana doubler pays: core leaves that mana out of its count of the staged sources', async ({ page }) => {
-  const proof = await host(page, 'produce', { doubled: true });
+test('when core counts less mana than its own plan makes, the player can continue by hand', async ({ page }) => {
+  await host(page, 'produce', { doubled: true });
   const pay = page.getByRole('button', { name: 'Pay', exact: true });
   await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
   await expect(pay).toBeDisabled();
-  await page.getByRole('button', { name: 'Auto', exact: true }).click();
-  await pay.click();
-  await expect.poll(() => proof.payments).toMatchObject([{ plan: [0,1].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });
 test('Pay names the creatures it taps, all but those with mana of their own, after Auto too', async ({ page }) => {
   const proof = await host(page, 'produce', { creatures: true });

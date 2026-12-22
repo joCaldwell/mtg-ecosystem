@@ -149,7 +149,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
             matches!(over, Domain::Objects { set } if set_names(set, named))
                 || amount_names(of, named)
         }
-        Amount::Times { of, .. } | Amount::Half { of, .. } => amount_names(of, named),
+        Amount::Times { of, .. } | Amount::Fraction { of, .. } => amount_names(of, named),
         Amount::Sum { terms } => terms.iter().any(|term| amount_names(term, named)),
         Amount::Difference {
             minuend,

@@ -1022,6 +1022,7 @@ fn action_words(step: &Node) -> Option<Selection> {
         Some(Tap { .. }) => ("Tap?", "Tap", "Skip tapping"),
         Some(GainLife { .. }) => ("Gain life?", "Gain life", "Skip life gain"),
         Some(LoseLife { .. }) => ("Have them lose life?", "Lose life", "Skip life loss"),
+        Some(SetLife { .. }) => ("Change life total?", "Change life total", "Keep life total"),
         Some(CreateTokens { parts, .. }) if matches!(parts.as_slice(), [part] if part.count.as_fixed() == Some(&Quantity::from(1))) => {
             ("Create a token?", "Create token", "Skip token")
         }
@@ -1220,6 +1221,7 @@ fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
         | Discard { player, .. }
         | GainLife { player, .. }
         | LoseLife { player, .. }
+        | SetLife { player, .. }
         | Mill { player, .. }
         | Sacrifice { player, .. }
         | Search { player, .. }
@@ -1758,7 +1760,7 @@ fn activation_cost(ability: &mtg_contracts::ActivatedAbility) -> String {
             }
             CostTerm::PayLife { amount } => words.push(match amount {
                 Amount::Fixed { value } => format!("Pay {value} life"),
-                Amount::Half { round_up, .. } => format!(
+                Amount::Fraction { round_up, .. } => format!(
                     "Pay half your life, rounded {}",
                     if *round_up { "up" } else { "down" }
                 ),

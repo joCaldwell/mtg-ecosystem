@@ -295,20 +295,46 @@ pub(super) fn pilot_amount_relative(
         ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
             player: pilot_player(cx, &total.of)?,
         }),
-        // CR 107.1a: half of a number, rounded as printed.
-        ast::Amount::Half(half) => {
-            let round_up = match half.round {
-                ast::AmountHalfRound::Up => true,
-                ast::AmountHalfRound::Down => false,
-                ast::AmountHalfRound::Exact => return Err(operand("amount", "half:exact")),
-            };
-            Ok(Amount::Half {
-                of: Box::new(pilot_amount_relative(cx, &half.of, subject)?),
-                round_up,
+        // CR 102.2-102.3, 608.2h: one player's total, the highest in a group.
+        ast::Amount::LifeTotalExtremum(highest)
+            if highest.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
+        {
+            let players = pilot_player(cx, &highest.among)?;
+            let var = cx.vars.bind();
+            Ok(Amount::Greatest {
+                var: var.id(),
+                over: kir::Domain::Players { players },
+                of: Box::new(Amount::LifeOf {
+                    player: PlayerExpr::Is {
+                        who: Ref::BoundVar { id: var.id() },
+                    },
+                }),
             })
         }
+        ast::Amount::Half(half) => fraction(cx, &half.of, 2, half.round, subject),
+        ast::Amount::Third(third) => fraction(cx, &third.of, 3, third.round, subject),
         _ => Err(operand("amount", variant(amount))),
     }
+}
+
+/// CR 107.1a: a half or a third of a number, rounded as printed.
+fn fraction(
+    cx: &mut StepCx<'_>,
+    of: &ast::Amount,
+    divisor: u8,
+    round: ast::AmountHalfRound,
+    subject: Option<&PlayerExpr>,
+) -> Result<Amount, Failure> {
+    let round_up = match round {
+        ast::AmountHalfRound::Up => true,
+        ast::AmountHalfRound::Down => false,
+        ast::AmountHalfRound::Exact => return Err(operand("amount", "fraction:exact")),
+    };
+    Ok(Amount::Fraction {
+        of: Box::new(pilot_amount_relative(cx, of, subject)?),
+        divisor,
+        round_up,
+    })
 }
 
 /// CR 105.2, 202.2, 608.2h: the number of colours one object has, or the

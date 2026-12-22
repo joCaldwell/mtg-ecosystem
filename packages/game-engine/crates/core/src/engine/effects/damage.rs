@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::counter_placement::SettledCounterPlacement;
+use crate::engine::kir::exchanged;
 use mtg_contracts::kir::{CounterKind, PlayerAction};
 
 impl RulesTxn {
@@ -771,6 +772,11 @@ fn apply_effect_event(
                     } else {
                         false
                     }
+                }
+                (kernel!(ExchangeLife { player, object, stat } @ source_block), kind) => {
+                    *source_block == effect.origin.source_block
+                        && exchanged(txn, frame, player, object, *stat)?
+                            .is_some_and(|(exchange, _)| exchange == *kind)
                 }
                 (
                     Instruction::Kernel {

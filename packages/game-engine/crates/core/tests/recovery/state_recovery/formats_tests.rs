@@ -1314,7 +1314,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     Driver::prepare_damage_activation(&mut g, src, ab, rec);
     out.push(g);
 
-    let md_i = r#"{"op":"kernel","source_block":0,"node":{"for_each":{"var":0,"over":{"over":"players","players":{"player":"each_player"}},"body":{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"bound_var","id":0}}],"amount":{"amount":"half","of":{"amount":"life_of","player":{"player":"is","who":{"ref":"bound_var","id":0}}}}}]}}}}}"#;
+    let md_i = r#"{"op":"kernel","source_block":0,"node":{"for_each":{"var":0,"over":{"over":"players","players":{"player":"each_player"}},"body":{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"bound_var","id":0}}],"amount":{"amount":"fraction","of":{"amount":"life_of","player":{"player":"is","who":{"ref":"bound_var","id":0}}},"divisor":2}}]}}}}}"#;
     let cat = edit_def(W, "Grizzly Bears", |b| {
         Driver::add_damage_activation(b, 2.into());
         let p = &mut b.activated[0].program;

@@ -327,6 +327,7 @@ fn count_reads_recipient(amount: &ast::Amount, who: &ast::PlayerRef) -> bool {
         }
         ast::Amount::Twice(twice) => count_reads_recipient(&twice.of, who),
         ast::Amount::Half(half) => count_reads_recipient(&half.of, who),
+        ast::Amount::Third(third) => count_reads_recipient(&third.of, who),
         ast::Amount::Plus(plus) => {
             count_reads_recipient(&plus.a, who) || count_reads_recipient(&plus.b, who)
         }

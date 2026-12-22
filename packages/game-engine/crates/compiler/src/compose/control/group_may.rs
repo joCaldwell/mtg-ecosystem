@@ -68,6 +68,7 @@ fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
         Verb::Draw { player, amount }
         | Verb::GainLife { player, amount }
         | Verb::LoseLife { player, amount }
+        | Verb::SetLife { player, amount }
         | Verb::Mill { player, amount }
             if same_for_all(amount) =>
         {

@@ -10,15 +10,15 @@
 //! command path.
 use crate::protocol::{
     AbilityKey, DeclareWhy, PassRule, PassStops, PassYield, PilotAbility, PilotNamed, PilotPass,
-    PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, RuleWhose, StackRule,
-    StopWhy, TriggerKey, Verdict, YieldUntil,
+    PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, ReservePick, RuleWhose,
+    StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
 };
 use mtg_contracts::{Color, HybridOutcome, HybridPayment};
-use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::{
     Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
-    GrantedAbilityId, ManaHint, ManaPool, ObjectHandle, Observation, PayAnswer, PayStep,
-    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, TapPick, TurnStep, Viewer,
+    GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
+    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TurnStep, Viewer,
     VisibleEffectKind, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
@@ -62,9 +62,9 @@ pub struct Paying {
     /// Each step with the mana and reversibility its option showed when
     /// the run began, if offered then: a changed option hands back.
     plan: VecDeque<(PlannedMana, Option<Shown>)>,
-    /// The pool when the run began: the run spends the mana it produced
-    /// first and keeps this floating where it can.
-    kept: ManaPool,
+    /// What the mana may pay: the seat's picks, then the mana the run made,
+    /// then what floated when it began.
+    mana: ManaRun,
     /// The hybrid announcement of the step just activated: the next
     /// decision may only be that activation's hybrid pick (CR 107.4e).
     announcing: Option<Vec<HybridPayment>>,
@@ -74,6 +74,7 @@ impl Paying {
         anchor: PaymentAnchor,
         plan: Vec<PlannedMana>,
         taps: Vec<TapPick>,
+        mana: ManaRun,
         observation: &Observation,
     ) -> Self {
         let decision = observation.decision.as_ref();
@@ -83,13 +84,6 @@ impl Paying {
                 (step, shown)
             })
             .collect();
-        let kept = match decision.map(|decision| &decision.shape) {
-            Some(Shape::Pay { pool, .. }) => pool.clone(),
-            _ => ManaPool {
-                unrestricted: Default::default(),
-                restricted: vec![],
-            },
-        };
         Self {
             anchor,
             taps,
@@ -97,7 +91,7 @@ impl Paying {
             casting: None,
             spent: false,
             plan,
-            kept,
+            mana,
             announcing: None,
         }
     }
@@ -365,13 +359,12 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
     named
 }
 
-/// The decision this payment needs next: once the mana the run produced
-/// covers the cost at hand (the whole pool, for a planned source's own
-/// cost or once the plan is done), finish and spend it, the run's mana
-/// first; otherwise activate the next planned source with its chosen
-/// option and output. A cast or activation ends once its entry is on the stack; any
-/// payment ends once it has spent, when its anchor's payment is no longer
-/// the one asked, or when the plan no longer matches.
+/// The decision this payment needs next: once the mana covers the cost at
+/// hand ([`ManaRun`]), finish and spend it; otherwise activate the next
+/// planned source with its chosen option and output. A cast or activation
+/// ends once its entry is on the stack; any payment ends once it has spent,
+/// when its anchor's payment is no longer the one asked, or when the plan no
+/// longer matches.
 fn pay(
     paying: &mut Paying,
     observation: &Observation,
@@ -441,58 +434,25 @@ fn pay(
         }
         paying.taps.clear();
     }
-    // A mana ability's own cost (`source`) is paid the plain way; the
-    // entry's cost spends the run's mana before what floated at its start.
-    let covered = match source {
-        None => pool.since(&paying.kept).spend(cost).is_some(),
-        Some(_) => pool.spend(cost).is_some(),
-    };
+    paying.mana.reached(source.as_ref());
     let finish = PayAnswer::Finish {
         undo_on_failure: true,
     };
     let sources = match step {
-        PayStep::Spend { forced } => {
-            let spend = match (forced, source) {
-                (Some(forced), _) => forced.clone(),
-                (None, None) => pool.spend_keeping(cost, &paying.kept)?,
-                // Match the planner: preserve eligible scoped mana for the outer purchase.
-                (None, Some(_)) => mtg_contracts::mana_spend::spend(cost, &pool.unrestricted)
-                    .map(|unrestricted| PayAnswer::Spend { unrestricted })
-                    .or_else(|| pool.spend(cost))?,
-            };
+        // The pool may have but one way to pay that takes mana the seat keeps.
+        PayStep::Spend { forced: _ } => {
+            let pay = paying.mana.spend(source.as_ref(), cost, pool)?;
             paying.spent = source.is_none();
-            // A source's own cost may take floating mana: what is left of
-            // it is all the run still keeps.
-            let (unrestricted, restricted) = match &spend {
-                PayAnswer::Spend { unrestricted } => (unrestricted.clone(), vec![]),
-                PayAnswer::SpendRestricted {
-                    unrestricted,
-                    restricted,
-                } => (
-                    unrestricted.clone(),
-                    restricted
-                        .iter()
-                        .filter_map(|s| {
-                            let mut u = pool.restricted.get(s.bucket as usize)?.clone();
-                            u.amount = s.amount.clone();
-                            Some(u)
-                        })
-                        .collect(),
-                ),
-                _ => Default::default(),
-            };
-            let spent = ManaPool {
-                unrestricted,
-                restricted,
-            };
-            paying.kept = paying.kept.since(&spent);
-            return Some(Answer::Pay { pay: spend });
+            return Some(Answer::Pay { pay });
         }
-        PayStep::Produce { .. } if covered => return Some(Answer::Pay { pay: finish }),
+        PayStep::Produce { .. } if paying.mana.covers(source.as_ref(), cost, pool, false) => {
+            return Some(Answer::Pay { pay: finish });
+        }
         PayStep::Produce { sources, .. } => sources,
     };
     let Some((next, expected)) = paying.plan.pop_front() else {
-        return pool.spend(cost).map(|_| Answer::Pay { pay: finish });
+        let covered = paying.mana.covers(source.as_ref(), cost, pool, true);
+        return covered.then_some(Answer::Pay { pay: finish });
     };
     let now = shown(decision, &next)?;
     if expected.is_some_and(|expected| expected != now) {
@@ -502,6 +462,7 @@ fn pay(
         matches!(decision.candidates.get(offer.candidate as usize),
             Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == next.source)
     })?;
+    paying.mana.activated(&next.source);
     paying.announcing = (!next.hybrid.is_empty()).then_some(next.hybrid);
     Some(Answer::Pay {
         pay: PayAnswer::Activate {
@@ -529,15 +490,33 @@ fn hybrid_pick(decision: &Decision<Viewer>, planned: &HybridOutcome) -> Option<A
     })
 }
 
+/// The seat's own plan for a payment: its activations and taps, and, when it
+/// pays by hand, the only reserve mana it spends.
+pub struct SeatPlan {
+    pub plan: Vec<PlannedMana>,
+    pub taps: Vec<TapPick>,
+    pub reserve: Option<Vec<ReservePick>>,
+}
+
 /// The seat's activations for a payment it asked the host to run: the
-/// client's own plan, else core's advice. None when neither applies.
+/// client's own plan, else core's advice. None when neither applies, or when
+/// a pick can't pay what it was picked for.
 pub fn plan(
     catalog: &mtg_contracts::Catalog,
     observation: &Observation,
-    client: Option<(Vec<PlannedMana>, Vec<TapPick>)>,
+    client: Option<SeatPlan>,
 ) -> Option<Paying> {
-    if let Some((plan, taps)) = client {
-        let decision = observation.decision.as_ref()?;
+    let decision = observation.decision.as_ref()?;
+    let Shape::Pay { pool, .. } = &decision.shape else {
+        return None;
+    };
+    let unpicked = ManaRun::unpicked(Some(pool));
+    if let Some(SeatPlan {
+        plan,
+        taps,
+        reserve,
+    }) = client
+    {
         let open = matches!(decision.reason, Reason::Mana { source: None })
             && matches!(
                 decision.shape,
@@ -553,7 +532,16 @@ pub fn plan(
         else {
             return None;
         };
-        return open.then(|| Paying::new(anchor.clone(), plan, taps, observation));
+        if !open {
+            return None;
+        }
+        let made = surely_made(catalog, observation);
+        let mana = match Staging::new(decision, &plan, &taps, reserve.as_deref(), &made) {
+            Some(staging) => ManaRun::new(&staging),
+            None if reserve.is_none() && plan.iter().all(|step| step.pays.is_none()) => unpicked,
+            None => return None,
+        };
+        return Some(Paying::new(anchor.clone(), plan, taps, mana, observation));
     }
     let (anchor, plan, taps) = match payment_advice(catalog, observation)? {
         PaymentAdvice::Answer { anchor, .. } => (anchor, vec![], vec![]),
@@ -563,19 +551,11 @@ pub fn plan(
             taps,
         } => (
             anchor,
-            activations
-                .into_iter()
-                .map(|step| PlannedMana {
-                    source: step.source,
-                    option: step.option,
-                    output: step.output,
-                    hybrid: step.hybrid,
-                })
-                .collect(),
+            activations.into_iter().map(Into::into).collect(),
             taps,
         ),
     };
-    Some(Paying::new(anchor, plan, taps, observation))
+    Some(Paying::new(anchor, plan, taps, unpicked, observation))
 }
 
 /// Mana the seat would lose as this step ends, as the view states it: the
