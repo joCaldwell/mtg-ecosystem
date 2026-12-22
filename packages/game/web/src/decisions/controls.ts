@@ -134,12 +134,16 @@ export function sourceName(labels: readonly Label[], source: DecisionSource): st
   return shown || (labels.find((l) => l.oracle_id === source.oracle_id)?.name ?? null);
 }
 type CandidateLabel = NonNullable<DecisionContext['candidates']>[number];
-/** What a choice of X pays: a spell's printed mana cost with X in it, or an activated
- * ability's own cost, the host's ability text up to its colon (CR 602.1a)
- * less an ability word; null when that text shows none, as with a keyword. */
+/** What a choice of X pays: a spell's printed mana cost with X in it, else its
+ * additional cost with one (CR 601.2b); or an activated ability's own cost, the
+ * host's ability text up to its colon (CR 602.1a) less an ability word; null
+ * when that text shows none, as with a keyword. */
 export function xCost(source: DecisionSource | null | undefined, manaCost: string | null | undefined): string | null {
   if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
-  return source?.kind === 'spell' && manaCost?.includes('{X}') ? manaCost : null;
+  if (source?.kind !== 'spell') return null;
+  if (manaCost?.includes('{X}')) return manaCost;
+  const extra = /^As an additional cost to cast this spell, ([^.]*\bX\b[^.]*)\./m.exec(source.text)?.[1];
+  return extra ? extra[0]!.toUpperCase() + extra.slice(1) : null;
 }
 
 /** What a pending trigger saw, from the event objects core permits its
