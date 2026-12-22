@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
-use mtg_contracts::kir::{Amount, CopyException, CounterKind, Scope};
+use mtg_contracts::kir::{Amount, CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -521,29 +521,9 @@ fn enter_as_copy(
         else {
             break;
         };
-        // CR 707.9a-b: the exceptions are part of the copied values.
         let mut values = CopiedValues::of(txn, original)?;
-        for (index, exception) in exceptions.iter().enumerate() {
-            match exception {
-                CopyException::Ability { .. } => {
-                    // CR 614.12: bind the static before replacing this iteration's face.
-                    let (key, static_index) = entry_rule_key(txn, entrant, static_index)?;
-                    values.gain(AbilityKey {
-                        key,
-                        location: GainedAbilityLocation::Exception {
-                            static_index,
-                            exception_index: index
-                                .try_into()
-                                .map_err(|_| "copy exception index limit")?,
-                        },
-                    });
-                }
-                CopyException::ThisAbility {} => {
-                    return Err("entry copy cannot retain an activation".into());
-                }
-                change => values.change(std::slice::from_ref(change)),
-            }
-        }
+        // CR 614.12: bind the static before replacing this iteration's face.
+        values.except(entry_rule_key(txn, entrant, static_index)?, exceptions)?;
         entrant.copy_ends = match duration {
             None => {
                 untimed = Some(values.clone());
