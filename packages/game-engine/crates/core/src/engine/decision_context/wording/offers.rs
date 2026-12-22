@@ -305,21 +305,35 @@ pub(super) fn outer_payment_limit(txn: &RulesTxn, frame: &Frame, shape: &Shape) 
     ))
 }
 
-/// The owner of the one graveyard every offered card is in.
-pub(super) fn one_graveyard(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<PlayerId> {
-    let mut owners = d.candidates.iter().map(|row| {
+/// The one graveyard, hand or exile every offered card is in, as the player
+/// who chooses reads it.
+pub(super) fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> {
+    let mut zones = d.candidates.iter().map(|row| {
         let Candidate::Object { object } = row else {
             return None;
         };
         let id = txn.resolve_handle(d.player, object).ok()?;
-        match txn.current(id).ok()?.zone {
-            Zone::Graveyard { owner } => Some(owner),
-            _ => None,
-        }
+        Some(txn.current(id).ok()?.zone)
     });
-    let first = owners.next()??;
-    owners.all(|owner| owner == Some(first)).then_some(first)
+    let first = zones.next()??;
+    if !zones.all(|zone| zone == Some(first)) {
+        return None;
+    }
+    let (owner, zone) = match first {
+        Zone::Graveyard { owner } => (owner, "graveyard"),
+        Zone::Hand { owner } => (owner, "hand"),
+        Zone::Exile => return Some("exile".into()),
+        _ => return None,
+    };
+    Some(if owner == d.player {
+        format!("your {zone}")
+    } else {
+        format!("{}'s {zone}", player_name(owner))
+    })
 }
+
+/// Asked until the zone of the offered cards says more (`one_place`).
+pub(super) const PUT_INTO_PLAY: &str = "Choose what to put into play";
 
 type Selection = (&'static str, &'static str, &'static str);
 pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selection {
@@ -460,7 +474,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 if land {
                     "Put a land into play"
                 } else {
-                    "Choose what to put into play"
+                    PUT_INTO_PLAY
                 },
                 "Put into play",
                 "Put none into play",
@@ -1519,10 +1533,19 @@ fn steps(node: &Node) -> Vec<&Node> {
     }
 }
 
+/// The steps to name: the shuffle that ends a search is part of it.
+fn printed_steps<'a>(steps: impl IntoIterator<Item = &'a Node>) -> Vec<&'a Node> {
+    let mut steps: Vec<_> = steps.into_iter().collect();
+    steps.dedup_by(|next, prior| {
+        matches!(prior.verb(), Some(Verb::Search { .. }))
+            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
+    });
+    steps
+}
+
 /// CR 608.2c-d: the words of an optional effect. Two steps that both have
 /// words are named together; more than two only say that declining skips them
 /// all. A step another player performs is never named as the chooser's.
-/// The shuffle that ends a search is part of it and is not named.
 fn step_words(node: &Node) -> Option<StepWords> {
     let (prompt, yes, no) = optional_step(node).and_then(action_words)?;
     let alone = |no, several| {
@@ -1541,11 +1564,7 @@ fn step_words(node: &Node) -> Option<StepWords> {
     else {
         return alone(no, false);
     };
-    let mut steps = steps(body);
-    steps.dedup_by(|next, prior| {
-        matches!(prior.verb(), Some(Verb::Search { .. }))
-            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
-    });
+    let steps = printed_steps(steps(body));
     let words: Vec<_> = steps.iter().filter_map(|step| action_words(step)).collect();
     match words.as_slice() {
         [_, _, _, ..] => alone("Skip all", true),
@@ -1573,8 +1592,12 @@ fn joined(first: &str, then: &str) -> String {
     if first == then {
         return first.into();
     }
-    let (initial, rest) = then.split_at(1);
-    format!("{first} and {}{rest}", initial.to_lowercase())
+    format!("{first} and {}", uncapitalized(then))
+}
+
+fn uncapitalized(words: &str) -> String {
+    let (initial, rest) = words.split_at(1);
+    initial.to_lowercase() + rest
 }
 
 fn optional_words(
@@ -1639,22 +1662,24 @@ fn named_prompt(
     let verb = step
         .verb()
         .filter(|_| action_words(step).is_some_and(|words| words.0 == prompt))?;
-    if let Verb::Move {
-        what:
+    if let Verb::Move { what, .. } = verb {
+        // Two joined moves can share these words.
+        if matches!(node, Node::Optional { node, .. } if !moves_one(node)) {
+            return None;
+        }
+        let id = match what {
             SetExpr::Revealed {
                 var,
                 filter,
                 except: None,
-            },
-        ..
-    } = verb
-    {
-        // Two joined moves can share these words.
-        if !filter.is_empty() || matches!(node, Node::Optional { node, .. } if moves(node) != 1) {
-            return None;
-        }
-        // CR 701.20a, 701.20e: only a player shown the card may read its name.
-        let id = task.sole_inspected(*var)?;
+            } if filter.is_empty() => task.sole_inspected(*var)?,
+            SetExpr::One {
+                object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
+            } => task.named_object(txn, object)?,
+            _ => return None,
+        };
+        // CR 400.2, 701.20a, 701.20e: only a player who may see the card reads
+        // its name.
         identified_candidate_object(txn, viewer, id)?;
         let handle = txn.handle_for(viewer, id).ok()?;
         return prompt_with_name("Move", object_candidate_text(txn, viewer, &handle, false));
@@ -1700,10 +1725,22 @@ fn named_prompt(
     prompt_with_name(stem, object_candidate_text(txn, viewer, &handle, false))
 }
 
-/// How many steps of `node` ask to move a card.
-fn moves(node: &Node) -> usize {
-    let moves = |step: &&Node| matches!(step.verb(), Some(Verb::Move { .. } | Verb::Search { .. }));
-    steps(node).into_iter().filter(moves).count()
+/// Whether every move in `node` is of one card: a later move may only take
+/// what the first one moved ("exile it, then return it").
+fn moves_one(node: &Node) -> bool {
+    let steps = steps(node);
+    let is_move =
+        |step: &&&Node| matches!(step.verb(), Some(Verb::Move { .. } | Verb::Search { .. }));
+    let again = |step: &&Node| {
+        matches!(
+            step.verb(),
+            Some(Verb::Move {
+                what: SetExpr::LiveResult { step: 0, .. },
+                ..
+            })
+        )
+    };
+    steps.iter().filter(is_move).skip(1).all(again)
 }
 
 fn prompt_with_name(stem: &str, name: String) -> Option<String> {
@@ -2237,15 +2274,53 @@ fn activation_words(
     };
     let effect = if ability.modal.is_some() {
         "Choose modes".into()
-    } else if let Some(Instruction::Kernel { node, .. }) = ability.program.instructions.first() {
-        let step = first_step(node);
-        match step.verb() {
-            Some(verb) => super::menu::verb_words(verb, &ability.program.targets, limit),
-            None => action_words(step).map(|words| words.1.into()),
-        }
-        .unwrap_or_else(|| "Use effect".into())
     } else {
-        "Activate ability".into()
+        effect_words(&ability.program, limit)
     };
     (cost, effect)
+}
+
+/// CR 608.2c: both steps of an effect that has two, when both have words and
+/// fit within `limit`; otherwise the first step alone.
+fn effect_words(program: &SpellProgram, limit: usize) -> String {
+    let words = |step: &Node, limit| match step.verb() {
+        Some(verb) => super::menu::verb_words(verb, &program.targets, limit),
+        None => action_words(step).map(|words| words.1.into()),
+    };
+    let steps = printed_steps(program.instructions.iter().flat_map(|instruction| {
+        let Instruction::Kernel { node, .. } = instruction;
+        steps(node)
+    }));
+    let Some(first) = steps.first() else {
+        return "Activate ability".into();
+    };
+    let Some(says) = words(first, limit) else {
+        return "Use effect".into();
+    };
+    // A combat rule's words leave out whom it binds, so nothing follows them.
+    let bare = |step: &Node| matches!(step.verb(), Some(Verb::SetCombatRules { .. }));
+    let [_, then] = steps[..] else {
+        return says;
+    };
+    if bare(first) || bare(then) {
+        return says;
+    }
+    let you = PlayerExpr::Is {
+        who: Ref::Controller {
+            role: mtg_contracts::kir::ControllerRole::AbilityController,
+        },
+    };
+    // CR 109.5: after another subject, "you" says who does the second step.
+    let other = !performed_by(&you, first) || says.contains(" becomes ");
+    let link = if other && performed_by(&you, then) {
+        " and you "
+    } else {
+        " and "
+    };
+    let room = limit.saturating_sub(says.chars().count() + link.len());
+    words(then, room)
+        .filter(|then| *then != says)
+        .map(|then| format!("{says}{link}{}", uncapitalized(&then)))
+        .filter(|both| both.chars().count() <= limit)
+        .unwrap_or(says)
 }
