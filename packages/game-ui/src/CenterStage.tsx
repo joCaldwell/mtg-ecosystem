@@ -397,7 +397,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   // A drag held at the list's edge scrolls it frame by frame, its row following.
   const pointerY = useRef(0), scroll = useRef(() => {});
   scroll.current = () => {
-    if (!drag) return;
+    if (!drag || !box.current) return;
     const column = cardAt(drag.id).parentElement!, edge = column.getBoundingClientRect(), was = column.scrollTop;
     column.scrollTop += pointerY.current < edge.top + DRAG_EDGE ? -DRAG_STEP : pointerY.current > edge.bottom - DRAG_EDGE ? DRAG_STEP : 0;
     if (column.scrollTop !== was) follow(drag, pointerY.current);
