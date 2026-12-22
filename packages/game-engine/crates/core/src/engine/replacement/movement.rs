@@ -492,7 +492,7 @@ fn move_candidates(
     {
         add(MoveRule::Commander, Zone::Command { owner });
     }
-    let mover = Mover::live(txn, subject, owner, context.discard);
+    let mover = Mover::live(txn, subject, owner, context.discard, entrant);
     for (effect, replacement, bound) in installed_replacements(txn) {
         let key = EffectKey::Resolved { id: effect.id };
         if mover.meets_installed(effect, replacement, bound, destination)? {
@@ -517,8 +517,9 @@ fn printed_moves(
     entrant: Option<&Object>,
     rules: &mut Vec<MoveCandidate>,
 ) -> Result<(), String> {
-    // The checker admits only a static that replaces a move to a graveyard.
-    if !matches!(destination, Zone::Graveyard { .. }) {
+    // The checker admits only a static that replaces a move to a graveyard or
+    // an entry.
+    if !matches!(destination, Zone::Graveyard { .. } | Zone::Battlefield) {
         return Ok(());
     }
     let txn = mover.txn;
@@ -586,6 +587,8 @@ struct Mover<'a> {
     zone: Zone,
     owner: PlayerId,
     discard: bool,
+    /// CR 614.12: the permanent it would be, while it would enter.
+    entrant: Option<&'a Object>,
     facts: MoveSubjectFacts<'a>,
     /// CR 611.2c, 614.6: the permanent immediately before the move, read
     /// once an effect asks.
@@ -593,24 +596,21 @@ struct Mover<'a> {
 }
 
 impl<'a> Mover<'a> {
-    fn live(txn: &'a RulesTxn, subject: &'a Object, owner: PlayerId, discard: bool) -> Self {
-        let token = if subject.zone == Zone::Battlefield {
-            txn.is_token_card(subject.components())
-        } else {
-            let row = txn.state.rules.tokens.get(&subject.id.card);
-            row.is_some_and(|token| token.is_token(subject))
-        };
+    fn live(
+        txn: &'a RulesTxn,
+        subject: &'a Object,
+        owner: PlayerId,
+        discard: bool,
+        entrant: Option<&'a Object>,
+    ) -> Self {
         Self {
             txn,
             object: subject.id,
             zone: subject.zone,
             owner,
             discard,
-            facts: MoveSubjectFacts::Live {
-                txn,
-                subject,
-                token,
-            },
+            entrant,
+            facts: MoveSubjectFacts::live(txn, subject),
             before: std::cell::OnceCell::new(),
         }
     }
@@ -623,6 +623,7 @@ impl<'a> Mover<'a> {
             zone: before.zone,
             owner: before.owner,
             discard,
+            entrant: None,
             facts: MoveSubjectFacts::Before { before, token },
             before: std::cell::OnceCell::new(),
         }
@@ -673,6 +674,12 @@ impl<'a> Mover<'a> {
         let caused = match cause {
             None => true,
             Some(MoveCause::Discard) => self.discard && matches!(self.zone, Zone::Hand { .. }),
+            // CR 608.3, 707.10: only a resolving spell enters from the stack,
+            // and a copy of a spell was never cast.
+            Some(MoveCause::NotCast) => {
+                self.zone != Zone::Stack
+                    || (self.txn.state.rules.tokens).contains_key(&self.object.card)
+            }
         };
         let fits = |zone, expr: &ZoneExpr| match (zone, expr) {
             (Zone::Battlefield, ZoneExpr::Battlefield)
@@ -721,8 +728,18 @@ impl<'a> Mover<'a> {
             (Some(ZoneExpr::Battlefield), Some(holder)) => {
                 self.last_existed(filter, effects::Holder::of(holder))
             }
-            _ => Ok(self.facts.card_or_token() && matches_subject(filter, &self.facts)?),
+            _ => self.fits(filter),
         }
+    }
+
+    /// CR 400.6, 614.12: whether the card or token fits `filter`: where it
+    /// is, or as it would be on the battlefield if it would enter.
+    fn fits(&self, filter: &Pred) -> Result<bool, String> {
+        let Some(entrant) = self.entrant else {
+            return Ok(self.facts.card_or_token() && matches_subject(filter, &self.facts)?);
+        };
+        let preview = battlefield_entry::entry_preview(self.txn, entrant, None)?;
+        matches_subject(filter, &MoveSubjectFacts::live(&preview, entrant))
     }
 
     /// CR 611.2c: whether an installed effect replaces the move to `to`: of
@@ -745,7 +762,7 @@ impl<'a> Mover<'a> {
             None => object.filter().ok_or("unbound move replacement")?,
         };
         if from.is_none() {
-            return Ok(self.facts.card_or_token() && matches_subject(&filter, &self.facts)?);
+            return self.fits(&filter);
         }
         self.last_existed(&filter, effects::Holder::resolved(you))
     }
@@ -869,7 +886,21 @@ enum MoveSubjectFacts<'a> {
     },
 }
 
-impl MoveSubjectFacts<'_> {
+impl<'a> MoveSubjectFacts<'a> {
+    fn live(txn: &'a RulesTxn, subject: &'a Object) -> Self {
+        let token = if subject.zone == Zone::Battlefield {
+            txn.is_token_card(subject.components())
+        } else {
+            let row = txn.state.rules.tokens.get(&subject.id.card);
+            row.is_some_and(|token| token.is_token(subject))
+        };
+        Self::Live {
+            txn,
+            subject,
+            token,
+        }
+    }
+
     /// CR 707.10a: a copy of a spell is neither.
     fn card_or_token(&self) -> bool {
         match self {

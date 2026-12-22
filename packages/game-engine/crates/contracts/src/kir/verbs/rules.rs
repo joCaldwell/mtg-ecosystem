@@ -90,7 +90,7 @@ pub enum ReplacedEvent {
         /// (CR 702.84a).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<ZoneExpr>,
-        /// CR 702.35a: the move is replaced only when this event causes it.
+        /// CR 702.35a: the move is replaced only when this causes it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<MoveCause>,
     },
@@ -432,8 +432,9 @@ impl Replacement {
     /// CR 614.1a: the objects an installed effect exiles instead of letting
     /// them move, and the move it watches: "if [it] would die this turn" or
     /// "if it would leave the battlefield" (CR 700.4, 702.84a), or "if a card
-    /// would be put into your graveyard from anywhere this turn".
-    pub fn exiled_instead(&self) -> Option<(&Scope, Option<&ZoneExpr>, Option<&ZoneExpr>)> {
+    /// would be put into your graveyard from anywhere this turn"; and what
+    /// must cause it.
+    pub fn exiled_instead(&self) -> Option<ExiledMove<'_>> {
         match self {
             Self {
                 event:
@@ -446,7 +447,7 @@ impl Replacement {
                             },
                         from,
                         to,
-                        cause: None,
+                        cause,
                     },
                 change:
                     EventChange::Destination {
@@ -460,18 +461,29 @@ impl Replacement {
                 then: None,
                 optional: false,
                 uses: ReplacementUses::Each,
-            } if counters.is_empty() => Some((object, from.as_ref(), to.as_ref())),
+            } if counters.is_empty() => Some((object, from.as_ref(), to.as_ref(), *cause)),
             _ => None,
         }
     }
 }
 
-/// The event that must cause a replaced move.
+/// The objects, origin, destination and cause of a move that ends in exile.
+type ExiledMove<'a> = (
+    &'a Scope,
+    Option<&'a ZoneExpr>,
+    Option<&'a ZoneExpr>,
+    Option<MoveCause>,
+);
+
+/// What a replaced move must be caused by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MoveCause {
     /// CR 701.9a: the card is discarded.
     Discard,
+    /// CR 601.2a, 614.12: a permanent would enter other than by the
+    /// resolution of a spell that was cast.
+    NotCast,
 }
 
 /// CR 611.2a-c: a rule a resolving instruction installs for a duration.

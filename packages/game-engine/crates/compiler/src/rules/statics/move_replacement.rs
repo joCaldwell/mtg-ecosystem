@@ -1,6 +1,37 @@
 //! Zone-move replacement statics (CR 400.6, 614.1a).
 use super::*;
 
+/// CR 601.2a, 614.12: "if [an object] would enter and it wasn't cast", with
+/// nothing more said of the entry.
+pub(crate) fn uncast_entry(
+    replacement: &ast::ReplacementInstruction,
+    event: &ast::ReplacementEventMoveZone,
+) -> bool {
+    use ast::Condition as C;
+    let uncast = matches!(replacement.condition.as_deref(), Some(C::Not(not))
+        if matches!(&*not.of, C::WasCast(cast)
+            if matches!(&**cast, ast::ConditionWasCast {
+                what,
+                by: None,
+                from: None,
+                not_from: None,
+                when: None,
+            } if matches!(&**what, ast::ObjectRef::ReplacementEventObject(_)))));
+    uncast
+        && event.from.is_none()
+        && event.not_controlled_by_before.is_none()
+        && event.resolving.is_none()
+        && matches!(
+            event.to.as_deref(),
+            Some(ast::ZoneRef {
+                zone: ast::Zone::Battlefield,
+                position: None,
+                depth: None,
+                owner: None,
+            })
+        )
+}
+
 pub(super) fn move_replacement(
     replacement: &ast::ReplacementInstruction,
     event: &ast::ReplacementEventMoveZone,
@@ -20,7 +51,9 @@ pub(super) fn move_replacement(
         return Err(reject("event_qualifier"));
     };
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let uncast = uncast_entry(replacement, event);
     let to = match to.as_deref() {
+        _ if uncast => ZoneExpr::Battlefield,
         Some(ast::ZoneRef {
             zone: ast::Zone::Graveyard,
             position: None,
@@ -78,6 +111,7 @@ pub(super) fn move_replacement(
                 {
                     true
                 }
+                None if uncast => false,
                 None if selection.filter.cls == Some(ast::ObjectFilterCls::Permanent) => true,
                 _ => return Err(reject("origin")),
             };
@@ -101,7 +135,7 @@ pub(super) fn move_replacement(
             object: affects,
             from: origin,
             to: Some(to),
-            cause: None,
+            cause: uncast.then_some(kir::MoveCause::NotCast),
         },
         change,
     );
@@ -126,9 +160,8 @@ pub(super) fn move_replacement(
         StaticRule::Replacement {
             replacement: replacement_rule,
         },
-        replacement
-            .condition
-            .as_deref()
+        (replacement.condition.as_deref())
+            .filter(|_| !uncast)
             .map(condition)
             .transpose()?,
     ))
@@ -242,7 +275,7 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
     use ast::ObjectFilterCls as Class;
     if present_fields(filter)
         .into_iter()
-        .any(|field| !matches!(field, "cls" | "types" | "all_of" | "any_of"))
+        .any(|field| !matches!(field, "cls" | "types" | "all_of" | "any_of" | "non_token"))
     {
         return None;
     }
@@ -253,6 +286,11 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
         None => vec![],
         _ => return None,
     };
+    match filter.non_token {
+        None => {}
+        Some(true) => atoms.push(Atom::NotToken),
+        Some(false) => return None,
+    }
     if let Some(types) = &filter.types {
         if types.is_empty() {
             return None;

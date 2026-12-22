@@ -310,6 +310,10 @@ pub(super) fn affected_move(
     if affected.role != ast::ObjectRefReplacementEventObjectRole::Affected {
         return None;
     }
+    // CR 614.1a: "... and it wasn't cast" asks about the same object.
+    let asked = "/effect/replacement/condition/of/what";
+    let first = "/effect/replacement/replace/effects/0/steps/0/what";
+    let path = if path == asked { first } else { path };
     let (subject, moved) = match static_body(ability, path)? {
         ast::ReplacementEvent::MoveZone(event) => (&*event.what, Some(event)),
         ast::ReplacementEvent::Destroy(event) => (&*event.what, None),

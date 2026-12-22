@@ -615,6 +615,9 @@ fn move_event(from: Option<&ZoneExpr>, to: Option<&ZoneExpr>) -> Option<&'static
     if matches!(from, ZoneExpr::Battlefield) && matches!(to, ZoneExpr::Anywhere) {
         return Some("leave the battlefield");
     }
+    if matches!((from, to), (ZoneExpr::Anywhere, ZoneExpr::Battlefield)) {
+        return Some("enter without being cast");
+    }
     if matches!(from, ZoneExpr::Anywhere) && graveyard {
         return Some("be put into a graveyard");
     }

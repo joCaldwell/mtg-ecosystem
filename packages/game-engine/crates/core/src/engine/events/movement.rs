@@ -62,57 +62,43 @@ fn apply_move(
     if !o.merged.is_empty() {
         return leave_merged(txn, &o, owner, destination, movement, &modifiers).map(Some);
     }
-    let prior = movement.prior.unwrap_or(txn);
     let intended_exile = destination == Zone::Exile;
-    let draft = (destination == Zone::Battlefield)
-        .then(|| move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers))
-        .transpose()?;
-    let settlement =
-        super::replacement::settle_move(prior, *object, destination, movement, draft.as_ref());
-    let mut redirect = txn.defer_replacement(settlement)?;
-    let mut destination = redirect
-        .as_ref()
-        .map_or(destination, |redirect| redirect.destination);
-    let mut entering = if destination == Zone::Battlefield {
-        draft.ok_or("battlefield entry has no move proposal")?
-    } else {
-        move_draft::move_draft(
-            movement.prior.unwrap_or(txn),
-            &o,
-            owner,
-            destination,
-            intent,
-            &modifiers,
-        )?
+    let draft = |txn: &RulesTxn, destination| {
+        let prior = movement.prior.unwrap_or(txn);
+        move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers)
     };
+    let mut proposed = destination;
+    let mut entering = draft(txn, proposed)?;
     let mut copied = None;
     let mut attacking = None;
-    if destination == Zone::Battlefield {
-        let entered = movement
-            .prior
-            .unwrap_or(txn)
-            .enter_as_copy(*object, &mut entering, None);
+    // CR 616.1c: entering as a copy is applied before any other replacement
+    // of the entry.
+    if proposed == Zone::Battlefield {
+        let prior = movement.prior.unwrap_or(txn);
+        let entered = prior.enter_as_copy(*object, &mut entering, None);
         match txn.defer_replacement(entered)? {
             battlefield_entry::EntryCopy::Entered(additions) => copied = additions,
             // CR 303.4g: from the stack it goes to its owner's graveyard;
             // from any other zone it stays where it is.
             battlefield_entry::EntryCopy::Hostless if o.zone == Zone::Stack => {
-                let graveyard = Zone::Graveyard { owner };
-                let prior = movement.prior.unwrap_or(txn);
-                let settlement =
-                    super::replacement::settle_move(prior, *object, graveyard, movement, None);
-                redirect = txn.defer_replacement(settlement)?;
-                destination = redirect.as_ref().map_or(graveyard, |r| r.destination);
-                if destination == Zone::Battlefield {
-                    return Err("hostless Aura redirected to the battlefield".into());
-                }
-                let prior = movement.prior.unwrap_or(txn);
-                entering =
-                    move_draft::move_draft(prior, &o, owner, destination, intent, &modifiers)?;
+                proposed = Zone::Graveyard { owner };
             }
             battlefield_entry::EntryCopy::Hostless => return Ok(None),
         }
     }
+    let entrant = (proposed == Zone::Battlefield).then_some(&entering);
+    let prior = movement.prior.unwrap_or(txn);
+    let settlement = super::replacement::settle_move(prior, *object, proposed, movement, entrant);
+    let redirect = txn.defer_replacement(settlement)?;
+    let settled = redirect.as_ref().map_or(proposed, |r| r.destination);
+    if settled != destination {
+        if settled == Zone::Battlefield {
+            return Err("a move redirected to the battlefield".into());
+        }
+        entering = draft(txn, settled)?;
+        copied = None;
+    }
+    let destination = settled;
     // CR 614.6: read before anything of the move is written.
     let settled = movement.prior.unwrap_or(txn);
     let bodies = replacement::body::move_bodies(settled, *object, redirect.as_ref())?;

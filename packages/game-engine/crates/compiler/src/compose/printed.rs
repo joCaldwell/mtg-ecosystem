@@ -268,12 +268,17 @@ fn printed(text: &str, statics: bool) -> Counts {
                 .collect()
         })
         .collect();
-    // CR 614.1a: "if [event] would [happen] while [condition]".
+    // CR 614.1a: "if [event] would [happen] while [condition]" and "... and
+    // it wasn't [condition]".
     let while_would = clauses
         .iter()
         .filter(|words| {
             let would = words.iter().position(|word| *word == "would");
-            statics && would.is_some_and(|at| words[at..].contains(&"while"))
+            would.is_some_and(|at| {
+                let event = &words[at..];
+                (statics && event.contains(&"while"))
+                    || event.windows(3).any(|w| w == ["and", "it", "wasn't"])
+            })
         })
         .count();
     let would = clauses

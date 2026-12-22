@@ -3,7 +3,7 @@
 //! ([`stated_replacement`]); a move that ends in exile is read here.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::statics::{Stated, stated_replacement, with_body};
+use crate::rules::statics::{Stated, stated_replacement, uncast_entry, with_body};
 use kir::{EventRecipients, Replacement, ReplacementUses, Scope, ZoneExpr};
 
 /// The subjects proved for an exile-on-move replacement (CR 614.1a).
@@ -14,6 +14,8 @@ pub(crate) enum MoveExile<'a> {
     /// Every object that matches as it would move.
     Matching(&'a ast::ObjectFilter),
     DealtThisWay(&'a ast::ObjectFilter),
+    /// Every object that matches as it would enter without having been cast.
+    Entering(&'a ast::ObjectFilter),
 }
 
 pub(crate) fn move_exile(
@@ -60,13 +62,26 @@ pub(crate) fn move_exile(
                     && matches!(&*exile.what, ast::ObjectRef::ReplacementEventObject(object)
                         if object.role == ast::ObjectRefReplacementEventObjectRole::Affected)));
     if *occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
-        || condition.is_some()
         || optional.is_some()
         || not_controlled_by_before.is_some()
         || resolving.is_some()
         || !exile_it
     {
         return Err("replacement");
+    }
+    let one = |f: &ast::ObjectRefFilter| {
+        crate::operands::fixed_count(&f.count) == Some(1)
+            && f.up_to.is_none()
+            && f.group_constraints.is_none()
+            && f.random.is_none()
+    };
+    if condition.is_some() {
+        return match &**what {
+            ast::ObjectRef::Filter(f) if one(f) && uncast_entry(replacement, event) => {
+                Ok(MoveExile::Entering(&f.filter))
+            }
+            _ => Err("condition"),
+        };
     }
     let to = to.as_deref();
     if to.is_some_and(|to| {
@@ -83,12 +98,6 @@ pub(crate) fn move_exile(
     {
         return Ok(MoveExile::CastSpell);
     }
-    let one = |f: &ast::ObjectRefFilter| {
-        crate::operands::fixed_count(&f.count) == Some(1)
-            && f.up_to.is_none()
-            && f.group_constraints.is_none()
-            && f.random.is_none()
-    };
     match from.as_deref() {
         // CR 404.2: "put into your graveyard from anywhere".
         Some(From::Anywhere) => {
@@ -188,6 +197,7 @@ fn lower_move(
     let reject = |code: &str| step("create-replacement", code);
     let subject = move_exile(effect).map_err(reject)?;
     let mut producer = None;
+    let mut cause = None;
     let object = match subject {
         MoveExile::CastSpell => return play_card::lower_graveyard_exile(cx),
         MoveExile::Matching(filter) => {
@@ -201,6 +211,10 @@ fn lower_move(
                 filter.0.push(Atom::NotToken);
             }
             Scope::matching(filter)
+        }
+        MoveExile::Entering(filter) => {
+            cause = Some(kir::MoveCause::NotCast);
+            Scope::matching(move_subject(filter, false).ok_or_else(|| reject("move_subject"))?)
         }
         MoveExile::DealtThisWay(filter) => {
             let (node, members) = referent::damaged_members(cx, filter)?
@@ -219,23 +233,28 @@ fn lower_move(
             None => referent::permanent(cx, what).map_err(|_| reject("move_subject:ambiguous"))?,
         }),
     };
-    let from = match event.from.as_deref() {
-        Some(Anywhere) => None,
-        _ => Some(ZoneExpr::Battlefield),
+    let (from, to) = match cause {
+        Some(_) => (None, Some(ZoneExpr::Battlefield)),
+        None => (
+            match event.from.as_deref() {
+                Some(Anywhere) => None,
+                _ => Some(ZoneExpr::Battlefield),
+            },
+            event.to.as_deref().map(|to| match to.owner.as_deref() {
+                Some(Your) => ZoneExpr::Graveyard {
+                    of: PlayerExpr::static_controller(),
+                },
+                _ => ZoneExpr::Graveyards,
+            }),
+        ),
     };
-    let to = event.to.as_deref().map(|to| match to.owner.as_deref() {
-        Some(Your) => ZoneExpr::Graveyard {
-            of: PlayerExpr::static_controller(),
-        },
-        _ => ZoneExpr::Graveyards,
-    });
     let verb = Verb::InstallReplacement {
         replacement: Replacement::each(
             kir::ReplacedEvent::Move {
                 object,
                 from,
                 to,
-                cause: None,
+                cause,
             },
             kir::EventChange::Destination {
                 to: Destination::exile(),

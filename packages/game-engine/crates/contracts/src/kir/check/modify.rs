@@ -683,7 +683,7 @@ impl Walk<'_, '_> {
         replacement: &Replacement,
         until: &Until,
     ) -> Result<(), KirError> {
-        let Some((subject, from, to)) = replacement.exiled_instead() else {
+        let Some((subject, from, to, cause)) = replacement.exiled_instead() else {
             return unaudited("resolving move replacement scope or destination");
         };
         let named = subject.named();
@@ -694,6 +694,16 @@ impl Walk<'_, '_> {
             return Ok(());
         }
         let you = PlayerExpr::static_controller();
+        if let Some(cause) = cause {
+            return match (cause, from, to, subject.filter()) {
+                (MoveCause::NotCast, None, Some(ZoneExpr::Battlefield), Some(filter))
+                    if named.is_none() && super::super::statics::uncast_entrant(&filter) =>
+                {
+                    Ok(())
+                }
+                _ => unaudited("resolving move replacement cause"),
+            };
+        }
         match (from, to) {
             (Some(ZoneExpr::Battlefield), None | Some(ZoneExpr::Graveyards)) => {}
             // CR 400.6: "from anywhere" reads the card where it is.

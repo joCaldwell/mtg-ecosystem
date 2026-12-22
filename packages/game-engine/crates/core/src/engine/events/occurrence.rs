@@ -1360,7 +1360,10 @@ fn apply_occurrence_leaf(
                 Zone::Battlefield => _txn.current(movement.successor)?.attached_to,
                 _ => None,
             };
-            if entry.attached_to.is_some() && entered_attached != entry.attached_to {
+            if movement.destination == Zone::Battlefield
+                && entry.attached_to.is_some()
+                && entered_attached != entry.attached_to
+            {
                 return Err("unsupported replaced attached entry".into());
             }
             let attachment = if let Some(target) = entered_attached {

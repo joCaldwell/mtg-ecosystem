@@ -133,7 +133,9 @@ impl<'a> Paths<'a> {
     /// CR 614.1a: the consequence reads the affected object of this
     /// checked move, either an announced target or the matched permanent.
     pub(crate) fn installed_move_subject(&self, path: &str) -> Option<String> {
-        let step = path.strip_suffix("/replacement/replace/effects/0/steps/0/what")?;
+        let step = path
+            .strip_suffix("/replacement/replace/effects/0/steps/0/what")
+            .or_else(|| path.strip_suffix("/replacement/condition/of/what"))?;
         let ast::Effect::CreateReplacement(replacement) = self.effect(step)? else {
             return None;
         };
@@ -141,6 +143,7 @@ impl<'a> Paths<'a> {
             crate::rules::move_exile(replacement),
             Ok(crate::rules::MoveExile::Named(_)
                 | crate::rules::MoveExile::Matching(_)
+                | crate::rules::MoveExile::Entering(_)
                 | crate::rules::MoveExile::DealtThisWay(_))
         )
         .then(|| format!("{step}/replacement/event/what"))

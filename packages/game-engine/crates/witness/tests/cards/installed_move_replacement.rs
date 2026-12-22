@@ -233,3 +233,37 @@ fn created_replacements_last_as_long_as_stated() {
         ),
     ]);
 }
+
+#[test]
+fn creatures_that_were_not_cast_are_exiled_instead_of_entering() {
+    const PRIEST: &str = record!("8a76a9b9-3127-45fe-b20f-a8f643276281");
+    const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
+    run_cases(&[
+        (
+            "CR 601.2a, 614.12: a cast creature enters, a returned one is exiled",
+            &[PRIEST, REANIMATE],
+            "any; 0B Containment Priest; 0H Reanimate; 0H Grizzly Bears; 0G Grizzly Bears; 0B Swamp; 0B Forest*2; libs Island*5",
+            "play 2 pay=5,6; settle; play 1 t=3 pay=4; settle",
+            "zone 2=B; zone 3=E; life 0=38",
+        ),
+        (
+            "CR 616.1c: it becomes a copy first, so what it copies is what would enter",
+            &[
+                PRIEST,
+                record!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f"),
+                record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
+                record!("46779609-4fa7-4fd2-b5b4-7d4d749339e6"),
+            ],
+            "any; 0B Containment Priest; 0H Flicker; 0B Copy Enchantment; 0B Courser of Kruphix; 0B Plains*2; libs Island*5",
+            "cast 1; t 2; pay 4,5; choice; pick 0; settle",
+            "zone 2=E",
+        ),
+        (
+            "CR 611.2c: made for the turn, it reads each creature as it would enter",
+            &[record!("808d5a67-8c38-42f5-9413-8771d8b4ae38"), REANIMATE],
+            "any; 0B Mistcaller; 0H Reanimate; 0G Grizzly Bears; 0B Swamp; libs Island*5",
+            "use 0; settle; play 1 t=2 pay=3; settle",
+            "zone 0=G0; zone 2=E",
+        ),
+    ]);
+}

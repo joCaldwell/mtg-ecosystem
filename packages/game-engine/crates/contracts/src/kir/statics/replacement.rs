@@ -52,6 +52,12 @@ pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
     })
 }
 
+/// CR 111.1, 614.12: whether a replaced entry of one that wasn't cast names
+/// only cards; a token's entry is its creation.
+pub(in crate::kir) fn uncast_entrant(filter: &Pred) -> bool {
+    filter.0.contains(&Atom::NotToken) && move_subject(filter)
+}
+
 /// The replacements a static ability may state.
 pub(super) fn validate_replacement(
     replacement: &Replacement,
@@ -224,8 +230,8 @@ fn offered_to_controller(event: &ReplacedEvent) -> bool {
 }
 
 /// CR 113.6, 614.12, 702.35a: where a static move replacement functions. It
-/// only ever replaces a move to a graveyard with one elsewhere, so at most
-/// one of them applies to a move (CR 616.1f).
+/// replaces a move to a graveyard or an entry with a move elsewhere, so at
+/// most one of them applies to a move (CR 616.1f).
 fn move_functions(
     object: &Scope,
     from: Option<&ZoneExpr>,
@@ -273,6 +279,19 @@ fn move_functions(
                     None => move_subject(filter),
                     Some(_) => false,
                 }
+        }
+        (
+            Scope::Matching {
+                filter,
+                member: None,
+                zone: ZoneExpr::Battlefield,
+            },
+            Some(MoveCause::NotCast),
+        ) => {
+            zone == crate::FunctioningZone::Battlefield
+                && from.is_none()
+                && *to == ZoneExpr::Battlefield
+                && uncast_entrant(filter)
         }
         _ => false,
     }

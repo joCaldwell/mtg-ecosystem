@@ -42,7 +42,7 @@ pub use grants::{
 pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
-pub(in crate::kir) use replacement::{counted_change, move_subject};
+pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
