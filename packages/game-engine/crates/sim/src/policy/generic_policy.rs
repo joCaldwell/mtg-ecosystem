@@ -1174,18 +1174,18 @@ impl Strategy<'_> {
             .iter()
             .any(|c| c.oracle_id == o.oracle_id && c.history.owner == v.viewer)
     }
+    /// The candidates, the one to sacrifice first at the front.
     pub(super) fn sacrifice_choices(
         &self,
         v: &PermittedView,
         candidates: &[ObjectHandle],
-        count: usize,
     ) -> Result<Vec<ObjectHandle>, String> {
         let mut choices = v
             .objects
             .iter()
             .filter(|o| candidates.contains(&o.handle))
             .collect::<Vec<_>>();
-        if choices.len() < count {
+        if choices.len() < candidates.len() {
             return Err("sacrifice candidates missing from view".into());
         }
         let program = self.top_program(v).map(|(_, program)| program);
@@ -1195,11 +1195,7 @@ impl Strategy<'_> {
                 self.sacrifice_rank(v, o),
             )
         });
-        Ok(choices
-            .into_iter()
-            .take(count)
-            .map(|o| o.handle.clone())
-            .collect())
+        Ok(choices.into_iter().map(|o| o.handle.clone()).collect())
     }
     fn expendable(&self, o: &VisibleObject) -> bool {
         o.token.is_some()

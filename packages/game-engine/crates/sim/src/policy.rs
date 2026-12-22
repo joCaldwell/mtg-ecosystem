@@ -3,7 +3,7 @@ use mtg_contracts::{CardKind, Catalog, Color, ManaCost, Quantity};
 use mtg_core::{
     Action, Answer, Candidate, Decision, Declare, FaceUpRoute, Flag, JointRule, ObjectHandle,
     Observation, PayAnswer, PayStep, PlayerId, PlayerTargetEntity, Reason, ReplacementOption,
-    Shape, TurnStep, Viewer, Zone, declare,
+    Shape, Slot, TurnStep, Viewer, Zone, declare, first_legal_pick, pick_feasible, pick_permits,
 };
 use serde::{Deserialize, Serialize};
 mod entry_choice;
@@ -409,6 +409,29 @@ pub(crate) fn payment_source(d: &Decision<Viewer>, object: ObjectHandle) -> Resu
     Ok(Answer::Pay {
         pay: PayAnswer::activate(source),
     })
+}
+/// The `preferred` candidates of the first slot, in order, up to its minimum
+/// and while the joint rules can still be met; then the first legal picks.
+fn preferred_picks(
+    slots: &[Slot],
+    rules: &[JointRule],
+    preferred: impl IntoIterator<Item = u32>,
+) -> Result<Answer, String> {
+    let mut picks = vec![vec![]; slots.len()];
+    for id in preferred {
+        if picks[0].len() < slots[0].min as usize && pick_permits(rules, &slots[0], &picks, 0, id) {
+            picks[0].push(id);
+            if !pick_feasible(slots, rules, &mut picks, 0) {
+                picks[0].pop();
+            }
+        }
+    }
+    for i in 0..slots.len() {
+        if !first_legal_pick(slots, rules, &mut picks, i) {
+            return Err("no legal choice".into());
+        }
+    }
+    Ok(Answer::Pick { picks })
 }
 pub(crate) fn flag(d: &Decision<Viewer>, flag: Flag) -> Result<Answer, String> {
     d.pick_one(&Candidate::Flag { flag })
@@ -1201,7 +1224,7 @@ impl Strategy<'_> {
             }
             (
                 Reason::Sacrifice | Reason::SacrificeCost | Reason::ForcedSacrifice,
-                Shape::Pick { slots, .. },
+                Shape::Pick { slots, rules },
             ) => {
                 let candidates = slots[0]
                     .allowed
@@ -1209,15 +1232,15 @@ impl Strategy<'_> {
                     .copied()
                     .map(object)
                     .collect::<Result<Vec<_>, _>>()?;
-                let picks = self
-                    .sacrifice_choices(v, &candidates, slots[0].min as usize)?
+                let ranked = self
+                    .sacrifice_choices(v, &candidates)?
                     .into_iter()
                     .map(|object| {
                         d.index(&Candidate::Object { object })
                             .ok_or("sacrifice candidate missing")
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                Answer::Pick { picks: vec![picks] }
+                preferred_picks(slots, rules, ranked)?
             }
             (Reason::ManaCostChoices, Shape::Pick { slots, .. }) => {
                 let mut choices = std::mem::take(&mut self.memory.hybrid_choices);
@@ -1330,11 +1353,10 @@ impl Strategy<'_> {
                     .map(|s| s.allowed.iter().take(1).copied().collect())
                     .collect(),
             },
-            (Reason::LegendRule { .. } | Reason::UntapStep { .. }, Shape::Pick { slots, .. }) => {
-                Answer::Pick {
-                    picks: vec![vec![*slots[0].allowed.last().ok_or("empty legend slot")?]],
-                }
-            }
+            (
+                Reason::LegendRule { .. } | Reason::UntapStep { .. },
+                Shape::Pick { slots, rules },
+            ) => preferred_picks(slots, rules, slots[0].allowed.iter().rev().copied())?,
             // CR 303.4f: enchant the first offered host.
             (Reason::EntryAttachment | Reason::ResolveObjectChoice, Shape::Pick { slots, .. }) => {
                 Answer::Pick {
@@ -1389,7 +1411,7 @@ impl Strategy<'_> {
                 Reason::ChosenObjectCost {
                     action: mtg_core::CostChoiceAction::Tap,
                 },
-                Shape::Pick { slots, .. },
+                Shape::Pick { slots, rules },
             ) if o
                 .decision_context
                 .as_ref()
@@ -1397,18 +1419,8 @@ impl Strategy<'_> {
                 .is_some_and(|source| source.kind == mtg_core::DecisionSourceKind::ManaAbility) =>
             {
                 let preferred = self.memory.mana_tap_other.take();
-                let allowed = &slots[0].allowed;
-                let pick = allowed
-                    .iter()
-                    .find(|i| {
-                        matches!(&d.candidates[**i as usize], Candidate::Object { object }
-                        if preferred.as_ref() == Some(object))
-                    })
-                    .or_else(|| allowed.first())
-                    .ok_or("empty mana tap choice")?;
-                Answer::Pick {
-                    picks: vec![vec![*pick]],
-                }
+                let preferred = preferred.and_then(|object| d.index(&Candidate::Object { object }));
+                preferred_picks(slots, rules, preferred)?
             }
             // CR 601.2f: the two admitted fees (entwine and escalate)
             // are both avoided by a minimum-size legal selection.
@@ -1427,15 +1439,7 @@ impl Strategy<'_> {
                 | Reason::LibraryPartition { .. }
                 | Reason::ResolveEntityChoice,
                 Shape::Pick { slots, rules },
-            ) => {
-                let mut picks = vec![vec![]; slots.len()];
-                for i in 0..slots.len() {
-                    if !mtg_core::first_legal_pick(slots, rules, &mut picks, i) {
-                        return Err("no legal choice".into());
-                    }
-                }
-                Answer::Pick { picks }
-            }
+            ) => preferred_picks(slots, rules, [])?,
             _ => return Err("unrecognized policy decision".into()),
         };
         if let Some((choices, cost, plan)) = declaration_plan {

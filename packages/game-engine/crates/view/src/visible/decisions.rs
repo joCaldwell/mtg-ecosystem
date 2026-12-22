@@ -271,12 +271,12 @@ pub struct DecisionContext {
     /// card this seat may not identify is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub among: Vec<ObjectHandle>,
-    /// Progress through a multi-object cost (CR 601.2h) or an unconditional repeat (CR 608.2c).
+    /// Progress through an unconditional repeat (CR 608.2c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<DecisionProgress>,
 }
 
-/// Objects chosen or passes completed before this decision, out of the fixed total.
+/// Passes completed before this decision, out of the fixed total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionProgress {
