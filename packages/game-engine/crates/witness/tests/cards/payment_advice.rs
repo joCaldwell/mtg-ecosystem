@@ -284,6 +284,9 @@ fn payment_advice_pays_what_it_names() {
         record!("2fda4fe7-8b0c-489c-a000-6d358e614e34"),
         THINK_TWICE,
     ];
+    let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; \
+        act 2; t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; \
+        to_turn 0; to_main 0; cast 1";
     for (cards, board, steps, after) in [
         (
             &[
@@ -646,9 +649,7 @@ fn payment_advice_pays_what_it_names() {
             // CR 611.2b: the stolen Sol Ring goes home once the Thief is sacrificed.
             &ring[..],
             "any; 0H Master Thief; 0H Rampaging Ceratops; 0B Lotus Ring; 0B Lotus Petal*7; 1B Sol Ring",
-            "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; \
-             act 2; t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; \
-             to_turn 0; to_main 0; cast 1",
+            thief,
             "",
         ),
         (
@@ -752,10 +753,8 @@ fn payment_advice_pays_what_it_names() {
     for (sources, starved) in [([1, 2, 4], true), ([1, 4, 5], false)] {
         let picks = sources.map(|n| step(g.handle_for(PlayerId(0), g.obj(n)).unwrap(), 0, Some(0)));
         assert!(staged(&g, &view, &picks, &[], &[]).paid.covered);
-        assert_eq!(
-            starves_taps(&g.prepared.catalog, &view, &picks),
-            Some(starved)
-        );
+        let short = starves_taps(&g.prepared.catalog, &view, &picks);
+        assert_eq!(short, Some(starved));
     }
     for (cards, board, steps, n, part) in [
         // CR 118.3: what a picked sacrifice changes may leave escalate nothing to tap.
@@ -770,9 +769,7 @@ fn payment_advice_pays_what_it_names() {
         (
             &ring[..],
             "any; 0H Master Thief; 0H Think Twice; 0B Lotus Ring; 0B Lotus Petal*7; 1B Izzet Signet",
-            "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; \
-             act 2; t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; \
-             to_turn 0; to_main 0; cast 1",
+            thief,
             10,
             mtg_core::CostPart::Color(Color::U),
         ),
@@ -785,11 +782,8 @@ fn payment_advice_pays_what_it_names() {
         let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
         let staging =
             mtg_core::Staging::new(d, std::slice::from_ref(&pick), &[], None, &made).unwrap();
-        assert_eq!(
-            advice_around(&g.prepared.catalog, &view, &staging),
-            None,
-            "{board}"
-        );
+        let advice = advice_around(&g.prepared.catalog, &view, &staging);
+        assert_eq!(advice, None, "{board}");
     }
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
     // seat's to pick.
