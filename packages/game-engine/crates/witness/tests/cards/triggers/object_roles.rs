@@ -21,6 +21,7 @@ fn move_to(g: &mut Game, object: ObjectId, destination: Zone) -> ObjectId {
         },
     )
     .unwrap();
+    g.refresh_visibility().unwrap();
     let next = g.obj(object.card.0);
     assert_ne!(next, object);
     next
