@@ -411,7 +411,7 @@ fn payment_advice_pays_what_it_names() {
             &[heron, record!("0f1afedd-c60f-454f-b84a-c8117aec0128")][..],
             "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Colossal Dreadmaw; 0B Island*4; 0B Forest*2; \
              0B Manabarbs; libs Forest*6",
-            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; order 0,1,2,3; choice; inst 0; settle_order; cast 1",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1",
             "",
         ),
         (
