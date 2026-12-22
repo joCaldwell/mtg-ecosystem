@@ -419,9 +419,11 @@ test('mana of any color pays all but {C}: the payment keeps the printed symbols 
   await host(page, 'produce', { anyColor: true });
   await expect(page.getByRole('group', { name: /^1 generic, white, colorless, Any color can pay all but colorless/ })).toBeVisible();
 });
-test('an attack cost waits for Auto-pay, though equivalent, which pays core\'s plan for the declaration', async ({ page }) => {
+test('an attack cost waits for Auto-pay on Space, though equivalent, which pays core\'s plan for the declaration', async ({ page }) => {
   const proof = await host(page, 'produce', { declared: true, equivalent: true });
-  await page.getByRole('button', { name: /^Auto-pay/ }).click();
+  await expect(page.getByRole('button', { name: /^Auto-pay/ })).toBeEnabled();
+  expect(proof.payments).toEqual([]);
+  await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
 });
 test('when core counts less mana than its own plan makes, the player can continue by hand', async ({ page }) => {
