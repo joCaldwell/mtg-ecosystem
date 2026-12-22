@@ -53,7 +53,7 @@ pub use queries::{
     step_reads, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{requires_target, source_free_condition, target_free_condition};
-pub use reads::{CostRead, EventReads, cost_reads, event_reads, reads_event_subject};
+pub use reads::{CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject};
 use scope::{AbsentRead, bound_player, event_supplies};
 pub use target::target_filter_keyword;
 use target::{BoundReads, battlefield_target_atom, target_bound};

@@ -3,20 +3,41 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-/// CR 401.4: the end a card put into a library went to, proven by the
-/// event that put it there. A plain move lands at the bottom
-/// (`events/occurrence.rs`), a top move on top, a numbered place is neither end. A replacement
-/// that sent it there proves neither; a later shuffle clears it in `finish_batch`.
-pub(super) fn position(proposed: &ProposedEvent, m: &MoveOutcome) -> Option<LibraryEnd> {
-    if m.redirect.is_some() || !matches!(m.destination, Zone::Library { .. }) {
+/// CR 401.4, 401.7: where a card put into a library went.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum Place {
+    End(LibraryEnd),
+    /// Counted from the top, 2 or more.
+    Nth(u32),
+}
+
+/// CR 401.4: the place a card put into a library went to, proven by the
+/// event that put it there. A plain move lands at the bottom, a numbered
+/// place counts from the top of the library `before` the event, or is its
+/// bottom when too few cards are there (`events/occurrence.rs`). A replacement
+/// that sent it there proves none; a later shuffle clears it in `finish_batch`.
+pub(super) fn place(before: &RulesTxn, proposed: &ProposedEvent, m: &MoveOutcome) -> Option<Place> {
+    let Zone::Library { owner } = m.destination else {
+        return None;
+    };
+    if m.redirect.is_some() {
         return None;
     }
-    match proposed {
-        ProposedEvent::PutInOwnerLibrary { depth: 1, .. } => Some(LibraryEnd::Top),
+    match *proposed {
+        ProposedEvent::PutInOwnerLibrary { depth: 1, .. } => Some(Place::End(LibraryEnd::Top)),
+        ProposedEvent::PutInOwnerLibrary { depth, .. } => {
+            let held = before.state.rules.libraries.get(&owner).map_or(0, Vec::len);
+            let above = usize::try_from(depth.saturating_sub(1)).ok()?;
+            Some(if held < above {
+                Place::End(LibraryEnd::Bottom)
+            } else {
+                Place::Nth(depth)
+            })
+        }
         ProposedEvent::Move {
             destination: Zone::Library { .. },
             ..
-        } => Some(LibraryEnd::Bottom),
+        } => Some(Place::End(LibraryEnd::Bottom)),
         _ => None,
     }
 }
@@ -32,10 +53,10 @@ pub(super) fn unproven_after_shuffle(batch: &mut [Queued]) {
         })
         .collect();
     for queued in batch {
-        if let Beat::Move(_, Zone::Library { owner }, .., position) = &mut queued.beat
+        if let Beat::Move(_, Zone::Library { owner }, .., place) = &mut queued.beat
             && shuffled.contains(owner)
         {
-            *position = None;
+            *place = None;
         }
     }
 }
