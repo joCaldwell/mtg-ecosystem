@@ -55,7 +55,11 @@ export function Select({ options: all, value, onChange, placeholder, fitLabel = 
   const id = useId();
   const listId = `${id}-list`;
   const optionId = (index: number) => `${id}-option-${index}`;
-  const matches = (text: string) => text.trim() ? all.filter((option) => option.label.toLocaleLowerCase().includes(text.trim().toLocaleLowerCase())) : all;
+  // Names that start with it come first, so Enter on "rat" picks Rat, not Pirate.
+  const matches = (text: string) => {
+    const word = text.trim().toLocaleLowerCase(), at = (option: SelectOption) => option.label.toLocaleLowerCase().indexOf(word);
+    return word ? all.filter((option) => at(option) >= 0).sort((a, b) => Number(at(a) > 0) - Number(at(b) > 0)) : all;
+  };
   const options = matches(query), chosen = all.find((option) => option.value === value);
   const selected = options.findIndex((option) => option.value === value);
   const shown = open && !rest.disabled;
@@ -146,7 +150,12 @@ export function Select({ options: all, value, onChange, placeholder, fitLabel = 
     }
     // Focus stays on the source button, outside the popover's DOM. Native
     // Escape closes its popup, while parent inspectors must stay open.
-    if (key === "Escape") { event.stopPropagation(); return; }
+    if (key === "Escape") {
+      event.stopPropagation();
+      // A search field would take the first Escape to clear itself.
+      if (find) { event.preventDefault(); close(); }
+      return;
+    }
     let next = active;
     if (typing) {
       next = typeAhead(key, active);
