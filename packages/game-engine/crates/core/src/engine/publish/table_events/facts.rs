@@ -1,6 +1,6 @@
-//! A scry's count, prevented damage, a permanent kept from destruction and
-//! control changes for the table log, read from what core settled. Pinned
-//! Comprehensive Rules 2026-11-06:
+//! A scry's count, prevented damage, added mana, a permanent kept from
+//! destruction and control changes for the table log, read from what core
+//! settled. Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -78,37 +78,76 @@ fn prevented(facts: &OccurrenceResult) -> Vec<Beat> {
     beats
 }
 
-/// CR 120.4b, 400.2: a hit's source is named only from a public zone, by the
-/// handle the seat has now or had before. Its card is read from the state
+/// CR 605.1b, 608.2: the mana a triggered mana ability or a resolving spell
+/// or ability added, each color once. An activated mana ability always
+/// credits its own under [`BatchCause::ManaActivation`], also inside a
+/// resolution (CR 605.3b).
+pub(super) fn mana(
+    before: &RulesTxn,
+    cause: &BatchCause,
+    recipient: PlayerId,
+    production: &ManaProductionFacts,
+) -> Option<Beat> {
+    let (BatchCause::TriggeredMana { controller, .. }
+    | BatchCause::Instruction {
+        player: controller, ..
+    }) = *cause
+    else {
+        return None;
+    };
+    let mut amounts = BTreeMap::<Color, Quantity>::new();
+    for bucket in &production.buckets {
+        amounts.entry(bucket.color).or_default().add(&bucket.amount);
+    }
+    let mana: Vec<_> = amounts
+        .into_iter()
+        .filter(|(_, amount)| *amount > Quantity::zero())
+        .map(|(color, amount)| VisibleAddedMana { color, amount })
+        .collect();
+    let source = (production.source, before.zone(production.source));
+    (!mana.is_empty()).then_some(Beat::Mana(recipient, controller, source, mana))
+}
+
+/// CR 400.2: a source that was in `zone` is named only from a public one, by
+/// the handle the seat has now or had before. Its card is read from the state
 /// that gave the handle, never for a face-down one (708.2).
+pub(super) fn source_names(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    id: ObjectId,
+    zone: Zone,
+) -> Option<(ObjectHandle, Option<String>)> {
+    if matches!(zone, Zone::Hand { .. } | Zone::Library { .. }) {
+        return None;
+    }
+    let (handle, txn) = [after, before]
+        .into_iter()
+        .find_map(|txn| Some((txn.handle_for(seat, id).ok()?, txn)))?;
+    let oracle = txn.visible_ability_oracle_id(id).ok();
+    let oracle = oracle.filter(|oracle| !oracle.is_empty());
+    Some((handle, oracle.map(str::to_owned)))
+}
+
+/// CR 120.4b: a hit's source, as [`source_names`] names it, and recipient.
 pub(super) fn hit_names(
     before: &RulesTxn,
     after: &RulesTxn,
     seat: PlayerId,
     hit: &ActualDamage,
 ) -> Option<(Option<ObjectHandle>, Option<String>, PlayerTargetEntity)> {
-    let old = |id| before.handle_for(seat, id).ok();
-    let new = |id| after.handle_for(seat, id).ok();
-    let id = hit.source.object;
-    let public = !matches!(hit.source.zone, Zone::Hand { .. } | Zone::Library { .. });
-    let named = public
-        .then(|| {
-            new(id)
-                .map(|h| (h, after))
-                .or_else(|| old(id).map(|h| (h, before)))
-        })
-        .flatten();
-    let oracle_id = named.as_ref().and_then(|(_, txn)| {
-        let oracle = txn.visible_ability_oracle_id(id).ok()?;
-        (!oracle.is_empty()).then(|| oracle.to_owned())
-    });
+    let (source, oracle_id) =
+        source_names(before, after, seat, hit.source.object, hit.source.zone).unzip();
     let recipient = match hit.recipient {
         DamageRecipient::Player { player } => PlayerTargetEntity::Player { player },
         DamageRecipient::Permanent { object } => PlayerTargetEntity::Object {
-            object: new(object).or_else(|| old(object))?,
+            object: after
+                .handle_for(seat, object)
+                .or_else(|_| before.handle_for(seat, object))
+                .ok()?,
         },
     };
-    Some((named.map(|(handle, _)| handle), oracle_id, recipient))
+    Some((source, oracle_id.flatten(), recipient))
 }
 
 /// CR 400.2, 708.2: the kept permanent by this seat's handle alone; its
