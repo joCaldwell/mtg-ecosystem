@@ -45,7 +45,7 @@ mod ward_grants;
 
 pub(super) use activated::{
     counter_activation, crew, cycling, encore, equip, graveyard_copy, graveyard_copy_kind,
-    ninjutsu, typecycling, unearth,
+    ninjutsu, reinforce, scavenge, transmute, typecycling, unearth,
 };
 use activated::{equip_ability, equip_filter, equip_spelling};
 use affinity::only;
@@ -54,7 +54,7 @@ pub(super) use cast_costs::{
     alternative_mana, buyback, dash, escape, evoke, face_down, flashback, foretell, keyword_mana,
     linked_cost, madness, miracle, mode_cost, mode_cost_instance, mutate, overload, suspend,
 };
-use cast_costs::{casualty, printed_mana, single_mana};
+use cast_costs::{casualty, printed_mana, single_mana, spelled_keyword_mana};
 use catalog::{LANDWALK, TABLE, TRIGGERED, amount};
 pub(super) use catalog::{
     admit, deck_construction, deck_construction_line, is_triggered, lower, missing_machinery,
@@ -76,7 +76,8 @@ pub(super) use triggered_death::echo;
 use triggered_death::lower_death_trigger;
 use triggered_entry::lower_entry_trigger;
 pub(super) use triggered_entry::{
-    exiles_linked, paid_tokens, partner_with, token_equipment, triggered_static,
+    exiles_linked, paid_tokens, partner_with, sunburst, token_equipment, triggered_static,
+    vanishing,
 };
 pub(crate) use ward_grants::Holder;
 pub(super) use ward_grants::{granted, ward, ward_printed};

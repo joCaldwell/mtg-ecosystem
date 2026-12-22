@@ -1,7 +1,7 @@
 import { commanderShort } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import type { AbilityMute, PassRule } from '../../decisions/priority-stops.ts';
+import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
 import { admitsTablePick, seatHandle, targetSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
@@ -208,16 +208,20 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
   return table.stack ? { ...next, stack: { ...table.stack, cards: table.stack.cards.map(marked) } } : next;
 }
 
-/** The creatures attacking the viewer as a front row on their board, as
- * the playtester shows them, so a blocker drops on the attacker it blocks.
- * They keep their controller's seat: only core's offers act on them. */
+/** The creatures attacking the viewer as a front row on their board, so a
+ * blocker drops on the attacker it blocks. They keep their controller's
+ * seat: only core's offers act on them. The hand leaves room for that row
+ * through the whole of another player's combat, whoever is attacked, so its
+ * cards never move as attackers come and go. */
 export function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>): PlayTableModel {
   const attackers = view.combat.filter((attack) => attack.defender === view.viewer).flatMap((attack) => {
     const card = cards.get(attack.attacker);
     return card ? [card] : [];
   });
-  if (!attackers.length) return model;
-  return { ...model, battlefield: [[{ id: 'attackers', label: 'Attacking you', cards: attackers }], ...model.battlefield] };
+  const combat = view.turn_owner !== view.viewer && (COMBAT_STEPS as readonly string[]).includes(view.turn.step);
+  const ahead = combat ? { ...model, rowsAhead: model.battlefield.length + 1 } : model;
+  if (!attackers.length) return ahead;
+  return { ...ahead, battlefield: [[{ id: 'attackers', label: 'Attacking you', cards: attackers }], ...model.battlefield] };
 }
 
 /** The table as a move from the hand leaves it: a land in its matching
