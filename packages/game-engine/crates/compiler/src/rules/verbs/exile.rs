@@ -69,9 +69,22 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     {
         return Err(step("exile", "qualified"));
     }
-    // CR 406.3, 708: plain exile is face up.
-    if face_down.is_some() || pile.is_some() {
+    if pile.is_some() {
         return Err(step("exile", "exiled_state"));
+    }
+    if face_down.is_some() {
+        let plain = decided_by.is_none()
+            && who.is_none()
+            && from.is_none()
+            && counters.is_none()
+            && optional.is_none();
+        return match inspected_library(what).filter(|_| plain) {
+            Some(what) => Ok(cx.act(Verb::Move {
+                what,
+                to: face_down_exile(),
+            })),
+            None => Err(step("exile", "exiled_state")),
+        };
     }
     if decided_by.is_some() || (who.is_some() && (optional.is_some() || counters.is_some())) {
         return Err(step("exile", "mover"));
@@ -129,6 +142,25 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     })
 }
 
+/// CR 406.3: where cards you looked at go when they are exiled face down.
+pub(super) fn face_down_exile() -> Destination {
+    Destination::Exile {
+        counters: vec![],
+        face_down: true,
+    }
+}
+
+/// CR 608.2c, 701.20e: every card an earlier look at the top of a library
+/// showed, when `what` names them.
+fn inspected_library(what: &ast::ObjectRef) -> Option<SetExpr> {
+    let (var, _) = crate::references::inspection(what)?;
+    crate::references::is_prefix(var).then(|| SetExpr::Revealed {
+        var,
+        filter: Pred::default(),
+        except: None,
+    })
+}
+
 /// CR 608.2n, 400.7e, 122.6: the resolving spell or the card the
 /// dying permanent became enters exile with the counters.
 fn with_counters(
@@ -152,7 +184,10 @@ fn with_counters(
             })
         })
         .collect::<Result<_, Failure>>()?;
-    let to = Destination::Exile { counters };
+    let to = Destination::Exile {
+        counters,
+        face_down: false,
+    };
     let what = if cx.context == Context::Spell
         && (matches!(what, ast::ObjectRef::SelfObject(_))
             || matches!(what, ast::ObjectRef::This(this) if this.noun == "spell"))

@@ -30,7 +30,9 @@
 //!
 //! The pool is the controller's own library: CR 401.4 makes its owner the
 //! one who orders the cards put back, and that owner is then the looker.
-//! Another player's library rejects as `verb:look-at:library_owner`. Any
+//! Another player's library rejects as `verb:look-at:library_owner`, except
+//! that you may exile one of its cards face down (CR 406.3) and put the rest
+//! into that player's graveyard or, in a random order, on the bottom. Any
 //! other count, constraint or rider rejects under `verb:look-at:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -78,15 +80,16 @@ fn leaves_library(to: &Destination) -> bool {
 }
 
 /// The pool printed at `pool`, when it is a library-prefix inspection of
-/// the block: its variable. Another player's library rejects (CR 401.4).
-fn prefix_pool(pool: &ast::ObjectRef) -> Result<Option<u32>, Failure> {
+/// the block: its variable. Another player's library rejects (CR 401.4)
+/// unless the picked cards leave it `face_down`.
+fn prefix_pool(pool: &ast::ObjectRef, face_down: bool) -> Result<Option<u32>, Failure> {
     let Some((var, owner)) = crate::references::inspection(pool) else {
         return Ok(None);
     };
     if !crate::references::is_prefix(var) {
         return Ok(None);
     }
-    if !owner.is_you() {
+    if !owner.is_you() && !face_down {
         return Err(reject("library_owner"));
     }
     Ok(Some(var))
@@ -127,11 +130,13 @@ pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failu
 
 /// The selection `what` makes among a library-prefix inspection's cards,
 /// or `None` when it selects from no such inspection. `optional` is a
-/// printed "may" the control peel left on the step.
+/// printed "may" the control peel left on the step; `face_down` as in
+/// [`prefix_pool`].
 fn selection(
     cx: &StepCx<'_>,
     what: &ast::ObjectRef,
     optional: bool,
+    face_down: bool,
 ) -> Result<Option<Selection>, Failure> {
     let (pool, filter, amount, up_to) = match what {
         ast::ObjectRef::Filter(selected) => {
@@ -140,7 +145,7 @@ fn selection(
             let Some(pool) = selected.filter.from_among.as_deref() else {
                 return Ok(None);
             };
-            let Some(pool) = prefix_pool(pool)? else {
+            let Some(pool) = prefix_pool(pool, face_down)? else {
                 return Ok(None);
             };
             let ast::ObjectRefFilter {
@@ -163,7 +168,7 @@ fn selection(
             )
         }
         ast::ObjectRef::FromPool(selected) => {
-            let Some(pool) = prefix_pool(&selected.pool)? else {
+            let Some(pool) = prefix_pool(&selected.pool, face_down)? else {
                 return Ok(None);
             };
             let ast::ObjectRefFromPool {
@@ -206,7 +211,7 @@ fn revealed_group(
     let ast::ObjectRef::All(all) = what else {
         return Ok(None);
     };
-    let Some(pool) = prefix_pool(what)? else {
+    let Some(pool) = prefix_pool(what, false)? else {
         return Ok(None);
     };
     let mut filter = (*all.filter).clone();
@@ -269,6 +274,15 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
 ) -> Result<Option<Vec<Instruction>>, Failure> {
+    lower_at(cx, s, cx.program.instructions.len())
+}
+
+/// [`lower`], whose first instruction will be the block program's `at`.
+fn lower_at(
+    cx: &mut StepCx<'_>,
+    s: &ast::Effect,
+    at: usize,
+) -> Result<Option<Vec<Instruction>>, Failure> {
     match s {
         ast::Effect::MoveZone(movement) => {
             if let Some((pool, filter)) = revealed_group(cx, &movement.what)? {
@@ -285,7 +299,7 @@ pub(super) fn lower(
                     to,
                 })]));
             }
-            let Some(selection) = selection(cx, &movement.what, movement.optional.is_some())?
+            let Some(selection) = selection(cx, &movement.what, movement.optional.is_some(), false)?
             else {
                 return Ok(None);
             };
@@ -304,15 +318,26 @@ pub(super) fn lower(
                 }),
             ]))
         }
-        // CR 406.3: "exile one of them" exiles the chosen cards face up.
+        // CR 406.3: "exile one of them" exiles the chosen cards face up
+        // unless it says face down.
         ast::Effect::Exile(exile) => {
-            let Some(selection) = selection(cx, &exile.what, exile.optional.is_some())? else {
+            let face_down = exile.face_down.is_some();
+            let Some(selection) = selection(cx, &exile.what, exile.optional.is_some(), face_down)?
+            else {
                 return Ok(None);
             };
-            reads_only(s, &["what", "optional"])?;
-            let to = Destination::exile();
+            reads_only(s, &["what", "optional", "faceDown"])?;
+            let to = if face_down {
+                super::exile::face_down_exile()
+            } else {
+                Destination::exile()
+            };
+            let owner = crate::references::inspected_owner(selection.pool)
+                .ok_or_else(|| reject("library_owner"))?;
             let chosen = cx.vars.bind().hold();
-            crate::references::selected(&exile.what, chosen, PlayerExpr::you(cx.context));
+            crate::references::selected(&exile.what, chosen, owner);
+            // CR 608.2c: "that card" is the one this move exiled.
+            crate::references::lowered(s, at + 1);
             Ok(Some(vec![
                 choose(cx, chosen, selection, Some(&to)),
                 cx.act(Verb::Move {
@@ -324,7 +349,7 @@ pub(super) fn lower(
         // CR 701.20a: the chosen cards are shown to every player while the
         // steps that read them resolve.
         ast::Effect::Reveal(shown) => {
-            let Some(selection) = selection(cx, &shown.what, shown.optional.is_some())? else {
+            let Some(selection) = selection(cx, &shown.what, shown.optional.is_some(), false)? else {
                 return Ok(None);
             };
             reads_only(s, &["who", "what", "optional"])?;
@@ -373,8 +398,8 @@ pub(super) fn lower(
             let mut picks = vec![];
             for member in steps {
                 picks.push(match member {
-                    ast::Effect::MoveZone(movement) => picked(cx, &movement.what)?,
-                    ast::Effect::Exile(exile) => picked(cx, &exile.what)?,
+                    ast::Effect::MoveZone(movement) => picked(cx, &movement.what, false)?,
+                    ast::Effect::Exile(exile) => picked(cx, &exile.what, exile.face_down.is_some())?,
                     _ => None,
                 });
             }
@@ -385,7 +410,7 @@ pub(super) fn lower(
             }
             let mut instructions = vec![];
             for member in steps {
-                match lower(cx, member)? {
+                match lower_at(cx, member, at + instructions.len())? {
                     Some(lowered) => instructions.extend(lowered),
                     None => instructions.push(lower_step(cx, member)?),
                 }
@@ -405,12 +430,16 @@ enum Picked {
     Exactly,
 }
 
-fn picked(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Picked>, Failure> {
+fn picked(
+    cx: &StepCx<'_>,
+    what: &ast::ObjectRef,
+    face_down: bool,
+) -> Result<Option<Picked>, Failure> {
     if revealed_group(cx, what)?.is_some() {
         return Ok(Some(Picked::Exactly));
     }
     Ok(
-        selection(cx, what, false)?.map(|selection| match selection.minimum {
+        selection(cx, what, false, face_down)?.map(|selection| match selection.minimum {
             0 => Picked::UpTo,
             _ => Picked::Exactly,
         }),
@@ -456,10 +485,11 @@ fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destin
 }
 
 /// CR 400.3, 401.4, 701.20a: where inspected cards go, printed "your" when
-/// you inspected your own cards and "their" when you inspected another
-/// player's: their owner's hand or graveyard, or, for cards of your own
-/// library (`library`), either end of it. With no printed order the owner
-/// still orders cards put on top or bottom together (CR 401.4).
+/// you inspected your own cards and "their" or "that player's" when you
+/// inspected another player's: their owner's hand or graveyard, or, for cards
+/// of a library (`library`), its bottom in a random order or, when it is your
+/// own, either end of it. With no printed order the owner still orders cards
+/// put on top or bottom together (CR 401.4).
 pub(super) fn inspected_destination(
     to: &ast::ZoneRef,
     order: Option<ast::EffectMoveZoneOrder>,
@@ -478,7 +508,7 @@ pub(super) fn inspected_destination(
     };
     if !match printed.as_ref() {
         Owner::Your => owner.is_you(),
-        Owner::Their => !owner.is_you(),
+        Owner::Their | Owner::ThatPlayer => !owner.is_you(),
         _ => false,
     } {
         return Err(operand("destination", "inspected_owner"));
@@ -486,15 +516,15 @@ pub(super) fn inspected_destination(
     match (zone, position, order) {
         (ast::Zone::Hand, None, None) => Ok(Destination::OwnerHand),
         (ast::Zone::Graveyard, None, None) => Ok(Destination::OwnerGraveyard),
+        (ast::Zone::Library, Some(Position::Bottom), Some(Order::Random)) if library => {
+            Ok(Destination::OwnerLibraryBottomRandom)
+        }
         (ast::Zone::Library, Some(_), _) if !owner.is_you() => Err(reject("library_owner")),
         (ast::Zone::Library, Some(Position::Top), None | Some(Order::Any)) if library => {
             Ok(Destination::OwnerLibraryTop)
         }
         (ast::Zone::Library, Some(Position::Bottom), None | Some(Order::Any)) if library => {
             Ok(Destination::OwnerLibraryBottom)
-        }
-        (ast::Zone::Library, Some(Position::Bottom), Some(Order::Random)) if library => {
-            Ok(Destination::OwnerLibraryBottomRandom)
         }
         _ => Err(operand("destination", "inspected_zone")),
     }
