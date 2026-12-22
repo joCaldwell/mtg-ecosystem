@@ -62,7 +62,7 @@ export interface GameBrowserHost {
    * playtest can't hold, and calls `end` once the playtest has the board. */
   keepBoard: {
     notNow(gameId: string): Promise<string | null>;
-    Dialog: ComponentType<{ gameId: string; deckId: number; round: number | null; end(): Promise<void>; onDone(): void; onClose(): void }>;
+    Dialog: ComponentType<{ gameId: string; deckId: number; round(): number | null; end(): Promise<void>; onDone(): void; onClose(): void }>;
   };
   useSavedGames(): SavedGamesQuery;
   ui: {
