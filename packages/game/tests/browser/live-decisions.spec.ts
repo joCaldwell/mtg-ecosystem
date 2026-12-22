@@ -37,11 +37,11 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'glow' ? {...base,reason:{reason:'priority'},shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4]}]},candidates:[{candidate:'action',action:{action:'pass'}},
       {candidate:'action',action:{action:'activate_mana',object:hand[0]!.handle}},{candidate:'action',action:{action:'activate_mana',object:hand[1]!.handle}},
       {candidate:'action',action:{action:'activate_ability',object:hand[1]!.handle,ability:{ability:'printed',index:0}}},{candidate:'action',action:{action:'cast',card:hand[2]!.handle}}]}
-    // Combat-shaped picks over hand objects: one slot per subject, as core sends them.
+    // Declarations over hand objects: one row per creature, as core sends them.
     : mode === 'attack' ? {...base,reason:{reason:'attackers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1},{candidate:'player',player:2}],
-      shape:{shape:'pick',slots:[{role:{role:'attack_with'},subject:0,allowed:[2,3],min:0,max:1,repeat:false},{role:{role:'attack_with'},subject:1,allowed:[3],min:0,max:1,repeat:false}],rules:[]}}
+      shape:{shape:'declare',act:'attack',rows:[{subject:0,allowed:[2,3],most:1,wants:0,others:0},{subject:1,allowed:[3],most:1,wants:0,others:0}],pairs:[],ends:[],limits:[]}}
     : mode === 'block' ? {...base,reason:{reason:'blockers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'object',object:hand[2]!.handle}],
-      shape:{shape:'pick',slots:[{role:{role:'block_with'},subject:0,allowed:[1,2],min:0,max:2,repeat:false}],rules:[]}}
+      shape:{shape:'declare',act:'block',rows:[{subject:0,allowed:[1,2],most:2,wants:0,others:0}],pairs:[],ends:[],limits:[]}}
     // Up to two of six library cards; one creature type of twelve.
     : mode === 'search' ? {...base,reason:{reason:'search_library'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:0,max:2}]}}
     // Scry N: core's bottom pick over the looked-at cards, top first.

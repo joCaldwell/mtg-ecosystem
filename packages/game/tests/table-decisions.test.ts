@@ -225,12 +225,13 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   assert.deepEqual(tableAnswer(costReq, cDraft), { answer: 'pick', picks: [[1, 0]] });
 
   // Attack & block pairings
-  const combat = (role: 'attack_with' | 'block_with', slots: { subject: number; allowed: number[]; max: number }[], rules: Extract<Decision['shape'], { shape: 'pick' }>['rules'] = []): Decision => ({
-    reason: { reason: role === 'attack_with' ? 'attackers' : 'blockers' } as Decision['reason'], player: 0, token: `t-${role}`,
+  type Declare = Extract<Decision['shape'], { shape: 'declare' }>;
+  const combat = (act: Declare['act'], rows: { subject: number; allowed: number[]; most: number }[], rules: Partial<Declare> = {}): Decision => ({
+    reason: { reason: act === 'attack' ? 'attackers' : 'blockers' } as Decision['reason'], player: 0, token: `t-${act}`,
     candidates: [{ candidate: 'object', object: 'h-a' }, { candidate: 'object', object: 'h-b' }, { candidate: 'player', player: 1 }, { candidate: 'object', object: 'b-c' }],
-    shape: { shape: 'pick', slots: slots.map((s) => ({ role: { role }, subject: s.subject, allowed: s.allowed, min: 0, max: s.max, repeat: false })), rules },
+    shape: { shape: 'declare', act, rows: rows.map((row) => ({ ...row, wants: 0, others: 0 })), pairs: [], ends: [], limits: [], ...rules },
   });
-  const atk = combat('attack_with', [{ subject: 0, allowed: [2, 3], max: 1 }, { subject: 1, allowed: [2], max: 1 }]);
+  const atk = combat('attack', [{ subject: 0, allowed: [2, 3], most: 1 }, { subject: 1, allowed: [2], most: 1 }]);
   assert.equal(tablePick(atk, labels, null), null);
   // One choice about an entering card (CR 614.12) is a plain pick, never a pairing: decline or a hand card.
   const reveal: Decision = { ...atk, reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...atk.candidates],
@@ -240,7 +241,7 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   const atkPair = tablePairing(atk, labels, null)!;
   assert.deepEqual(subjectSlots(atkPair, 'h-b').map(s => s.slot), [1]);
   // A creature that can block no attacker is not offered.
-  assert.deepEqual(subjectSlots(tablePairing(combat('block_with', [{ subject: 0, allowed: [], max: 1 }]), labels, null)!, 'h-a'), []);
+  assert.deepEqual(subjectSlots(tablePairing(combat('block', [{ subject: 0, allowed: [], most: 1 }]), labels, null)!, 'h-a'), []);
   let pDraft = pairTablePick(atk, emptyTableDraft(atk), 0, 2)!;
   assert.equal(pairTablePick(atk, pDraft, 0, 3), null);
   pDraft = pairTablePick(atk, pDraft, 1, 2)!;
@@ -251,12 +252,12 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   assert.equal(dropTablePairs(atk, atkPair, pDraft, ['h-b'], 'seat:1'), null);
   assert.deepEqual(dropTablePairs(atk, atkPair, pDraft, ['h-a'], null), [[], [2]]);
 
-  const blk = combat('block_with', [{ subject: 3, allowed: [0, 1], max: 2 }], [{ rule: 'total', min: 0, max: 1 }]);
+  const blk = combat('block', [{ subject: 3, allowed: [0, 1], most: 1 }]);
   const blkPair = tablePairing(blk, labels, null)!;
   assert.equal(blkPair.role, 'block');
   assert.equal(pairTablePick(blk, pairTablePick(blk, emptyTableDraft(blk), 0, 0)!, 0, 1), null);
   // CR 509.1b: a block limit counts blockers, so a second blocker is refused but a blocker's second attacker is not.
-  const lim = combat('block_with', [{ subject: 3, allowed: [0, 1], max: 2 }, { subject: 2, allowed: [0], max: 1 }], [{ rule: 'filled', slots: [0, 1], min: 0, max: 1 }]);
+  const lim = combat('block', [{ subject: 3, allowed: [0, 1], most: 2 }, { subject: 2, allowed: [0], most: 1 }], { limits: [{ most: 1, wants: 0 }] });
   const limDraft = pairTablePick(lim, emptyTableDraft(lim), 0, 0)!;
   assert.equal(pairTablePick(lim, limDraft, 1, 0), null);
   assert.deepEqual(pairTablePick(lim, limDraft, 0, 1), [[0, 1], []]);

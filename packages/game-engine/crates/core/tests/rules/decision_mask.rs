@@ -37,31 +37,12 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                     &mut picks.clone(),
                     slots.len(),
                 ),
-                J::Maximize { edges, .. } => {
-                    let chosen =
-                        |e: &mtg_view::WeightedPick| picks[e.slot as usize].contains(&e.candidate);
-                    let score = edges
-                        .iter()
-                        .filter(|e| chosen(e))
-                        .map(|e| i64::from(e.weight))
-                        .sum::<i64>();
-                    score
-                        == mtg_view::maximum_weight(
-                            edges.iter().filter(|e| e.free || chosen(e)),
-                            rules,
-                            &vec![vec![]; slots.len()],
-                        )
-                }
                 J::Distinct { slots } => {
                     let mut seen = BTreeSet::new();
                     slots
                         .iter()
                         .all(|&s| picks[s as usize].iter().all(|i| seen.insert(i)))
                 }
-                J::Total { min, max } => in_r(*min, *max, picks.iter().map(Vec::len).sum()),
-                J::PickedAtLeast { candidates, count } => candidates
-                    .iter()
-                    .all(|c| cnt(c) == 0 || cnt(c) >= *count as usize),
                 J::PickedAtMost { candidates, count } => {
                     candidates.iter().all(|c| cnt(c) <= *count as usize)
                 }
@@ -78,6 +59,18 @@ fn sample(shape: &Shape, seed: &mut u64) -> Answer {
                 break A::Pick { picks };
             }
         },
+        S::Declare(problem) => {
+            let mut draft = vec![vec![]; problem.rows.len()];
+            for (row, r) in problem.rows.iter().enumerate() {
+                let opts = &r.allowed;
+                if !opts.is_empty() && next(seed, 2) == 0 {
+                    draft[row].push(opts[next(seed, opts.len())]);
+                }
+            }
+            A::Pick {
+                picks: declare::repair(problem, &draft),
+            }
+        }
         S::Order { items, min, max } => {
             let mut order = items.clone();
             shuffle(&mut order, seed);

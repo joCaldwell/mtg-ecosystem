@@ -47,16 +47,7 @@ fn equipped_and_enchanted_statics_track_live_attachments() {
         exec(&mut g, step);
         let r = attackers(&mut g);
         g.checked_recoverable();
-        let Shape::Pick { slots, .. } = &r.shape else {
-            panic!("atk")
-        };
-        let offered: Vec<_> = slots
-            .iter()
-            .map(|s| match &r.candidates[s.subject.unwrap() as usize] {
-                Candidate::Object { object } => *object,
-                o => panic!("{o:?}"),
-            })
-            .collect();
+        let offered = r.subjects();
         assert!(offered.contains(&g.obj(1)) && offered.contains(&g.obj(0)) == can_atk);
     }
 

@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
+import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
 import { costText } from './payment.ts';
 
 export { seatHandle };
@@ -49,14 +49,14 @@ export interface TablePick {
 }
 
 type Candidate = Decision['candidates'][number];
-type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
 
-/** The pick the table drafts: a pick as given, or an `order` (trigger
- * placement, cost order) as one slot of its items in click order. Core's
- * min and max bound how many items the order holds. */
+/** The pick the table drafts: a pick as given, a declaration's creatures, or
+ * an `order` (trigger placement, cost order) as one slot of its items in click
+ * order. Core's min and max bound how many items the order holds. */
 function tableShape(request: Decision): PickShape | null {
   const { shape } = request;
   if (shape.shape === 'pick') return shape;
+  if (shape.shape === 'declare') return declareSlots(shape);
   if (shape.shape === 'order')
     return { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: shape.items, min: shape.min, max: shape.max, repeat: false }], rules: [] };
   return null;
@@ -101,7 +101,7 @@ export function triggerNames(options: readonly TableOption[], source: (option: T
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';
-  if (!shape || shape.slots.length === 0) return null;
+  if (!shape || shape.slots.length === 0 || request.shape.shape === 'declare') return null;
   // A single choice about a card is direct. Other subjects require a pairing.
   const only = shape.slots.length === 1 ? shape.slots[0]! : null;
   const about = only?.role.role === 'choice' && only.max === 1 && only.subject != null && request.candidates[only.subject]?.candidate === 'object' ? only.subject : null;
@@ -275,8 +275,8 @@ function lists(shape: PickShape, draft: TableDraft): (readonly number[])[] {
 }
 
 /** Whether adding the option keeps within its slot's room and repeat policy
- * and core's joint rules. A minimum (`picked_at_least`, slot, total or filled
- * min) never blocks adding; confirming checks it. */
+ * and core's joint rules or a declaration's maximums. A minimum never blocks
+ * adding; confirming checks it. */
 export function admitsTablePick(request: Decision, draft: TableDraft, option: Pick<TableOption, 'index' | 'slot'>): boolean {
   const shape = tableShape(request);
   if (!shape) return false;
@@ -286,10 +286,17 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
   if (!slot || !slot.allowed.includes(option.index) || at.length >= slot.max) return false;
   if (!slot.repeat && at.includes(option.index)) return false;
   const flat = all.flat();
+  if (request.shape.shape === 'declare') {
+    const { ends, limits } = request.shape;
+    // CR 508.1c, 509.1b: a limit counts the other creatures already declared there.
+    const room = (most: number | null | undefined, named: (index: number) => boolean) => most == null || !named(option.index)
+      || all.filter((picks, i) => i !== option.slot && picks.some(named)).length < most;
+    return ends.every((end) => room(end.most, (index) => index === end.candidate))
+      && limits.every((limit) => room(limit.most, (index) => limit.candidates?.includes(index) ?? true));
+  }
   return shape.rules.every((rule) => {
     if (rule.rule === 'distinct') return !rule.slots.includes(option.slot) || !rule.slots.some((i) => all[i]?.includes(option.index));
     if (rule.rule === 'picked_at_most') return !rule.candidates.includes(option.index) || flat.filter((i) => i === option.index).length < rule.count;
-    if (rule.rule === 'total') return flat.length < rule.max;
     if (rule.rule === 'filled') {
       // A slot listed n times counts n times once it holds a pick.
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
@@ -399,13 +406,9 @@ export function tableDraftComplete(request: Decision, draft: TableDraft): boolea
   return !!shape && pickError(shape, draft) === null;
 }
 
-/** The most picks the shape takes in all: core's total rule, else the
- * slots' maxima summed. */
+/** The most picks the shape takes in all: the slots' maxima summed. */
 export function tableMost(request: Decision): number {
-  const shape = tableShape(request);
-  if (!shape) return 0;
-  const total = shape.rules.find((rule) => rule.rule === 'total');
-  return total?.rule === 'total' ? total.max : shape.slots.reduce((n, slot) => n + slot.max, 0);
+  return tableShape(request)?.slots.reduce((n, slot) => n + slot.max, 0) ?? 0;
 }
 
 /** The draft's progress beside the bar's name: filled slots of a
@@ -423,10 +426,9 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   const slots = shape?.slots ?? [];
   const filledSlots = (of: readonly number[]) => of.filter((i) => (draft[i]?.length ?? 0) > 0).length;
   const joint = shape?.rules.find((rule) => rule.rule === 'filled' && slots.every((_, i) => rule.slots.includes(i)));
-  const total = shape?.rules.find((rule) => rule.rule === 'total');
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
-    : [draft.reduce((n, picks) => n + picks.length, 0), total?.rule === 'total' ? total.min : slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
+    : [draft.reduce((n, picks) => n + picks.length, 0), slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
   return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
 }
 

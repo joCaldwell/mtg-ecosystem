@@ -14,7 +14,7 @@ const viewChars=name=>{const {color_identity:_,...rest}=structuredClone(definiti
 const object=(name,handle,zone,extra={})=>({oracle_id:definition(name).oracle_id,handle,owner:0,controller:0,zone,tapped:false,attack_ready:true,marked_damage:'0',characteristics:viewChars(name),...extra});
 const land=(handle,zone={zone:'battlefield'},extra={})=>object('Plains',handle,zone,extra);
 const dog=(zone={zone:'command',owner:0},extra={})=>object('Isamaru, Hound of Konda','commander-handle',zone,extra);
-const slot=(allowed,min=1,max=min,subject=null,role='choice')=>({role:{role},subject,allowed,min,max,repeat:false});
+const slot=(allowed,min=1,max=min,subject=null)=>({role:{role:'choice'},subject,allowed,min,max,repeat:false});
 const decision=(reason,candidates,shape)=>({player:0,token:'viewer-decision-token',reason,candidates,shape});
 const pick=(reason,candidates,slots)=>decision(reason,candidates,{shape:'pick',slots,rules:[]});
 const priority=(...actions)=>pick({reason:'priority'},[{action:'pass'},...actions].map(action=>({candidate:'action',action})),[slot(Array.from({length:actions.length+1},(_,i)=>i))]);
@@ -43,7 +43,7 @@ test('priority chooses an offered own Plains, then an affordable commander, resp
  const wrong=manifest();wrong.decks.forEach(d=>{d.commanders=['00000000-0000-0000-0000-000000000000'];});
  assert.throws(()=>policy(o,0,wrong),/commander_policy_unsupported/);
 });
-const attacks=()=>pick({reason:'attackers'},[{candidate:'object',object:'commander-handle'},...([3,2].map(player=>({candidate:'player',player})))],[slot([1,2],0,1,0,'attack_with')]);
+const attacks=()=>decision({reason:'attackers'},[{candidate:'object',object:'commander-handle'},...([3,2].map(player=>({candidate:'player',player})))],{shape:'declare',act:'attack',rows:[{subject:0,allowed:[1,2],most:1,wants:0,others:0}],pairs:[],ends:[],limits:[]});
 test('callback retains private bindings and sends the six indexed decisions once through GameClient',async()=>{
  const states=[];
  const p=observation(priority({action:'play_land',object:'plains'}));p.view.turn.lands_played=0;p.view.objects=[dog(),land('plains',{zone:'hand',owner:0})];states.push(p);

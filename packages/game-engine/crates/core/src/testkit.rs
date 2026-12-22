@@ -809,7 +809,8 @@ impl GameTestkit for Game {
         RulesTxn::blank_view(self, viewer)
     }
     fn can_block(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
-        RulesTxn::can_block(self, blocker, attacker).unwrap()
+        let rules = self.declaration_rules().unwrap();
+        RulesTxn::can_block(self, &rules, blocker, attacker).unwrap()
     }
     fn can_pay(&self, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {
         RulesTxn::can_pay(self, player, cost)

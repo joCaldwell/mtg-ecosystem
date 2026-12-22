@@ -353,9 +353,10 @@ export function withHandOrder(model: PlayTableModel, order: readonly string[]): 
   return cards.every((card, i) => card === model.hand.cards[i]) ? model : { ...model, hand: { ...model.hand, cards } };
 }
 
-/** A pick whose every slot offers nothing and needs nothing: its only answer is none. */
+/** A pick or declaration that offers nothing and needs nothing: its only answer is none. */
 export function nothingToChoose(request: DecisionRequest): boolean {
-  return request.shape.shape === 'pick' && request.shape.slots.every((slot) => slot.allowed.length === 0 && slot.min === 0);
+  return request.shape.shape === 'declare' ? request.shape.rows.every((row) => row.allowed.length === 0)
+    : request.shape.shape === 'pick' && request.shape.slots.every((slot) => slot.allowed.length === 0 && slot.min === 0);
 }
 
 export function listNames(names: readonly string[]): string {
