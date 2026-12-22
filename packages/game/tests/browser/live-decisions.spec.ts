@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -119,7 +119,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       ...(mode === 'search' ? { group: { first: 0, count: request.candidates.length } } : {}),
     })),
   };
-  if (options.short) request.mana_hint = { kind: 'insufficient' };
+  if (options.short === true) request.mana_hint = { kind: 'insufficient' };
   read.state.observation.decision = request;
   // Seat 2 chooses for the viewer, who only watches; core names the fate.
   if (options.watching) hand[0]!.zone = { zone: 'battlefield' } as never;
@@ -547,6 +547,13 @@ test('a source that asks for a creature mid-payment gives its mana to the symbol
 test('an attack cost core proves unpayable says so', async ({ page }) => {
   await host(page, 'produce', { declared: true, short: true });
   await expect(page.getByRole('status').filter({ hasText: 'Insufficient mana' })).toBeVisible();
+});
+test('a payment core has no plan for says Auto can\'t pay it, until the first pick', async ({ page }) => {
+  await host(page, 'produce', { short: 'unplanned' });
+  const note = page.getByRole('status').filter({ hasText: "Auto can't pay this" });
+  await expect(note).toBeVisible();
+  await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
+  await expect(note).toBeHidden();
 });
 test('equivalent payments start once without asking for a plan', async ({ page }) => {
   const proof = await host(page, 'produce', { equivalent: true });
