@@ -452,6 +452,15 @@ test("a token copy enters untapped with no counters, damage or block (CR 707.2)"
   const original = t.view.session.frame.objects[ring];
   assert.deepEqual([original.tapped, { ...original.counters }], [true, { p1p1: 3 }]);
 });
+test("a card that leaves the battlefield comes back as a new object: untapped, with no counters or set size (CR 400.7)", () => {
+  const t = table(["id-squadron-hawk"], 1), [hawk] = field(t, "id-squadron-hawk");
+  const state = () => { const { tapped, counters, power, face } = t.view.session.frame.objects[hawk]!; return [tapped, { ...counters }, power, face]; };
+  const fresh = state();
+  t.act({ type: "tap", ids: [hawk], tapped: true });
+  t.act({ type: "counter", id: hawk, name: "p1p1", delta: 2 });
+  t.act({ type: "move", ids: [hawk], zone: "graveyard" });
+  assert.deepEqual(state(), fresh);
+});
 // Dummy opponents (docs/play-table.md; CR 2026-11-06).
 /** Puts cards from the library straight onto the battlefield. */
 const field = (t: ReturnType<typeof table>, ...cards: string[]) => cards.map((card) => {
@@ -534,6 +543,11 @@ test("a permanent attaches to a player by hand, never with a host, and lets go a
   assert.deepEqual(on(), [2, null]);
   t.act({ type: "attach", id: ball, host: hawk });
   assert.deepEqual(on(), [undefined, hawk]);
+  // The log says each move once, naming what it went to.
+  t.act({ type: "attach", id: ball, host: hawk });
+  assert.deepEqual(t.view.session.log.filter((e) => e.kind === "attach").map((e) => [e.cards, e.labels, e.on]),
+    [[["id-ball"], ["Opponent 2"], true], [["id-ball"], ["Squadron Hawk"], true]]);
+  t.act({ type: "undo" });
   t.act({ type: "undo" });
   t.act({ type: "out", seat: 2 });
   assert.deepEqual(on(), [undefined, null]);

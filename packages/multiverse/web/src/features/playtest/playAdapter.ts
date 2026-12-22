@@ -441,7 +441,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       { id: "copy-spell", label: "Copy", onSelect: () => act({ type: "copy", id: single.id }) });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
-      items.push({ id: "counters", label: "Counters…", opens: "counters" });
+      items.push({ id: "counters", label: "Counters…", opens: "counters", ids });
       if (objs.some((o) => Object.keys(o.counters).length)) items.push({ id: "proliferate", label: "Proliferate",
         onSelect: () => act({ type: "proliferate", ids: ids.filter((id) => Object.keys(f.objects[id].counters).length), player: false }) });
       if (single) {

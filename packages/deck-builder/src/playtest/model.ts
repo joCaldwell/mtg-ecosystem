@@ -355,7 +355,7 @@ export const LOG_KINDS = [
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "commander-damage", "control", "defeat", "deck", "effect", "ability", "copy", "roll",
   "block", "damage", "ring-bearer", "target", "prepared", "class-level", "door", "mode",
-  "x", "cost", "fuse", "goad", "monstrous", "merge", "split", "board",
+  "x", "cost", "fuse", "goad", "monstrous", "attach", "merge", "split", "board",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -876,9 +876,10 @@ function object(frame: Frame, id: string): TableObject {
 }
 /** Whether a card is under another in a merged pile. */
 const isCovered = (f: Frame, id: string) => f.zones.battlefield.some((top) => f.objects[top]!.covered?.includes(id));
-/** Takes a permanent's state off a card, which is then only a card: it keeps
- * its counters and whether it is tapped, turned over or changed by hand. */
+/** Takes a permanent's state off a card, which is then only a card and keeps
+ * the side it shows. */
 function unfield(obj: TableObject) {
+  Object.assign(obj, { tapped: false, counters: {}, power: null, toughness: null });
   delete obj.phased_out;
   delete obj.prepared;
   delete obj.class_level;
@@ -913,7 +914,6 @@ function stack(f: Frame, was: TableObject, ids: readonly string[]) {
     const obj = f.objects[id];
     if (!obj || id === now.id) continue;
     unfield(obj);
-    Object.assign(obj, { tapped: false, counters: {}, power: null, toughness: null });
     delete obj.covered;
   }
   f.objects[now.id] = now;
@@ -976,6 +976,9 @@ function move(
     // Nobody said what exiled it, so no link is known to be whole. A player foretells their own (CR 702.143a).
     if (zone === "exile" && source !== "exile" && foretold === undefined)
       for (const other of Object.values(frame.objects)) delete other.exiled_with;
+    // A card shows a chosen side only on the battlefield and the stack: in any
+    // other zone it is its front, or both halves (CR 709.4, 712.8a).
+    if ((source === "battlefield" || source === "stack") && zone !== "battlefield" && zone !== "stack") obj.face = 0;
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
@@ -1252,6 +1255,9 @@ function faceOf(session: PlaytestSession, obj: TableObject): CardFace {
 /** The name it shows: both halves' for a fused spell (CR 702.102b). */
 const shownName = (session: PlaytestSession, obj: TableObject) =>
   obj.fused ? session.cards[obj.oracle_id]!.faces.map((face) => face.name).join(" // ") : faceOf(session, obj).name;
+/** A card's name for the log: a face-down permanent goes by its label. */
+const publicName = (session: PlaytestSession, obj: TableObject) =>
+  obj.face_down && session.frame.zones.battlefield.includes(obj.id) ? faceDownLabels(session.frame, [obj.id])![0]! : shownName(session, obj).slice(0, 60);
 /** Whether every player knows which card this is right now: it is in a
  * public zone and face up, or it is the library's revealed top card. */
 function known(f: Frame, id: string): boolean {
@@ -1911,9 +1917,18 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const obj = object(f, action.id);
       if (zoneOf(f, action.id) !== "battlefield")
         throw new ServiceError("Move an attachment onto the battlefield first");
+      const from = obj.attached_player ?? obj.attached_to;
+      // Attached again to what it is on, nothing happened.
+      const attached = (to: number | string | null, name?: string) => {
+        if (to === from) return;
+        const labels = [...(obj.face_down ? [publicName(session, obj)] : []), ...(name ? [name] : [])];
+        log.push({ kind: "attach", count: 1, on: to !== null, ...(obj.face_down ? { private: true } : { cards: [obj.oracle_id] }),
+          ...(labels.length ? { labels } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
+      };
       if (action.player !== undefined) {
         if (action.host) throw new ServiceError("Attach to a permanent or a player, not both");
         livePlayer(f, action.player);
+        attached(action.player, action.player ? f.opponents[action.player - 1]!.name : "you");
         if (obj.attached_player !== action.player) obj.timestamp = NEW_TIMESTAMP;
         obj.attached_to = null;
         obj.attached_player = action.player;
@@ -1932,6 +1947,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           host = object(f, host).attached_to;
         }
       }
+      attached(action.host, action.host ? publicName(session, object(f, action.host)) : undefined);
       // Attached again to the same host, it keeps its timestamp (CR 701.3b).
       if (action.host && obj.attached_to !== action.host) obj.timestamp = NEW_TIMESTAMP;
       obj.attached_to = action.host;
@@ -1943,8 +1959,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (zoneOf(f, obj.id) !== "battlefield" || zoneOf(f, host.id) !== "battlefield") throw new ServiceError("Only battlefield permanents merge");
       if (obj === host) throw new ServiceError("Choose another permanent to merge with");
       // Named as they were before the merge, a face-down one by its label.
-      const nameOf = (o: TableObject) => o.face_down ? faceDownLabels(f, [o.id])![0]! : faceOf(session, o).name.slice(0, 60);
-      log.push({ kind: "merge", ...(obj.face_down ? { labels: [nameOf(obj), nameOf(host)], private: true } : { cards: [obj.oracle_id], labels: [nameOf(host)] }),
+      const into = publicName(session, host);
+      log.push({ kind: "merge", ...(obj.face_down ? { labels: [publicName(session, obj), into], private: true } : { cards: [obj.oracle_id], labels: [into] }),
         count: 1, on: action.over, ...(obj.controller ? { seat: obj.controller } : {}) });
       const cards = [obj.id, ...(obj.covered ?? [])], under = [host.id, ...(host.covered ?? [])];
       // The merging permanent is gone as one of its own, so nothing names it: only its cards stay.
@@ -2074,8 +2090,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (JSON.stringify(obj.targets ?? []) === JSON.stringify(action.targets)) break;
       if (action.targets.length) obj.targets = action.targets.map((t) => ({ ...t }));
       else delete obj.targets;
-      const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you")
-        : object(f, t.id).face_down && zoneOf(f, t.id) === "battlefield" ? faceDownLabels(f, [t.id])![0]! : shownName(session, object(f, t.id)).slice(0, 60));
+      const labels = action.targets.map((t) => "seat" in t ? (t.seat ? f.opponents[t.seat - 1]!.name : "you") : publicName(session, object(f, t.id)));
       log.push({ kind: "target", cards: [obj.oracle_id], count: 1, ...(labels.length ? { labels } : { on: false }),
         ...(obj.ability ? { name: obj.ability.kind } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
       break;

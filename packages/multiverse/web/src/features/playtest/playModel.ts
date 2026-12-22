@@ -236,7 +236,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const marks: PlayBadge[] = [];
     const bottom = openingOf(view, obj.owner)?.bottom.indexOf(id) ?? -1;
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
-    if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
+    if (zone === "hand" && options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
     // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
     if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     if (onField && obj.damage) marks.push(damageBadge(obj.damage));

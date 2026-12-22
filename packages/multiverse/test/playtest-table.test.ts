@@ -582,6 +582,7 @@ test("a permanent that entered this turn says so, and a roll reads as the live l
   assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
   const made = { step: 1, turn: 1, seat: 0, kind: "token", cards: ["creature"], count: 3, to: "battlefield" } as LogEntry;
   assert.equal(lineText(describe(view.session, made)), "Created Test Creature ×3");
+  assert.equal(lineText(describe(view.session, { ...made, cards: ["creature", "creature", "creature"] })), "Created Test Creature ×3");
   const milled = { step: 1, turn: 1, seat: 0, kind: "mill", cards: ["aura", "creature", "aura"], count: 3 } as LogEntry, parts = describe(view.session, milled);
   const { head, cards } = listedCards(view.session, { key: "m", parts, text: lineText(parts), seat: 0, entry: milled })!;
   assert.deepEqual([lineText(head), cards.map((c) => [lineText([c.card]), c.n])], ["Milled 3", [["Test Aura", 2], ["Test Creature", 1]]]);

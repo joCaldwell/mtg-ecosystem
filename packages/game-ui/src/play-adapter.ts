@@ -17,6 +17,8 @@ export interface PlayMenuItem {
   readonly onSelect?: () => void;
   /** Opens the table's counter panel for the menu's cards instead of `onSelect`. */
   readonly opens?: 'counters';
+  /** The cards that panel is for, when they are not the menu's own. */
+  readonly ids?: readonly string[];
   readonly items?: readonly PlayMenuItem[];
   /** A one-line entry; Enter submits. `number` takes a whole number, 0 or
    * more; `clears` also submits an emptied field, as "". */

@@ -9,4 +9,6 @@
 .name { display: inline-flex; flex: 1; align-items: center; gap: .375rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .icon { flex: none; color: var(--game-muted, #b0b0b0); }
 .rows > li[data-zero] [aria-label*=': '] { color: var(--game-muted, #b0b0b0); font-weight: 500; }
+/* What does not fit goes on the next line. */
+.toggles { flex-wrap: wrap; }
 .toggles > button { display: inline-flex; align-items: center; justify-content: center; gap: .25rem; }
