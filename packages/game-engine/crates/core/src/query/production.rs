@@ -56,7 +56,8 @@ pub(crate) fn static_interference(
             charge(changes.len())?;
             // CR 611.3a: a static keeps testing its recipients. A fixed
             // bonus on a group whose membership survives taps is already
-            // reflected in the offer. Mana-tap triggers still need checking.
+            // reflected in the offer. A static that grants a mana-tap trigger
+            // interferes; a caller judges each permanent's own trigger apart.
             let reaches_source = match affects {
                 Scope::Source => own,
                 Scope::Matching { filter, .. } => {
@@ -283,7 +284,8 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         } => true,
         // CR 122.1: a caller that takes an activation failing
         // [`moves_no_counter`] sets `counters_move`; a mana ability's riders
-        // place none (`kir::mana_rider`); a mana-tap trigger is screened as above.
+        // place none (`kir::mana_rider`), and a mana-tap trigger does nothing
+        // but add mana before the payment ends (CR 603.3, 605.4a).
         Atom::Counters { .. } => !counters_move,
         // A filtered player set can read life totals that mana abilities change.
         Atom::ControlledBy { player } | Atom::OwnedBy { player } => {

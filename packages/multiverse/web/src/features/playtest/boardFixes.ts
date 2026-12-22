@@ -73,13 +73,16 @@ function toTick(view: PlaytestView, ids: readonly string[]): { id: string; name:
 /** Off the battlefield for good: a card to its owner's graveyard, a token gone. */
 const bury = (s: Subject): Fix => s.obj?.token ? { label: "Remove token", act: { type: "remove-token", ids: [s.obj.id] } }
   : s.obj ? { label: "Move to graveyard", act: { type: "move", ids: [s.obj.id], zone: "graveyard" } } : leaveOut(s.id!);
+/** Several permanents gone at once. A pile goes whole, so a token in one moves as a card does. */
+const putAway = (f: PlaytestView["session"]["frame"], ids: string[]): PlaytestAction => ids.every((id) => f.objects[id]?.token && !f.objects[id].covered)
+  ? { type: "remove-token", ids } : { type: "move", ids, zone: "graveyard" };
 const dropCounters = (obj: TableObject, keys: readonly string[]): PlaytestAction =>
   ({ type: "batch", actions: keys.map((name) => ({ type: "counter" as const, ids: [obj.id], name, delta: -obj.counters[name]! })) });
 const seatArg = (s: Subject) => s.seat ? { seat: s.seat } : {};
 const state = (s: Subject) => playerState(s.view, s.seat ?? 0);
 const whose = (s: Subject) => s.seat ? "Their" : "Your";
 const tokenGone = (s: Subject, reason: string): Answer => ({ reason, fixes: s.obj ? [bury(s)] : [] });
-const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token && !s.choices.printed.has(s.obj.id) ? {
+const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token ? {
   // CR 111.6: a token isn't a card, so nothing the game knows turns one down.
   reason: "The game can't start with a face-down token.", ask: "Choose a fix",
   fixes: [{ label: "Turn face up", act: { type: "face-down", ids: [s.obj.id], face_down: false } }, bury(s)],
@@ -128,12 +131,12 @@ function wrongMark(s: Subject): Answer {
   if ((obj.attached_to || obj.attached_player !== undefined) && (obj.face_down || !["Aura", "Equipment"].some((type) => hasType(card, type))))
     marks.push({ reason: "Only an Aura or Equipment can be attached.", fixes: [{ label: "Detach", act: { type: "attach", id: obj.id, host: null } }] });
   if (obj.class_level) marks.push({ reason: "It can't have this Class level.", fixes: [{ label: "Clear level", act: { type: "class-level", id: obj.id, level: 1 } }] });
-  if (obj.prepared) marks.push({ reason: "This card can't be prepared.", fixes: [{ label: "Clear prepared", act: { type: "prepared", ids, prepared: false } }] });
-  if (obj.monstrous) marks.push({ reason: "This card can't be monstrous.", fixes: [{ label: "Clear monstrous", act: { type: "monstrous", ids, monstrous: false } }] });
-  if (marks.length) return marks.length === 1 ? marks[0]! : { reason: "It has a mark this card can't have.", ask: "Clear one", fixes: marks.flatMap((mark) => mark.fixes) };
+  if (obj.prepared) marks.push({ reason: "It can't be prepared.", fixes: [{ label: "Clear prepared", act: { type: "prepared", ids, prepared: false } }] });
+  if (obj.monstrous) marks.push({ reason: "It can't be monstrous.", fixes: [{ label: "Clear monstrous", act: { type: "monstrous", ids, monstrous: false } }] });
+  if (marks.length) return marks.length === 1 ? marks[0]! : { reason: "It has a mark it can't have.", ask: "Clear one", fixes: marks.flatMap((mark) => mark.fixes) };
   if (obj.face_down) return askFaceDown(s, "This card can't be face down that way.");
   if (obj.phased_out) return { reason: "It can't be phased out like this.", fixes: [{ label: "Phase in", act: { type: "phasing", ids, phased_out: false } }] };
-  return remove(s, "It has a mark this card can't have.");
+  return remove(s, "It has a mark it can't have.");
 }
 /** A Ring-bearer whose controller was never tempted, or has another (CR 701.54a). */
 function ringTrouble({ view, obj }: Subject): Answer | null {
@@ -193,7 +196,7 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
 const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed>]: (s: Subject, detail: DetailOf<K>) => Answer } = {
-  card_not_supported: (s) => remove(s, "The game can't play this card yet."),
+  card_not_supported: (s) => remove(s, "The game can't use this card yet."),
   zone_not_allowed: (s) => {
     if (s.obj && zoneOf(s) === "command") return { reason: "Only a commander can be in the command zone.", ask: "Move it to",
       fixes: (["hand", "graveyard", "exile"] as const).map((zone) => ({ label: { hand: "Hand", graveyard: "Graveyard", exile: "Exile" }[zone], act: { type: "move", ids: [s.id!], zone } })) };
@@ -210,7 +213,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
   },
   out_of_turn_range: () => ({ reason: "The turn number is too high.", fixes: [] }),
   face_down_kind_unknown: (s) => askFaceDown(s, "How was it turned face down?"),
-  remembers_paid_cost: (s) => remove(s, "It depends on a cost paid as it was cast."),
+  remembers_paid_cost: (s) => remove(s, "It depends on what was paid for it."),
   remembers_exiled_card: (s, { ask }) => {
     const { id, obj, view, choices } = s, f = view.session.frame;
     // Without a list no answer can load.
@@ -237,8 +240,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return { ...question, fixes: [...[...answers, "nothing" as const].map((answer): Fix => ({ label: answerWords(answer).label,
       choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) })), leaveOut(id)] };
   },
-  copy_not_loaded: (s) => ({ reason: "The game can't start with a copy yet.", ask: "Choose a fix",
-    fixes: s.obj ? [{ label: "Use the printed card", choose: (c) => ({ ...c, printed: plus(c.printed, s.id!) }) }, leaveOut(s.id!)] : [] }),
+  copy_not_loaded: (s) => remove(s, "The game can't start with a card that is a copy yet."),
   cannot_merge: (s) => apart(s.id!, "The game can't merge these cards."),
   token_not_loaded: (s) => tokenGone(s, "The game can't make this token yet."),
   token_size_unknown: (s) => tokenGone(s, "This token's size isn't a fixed number."),
@@ -254,7 +256,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     for (const c of s.choices.deals[s.seat!]?.library ?? []) if (!s.choices.removed.has(c.handle)) own.set(c.name, c.handle);
     for (const zone of ["battlefield", "graveyard", "exile", "hand", "library"] as const) for (const id of f.zones[zone]) {
       const o = f.objects[id]!, pile = pileCards(f, id);
-      if (o.owner === s.seat && pile.every((card) => f.objects[card]!.role === "card") && pile.some((card) => !f.objects[card]!.token || s.choices.printed.has(card)) && !leftOut(f, s.choices, id)) own.set(cards[o.oracle_id]!.name, id);
+      if (o.owner === s.seat && pile.every((card) => f.objects[card]!.role === "card") && pile.some((card) => !f.objects[card]!.token) && !leftOut(f, s.choices, id)) own.set(cards[o.oracle_id]!.name, id);
     }
     return { reason: `One player can have ${OWNED} cards.`, ask: "Remove a card", fixes: [...own].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => leaveOut(id, name)) };
   },
@@ -304,7 +306,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     });
     return { reason: "A player can keep only one with this name.", ask: "Keep one", fixes: all.map((id, i) => ({
       label: names.filter((name) => name === names[i]).length > 1 ? `${names[i]} (${names.slice(0, i + 1).filter((name) => name === names[i]).length})` : names[i]!,
-      act: { type: "move", ids: all.filter((other) => other !== id), zone: "graveyard" } })) };
+      act: putAway(f, all.filter((other) => other !== id)) })) };
   },
 };
 
@@ -356,12 +358,10 @@ export function tableRow(view: PlaytestView): FixRow | null {
 export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
   const f = view.session.frame, { objects } = f, name = nameIn(view);
   const dealt = new Map(Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).map((c) => [c.handle, c.name]));
-  const less = (set: ReadonlySet<string>, id: string) => new Set([...set].filter((x) => x !== id));
   const omit = <T,>(from: Readonly<Record<string, T>>, id: string) => Object.fromEntries(Object.entries(from).filter(([x]) => x !== id));
   return [
     ...[...new Set([...choices.removed].map((id) => permanentOf(f, id)))].map((id) => ({ id, what: "Not in this game",
       undo: (c: BoardChoices) => ({ ...c, removed: new Set([...c.removed].filter((x) => permanentOf(f, x) !== id)) }) })),
-    ...[...choices.printed].map((id) => ({ id, what: "Plays as the printed card", undo: (c: BoardChoices) => ({ ...c, printed: less(c.printed, id) }) })),
     ...Object.entries(choices.adventure).map(([id, on]) => ({ id, what: on ? "On an adventure" : "Not on an adventure", undo: (c: BoardChoices) => ({ ...c, adventure: omit(c.adventure, id) }) })),
     ...Object.keys(choices.remembered).flatMap((id) => {
       const answer = rememberedBy(f, choices, id);

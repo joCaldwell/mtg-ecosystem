@@ -116,7 +116,7 @@ export function PlayTablePopups({ tip, tipEffects, tipRef, tipBox, live, covered
       effects={model.effects} offers={adapter.candidate?.(live.id)?.offers} onHold={hold}
       onMeasure={(height) => setFrameHeight((prev) => prev?.id === live.id && prev.height === height ? prev : { id: live.id, height })} />}
     {menu && menuItems.length > 0 && <PlayMenu key={`${menu.target.id}:${menu.x}:${menu.y}`} label={menuLabel}
-      items={withPanels(menuItems, () => { pendingCounters.current = menu.target; })}
+      items={withPanels(menuItems, (ids) => { pendingCounters.current = { ...menu.target, ids: ids ?? menu.target.ids }; })}
       x={menu.x} y={menu.y} beside={menu.beside} returnFocus={menu.element} onClose={(inside) => {
         const target = pendingCounters.current;
         pendingCounters.current = null;
