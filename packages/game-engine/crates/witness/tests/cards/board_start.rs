@@ -134,6 +134,12 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
     }
 }
 
+/// The catalog of `raws`, and a board of what a scenario `places`.
+fn on_board(raws: &[&str], places: &str) -> (Catalog, BoardStart) {
+    let built = setup(raws, &format!("any; unstarted; {places}"));
+    (catalog(raws), sent_as(built.config()))
+}
+
 fn player(board: &mut BoardStart, seat: usize) -> &mut BoardPlayer {
     match &mut board.seats[seat] {
         BoardSeat::Playing(player) => player,
@@ -174,14 +180,13 @@ fn add_token(
     (1 << 31) + u32::try_from(nth).unwrap()
 }
 
-/// Make the permanent at `at` a token that copies its card.
-fn as_token_copy(board: &mut BoardStart, at: usize) {
-    let kind = &mut board.battlefield[at].kind;
-    let BoardPermanentKind::Card { oracle_id } = kind.clone() else {
-        panic!()
+/// What a permanent is that copies the card `of`: a token unless it has a `card`.
+fn copy_of(of: &str, card: Option<&str>) -> BoardPermanentKind {
+    let of = BoardCopyOf::Card {
+        oracle_id: of.into(),
     };
-    let of = BoardCopyOf::Card { oracle_id };
-    *kind = BoardPermanentKind::Copy { of, card: None };
+    let card = card.map(str::to_owned);
+    BoardPermanentKind::Copy { of, card }
 }
 
 /// Put the battlefield's last permanent under the one at `top`.
@@ -491,22 +496,17 @@ fn the_ring_and_its_bearer_play_on() {
 #[test]
 fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
     const DIES: &str = "When this token dies, it deals 1 damage to any target.";
-    let cards = catalog(&[
+    let raws = [
         SPIKED_CORRIDOR,
         FLESH_CARVER,
         RAPACIOUS_DRAGON,
         ESSENCE_WARDEN,
-    ]);
+    ];
+    let places =
+        "2B Essence Warden; 2B Mountain*3; 2H Spiked Corridor; 2H Lightning Bolt; libs Island*1";
+    let (cards, mut board) = on_board(&raws, places);
     let [corridor, carver, dragon] =
         ["Spiked Corridor", "Flesh Carver", "Rapacious Dragon"].map(|name| oracle_id(&cards, name));
-    let mut board = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .battlefield(2, "Essence Warden")
-            .battlefield_n(2, "Mountain", 3)
-            .hand(2, "Spiked Corridor")
-            .hand(2, "Lightning Bolt")
-            .libraries("Island", 1),
-    );
     player(&mut board, 2).mana.insert(Color::R, 1.into());
     let red_devil = ("Devil", Color::R);
     let [devil, _] = [(); 2].map(|()| add_token(&mut board, red_devil, Some(1), DIES, &[corridor]));
@@ -661,6 +661,18 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
         assert_eq!(refused(&cards, &board), [row]);
     }
 
+    let [bears, bolt] = ["Grizzly Bears", "Lightning Bolt"].map(|name| oracle_id(&cards, name));
+    let manifest = Some(BoardFaceDown::Manifest);
+    for (kind, face_down, code) in [
+        (copy_of(bears, Some(bears)), None, CopyNotLoaded),
+        (copy_of(bears, None), manifest, StatusNotAllowed),
+        (copy_of(bolt, None), None, ZoneNotAllowed),
+    ] {
+        let mut board = sound.clone();
+        (board.battlefield[0].kind, board.battlefield[0].face_down) = (kind, face_down);
+        assert_eq!(refused(&cards, &board), [(card("0"), code)]);
+    }
+
     let mut board = sound;
     board.battlefield[0].damage = 2.into();
     let with = vec![BoardHandle("2".into())];
@@ -718,7 +730,7 @@ fn a_remembered_choice_is_asked_for_then_works() {
 
 #[test]
 fn a_loaded_board_exports_as_it_was_sent() {
-    let cards = catalog(&[
+    let raws = [
         BORROWER,
         DEMON_BOLT,
         MIND_CONTROL,
@@ -728,29 +740,12 @@ fn a_loaded_board_exports_as_it_was_sent() {
         OUTPOST_SIEGE,
         HERMIT,
         REALMWALKER,
-    ]);
-    let commander = |owner| Zone::Command { owner };
-    let mut board = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .battlefield(2, "Grizzly Bears")
-            .battlefield(2, "Swiftfoot Boots")
-            .card("Colossal Dreadmaw", 0, 2, Zone::Battlefield)
-            .battlefield(2, "Mind Control")
-            .battlefield(2, "Thriving Grove")
-            .battlefield(2, "Outpost Siege")
-            .battlefield(3, "Thelonite Hermit")
-            .battlefield_n(2, "Island", 3)
-            .battlefield_n(3, "Island", 3)
-            .hand(2, "Lightning Bolt")
-            .hand(3, "Forest")
-            .card("Brazen Borrower", 3, 3, Zone::Exile)
-            .card("Demon Bolt", 2, 2, Zone::Exile)
-            .card("Sol Ring", 0, 0, Zone::Exile)
-            .card("Isamaru, Hound of Konda", 2, 2, commander(PlayerId(2)))
-            .card("Realmwalker", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-            .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-            .libraries("Mountain", 3),
-    );
+    ];
+    let places = "2B Grizzly Bears; 2B Swiftfoot Boots; 0>2B Colossal Dreadmaw; 2B Mind Control; \
+                  2B Thriving Grove; 2B Outpost Siege; 3B Thelonite Hermit; 2B Island*3; 3B Island*3; \
+                  2H Lightning Bolt; 3H Forest; 3E Brazen Borrower; 2E Demon Bolt; 0E Sol Ring; \
+                  2C Isamaru, Hound of Konda; 0G Realmwalker; 0G Forest; libs Mountain*3";
+    let (cards, mut board) = on_board(&raws, places);
     board.seats[1] = BoardSeat::Unused;
     board.lands_played = 1;
     board.monarch = Some(PlayerId(3));
@@ -982,19 +977,9 @@ fn seen(game: &Game, seat: u8) -> Vec<String> {
 
 #[test]
 fn an_export_names_what_it_leaves_out() {
-    let cards = catalog(&[TIDAL_WAVE, RECKLESS_IMPULSE, OB_NIXILIS]);
-    let mut board = sent(
-        Board::from_catalog(cards.clone(), "board")
-            .battlefield(2, "Ob Nixilis Reignited")
-            .battlefield(2, "Grizzly Bears")
-            .battlefield_n(2, "Island", 3)
-            .battlefield_n(2, "Mountain", 2)
-            .battlefield(2, "Forest")
-            .hand(2, "Tidal Wave")
-            .hand(2, "Reckless Impulse")
-            .hand(2, "Giant Growth")
-            .libraries("Plains", 6),
-    );
+    let places = "2B Ob Nixilis Reignited; 2B Grizzly Bears; 2B Island*3; 2B Mountain*2; 2B Forest; \
+                  2H Tidal Wave; 2H Reckless Impulse; 2H Giant Growth; libs Plains*6";
+    let (cards, mut board) = on_board(&[TIDAL_WAVE, RECKLESS_IMPULSE, OB_NIXILIS], places);
     board.battlefield[0].counters = vec![("loyalty".into(), 9.into())];
     let mut g = start(&cards, &board);
     let [ob, bears, wave, impulse, growth] = [
@@ -1242,9 +1227,8 @@ fn exiled(handles: &[&str]) -> Option<Vec<BoardHandle>> {
 #[test]
 fn exiled_cards_return_when_what_exiled_them_leaves() {
     let raws = [OBLIVION_RING, BANISHING_LIGHT, NATURALIZE];
-    let cards = catalog(&raws);
-    let built = "unstarted; 2B Oblivion Ring; 2B Banishing Light; 0E Grizzly Bears; 1E Colossal Dreadmaw; 3E Sol Ring; 0E Isamaru, Hound of Konda; 2H Naturalize; libs Island*2";
-    let mut board = sent_as(setup(&raws, built).config());
+    let places = "2B Oblivion Ring; 2B Banishing Light; 0E Grizzly Bears; 1E Colossal Dreadmaw; 3E Sol Ring; 0E Isamaru, Hound of Konda; 2H Naturalize; libs Island*2";
+    let (cards, mut board) = on_board(&raws, places);
     player(&mut board, 2).mana = [(Color::G, 2.into())].into();
     board.battlefield[0].exiled_with = exiled(&["2", "3"]);
     for (by_light, leaves, [ring, light]) in [
@@ -1264,10 +1248,8 @@ fn exiled_cards_return_when_what_exiled_them_leaves() {
 
 #[test]
 fn a_card_exiled_in_a_game_exports_with_what_exiled_it() {
-    let raws = [OBLIVION_RING, NATURALIZE];
-    let cards = catalog(&raws);
-    let built = "0B Grizzly Bears; 2H Oblivion Ring; 2H Naturalize; libs Island*2; unstarted";
-    let mut board = sent_as(setup(&raws, built).config());
+    let places = "0B Grizzly Bears; 2H Oblivion Ring; 2H Naturalize; libs Island*2";
+    let (cards, mut board) = on_board(&[OBLIVION_RING, NATURALIZE], places);
     player(&mut board, 2).mana = [(Color::W, 3.into()), (Color::G, 2.into())].into();
     let mut g = start(&cards, &board);
     let script = "cast [Oblivion Ring]; finish; choice; pickc [Grizzly Bears]; settle_stack; chk zone [Grizzly Bears]=E";
@@ -1288,9 +1270,9 @@ fn a_card_exiled_in_a_game_exports_with_what_exiled_it() {
 #[test]
 fn a_mutated_permanent_uses_what_a_card_under_it_exiled() {
     let raws = [HERON, DARK_IMPOSTOR, VAMPIRE_HOUNDS];
-    let cards = catalog(&raws);
-    let built = "any; unstarted; 2B Dreamtail Heron; 2B Dark Impostor; 0E Vampire Hounds; 2H Grizzly Bears; libs Island*2";
-    let mut board = sent_as(setup(&raws, built).config());
+    let places =
+        "2B Dreamtail Heron; 2B Dark Impostor; 0E Vampire Hounds; 2H Grizzly Bears; libs Island*2";
+    let (cards, mut board) = on_board(&raws, places);
     cover(&mut board, 0);
     board.battlefield[0].exiled_with = exiled(&["2"]);
     let script =
@@ -1307,10 +1289,9 @@ fn what_a_permanent_exiled_is_asked_for() {
         BORROWER,
         DEMON_BOLT,
     ];
-    let cards = catalog(&raws);
-    let built = "unstarted; 2B Oblivion Ring*2; 2B Hostage Taker; 2B Isochron Scepter; 2B Sol Ring; \
+    let places = "2B Oblivion Ring*2; 2B Hostage Taker; 2B Isochron Scepter; 2B Sol Ring; \
                  0E Grizzly Bears; 2E Brazen Borrower; 2E Demon Bolt; 3E Lightning Bolt; libs Island*1";
-    let mut board = sent_as(setup(&raws, built).config());
+    let (cards, mut board) = on_board(&raws, places);
     player(&mut board, 0).exile[0].exiled = None;
     let exile = &mut player(&mut board, 2).exile;
     exile[0].exiled = Some(BoardExile::OnAdventure { by: None });
@@ -1334,7 +1315,7 @@ fn what_a_permanent_exiled_is_asked_for() {
     assert_eq!(refused(&cards, &board), both);
 }
 
-/// CR 603.8, 610.3, 707.2, 723.3c: the card a token copies isn't in the game.
+/// CR 603.8, 610.3, 707.2, 723.3c: no card these tokens copy is in the game.
 #[test]
 fn a_token_copy_has_all_of_its_cards_text() {
     let raws = [
@@ -1344,97 +1325,60 @@ fn a_token_copy_has_all_of_its_cards_text() {
         FIRESINGER,
         CAPTIVE,
     ];
-    let cards = catalog(&raws);
-    let built = |on: &str| {
-        let built = format!("unstarted; {on}; 2H Naturalize; libs Island*2");
-        let mut board = sent_as(setup(&raws, &built).config());
-        player(&mut board, 2).mana = [(Color::R, 3.into()), (Color::G, 2.into())].into();
-        as_token_copy(&mut board, 0);
-        board
-    };
-    let mut light = built("2B Banishing Light; 0E Grizzly Bears");
-    light.battlefield[0].exiled_with = exiled(&["1"]);
-    let mut depths = built("2B Dark Depths");
-    depths.battlefield[0].counters = vec![("ice".into(), 1.into())];
-    let mut faces = built("2B Blazing Firesinger; 2B Ulvenwald Captive");
-    as_token_copy(&mut faces, 1);
-    faces.battlefield[0].prepared = true;
-    faces.battlefield[1].back_face = true;
-    for (board, script) in [
-        (
-            light,
-            "cast [Naturalize]; t T0; finish; settle_stack; chk zone T0=gone; chk zone [Grizzly Bears]=B",
-        ),
-        (
-            depths,
-            "act T0; finish; settle; chk zone T0=gone; chk tok 2:Marit Lage=1; recover",
-        ),
-        (
-            faces,
-            "chk pt T1=4/6; recover; cast T2; finish; recover; settle_stack; chk prepared T0=n",
-        ),
-    ] {
-        run(&mut loaded_as_sent(&cards, &board), &cards, script);
+    let places = "2B Banishing Light; 2B Dark Depths; 2B Blazing Firesinger; 2B Ulvenwald Captive; \
+                  0E Grizzly Bears; 2H Naturalize; libs Island*2";
+    let (cards, mut board) = on_board(&raws, places);
+    player(&mut board, 2).mana = [(Color::R, 6.into()), (Color::G, 2.into())].into();
+    for permanent in &mut board.battlefield {
+        if let BoardPermanentKind::Card { oracle_id } = &permanent.kind {
+            permanent.kind = copy_of(oracle_id, None);
+        }
     }
-
-    let mut board = built("2B Grizzly Bears");
-    board.battlefield[0].face_down = Some(BoardFaceDown::Manifest);
-    assert_eq!(refused(&cards, &board), [(card("0"), StatusNotAllowed)]);
-    board.battlefield[0].face_down = None;
-    let kind = |copied, card| BoardPermanentKind::Copy {
-        of: BoardCopyOf::Card {
-            oracle_id: oracle_id(&cards, copied).into(),
-        },
-        card,
+    board.battlefield[0].exiled_with = exiled(&["4"]);
+    board.battlefield[1].counters = vec![("ice".into(), 1.into())];
+    board.battlefield[2].prepared = true;
+    board.battlefield[3].back_face = true;
+    let mut g = loaded_as_sent(&cards, &board);
+    let other = oracle_id(&cards, "Naturalize");
+    let forge = |state: &mut serde_json::Value| {
+        state["tokens"][(1_u32 << 31).to_string()]["spec"]["board_oracle_id"] = other.into();
     };
-    let bears = oracle_id(&cards, "Grizzly Bears").to_owned();
-    for (kind, code) in [
-        (kind("Dark Depths", Some(bears)), CopyNotLoaded),
-        (kind("Naturalize", None), ZoneNotAllowed),
-    ] {
-        board.battlefield[0].kind = kind;
-        assert_eq!(refused(&cards, &board), [(card("0"), code)]);
-    }
+    reject_forged(&g, forge, "snapshot board token");
+    let script = "chk pt T3=4/6; recover; cast [Naturalize]; t T0; finish; settle_stack; chk zone T0=gone; chk zone [Grizzly Bears]=B; \
+                  act T1; finish; settle; chk zone T1=gone; chk tok 2:Marit Lage=1; cast T4; finish; recover; settle_stack; chk prepared T2=n";
+    run(&mut g, &cards, script);
 }
 
-/// CR 707.2, 707.8a: only a copy of a Clone lacks the card's other face.
+/// CR 707.2, 707.8a: only the copy of a Clone lacks the Captive's other face.
 #[test]
 fn a_token_copy_made_in_a_game_exports_and_is_copied_again() {
-    let raws = [CAPTIVE, CACKLING_COUNTERPART, CLONE];
-    let cards = catalog(&raws);
-    let built = "unstarted; 2B Ulvenwald Captive; 2H Cackling Counterpart; 2H Clone; 2H Murder; libs Island*2";
-    let export = |mana: [(Color, i64); 2], script| {
-        let mut board = sent_as(setup(&raws, built).config());
-        player(&mut board, 2).mana = mana.map(|(color, n)| (color, n.into())).into();
-        let mut g = start(&cards, &board);
-        run(&mut g, &cards, script);
-        exported(&g)
-    };
-    let mut out = export(
-        [(Color::U, 3), (Color::B, 3)],
-        "cast [Cackling Counterpart]; t [Ulvenwald Captive]; finish; settle_stack; cast [Murder]; t [Ulvenwald Captive]; finish; settle_stack",
+    let places =
+        "2B Ulvenwald Captive; 2H Cackling Counterpart*2; 2H Clone; 2H Murder; libs Island*2";
+    let (cards, mut board) = on_board(&[CAPTIVE, CACKLING_COUNTERPART, CLONE], places);
+    let mana = [Color::U, Color::B, Color::G].map(|color| (color, 20.into()));
+    player(&mut board, 2).mana = mana.into();
+    let mut g = start(&cards, &board);
+    let counterpart = ids(&g, &cards, 2, "Cackling Counterpart")[0];
+    let script = format!(
+        "cast {counterpart}; t [Ulvenwald Captive]; finish; settle_stack; cast [Clone]; finish; choice; pickc [Ulvenwald Captive]; settle_stack; \
+         cast {}; t [Clone]; finish; settle_stack; cast [Murder]; t [Ulvenwald Captive]; finish; settle_stack",
+        counterpart + 1
     );
-    assert_eq!(out.dropped, []);
-    let caster = player(&mut out.board, 2);
-    caster.hand.append(&mut caster.graveyard);
-    caster.mana = [(Color::U, 3.into()), (Color::G, 7.into())].into();
-    let mut g = start(&cards, &out.board);
-    let script = "cast [Cackling Counterpart]; t T0; finish; settle_stack; act T1; finish; settle_stack; chk pt T1=4/6; recover";
-    run(&mut g, &cards, script);
-    let other = |state: &mut serde_json::Value| {
-        state["tokens"][(1_u32 << 31).to_string()]["spec"]["board_oracle_id"] =
-            oracle_id(&cards, "Clone").into();
-    };
-    reject_forged(&g, other, "snapshot board token");
-
-    let out = export(
-        [(Color::U, 7), (Color::B, 0)],
-        "cast [Clone]; finish; choice; pickc [Ulvenwald Captive]; settle_stack; cast [Cackling Counterpart]; t [Clone]; finish; settle_stack",
-    );
-    let token = BoardSubject::Card(out.board.battlefield.last().unwrap().handle.clone());
+    run(&mut g, &cards, &script);
+    let mut out = exported(&g);
+    let token = BoardSubject::Card(out.board.battlefield[2].handle.clone());
     let source = Some(oracle_id(&cards, "Cackling Counterpart"));
     assert_eq!(
         out.dropped,
         [dropped(token, source, DropKind::CopiedValues)]
     );
+
+    out.board.battlefield.truncate(1);
+    let caster = player(&mut out.board, 2);
+    caster.hand = std::mem::take(&mut caster.graveyard);
+    let mut again = start(&cards, &out.board);
+    let script = format!(
+        "cast {counterpart}; t T0; finish; settle_stack; act T1; finish; settle_stack; chk pt T1=4/6; recover"
+    );
+    run(&mut again, &cards, &script);
 }
