@@ -27,6 +27,7 @@ export interface Deal {
   library: DealtCard[];
 }
 export interface DealtCard { handle: string; oracle_id: string; name: string }
+export const dealtCards = ({ commanders, hand, library }: Deal): DealtCard[] => [...commanders, ...hand, ...library];
 /** What the player settled in the panel. None of it changes the playtest. */
 export interface BoardChoices {
   /** Cards left out of this game, by object id or handle; one in a pile takes the pile along. */

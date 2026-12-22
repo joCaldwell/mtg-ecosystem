@@ -1,7 +1,7 @@
 import { predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { dealtCards, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, shownBy, type BoardChoices, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
 import { resolvesInto } from "./playAdapter.ts";
 import { commanderIn, counterLabel, playerState, publicNames, seatName } from "./playModel.ts";
@@ -326,7 +326,7 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
   const obj = id ? f.objects[id] ?? null : null;
   const s: Subject = { view, choices, id, obj, seat };
   const [name, detail] = typeof code === "string" ? [code, null] : Object.entries(code)[0]!;
-  const dealt = id && !obj ? Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).find((c) => c.handle === id)?.name : undefined;
+  const dealt = id && !obj ? Object.values(choices.deals).flatMap(dealtCards).find((c) => c.handle === id)?.name : undefined;
   const answer = (ANSWERS[name as keyof typeof ANSWERS] as (s: Subject, detail: unknown) => Answer)(s, detail), { fixes } = answer;
   // The table can't edit a card under another, save to say how it was turned face down, and leaving any card out takes its pile along.
   const edits = fixes.some(({ act }) => act && !(act.type === "face-down" && act.kind));
@@ -419,7 +419,7 @@ export function tableRow(view: PlaytestView): FixRow | null {
 /** What the player settled for this game alone, each with its way back. */
 export function settled(view: PlaytestView, choices: BoardChoices): { id: string; name: string; what: string; undo: (choices: BoardChoices) => BoardChoices }[] {
   const f = view.session.frame, { objects } = f, name = nameIn(view);
-  const dealt = new Map(Object.values(choices.deals).flatMap((d) => [...d.commanders, ...d.hand, ...d.library]).map((c) => [c.handle, c.name]));
+  const dealt = new Map(Object.values(choices.deals).flatMap(dealtCards).map((c) => [c.handle, c.name]));
   const omit = <T,>(from: Readonly<Record<string, T>>, id: string) => Object.fromEntries(Object.entries(from).filter(([x]) => x !== id));
   return [
     ...[...new Set([...choices.removed].map((id) => permanentOf(f, id)))].map((id) => ({ id, what: "Not in this game",

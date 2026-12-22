@@ -5,7 +5,8 @@ import { playtestActions, type TableHost } from "../web/src/features/playtest/pl
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { fixAll, fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
-import { boardStart, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
+import { boardStart, dealtHandle, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
+import { recalled, toRemember } from "../web/src/features/playtest/rulesMemory.ts";
 import { keepBoard } from "../web/src/features/playtest/keepBoard.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
 import { tableOffers } from "../web/src/features/playtest/tableOffers.ts";
@@ -876,6 +877,20 @@ test("a mid-game table reaches the rules engine whole: what it recorded, what th
   assert.deepEqual(fixRow(view, choices, { at: { card: "big" }, code: "status_not_allowed" }).fixes.map((x) => x.label), ["Clear prepared", "Clear monstrous"], "the player says which mark is wrong");
   f.opponents[1]!.monarch = true;
   assert.deepEqual(tableRow(view)!.fixes.map((x) => x.label), ["You", "Opponent 1", "Opponent 3"], "a monarch who left passes it on");
+});
+
+/** A deck of these cards dealt to Opponent 1, the first two to its hand. */
+const dealt = (round: number, names: readonly string[]) => {
+  const all = names.map((name, n) => ({ handle: dealtHandle(1, 9, round, n), oracle_id: name, name }));
+  return { 1: { deck: { id: 9, name: "Elves" }, commanders: [], hand: all.slice(0, 2), library: all.slice(2) } };
+};
+test("a deck given to an opponent is dealt anew for each game, its left-out cards still out", () => {
+  const f = table([], {}, [opponent(1)]).session.frame, first = dealt(1, ["land", "walker", "land", "creature"]);
+  const choices = { ...NO_CHOICES, modes: { 1: "bot" as const }, deals: first, removed: new Set([first[1].hand[1]!.handle, first[1].library[0]!.handle]) };
+  const saved = toRemember(f, choices, undefined), next = dealt(2, ["walker", "land", "creature", "land"]);
+  assert.deepEqual(recalled(f, saved, first), choices);
+  assert.deepEqual([...recalled(f, saved, next).removed].sort(), [next[1].hand[0]!.handle, next[1].library[1]!.handle].sort());
+  assert.deepEqual(toRemember(f, recalled(f, saved, {}), saved), saved, "a deck not dealt yet is still remembered");
 });
 
 test("a game's board goes back into the playtest: one just begun there and back is the same, and a played one keeps what it can and names the rest", () => {

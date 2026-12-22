@@ -906,6 +906,20 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   assert.equal(saved.session.ui.draft.deck_revision, before.deck_revision);
 });
 
+test("what was settled for a rules game stays with the table until its next game, but not about a card that left", () => {
+  const t = table(["id-squadron-hawk"], 1), [hawk] = field(t, "id-squadron-hawk"), spare = ids(t).library[0]!;
+  t.act({ type: "token", oracle_id: "id-llanowar" });
+  const elf = ids(t).battlefield.at(-1)!, answer = { answer: "nothing" as const, shown: "" };
+  const rules = { game: 0, removed: [elf, spare], adventure: {}, remembered: { [elf]: answer, [hawk]: answer }, exiled_with: {}, seats: { 1: { mode: "bot" as const, deck: { id: 9, name: "Elves" }, out: ["id-solring"] } } };
+  const { id, version } = t.view.session;
+  savePlaytestUi(t.db, OWNER, t.deck, { session_id: id, expected_version: version, ui: { rules } });
+  t.view.session.version = version + 1;
+  t.act({ type: "remove-token", ids: [elf] });
+  assert.deepEqual(reload(t).ui.rules, { ...rules, removed: [spare], remembered: { [hawk]: answer } });
+  t.act({ type: "new-game" });
+  assert.equal(reload(t).ui.rules, undefined);
+});
+
 test("effects are recorded by hand: this turn's end with the turn and Undo brings them back, and a gone token leaves only its name", () => {
   const t = table(["id-squadron-hawk"], 1);
   const [hawk] = field(t, "id-squadron-hawk");

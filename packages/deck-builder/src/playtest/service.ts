@@ -11,7 +11,7 @@ import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
 import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
-import { applyChange, bump } from "./change.ts";
+import { applyChange, bump, setRules } from "./change.ts";
 import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
 import {
   actionSchema,
@@ -29,6 +29,7 @@ export type {
   PlaytestAction,
   PlaytestUiPatch,
   PlaytestView,
+  RulesChoices,
   TableCard,
   TableObject,
   CardFace,
@@ -376,6 +377,7 @@ export function savePlaytestUi(
         );
     }
     Object.assign(s.ui, patch);
+    setRules(s);
     bump(s);
     const saved = write(db, actor, s);
     return held ? answer(saved, held) : saved;

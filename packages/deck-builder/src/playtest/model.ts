@@ -165,6 +165,8 @@ const rememberedChoice = z.union([
   z.object({ chosen: z.literal("anchor"), word: z.string().min(1).max(60) }).strict(),
 ]);
 export type RememberedChoice = z.infer<typeof rememberedChoice>;
+const rememberedMark = z.object({ answer: rememberedChoice, shown: z.string().max(100_000) });
+const exiledMark = z.object({ cards: z.array(z.string()).max(1000), shown: z.string().max(100_000) });
 const faceDownKind = z.enum(["morph", "manifest", "disguise", "cloak"]);
 export type FaceDownKind = z.infer<typeof faceDownKind>;
 export type StackTarget = { id: string } | { seat: number };
@@ -348,6 +350,9 @@ export interface PlaytestUi {
     request_id: string;
     deck_revision?: number;
   };
+  /** What the player settled for rules games started from this table, until the
+   * next game on it. Absent when nothing is. */
+  rules?: RulesChoices;
 }
 /** Zones whose cards every player sees. Library and hand are hidden. */
 const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "command", "companion", "graveyard", "exile", "stack"]);
@@ -705,6 +710,29 @@ export const actionSchema = z.discriminatedUnion("type", [
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
+const rulesSchema = z.object({
+  /** The step the game it is about began at (`GameStart`), 0 for the first. */
+  game: z.number().int().min(0),
+  /** The cards left out, by object. */
+  removed: z.array(z.string()).max(1000),
+  /** Whether an Adventure card in exile is on an adventure. */
+  adventure: z.record(z.string(), z.boolean()),
+  remembered: z.record(z.string(), rememberedMark),
+  exiled_with: z.record(z.string(), exiledMark),
+  /** Who plays each opponent's seat: the deck given to it, shuffled anew for
+   * each game, and that deck's cards left out, by Oracle id, one entry a copy. */
+  seats: z.record(z.string(), z.object({ mode: z.enum(["bot", "passive"]),
+    deck: z.object({ id: z.number().int(), name: z.string().max(500) }).optional(), out: z.array(z.string()).max(1000) })),
+});
+export type RulesChoices = z.infer<typeof rulesSchema>;
+/** The settled choices that still hold: none of an earlier game's, nor those
+ * about a card that has since left the playtest or the zone they are about. */
+export function currentRules(rules: RulesChoices | undefined, f: Frame): RulesChoices | undefined {
+  if (!rules || rules.game !== (f.game?.step ?? 0)) return undefined;
+  const within = <T>(from: Record<string, T>, zone: Zone) => Object.fromEntries(Object.entries(from).filter(([id]) => f.zones[zone].includes(id)));
+  return { ...rules, removed: rules.removed.filter((id) => !!f.objects[id]), adventure: within(rules.adventure, "exile"),
+    remembered: within(rules.remembered, "battlefield"), exiled_with: within(rules.exiled_with, "battlefield") };
+}
 export const uiSchema = z.object({
   selected: z.array(z.string()).max(1000).optional(),
   pinned: z.string().nullable().optional(),
@@ -717,6 +745,7 @@ export const uiSchema = z.object({
       deck_revision: z.number().int().min(0).optional(),
     })
     .optional(),
+  rules: rulesSchema.optional(),
 });
 export type PlaytestUiPatch = z.infer<typeof uiSchema>;
 
@@ -2269,8 +2298,8 @@ const objectSchema = z.object({
   fused: z.literal(true).optional(),
   goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
   monstrous: z.literal(true).optional(),
-  remembered: z.object({ answer: rememberedChoice, shown: z.string().max(100_000) }).optional(),
-  exiled_with: z.object({ cards: z.array(z.string()).max(1000), shown: z.string().max(100_000) }).optional(),
+  remembered: rememberedMark.optional(),
+  exiled_with: exiledMark.optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -2423,5 +2452,5 @@ export const sessionSchema = z.object({
   past: z.array(historyStepSchema).max(100),
   future: z.array(historyStepSchema).max(100),
   log: z.array(logSchema).max(LOG_LIMIT),
-  ui: uiSchema.required(),
+  ui: uiSchema.required().partial({ rules: true }),
 });
