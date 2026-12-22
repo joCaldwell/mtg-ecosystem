@@ -212,6 +212,7 @@ fn payment_advice_pays_what_it_names() {
     let flare = record!("97159138-c34b-416e-b079-5c952383a243");
     let heron = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
     let rite = record!("043f869d-b11c-4c0d-9591-2bf0df7bde55");
+    let confluence = record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29");
     for (cards, board, steps, after) in [
         (
             &[
@@ -457,6 +458,23 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "chk tap 1=n; chk tap 2=n",
         ),
+        (
+            &[confluence][..],
+            "any; life 0=3; 0H Grizzly Bears; 0B Mana Confluence*2",
+            "cast 0",
+            "chk life 0=1",
+        ),
+        (
+            // The Petal makes {W}, so the Caves' own {W} costs no life.
+            &[
+                record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; life 0=1; 0H Raise the Alarm; 0B Caves of Koilos; 0B Lotus Petal",
+            "cast 0",
+            "chk life 0=1",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -506,7 +524,7 @@ fn payment_advice_pays_what_it_names() {
     };
     for (other, kept) in [("Forest", 2), ("Mana Confluence", 1)] {
         let mut g = setup(
-            &[record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29")],
+            &[confluence],
             &format!("any; 0H Grizzly Bears; 0B Llanowar Elves; 0B {other}; 0B Mana Confluence"),
         );
         exec(&mut g, "cast 0");
@@ -530,6 +548,14 @@ fn payment_advice_pays_what_it_names() {
         let staged = mtg_core::staged_payment(decision, &hand, &advised, &taps).unwrap();
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
+    }
+    // CR 119.4, 704.5a: sources that cost the last life, or more, are the
+    // seat's to pick.
+    for life in [1, 2] {
+        let board = format!("any; life 0={life}; 0H Grizzly Bears; 0B Mana Confluence*2");
+        let mut g = setup(&[confluence], &board);
+        exec(&mut g, "cast 0; req");
+        assert_no_advice(&g, PlayerId(0));
     }
     let mut g = setup(
         &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
