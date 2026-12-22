@@ -90,7 +90,8 @@ format-1 sessions migrate or restart explicitly, never misread).
    priority after payment. Confirm losing floating mana by default. Scry, surveil,
    library orders, Brainstorm's put-back, inspected sets and picks among cards in
    a library, graveyard or exile under 5 cards (a
-   live look counts every card it shows, dimming those not on offer), in
+   live look counts every card it shows, dimming those not on offer, and
+   waits to be answered even with none on offer), in
    both clients (playtester Look, Scry, Surveil), open `CenterStage` over the
    blurred table: View table or Esc hides the stage with its draft kept, one
    card submits from the bar, more than 3 rows (or 3 too wide) pick from a menu. Core's

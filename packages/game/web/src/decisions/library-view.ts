@@ -97,7 +97,7 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   if (emptyLook(request) && request.shape.shape === 'pick') {
     const seen = looked(), slots = request.shape.slots, draft = (): TableDraft => slots.map(() => []);
     if (!seen.length || seen.length >= STAGE_PICKS) return null;
-    return { mode: 'choose', label: 'Cards you looked at', stage: CARDS, ids: seen, off: new Set(seen), max: 0, draft, progress: () => tableProgress(request, draft()) };
+    return { mode: 'choose', label: 'Cards you looked at', stage: CARDS, ids: seen, off: new Set(seen), max: 0, draft, progress: () => null };
   }
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
   if (!handles.length || handles.some((h) => h === null)) return null;
