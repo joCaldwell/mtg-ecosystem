@@ -110,6 +110,16 @@ pub enum VisibleDestructionBy {
     },
 }
 
+/// How a permanent changed face in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibleFaceChange {
+    /// CR 708.8: turned face up.
+    TurnedFaceUp,
+    /// CR 701.27a: shows its other printed face.
+    Transformed,
+}
+
 /// CR 700.3: each seat sees the size, only seats shown the pool see oracle ids.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -323,6 +333,13 @@ pub enum VisibleTableEvent {
         object: ObjectHandle,
         previous: PlayerId,
         controller: PlayerId,
+    },
+    /// CR 708.8, 701.27a: a permanent turned face up or transformed, before
+    /// anything put on it as it did (CR 702.37b). Handle only: the view names
+    /// the face it shows now.
+    FaceChanged {
+        object: ObjectHandle,
+        change: VisibleFaceChange,
     },
     /// CR 702.26b, 702.26g: permanents that phased out together in place,
     /// attachments included. Handles only: a face-down one stays unnamed.
