@@ -113,5 +113,6 @@ pub use mtg_view::{
 };
 pub use mtg_view::{Declare, DeclareRow, declare};
 pub use mtg_view::{
-    ManaAmount, PaymentAnchor, PaymentProgress, PlannedMana, StagedPayment, TapPick, staged_payment,
+    MadeMana, ManaAmount, PaymentAnchor, PaymentProgress, PlannedMana, StagedPayment, TapPick,
+    staged_payment,
 };

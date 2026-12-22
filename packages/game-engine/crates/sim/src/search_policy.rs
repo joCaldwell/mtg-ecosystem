@@ -1,5 +1,6 @@
 //! Stateless rollout policy. Each call receives only the simulated chooser's
 //! current permitted observation and the immutable public catalog.
+use super::announced::{ability_program, spell_program};
 use super::search_candidates::{self, ActionPlan, TargetPlan};
 use mtg_contracts::{Catalog, Quantity, SpellProgram};
 use mtg_core::{
@@ -13,36 +14,33 @@ fn selected_program<'a>(
     observation: &Observation,
 ) -> Option<&'a SpellProgram> {
     let entry = observation.view.stack.last()?;
-    let program = if let Some(trigger) = &entry.triggered {
+    if let Some(trigger) = &entry.triggered {
         let mtg_core::VisibleTriggerAbility::Intrinsic { index } = &trigger.ability else {
             return None;
         };
-        &search_candidates::definition(catalog, trigger.oracle_id.as_deref()?)
+        let ability = search_candidates::definition(catalog, trigger.oracle_id.as_deref()?)
             .ok()?
             .triggered
-            .get(usize::try_from(*index).ok()?)?
-            .program
+            .get(usize::try_from(*index).ok()?)?;
+        ability_program(entry, &ability.program, ability.modal.as_ref())
     } else if let Some(ability) = &entry.ability {
         let ActivatedAbilityIdentity::Printed { index } = ability.ability else {
             return None;
         };
-        &search_candidates::definition(catalog, &ability.oracle_id)
+        let ability = search_candidates::definition(catalog, &ability.oracle_id)
             .ok()?
             .activated
-            .get(usize::try_from(index).ok()?)?
-            .program
+            .get(usize::try_from(index).ok()?)?;
+        ability_program(entry, &ability.program, ability.modal.as_ref())
     } else {
         let object = observation
             .view
             .objects
             .iter()
             .find(|o| Some(&o.handle) == entry.spell.as_ref())?;
-        search_candidates::definition(catalog, object.values_oracle_id())
-            .ok()?
-            .spell
-            .as_ref()?
-    };
-    Some(program)
+        let definition = search_candidates::definition(catalog, object.values_oracle_id()).ok()?;
+        spell_program(entry, definition)
+    }
 }
 pub fn initial_action(plan: &ActionPlan) -> Action<Viewer> {
     match plan {
