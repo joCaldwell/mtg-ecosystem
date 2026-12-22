@@ -154,9 +154,9 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
     {adjust && <button type="button" className={styles.step} aria-label={`Remove one: ${badge.label}`} tabIndex={focusable ? 0 : -1}
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
-    <span className={styles.badgeBody} title={badge.label}>
+    <span className={styles.badgeBody} title={spokenMana(badge.label)}>
       {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
-      {badge.short && <span className={styles.badgeShort}>{badge.short}{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
+      {badge.short && <span className={styles.badgeShort}><PlayManaText text={badge.short} />{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
       {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
       {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
     </span>
