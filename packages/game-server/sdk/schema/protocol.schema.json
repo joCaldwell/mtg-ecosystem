@@ -4522,6 +4522,17 @@
             "null"
           ]
         },
+        "fate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VisiblePickFate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 608.2c-d: what this choice's own action does to the picks; absent\nwhen not known. A later instruction may still read the picks, so a\nclient may highlight and order by it, never forbid a pick. It is what\nthe card instructs, before replacements and \"can't\" effects (stun\ncounters, indestructible)."
+        },
         "instruction": {
           "anyOf": [
             {
@@ -13484,10 +13495,14 @@
       "type": "object"
     },
     "VisiblePickFate": {
-      "description": "CR 101.4c, 400.2: public fate of an announced pick.",
+      "description": "What happens to a pick: another player's announced one (CR 101.4c, 400.2:\nonly `kept` or `sacrificed`), or one this seat is asked for (CR 608.2c-d:\nnever `sacrificed`).",
       "enum": [
         "kept",
-        "sacrificed"
+        "sacrificed",
+        "untapped",
+        "tapped",
+        "destroyed",
+        "proliferated"
       ],
       "type": "string"
     },
