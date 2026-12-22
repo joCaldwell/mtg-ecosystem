@@ -7334,7 +7334,7 @@
               "type": "null"
             }
           ],
-          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is. Absent when a pick can't pay the\npart it was picked for."
+          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is. Absent when a pick can't pay the\npart it was picked for, or when they surely leave too few untapped\npermanents for a cost that taps ones the seat chooses."
         },
         "token": {
           "type": "string"
