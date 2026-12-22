@@ -1019,8 +1019,7 @@ impl Walk<'_, '_> {
         // CR 205.1a-b, 205.3d: creature subtypes belong to an animation or
         // to an announced creature ("becomes a blue Frog").
         let both_stats = matches!(base, Some((Some(_), Some(_))));
-        let crew =
-            printed_stats && animation == Some(true) && subtypes.is_none() && base.is_none();
+        let crew = printed_stats && animation == Some(true) && subtypes.is_none() && base.is_none();
         if (subtypes.is_some() && animation.is_none() && !creature_target)
             || (animation.is_some() && !both_stats && !crew)
             // One effect's grants and its ability loss apply together in

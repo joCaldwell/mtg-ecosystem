@@ -184,9 +184,9 @@ fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
             && r.times_each_turn.is_none_or(|n| n >= 2)
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
             && (source || r.each_turn_limit().is_none())
-            && r.condition.as_ref().is_none_or(|c| {
-                kir::check_cond(kir::CondSite::Activation { source }, c).is_ok()
-            })
+            && r.condition
+                .as_ref()
+                .is_none_or(|c| kir::check_cond(kir::CondSite::Activation { source }, c).is_ok())
     })
 }
 

@@ -229,9 +229,10 @@ impl PermanentFilter {
 
     /// CR 301.7: every permanent the filter admits is a Vehicle.
     pub(crate) fn requires_vehicle(&self) -> bool {
-        self.predicate.iter().flat_map(|p| &p.0).any(
-            |atom| matches!(atom, kir::Atom::Subtype { subtype } if subtype == "Vehicle"),
-        )
+        self.predicate
+            .iter()
+            .flat_map(|p| &p.0)
+            .any(|atom| matches!(atom, kir::Atom::Subtype { subtype } if subtype == "Vehicle"))
     }
 
     pub(crate) fn is_unqualified_creature(&self) -> bool {

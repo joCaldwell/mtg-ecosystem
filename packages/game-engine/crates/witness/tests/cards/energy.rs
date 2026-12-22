@@ -3,6 +3,7 @@ use mtg_witness::{record, run_cases};
 
 const WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
 const SCURRY: &str = record!("ff24d18d-9c5d-4ffe-846f-a8d568b32724");
+const ERA: &str = record!("355603d1-f62d-407a-8fa9-74e7dca8ecf9");
 const HUB: &str = record!("61c89b11-65c9-4fda-bbcd-d84de25df801");
 
 #[test]
@@ -39,6 +40,20 @@ fn energy_payments() {
             "any; 0H Scurry of Gremlins; 0B Grizzly Bears; 0B Mountain*2; 0B Plains*2",
             "play 0 pay=2..=5; settle",
             "tok 0=2; energy 0=3",
+        ),
+        (
+            "Era pays six energy and itself",
+            &[SCURRY, ERA],
+            "any; 0B Era of Innovation; 0H Scurry of Gremlins; 0B Grizzly Bears*4; 0B Mountain*2; 0B Plains*2",
+            "play 1 pay=6..=9; settle; chk energy 0=6; act 0; req; chk zone 0=G0; recover; settle",
+            "energy 0=0; hand 0=3",
+        ),
+        (
+            "Era stays with five energy",
+            &[SCURRY, ERA],
+            "any; 0B Era of Innovation; 0H Scurry of Gremlins; 0B Grizzly Bears*3; 0B Mountain*2; 0B Plains*2",
+            "play 1 pay=5..=8; settle",
+            "energy 0=5; can_act 0=n",
         ),
         (
             "Caress gives poison to the player who drew and lost life",
