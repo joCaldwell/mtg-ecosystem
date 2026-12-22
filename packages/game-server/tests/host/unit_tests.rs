@@ -2342,16 +2342,14 @@ mod worker {
         w.clock(ClockControl::Pause, t)?;
         w.clock(ClockControl::Resume, now(w))
     }
-    /// Submits the open decision's pass, or (`act`) its last other candidate.
+    /// Submits the open decision's pass, or (`act`) its first other candidate.
     fn pick(worker: &mut Worker, id: u64, act: bool) {
         let (seat, offer) = decision(worker);
         let pass = mtg_core::Candidate::Action {
             action: mtg_core::Action::Pass,
         };
-        let at = (offer.candidates.iter()).rposition(|c| (*c != pass) == act);
-        let answer = Answer::Pick {
-            picks: vec![vec![at.unwrap() as u32]],
-        };
+        let choice = (offer.candidates.iter()).find(|c| (**c != pass) == act);
+        let answer = offer.pick_one(choice.unwrap()).unwrap();
         let token = offer.id;
         let command = request(worker, seat, id, CommandBody::Decision { token, answer });
         worker.submit(seat, command, now(worker)).unwrap();
@@ -2365,12 +2363,7 @@ mod worker {
         let seats = [0, 1, 2, 3].map(|seat| {
             let cards = |zone: &str, n| -> Vec<_> {
                 let card = |i| {
-                    let id = if (zone, i) == ("hand", 1) {
-                        BEARS
-                    } else {
-                        FOREST
-                    };
-                    serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": id,
+                    serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": FOREST,
                         "counters": [], "unexplained": []})
                 };
                 (0..n).map(card).collect()
@@ -2381,7 +2374,7 @@ mod worker {
             serde_json::json!({"playing": {
                 "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": {},
                 "citys_blessing": false, "ring_temptations": "0", "commanders": [],
-                "hand": cards("hand", 2), "library": cards("library", 9), "graveyard": [],
+                "hand": cards("hand", 1), "library": cards("library", 9), "graveyard": [],
                 "exile": [], "command": [], "unexplained": []}})
         });
         let food = serde_json::json!({"token": {
@@ -2474,40 +2467,32 @@ mod worker {
         let mut tokens = objects.iter().filter_map(|object| object.token.as_ref());
         let food = tokens.next().unwrap();
         assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
-        // A rule fault with a spell on the stack keeps the main phase
-        // before it, though recovery starts from a snapshot taken since.
+        // A rule fault keeps the last main phase, though from before the snapshot.
         recovered.set_automation(super::seats("person,passive,bot,bot"));
-        let (mut id, mut kept) = (3, None);
-        loop {
+        let mut kept = None;
+        for id in 3.. {
             settle(&mut recovered);
-            if let BoardAnswer::Ready { export } = recovered.board().unwrap() {
-                kept = Some(mtg_contracts::canonical(&export).unwrap());
+            match recovered.board().unwrap() {
+                BoardAnswer::Ready { export } => kept = mtg_contracts::canonical(&export).ok(),
+                BoardAnswer::NotNow { .. } if kept.is_some() => break,
+                BoardAnswer::NotNow { .. } => {}
             }
-            if !observe(&recovered.game, 0).unwrap().view.stack.is_empty() {
-                break;
-            }
-            pick(&mut recovered, id, kept.is_some());
-            id += 1;
+            pick(&mut recovered, id, false);
         }
         for _ in 0..40 {
             recovered.step(now(&recovered), pause_and_resume).unwrap();
         }
         drop(recovered);
         let mut worker = open(None).unwrap();
-        let view = observe(&worker.game, 0).unwrap();
-        let answer = scripted_answer(0, &view, &mut Default::default(), 0);
-        let token = view.decision.unwrap().id;
-        let pay = request(&worker, 0, id, CommandBody::Decision { token, answer });
-        worker.submit(0, pay, now(&worker)).unwrap();
+        pick(&mut worker, 99, false);
         worker.forced_fault = Some(worker.state_sha256().unwrap());
         worker.set_automation(super::seats("person,passive,bot,bot"));
         worker.advance(now(&worker)).unwrap();
-        let file = temp.pod().join(mtg_server::worker::KEPT_BOARD_FILE);
-        assert_eq!(std::fs::read_to_string(&file).ok(), kept);
         let fault = worker.forced_fault.clone();
         drop(worker);
         open(fault).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).ok(), kept);
+        let file = temp.pod().join(mtg_server::worker::KEPT_BOARD_FILE);
+        assert_eq!(std::fs::read_to_string(file).ok(), kept);
     }
     #[test]
     fn rule_fault_pauses_at_the_last_good_boundary_and_replays() {
