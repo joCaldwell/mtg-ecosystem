@@ -840,6 +840,9 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
+        record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+        record!("72e8d67a-41e6-4074-bcbd-b54ead995237"),
+        record!(witness_only "7c699180-d18e-4599-acd1-27b951d82136"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -849,6 +852,11 @@ fn mana_hints_match_the_payment_that_follows() {
     let turned = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}; 0B Forest");
     let zealot = "0H Ash Zealot; 0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
     let down = "cast_down 0; pay 1..=3; settle_stack";
+    let grown = "cast 1; t 2; pay 3; settle_stack";
+    let bloom = "0H Mana Bloom; 0B Forest*4";
+    let bloomed = "cast 1; x 2; pay 2..=4; settle_stack; chk ctr 1:charge=2";
+    let prism = "0H Pentad Prism; 0B Forest*2; 0B Island";
+    let charged = "cast 1; pay 2,4; settle_stack; chk ctr 1:charge=2";
     for (board, steps, take, short) in [
         (&*suns, "", "cast 0", true),
         (&regent, "", "cast 0", false),
@@ -917,6 +925,51 @@ fn mana_hints_match_the_payment_that_follows() {
             "",
             "cast 0",
             false,
+        ),
+        // CR 605.1b, 106.12a: Wild Growth adds to its land's tap, in green.
+        (
+            "0H Coiling Oracle; 0H Wild Growth; 0B Forest*2",
+            grown,
+            "cast 0",
+            true,
+        ),
+        (
+            "0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
+            grown,
+            "cast 0",
+            false,
+        ),
+        // CR 602.5b: Mana Bloom has two counters but adds one mana a turn.
+        (
+            &format!("0H Grizzly Bears; {bloom}"),
+            bloomed,
+            "cast 0",
+            false,
+        ),
+        (
+            &format!("0H Sweltering Suns; {bloom}"),
+            bloomed,
+            "cast 0",
+            true,
+        ),
+        (
+            &format!("0H Grizzly Bears; {bloom}"),
+            &format!("{bloomed}; mana 1; col R; to PostcombatMain"),
+            "cast 0",
+            true,
+        ),
+        // CR 122.1: Pentad Prism adds one mana for each counter left.
+        (
+            &format!("0H Sweltering Suns; {prism}"),
+            charged,
+            "cast 0",
+            false,
+        ),
+        (
+            &format!("0H Thunderbreak Regent; {prism}"),
+            charged,
+            "cast 0",
+            true,
         ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
