@@ -1211,7 +1211,9 @@ fn possible_ability_loss<'a>(
         }
     }
     let mut unknown_scanned_controllers = [false; 4];
-    for holder in board().filter(|object| !object.face_down) {
+    // A token whose recipe has no static ability removes nothing, and its
+    // unknown source must not bring in the match's other cards.
+    for holder in board().filter(|object| !no_mana_text(object)) {
         let rows = object_rows(catalog, holder);
         // Without a face proof, keep every checked possibility.
         let roots = if rows.is_some() {
@@ -1333,6 +1335,12 @@ fn possible_ability_loss<'a>(
         }
     }
     loss
+}
+
+/// CR 111.3, 708.2: whether an object's printed rows can't affect production.
+/// Its grants still can, whatever a token's recipe says.
+fn no_mana_text(object: &VisibleObject) -> bool {
+    object.face_down || object.token.as_ref().is_some_and(|token| token.mana_quiet)
 }
 
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.

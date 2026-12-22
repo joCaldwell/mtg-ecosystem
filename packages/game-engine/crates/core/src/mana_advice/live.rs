@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     AbilityRows, Planner, PossibleAbilityLoss, Source, Work, active_face, definition_faces,
-    departure_stable, granted_ability, object_rows, possible_ability_loss,
+    departure_stable, granted_ability, no_mana_text, object_rows, possible_ability_loss,
 };
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
@@ -1028,12 +1028,6 @@ fn mana_factor(effect: &StaticEffect) -> Option<&Quantity> {
         } => Some(factor),
         _ => None,
     }
-}
-
-/// CR 111.3, 708.2: whether an object's printed rows can't affect production.
-/// Its grants still can, whatever a token's recipe says.
-fn no_mana_text(object: &VisibleObject) -> bool {
-    object.face_down || object.token.as_ref().is_some_and(|token| token.mana_quiet)
 }
 
 /// CR 114.3-114.4: the abilities each emblem may have: those of every emblem

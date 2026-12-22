@@ -402,9 +402,14 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
-            &[record!("a3a8a044-283d-443e-bc40-c2f826d70c22")][..],
-            "any; 0H Grizzly Bears; 0B Forest; 0B Mana Reflection",
-            "cast 0",
+            // Song of the Dryads is in a deck, not on the board.
+            &[
+                record!("a3a8a044-283d-443e-bc40-c2f826d70c22"),
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!("7c3944fa-7c86-4979-85a9-86196aa94594"),
+            ][..],
+            "any; 0H Raise the Alarm; 0H Grizzly Bears; 0B Plains; 0B Forest; 0B Mana Reflection",
+            "play 0 pay=2; chk tok 0=2; cast 1",
             "",
         ),
         (
