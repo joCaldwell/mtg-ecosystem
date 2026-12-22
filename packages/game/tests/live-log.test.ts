@@ -495,6 +495,10 @@ test('triggers about different players or creatures read apart, each naming what
   const attacked = (handle: string, object: string) => spell('', 0, { ...about(handle, 1), event_reads: [{ kind: 'object', label: 'Attacked', object, role: 'attacked' }] });
   const [d, e] = steps(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b1', 'bear', field)], stack: [attacked('t3', 'b1'), attacked('t4', 'gone')] }));
   assert.deepEqual(lines(read(d!.observation.view as View, e!.observation.view as View)), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered']);
+  // CR 707.2, 113.7a: Bear died as a copy of Alpha; the card it became is its own, not another object.
+  const died = { ...attacked('t5', 'b2'), event_reads: [{ kind: 'object' as const, label: 'Became', object: 'b2', role: 'zone_change_successor' }] };
+  const trigger = { ...died, triggered: { ...died.triggered!, source: { announced: 'b1', current: null } } };
+  assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field, 0, { copied_oracle_id: 'alpha', names: ['Alpha'] })] }), view({ objects: [card('b2', 'bear', yard())], stack: [trigger] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered']);
 });
 
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {
