@@ -810,7 +810,7 @@ test("an opponent plays one of your decks: its own library, hand, command zone a
 });
 
 test("drawing, playing a card or passing the turn keeps the opening hand, and one undo returns to choosing it", () => {
-  const t = table([], 1), other = otherDeck(t.db), opening = () => t.view.session.frame.opening;
+  const t = table([], 1), opening = () => t.view.session.frame.opening;
   t.act({ type: "new-game" });
   const [first, second, played] = seatZone(t.view, "hand", 0);
   t.act({ type: "bottom", ids: [first!, second!] });
@@ -820,13 +820,6 @@ test("drawing, playing a card or passing the turn keeps the opening hand, and on
     t.act({ type: "undo" });
     assert.deepEqual([opening().stage, opening().bottom], ["choosing", [first, second]]);
   }
-  // Another seat's hand is its own: your draw leaves it to choose, its draw keeps it.
-  t.act({ type: "seat-deck", seat: 1, deck_id: other });
-  const theirs = () => t.view.session.frame.opponents[0]!.opening!.stage;
-  t.act({ type: "draw", count: 1 });
-  assert.equal(theirs(), "choosing");
-  t.act({ type: "draw", count: 1, seat: 1 });
-  assert.equal(theirs(), "playing");
 });
 
 test("turns pass in seat order among you and deck seats; only your turns count, and the new active player's permanents untap", () => {

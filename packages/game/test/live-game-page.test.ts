@@ -160,15 +160,12 @@ test("a new game its server is not ready for opens by itself; a server that keep
   Object.assign(waiting.game, { pause: "native_unavailable", absent_since: 1 });
   try {
     r.reads[0]!.resolve(waiting); r.grants[0]!.reject(new r.ApiError(503)); await flush();
-    const shell = elements(r.render()).find(node => node.type === "LiveTableShell");
-    assert.equal(shell?.props.status, "Waiting for the game server");
-    r.nextPoll(); r.reads[1]!.resolve(r.status("active")); await flush();
-    for (let ask = 1; ask < 12; ask++) {
-      r.grants[ask]!.reject(new r.ApiError(503)); await flush();
+    assert.equal(elements(r.render()).find(node => node.type === "LiveTableShell")?.props.status, "Waiting for the game server");
+    for (let ask = 1; ask <= 12; ask++) {
       assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), false);
-      r.nextPoll(); r.reads[ask + 1]!.resolve(r.status("active")); await flush();
+      r.nextPoll(); r.reads[ask]!.resolve(r.status("active")); await flush();
+      r.grants[ask]!.reject(new r.ApiError(503)); await flush();
     }
-    r.grants[12]!.reject(new r.ApiError(503)); await flush();
     assert.match(text(r.render()), /game server isn’t answering/);
   } finally { r.stop(); }
 });

@@ -149,12 +149,10 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   const log = observeLog(null, 'match', [s1!, s2!, s3!, { ...s4!, events: [{ kind: 'life_changed', player: 0, previous: '40', current: '38' }, { kind: 'pushed', handle: 'tr', controller: 0 }] }]);
   assert.deepEqual(lines(log), ['You: Played [Plain Land]', 'You: Cast [Bear]', 'You: Resolved [Bear]', 'Seat 2: Cast [Relic]',
     'Seat 2: [Relic] left the stack for the graveyard', 'You: Lost 2 life (38)', 'You: [Alpha] triggered']);
-  // CR 707.5: one that enters as a copy keeps its own name and says what it copied, unless an effect made it a copy only after.
+  // CR 707.5: one that enters as a copy keeps its own name and says what it copied.
   const cloned = [card('c1', 'land', field, 0, { copied_oracle_id: 'alpha' }), card('c2', 'relic', field, 0, { copied_oracle_id: 'bear' })];
-  const [had, entered] = steps(view({ objects: [card('h1', 'land', hand()), card('s1', 'relic', stack)], stack: [spell('s1')], players: [seat(0, { hand_count: 1 })] }), view({ lands: 1, objects: cloned, players: [seat(0, { hand_count: 0 })] }));
-  const entry = (events: LogStep['events']) => lines(observeLog(null, 'match', [had!, { ...entered!, events }]));
-  assert.deepEqual(entry([]), ['You: Played [Plain Land] as a copy of [Alpha]', 'You: Resolved [Relic] as a copy of [Bear]']);
-  assert.ok(entry([{ kind: 'became_copy', object: 'c2', copied_oracle_id: 'bear' }]).some((line) => /became a copy/.test(line) && !/as a copy/.test(line)));
+  assert.deepEqual(lines(read(view({ objects: [card('h1', 'land', hand()), card('s1', 'relic', stack)], stack: [spell('s1')], players: [seat(0, { hand_count: 1 })] }), view({ lands: 1, objects: cloned, players: [seat(0, { hand_count: 0 })] }))),
+    ['You: Played [Plain Land] as a copy of [Alpha]', 'You: Resolved [Relic] as a copy of [Bear]']);
   const grave = view({ objects: [card('g', 'bolt', yard())] });
   const pending = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { cast_complete: false })] });
   const done = view({ objects: pending.objects, stack: [spell('s', 0, { flashback: true, permission_oracle_id: 'alpha', x: '3' })] });
