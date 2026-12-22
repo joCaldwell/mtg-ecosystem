@@ -1163,6 +1163,18 @@ impl Worker {
     pub fn read_descriptor(&self) -> Result<crate::store::ReadDescriptor, String> {
         self.store.read_descriptor()
     }
+    /// The game as a board. It shows every hidden card, so only a match that
+    /// began from a board and has one human seat gives it.
+    pub fn board(&self) -> Result<crate::protocol::BoardAnswer, String> {
+        let people = self.automated_seats.iter().filter(|bot| !**bot).count();
+        if self.profile != mtg_core::BOARD_PROFILE || people != 1 {
+            return Err("not one person's board match".into());
+        }
+        Ok(match mtg_core::export_board(&self.game)? {
+            Ok(export) => crate::protocol::BoardAnswer::Ready { export },
+            Err(reason) => crate::protocol::BoardAnswer::NotNow { reason },
+        })
+    }
     pub fn command_execution(
         &self,
         seat: u8,

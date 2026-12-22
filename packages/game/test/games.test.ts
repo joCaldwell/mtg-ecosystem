@@ -27,6 +27,7 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
     identity, lifecycle_qualified: true,
     async admit(decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
+    async board() { throw new Error("no board"); },
     async ensure(game) { ensured.push(game); matches.add(game.id); await ensureHook?.(); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -120,6 +121,7 @@ test("a board starts a game once nothing in it is refused, and its host keeps it
     sent.length = 0; f.setStatus({ consumers: ["running", "running", "running"] });
     const game = (await launch()).game!;
     assert.deepEqual([game.state, game.bots, game.deck.deck_id], ["paused", null, f.id]);
+    await assert.rejects(f.coordinator.board(agent("owner-agent"), game.id), { status: 403 });
     await assert.rejects(f.coordinator.launchBoard(OWNER, { ...board, turn: 2 } as BoardStart, opponents, f.id, key), { status: 409 });
     await assert.rejects(f.coordinator.launchBoard(OWNER, board, ["bot", "bot", "bot"], f.id, key), { status: 409 });
     // The host never answered, so a restarted site still has the board to send.
