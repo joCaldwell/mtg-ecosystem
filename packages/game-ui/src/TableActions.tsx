@@ -62,7 +62,8 @@ export function TableActionFind({ label, value, count, start, onChange }: {
     if (!start) return;
     // The bar is hidden while it measures itself; the next frame shows it.
     const frame = requestAnimationFrame(() => {
-      if (!document.querySelector('dialog[open]') && !document.activeElement?.closest('input, textarea, [contenteditable]')) field.current?.focus({ preventScroll: true });
+      const page = field.current?.ownerDocument;
+      if (page && !page.querySelector('dialog[open]') && !page.activeElement?.closest('input, textarea, [contenteditable]')) field.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [start]);
