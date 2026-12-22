@@ -1,7 +1,7 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import type { PlayAdapter, PlayCard, PlayMenuItem, PlayMenuTarget, PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, playOffers, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { cardOffers, pileTablePicks, playOffers, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
@@ -77,11 +77,27 @@ export function useLiveAdapter({
       return c?.candidate === 'action' && c.action.action === 'unlock_door' && c.action.permanent === id && c.action.half === (half ? 'right' : 'left');
     }) : undefined;
 
+  // A pile of cards the pick can take several of: one, all it can still take, or a count asked for.
+  const pileItems = ({ id, group, zone }: PlayMenuTarget): PlayMenuItem[] => {
+    if (!current || !asked || !pick || zone !== 'battlefield' || payment.running || payment.sources) return [];
+    const picks = pileTablePicks(asked, state.picks, group, offered), first = offered(id)[0];
+    if (picks.length < 2 || !first) return [];
+    // Core's word for the action; without one the option's verb is its name.
+    const verb = first.verb === first.label ? 'Choose' : first.verb;
+    return [
+      { id: 'pile:1', label: `${verb} 1`, onSelect: () => draftStep({ picks: picks[0]!.picks, focus: null, armed: null }) },
+      { id: 'pile:all', label: `${verb} ${picks.length}`, onSelect: () => draftStep({ picks: picks.at(-1)!.picks, focus: null, armed: null }) },
+      ...(picks.length > 2 ? [{ id: 'pile:count', label: 'Choose how many…', onSelect: () => form.setSplitting({ ids: picks.map((copy) => copy.id).reverse(), at: id, verb, identity }) }] : []),
+    ];
+  };
+
   return useMemo((): PlayAdapter => ({
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
-    menu: ({ id, ids, group }) => {
+    offerMenu: pileItems,
+    menu: (target) => {
+      const { id, ids, group } = target;
       // Right-click lists what core offers on the card, as its hover list
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
@@ -93,6 +109,8 @@ export function useLiveAdapter({
           ...((held) => held && !payment.tapReserved.has(id) ? [{ id: 'untap', label: `Undo ${payment.alternative ?? 'tap'}`, onSelect: () => payment.tapFor(held) }] : [])(group.find((g) => payment.tapReserved.has(g))),
         ] : [];
         if (!current || !pick || !asked) return [];
+        const pile = pileItems(target);
+        if (pile.length) return pile;
         const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
         return [...here.map((option): PlayMenuItem => {
           const picked = state.picks[option.slot]?.includes(option.index) ?? false;
@@ -145,7 +163,7 @@ export function useLiveAdapter({
       if (handle !== undefined) {
         // A stack of several that may attack there asks how many.
         const ready = attacking && handle && place.stack ? ids.filter((id) => dropPairs([id], handle) !== null) : [];
-        if (ready.length > 1) { form.setSplitting({ ids: ready, seat: handle!, identity }); return; }
+        if (ready.length > 1) { form.setSplitting({ ids: ready, at: handle!, identity }); return; }
         setPairs(dropPairs(ids, handle));
         return;
       }

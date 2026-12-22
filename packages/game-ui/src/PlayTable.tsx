@@ -118,11 +118,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     root, model, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
   });
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
-    if (!actable(target.id) || !target.ids.every(actable) || !adapter.menu(target).length) return;
+    if (!adapter.menu(target).length) return;
     if (!element.hasAttribute('data-play-card')) { setMenu({ target, x, y, element }); return; }
     const box = element.getBoundingClientRect();
     setMenu({ target, x: box.right + 6, y: Math.max(box.top, Math.min(y, box.bottom - 24)), element, beside: { left: box.left - 6, right: box.right + 6 } });
-  }, [actable, adapter]);
+  }, [adapter]);
   const openPileMenu = useCallback((id: string, x: number, y: number, element: HTMLElement) => {
     if (!adapter.pileMenu?.(id).length) return;
     setMenu({ target: { id, ids: [], group: [], zone: id }, x, y, element, pile: id });
