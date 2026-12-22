@@ -77,7 +77,11 @@ fn rooms() {
         ),
         (
             "Copy Enchantment enters as a Room with both doors locked",
-            &[cards[0], cards[1], record!("87bc0b1f-49ef-4c06-9049-2c148b467882")],
+            &[
+                cards[0],
+                cards[1],
+                record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
+            ],
             "any; 0B Glassworks; 0H Copy Enchantment; 1B Yoked Ox; 0B Island*3; 0B Mountain*3; life 1=20",
             "play 1 pay=3,4,5 prio; choice; pickc 0; settle; chk zone 2=B; unlock_left 1; pay 6,7,8; to_choice; t 2; settle; chk zone 2=G1; to End; settle",
             "life 1=20; zone 1=B",
