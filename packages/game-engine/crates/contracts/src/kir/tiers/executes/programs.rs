@@ -71,7 +71,13 @@ fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
                 return cell("program", "delayed_capture_requires_preceding_move");
             }
         }
-        if *offset + 1 != p.instructions.len()
+        // CR 603.7a: what the same words make last ("If it would leave the
+        // battlefield, exile it instead") may be printed after the trigger.
+        let only_lasting_after = p.instructions[*offset + 1..].iter().all(|i| {
+            i.source_block() == *source_block
+                && matches!(i.verb(), Some(kir::Verb::InstallReplacement { .. }))
+        });
+        if !only_lasting_after
             || body
                 .instructions
                 .iter()
@@ -237,9 +243,11 @@ pub(super) fn validate_program(
     }
     validate_resolution_followups(p)?;
     let mut used = BTreeSet::new();
-    for Instruction::Kernel { node, source_block } in &p.instructions {
+    let mut names = kir::Names::default();
+    for (index, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate() {
+        let last = index + 1 == p.instructions.len();
         used.extend(
-            kir::check(node, &env)
+            kir::check_next(node, &env, &mut names, last)
                 .map_err(|error| error.at_source_block(*source_block))?
                 .target_slots,
         );
@@ -366,20 +374,20 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
         // them (both fighters, or a damage source and its recipient). Only
         // spells admit general joint actions; a trigger retains its existing
         // two-fighter limit (CR 701.14b).
-        let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
+        let joint = !ability || matches!(node.verb(), Some(kir::Verb::Fight { .. }));
         slots.is_empty()
-            || matches!(node, kir::Node::Do(_))
+            || node.verb().is_some()
                 && (slots.len() == 1
                     || joint && slots.iter().all(|&slot| kir::requires_target(node, slot)))
     };
-    match node {
+    match node.unnamed() {
         kir::Node::Seq(steps) => steps.iter().all(action),
         // CR 118.12a: a payment can be skipped only for a single required
         // target.
         kir::Node::UnlessPays { node: acted, .. } => {
             let slots = kir::target_slots(node);
             slots.is_empty()
-                || matches!(**acted, kir::Node::Do(_))
+                || acted.verb().is_some()
                     && slots.len() == 1
                     && slots.iter().all(|&slot| kir::needs_target(node, slot))
         }

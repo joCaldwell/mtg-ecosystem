@@ -36,6 +36,7 @@ mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
+pub(crate) mod names;
 mod opening_hand;
 mod printed;
 mod printed_alternative;

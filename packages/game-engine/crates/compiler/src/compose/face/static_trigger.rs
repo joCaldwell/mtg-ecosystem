@@ -228,6 +228,7 @@ pub(super) fn lower_triggered_block(
             control::admitted(
                 &peeled,
                 &ability.program.instructions,
+                0,
                 &control_env(
                     Context::Triggered,
                     ability.functioning_zone,

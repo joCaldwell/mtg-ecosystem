@@ -44,8 +44,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, e: &ast::EffectAttach) -> Result<Instru
 fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::Node, Failure> {
     Ok(match card_result::step_result(cx, host)? {
         Some((
-            SetExpr::Pool {
-                pool: Ref::StepResult { step, .. },
+            SetExpr::Past {
+                of: kir::Past::Kept { id },
+                reached: None,
+                ..
             },
             _,
         )) if matches!(
@@ -53,11 +55,11 @@ fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::
             Some(Verb::CreateTokens { .. })
         ) =>
         {
-            attach_to_result(what, cx.vars.bind().id(), step)
+            attach_to_result(what, cx.vars.bind().id(), id)
         }
         Some(_) => return Err(step("attach", "host_result")),
-        None => match card_result::joined_token(cx, host)? {
-            Some(step) => attach_to_result(what, cx.vars.bind().id(), step),
+        None => match card_result::read_token(cx, host)? {
+            Some(id) => attach_to_result(what, cx.vars.bind().id(), id),
             None => kir::Node::Do(Verb::Attach {
                 what,
                 to: permanent(cx, host)?,
@@ -67,17 +69,13 @@ fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::
 }
 
 /// CR 301.5c, 603.3a: the Equipment's current controller chooses the
-/// host if a replacement multiplied the earlier step's token.
-pub(crate) fn attach_to_result(what: Ref, var: u32, step: u32) -> kir::Node {
+/// host if a replacement multiplied the token of the step named `id`.
+pub(crate) fn attach_to_result(what: Ref, var: u32, id: u32) -> kir::Node {
     kir::Node::Choose {
         var,
         chooser: kir::ChoiceBy::decision(PlayerExpr::ControllerOf { object: what }),
         domain: kir::ChoiceDomain::Objects {
-            set: SetExpr::LiveResult {
-                step,
-                zone: kir::ResultZone::Battlefield,
-                filter: kir::Pred::default(),
-            },
+            set: card_result::reached(id, kir::ZoneExpr::Battlefield),
             minimum: kir::Amount::fixed(1),
             maximum: kir::Amount::fixed(1),
         },

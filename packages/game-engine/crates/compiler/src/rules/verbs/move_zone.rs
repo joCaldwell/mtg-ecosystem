@@ -274,7 +274,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             if *controller != Some(ast::EffectMoveZoneController::Owner)
                 || !references::moved_result_owner(what)
                 || references::objects_result_instruction(what) != Some(producer as usize)
-                || card_result::movement_mention(what, kir::ResultZone::Exile).is_none()
+                || card_result::movement_mention(what, &kir::ZoneExpr::Exile).is_none()
             {
                 return Err(step("move-zone", "captured_entry_operand"));
             }

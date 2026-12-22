@@ -170,8 +170,14 @@ pub(super) fn try_lower_resolution_choice<'a>(
     else {
         return Ok(0);
     };
+    // The placement a choice's own step makes gets a name its readers use,
+    // which no other name of the body or the program repeats.
+    let vars = cx.vars;
+    let _names = vars.names.scope();
+    (vars.names).reserve(crate::compose::names::nodes(&cx.program.instructions));
+    let placement = vars.names.next();
     if let crate::operands::Chosen::Objects(objects) = &mut chosen {
-        objects.placed = objects.placed.filter(|_| first);
+        objects.placed = (first && places.is_some()).then_some(placement);
     }
     let objects = matches!(chosen, crate::operands::Chosen::Objects(_));
     // CR 122.6: what the choosers' own step puts on their permanents is
@@ -205,6 +211,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
             return Err(step("put-counters", "chooser"));
         }
         let Instruction::Kernel { node, .. } = lower_step(cx, next)?;
+        vars.names.reserve([&node]);
         body.push(node);
         Ok(())
     };
@@ -247,6 +254,14 @@ pub(super) fn try_lower_resolution_choice<'a>(
         return Err(step(verb, "unlowered"));
     }
     drop(scope);
+    let reads_placement = |node: &kir::Node| {
+        kir::past_reads(node)
+            .is_some_and(|reads| reads.contains(&kir::Past::Kept { id: placement }))
+    };
+    if body.iter().skip(1).any(reads_placement) {
+        let own = body.remove(0);
+        body.insert(0, own.keep(placement));
+    }
     let body = match <[kir::Node; 1]>::try_from(body) {
         Ok([node]) => node,
         Err(members) => kir::Node::Seq(members),

@@ -57,7 +57,7 @@ pub(crate) fn reads_linked_cards(node: &Node) -> bool {
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.
 pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
-    match node {
+    match node.unnamed() {
         Node::Do(_) => {
             let env = scan_env();
             let mut walk = Walk::scan(&env, None);
@@ -81,7 +81,7 @@ pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
 /// target: every action in it needs the object, and no payment is asked to
 /// prevent an action that can't happen.
 pub fn needs_target(node: &Node, slot: u32) -> bool {
-    match node {
+    match node.unnamed() {
         Node::UnlessPays { node, .. } => requires_target(node, slot),
         node => requires_target(node, slot),
     }
@@ -117,15 +117,23 @@ pub(crate) fn source_free_condition(condition: &Cond) -> bool {
         })
 }
 
-/// The steps a node reads by index (CR 608.2c, 118.12): step results, live,
-/// counted and moved results, and decisions, nested ones included. `None`
-/// when the scan could not inspect an operand, so a guard has no proof of
-/// what the node reads.
-pub fn step_reads(node: &Node) -> Option<BTreeSet<u32>> {
+/// What a node reads of what happened before it (CR 608.2c, 118.12):
+/// objects, players, numbers and decisions, nested reads included, but not
+/// the entries it saves itself. `None` when the scan could not inspect an
+/// operand, so a guard has no proof of what the node reads.
+pub fn past_reads(node: &Node) -> Option<BTreeSet<Past>> {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
     walk.node(node, false).ok()?;
-    Some(walk.step_reads)
+    let own = walk.names.given;
+    walk.past_reads
+        .retain(|of| of.kept_id().is_none_or(|id| !own.contains(&id)));
+    Some(walk.past_reads)
+}
+
+/// CR 608.2c: whether an instruction reads an entry an earlier one saved.
+pub fn reads_past(node: &Node) -> bool {
+    past_reads(node).is_some_and(|reads| reads.iter().any(|of| of.kept_id().is_some()))
 }
 
 /// The bound variables a node reads, nested ones included, whether or not
@@ -153,7 +161,8 @@ pub fn member_amount(var: u32, amount: &Amount) -> bool {
     let settled = |reference: &&Ref| {
         matches!(
             reference,
-            Ref::StepResult {
+            Ref::Past {
+                of: Past::Kept { .. },
                 role: StepRole::Objects,
                 ..
             }
@@ -284,7 +293,10 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
                 visit_verbs_in(otherwise, enter_triggers, visit);
             }
         }
-        Node::Optional { node, .. } | Node::UnlessPays { node, .. } | Node::IfPays { node, .. } => {
+        Node::Keep { node, .. }
+        | Node::Optional { node, .. }
+        | Node::UnlessPays { node, .. }
+        | Node::IfPays { node, .. } => {
             visit_verbs_in(node, enter_triggers, visit)
         }
         Node::Choose {

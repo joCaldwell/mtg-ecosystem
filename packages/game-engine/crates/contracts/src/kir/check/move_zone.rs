@@ -14,7 +14,7 @@ impl VerbDesc for MoveZone {
             return StepFacts::default();
         };
         StepFacts {
-            result_zone: move_result_zone(to),
+            reaches: move_result_zone(to),
             singleton_move: matches!(what, SetExpr::One { .. }),
         }
     }
@@ -254,8 +254,8 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } => Self::graveyard_card_filter(filter)?,
-                SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
+                SetExpr::Past {
+                    reached: Some(ZoneExpr::Exile),
                     ..
                 }
                 | SetExpr::LinkedExile { .. } => {}
@@ -688,8 +688,8 @@ impl Walk<'_, '_> {
             // CR 400.7h: finding the cast spell does not retire its stack
             // entry. Only the announced spell target path handles that move.
             (
-                SetExpr::LiveResult {
-                    zone: ResultZone::Battlefield | ResultZone::Exile,
+                SetExpr::Past {
+                    reached: Some(ZoneExpr::Battlefield | ZoneExpr::Exile),
                     ..
                 }
                 | SetExpr::Revealed { .. },
@@ -708,8 +708,8 @@ impl Walk<'_, '_> {
             // CR 401.4, 702.85a: so do the cards an earlier step exiled.
             (
                 SetExpr::Revealed { .. }
-                | SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
+                | SetExpr::Past {
+                    reached: Some(ZoneExpr::Exile),
                     ..
                 },
                 Destination::OwnerLibraryBottomRandom,
@@ -730,8 +730,8 @@ impl Walk<'_, '_> {
                 Ok(Tiers::EXECUTES)
             }
             (
-                SetExpr::LiveResult {
-                    zone: ResultZone::Exile,
+                SetExpr::Past {
+                    reached: Some(ZoneExpr::Exile),
                     ..
                 }
                 | SetExpr::Revealed { .. },
@@ -1075,8 +1075,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         }
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
+        | SetExpr::Past { .. }
         | SetExpr::Captured {}
         | SetExpr::EventMembers { .. }
         | SetExpr::DamageSources { .. }

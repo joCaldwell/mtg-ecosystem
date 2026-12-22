@@ -105,8 +105,7 @@ pub(in crate::kir) fn condition_set(set: &SetExpr) -> bool {
         SetExpr::One { object } => *object == Ref::Source,
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
+        | SetExpr::Past { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }

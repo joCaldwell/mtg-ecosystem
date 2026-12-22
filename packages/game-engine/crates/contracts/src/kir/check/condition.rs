@@ -183,15 +183,15 @@ impl Walk<'_, '_> {
                 self.amount(left)?;
                 self.amount(right)
             }
-            Cond::Exists { set } => self.set(set),
+            Cond::Exists { set } => self.tested_set(set),
             // CR 726.3: "you" or a domain; [`crate::kir::check_cond`] admits the
             // players, and the holder is read from the game state.
             Cond::Designated { players, .. } if self.scan => self.player(players),
             Cond::Designated { .. } => Ok(()),
-            // CR 118.12: [`crate::kir::check_cond`] asks the scope for the step.
-            Cond::Decision { step, .. } => {
+            // CR 118.12: [`crate::kir::check_cond`] asks the scope for the entry.
+            Cond::Past { of, .. } => {
                 if self.scan {
-                    self.step_reads.insert(*step);
+                    self.past_reads.insert(*of);
                 }
                 Ok(())
             }
@@ -295,17 +295,16 @@ impl ResolutionScope for Walk<'_, '_> {
                 | PlayerExpr::EachPlayer => true,
                 PlayerExpr::Is {
                     who:
-                        Ref::StepResult {
-                            step,
+                        Ref::Past {
+                            of: Past::Kept { id },
                             role: StepRole::Player,
+                            ..
                         },
                 } => {
                     walk.direct_sequence_member
                         && walk.player_group.is_none()
                         && walk
-                            .steps
-                            .get(*step as usize)
-                            .and_then(Option::as_ref)
+                            .producer(*id)
                             .is_some_and(|step| step.settled_group_movement)
                 }
                 PlayerExpr::OpponentsOf { player } => always_present(walk, player),
@@ -354,7 +353,7 @@ impl ResolutionScope for Walk<'_, '_> {
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             // Audited with its producing step by the operand pass.
-            SetExpr::Result { .. } => Ok(()),
+            SetExpr::Past { .. } => Ok(()),
             // CR 608.2c: a condition is read once, not per member, so no
             // member binds the candidate a move in its history names.
             SetExpr::Matching { filter, .. }
@@ -421,12 +420,12 @@ impl ResolutionScope for Walk<'_, '_> {
         }
     }
 
-    /// CR 118.12: an earlier sibling of the innermost sequence that records
-    /// its decision (`core` `kir::control`, `decide`).
-    fn decision(&self, step: u32) -> Result<bool, KirError> {
-        match self.decisions.get(step as usize) {
-            Some(Some(guarded)) => Ok(*guarded),
-            _ => scope("decision step does not precede its reader"),
+    /// CR 118.12: an earlier step that records its decision (`core`
+    /// `kir::control`, `decide`).
+    fn decision(&self, of: Past) -> Result<bool, KirError> {
+        match of {
+            Past::Kept { id } => self.kept_decision(id),
+            Past::Cost => scope("a paid cost records no decision"),
         }
     }
 

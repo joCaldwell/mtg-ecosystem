@@ -54,8 +54,10 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
         // it; the checker admits it only where the cost records exactly one
         // object.
         ast::ObjectRef::Related(_) if crate::references::names_cost(object) => {
-            Ok(Ref::CostResult {
+            Ok(Ref::Past {
+                of: kir::Past::Cost,
                 role: kir::StepRole::Objects,
+                side: Some(kir::Side::Was),
             })
         }
         ast::ObjectRef::Related(_)

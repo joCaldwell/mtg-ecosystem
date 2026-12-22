@@ -169,7 +169,7 @@ impl Walk<'_, '_> {
                 };
                 if !self.scan
                     && !steps.iter().all(|step| {
-                        matches!(step, Node::Do(Verb::CreateTokens { .. }))
+                        matches!(step.verb(), Some(Verb::CreateTokens { .. }))
                             || super::super::optional_feasible(step)
                     })
                 {
@@ -436,22 +436,23 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("damage source choice");
                     }
-                } else if let SetExpr::LiveResult { step, zone, .. } = from {
+                } else if let SetExpr::Past { of, reached, .. } = from {
                     self.set(from)?;
                     // CR 701.17c: only the milling player picks among the
                     // cards their mill moved.
                     if !self.scan
-                        && *zone == ResultZone::MillDestination
-                        && self.steps[*step as usize]
-                            .as_ref()
-                            .and_then(|producer| producer.miller.as_ref())
+                        && reached.is_none()
+                        && of
+                            .kept_id()
+                            .and_then(|id| self.producer(id)?.miller.as_ref())
                             != Some(chooser)
                     {
                         return unaudited("mill result chooser");
                     }
                     if !self.scan
-                        && *zone != ResultZone::MillDestination
-                        && (*zone != ResultZone::Battlefield || self.env.context == Context::Spell)
+                        && reached.as_ref().is_some_and(|zone| {
+                            *zone != ZoneExpr::Battlefield || self.env.context == Context::Spell
+                        })
                     {
                         return unaudited("live result choice");
                     }
@@ -907,8 +908,8 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Battlefield,
                     ..
                 }
-                | SetExpr::LiveResult {
-                    zone: ResultZone::MillDestination,
+                | SetExpr::Past {
+                    reached: None,
                     ..
                 }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
@@ -919,7 +920,7 @@ impl Walk<'_, '_> {
         if !matches!(
             from,
             SetExpr::Matching { .. }
-                | SetExpr::LiveResult { .. }
+                | SetExpr::Past { .. }
                 | SetExpr::Union { .. }
                 | SetExpr::DamageSources { .. }
                 | SetExpr::Targets { .. }
@@ -929,8 +930,8 @@ impl Walk<'_, '_> {
         // CR 608.2d: choose one member, or as many as remain if none do.
         if matches!(
             from,
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
+            SetExpr::Past {
+                reached: Some(ZoneExpr::Battlefield),
                 ..
             } | SetExpr::DamageSources { .. }
         ) && minimum == maximum

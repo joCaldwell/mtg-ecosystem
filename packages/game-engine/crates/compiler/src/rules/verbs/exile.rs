@@ -488,7 +488,7 @@ pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
         && play.action == ast::CardPlayInstructionAction::Cast
         && play.from.is_none()
         && play.from_among.is_none()
-        && card_result::movement_mention(&play.what, kir::ResultZone::Exile) == Some(false)
+        && card_result::movement_mention(&play.what, &kir::ZoneExpr::Exile) == Some(false)
 }
 
 /// CR 401.1, 406.2, 608.2c: one library, one free cast and a random
@@ -578,18 +578,18 @@ pub(super) fn printed_until(
         return Err(reject("filter"));
     }
     Ok(Instruction::Kernel {
-        node: exile_until_cast(player, found, false),
+        node: exile_until_cast(cx.free_name(), player, found, false),
         source_block: cx.source_block,
     })
 }
 
-/// CR 608.2g, 118.9: offer only live successors of the first step.
+/// CR 608.2g, 118.9: offer only live successors of the exile named `id`.
 /// A reveal exiles just the hit. An exile scan also needs its stop filter.
-pub(super) fn cast_exiled(filter: kir::Pred) -> kir::Node {
+pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
     kir::Node::Do(Verb::Play {
-        what: SetExpr::LiveResult {
-            step: 0,
-            zone: kir::ResultZone::Exile,
+        what: SetExpr::Past {
+            of: kir::Past::Kept { id },
+            reached: Some(kir::ZoneExpr::Exile),
             filter: filter.clone(),
         },
         action: kir::PlayAction::Cast,
@@ -605,16 +605,18 @@ pub(super) fn cast_exiled(filter: kir::Pred) -> kir::Node {
 /// card without paying its mana cost (CR 608.2g, 118.9). Discover then puts
 /// an uncast found card into its owner's hand; every card still exiled goes
 /// beneath its owner's library in a random order (CR 401.4). Each later
-/// step reads the exiled cards still in exile, so a cast card is gone.
+/// step reads the cards of the exile, named `id`, still in exile, so a cast
+/// card is gone.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn exile_until_cast(
+    id: u32,
     player: PlayerExpr,
     found: kir::Pred,
     uncast_to_hand: bool,
 ) -> kir::Node {
-    let exiled = |filter| SetExpr::LiveResult {
-        step: 0,
-        zone: kir::ResultZone::Exile,
+    let exiled = |filter| SetExpr::Past {
+        of: kir::Past::Kept { id },
+        reached: Some(kir::ZoneExpr::Exile),
         filter,
     };
     let mut nodes = vec![
@@ -622,8 +624,9 @@ pub(crate) fn exile_until_cast(
             player,
             amount: kir::Amount::fixed(1),
             until: Some(found.clone()),
-        }),
-        cast_exiled(found.clone()),
+        })
+        .keep(id),
+        cast_exiled(id, found.clone()),
     ];
     if uncast_to_hand {
         nodes.push(kir::Node::Do(Verb::Move {
@@ -672,7 +675,7 @@ pub(super) fn discover(
         },
     ]);
     Ok(Instruction::Kernel {
-        node: exile_until_cast(PlayerExpr::you(cx.context), found, true),
+        node: exile_until_cast(cx.free_name(), PlayerExpr::you(cx.context), found, true),
         source_block: cx.source_block,
     })
 }

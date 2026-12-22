@@ -151,6 +151,45 @@ pub enum StepRole {
     Amount,
 }
 
+/// Something that happened before the words that read it.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "past", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Past {
+    /// CR 608.2c: the step this resolution performed under this name
+    /// ([`Node::Keep`]).
+    Kept { id: u32 },
+    /// CR 601.2h, 602.2b, 608.2h: the payment of the invocation's cost: the
+    /// one object it moved (sacrificed, discarded, exiled or returned) or
+    /// otherwise paid with, its payer, or the number paid.
+    #[serde(deserialize_with = "no_operands")]
+    Cost,
+}
+
+impl Past {
+    pub fn kept_id(self) -> Option<u32> {
+        match self {
+            Self::Kept { id } => Some(id),
+            Self::Cost => None,
+        }
+    }
+}
+
+/// CR 608.2h: which object of an action a measure means.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// The object before the action ("its power" of a destroyed creature):
+    /// as it is now while it is still that object, else as it last was.
+    Was,
+    /// What the action made of it: a card where it went ("the exiled card"),
+    /// or a permanent it put onto the battlefield.
+    Became,
+}
+
 /// The closed reference vocabulary. Every operand that is not a literal is
 /// built from these, and the reference binder emits exactly these.
 #[mtg_de::via_value(crate)]
@@ -194,15 +233,14 @@ pub enum Ref {
     EventPlayer {
         role: EventPlayerRole,
     },
-    StepResult {
-        step: u32,
+    /// CR 608.2c, 608.2h: what an earlier action did. A read that measures
+    /// one of its objects says which `side` of the action it means; a read
+    /// that acts on or excludes the object has no side.
+    Past {
+        of: Past,
         role: StepRole,
-    },
-    /// CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost
-    /// moved (sacrificed, discarded, exiled or returned) or otherwise paid
-    /// with, its payer, or the number paid.
-    CostResult {
-        role: StepRole,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<Side>,
     },
     /// A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`].
     BoundVar {
@@ -276,6 +314,23 @@ pub enum PlayerExpr {
 }
 
 impl Ref {
+    /// The players or the number the step named `id` settled.
+    pub fn kept(id: u32, role: StepRole) -> Self {
+        Self::Past {
+            of: Past::Kept { id },
+            role,
+            side: None,
+        }
+    }
+
+    /// The named step a reference reads.
+    pub fn kept_id(&self) -> Option<u32> {
+        match self {
+            Self::Past { of, .. } => of.kept_id(),
+            _ => None,
+        }
+    }
+
     pub fn controller(context: Context) -> Self {
         Self::Controller {
             role: context.controller_role(),
@@ -307,13 +362,25 @@ impl PlayerExpr {
             Self::Union { members } => members.len() > 1 || members.iter().any(Self::is_group),
             Self::Where { players, .. } => players.is_group(),
             Self::Is {
-                who: Ref::StepResult { .. },
+                who:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
             } => true,
             Self::ControllerOf {
-                object: Ref::StepResult { .. },
+                object:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
             }
             | Self::OwnerOf {
-                object: Ref::StepResult { .. },
+                object:
+                    Ref::Past {
+                        of: Past::Kept { .. },
+                        ..
+                    },
             } => true,
             _ => false,
         }

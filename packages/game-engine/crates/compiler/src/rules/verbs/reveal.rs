@@ -457,6 +457,8 @@ pub(crate) fn until_put(
         } else {
             you.clone()
         };
+        let cast = puts.iter().any(|put| matches!(put, Put::CastExiled));
+        let exiled = cx.free_name();
         let steps = puts.into_iter().map(|part| {
             Ok(match part {
                 // CR 400.7, 608.2c: after a declined or impossible entry the
@@ -477,8 +479,11 @@ pub(crate) fn until_put(
                         enters
                     }
                 }
-                Put::FoundExile => put(found.id(), None, Destination::exile()),
-                Put::CastExiled => exile::cast_exiled(kir::Pred::default()),
+                Put::FoundExile => {
+                    let exile = put(found.id(), None, Destination::exile());
+                    if cast { exile.keep(exiled) } else { exile }
+                }
+                Put::CastExiled => exile::cast_exiled(exiled, kir::Pred::default()),
                 Put::AllHand => put(shown.id(), None, Destination::OwnerHand),
                 Put::AllGraveyard => put(shown.id(), None, Destination::OwnerGraveyard),
                 Put::Rest => put(

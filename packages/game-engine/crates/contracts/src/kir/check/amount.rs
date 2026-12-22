@@ -66,11 +66,11 @@ impl Walk<'_, '_> {
         if let Some(reads) = &mut self.cost_reads {
             match amount {
                 Amount::StatOf {
-                    object: Ref::CostResult { .. },
+                    object: Ref::Past { of: Past::Cost, .. },
                     stat,
                 } => reads.push(CostRead::Stat(*stat)),
                 Amount::Var {
-                    of: Ref::CostResult { .. },
+                    of: Ref::Past { of: Past::Cost, .. },
                 } => reads.push(CostRead::Amount),
                 _ => {}
             }
@@ -122,7 +122,10 @@ impl Walk<'_, '_> {
             }
             // CR 107.1b: admitted only by `resolving_change`.
             Amount::SignedStatOf { .. } => scope("a signed stat outside a P/T change's own delta"),
-            Amount::Var { of } => self.expect(of, &[RefKind::Number], "amount").map(drop),
+            Amount::Var { of } => {
+                self.sided(of, false)?;
+                self.expect(of, &[RefKind::Number], "amount").map(drop)
+            }
             // CR 701.38b: the tally of one of the vote's two words.
             Amount::Votes { var, word } => {
                 self.expect(&Ref::BoundVar { id: *var }, &[RefKind::Votes], "votes")?;
@@ -144,33 +147,31 @@ impl Walk<'_, '_> {
                 {
                     return Err(KirError::HiddenCount);
                 }
-                self.set(set)
+                self.tested_set(set)
             }
             // CR 400.7j, 608.2h: the one object an earlier step of the
             // sequence acted on and left in a public zone.
             Amount::StatOf {
                 object:
-                    pool @ Ref::StepResult {
-                        step,
+                    pool @ Ref::Past {
+                        of: Past::Kept { id },
                         role: StepRole::Objects,
+                        ..
                     },
                 ..
             } => {
+                self.sided(pool, true)?;
                 self.expect(pool, &[RefKind::Pool], "measured step object")?;
-                if !self.scan
-                    && !self
-                        .steps
-                        .get(*step as usize)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|producer| producer.single_object)
-                {
-                    return scope(format!("step {step} records no single public object"));
+                if !self.scan && !self.producer(*id).is_some_and(|step| step.single_object) {
+                    return scope(format!("name {id} saves no single public object"));
                 }
                 Ok(())
             }
-            Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => self
-                .expect(object, &[RefKind::Object], "measured object")
-                .map(drop),
+            Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => {
+                self.sided(object, true)?;
+                self.expect(object, &[RefKind::Object], "measured object")
+                    .map(drop)
+            }
             // CR 608.2h: `of` is read once per member, each bound as `var`.
             Amount::Greatest { var, over, of } | Amount::Least { var, over, of } => {
                 let kind = match over {
@@ -415,17 +416,22 @@ impl Walk<'_, '_> {
             Amount::StatOf {
                 object:
                     Ref::EventObject { .. }
-                    | Ref::CostResult {
+                    | Ref::Past {
+                        of: Past::Cost,
                         role: StepRole::Objects,
+                        ..
                     },
                 ..
             } => Ok(()),
             // CR 107.3a, 602.2b: the number the activation cost paid, which
             // the reference audit admits only where the cost records it.
             Amount::Var {
-                of: Ref::CostResult {
-                    role: StepRole::Amount,
-                },
+                of:
+                    Ref::Past {
+                        of: Past::Cost,
+                        role: StepRole::Amount,
+                        ..
+                    },
             } => Ok(()),
             _ => unaudited("resolution count"),
         }

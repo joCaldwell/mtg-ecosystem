@@ -186,13 +186,18 @@ impl<'a> StepCx<'a> {
         Instruction::act(verb, self.source_block)
     }
 
-    /// `verb` right after `first`, whose results it reads as step 0.
-    pub(crate) fn after(&self, first: kir::Node, verb: Verb) -> Instruction {
-        Instruction::Kernel {
-            node: kir::Node::Seq(vec![first, kir::Node::Do(verb)]),
-            source_block: self.source_block,
-        }
+    /// The first name free in the program ([`crate::compose::names`]).
+    pub(crate) fn free_name(&self) -> u32 {
+        use crate::compose::names::nodes;
+        (self.vars.names).free(nodes(&self.program.instructions))
     }
+
+    /// The program instruction the name `id` was given to.
+    pub(crate) fn kept(&self, id: u32) -> Option<&Instruction> {
+        (self.program.instructions.iter())
+            .find(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+    }
+
     /// The bound X, marking it consumed. A caller uses it for every X of
     /// its step.
     pub(crate) fn bound_x(&mut self) -> Option<kir::Amount> {

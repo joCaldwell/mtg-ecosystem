@@ -52,11 +52,11 @@ pub enum Cond {
         value: Quantity,
     },
     /// CR 118.12: "If [a player] does, doesn't or can't" after an earlier
-    /// sibling decision step (an [`Node::Optional`], [`Node::IfPays`] or
-    /// [`Node::UnlessPays`] of the same sequence) reads that step's
-    /// recorded decision, regardless of what events actually occurred.
-    Decision {
-        step: u32,
+    /// named decision (an [`Node::Optional`], [`Node::IfPays`] or
+    /// [`Node::UnlessPays`]) reads the decision recorded there, regardless
+    /// of what events actually occurred.
+    Past {
+        of: Past,
         is: StepDecision,
     },
     /// CR 508.3d, 508.6, 603.4: how many creatures of the triggering
@@ -94,7 +94,7 @@ impl Cond {
             | Self::Satisfies { .. }
             | Self::Designated { .. }
             | Self::Measured { .. }
-            | Self::Decision { .. }
+            | Self::Past { .. }
             | Self::DeclaredAttackers { .. } => Ok(()),
         }
     }
@@ -606,6 +606,14 @@ pub enum PaidXValue {
 pub enum Node {
     Do(Verb),
     Seq(Vec<Node>),
+    /// CR 608.2c: performs `node` and saves what happened as the entry
+    /// `id`, which later instructions of the resolution read through
+    /// [`Past::Kept`]. It names a member of a sequence or an instruction of
+    /// the program, adds no node address, and is unique in the program.
+    Keep {
+        id: u32,
+        node: Box<Node>,
+    },
     /// CR 608.2h, 400.7: snapshot the objects counted by the body's
     /// first instruction. Execute the body once, including for an empty
     /// pool. Later actions see only surviving incarnations.
@@ -732,11 +740,10 @@ pub enum ReflexiveWhen {
     /// CR 118.12, 603.12: the enclosing `IfPays` payment was made. Its
     /// decision is the event, so this is admitted only as that body.
     Paid,
-    /// CR 603.12, 603.12a: the instruction at `step`, the one immediately
-    /// before this trigger in its sequence, was performed: its result
-    /// amount is positive ([`super::performed_producer`]). A move's
+    /// CR 603.12, 603.12a: the action saved as `of` was performed: its
+    /// result amount is positive ([`super::performed_producer`]). A move's
     /// destination is its own verb's.
-    Performed { step: u32 },
+    Did { of: Past },
 }
 
 /// The child edges of a [`Node`] a walk follows. Every walk enters each
@@ -799,7 +806,8 @@ macro_rules! node_children {
                 }
                 visit(body)?;
             }
-            Node::Optional { node, .. }
+            Node::Keep { node, .. }
+            | Node::Optional { node, .. }
             | Node::UnlessPays { node, .. }
             | Node::IfPays { node, .. }
             | Node::BindObjects { body: node, .. }
@@ -820,23 +828,28 @@ macro_rules! node_children {
 }
 
 impl Node {
-    /// CR 608.2c, 611.2c: an If body's list whose instructions all act
-    /// on the enclosing sequence's first capture. Such a list cannot be
-    /// self-contained because even its first instruction reads step zero.
-    pub fn reads_outer_capture(&self) -> bool {
-        let Self::Seq(nodes) = self else { return false };
-        let pool = SetExpr::Pool {
-            pool: Ref::StepResult {
-                step: 0,
-                role: StepRole::Objects,
-            },
-        };
-        !nodes.is_empty()
-            && nodes.iter().all(|node| match node.verb() {
-                Some(Verb::Continuous { what, .. }) => *what == pool,
-                Some(verb) => verb.sole_counter_part().is_some_and(|part| part.on == pool),
-                None => false,
-            })
+    /// The node a [`Self::Keep`] names, or this node.
+    pub fn unnamed(&self) -> &Self {
+        match self {
+            Self::Keep { node, .. } => node,
+            node => node,
+        }
+    }
+
+    /// The entry this node saves ([`Self::Keep`]).
+    pub fn kept(&self) -> Option<u32> {
+        match self {
+            Self::Keep { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// Names this node `id` ([`Self::Keep`]).
+    pub fn keep(self, id: u32) -> Self {
+        Self::Keep {
+            id,
+            node: Box::new(self),
+        }
     }
 
     /// CR 608.2c: whether a choice's instruction acts on what was not chosen
@@ -875,7 +888,7 @@ impl Node {
 
     /// CR 705.2: a called flip with no branches produces a numeric win indicator.
     pub fn called_choice(&self) -> bool {
-        matches!(self, Self::Choose {
+        matches!(self.unnamed(), Self::Choose {
             chooser: ChoiceBy::Random { .. },
             domain: ChoiceDomain::Value { kind: ValueDomain::Coin { called: true } },
             body, ..
@@ -893,28 +906,33 @@ impl Node {
                     left:
                         Amount::Var {
                             of:
-                                Ref::StepResult {
-                                    step: 0,
+                                Ref::Past {
+                                    of: Past::Kept { id: read },
                                     role: StepRole::Amount,
+                                    side: None,
                                 },
                         },
                     cmp: Cmp::Exactly,
                     right,
                 },
-        } = self
+        } = self.unnamed()
         else {
             return None;
         };
         let Self::Seq(steps) = body.as_ref() else {
             return None;
         };
-        match steps.as_slice() {
-            [
-                choice @ Self::Choose {
-                    chooser: ChoiceBy::Random { player },
-                    ..
-                },
-            ] if right.as_fixed() == Some(&Quantity::from(1)) && choice.called_choice() => {
+        let [Self::Keep { id, node: choice }] = steps.as_slice() else {
+            return None;
+        };
+        match choice.as_ref() {
+            Self::Choose {
+                chooser: ChoiceBy::Random { player },
+                ..
+            } if id == read
+                && right.as_fixed() == Some(&Quantity::from(1))
+                && choice.called_choice() =>
+            {
                 Some(player)
             }
             _ => None,
@@ -925,7 +943,7 @@ impl Node {
     /// who said yes to later siblings ("for each player who does").
     pub fn projects_players(&self) -> bool {
         matches!(
-            self,
+            self.unnamed(),
             Self::Choose {
                 chooser: ChoiceBy::Each { .. },
                 domain: ChoiceDomain::Players { .. },
@@ -951,7 +969,7 @@ impl Node {
     /// control: its member variable and set. The one object-distributed
     /// action that may also be a step of a direct sequence (CR 608.2c).
     pub fn returned_to_owners(&self) -> Option<(u32, &SetExpr)> {
-        match self {
+        match self.unnamed() {
             Self::ForEach {
                 var,
                 over: Domain::Objects { set },
@@ -1058,9 +1076,15 @@ impl Node {
     /// The kernel's one node address: child `index` of this node. A `Seq`
     /// member is its position; `If` is `then` at 0 and `otherwise` at 1;
     /// option `i` of an instruction choice is at `i + 1` (CR 608.2d), its
-    /// (empty) body at 0; every other body is at 0.
+    /// (empty) body at 0; every other body is at 0. A name adds no address:
+    /// the child is the named node.
     pub fn child(&self, index: u32) -> Option<&Self> {
-        match self {
+        self.written_child(index).map(Self::unnamed)
+    }
+
+    /// [`Self::child`] as written, with its name.
+    pub fn written_child(&self, index: u32) -> Option<&Self> {
+        match self.unnamed() {
             Self::Seq(nodes) => nodes.get(index as usize),
             Self::If {
                 then, otherwise, ..
@@ -1093,7 +1117,7 @@ impl Node {
     /// CR 107.3f: a payment whose payer chooses its X as they start to pay.
     pub fn payer_chooses_x(&self) -> bool {
         matches!(
-            self,
+            self.unnamed(),
             Self::IfPays {
                 x: Some(PaidX {
                     value: PaidXValue::Chosen { .. },
@@ -1107,14 +1131,14 @@ impl Node {
     /// CR 608.2e-f: a single token batch can follow another action in
     /// a sequence. Each player's quantity reads the same settled results.
     pub fn distributes_tokens(&self) -> bool {
-        matches!(self, Self::ForEach { var, over: Domain::Players { .. }, body }
+        matches!(self.unnamed(), Self::ForEach { var, over: Domain::Players { .. }, body }
             if matches!(body.as_ref(), Self::Do(Verb::CreateTokens { .. }))
                 && distributes_player_actions(*var, body))
     }
 
     /// CR 608.2d-f: a single choice binds the entire set distributed by its child.
     pub fn distributes_selection(&self) -> bool {
-        matches!(self, Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
+        matches!(self.unnamed(), Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
             if body.distributes_tokens() && matches!(&**body, Self::ForEach {
                 over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
             } if id == var))
@@ -1124,7 +1148,7 @@ impl Node {
     /// replacement or prevention effect, which keeps the object it chose.
     /// The body is performed once.
     pub fn installs_for_chosen_object(&self) -> bool {
-        matches!(self, Self::Choose {
+        matches!(self.unnamed(), Self::Choose {
             chooser: ChoiceBy::Decision { .. },
             domain: ChoiceDomain::Objects { minimum, maximum, .. },
             body,
@@ -1136,7 +1160,16 @@ impl Node {
 
     /// The node at `path` beneath this one, by [`Node::child`].
     pub fn at(&self, path: &[u32]) -> Option<&Self> {
-        path.iter().try_fold(self, |node, &index| node.child(index))
+        path.iter()
+            .try_fold(self.unnamed(), |node, &index| node.child(index))
+    }
+
+    /// The entry the node at `path` saves, when it is named.
+    pub fn kept_at(&self, path: &[u32]) -> Option<u32> {
+        match path.split_last() {
+            None => self.kept(),
+            Some((index, above)) => self.at(above)?.written_child(*index)?.kept(),
+        }
     }
 
     /// The node at `path` when every node above it performs its child at
@@ -1166,7 +1199,8 @@ impl Node {
     }
 
     fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
-        let mut node = self;
+        let root = self.unnamed();
+        let mut node = root;
         let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
             let choice = std::mem::replace(&mut chosen, node.creates_for_chosen_opponent());
@@ -1175,7 +1209,7 @@ impl Node {
                 // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
                 Self::Choose { .. } if chosen => true,
                 Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
-                Self::Choose { .. } if depth == 0 && self.distributes_selection() => true,
+                Self::Choose { .. } if depth == 0 && root.distributes_selection() => true,
                 Self::Choose { .. } if node.installs_for_chosen_object() => true,
                 Self::Seq(_)
                 | Self::BindObjects { .. }
@@ -1203,7 +1237,7 @@ impl Node {
                 } => {
                     depth == 0 && distributes_player_actions(*var, body)
                         || depth == 1
-                            && (matches!(self, Self::Seq(_)) || self.distributes_selection())
+                            && (matches!(root, Self::Seq(_)) || root.distributes_selection())
                             && node.distributes_tokens()
                 }
                 Self::ForEach {
@@ -1213,7 +1247,7 @@ impl Node {
                 } => {
                     depth == 0 && distributes_object_actions(*var, body)
                         || depth == 1
-                            && matches!(self, Self::Seq(_))
+                            && matches!(root, Self::Seq(_))
                             && node.returned_to_owners().is_some()
                 }
                 _ => false,
@@ -1226,9 +1260,9 @@ impl Node {
         Some(node)
     }
 
-    /// The verb of a single-action node.
+    /// The verb of a single-action node, whether or not it is named.
     pub fn verb(&self) -> Option<&Verb> {
-        match self {
+        match self.unnamed() {
             Self::Do(verb) => Some(verb),
             _ => None,
         }
@@ -1240,7 +1274,7 @@ impl Node {
     /// effect over it, and a choice among the whole set may lead the move of
     /// the chosen members.
     pub fn batches_targets(&self, count: usize) -> bool {
-        match self {
+        match self.unnamed() {
             Self::Do(verb) => verb.batches_targets(count),
             Self::Choose {
                 domain: ChoiceDomain::Value { .. },
@@ -1280,7 +1314,7 @@ impl Node {
     /// Without that target those parts have no recipient and the other
     /// parts still place, so the instruction is not skipped.
     pub fn places_without_target(&self, slot: u32) -> bool {
-        let Node::Do(Verb::PutCounters { parts }) = self else {
+        let Some(Verb::PutCounters { parts }) = self.verb() else {
             return false;
         };
         let reads = |part: CounterPart| {
@@ -1359,7 +1393,7 @@ impl Node {
                     maximum: Amount::Count { set: counted },
                 },
             body,
-        } = self
+        } = self.unnamed()
         else {
             return None;
         };
@@ -1383,7 +1417,7 @@ impl Node {
                     maximum,
                 },
             ..
-        } = self
+        } = self.unnamed()
         else {
             return None;
         };
@@ -1399,7 +1433,7 @@ impl Node {
             chooser: ChoiceBy::Decision { .. },
             domain: ChoiceDomain::Objects { minimum, .. },
             body,
-        } = self
+        } = self.unnamed()
         else {
             return false;
         };
@@ -1425,7 +1459,7 @@ impl Node {
     /// CR 608.2d, 701.3: the two objects of an attachment, possibly
     /// under singleton choices binding either side of that very action.
     pub fn attachment_operands(&self) -> Option<(Ref, Ref)> {
-        match self {
+        match self.unnamed() {
             Self::Do(Verb::Attach { what, to }) => Some((*what, *to)),
             Self::Choose {
                 var,
@@ -1444,9 +1478,12 @@ impl Node {
         }
     }
 
-    pub(crate) fn uses_continuation(&self) -> bool {
+    /// Whether the kernel's control task performs this instruction: a
+    /// control node, a named action (its entry is recorded there), or an
+    /// action that reads an entry.
+    pub fn uses_continuation(&self) -> bool {
         match self {
-            Self::Seq(_) | Self::BindObjects { .. } => true,
+            Self::Seq(_) | Self::Keep { .. } | Self::BindObjects { .. } => true,
             Self::Optional { .. }
             | Self::If { .. }
             | Self::ForEach { .. }
@@ -1457,7 +1494,8 @@ impl Node {
             | Self::IfPays { .. }
             | Self::Repeat { .. } => true,
             Self::Reflexive { .. } => true,
-            Self::Do(_) | Self::Delayed { .. } => false,
+            Self::Do(_) => reads_past(self),
+            Self::Delayed { .. } => false,
         }
     }
 }

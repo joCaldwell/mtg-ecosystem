@@ -50,8 +50,8 @@ impl VerbDesc for Status {
             // CR 701.26b: only untap reads such an arrival.
             Evaluated::TapStatus {
                 what:
-                    SetExpr::LiveResult {
-                        zone: ResultZone::Battlefield,
+                    SetExpr::Past {
+                        reached: Some(ZoneExpr::Battlefield),
                         ..
                     },
                 ..
@@ -183,23 +183,6 @@ impl Walk<'_, '_> {
             } => self.battlefield_target_set(std::slice::from_ref(slot)),
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
             _ if self.chosen_permanents(what) || self.counted_permanents(what) => Ok(()),
-            // CR 608.2c, 611.2c: "them" is the set the immediately
-            // preceding continuous step captured, every member a
-            // battlefield incarnation.
-            SetExpr::Pool {
-                pool:
-                    Ref::StepResult {
-                        step,
-                        role: StepRole::Objects,
-                    },
-            } if *step as usize + 1 == self.steps.len()
-                && self.steps[*step as usize]
-                    .as_ref()
-                    .and_then(|p| p.signature)
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Continuous) =>
-            {
-                Ok(())
-            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -215,9 +198,7 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         SetExpr::One { .. }
             | SetExpr::Matching { .. }
             | SetExpr::Targets { .. }
-            | SetExpr::Pool {
-                pool: Ref::StepResult { .. }
-            }
+            | SetExpr::Past { reached: None, .. }
     ) {
         out.insert(Capability::TapPermanentV1);
     }
@@ -226,8 +207,8 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
 fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     match what {
         SetExpr::One { .. }
-        | SetExpr::LiveResult {
-            zone: ResultZone::Battlefield,
+        | SetExpr::Past {
+            reached: Some(ZoneExpr::Battlefield),
             ..
         } => {
             out.insert(Capability::UntapPermanentV1);
@@ -241,14 +222,11 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         }
         SetExpr::Matching { .. }
         | SetExpr::Targets { .. }
-        | SetExpr::Pool {
-            pool: Ref::StepResult { .. },
-        } => {
+        | SetExpr::Past { reached: None, .. } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Pool { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
+        | SetExpr::Past { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }

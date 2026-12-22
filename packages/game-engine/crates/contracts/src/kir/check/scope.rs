@@ -95,39 +95,15 @@ impl<'a, 'e> Walk<'a, 'e> {
         })
     }
 
-    pub(super) fn step_projection(
-        &self,
-        step: u32,
-        role: StepRole,
-    ) -> Result<&StepProducer, KirError> {
-        let Some(Some(producer)) = self.steps.get(step as usize) else {
-            return scope(format!("step {step} has no dominating projection"));
-        };
-        if self.member_steps {
-            return scope("a player member reads an earlier step only as its result set");
+    /// CR 608.2h: a read that measures an object of an earlier action says
+    /// which side of the action it means; any other read has none.
+    pub(super) fn sided(&self, reference: &Ref, measured: bool) -> Result<(), KirError> {
+        match reference {
+            Ref::Past { side, .. } if side.is_some() != measured => {
+                kind("the side of an earlier action's object")
+            }
+            _ => Ok(()),
         }
-        if !self.direct_sequence_member
-            || !producer
-                .signature
-                .map_or(role == producer.control_role, |s| {
-                    s.projections.contains(&role)
-                })
-        {
-            return scope(format!("step {step} does not supply {role:?} here"));
-        }
-        if self.player_group.is_some()
-            && !(role == StepRole::Objects
-                && producer
-                    .signature
-                    .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens))
-            && !(role == StepRole::Amount
-                && producer
-                    .signature
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Discard))
-        {
-            return scope("unproved player member result");
-        }
-        Ok(producer)
     }
 
     pub(super) fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
@@ -137,8 +113,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ref::Target { slot } => {
                     self.out.target_slots.insert(*slot);
                 }
-                Ref::StepResult { step, .. } => {
-                    self.step_reads.insert(*step);
+                Ref::Past { of, .. } => {
+                    self.past_reads.insert(*of);
                 }
                 Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
                     if let Some(found) = &mut self.event_subject {
@@ -281,7 +257,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             // one object, the resolving invocation reads it, from last known
             // information once it has left (CR 608.2h). A trigger pays no
             // cost.
-            Ref::CostResult { role } => {
+            Ref::Past {
+                of: Past::Cost,
+                role,
+                ..
+            } => {
                 let removal_amount = *role == StepRole::Amount
                     && self.env.context == Context::Activated
                     && !self.env.granted
@@ -300,14 +280,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                     StepRole::Amount => RefKind::Number,
                 }
             }
-            Ref::StepResult { step, role } => {
-                let producer = self.step_projection(*step, *role)?;
+            Ref::Past {
+                of: Past::Kept { id },
+                role,
+                ..
+            } => {
+                let producer = self.kept_projection(*id, *role)?;
                 // CR 401.2: a generic pool reads the prior objects, never
                 // the public successors a library search supplies.
-                if producer
-                    .signature
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Search)
-                {
+                if producer.verb() == Some(EvaluatedVerb::Search) {
                     return unaudited("search result outside a live battlefield recipient");
                 }
                 match role {
@@ -500,10 +481,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// CR 608.2c, 608.2h: the battlefield snapshot of the enclosing
-    /// [`Node::BindObjects`], never a graveyard one.
+    /// [`Node::BindObjects`], never a graveyard one, or the permanents an
+    /// earlier step acted on.
     pub(super) fn counted_permanents(&self, what: &SetExpr) -> bool {
         matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
             if self.counted_pool == Some(*id) && !self.graveyard_pools.contains(id))
+            || self.acted_permanents(what)
     }
 
     /// CR 109.2, 608.2d, 701.15a: a pool chosen from among creatures.

@@ -511,6 +511,7 @@ pub(super) fn connive(
             crate::operands::fixed_count(n).ok_or_else(|| step("connive", "amount"))? as i64,
         ),
     };
+    let discarded = cx.free_name();
     let body = Node::Seq(vec![
         Node::Do(Verb::Draw {
             player: player.clone(),
@@ -521,17 +522,18 @@ pub(super) fn connive(
             amount: Some(amount.clone()),
             random: false,
             what: None,
-        }),
+        })
+        .keep(discarded),
         Node::Do(Verb::put_counters(
             SetExpr::One { object },
             kir::CounterKind::PlusOnePlusOne,
             Amount::Count {
-                set: SetExpr::Result {
-                    step: 1,
+                set: SetExpr::Past {
+                    of: kir::Past::Kept { id: discarded },
+                    reached: None,
                     filter: Pred(vec![Atom::NotType {
                         kind: CardKind::Land,
                     }]),
-                    destination: None,
                 },
             },
         )),

@@ -618,9 +618,8 @@ pub(super) fn on_entry(
         node:
             kir::Node::Do(Verb::Continuous {
                 what:
-                    SetExpr::LiveResult {
-                        step: 0,
-                        zone: kir::ResultZone::Battlefield,
+                    SetExpr::Past {
+                        reached: Some(kir::ZoneExpr::Battlefield),
                         ..
                     },
                 changes,
@@ -633,17 +632,23 @@ pub(super) fn on_entry(
     };
     let [
         Instruction::Kernel {
-            node:
-                kir::Node::Do(Verb::Move {
-                    what:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                    to,
-                }),
+            node: moved,
             source_block: block,
         },
     ] = &mut program.instructions[from..]
+    else {
+        return Err(gap());
+    };
+    // This one reader becomes part of the Move, so its name goes.
+    if let kir::Node::Keep { node, .. } = moved {
+        *moved = std::mem::replace(&mut **node, kir::Node::Seq(Vec::new()));
+    }
+    let kir::Node::Do(Verb::Move {
+        what: SetExpr::One {
+            object: Ref::Target { slot },
+        },
+        to,
+    }) = moved
     else {
         return Err(gap());
     };

@@ -376,11 +376,11 @@ pub(super) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectF
 
 /// CR 608.2c: the preceding damage instruction of this block, which alone can
 /// supply an unqualified "this way", and the objects of `filter` it damaged,
-/// read by an instruction that runs right after it.
+/// read by the instruction now lowering, which runs right after it.
 pub(super) fn damaged_members(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
-) -> Result<Option<(kir::Node, Pred)>, Failure> {
+) -> Result<Option<Pred>, Failure> {
     let previous = cx
         .program
         .instructions
@@ -396,17 +396,16 @@ pub(super) fn damaged_members(
     let mut residual = filter.clone();
     residual.damage_history = None;
     let mut members = crate::operands::lower_declaration_filter(&residual)?;
+    let damage = cx.program.instructions.len() - 1;
+    let id = card_result::keep(cx, damage)
+        .ok_or_else(|| operand("result", "multiple_projections"))?;
     members.0.insert(
         0,
         Atom::Is {
-            object: Ref::StepResult {
-                step: 0,
-                role: kir::StepRole::Objects,
-            },
+            object: Ref::kept(id, kir::StepRole::Objects),
         },
     );
-    let Instruction::Kernel { node, .. } = cx.program.instructions.pop().expect("checked damage");
-    Ok(Some((node, members)))
+    Ok(Some(members))
 }
 
 /// CR 608.2c, 603.7c: the permanent or captured set a pronoun names.
@@ -425,7 +424,7 @@ pub(super) fn pronoun(
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
             if cx.captured_result.is_some_and(|producer| {
-                references::capture_instruction(object) == Some(producer as usize)
+                references::objects_result_instruction(object) == Some(producer as usize)
             }) =>
         {
             Ok(Some(SetExpr::Captured {}))

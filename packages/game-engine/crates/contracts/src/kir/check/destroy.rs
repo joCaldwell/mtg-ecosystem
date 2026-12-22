@@ -256,8 +256,7 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         }
         SetExpr::One { .. }
         | SetExpr::Pool { .. }
-        | SetExpr::Result { .. }
-        | SetExpr::LiveResult { .. }
+        | SetExpr::Past { .. }
         | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }

@@ -110,9 +110,6 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
-    /// Each step joined into a result-sharing sequence: the instruction
-    /// holding that sequence and the step's member index in it.
-    joined: HashMap<String, (usize, usize)>,
     /// The bound variable of each step lowered to an inspection
     /// (CR 701.20a, 701.20e) or to a choice among inspected cards, the
     /// player whose cards they are, and whether they are a whole hand: a
@@ -842,9 +839,6 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
             return;
         };
         if let Some(path) = placed(table, step) {
-            // A step lowered again (`control::apply` counts a wrap's
-            // instructions so) is one of its own until a reader joins it.
-            table.joined.remove(&path);
             table.lowered.insert(path, instruction);
         }
     });
@@ -901,36 +895,12 @@ pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
     });
 }
 
-/// The instructions from `from` on were joined into the one instruction at
-/// `from`: a step lowered to one of them now lies inside it, so it is no
-/// longer an instruction of its own.
-pub(crate) fn joined(from: usize, ends: usize) {
+/// The instructions from `from` on now lie inside one: a step lowered to one
+/// of them is no longer an instruction of its own.
+pub(crate) fn enclosed(from: usize) {
     BLOCK.with(|block| {
         if let Some(table) = block.borrow_mut().as_mut() {
-            let Table {
-                lowered, joined, ..
-            } = table;
-            lowered.retain(|step, instruction| {
-                if !(from..ends).contains(instruction) {
-                    return true;
-                }
-                joined.insert(step.clone(), (from, *instruction - from));
-                false
-            });
-        }
-    });
-}
-
-/// CR 608.2c: `step`, a reader lowered into the joined sequence at `from`
-/// as its member `member`, is itself a producer later steps may read.
-pub(crate) fn joined_reader(step: &ast::Effect, from: usize, member: usize) {
-    BLOCK.with(|block| {
-        let mut block = block.borrow_mut();
-        let Some(table) = block.as_mut() else {
-            return;
-        };
-        if let Some(path) = placed(table, step) {
-            table.joined.insert(path, (from, member));
+            table.lowered.retain(|_, instruction| *instruction < from);
         }
     });
 }
@@ -1068,51 +1038,9 @@ pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option
     })
 }
 
-/// The instruction at `instruction` is a sequence earlier steps were joined
-/// into, so a later reader of one of its members extends it.
-pub(crate) fn is_joined(instruction: usize) -> bool {
-    BLOCK.with(|block| {
-        block.borrow().as_ref().is_some_and(|table| {
-            table
-                .joined
-                .values()
-                .any(|(joined, _)| *joined == instruction)
-        })
-    })
-}
-
-/// The joined sequence holding the account's step that encloses `path`,
-/// and that step's member index in it.
-pub(crate) fn member_enclosing(path: &str) -> Option<(usize, usize)> {
-    BLOCK.with(|block| {
-        let block = block.borrow();
-        let table = block.as_ref()?;
-        table
-            .joined
-            .iter()
-            .filter(|(step, _)| {
-                path.strip_prefix(step.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            })
-            .max_by_key(|(step, _)| step.len())
-            .map(|(_, member)| *member)
-    })
-}
-
 /// CR 608.2c: the account's proved object-result antecedent.
 pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize> {
     instruction_of(&objects_step(what)?)
-}
-
-/// CR 603.7c: a delayed capture can also name the initial move of a
-/// joined instruction. No later member supplies the captured object.
-pub(crate) fn capture_instruction(what: &ast::ObjectRef) -> Option<usize> {
-    let path = objects_step(what)?;
-    match member_enclosing(&path) {
-        Some((index, 0)) => Some(index),
-        Some(_) => None,
-        None => instruction_of(&path),
-    }
 }
 
 /// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it

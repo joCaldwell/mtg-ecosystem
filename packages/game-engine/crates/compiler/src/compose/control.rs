@@ -37,7 +37,7 @@
 //! player, and any condition outside these rows reject under
 //! `compose.control:<detail>`. "If you do / don't" reads the decision of
 //! the immediately preceding optional step or resolution payment
-//! ([`Cond::Decision`], CR 118.12); any other dependent clause rejects under
+//! ([`Cond::Past`], CR 118.12); any other dependent clause rejects under
 //! `compose.control:you_do`. A destroy step uses its checked optional-target
 //! procedure.
 //!
@@ -94,10 +94,11 @@ mod peel;
 mod wrapping;
 
 use crate::references::PaymentX;
-pub(super) use apply::{admitted, apply, bind_counted, counted_operand, join_capture};
+use apply::give;
+pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
 pub(super) use condition::compare_fixed;
 pub(crate) use condition::decision_read;
-use condition::{OwnRead, acts_only_on, negates_target};
+use condition::{OwnRead, Siblings, acts_only_on, negates_target};
 pub(crate) use instead::doubled_damage;
 use instead::{Instead, instead, names_only_the_originals, names_result_of, referent};
 pub(super) use optional::{keeps_objects, optional_or};

@@ -120,7 +120,7 @@ pub(super) fn member_choice(
             rest,
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step: crate::references::step_path(s),
-            placed: Some(0),
+            placed: None,
         },
         (counter, amount),
     )))

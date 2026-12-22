@@ -336,7 +336,7 @@ fn captured_result(
         ast::Effect::Sacrifice(step) => &step.what,
         _ => return Ok(None),
     };
-    let Some(producer) = crate::references::capture_instruction(what) else {
+    let Some(producer) = crate::references::objects_result_instruction(what) else {
         return Ok(None);
     };
     if enclosing
@@ -349,10 +349,7 @@ fn captured_result(
     if producer.checked_add(1) != Some(enclosing.instructions.len()) {
         return Ok(None);
     }
-    let Instruction::Kernel {
-        node: Node::Do(kir::Verb::CreateTokens { controller, .. }),
-        ..
-    } = &enclosing.instructions[producer]
+    let Some(kir::Verb::CreateTokens { controller, .. }) = enclosing.instructions[producer].verb()
     else {
         return Ok(None);
     };
@@ -374,8 +371,8 @@ pub(crate) fn performed_by_you(trigger: &ast::EffectCreateReflexiveTrigger) -> b
 /// CR 603.12: "When you do, ...". After a resolution payment,
 /// `control::peel` wraps this step in that payment's `IfPays`, whose
 /// decision to pay is the event (CR 118.12). After the one action of the
-/// sentence before it, the event is that action's result: this step joins
-/// the action's instruction and reads it ([`performed_step`]). The body is
+/// sentence before it, the event is that action's result, which this step
+/// reads ([`performed_step`]). The body is
 /// its own ability with its own targets and scope, whose source is the
 /// creating ability's source (CR 603.7, 603.7e).
 pub(crate) fn reflexive(
@@ -384,8 +381,8 @@ pub(crate) fn reflexive(
 ) -> Result<Instruction, Failure> {
     let you = reflexive_actor(trigger, cx.context)?;
     let when = match crate::references::performed_producer(you) {
-        Some((_, at)) => kir::ReflexiveWhen::Performed {
-            step: performed_step(cx, at)?,
+        Some((_, at)) => kir::ReflexiveWhen::Did {
+            of: performed_step(cx, at)?,
         },
         None => kir::ReflexiveWhen::Paid,
     };
@@ -448,11 +445,13 @@ pub(crate) fn reflexive_actor(
 
 /// CR 603.12, 608.2c: the producing action lowered to `at`, the block's
 /// last instruction, and is the controller's own admitted action
-/// ([`kir::performed_producer`]). The trigger joins it in one sequence,
-/// where the action is step 0. A "may" the peel left for that action wraps
-/// only that member later (`control::apply`); the checker then proves the
+/// ([`kir::performed_producer`]). A "may" the peel left for that action
+/// wraps only it later (`control::apply`); the checker then proves the
 /// chooser.
-fn performed_step(cx: &mut crate::rules::StepCx<'_>, at: Option<usize>) -> Result<u32, Failure> {
+fn performed_step(
+    cx: &mut crate::rules::StepCx<'_>,
+    at: Option<usize>,
+) -> Result<kir::Past, Failure> {
     let instructions = &cx.program.instructions;
     let Some(from) = at.filter(|at| at + 1 == instructions.len()) else {
         return Err(reject("producer"));
@@ -462,15 +461,15 @@ fn performed_step(cx: &mut crate::rules::StepCx<'_>, at: Option<usize>) -> Resul
     {
         return Err(reject("producer"));
     }
-    kir::performed_producer(node).map_err(|rejection| {
+    kir::performed_producer(node.unnamed()).map_err(|rejection| {
         reject(match rejection {
             kir::PerformedRejection::Producer => "producer",
             kir::PerformedRejection::Verb => "performed_verb",
             kir::PerformedRejection::Actor => "actor",
         })
     })?;
-    cx.result_from = Some(from);
-    Ok(0)
+    let id = crate::rules::card_result::keep(cx, from).ok_or_else(|| reject("producer"))?;
+    Ok(kir::Past::Kept { id })
 }
 
 pub(super) fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {

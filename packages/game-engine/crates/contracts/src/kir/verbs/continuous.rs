@@ -176,8 +176,8 @@ impl ContinuousKind {
         if kind == Self::Grant
             && matches!(
                 what,
-                SetExpr::LiveResult {
-                    zone: crate::kir::ResultZone::Exile,
+                SetExpr::Past {
+                    reached: Some(crate::kir::ZoneExpr::Exile),
                     ..
                 }
             )
@@ -189,15 +189,10 @@ impl ContinuousKind {
             && *until == Until::Indefinite
             && matches!(
                 what,
-                SetExpr::LiveResult {
-                    zone: crate::kir::ResultZone::Battlefield,
+                SetExpr::Past {
+                    reached: Some(crate::kir::ZoneExpr::Battlefield),
                     ..
-                } | SetExpr::Pool {
-                    pool: Ref::StepResult {
-                        role: StepRole::Objects,
-                        ..
-                    }
-                }
+                } | SetExpr::Past { reached: None, .. }
             )
             && matches!(changes, [change] if change.grants_unquoted())
         {

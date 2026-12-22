@@ -87,10 +87,11 @@ pub(super) fn lower_spell_block(
         }
         control::bind_counted(&mut program.instructions, base, path, binding.id())?;
     }
-    let base = control::join_capture(refs, &mut program.instructions, base)?;
+    control::capture_scope(refs, &program.instructions, base)?;
     control::admitted(
         &peeled,
-        &program.instructions[base..],
+        &program.instructions,
+        base,
         &control_env(
             Context::Spell,
             FunctioningZone::Stack,
@@ -179,6 +180,7 @@ pub(super) fn lower_loyalty_block(
     control::admitted(
         &peeled,
         &program.instructions,
+        0,
         &control_env(
             Context::Activated,
             FunctioningZone::Battlefield,
@@ -399,6 +401,7 @@ pub(super) fn lower_activated_block(
         control::admitted(
             &peeled,
             &ability.program.instructions,
+            0,
             &control_env(
                 Context::Activated,
                 ability.functioning_zone,

@@ -17,6 +17,8 @@ pub(crate) struct VarIds {
     depth: Cell<u32>,
     named: RefCell<Vec<(String, u32)>>,
     chosen_opponents: RefCell<std::collections::BTreeMap<String, u32>>,
+    /// The names of its saved results.
+    pub(crate) names: super::names::Names,
 }
 
 impl VarIds {

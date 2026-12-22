@@ -641,16 +641,16 @@ pub(super) fn milled(
         .extend(crate::operands::lower_card_filter(&related.filter)?.0);
     let maximum = super::look::count(count)?;
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
-    super::card_result::milled(cx)?;
+    let id = super::card_result::milled(cx)?;
     let var = cx.vars.bind().hold();
     Ok(Some(Instruction::Kernel {
         node: kir::Node::Choose {
             var,
             chooser: kir::ChoiceBy::decision(you),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::LiveResult {
-                    step: 0,
-                    zone: kir::ResultZone::MillDestination,
+                set: SetExpr::Past {
+                    of: kir::Past::Kept { id },
+                    reached: None,
                     filter: pred,
                 },
                 minimum: kir::Amount::fixed(i64::from(minimum)),

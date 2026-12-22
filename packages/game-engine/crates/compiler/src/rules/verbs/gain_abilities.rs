@@ -137,8 +137,8 @@ pub(super) fn lower(
         if let (ast::EffectGainAbilitiesWhat::ObjectRef(object), [grant]) = (what, abilities)
             && bare_keyword(grant, None)? == "suspend"
             && let Some((
-                what @ SetExpr::LiveResult {
-                    zone: kir::ResultZone::Exile,
+                what @ SetExpr::Past {
+                    reached: Some(kir::ZoneExpr::Exile),
                     ..
                 },
                 _,

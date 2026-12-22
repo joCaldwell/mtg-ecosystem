@@ -98,10 +98,11 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                         chooser: you.clone(),
                         up_to: false,
                         node: Box::new(copy(you.clone())),
-                    },
+                    }
+                    .keep(0),
                     kir::Node::If {
-                        condition: kir::Cond::Decision {
-                            step: 0,
+                        condition: kir::Cond::Past {
+                            of: kir::Past::Kept { id: 0 },
                             is: kir::StepDecision::Accepted,
                         },
                         then: Box::new(kir::Node::Choose {
@@ -154,7 +155,7 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                 },
             ]);
             program.instructions.push(kernel(
-                crate::rules::exile_until_cast(you.clone(), found, false),
+                crate::rules::exile_until_cast(0, you.clone(), found, false),
                 block,
             ));
         }
@@ -205,14 +206,12 @@ pub(super) fn lower_cast_trigger(
                         Node::Do(Verb::LoseLife {
                             player: PlayerExpr::opponents(Context::Triggered),
                             amount: kir::Amount::fixed(1),
-                        }),
+                        })
+                        .keep(0),
                         Node::Do(Verb::GainLife {
                             player: you.clone(),
                             amount: kir::Amount::Var {
-                                of: Ref::StepResult {
-                                    step: 0,
-                                    role: kir::StepRole::Amount,
-                                },
+                                of: Ref::kept(0, kir::StepRole::Amount),
                             },
                         }),
                     ])),

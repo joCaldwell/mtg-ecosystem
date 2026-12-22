@@ -156,8 +156,8 @@ pub(crate) struct ChosenObjects {
     /// The archive path of the choice, by which the block account names
     /// the chosen objects ("those creatures", "that card").
     pub(crate) step: Option<String>,
-    /// The step of the choice's body that put counters on the chosen
-    /// objects, read by "that had counters put on it this way".
+    /// The name of the step of the choice's body that put counters on the
+    /// chosen objects, read by "that had counters put on it this way".
     pub(crate) placed: Option<u32>,
 }
 
@@ -391,18 +391,13 @@ pub(crate) fn counters_put_set(what: &ast::ObjectRef) -> Option<Result<SetExpr, 
     let Some((
         _,
         Chosen::Objects(ChosenObjects {
-            placed: Some(step), ..
+            placed: Some(id), ..
         }),
     )) = read_chosen(|kind| matches!(kind, Chosen::Objects(chosen) if chosen.placed.is_some()))
     else {
         return reject();
     };
-    Some(Ok(SetExpr::Pool {
-        pool: Ref::StepResult {
-            step,
-            role: kir::StepRole::Objects,
-        },
-    }))
+    Some(Ok(SetExpr::kept(id)))
 }
 
 /// Whether `what` names what the enclosing choice of objects binds: the

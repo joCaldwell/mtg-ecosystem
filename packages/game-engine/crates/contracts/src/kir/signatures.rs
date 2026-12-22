@@ -41,6 +41,9 @@ pub enum EvaluatedVerb {
     /// CR 611.2c: a resolved continuous effect. Its step result is the set
     /// it captured; the evaluator does not perform it.
     Continuous,
+    /// CR 701.15a: permanents given a designation. Its step result is the
+    /// set designated; the evaluator does not perform it.
+    Designate,
     /// CR 122.1, 609.3: counters taken off one object. Its step result is
     /// the number removed; the evaluator does not perform it.
     RemoveCounters,
@@ -94,8 +97,10 @@ impl OperandClass {
             Ref::BoundVar { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
-            Ref::StepResult { .. } => Self::StepResult,
-            Ref::CostResult { .. } => Self::CostResult,
+            Ref::Past { of, .. } => match of {
+                Past::Kept { .. } => Self::StepResult,
+                Past::Cost => Self::CostResult,
+            },
         })
     }
 
@@ -135,8 +140,7 @@ impl OperandClass {
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
             SetExpr::EventMembers { .. } => Some(Self::EventObject),
-            SetExpr::Result { .. }
-            | SetExpr::LiveResult { .. }
+            SetExpr::Past { .. }
             | SetExpr::Captured {}
             | SetExpr::LinkedExile { .. }
             | SetExpr::TappedFor { .. } => Some(Self::StepResult),
@@ -577,6 +581,11 @@ const CONTINUOUS: VerbSignature = VerbSignature {
     distribution: Distribution::EachSimultaneous,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
     projections: &[StepRole::Objects],
+};
+/// CR 608.2c, 701.15a: the permanents one instruction designated.
+const DESIGNATE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Designate,
+    ..CONTINUOUS
 };
 /// CR 608.2c, 609.3: how many counters of one kind one object lost.
 const REMOVE_COUNTERS: VerbSignature = VerbSignature {
@@ -1032,23 +1041,14 @@ impl Verb {
     }
 
     /// CR 611.2c: inside a distributed sequence, an effect on objects
-    /// created for this member reads the producing step at its own ordinal.
-    pub fn member_result_step(&self) -> Option<u32> {
+    /// created for this member reads the entry its own creation saved.
+    pub fn member_result(&self) -> Option<u32> {
         match self {
             Self::Continuous { what, .. }
             | Self::SetCombatRules {
                 affects: CombatScope::Target { target: what },
                 ..
-            } => match what {
-                SetExpr::Pool {
-                    pool:
-                        Ref::StepResult {
-                            step,
-                            role: StepRole::Objects,
-                        },
-                } => Some(*step),
-                _ => None,
-            },
+            } => what.kept_id(),
             _ => None,
         }
     }
@@ -1311,7 +1311,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
     };
     !steps.is_empty()
         && steps.iter().all(|step| {
-            let Node::Do(verb) = step else { return false };
+            let Some(verb) = step.verb() else { return false };
             match verb {
                 // CR 608.2c: each member creates its tokens, or you create
                 // tokens attacking that member or their planeswalker (CR 508.4).
@@ -1327,8 +1327,8 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
                 Verb::SetCombatRules { .. } | Verb::Continuous { .. } =>
-                    verb.member_result_step().and_then(|step| steps.get(step as usize)).is_some_and(|step|
-                        matches!(step, Node::Do(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
+                    verb.member_result().and_then(|id| kept_step(steps, id)).is_some_and(|step|
+                        matches!(step.verb(), Some(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 702.144a, 707.10: the member copies the spell.
                 Verb::CopyStackObject { copier, .. } => member(copier),
                 // CR 121.2c, 608.2h: each member's count is read before
@@ -1372,7 +1372,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
         })
         && steps
             .iter()
-            .filter(|step| matches!(step, Node::Do(Verb::CreateTokens { .. })))
+            .filter(|step| matches!(step.verb(), Some(Verb::CreateTokens { .. })))
             .count()
             <= 1
 }
@@ -1385,7 +1385,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
 /// object body is performed member by member.
 pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
     let member = |original: &Ref| matches!(original, Ref::BoundVar { id } if *id == var);
-    match body {
+    match body.unnamed() {
         Node::Do(Verb::Move {
             what: SetExpr::One { object },
             to:
@@ -1450,7 +1450,8 @@ fn settled_player_quantity(amount: &Amount) -> bool {
         Amount::Fixed { .. }
         | Amount::Var {
             of:
-                Ref::StepResult {
+                Ref::Past {
+                    of: Past::Kept { .. },
                     role: StepRole::Amount,
                     ..
                 },
@@ -1474,12 +1475,18 @@ pub fn producer_signature(verb: &Verb) -> Option<&'static VerbSignature> {
             counter: Some(_),
             ..
         } => Some(&REMOVE_COUNTERS),
+        Verb::DesignateObjects { .. } => Some(&DESIGNATE),
         verb => Some(verb.evaluated()?.0),
     }
 }
 
+/// The member of `steps` that saves the entry `id`.
+pub fn kept_step(steps: &[Node], id: u32) -> Option<&Node> {
+    steps.iter().find(|step| step.kept() == Some(id))
+}
+
 pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
-    match node {
+    match node.unnamed() {
         Node::Do(verb) => Some((verb, None)),
         Node::Choose { body, .. } if node.tap_choice().is_some() => Some((body.verb()?, Some(0))),
         Node::Optional { node, .. }
@@ -1518,7 +1525,7 @@ impl PerformedRejection {
 }
 
 /// CR 400.7j: a singleton stays at most one through a return from exile.
-fn singleton_movement(what: &SetExpr, earlier: &[Node]) -> bool {
+fn singleton_movement(what: &SetExpr, exiled_one: &dyn Fn(u32) -> bool) -> bool {
     match what {
         SetExpr::One {
             object:
@@ -1528,33 +1535,39 @@ fn singleton_movement(what: &SetExpr, earlier: &[Node]) -> bool {
                     role: EventObjectRole::ZoneChangeSuccessor,
                 },
         } => true,
-        SetExpr::LiveResult {
-            step,
-            zone: ResultZone::Exile,
+        SetExpr::Past {
+            of: Past::Kept { id },
+            reached: Some(ZoneExpr::Exile),
             ..
-        } => matches!(
-            earlier.get(*step as usize).and_then(step_producer_verb),
-            Some((
-                Verb::Move {
-                    what: SetExpr::One { .. },
-                    to: Destination::Exile { .. }
-                },
-                _
-            ))
-        ),
+        } => exiled_one(*id),
         _ => false,
     }
+}
+
+/// CR 400.7j: whether `node` saves the exile of at most one object.
+pub fn exiles_one(node: &Node) -> bool {
+    matches!(
+        step_producer_verb(node),
+        Some((
+            Verb::Move {
+                what: SetExpr::One { .. },
+                to: Destination::Exile { .. }
+            },
+            _
+        ))
+    )
 }
 
 /// CR 400.7j, 611.2c, 701.7: origins that can prove a complete
 /// battlefield capture after resolution. The token controller is retained
 /// as the creating effect's controller. Search keeps its own admission.
-pub fn battlefield_producer(verb: &Verb, earlier: &[Node]) -> bool {
+/// `exiled_one` says whether an earlier entry is [`exiles_one`]'s.
+pub fn battlefield_producer(verb: &Verb, exiled_one: &dyn Fn(u32) -> bool) -> bool {
     match verb {
         Verb::Search { search, .. } => search.battlefield_result(),
         Verb::Move { what, to } => {
-            move_result_zone(to) == Some(ResultZone::Battlefield)
-                && singleton_movement(what, earlier)
+            move_result_zone(to) == Some(ZoneExpr::Battlefield)
+                && singleton_movement(what, exiled_one)
         }
         Verb::CreateTokens { controller, .. } => controller.is_you(),
         _ => false,
@@ -1577,16 +1590,16 @@ pub fn mass_return(verb: &Verb) -> bool {
                 ..
             },
             to,
-        } if move_result_zone(to) == Some(ResultZone::Battlefield)
+        } if move_result_zone(to) == Some(ZoneExpr::Battlefield)
     )
 }
 
 /// CR 400.7j, 614.6: the public successor zone of a plain move.
 /// Eligibility to read that successor is checked separately.
-pub fn move_result_zone(to: &Destination) -> Option<ResultZone> {
+pub fn move_result_zone(to: &Destination) -> Option<ZoneExpr> {
     match to {
-        Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => Some(ResultZone::Exile),
-        Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
+        Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => Some(ZoneExpr::Exile),
+        Destination::Battlefield { .. } => Some(ZoneExpr::Battlefield),
         _ => None,
     }
 }
@@ -1678,7 +1691,7 @@ pub fn object_result(verb: &Verb) -> Option<ObjectResult> {
 /// Any other verb or destination rejects by name until its amount is
 /// checked.
 pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
-    let verb = match node {
+    let verb = match node.unnamed() {
         Node::Do(verb) => verb,
         Node::Optional {
             chooser,
@@ -1741,13 +1754,12 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 /// * A later step that moves an earlier step's result is decided once that
 ///   step is.
 pub fn optional_feasible(node: &Node) -> bool {
-    match node {
+    match node.unnamed() {
         Node::Seq(nodes) => nodes.iter().enumerate().all(|(index, node)| {
             optional_feasible(node)
-                || matches!(node, Node::Do(Verb::Move {
-                    what: SetExpr::LiveResult { step, .. }, ..
-                }) if (*step as usize) < index
-                    && nodes.get(*step as usize).is_some_and(optional_feasible))
+                || matches!(node.verb(), Some(Verb::Move { what, .. })
+                    if what.kept_id().and_then(|id| kept_step(&nodes[..index], id))
+                        .is_some_and(optional_feasible))
         }),
         // CR 700.3, 701.20a: an optional split or the reveal and
         // split together depends only on a nonempty public prefix.
@@ -1921,7 +1933,7 @@ pub fn optional_feasible(node: &Node) -> bool {
 /// don't / can't": one player's optional action, or a resolution payment.
 /// A choice made by each of several players is not one decision.
 pub fn records_decision(node: &Node) -> bool {
-    match node {
+    match node.unnamed() {
         // "Draw up to N" records a count, not a decision (CR 107.1c).
         Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
         Node::Choose { .. } => node.tap_choice().is_some(),
@@ -1939,7 +1951,7 @@ pub fn records_decision(node: &Node) -> bool {
 /// offered, so the checker admits only a positive "does" read of such a
 /// step (`condition:guarded_decision_negative`).
 pub fn decided_step(node: &Node) -> Option<(&Node, &'static [u32])> {
-    match node {
+    match node.unnamed() {
         node if records_decision(node) => Some((node, &[])),
         Node::If {
             then,

@@ -93,7 +93,7 @@ pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
     .then(|| format!("/effects/{at}/steps/0"))
 }
 
-/// CR 608.2h: every X reader joins the tap at the account's step address.
+/// CR 608.2h: every X reader reads the tap at the account's step address.
 pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option<Amount>, Failure> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
     let mut result = None;
@@ -113,15 +113,10 @@ pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option
     let found = card_result::result_producer(cx, &from.step, from.role)
         .filter(|found| found.node.tap_choice().is_some())
         .ok_or_else(|| operand("tap", "x_scope"))?;
-    let (index, step) = (found.index, found.step()?);
-    if !card_result::claim(cx, index) {
-        return Err(operand("tap", "multiple_results"));
-    }
+    let index = found.index;
+    let id = card_result::keep(cx, index).ok_or_else(|| operand("tap", "multiple_results"))?;
     Ok(Some(Amount::Var {
-        of: Ref::StepResult {
-            step,
-            role: kir::StepRole::Amount,
-        },
+        of: Ref::kept(id, kir::StepRole::Amount),
     }))
 }
 

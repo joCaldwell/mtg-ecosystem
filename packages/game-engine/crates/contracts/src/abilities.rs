@@ -184,8 +184,10 @@ impl ManaProduction {
         matches!(
             count.as_ref(),
             kir::Amount::Var {
-                of: kir::Ref::CostResult {
-                    role: kir::StepRole::Amount
+                of: kir::Ref::Past {
+                    of: kir::Past::Cost,
+                    role: kir::StepRole::Amount,
+                    ..
                 }
             }
         )

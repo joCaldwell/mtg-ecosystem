@@ -116,10 +116,10 @@ pub(super) fn pilot_count(
         unowned.controlled_by = None;
         if let Some(Amount::Count {
             set:
-                SetExpr::Result {
-                    step,
+                SetExpr::Past {
+                    of,
+                    reached,
                     mut filter,
-                    destination,
                 },
         }) = card_result::linked_count(cx, &unowned)?
         {
@@ -127,10 +127,10 @@ pub(super) fn pilot_count(
                 player: member.clone(),
             });
             return Ok(Amount::Count {
-                set: SetExpr::Result {
-                    step,
+                set: SetExpr::Past {
+                    of,
+                    reached,
                     filter,
-                    destination,
                 },
             });
         }

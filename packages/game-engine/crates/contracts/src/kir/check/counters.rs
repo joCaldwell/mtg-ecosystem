@@ -209,20 +209,11 @@ impl VerbDesc for Counters {
                     ) if filter.only_creatures() => {}
                     // CR 608.2c, 701.15a: "goad each creature that had
                     // counters put on it this way" reads the placement.
-                    (
-                        ObjectDesignation::Goaded,
-                        SetExpr::Pool {
-                            pool:
-                                Ref::StepResult {
-                                    step,
-                                    role: StepRole::Objects,
-                                },
-                        },
-                    ) if walk
-                        .step_projection(*step, StepRole::Objects)?
-                        .placed_on
-                        .as_ref()
-                        .is_some_and(|on| walk.chosen_creatures(on)) => {}
+                    (ObjectDesignation::Goaded, on @ SetExpr::Past { .. })
+                        if walk.acted_creatures(on) => {}
+                    (ObjectDesignation::Goaded, SetExpr::Past { .. }) => {
+                        return unaudited("goaded set of noncreatures");
+                    }
                     // `bind_objects` proves a goaded snapshot is of creatures.
                     (ObjectDesignation::Goaded, on)
                         if walk.chosen_creatures(on) || walk.counted_permanents(on) => {}
@@ -467,7 +458,7 @@ impl Walk<'_, '_> {
                 | Ref::AttachedTo
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::CostResult { .. } => {}
+                | Ref::Past { of: Past::Cost, .. } => {}
                 Ref::Target { .. } => self.audit_counter_targets(on)?,
                 _ => return unaudited("counter recipient"),
             },
@@ -476,10 +467,10 @@ impl Walk<'_, '_> {
                 filter,
             } => self.audited_relative_filter(filter)?,
             SetExpr::Pool {
-                pool: Ref::BoundVar { .. } | Ref::StepResult { .. },
-            } => {}
-            SetExpr::LiveResult {
-                zone: ResultZone::Battlefield,
+                pool: Ref::BoundVar { .. },
+            }
+            | SetExpr::Past {
+                reached: None | Some(ZoneExpr::Battlefield),
                 ..
             } => {}
             SetExpr::EventMembers { role } => self.event_members(*role)?,

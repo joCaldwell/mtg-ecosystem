@@ -8,12 +8,50 @@ pub(super) struct OwnRead {
     pub(super) read: std::cell::Cell<Option<u32>>,
 }
 
+/// The instructions before a reader in its sequence, and the names it takes
+/// for those whose results it reads (CR 608.2c).
+pub(super) struct Siblings<'a> {
+    pub(super) nodes: &'a [Node],
+    vars: &'a VarIds,
+    named: std::cell::RefCell<Vec<(usize, u32)>>,
+}
+
+impl<'a> Siblings<'a> {
+    pub(super) fn new(nodes: &'a [Node], vars: &'a VarIds) -> Self {
+        Self {
+            nodes,
+            vars,
+            named: Default::default(),
+        }
+    }
+
+    /// The entry of the instruction at `index`.
+    fn past(&self, index: usize) -> kir::Past {
+        let mut named = self.named.borrow_mut();
+        let given = named.iter().find(|(at, _)| *at == index);
+        let id = self.nodes[index]
+            .kept()
+            .or(given.map(|(_, id)| *id))
+            .unwrap_or_else(|| {
+                let id = self.vars.names.next();
+                named.push((index, id));
+                id
+            });
+        kir::Past::Kept { id }
+    }
+
+    /// The names taken for instructions that had none.
+    pub(super) fn named(self) -> Vec<(usize, u32)> {
+        self.named.into_inner()
+    }
+}
+
 impl Site<'_> {
     /// CR 608.2c: a resolving "if", lowered by the one condition lowerer
     /// ([`crate::compose::condition::lower`]) at this block's resolution site and
     /// admitted by the kernel checker's [`kir::CondSite::Resolution`].
-    /// `result` is the instruction's earlier steps, where a printed count
-    /// may read an earlier card result, and whether it does. `own` is an
+    /// `siblings` are the earlier instructions, where a printed count may
+    /// read a card result. `own` is an
     /// "instead" condition's, which may read its announced target now.
     /// `unmoved`: no earlier unit may have moved anything; `unless`: the
     /// site applies its body when the condition is false.
@@ -21,20 +59,18 @@ impl Site<'_> {
         &self,
         path: &str,
         printed: &ast::Condition,
-        result: Option<(&[Node], &mut bool)>,
+        siblings: Option<&Siblings<'_>>,
         own: Option<&OwnRead>,
         (source_moved, unmoved, unless): (bool, bool, bool),
     ) -> Result<Cond, Failure> {
-        let used = std::cell::Cell::new(false);
         let now_read = std::cell::Cell::new(None::<u32>);
-        let siblings = result.as_ref().map(|(siblings, _)| *siblings);
         let leaf = |at: &str, clause: &ast::Condition| {
             if let Some(read) =
                 self.source_comparison(clause, source_moved || siblings.is_none())?
             {
                 return Ok(Some(read));
             }
-            self.leaf(at, path, clause, siblings, &used)
+            self.leaf(at, path, clause, siblings)
         };
         let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| match controller {
             Some(player) => self.controlled(player, filter),
@@ -94,7 +130,7 @@ impl Site<'_> {
                 .resolution
                 .target_slot_at(self.index, at)?
                 .ok_or_else(|| unsupported("compose.control", "unbound_previous_card"))?;
-            if previous || siblings.is_some_and(|nodes| moved_to_hidden(nodes, slot)) {
+            if previous || siblings.is_some_and(|siblings| moved_to_hidden(siblings.nodes, slot)) {
                 return Ok(Ref::Target { slot });
             }
             match own {
@@ -142,9 +178,6 @@ impl Site<'_> {
             && negates_target(&condition, slot, unless)
         {
             return reject("condition:negated_target_read");
-        }
-        if let Some((_, uses_result)) = result {
-            *uses_result |= used.get();
         }
         Ok(condition)
     }
@@ -282,7 +315,7 @@ impl Site<'_> {
         path: &str,
         what: &ast::ObjectRef,
         nodes: &[Node],
-    ) -> Result<Option<u32>, Failure> {
+    ) -> Result<Option<usize>, Failure> {
         if !matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
             return Ok(None);
         }
@@ -334,12 +367,7 @@ impl Site<'_> {
             },
             _ => false,
         };
-        if !exiled {
-            return Ok(None);
-        }
-        u32::try_from(last)
-            .map(Some)
-            .map_err(|_| invalid("compose.control", "step index overflow"))
+        Ok(exiled.then_some(last))
     }
 
     /// Whether the printed instruction at `step` exiles what it names.
@@ -399,12 +427,18 @@ impl Site<'_> {
         path: &str,
         top: &str,
         (who, outcome): (Option<&ast::PlayerRef>, ast::PlayerFilterPrecedingAction),
-        siblings: Option<&[Node]>,
-        uses_result: &std::cell::Cell<bool>,
+        siblings: Option<&Siblings<'_>>,
     ) -> Result<Cond, Failure> {
-        let (step, conditional) = (path == top)
-            .then(|| siblings.and_then(decision_step))
-            .flatten()
+        // CR 118.12: the sibling immediately before the reader, when it
+        // records a decision: one player's optional action or a resolution
+        // payment, possibly under its own condition. An intervening
+        // instruction cannot supply the dependency (as for `paid_sentence`).
+        let (siblings, decided, conditional) = siblings
+            .filter(|_| path == top)
+            .and_then(|siblings| {
+                let (decided, below) = kir::decided_step(siblings.nodes.last()?)?;
+                Some((siblings, decided, !below.is_empty()))
+            })
             .ok_or_else(|| unsupported("compose.control", "decision_step"))?;
         // CR 118.12, 608.2c: a conditional step whose condition failed made
         // no decision, so only "if [player] does" reads through it: what
@@ -416,12 +450,12 @@ impl Site<'_> {
             Some(_) => self.player(&format!("{path}/who"))?,
             None => PlayerExpr::you(self.context),
         };
-        if siblings.and_then(|nodes| decider_of(&nodes[step as usize])) != Some(&decider) {
+        if decider_of(decided) != Some(&decider) {
             return reject("decision_player");
         }
-        uses_result.set(true);
+        let of = siblings.past(siblings.nodes.len() - 1);
         use ast::PlayerFilterPrecedingAction as O;
-        let is = |is| Cond::Decision { step, is };
+        let is = |is| Cond::Past { of, is };
         Ok(match outcome {
             O::Performed => is(kir::StepDecision::Accepted),
             O::NotPerformed => Cond::Not {
@@ -436,14 +470,11 @@ impl Site<'_> {
         path: &str,
         top: &str,
         condition: &ast::Condition,
-        siblings: Option<&[Node]>,
-        uses_result: &std::cell::Cell<bool>,
+        siblings: Option<&Siblings<'_>>,
     ) -> Result<Option<Cond>, Failure> {
         use ast::Condition as C;
         if let Some(read) = decision_read(condition) {
-            return self
-                .decision(path, top, read, siblings, uses_result)
-                .map(Some);
+            return self.decision(path, top, read, siblings).map(Some);
         }
         // CR 601.2, 702.33d: this spell's committed cast: its phase and the
         // mana spent on it.
@@ -515,20 +546,18 @@ impl Site<'_> {
                     && is.time.is_none()
                     && is.filter.cls == Some(ast::ObjectFilterCls::Card) =>
             {
-                let Some(step) = siblings
-                    .map(|nodes| self.exiled_result(path, &is.what, nodes))
-                    .transpose()?
-                    .flatten()
-                else {
+                let Some(siblings) = siblings else {
                     return Ok(None);
                 };
-                uses_result.set(true);
+                let Some(step) = self.exiled_result(path, &is.what, siblings.nodes)? else {
+                    return Ok(None);
+                };
                 Cond::Compare {
                     left: kir::Amount::Count {
-                        set: SetExpr::Result {
-                            step,
+                        set: SetExpr::Past {
+                            of: siblings.past(step),
+                            reached: Some(kir::ZoneExpr::Exile),
                             filter: crate::operands::lower_card_filter(&is.filter)?,
-                            destination: Some(kir::ZoneExpr::Exile),
                         },
                     },
                     cmp: kir::Cmp::AtLeast,
@@ -541,7 +570,7 @@ impl Site<'_> {
             // that step's objects.
             C::Count(count)
                 if path == top
-                    && siblings.is_some()
+                    && let Some(siblings) = siblings
                     && matches!(
                         count.of.relation.as_deref(),
                         Some(ast::ObjectRelation::EventResult(_))
@@ -552,18 +581,14 @@ impl Site<'_> {
                 else {
                     return reject("count_condition");
                 };
-                let producer =
-                    crate::rules::card_result::producer(siblings.expect("guarded"), family)?;
-                let step = u32::try_from(producer)
-                    .map_err(|_| invalid("compose.control", "step index overflow"))?;
+                let producer = crate::rules::card_result::producer(siblings.nodes, family)?;
                 let (cmp, value) = compare_fixed(&count.comparison)?;
-                uses_result.set(true);
                 Cond::Compare {
                     left: kir::Amount::Count {
-                        set: SetExpr::Result {
-                            step,
+                        set: SetExpr::Past {
+                            of: siblings.past(producer),
+                            reached: None,
                             filter,
-                            destination: None,
                         },
                     },
                     cmp,
@@ -649,24 +674,12 @@ impl Site<'_> {
     }
 }
 
-/// CR 118.12: the sibling immediately before the reader, when it records a
-/// decision: one player's optional action or a resolution payment, possibly
-/// under its own condition (`kir::decided_step`). An intervening instruction
-/// cannot supply the dependency (as for `paid_sentence`). The flag says the
-/// decision sits under a condition.
-fn decision_step(siblings: &[Node]) -> Option<(u32, bool)> {
-    let (last, _) = siblings.split_last()?;
-    let (_, below) = kir::decided_step(last)?;
-    Some((u32::try_from(siblings.len() - 1).ok()?, !below.is_empty()))
-}
-
-/// The one player who makes a decision step's decision: its chooser or
+/// The one player who makes the decision `decided` records: its chooser or
 /// payer (CR 118.12, 608.2d).
-fn decider_of(node: &Node) -> Option<&PlayerExpr> {
-    let (node, _) = kir::decided_step(node)?;
-    match node {
+fn decider_of(decided: &Node) -> Option<&PlayerExpr> {
+    match decided {
         Node::Optional { chooser, .. } => Some(chooser),
-        Node::Choose { .. } => node.tap_choice(),
+        Node::Choose { .. } => decided.tap_choice(),
         Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
         _ => None,
     }
@@ -734,7 +747,7 @@ pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool
         | Cond::Exists { .. }
         | Cond::Designated { .. }
         | Cond::Measured { .. }
-        | Cond::Decision { .. }
+        | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. } => false,
     }
 }
@@ -749,7 +762,7 @@ pub(super) fn acts_only_on(node: &Node, slot: u32) -> bool {
         SetExpr::Targets { slots } => slots == &[slot],
         _ => false,
     };
-    match node {
+    match node.unnamed() {
         Node::Do(
             kir::Verb::Move { what, .. }
             | kir::Verb::Destroy { what, .. }

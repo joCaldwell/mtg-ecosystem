@@ -3,7 +3,7 @@ use super::*;
 /// A body whose every verb searches or shuffles `player`'s own library.
 fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     use kir::Verb;
-    match node {
+    match node.unnamed() {
         Node::Seq(nodes) => nodes.iter().all(|node| own_library(node, player)),
         Node::Do(Verb::Search { player: p, search }) => {
             p == player && search.from == kir::SelectionZone::Library
@@ -18,7 +18,7 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
 /// payments of mana or life. A sacrifice or discard payment (CR 701.21,
 /// 701.9), a subject choice, and any shape not listed here may move one.
 pub(in super::super) fn keeps_objects(node: &Node) -> bool {
-    match node {
+    match node.unnamed() {
         Node::Do(verb) => matches!(
             verb,
             kir::Verb::GainLife { .. }
@@ -136,7 +136,7 @@ pub(super) fn may_move(node: &Node) -> bool {
 
 /// Whether `node`, or a step of its sequence, is a condition.
 fn conditional_step(node: &Node) -> bool {
-    match node {
+    match node.unnamed() {
         Node::If { .. } => true,
         Node::Seq(members) => members.iter().any(conditional_step),
         _ => false,
@@ -145,6 +145,7 @@ fn conditional_step(node: &Node) -> bool {
 
 /// CR 118.12: the fallback runs on either a decline or an impossible choice.
 pub(in super::super) fn optional_or(
+    id: u32,
     chooser: PlayerExpr,
     action: Node,
     fallback: Node,
@@ -154,23 +155,23 @@ pub(in super::super) fn optional_or(
     if !kir::records_decision(&chosen) {
         return reject("instead_choice_selection");
     }
-    Ok(on_decline(chosen, fallback))
+    Ok(on_decline(id, chosen, fallback))
 }
 
-/// CR 118.12: read the actual choice in its own sequence, where the
-/// decision exists even when the action was impossible.
-pub(super) fn on_decline(chosen: Node, fallback: Node) -> Node {
+/// CR 118.12: read the actual choice, saved as `id`, in its own sequence,
+/// where the decision exists even when the action was impossible.
+pub(super) fn on_decline(id: u32, chosen: Node, fallback: Node) -> Node {
     let declined = Node::If {
         condition: Cond::Not {
-            condition: Box::new(Cond::Decision {
-                step: 0,
+            condition: Box::new(Cond::Past {
+                of: kir::Past::Kept { id },
                 is: kir::StepDecision::Accepted,
             }),
         },
         then: Box::new(fallback),
         otherwise: None,
     };
-    Node::Seq(vec![chosen, declined])
+    Node::Seq(vec![chosen.keep(id), declined])
 }
 
 /// CR 608.2h, 605.3a: measure the event object's controller once,
@@ -239,10 +240,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
         domain:
             kir::ChoiceDomain::Objects {
                 set:
-                    set @ SetExpr::LiveResult {
-                        zone: kir::ResultZone::MillDestination,
-                        ..
-                    },
+                    set @ SetExpr::Past { reached: None, .. },
                 maximum,
                 ..
             },

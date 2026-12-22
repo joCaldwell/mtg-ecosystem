@@ -503,27 +503,31 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     [CostTerm::TapSource, sacrifice()],
                     SpellTiming::MainPhase,
                     vec![],
-                    vec![Instruction::Kernel {
-                        node: kir::Node::Seq(vec![
-                            kir::Node::Do(Verb::ExileLibraryTop {
+                    vec![
+                        Instruction::Kernel {
+                            node: kir::Node::Do(Verb::ExileLibraryTop {
                                 player: you(),
                                 amount: Amount::fixed(1),
                                 until: None,
-                            }),
-                            kir::Node::Do(Verb::GrantPlay {
-                                what: kir::SetExpr::LiveResult {
-                                    step: 0,
-                                    zone: kir::ResultZone::Exile,
+                            })
+                            .keep(0),
+                            source_block: 0,
+                        },
+                        Instruction::act(
+                            Verb::GrantPlay {
+                                what: kir::SetExpr::Past {
+                                    of: kir::Past::Kept { id: 0 },
+                                    reached: Some(kir::ZoneExpr::Exile),
                                     filter: kir::Pred(vec![]),
                                 },
                                 action: kir::PlayAction::Play,
                                 cost: None,
                                 spend: None,
                                 until: kir::Until::EndOfTurn,
-                            }),
-                        ]),
-                        source_block: 0,
-                    }],
+                            },
+                            0,
+                        ),
+                    ],
                 )],
                 ..PrintedAbilities::default()
             }),

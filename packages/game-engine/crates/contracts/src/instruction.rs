@@ -30,15 +30,18 @@ impl Instruction {
                 Verb::Continuous { .. } | Verb::InstallReplacement { .. }
             )
         };
-        let nodes = match node {
+        let nodes = match node.unnamed() {
             Node::Seq(nodes) => nodes.as_slice(),
             _ => std::slice::from_ref(node),
         };
-        let Some((Node::Do(verb @ Verb::Move { .. }), rest)) = nodes.split_first() else {
+        let Some((first, rest)) = nodes.split_first() else {
+            return false;
+        };
+        let Some(verb @ Verb::Move { .. }) = first.verb() else {
             return false;
         };
         *source_block == block
-            && kir::battlefield_producer(verb, &[])
+            && kir::battlefield_producer(verb, &|_| false)
             && rest
                 .iter()
                 .all(|node| matches!(node, Node::Do(verb) if lasting(verb)))
@@ -50,7 +53,7 @@ impl Instruction {
     /// under an object choice such as populate (CR 701.36a).
     pub fn token_parts_at(&self, path: &[u32]) -> Option<&[kir::TokenPart]> {
         let Self::Kernel { node, .. } = self;
-        let kir::Node::Do(kir::Verb::CreateTokens { parts, .. }) = node.at(path)? else {
+        let kir::Verb::CreateTokens { parts, .. } = node.at(path)?.verb()? else {
             return None;
         };
         (kir::TokenPart::sole_copy(parts).is_some()
@@ -64,7 +67,7 @@ impl Instruction {
     pub fn controller_creation(&self) -> Option<(&[u32], &[kir::TokenPart])> {
         use kir::Node;
         let Self::Kernel { node, .. } = self;
-        let path: &[u32] = match node {
+        let path: &[u32] = match node.unnamed() {
             Node::Do(_) => &[],
             _ if node.distributes_selection() => &[0, 0],
             Node::ForEach {
@@ -75,10 +78,10 @@ impl Instruction {
             _ if node.distributes_tokens() => &[0],
             _ => return None,
         };
-        match node.performed_once_at(path)? {
-            Node::Do(kir::Verb::CreateTokens {
+        match node.performed_once_at(path)?.verb()? {
+            kir::Verb::CreateTokens {
                 controller, parts, ..
-            }) if controller.is_you() => Some((path, parts)),
+            } if controller.is_you() => Some((path, parts)),
             _ => None,
         }
     }
@@ -169,7 +172,7 @@ impl Instruction {
     /// of one announced target.
     pub fn target_destroy(&self) -> Option<(u32, bool, bool, u32)> {
         let Self::Kernel { node, source_block } = self;
-        let (body, optional) = match node {
+        let (body, optional) = match node.unnamed() {
             kir::Node::Optional {
                 chooser,
                 up_to: false,

@@ -218,8 +218,8 @@ fn among_cards(cx: &mut StepCx<'_>, among: &ast::ObjectRef) -> Result<SetExpr, F
 fn exiled_cards(cx: &mut StepCx<'_>, exiled: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     match card_result::step_result(cx, exiled)? {
         Some((
-            set @ SetExpr::LiveResult {
-                zone: kir::ResultZone::Exile,
+            set @ SetExpr::Past {
+                reached: Some(kir::ZoneExpr::Exile),
                 ..
             },
             _,

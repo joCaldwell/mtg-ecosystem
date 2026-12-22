@@ -96,14 +96,13 @@ impl Walk<'_, '_> {
 
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
-    /// `UnlessPays`): it reads the steps and decisions of its enclosing
-    /// sequence before its own position (CR 608.2c). A multi-node body is a
-    /// `Seq`, which starts its own numbering.
+    /// `UnlessPays`): it reads the entries its enclosing sequence saved
+    /// before it (CR 608.2c).
     pub(super) fn control_body(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         self.node(node, in_control)
     }
 
-    /// A child node with its own step numbering.
+    /// A child node that reads no entry saved outside it.
     ///
     /// Every such body is a `ForEach`, `Choose` or `Inspect` body. One
     /// walked as direct (`in_control` false) is the top-level
@@ -123,15 +122,9 @@ impl Walk<'_, '_> {
         in_control: bool,
         iterates: bool,
     ) -> Result<(), KirError> {
-        let steps = std::mem::take(&mut self.steps);
-        let decisions = std::mem::take(&mut self.decisions);
-        let member = std::mem::take(&mut self.member_steps);
         let iterated = self.iterated;
         self.iterated |= iterates;
-        let result = self.node(node, in_control);
-        self.steps = steps;
-        self.decisions = decisions;
-        self.member_steps = member;
+        let result = self.without_names(|walk| walk.node(node, in_control));
         self.iterated = iterated;
         result
     }
@@ -141,13 +134,11 @@ impl Walk<'_, '_> {
     /// when each ended, the same for every member; any other read of them is
     /// refused (core `result_seq`).
     fn player_member_body(&mut self, body: &Node, distributed: bool) -> Result<(), KirError> {
-        let decisions = std::mem::take(&mut self.decisions);
         let member = std::mem::replace(&mut self.member_steps, true);
         // A distributed action performs once, with one durable address.
         let iterated = self.iterated;
         self.iterated |= !distributed;
         let result = self.node(body, true);
-        self.decisions = decisions;
         self.member_steps = member;
         self.iterated = iterated;
         result
@@ -182,129 +173,6 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// A `Seq`'s members, each reading the steps and decisions completed
-    /// before it; `again`, a repeat's condition, reads them all.
-    pub(super) fn sequence(
-        &mut self,
-        nodes: &[Node],
-        in_control: bool,
-        again: Option<&Cond>,
-    ) -> Result<(), KirError> {
-        let steps = std::mem::take(&mut self.steps);
-        let decisions = std::mem::take(&mut self.decisions);
-        let member = std::mem::take(&mut self.member_steps);
-        let direct = self.direct_sequence_member;
-        let mut own_until: Option<&Until> = None;
-        let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
-            let final_followup = !in_control
-                && index + 1 == nodes.len()
-                && (matches!(
-                    node,
-                    Node::Reflexive {
-                        when: ReflexiveWhen::Performed { .. },
-                        ..
-                    }
-                ) || matches!(node, Node::IfPays { .. }) && node.reflexive_payment().is_some());
-            // CR 608.2c, 611.2c: a direct sequence's first member
-            // may be a continuous instruction over a battlefield
-            // query; later members read the set it captured.
-            let own_effect = !in_control
-                && index == 0
-                && matches!(
-                    node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            ..
-                        },
-                        ..
-                    })
-                );
-            if own_effect && let Node::Do(Verb::Continuous { until, .. }) = node {
-                own_until = Some(until);
-            }
-            // CR 608.2c, 611.2c: a later member may be a continuous
-            // instruction over the set that first member captured
-            // ("... Untap them. They gain haste ..."), lasting as
-            // long. Core proves it at restore by that sibling effect.
-            let reads_own_effect = !in_control
-                && index > 0
-                && matches!(
-                    node,
-                    Node::Do(Verb::Continuous {
-                        what: SetExpr::Pool {
-                            pool: Ref::StepResult {
-                                step: 0,
-                                role: StepRole::Objects,
-                            },
-                        },
-                        until,
-                        ..
-                    }) if own_until == Some(until)
-                );
-            // CR 110.2a, 608.2f: the owner return still moves its whole set
-            // in one event, and that set may be an earlier step's result.
-            let owners = !in_control && node.returned_to_owners().is_some();
-            // CR 608.2c: a member reads earlier steps directly or
-            // through single-child control bodies (`control_body`);
-            // an object choice reads them in its domain only (its
-            // body is walked `nested`, without them).
-            self.direct_sequence_member = final_followup
-                || matches!(
-                    node,
-                    Node::Do(_)
-                        | Node::If { .. }
-                        | Node::Optional { .. }
-                        | Node::IfPays { .. }
-                        | Node::UnlessPays { .. }
-                        | Node::Choose {
-                            domain: ChoiceDomain::Objects { .. },
-                            ..
-                        }
-                        | Node::ForEach {
-                            over: Domain::Players { .. },
-                            ..
-                        }
-                )
-                || owners;
-            // CR 608.2c: a repeat can also be the producer in a top-level sequence.
-            let repeat = !in_control && node.repeated_flipper().is_some();
-            // A single token distribution still performs once and may
-            // read earlier results when it follows a direct action.
-            let tokens = !in_control && node.distributes_tokens();
-            // CR 106.4, 608.2c: mana joins the actions of its sequence.
-            let mana = !in_control && matches!(node, Node::Do(Verb::AddMana { .. }));
-            self.node(
-                node,
-                !(final_followup
-                    || own_effect
-                    || reads_own_effect
-                    || repeat
-                    || tokens
-                    || owners
-                    || mana),
-            )?;
-            self.steps.push(StepProducer::of(node, &nodes[..index]));
-            self.decisions
-                .push(crate::kir::decided_step(node).map(|(_, path)| !path.is_empty()));
-            Ok(())
-        });
-        // CR 608.2c: a repeat's `again` is read after the body's
-        // last step, over this pass's steps and decisions.
-        let result = result.and_then(|()| match again {
-            Some(again) => {
-                self.direct_sequence_member = true;
-                self.condition(again)
-            }
-            None => Ok(()),
-        });
-        self.steps = steps;
-        self.decisions = decisions;
-        self.member_steps = member;
-        self.direct_sequence_member = direct;
-        result
-    }
-
     /// CR 104.4b, 608.2c: an uncapped repeat must end. It continues only
     /// on its body's accepted decision whose action acts on what the
     /// body's first step moved off the top of a library, and no step of
@@ -323,27 +191,26 @@ impl Walk<'_, '_> {
             )
         };
         let takes_top = matches!(
-            nodes.first(),
-            Some(Node::Do(
-                Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. }
-            ))
+            nodes.first().and_then(Node::verb),
+            Some(Verb::ExileLibraryTop { until: None, .. } | Verb::Mill { .. })
         );
+        let taken = nodes.first().and_then(Node::kept);
         // CR 400.7: the accepted action moves the very cards the first step
         // took, so it was performed only if that step moved one.
         let acts_on_taken = |node: &Node| match node {
-            Node::Optional { node, .. } => matches!(node.as_ref(), Node::Do(Verb::Move {
-                what: SetExpr::LiveResult { step: 0, .. },
-                to,
-            }) if !library(to)),
+            Node::Optional { node, .. } => matches!(node.as_ref(), Node::Do(Verb::Move { what, to })
+                if taken.is_some() && what.kept_id() == taken && !library(to)),
             _ => false,
         };
-        let continues_on_taken = matches!(again, Cond::Decision { step, is: StepDecision::Accepted }
-            if nodes.get(*step as usize).and_then(crate::kir::decided_step)
+        let continues_on_taken = matches!(again, Cond::Past {
+            of: Past::Kept { id },
+            is: StepDecision::Accepted,
+        } if signatures::kept_step(nodes, *id).and_then(crate::kir::decided_step)
                 .is_some_and(|(decided, _)| acts_on_taken(decided)));
         // Only these steps run in the body, and none of them puts a card
         // into a library.
         let keeps_libraries = |node: &Node| match node {
-            Node::Seq(_) | Node::If { .. } | Node::Optional { .. } => true,
+            Node::Seq(_) | Node::Keep { .. } | Node::If { .. } | Node::Optional { .. } => true,
             Node::Do(Verb::Move { to, .. }) => !library(to),
             Node::Do(
                 Verb::ExileLibraryTop { .. }
@@ -392,7 +259,7 @@ impl Walk<'_, '_> {
             return unaudited("public counted set scope");
         }
         let first = match body {
-            Node::Seq(nodes) => nodes.first(),
+            Node::Seq(nodes) => nodes.first().map(Node::unnamed),
             node => Some(node),
         };
         let pool = SetExpr::Pool {
@@ -532,26 +399,7 @@ impl Walk<'_, '_> {
         otherwise: Option<&Node>,
     ) -> Result<(), KirError> {
         self.condition(condition)?;
-        if then.reads_outer_capture() {
-            // Every action reads the dominating Continuous result.
-            let Node::Seq(actions) = then else {
-                unreachable!()
-            };
-            if !self.direct_sequence_member
-                || self.steps.len() != 1
-                || !self.steps[0]
-                    .as_ref()
-                    .and_then(|p| p.signature)
-                    .is_some_and(|s| s.verb == EvaluatedVerb::Continuous)
-            {
-                return scope("conditional capture needs the first continuous result");
-            }
-            for action in actions {
-                self.node(action, true)?;
-            }
-        } else {
-            self.control_body(then, true)?;
-        }
+        self.control_body(then, true)?;
         if let Some(otherwise) = otherwise {
             self.control_body(otherwise, true)?;
         }

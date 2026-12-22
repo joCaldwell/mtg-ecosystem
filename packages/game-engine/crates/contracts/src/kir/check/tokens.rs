@@ -8,12 +8,12 @@ pub(super) struct Tokens;
 impl VerbDesc for Tokens {
     fn step(&self, verb: &Verb) -> StepFacts {
         StepFacts {
-            result_zone: match verb {
+            reaches: match verb {
                 // CR 707.12: a card copy is made in its card's zone; the
                 // checker admits only exiled cards.
-                Verb::CopyCard { .. } => Some(ResultZone::Exile),
+                Verb::CopyCard { .. } => Some(ZoneExpr::Exile),
                 // CR 111.1: a token is created on the battlefield.
-                Verb::CreateTokens { .. } => Some(ResultZone::Battlefield),
+                Verb::CreateTokens { .. } => Some(ZoneExpr::Battlefield),
                 _ => None,
             },
             ..StepFacts::default()
@@ -113,7 +113,7 @@ impl VerbDesc for Tokens {
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
-                    SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
+                    SetExpr::Past { reached, .. } => *reached == Some(ZoneExpr::Exile),
                     SetExpr::LinkedExile { .. } => true,
                     _ => false,
                 };
@@ -192,8 +192,10 @@ impl Walk<'_, '_> {
             | Some(AttackEntry::Chosen { player: None })
             | Some(AttackEntry::SameAs {
                 object:
-                    Ref::CostResult {
+                    Ref::Past {
+                        of: Past::Cost,
                         role: StepRole::Objects,
+                        side: None,
                     },
             }) => Ok(()),
             Some(AttackEntry::SameAs { .. }) => unaudited("attack like"),

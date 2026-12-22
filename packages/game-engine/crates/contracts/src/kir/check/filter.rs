@@ -507,7 +507,8 @@ impl Walk<'_, '_> {
                     object:
                         Ref::Target { .. }
                         | Ref::EventObject { .. }
-                        | Ref::StepResult {
+                        | Ref::Past {
+                            of: Past::Kept { .. },
                             role: StepRole::Objects,
                             ..
                         },

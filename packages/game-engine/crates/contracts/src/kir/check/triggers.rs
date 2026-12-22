@@ -436,8 +436,8 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            if let ReflexiveWhen::Performed { step } = when {
-                self.step_reads.insert(*step);
+            if let ReflexiveWhen::Did { of } = when {
+                self.past_reads.insert(*of);
             }
             if self.event_subject.is_some() {
                 self.program(program)?;
@@ -452,18 +452,15 @@ impl Walk<'_, '_> {
             ReflexiveWhen::Paid => {
                 return unaudited("reflexive trigger outside its payment");
             }
-            // CR 603.12: "When you do" names the action immediately
-            // before it, the controller's own action whose result
-            // amount counts it (`performed_producer`).
-            ReflexiveWhen::Performed { step } => {
-                if *step as usize + 1 != self.steps.len() {
-                    return unaudited("reflexive trigger producer adjacency");
-                }
-                let Some(producer) = self.steps.get(*step as usize).and_then(Option::as_ref) else {
+            // CR 603.12: "When you do" names an earlier action, the
+            // controller's own, whose result amount counts it
+            // (`performed_producer`).
+            ReflexiveWhen::Did { of } => {
+                let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
                     return unaudited(signatures::PerformedRejection::Producer.detail());
                 };
                 let (moves, singleton_move, zone) = match producer.performed {
-                    Ok(moves) => (moves, producer.singleton_move, producer.result_zone),
+                    Ok(moves) => (moves, producer.singleton_move, producer.reaches.clone()),
                     Err(rejection) => return unaudited(rejection.detail()),
                 };
                 // The witness carries the one movement, which must
@@ -472,9 +469,9 @@ impl Walk<'_, '_> {
                     let Some(zone) = zone.filter(|_| singleton_move) else {
                         return unaudited("reflexive movement requires one moved object");
                     };
-                    self.set(&SetExpr::LiveResult {
-                        step: *step,
-                        zone,
+                    self.set(&SetExpr::Past {
+                        of: *of,
+                        reached: Some(zone),
                         filter: Pred::default(),
                     })?;
                 }
@@ -529,8 +526,10 @@ impl Walk<'_, '_> {
             chosen_counter_removal: false,
         };
         let mut used = BTreeSet::new();
-        for child in children {
-            let admitted = check_with_capture(child, &env, Some(capture))?;
+        let mut names = Names::default();
+        for (index, child) in children.iter().enumerate() {
+            let last = index + 1 == children.len();
+            let admitted = check_captured(child, &env, Some(capture), &mut names, last)?;
             used.extend(admitted.target_slots);
             self.out.tiers = self.out.tiers.meet(admitted.tiers);
             self.out.capabilities.extend(admitted.capabilities);

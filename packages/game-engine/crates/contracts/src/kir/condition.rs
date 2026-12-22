@@ -54,7 +54,7 @@ pub trait ResolutionScope {
     /// CR 118.12: whether sibling `step`, earlier in the same sequence, is a
     /// decision step whose record the resolving frame keeps; `Ok(true)` when
     /// an `If` guards that decision ([`super::decided_step`]).
-    fn decision(&self, step: u32) -> Result<bool, KirError>;
+    fn decision(&self, of: Past) -> Result<bool, KirError>;
     /// Whether the frame can read both sides of a player membership test.
     fn membership(
         &self,
@@ -300,9 +300,9 @@ impl Checker<'_> {
             // CR 118.12 nor 608.2c says what "doesn't" or "can't" means
             // then. Only "does" is read through a guarded decision: a
             // negated, declined or unable read of one is refused.
-            Cond::Decision { step, is } => match self.site {
+            Cond::Past { of, is } => match self.site {
                 CondSite::Resolution { scope } => {
-                    let guarded = scope.decision(*step)?;
+                    let guarded = scope.decision(*of)?;
                     require(
                         !guarded || (!negated && *is == StepDecision::Accepted),
                         "guarded_decision_negative",

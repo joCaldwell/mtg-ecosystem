@@ -30,8 +30,8 @@ pub(super) fn lower(
     } else {
         match card_result::step_result(cx, &effect.what)? {
             Some((
-                set @ SetExpr::LiveResult {
-                    zone: kir::ResultZone::Exile,
+                set @ SetExpr::Past {
+                    reached: Some(kir::ZoneExpr::Exile),
                     ..
                 },
                 slot,

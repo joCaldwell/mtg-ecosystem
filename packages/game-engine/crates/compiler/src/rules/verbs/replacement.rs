@@ -199,7 +199,6 @@ fn lower_move(
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your;
     let reject = |code: &str| step("create-replacement", code);
     let subject = move_exile(effect).map_err(reject)?;
-    let mut producer = None;
     let mut cause = None;
     let object = match subject {
         MoveExile::CastSpell => return play_card::lower_graveyard_exile(cx),
@@ -220,19 +219,17 @@ fn lower_move(
             Scope::matching(move_subject(filter, false).ok_or_else(|| reject("move_subject"))?)
         }
         MoveExile::DealtThisWay(filter) => {
-            let (node, members) = referent::damaged_members(cx, filter)?
+            let members = referent::damaged_members(cx, filter)?
                 .ok_or_else(|| reject("move_subject:damage_result"))?;
-            producer = Some(node);
             Scope::matching(members)
         }
         // CR 400.7, 608.2c: the permanent an earlier instruction put onto
         // the battlefield, or one the text already named.
         MoveExile::Named(what) => Scope::one(match card_result::lasting_entry_result(cx, what)? {
-            Some(SetExpr::LiveResult { step, .. }) => Ref::StepResult {
-                step,
-                role: kir::StepRole::Objects,
-            },
-            Some(_) => return Err(reject("move_subject:result")),
+            Some(set) => Ref::kept(
+                (set.kept_id()).ok_or_else(|| reject("move_subject:result"))?,
+                kir::StepRole::Objects,
+            ),
             None => referent::permanent(cx, what).map_err(|_| reject("move_subject:ambiguous"))?,
         }),
     };
@@ -251,7 +248,7 @@ fn lower_move(
             }),
         ),
     };
-    let verb = Verb::InstallReplacement {
+    Ok(cx.act(Verb::InstallReplacement {
         replacement: Replacement::each(
             kir::ReplacedEvent::Move {
                 object,
@@ -266,11 +263,7 @@ fn lower_move(
         ),
         until: continuous::until(cx, effect.duration.as_deref(), None)
             .ok_or_else(|| reject("move_duration"))?,
-    };
-    Ok(match producer {
-        Some(damage) => cx.after(damage, verb),
-        None => cx.act(verb),
-    })
+    }))
 }
 
 /// CR 611.2c: an instruction's effect names its players and objects as it is

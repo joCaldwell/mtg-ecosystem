@@ -324,7 +324,7 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
 /// One verb consumes the occurrence as a set. Later steps can read its
 /// result. A resolution payment can guard the batch when it reads no targets.
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
-    match node {
+    match node.unnamed() {
         kir::Node::Do(verb) => verb.batches_targets(count),
         // CR 608.2b: the condition cannot read an absent target. Its
         // body must consume the same whole occurrence as an unguarded batch.
@@ -338,7 +338,7 @@ fn batch_group_node(node: &kir::Node, count: usize) -> bool {
             up_to: false,
             node,
         } if chooser.is_you() => {
-            matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
+            matches!(node.verb(), Some(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
         }
         kir::Node::Seq(steps) => {
             kir::Node::sole_target_reader(steps).is_some_and(|step| batch_group_node(step, count))
@@ -438,8 +438,8 @@ fn validate_counted_target_group(
     // simultaneous placement over the whole group.
     let placement = |node: &kir::Node| {
         battlefield
-            && matches!(node,
-                kir::Node::Do(verb @ kir::Verb::PutCounters { .. })
+            && matches!(node.verb(),
+                Some(verb @ kir::Verb::PutCounters { .. })
                     if matches!(verb.sole_counter_part(),
                         Some(kir::CounterPart { on: kir::SetExpr::Targets { slots }, .. })
                             if slots.iter().copied().eq(0..count as u32)))
@@ -451,8 +451,8 @@ fn validate_counted_target_group(
     // each acts on the legal members still there.
     let keeps = |node: &kir::Node| {
         matches!(
-            node,
-            kir::Node::Do(
+            node.verb(),
+            Some(
                 kir::Verb::Tap { .. }
                     | kir::Verb::Untap { .. }
                     | kir::Verb::PutCounters { .. }
@@ -470,7 +470,7 @@ fn validate_counted_target_group(
             || placement(node)
             || any_target
                 && (2..=7).contains(&count)
-                && matches!(node, kir::Node::Do(verb @ kir::Verb::Damage { .. })
+                && matches!(node.verb(), Some(verb @ kir::Verb::Damage { .. })
                     if verb.batches_targets(count))
     };
     let batch = targeted.split_last().is_some_and(|(_, before)| {

@@ -15,11 +15,10 @@ pub(super) struct Library;
 impl VerbDesc for Library {
     fn step(&self, verb: &Verb) -> StepFacts {
         StepFacts {
-            result_zone: match verb {
-                Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
-                Verb::Mill { .. } => Some(ResultZone::MillDestination),
+            reaches: match verb {
+                Verb::ExileLibraryTop { .. } => Some(ZoneExpr::Exile),
                 Verb::Search { search, .. } if search.battlefield_result() => {
-                    Some(ResultZone::Battlefield)
+                    Some(ZoneExpr::Battlefield)
                 }
                 _ => None,
             },
@@ -501,7 +500,7 @@ impl Walk<'_, '_> {
 /// "that card" and "the rest" would each be one per player, which no binding
 /// holds; what follows may read only the move's result.
 pub(super) fn moves_every_revealed_card(var: u32, body: &Node, to: &Destination) -> bool {
-    match body {
+    match body.unnamed() {
         Node::Seq(steps) => steps.split_first().is_some_and(|(first, rest)| {
             moves_every_revealed_card(var, first, to)
                 && rest

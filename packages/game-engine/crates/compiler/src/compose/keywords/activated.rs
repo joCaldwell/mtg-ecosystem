@@ -271,8 +271,10 @@ pub(in crate::compose) fn ninjutsu(
                 tapped: true,
                 counters: vec![],
                 attacking: Some(kir::AttackEntry::SameAs {
-                    object: Ref::CostResult {
+                    object: Ref::Past {
+                        of: kir::Past::Cost,
                         role: StepRole::Objects,
+                        side: None,
                     },
                 }),
             },
@@ -527,21 +529,16 @@ pub(in crate::compose) fn encore(
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     use kir::{
-        Change, CombatAct, CombatOther, CombatRule, CombatScope, Domain, Node, StepRole, Until,
+        Change, CombatAct, CombatOther, CombatRule, CombatScope, Domain, Node, Until,
     };
-    let tokens = SetExpr::Pool {
-        pool: Ref::StepResult {
-            step: 0,
-            role: StepRole::Objects,
-        },
-    };
+    let tokens = SetExpr::kept(0);
     let copies = Node::ForEach {
         var: 0,
         over: Domain::Players {
             players: PlayerExpr::opponents(Context::Activated),
         },
         body: Box::new(Node::Seq(vec![
-            source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]),
+            source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]).keep(0),
             Node::Do(Verb::SetCombatRules {
                 affects: CombatScope::Target {
                     target: tokens.clone(),

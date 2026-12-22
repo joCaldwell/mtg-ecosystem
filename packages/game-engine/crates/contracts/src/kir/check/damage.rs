@@ -289,8 +289,9 @@ impl Walk<'_, '_> {
                     self.audited_relative_filter(self.comparison_terms(filter, false)?.as_ref())
                 }
                 SetExpr::Pool {
-                    pool: Ref::BoundVar { .. } | Ref::StepResult { .. },
-                } => Ok(()),
+                    pool: Ref::BoundVar { .. },
+                }
+                | SetExpr::Past { reached: None, .. } => Ok(()),
                 // CR 120.2: one object part of a hit can join sets of
                 // different shapes; each must be a damage recipient set.
                 SetExpr::Union { parts } => parts.iter().try_for_each(|set| {
@@ -322,12 +323,14 @@ impl Walk<'_, '_> {
             | Ref::EventPlayer { .. }
             | Ref::EventObject { .. }
             | Ref::BoundVar { .. }
-            | Ref::StepResult {
+            | Ref::Past {
                 role: StepRole::Player,
                 ..
             }
-            | Ref::CostResult {
-                role: StepRole::Player | StepRole::Objects,
+            | Ref::Past {
+                of: Past::Cost,
+                role: StepRole::Objects,
+                ..
             } => Ok(()),
             _ => unaudited("damage recipient"),
         }

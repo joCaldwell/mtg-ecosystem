@@ -129,9 +129,9 @@ pub(super) fn lower(
     };
     // CR 406.3: each of these exiles face up, or face down only cards you
     // looked at, which you may go on looking at.
-    let known = cx.result_from.is_some_and(|index| {
+    let known = (set.kept_id().and_then(|id| cx.kept(id))).is_some_and(|exile| {
         matches!(
-            cx.program.instructions[index].verb(),
+            exile.verb(),
             Some(
                 Verb::ExileLibraryTop { .. }
                     | Verb::Move {
@@ -146,7 +146,7 @@ pub(super) fn lower(
     }
     if let ast::EffectGrantPlayPermissionDuration::AsLongAs(bound) = &**duration
         && let ast::Condition::Remains(remains) = &*bound.condition
-        && card_result::movement_mention(&remains.what, kir::ResultZone::Exile).is_none()
+        && card_result::movement_mention(&remains.what, &kir::ZoneExpr::Exile).is_none()
     {
         return Err(operand("play_permission_duration", "remains_subject"));
     }

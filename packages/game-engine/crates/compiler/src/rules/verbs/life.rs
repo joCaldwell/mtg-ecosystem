@@ -168,15 +168,10 @@ fn linked_change(
     {
         return Err(operand("amount", "no dominating life-change projection"));
     }
-    let Instruction::Kernel { node, .. } = cx.program.instructions.pop().expect("checked producer");
+    let id = card_result::keep(cx, cx.program.instructions.len() - 1)
+        .ok_or_else(|| operand("amount", "no dominating life-change projection"))?;
     let amount = Amount::Var {
-        of: kir::Ref::StepResult {
-            step: 0,
-            role: kir::StepRole::Amount,
-        },
+        of: kir::Ref::kept(id, kir::StepRole::Amount),
     };
-    Ok(Instruction::Kernel {
-        node: kir::Node::Seq(vec![node, kir::Node::Do(action(gain, player, amount))]),
-        source_block: cx.source_block,
-    })
+    Ok(cx.act(action(gain, player, amount)))
 }
