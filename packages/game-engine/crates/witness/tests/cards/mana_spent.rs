@@ -121,6 +121,14 @@ fn mana_spent_conditions_triggers_entry_counters_and_copies() {
             "play 1 t=0 pay=2..=6 check",
             "zone 0=B; ctr 0:+1=2",
         ),
+        (
+            // CR 602.2b, 608.2h: X is the number of counters the cost removed.
+            "Infused Arrows gives -X/-X for the charge counters removed",
+            &[record!(witness_only "942216f7-6803-4ab3-9239-463002590f6f")],
+            "0H Infused Arrows; 1B Colossal Dreadmaw; 0B Island; 0B Swamp; 0B Forest; 0B Mountain",
+            "play 0 pay=2..=5 check; chk ctr 0:charge=4; act 0; num 2; t 1; settle; recover",
+            "ctr 0:charge=2; pt 1=4/4",
+        ),
     ]);
 
     for (spell, forest, want) in [("Llanowar Elves", false, 1), ("Grizzly Bears", true, 0)] {

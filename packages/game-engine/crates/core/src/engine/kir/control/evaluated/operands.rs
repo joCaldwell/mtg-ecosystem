@@ -1645,11 +1645,6 @@ fn evaluated_amount(
 ) -> Result<Resolved<Quantity>, String> {
     let frame = txn.kernel_root()?;
     let value = match amount {
-        Amount::Var {
-            of: Ref::CostResult {
-                role: StepRole::Amount,
-            },
-        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?)?,
         Amount::Count {
             set:
                 SetExpr::Result {
