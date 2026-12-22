@@ -5,6 +5,7 @@ use super::{
     AbilityRows, Planner, Source, Work, active_face, definition_faces, departure_stable,
     object_rows,
 };
+use crate::engine::face_down::face_down_definition;
 use crate::query;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
@@ -492,14 +493,14 @@ fn entry_limit(
     if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
         return None;
     }
-    cast_limit(
-        catalog,
-        view,
-        active_face(catalog, spell)?,
-        entry,
-        counters,
-        work,
-    )
+    // CR 708.4, 702.37c: a face-down spell has only its face-down
+    // characteristics; the card behind them is never read.
+    let definition = if spell.face_down {
+        face_down_definition()
+    } else {
+        active_face(catalog, spell)?
+    };
+    cast_limit(catalog, view, definition, entry, counters, work)
 }
 
 /// CR 602.2b: a printed ability with no hybrid or mode left to read; any
@@ -516,14 +517,16 @@ fn activation_limit(
     let (_, source) = *objects.get(&ability.source.current.as_ref()?.0)?;
     // CR 607.2a, 707.9a: a borrowed or copy-gained ability is printed on the
     // card the item names; one with two faces leaves the face unsaid.
-    let definition = if ability.oracle_id == source.values_oracle_id() {
-        active_face(catalog, source)?
+    // CR 111.10: a predefined token's own ability is its row's.
+    let abilities = if ability.oracle_id == source.values_oracle_id() {
+        object_rows(catalog, source)?.activated()?
     } else {
-        catalog
+        &catalog
             .definition_by_oracle_id(&ability.oracle_id)
             .filter(|card| card.back_face.is_none())?
+            .activated
     };
-    let activated = definition.activated.get(index as usize)?;
+    let activated = abilities.get(index as usize)?;
     work.charge(1)?;
     if activated.modal.is_some()
         || !activated.hybrid_mana.is_empty()
