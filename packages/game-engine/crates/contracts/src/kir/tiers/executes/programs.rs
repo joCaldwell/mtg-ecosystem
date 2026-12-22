@@ -335,8 +335,8 @@ pub(super) fn modal_shape(
                     && matches!(base.optional_additional_costs.as_slice(), [declaration]
                     if declaration.identity == *optional_cost
                         && if declaration.identity == crate::KICKER_COST {
-                            // CR 601.2b: kicker is offered before the
-                            // modes, so paying it never removes the
+                            // This engine offers the kicker before the
+                            // modes, so paying it must keep every
                             // choice that made the spell castable.
                             range.min <= modal.min && range.max >= modal.max
                         } else {
