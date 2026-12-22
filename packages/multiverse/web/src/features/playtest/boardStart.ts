@@ -31,8 +31,6 @@ export interface DealtCard { handle: string; oracle_id: string; name: string }
 export interface BoardChoices {
   /** Cards left out of this game, by object id or handle; one in a pile takes the pile along. */
   removed: ReadonlySet<string>;
-  /** Copies sent as the card they copy. */
-  printed: ReadonlySet<string>;
   /** Whether an Adventure card in exile is on an adventure. */
   adventure: Readonly<Record<string, boolean>>;
   /** What a permanent remembers, and what it showed (`shownBy`) when the engine asked. */
@@ -43,7 +41,7 @@ export interface BoardChoices {
   modes: Readonly<Record<number, Opponents[number]>>;
   deals: Readonly<Record<number, Deal>>;
 }
-export const NO_CHOICES: BoardChoices = { removed: new Set(), printed: new Set(), adventure: {}, remembered: {}, exiledWith: {}, modes: {}, deals: {} };
+export const NO_CHOICES: BoardChoices = { removed: new Set(), adventure: {}, remembered: {}, exiledWith: {}, modes: {}, deals: {} };
 
 /** Wastes (Scryfall oracle id): a basic land with no colour identity, so any
  * deck may hold it. */
@@ -189,7 +187,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
 
   function kind(obj: TableObject): Permanent["kind"] {
     const { oracle_id } = obj;
-    if (!obj.token || choices.printed.has(obj.id) || dealtOut.has(obj.id)) return { card: { oracle_id } };
+    if (!obj.token || dealtOut.has(obj.id)) return { card: { oracle_id } };
     if (oracle_id === FACE_DOWN_COPY.oracle_id) return { token: NAMELESS };
     const known = Object.hasOwn(tokens, oracle_id) ? tokenFacts(tokens[oracle_id]!) : madeFacts(cards[oracle_id]!);
     return known ? { token: known }
