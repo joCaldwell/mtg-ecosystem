@@ -12,7 +12,7 @@ export interface AutopilotAsk {
   readonly answer?: string;
 }
 
-export type { AutopilotResult, PassStops, PaymentActivation, PaymentAdviceResponse, PilotPass, PilotStatus } from '@multiverse/game-server-sdk';
+export type { AutopilotResult, PassStops, PaymentActivation, PaymentAdviceResponse, PilotNamed, PilotPass, PilotStatus } from '@multiverse/game-server-sdk';
 
 type View = Observation['view'];
 export type PayShape = Extract<Decision['shape'], { shape: 'pay' }>;

@@ -94,7 +94,8 @@ impl Walk<'_, '_> {
                 if self.scan
                     || (!self.env.granted
                         && self.env.context != Context::Spell
-                        && self.env.source_zone == FunctioningZone::Battlefield
+                        && (self.env.source_zone == FunctioningZone::Battlefield
+                            || self.env.event.is_some_and(EventPattern::casts_source))
                         && self
                             .env
                             .linked_costs

@@ -1960,7 +1960,8 @@ impl Strategy<'_> {
             }
         };
         // CR 702.33c: Develop buys one repeatable payment when the locked
-        // total can be funded. A quote prices it before any reductions.
+        // total can be funded. A quote prices it before any reductions, and
+        // prices no chosen object, so a payment that takes one is never free.
         if selected_cost.is_none()
             && unchanged_cost
             && let Some((game, card, face)) = quote
@@ -1968,7 +1969,7 @@ impl Strategy<'_> {
                 program
                     .optional_additional_costs
                     .iter()
-                    .find(|cost| cost.repeatable)
+                    .find(|cost| cost.repeatable && cost.chosen_object().is_none())
             })
             && let Ok(with_additional) = game.quote_optional_cast_cost(
                 v.viewer,

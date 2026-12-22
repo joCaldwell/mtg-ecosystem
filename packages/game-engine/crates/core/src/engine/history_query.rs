@@ -228,11 +228,22 @@ pub(super) fn payments(
     if costs.oracle_id != owner.oracle_id || costs.face != face {
         return Ok(Quantity::zero());
     }
-    let n = costs
-        .selected
-        .iter()
-        .filter(|cost| *cost == identity)
-        .count();
+    times_paid(&costs.selected, identity)
+}
+
+/// CR 702.56a, 608.2h: how often the witnessed cast paid the cost, read from
+/// its own record even after the spell left the stack.
+pub(super) fn cast_payments(
+    txn: &RulesTxn,
+    cast: StackId,
+    identity: &str,
+) -> Result<Quantity, String> {
+    let cast = txn.state.rules.history.cast(cast);
+    times_paid(&cast.ok_or("missing witnessed cast")?.paid_costs, identity)
+}
+
+fn times_paid(paid: &[String], identity: &str) -> Result<Quantity, String> {
+    let n = paid.iter().filter(|cost| *cost == identity).count();
     Ok(Quantity::from(
         i64::try_from(n).map_err(|_| "payment count exceeds selection limit")?,
     ))

@@ -4,8 +4,6 @@ use super::*;
 pub(in crate::compose) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
-        "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
-        "replicate" => Some("keyword:replicate:cast-payment-count-and-retargetable-copies"),
         "splice" => Some("keyword:splice:private-reveal-and-spell-text-composition"),
         _ => None,
     }
@@ -54,6 +52,7 @@ pub(in crate::compose) fn proves_complex_keyword(
         {
             costs::keyword(keyword, line).is_ok()
         }
+        "casualty" => casualty(keyword, text).is_ok(),
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, 0, text).is_ok(),
         "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
         "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
@@ -149,6 +148,9 @@ const NAMED: &[&str] = &[
     "kicker",
     "multikicker",
     "squad",
+    "offspring",
+    "replicate",
+    "casualty",
     "buyback",
     "evoke",
     "echo",
@@ -183,6 +185,7 @@ const NAMED: &[&str] = &[
     "prowess",
     "extort",
     "storm",
+    "gravestorm",
     "cascade",
     "crew",
     "bushido",
@@ -319,11 +322,11 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         return Err(gap(format!("keyword:{name}")));
     }
     let allowed: &[&str] = match name {
-        "kicker" | "multikicker" | "squad" | "buyback" | "evoke" | "echo" | "entwine"
-        | "escalate" | "overload" | "mutate" | "unearth" | "encore" | "embalm" | "eternalize"
-        | "dash" | "escape" | "cycling" | "ninjutsu" | "flashback" | "morph" | "megamorph"
-        | "disguise" | "outlast" | "level up" | "spectacle" | "disturb" | "foretell"
-        | "madness" | "miracle" => &["cost"],
+        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "buyback" | "evoke"
+        | "echo" | "entwine" | "escalate" | "overload" | "mutate" | "unearth" | "encore"
+        | "embalm" | "eternalize" | "dash" | "escape" | "cycling" | "ninjutsu" | "flashback"
+        | "morph" | "megamorph" | "disguise" | "outlast" | "level up" | "spectacle" | "disturb"
+        | "foretell" | "madness" | "miracle" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -331,8 +334,8 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         "protection" => &["from"],
         "partner with" => &["pairedWith"],
         "suspend" => &["amount", "cost"],
-        "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator"
-        | "hideaway" | "graft" | "fabricate" | "modular" => &["amount"],
+        "crew" | "casualty" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage"
+        | "annihilator" | "hideaway" | "graft" | "fabricate" | "modular" => &["amount"],
         _ => &[],
     };
     let present = parameters(keyword);
@@ -434,6 +437,7 @@ pub(super) const TRIGGERED: &[(&str, bool)] = &[
     ("prowess", false),
     ("extort", false),
     ("storm", false),
+    ("gravestorm", false),
     ("cascade", false),
     ("bushido", true),
     ("afterlife", true),
