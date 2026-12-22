@@ -1,63 +1,64 @@
-//! CR 608.2b, 611.2c, 514.2: a temporary combat restriction follows either
+//! CR 608.2b, 611.2c, 514.2: a resolved combat rule follows either
 //! the legal target incarnation or the current members of a stated class.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{CombatProhibitionScope as Scope, CombatRequirement, SetExpr, Until};
+use mtg_contracts::kir::{CombatRule, CombatScope as Scope, PlayerExpr, SetExpr, Until};
 
 impl RulesTxn {
-    /// The stored restrictions one resolving `RestrictCombat` creates: none,
+    /// The stored effects one resolving `SetCombatRules` creates: none,
     /// one, or one per legal member of a variable occurrence.
     #[inline]
-    pub(in crate::engine) fn combat_prohibition_kinds(
+    pub(in crate::engine) fn combat_rule_kinds(
         &self,
         frame: &Resolving,
         task: Option<&super::super::Task>,
         affects: &Scope<SetExpr>,
-        restriction: CombatRequirement,
+        rules: &[CombatRule],
     ) -> Result<Vec<ResolvedEffectKind>, String> {
-        combat_prohibition_kinds(self, frame, task, affects, restriction)
+        combat_rule_kinds(self, frame, task, affects, rules)
     }
 
     #[inline]
-    pub(in crate::engine) fn kernel_restrict_combat(
+    pub(in crate::engine) fn kernel_set_combat_rules(
         &mut self,
         frame: Resolving,
         affects: &Scope<SetExpr>,
-        restriction: CombatRequirement,
+        rules: &[CombatRule],
         until: &Until,
         source_block: u32,
     ) -> Result<(), String> {
-        kernel_restrict_combat(self, frame, affects, restriction, until, source_block)
+        kernel_set_combat_rules(self, frame, affects, rules, until, source_block)
     }
 }
 
-fn combat_prohibition_kinds(
+fn combat_rule_kinds(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&super::super::Task>,
     affects: &Scope<SetExpr>,
-    restriction: CombatRequirement,
+    rules: &[CombatRule],
 ) -> Result<Vec<ResolvedEffectKind>, String> {
-    let player = match restriction {
-        CombatRequirement::AttackPlayer {
-            player: Ref::BoundVar { id },
-        } => Some(super::super::control::bound_player(
-            task.ok_or("missing player action")?,
-            id,
-        )?),
-        // CR 109.5: "you" is the effect's own controller.
-        CombatRequirement::CantAttackPlayer {
-            player: Ref::Controller { .. },
-            ..
-        } => Some(txn.entry(frame.stack_id)?.controller),
-        _ => None,
+    let bound = |rule: &CombatRule| {
+        rule.bind(|player| {
+            let player = match player {
+                PlayerExpr::Is {
+                    who: Ref::BoundVar { id },
+                } => {
+                    super::super::control::bound_player(task.ok_or("missing player action")?, *id)?
+                }
+                // CR 109.5: "you" is the effect's own controller.
+                PlayerExpr::Is {
+                    who: Ref::Controller { .. },
+                } => txn.entry(frame.stack_id)?.controller,
+                _ => return Err("unaudited combat rule player".to_owned()),
+            };
+            Ok(combat::BoundPlayer::Is(player))
+        })
     };
-    let restriction = restriction
-        .resolve(player)
-        .ok_or("missing required defender")?;
-    let kind = |affects| ResolvedEffectKind::CombatProhibition {
+    let rules: Vec<_> = rules.iter().map(bound).collect::<Result<_, _>>()?;
+    let kind = |affects| ResolvedEffectKind::Combat {
         affects,
-        restriction,
+        rules: rules.clone(),
     };
     let object = match affects {
         Scope::Target {
@@ -150,14 +151,14 @@ fn combat_prohibition_kinds(
         vec![]
     })
 }
-fn kernel_restrict_combat(
+fn kernel_set_combat_rules(
     txn: &mut RulesTxn,
     frame: Resolving,
     affects: &Scope<SetExpr>,
-    restriction: CombatRequirement,
+    rules: &[CombatRule],
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    let kinds = txn.combat_prohibition_kinds(&frame, None, affects, restriction)?;
+    let kinds = txn.combat_rule_kinds(&frame, None, affects, rules)?;
     txn.commit_rule_effects(frame, kinds, until, source_block)
 }

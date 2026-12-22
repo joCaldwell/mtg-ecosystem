@@ -650,8 +650,19 @@ pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[
         })
 }
 
+/// Records what a rule that shows on its creatures' published rows reads.
+fn mark_core_rule(s: &mut state::StaticSummary, affects: &Scope, conditional: bool) {
+    s.board_dependent_core_statics |= conditional;
+    if let Some(filter) = affects.filter() {
+        s.combat_dependent_core_statics |= pred_reads_combat(&filter);
+        s.reads_pt |= pred_reads_pt(&filter);
+        s.board_dependent_core_statics |= pred_reads_board(&filter);
+    }
+}
+
 fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     let mut s = state::StaticSummary::default();
+    let mut unresolved = false;
     let mut record_effect = |effect: &StaticEffect| match effect {
         StaticEffect::Continuous {
             affects,
@@ -722,40 +733,20 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
         }
         StaticEffect::DefinePowerToughness { .. } => {}
         StaticEffect::Rule { rule, condition } => match rule {
-            StaticRule::Combat { affects, .. } => {
+            StaticRule::Combat { affects, rules } => {
                 s.combat_rules = true;
-                s.declaration_rules = true;
-                if condition.is_some() {
-                    s.board_dependent_core_statics = true;
+                // A published row shows outright bans alone.
+                if rules.iter().any(|rule| rule.banned().is_some()) {
+                    mark_core_rule(&mut s, affects, condition.is_some());
                 }
-                if let Some(filter) = affects.filter() {
-                    if pred_reads_combat(&filter) {
-                        s.combat_dependent_core_statics = true;
-                    }
-                    if pred_reads_pt(&filter) {
-                        s.reads_pt = true;
-                    }
-                    if pred_reads_board(&filter) {
-                        s.board_dependent_core_statics = true;
-                    }
-                }
+            }
+            StaticRule::Designate { affects, .. } => {
+                s.designates = true;
+                mark_core_rule(&mut s, affects, condition.is_some());
             }
             StaticRule::ActivationProhibition(ban) => {
                 s.activation_prohibitions = true;
-                if condition.is_some() {
-                    s.board_dependent_core_statics = true;
-                }
-                if let Some(filter) = ban.affects.filter() {
-                    if pred_reads_combat(&filter) {
-                        s.combat_dependent_core_statics = true;
-                    }
-                    if pred_reads_pt(&filter) {
-                        s.reads_pt = true;
-                    }
-                    if pred_reads_board(&filter) {
-                        s.board_dependent_core_statics = true;
-                    }
-                }
+                mark_core_rule(&mut s, &ban.affects, condition.is_some());
             }
             StaticRule::PlayerRestriction(_) => {
                 s.player_restrictions = true;
@@ -763,10 +754,6 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                     s.board_dependent_core_statics = true;
                 }
             }
-            StaticRule::Block { .. }
-            | StaticRule::AttackRestriction { .. }
-            | StaticRule::DeclarationLimit { .. }
-            | StaticRule::DeclarationCost { .. } => s.declaration_rules = true,
             StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
             StaticRule::SpellAbility(_) => s.spell_ability = true,
             StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
@@ -785,7 +772,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             match txn.copiable_definition(source.id) {
                 Ok(def) => (FunctioningZone::Battlefield, def),
                 Err(_) => {
-                    s.unresolved = true;
+                    unresolved = true;
                     continue;
                 }
             }
@@ -793,7 +780,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             match txn.physical_definition(*id) {
                 Ok(def) => (FunctioningZone::Graveyard, def),
                 Err(_) => {
-                    s.unresolved = true;
+                    unresolved = true;
                     continue;
                 }
             }
@@ -824,16 +811,17 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                                 ..
                             }
                     ) {
-                        s.unresolved = true;
+                        unresolved = true;
                     }
                     record_effect(effect);
                 }
             }
             Err(_) => {
-                s.unresolved = true;
+                unresolved = true;
             }
         }
     }
+    s.unresolved = unresolved;
     s
 }
 

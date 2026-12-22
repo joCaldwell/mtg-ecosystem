@@ -299,13 +299,13 @@ fn execute_kernel(
     if let Node::Do(Verb::InstallRule { rule, until }) = &node {
         return txn.kernel_install_rule(frame, rule, until, source_block);
     }
-    if let Node::Do(Verb::RestrictCombat {
+    if let Node::Do(Verb::SetCombatRules {
         affects,
-        restriction,
+        rules,
         until,
     }) = &node
     {
-        return txn.kernel_restrict_combat(frame, affects, *restriction, until, source_block);
+        return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
     }
     if let Node::Do(verb @ Verb::Continuous { .. }) = &node {
         return txn.kernel_continuous(frame, verb, source_block);

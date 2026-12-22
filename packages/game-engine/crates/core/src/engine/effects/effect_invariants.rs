@@ -479,37 +479,20 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
                     }
                     (
-                        Node::Do(Verb::RestrictCombat {
+                        Node::Do(Verb::SetCombatRules {
                             affects,
-                            restriction,
+                            rules,
                             until,
                         }),
-                        ResolvedEffectKind::CombatProhibition {
+                        ResolvedEffectKind::Combat {
                             affects: saved_scope,
-                            restriction: saved_restriction,
+                            rules: saved_rules,
                         },
                     ) => {
-                        use CombatProhibitionScope as S;
+                        use CombatScope as S;
                         once && *until == e.duration.until
                             && affects.admits_until(until)
-                            && match saved_restriction {
-                                mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
-                                    *player != e.origin.controller
-                                        && txn.state.rules.original_seating.contains(player)
-                                        && restriction.resolve(Some(*player)).as_ref()
-                                            == Some(saved_restriction)
-                                }
-                                // CR 109.5: "you" is the effect's controller.
-                                mtg_contracts::kir::CombatRequirement::CantAttackPlayer {
-                                    player,
-                                    ..
-                                } => {
-                                    *player == e.origin.controller
-                                        && restriction.resolve(Some(*player)).as_ref()
-                                            == Some(saved_restriction)
-                                }
-                                _ => restriction.resolve(None).as_ref() == Some(saved_restriction),
-                            }
+                            && combat_rules_bound(txn, e, rules, saved_rules)
                             && match (affects, saved_scope) {
                                 (
                                     S::Target {
@@ -996,6 +979,40 @@ fn created_by_sibling(
             && created.instruction == origin.cursor
             && matches!((origin.path.split_last(), created.path.split_last()),
                 (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
+}
+
+/// Whether `saved` is `printed` with its players bound. CR 109.5: "you" is
+/// the effect's controller. A player the instruction was performed for is
+/// another player of the game.
+fn combat_rules_bound(
+    txn: &RulesTxn,
+    effect: &ResolvedEffect,
+    printed: &[CombatRule],
+    saved: &[CombatRule<BoundPlayer>],
+) -> bool {
+    let you = effect.origin.controller;
+    printed.len() == saved.len()
+        && printed.iter().zip(saved).all(|(printed, saved)| {
+            let mut named = saved.players();
+            let bound = printed.bind(|who| match (who, named.next()) {
+                (
+                    PlayerExpr::Is {
+                        who: Ref::BoundVar { .. },
+                    },
+                    Some(BoundPlayer::Is(player)),
+                ) if *player != you && txn.state.rules.original_seating.contains(player) => {
+                    Ok(BoundPlayer::Is(*player))
+                }
+                (
+                    PlayerExpr::Is {
+                        who: Ref::Controller { .. },
+                    },
+                    _,
+                ) => Ok(BoundPlayer::Is(you)),
+                _ => Err(()),
+            });
+            bound.as_ref() == Ok(saved)
+        })
 }
 
 /// CR 608.2c, 611.2c: whether the instruction that made `effect` also made

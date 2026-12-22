@@ -1,8 +1,9 @@
 //! Objects chosen for each player in APNAP order, then the instruction
 //! performed once on them or on the rest. CR 101.4, 101.4b, 608.2c-d.
-use mtg_contracts::kir::CombatRequirement;
+use mtg_contracts::kir::{CombatOther, CombatRule};
 use mtg_core::testkit::{
-    CardId, Game, GameTestkit, PlayerId, ResolvedEffectKind, assert_recoverable_pending,
+    BoundPlayer, CardId, Game, GameTestkit, PlayerId, ResolvedEffectKind,
+    assert_recoverable_pending,
 };
 use mtg_witness::{check, exec, record, setup};
 
@@ -164,12 +165,10 @@ fn promise_of_loyalty_binds_each_kept_creature_while_it_has_its_counter() {
         theirs.target_handles = ours.target_handles.clone();
     });
     let elsewhere = forge(&|g| {
-        if let ResolvedEffectKind::CombatProhibition {
-            restriction: CombatRequirement::CantAttackPlayer { player, .. },
-            ..
-        } = &mut g.state.rules.effects[1].kind
+        if let ResolvedEffectKind::Combat { rules, .. } = &mut g.state.rules.effects[1].kind
+            && let CombatRule::Declare { other, .. } = &mut rules[0]
         {
-            *player = PlayerId(2);
+            *other = CombatOther::player(BoundPlayer::Is(PlayerId(2)));
         }
     });
     let bare = forge(&|g| {

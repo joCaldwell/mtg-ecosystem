@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CenterStage, Gallery, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
+import { CenterStage, Gallery, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { castPool, emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
@@ -52,9 +52,9 @@ export function useLiveStage({
   const pileCards = model.pileCards;
   // The library panel's arrangement or chosen cards, and whether it is
   // set aside to show the table.
-  const [shelf, setShelf] = useState<{ identity: string; placement: LibraryPlacement; chosen: readonly string[]; hidden: boolean } | null>(null);
+  const [shelf, setShelf] = useState<{ identity: string; placement: LibraryPlacement; past: readonly LibraryPlacement[]; chosen: readonly string[]; hidden: boolean } | null>(null);
   const shelved = library ? shelf?.identity === identity ? shelf
-    : { identity, placement: library.mode === 'arrange' ? library.start : {}, chosen: [], hidden: false } : null;
+    : { identity, placement: library.mode === 'arrange' ? library.start : {}, past: [], chosen: [], hidden: false } : null;
   const shelfDraft = library && shelved ? library.mode === 'arrange' ? library.draft(shelved.placement) : library.draft(shelved.chosen) : null;
   // A partition's arrangement answers core's follow-up orders of its top
   // and bottom groups when their cards are exactly those groups: each group
@@ -92,6 +92,11 @@ export function useLiveStage({
   const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
     ? onStage.rows.flatMap((row) => shelved!.placement[row.id] ?? []) : [];
   const toggleStage = () => { if (shelved) setShelf({ ...shelved, hidden: !shelved.hidden }); };
+  // A look that moves every card at once keeps its steps: Undo, and Esc while
+  // it shows, take the last back; with none left, Esc sets the stage aside.
+  const allMove = onStage?.mode === 'arrange' ? placeAll(onStage.rows, shelved!.placement) : null;
+  const arrange = (placement: LibraryPlacement) => setShelf({ ...shelved!, placement, past: allMove ? placementSteps(shelved!.past, shelved!.placement, placement) : [] });
+  const unarrange = current && !carried && shelved?.past.length ? () => setShelf({ ...shelved, placement: shelved.past.at(-1)!, past: shelved.past.slice(0, -1) }) : null;
   const stageSource = onStage ? explanation?.name ?? sourceName(explanation?.source?.object ? cardAt(explanation.source.object)?.face.name : undefined) ?? null : null;
 
   if (browse?.served && browse.served !== requestKey) setBrowse(null);
@@ -176,16 +181,16 @@ export function useLiveStage({
     browse && browsed ? { open: browse.open, onToggle: () => setBrowse(null), origin: browsed.id,
       content: <><Gallery key={`browse ${browsed.id}`} title={pileTitle(browsed)} cards={pileCards.get(browsed.id) ?? NO_CARDS} zone={browsed.id.split(':').at(-1)!}
         display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setBrowse({ ...browse, open: false })} />{decisionGallery}</> }
-    : onStage && shelved ? { open: !shelved.hidden, onToggle: toggleStage,
+    : onStage && shelved ? { open: !shelved.hidden, onToggle: !shelved.hidden && unarrange || toggleStage,
       content: onStage.mode === 'arrange'
         ? <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried}
-          rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={(placement) => setShelf({ ...shelved, placement })} />
+          rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={arrange} />
         : <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried} {...onStage.piles}
           choose={{ ids: onStage.ids, off: onStage.off, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
     : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
 
   return {
-    shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage,
+    shelved, setShelf, shelfDraft, carried, libraryDone, stageAs, onStage, stageSource, lone, toggleStage, allMove, arrange, unarrange,
     pileTitle, browsed, pooled, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
   };
 }

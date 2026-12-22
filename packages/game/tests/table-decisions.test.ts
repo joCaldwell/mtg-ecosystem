@@ -4,9 +4,11 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbols, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, allTablePicks, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
+import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
+import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
 import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
@@ -338,6 +340,23 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   const deep = libraryLayout(orderTop(['l1', 'l2']), () => true, () => false, () => true, { depth: 3 } as never, undefined, undefined, fromTop)!;
   assert.ok(deep.mode === 'arrange');
   assert.deepEqual([deep.rows[0]!.label, deep.rows[0]!.first], ['Third from the top', 'Third from the top']);
+});
+
+test('a look at five moves every card in one step, which one step back undoes whatever was put in order after', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e'], rows = (n: number) => libraryLayout({ reason: { reason: 'library_partition', destination: 'graveyard' }, player: 0, token: 's', candidates: ids.slice(0, n).map((object) => ({ candidate: 'object', object })),
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: ids.slice(0, n).map((_, i) => i), min: 0, max: n, repeat: false }], rules: [] } }, () => true, () => false, () => true) as Extract<ReturnType<typeof libraryLayout>, { mode: 'arrange' }>;
+  assert.equal(placeAll(rows(4).rows, rows(4).start), null);
+  const { rows: five, start } = rows(5), all = placeAll(five, start)!, back = { top: [], graveyard: ['b', 'a', 'c', 'd', 'e'] };
+  assert.deepEqual([all.label, all.next], ['All to the graveyard', { top: [], graveyard: ids }]);
+  const past = placementSteps([], start, all.next!);
+  assert.deepEqual(placementSteps(placementSteps(past, all.next!, back), back, { top: [], graveyard: ['b', 'c', 'a', 'd', 'e'] }), [start, all.next]);
+});
+
+test('Choose all picks every candidate only where any number may be chosen; own creature types skip one that is every type', () => {
+  const any = (max: number) => ({ reason: { reason: 'resolve_entity_choice' }, player: 0, token: 'p', candidates: ['h-a', 'h-b', 'b-c'].map((object) => ({ candidate: 'object', object })), shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 0, max, repeat: false }], rules: [] } }) as unknown as Decision;
+  assert.deepEqual([3, 2].map((max) => allTablePicks(any(max), tablePick(any(max), labels, null)!)), [[[0, 1, 2]], null]);
+  const creature = (subtypes: string[], more = {}) => ({ zone: { zone: 'battlefield' }, controller: 0, characteristics: { kind: 'creature', subtypes, ...more } });
+  assert.deepEqual([...ownCreatureTypes({ viewer: 0, objects: [creature(['Bear']), creature(['Elf', 'Bear']), creature(['Shapeshifter'], { all_creature_types: true })] } as never)], [['Bear', 2], ['Elf', 1]]);
 });
 
 test('an offer to cast shows the cards core says it is over, never a guess, and leaves the table\'s own where they are', () => {

@@ -637,8 +637,8 @@ fn over_occurrence(leaf: Instruction) -> Option<Instruction> {
     // CR 611.2c: a combat restriction restricts each member alone.
     let what = match verb {
         Verb::Continuous { what, .. }
-        | Verb::RestrictCombat {
-            affects: kir::CombatProhibitionScope::Target { target: what },
+        | Verb::SetCombatRules {
+            affects: kir::CombatScope::Target { target: what },
             ..
         } => what,
         _ => return None,
@@ -972,13 +972,13 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
                 until: until.clone(),
             })
         }
-        Verb::RestrictCombat {
-            affects: kir::CombatProhibitionScope::Target { .. },
-            restriction,
+        Verb::SetCombatRules {
+            affects: kir::CombatScope::Target { .. },
+            rules,
             until,
-        } => Some(Verb::RestrictCombat {
-            affects: kir::CombatProhibitionScope::Target { target: what() },
-            restriction: *restriction,
+        } => Some(Verb::SetCombatRules {
+            affects: kir::CombatScope::Target { target: what() },
+            rules: rules.clone(),
             until: until.clone(),
         }),
         _ => None,

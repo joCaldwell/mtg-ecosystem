@@ -107,7 +107,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::AdditionalLandPlays { .. }
             | V::Attach { .. }
             | V::Continuous { .. }
-            | V::RestrictCombat { .. }
+            | V::SetCombatRules { .. }
             | V::InstallReplacement { .. }
             | V::InstallRule { .. }
             | V::ChangeFace { .. }
