@@ -412,6 +412,7 @@ impl PaymentAdviceResponse {
                 anchor,
                 activations,
                 taps,
+                ..
             }) => PaymentAdvice::Plan {
                 taps,
                 anchor,
@@ -435,7 +436,17 @@ impl PaymentAdviceResponse {
             let suggested = if staging.picked() {
                 advice_around(catalog, &observation, &staging)
             } else {
-                whole
+                // Steps that name no part aren't counted against a chosen tap.
+                whole.filter(|advice| {
+                    request.staged.is_empty()
+                        || !matches!(
+                            advice,
+                            Core::Plan {
+                                seat_taps: true,
+                                ..
+                            }
+                        )
+                })
             };
             let (fill, taps) = match suggested {
                 Some(Core::Plan {

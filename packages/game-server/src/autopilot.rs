@@ -549,6 +549,7 @@ pub fn plan(
             anchor,
             activations,
             taps,
+            ..
         } => (
             anchor,
             activations.into_iter().map(Into::into).collect(),
