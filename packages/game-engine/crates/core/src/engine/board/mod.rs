@@ -87,10 +87,13 @@ impl Part<'_> {
             cost.is_some_and(|cost| cost.identity == mtg_contracts::MUTATE_COST)
         };
         self.face_down.is_none()
-            && match self.kind {
-                BoardPermanentKind::Card { oracle_id } => lookup(oracle_id).map_or(true, printed),
-                BoardPermanentKind::Token(_) => false,
-                BoardPermanentKind::Copy { .. } => true,
+            && match (self.kind, self.kind.token()) {
+                (BoardPermanentKind::Card { oracle_id }, _) => {
+                    lookup(oracle_id).map_or(true, printed)
+                }
+                (_, Some(BoardTokenIs::CopyOf(id))) => lookup(id).map_or(true, printed),
+                (_, Some(BoardTokenIs::Described(_))) => false,
+                (_, None) => true,
             }
     }
 }
@@ -100,7 +103,7 @@ impl Part<'_> {
 fn first_part(parts: &[Part<'_>], lookup: &inspect::Lookup<'_>) -> usize {
     let place = |wanted: &dyn Fn(&Part<'_>) -> bool| parts.iter().position(wanted);
     place(&|part| part.face_down.is_some())
-        .or_else(|| place(&|part| matches!(part.kind, BoardPermanentKind::Token(_))))
+        .or_else(|| place(&|part| matches!(part.kind.token(), Some(BoardTokenIs::Described(_)))))
         .or_else(|| place(&|part| !part.mutates(lookup)))
         .unwrap_or(parts.len() - 1)
 }
@@ -146,8 +149,8 @@ pub fn inspect_board(
     )?)
 }
 
-/// The part of `catalog` that `board` plays with: its cards, and the makers
-/// its tokens' text comes from.
+/// The part of `catalog` that `board` plays with: its cards, and those its
+/// tokens copy or whose text makes them.
 pub fn board_catalog(catalog: &Catalog, board: &BoardStart) -> Result<Catalog, String> {
     project_catalog(catalog, tokens::catalog_ids(board, &held_by(catalog)))
 }
@@ -166,6 +169,21 @@ impl Prepared {
             Some(PreparedMatch::Board(loaded)) => Some(loaded),
             _ => None,
         }
+    }
+
+    /// The Oracle ID of every card whose text is in the game: its cards, and
+    /// those the board's tokens copy. The catalog also holds the makers of
+    /// the board's tokens, whose own text is in no game.
+    pub(in crate::engine) fn cards_with_text(&self) -> BTreeSet<&str> {
+        let loaded = self.loaded_board().into_iter();
+        let copied = loaded
+            .flat_map(|board| &board.tokens)
+            .filter_map(|token| token.identity.spec.copied_oracle_id());
+        let cards = self.config.cards.iter();
+        cards
+            .map(|card| card.oracle_id.as_str())
+            .chain(copied)
+            .collect()
     }
 
     /// A Commander game that starts from `board`. `catalog` is exactly
@@ -261,7 +279,31 @@ impl BoardPlayer {
     }
 }
 
+/// What a board's token is: its own facts, or a copy of a card.
+#[derive(Clone, Copy)]
+enum BoardTokenIs<'b> {
+    Described(&'b BoardToken),
+    /// CR 707.2: by the card's Oracle ID. The card itself need not be in the game.
+    CopyOf(&'b str),
+}
+
 impl BoardPermanentKind {
+    /// The token this is; `None` for a card, whatever it copies.
+    fn token(&self) -> Option<BoardTokenIs<'_>> {
+        match self {
+            Self::Token(token)
+            | Self::Copy {
+                of: BoardCopyOf::Token(token),
+                card: None,
+            } => Some(BoardTokenIs::Described(token)),
+            Self::Copy {
+                of: BoardCopyOf::Card { oracle_id },
+                card: None,
+            } => Some(BoardTokenIs::CopyOf(oracle_id)),
+            Self::Card { .. } | Self::Copy { card: Some(_), .. } => None,
+        }
+    }
+
     /// The Oracle ID of the physical card; a token has none.
     fn card(&self) -> Option<&str> {
         match self {
