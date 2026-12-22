@@ -249,6 +249,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const tops = (Object.keys(f.zones) as Zone[]).filter((zone) => zone !== "stack").flatMap((zone) => f.zones[zone].filter(stays).map((id) => ({ id, zone })));
   const oldest = f.zones.battlefield.filter(stays).sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0));
 
+  const unlinked = new Set(dropped.flatMap(({ kind, source }) => kind === "linked_exile" && source ? [source] : []));
+  const leftInExile = tops.some(({ id, zone }) => zone === "exile" && !f.objects[id]!.foretold && !f.objects[id]!.on_adventure);
   const inPlay = battlefield.filter((p) => !added(p.handle));
   const onField = new Set([...oldest, ...inPlay.map((p) => idOf(p.handle))]);
   const bearers = new Map<number, string>();
@@ -263,7 +265,6 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       nothingLeft(rest);
       return { part, card: cardOf(part), down: faceDown(part) };
     });
-    for (const card of exiled_with ?? []) lose({ card }, DROPPED.linked_exile, cardIds(kind)[0] ?? null);
     const answer = nothing_chosen ? "nothing" as const : remembered?.chosen === "player" ? lose(at, DROPPED.remembered_choice) : remembered;
     const locked = [{ card, down }, ...under].some((part) => !part.down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
     const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);
@@ -279,6 +280,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       ...(prepared ? { prepared } : {}), ...(monstrous ? { monstrous } : {}), ...(phased_out ? { phased_out } : {}), ...(goaded.length ? { goaded } : {}),
     });
     if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
+    // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
+    if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card) && !printedCopy(card)).map(idOf), shown: shownBy({ objects }, id) };
     if (ring_bearer) bearers.set(controller, id);
   }
 
@@ -351,14 +354,18 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   }
   const effects = f.effects?.filter((e) => sameTable && e.cards.length && !e.seats.length && e.cards.every((id) => present.has(id) && !played(id)))
     .map((e) => e.source?.id && !present.has(e.source.id) ? { ...e, source: { ...e.source, id: null } } : e);
-  const zone = (name: Zone) => Array.from({ length: opponents.length + 1 }, (_, seat) => listOf(name, seat)).flat();
+  const zone = (name: Zone) => Array.from({ length: opponents.length + 1 }, (_, seat) => listOf(name, seat)).flat(), exile = zone("exile");
+  for (const { id } of tops) {
+    const link = objects[id]!.exiled_with;
+    if (link) objects[id]!.exiled_with = { ...link, cards: link.cards.filter((card) => exile.includes(card)) };
+  }
 
   return {
     rows,
     action: { type: "board", made: [...made.values()], frame: {
       objects, life, player, opponents, turn, active: now.seat,
       phase: (Object.keys(STEPS) as Frame["phase"][]).find((phase) => STEPS[phase] === step) ?? "main",
-      zones: { library: zone("library"), hand: zone("hand"), command: zone("command"), companion: zone("companion"), graveyard: zone("graveyard"), exile: zone("exile"), stack: [],
+      zones: { library: zone("library"), hand: zone("hand"), command: zone("command"), companion: zone("companion"), graveyard: zone("graveyard"), exile, stack: [],
         battlefield: [...f.zones.battlefield.filter((id) => onField.has(id)), ...[...onField].filter((id) => !f.zones.battlefield.includes(id))] },
       ...(lands_played ? { lands_played } : {}), ...(effects?.length ? { effects } : {}),
     } },

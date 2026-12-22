@@ -263,10 +263,13 @@ pub enum Verb {
     /// card of `what`, or with `any_number` each in turn, while this
     /// instruction resolves. A cast spell becomes the topmost object and no
     /// player receives priority. `cost` is what it pays in place of its
-    /// mana cost ([`PlayCost`]).
+    /// mana cost ([`PlayCost`]). `spell` is the quality of the spell cast,
+    /// tested on each spell the card could be cast as (CR 601.3e).
     Play {
         what: SetExpr,
         action: PlayAction,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        spell: Pred,
         #[serde(default, skip_serializing_if = "PlayCost::is_printed")]
         cost: PlayCost,
         #[serde(default, skip_serializing_if = "is_false")]

@@ -111,6 +111,17 @@ pub(super) fn result_producer<'a>(
     step: &str,
     role: crate::resolution::vocabulary::StepResultRole,
 ) -> Option<ResultProducer<'a>> {
+    producer_past(cx, step, role, |_| false)
+}
+
+/// [`result_producer`], where instructions of the same block that `passes`
+/// admits may also stand between an unjoined producer and its reader.
+fn producer_past<'a>(
+    cx: &'a StepCx<'_>,
+    step: &str,
+    role: crate::resolution::vocabulary::StepResultRole,
+    passes: impl Fn(&kir::Node) -> bool,
+) -> Option<ResultProducer<'a>> {
     use crate::resolution::vocabulary::StepResultRole;
 
     let (index, member) = match crate::references::member_enclosing(step) {
@@ -147,6 +158,15 @@ pub(super) fn result_producer<'a>(
                 ) =>
         {
             true
+        }
+        between
+            if member.is_none()
+                && between.iter().all(|passed| {
+                    let Instruction::Kernel { node, .. } = passed;
+                    passed.source_block() == cx.source_block && passes(node)
+                }) =>
+        {
+            false
         }
         _ => return None,
     };
@@ -287,6 +307,76 @@ fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
                 .map(|Instruction::Kernel { node, .. }| node),
             ResultFamily::Exile,
         )?)
+}
+
+/// CR 406.2, 608.2c: the cards this block's one exile put in exile that a
+/// cast among them left there ("the rest", "the exiled cards that weren't
+/// cast this way"), and whether they came from your own library. The cast
+/// is the step lowered just before, and names that exile. `None` for any
+/// other object.
+pub(super) fn uncast_exiled(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<(SetExpr, bool)>, Failure> {
+    if crate::references::remainder(what).is_none() && !exile::uncast_cards(what) {
+        return Ok(None);
+    }
+    let Some((index, last)) = cx.program.instructions.iter().enumerate().next_back() else {
+        return Ok(None);
+    };
+    if index < cx.floor.instructions || last.source_block() != cx.source_block {
+        return Ok(None);
+    }
+    let Instruction::Kernel {
+        node: kir::Node::Seq(nodes),
+        ..
+    } = last
+    else {
+        return Ok(None);
+    };
+    let Some(kir::Node::Do(Verb::Play {
+        what:
+            SetExpr::LiveResult {
+                step,
+                zone: kir::ResultZone::Exile,
+                ..
+            },
+        ..
+    })) = nodes.last()
+    else {
+        return Ok(None);
+    };
+    let step = *step;
+    // "This way" and "the rest" name every card exiled, so the cast's exile
+    // must be the block's only one.
+    let mut exiles = 0;
+    for Instruction::Kernel { node, source_block } in
+        &cx.program.instructions[cx.floor.instructions..]
+    {
+        if *source_block == cx.source_block {
+            kir::visit_verbs(node, &mut |verb| {
+                exiles += usize::from(ResultFamily::Exile.produces(verb));
+            });
+        }
+    }
+    if exiles != 1 {
+        return Err(operand("result", "ambiguous_event_result"));
+    }
+    let own = matches!(
+        nodes.get(step as usize).and_then(kir::Node::verb),
+        Some(Verb::ExileLibraryTop { player, .. }) if player.is_you()
+    );
+    if !claim(cx, index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    Ok(Some((
+        SetExpr::LiveResult {
+            step,
+            zone: kir::ResultZone::Exile,
+            filter: kir::Pred::default(),
+        },
+        own,
+    )))
 }
 
 /// CR 406.2, 608.2c: "each player puts ... all cards they exiled this way":
@@ -833,7 +923,17 @@ pub(super) fn measured_result(
             role: kir::StepRole::Objects,
         }));
     }
-    let Some(producer) = result_producer(cx, &result.step, result.role) else {
+    // CR 608.2c: "the sacrificed permanent" names its verb, so a step that
+    // reads no other and has no such object ("draw two cards") may precede
+    // the read. A second sacrifice, or any mill, may not.
+    let passes = |node: &kir::Node| {
+        related_one
+            && kir::step_reads(node).is_some_and(|reads| reads.is_empty())
+            && !node.any_verb(&mut |verb| {
+                matches!(verb, Verb::Mill { .. }) || kir::object_result(verb).is_some()
+            })
+    };
+    let Some(producer) = producer_past(cx, &result.step, result.role, passes) else {
         return Ok(None);
     };
     let Some(verb) = producer.node.verb() else {
@@ -854,7 +954,8 @@ pub(super) fn measured_result(
                 ..
             }
     );
-    if stays && !producer.later.is_empty() {
+    let last = producer.index + 1 == cx.program.instructions.len();
+    if stays && !(last && producer.later.is_empty()) {
         return Err(operand("object", "step_result_successor"));
     }
     let (index, step) = (producer.index, producer.step()?);
@@ -1242,18 +1343,24 @@ pub(super) fn linked_count(
                         .iter()
                         .any(|target| *player == PlayerExpr::target(target.slot))
             }
+            // CR 400.3, 701.17a: "a graveyard" is any milling player's.
+            Owner::Any => player.is_group(),
             _ => false,
         };
         if !owner_matches {
             return Err(operand("result", "unbound_destination_owner"));
         }
+        let destination = match &**owner {
+            Owner::Any => kir::ZoneExpr::Graveyards,
+            _ => kir::ZoneExpr::Graveyard { of: player.clone() },
+        };
         let mut filter = filter.clone();
         filter.relation = None;
         return Ok(Some(Amount::Count {
             set: SetExpr::Result {
                 step: 0,
                 filter: crate::operands::lower_card_filter(&filter)?,
-                destination: Some(kir::ZoneExpr::Graveyard { of: player.clone() }),
+                destination: Some(destination),
             },
         }));
     }

@@ -153,6 +153,22 @@ fn distress_reveals_and_discards_castigate_exiles_and_extortion_looks_privately(
     check(&g, "zone 6=G1; zone 7=G1; zone 8=H1");
 }
 
+/// CR 608.2g, 701.20e: only Oni's controller sees the hand it casts from.
+#[test]
+fn silent_blade_oni_casts_from_the_hand_it_looked_at() {
+    let mut g = setup(
+        &[record!("4f515250-0f1f-4fb7-aa75-b703b81ccd4a")],
+        "any; step=BeginCombat; 0B Silent-Blade Oni; 1H Lightning Bolt; 1H Grizzly Bears; 1H Forest; libs Island*4",
+    );
+    exec(
+        &mut g,
+        "atk 0->1; choice; blk -; choice; chk reason=0:OptionalEffect; chk offer_count=3; recover",
+    );
+    assert_eq!([0, 2, 3].map(|seat| shown(&g, seat)), [3, 0, 0]);
+    exec(&mut g, "cast 1; t p1; settle");
+    check(&g, "life 1=31; zone 1=G1; zone 2=H1; zone 3=H1");
+}
+
 /// CR 400.7, 401.4, 609.3: only the chooser knows the cards and their order.
 #[test]
 fn ordered_hand_to_library() {

@@ -354,11 +354,12 @@ impl Carriers {
         // CR 602.5, 605.1a: "can't be activated unless they're mana
         // abilities" is the prohibited abilities' `manaAbility: false`.
         ability.visit_operands(|path, node| {
-            // A mandatory "choose both instead" has a condition and no
-            // permission. The modal lowerer certifies its exact header.
+            // A paid cost's "choose both instead" or "choose any number
+            // instead" has a condition and no permission. The modal lowerer
+            // certifies its exact header.
             if let ast::AbilityNode::Effect(ast::Effect::Modal(modal)) = node
                 && modal.conditional_count.as_ref().is_some_and(|alternate| {
-                    super::costs::this_spell_cost_paid(&alternate.condition)
+                    super::modal::mandatory_alternate(&alternate.condition)
                 })
             {
                 let clause_path = format!("{path}/conditionalCount");
