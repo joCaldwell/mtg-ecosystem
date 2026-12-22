@@ -304,7 +304,7 @@ export function useDecisionRow({
         // The longer label is measured anew.
         layout: says ? 'pay' : '',
         name: staged?.effect || words.name, about: payLine(shape),
-        content: <><PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} />
+        content: <><PaymentCost shape={shape} payment={payment} pool={undefined} />
           {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
     }
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
