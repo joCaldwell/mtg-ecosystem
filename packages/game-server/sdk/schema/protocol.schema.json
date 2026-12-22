@@ -8929,7 +8929,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: the permanent of type `slot`, or the objects\na counted choice takes. The picks already announced are the view's\n`choosing`.",
+          "description": "CR 101.4, 101.4b: choose for `member`, one of the players a choice is\nmade for in APNAP order: one permanent of each of the `types`, one type\nper slot, or with no types the objects a counted choice takes. The\npicks already announced are the view's `choosing`.",
           "properties": {
             "member": {
               "format": "uint8",
@@ -8941,17 +8941,17 @@
               "const": "choose_for_each",
               "type": "string"
             },
-            "slot": {
-              "type": [
-                "string",
-                "null"
-              ]
+            "types": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [
             "reason",
             "member",
-            "slot"
+            "types"
           ],
           "type": "object"
         },
