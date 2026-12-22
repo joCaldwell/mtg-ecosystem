@@ -257,6 +257,14 @@ fn payment_advice_pays_what_it_names() {
         record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
         record!("3d960d33-623a-4415-ae00-f8cffbc15f5a"),
     ];
+    let manabarbs = record!("0f1afedd-c60f-454f-b84a-c8117aec0128");
+    let brass = record!("f25351e3-539b-4bbc-b92d-6480acf4d722");
+    let hub = record!("61c89b11-65c9-4fda-bbcd-d84de25df801");
+    let tomb = [
+        confluence,
+        record!("23467047-6dba-4498-b783-1ebc4f74b8c2"),
+        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+    ];
     let vernal = record!("bf30b8ae-0125-4a00-bae8-ac1aa7703a08");
     let reads_power = [
         record!("1d725121-e50c-42f0-9128-56802f07c89e"),
@@ -520,7 +528,7 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
-            &[heron, record!("0f1afedd-c60f-454f-b84a-c8117aec0128")][..],
+            &[heron, manabarbs][..],
             "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Colossal Dreadmaw; 0B Island*4; 0B Forest*2; \
              0B Manabarbs; libs Forest*6",
             "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1",
@@ -663,6 +671,19 @@ fn payment_advice_pays_what_it_names() {
             "play 0 pay=4; use 3 t=0 pay=5,6,7; cast 1",
             "chk tap 0=n",
         ),
+        (
+            &[manabarbs][..],
+            "any; life 0=3; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+            "cast 0",
+            "",
+        ),
+        (
+            // The Tomb and a Confluence would cost all 3 life.
+            &tomb[..],
+            "any; life 0=3; 0H Raise the Alarm; 0B Ancient Tomb; 0B Mana Confluence*2",
+            "cast 0",
+            "chk life 0=1",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -783,13 +804,44 @@ fn payment_advice_pays_what_it_names() {
         assert_eq!(advice, None, "{board}");
     }
     // CR 119.4, 704.5a: sources that cost the last life, or more, are the
-    // seat's to pick.
-    for life in [1, 2] {
-        let board = format!("any; life 0={life}; 0H Grizzly Bears; 0B Mana Confluence*2");
-        let mut g = setup(&[confluence], &board);
+    // seat's to pick, by their own ability or a trigger on the tap.
+    for (cards, board) in [
+        (
+            &[confluence][..],
+            "life 0=1; 0H Grizzly Bears; 0B Mana Confluence*2",
+        ),
+        (
+            &[confluence],
+            "life 0=2; 0H Grizzly Bears; 0B Mana Confluence*2",
+        ),
+        (
+            &[manabarbs],
+            "life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+        ),
+        (
+            &[manabarbs],
+            "life 0=2; 0H Llanowar Elves; 0B Forest; 0B Manabarbs*2",
+        ),
+        (&[brass], "life 0=1; 0H Llanowar Elves; 0B City of Brass"),
+    ] {
+        let mut g = setup(cards, &format!("any; {board}"));
         exec(&mut g, "cast 0; req");
         assert_no_advice(&g, PlayerId(0));
     }
+    // CR 107.14: energy is no permanent, so a Forest pays the rest.
+    let mut g = setup(&[hub], "any; 0H Aether Hub; 0H Grizzly Bears; 0B Forest");
+    exec(&mut g, "land 0; settle; cast 1");
+    let view = read(&mut g, 0);
+    let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let picks = [step(handle(0), 1, Some(4))];
+    let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
+    let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+    let Some(PaymentAdvice::Plan { activations, .. }) =
+        advice_around(&g.prepared.catalog, &view, &staging)
+    else {
+        panic!("expected plan")
+    };
+    assert!(matches!(&activations[..], [forest] if forest.source == handle(2)));
     // CR 614.1a: the Caves deal the doubled damage.
     let board = "any; life 0=2; 0H Raise the Alarm; 0B Caves of Koilos; 0B Swamp; 1B Dictate of the Twin Gods";
     let mut g = setup(&doubled, board);

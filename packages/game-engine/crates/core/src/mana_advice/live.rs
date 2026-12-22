@@ -28,6 +28,7 @@ use mtg_view::{
     VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_STEPS: usize = 10_000;
@@ -176,7 +177,8 @@ fn advice(
 
     let mut taps = vec![];
     let first = limit(false, &mut taps, &mut work)?;
-    if first == Limit::Refuse {
+    let spent = picked.is_some_and(|picked| picked.staging.others() > 0);
+    if first == Limit::Refuse || first != Limit::Free && spent {
         return None;
     }
     let taps = due_taps(entry, &taps)?;
@@ -946,8 +948,9 @@ impl Planner<'_> {
 
 /// The best plan among `first` and others that leave creatures out. One pass
 /// of the planner never goes back on a source, so whole plans are compared.
-/// With no `first` that the viewer's life covers, the others are tried again
-/// without the options that cost life, and there may be no plan.
+/// With no plan that the viewer's life covers, the source that costs the most
+/// life is left out until one is. The others are then tried again without the
+/// options that cost life, and there may be no plan.
 /// Every other plan shares one more allowance of work; when that runs out,
 /// the best so far stands. A wide board uses it all up, so each pass first
 /// makes one plan that takes sources by creature class. That plan has its own
@@ -979,9 +982,22 @@ fn spare(
             planner.used[index] = true;
         }
         let Some(found) = attempt(planner, payment, offers, work)? else {
+            planner.chosen.clear();
             return Some(None);
         };
         Some(life_covers(payment, offers, &found.plan)?.then_some(found))
+    };
+    // The source that costs the most life in the plan just made, if any does.
+    // An amount that isn't fixed is the most.
+    let dearest = |planner: &Planner<'_>| {
+        let costs = planner.chosen.iter().filter_map(|&chosen| {
+            let source = &planner.sources[chosen];
+            let cost = life_cost(offers, source.handle, source.offer?.0);
+            (cost != Some(Quantity::zero())).then_some((source.object_index, cost))
+        });
+        costs
+            .min_by_key(|(index, cost)| (cost.is_some(), Reverse(cost.clone()), *index))
+            .map(|(index, _)| index)
     };
     let creatures = &offers.creatures;
     let other = |index: &usize| creatures[index] == CreaturePayer::Other;
@@ -1021,6 +1037,17 @@ fn spare(
             if let Some(found) = found.filter(better) {
                 (best, left_out) = (Some(found), out.clone());
             }
+        }
+        let mut out = BTreeSet::new();
+        while life
+            && best.is_none()
+            && let Some(index) = dearest(&planner)
+        {
+            out.insert(index);
+            let Some(found) = without(&mut planner, &out, &mut work) else {
+                break;
+            };
+            (best, left_out) = (found, out.clone());
         }
         let mut tried = BTreeSet::new();
         while let Some((score, next)) = best.as_ref().and_then(|best| {
@@ -1102,6 +1129,8 @@ fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana])
 enum Limit {
     /// No mana source can spend what the other terms need.
     Free,
+    /// As `Free`; a picked source may have spent the player's counters.
+    Counters,
     /// Only sources that keep every permanent and life total, and never the
     /// source of the ability being activated. The last pass may still take
     /// counters from one: `cost_limit` then refuses every other term that
@@ -1133,7 +1162,8 @@ fn cost_limit<'t, A: 't>(
         work.charge(1)?;
         taps_source |= matches!(term, CostTerm::TapSource);
         limit = limit.max(match term {
-            CostTerm::Mana { .. } | CostTerm::RemovePlayerCounters { .. } => Limit::Free,
+            CostTerm::Mana { .. } => Limit::Free,
+            CostTerm::RemovePlayerCounters { .. } => Limit::Counters,
             CostTerm::TapSource
             | CostTerm::PayLife { .. }
             | CostTerm::RemoveSourceCounters { .. }
