@@ -76,6 +76,14 @@
       "named": { "oracle_id": "o-two", "names": ["Night"] }
     },
     {
+      "name": "a passed ability of a locked Room keeps its empty names",
+      "object": { "handle": "o4", "oracle_id": "o-room", "names": [] },
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "ability": { "handle": "a0", "source": { "announced": "o4", "current": "o4" }, "oracle_id": "o-room", "ability": { "ability": "printed", "index": 0 } } }],
+      "idle": true,
+      "pass": true,
+      "named": { "oracle_id": "o-room", "names": [] }
+    },
+    {
       "name": "a passed face-down spell stays face down",
       "object": { "handle": "o5", "oracle_id": "", "names": [], "face_down": true },
       "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o5", "targets": [] }],

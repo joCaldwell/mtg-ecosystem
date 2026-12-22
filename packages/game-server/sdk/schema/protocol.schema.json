@@ -7331,11 +7331,14 @@
           ]
         },
         "names": {
-          "description": "CR 201.2: the visible object's names, which tell the faces it showed.",
+          "description": "CR 201.2: the visible object's names, which tell the faces it showed;\nnone for a fully locked Room (CR 709.5), absent when no object is shown.",
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "oracle_id": {
           "type": [
@@ -13496,7 +13499,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated` and\n`pile_chosen` stand on their own: a `batch` says nothing about them and\nthey do not end it. Sent only before a result this seat sees,\nor when a continuous effect begins.",
+          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,\n`pile_chosen` and `turn_began` stand on their own: a `batch` says nothing\nabout them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
           "properties": {
             "cause": {
               "$ref": "#/$defs/VisibleBatchCause"
@@ -13509,6 +13512,34 @@
           "required": [
             "kind",
             "cause"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 500.1, 502.1: `player`'s turn `number` (the view's `turn.number`)\nbegan. It comes before everything that happens in that turn. Like every\nevent it is absent from resume reads.",
+          "properties": {
+            "kind": {
+              "const": "turn_began",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "number"
           ],
           "type": "object"
         },
@@ -13534,6 +13565,13 @@
             },
             "copy": {
               "type": "boolean"
+            },
+            "event_reads": {
+              "description": "CR 603.2: as the stack row's `event_reads`.",
+              "items": {
+                "$ref": "#/$defs/TriggerEventRead"
+              },
+              "type": "array"
             },
             "handle": {
               "type": "string"

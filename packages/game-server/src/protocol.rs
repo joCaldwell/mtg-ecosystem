@@ -750,9 +750,10 @@ pub struct PilotNamed {
     pub source_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_oracle_id: Option<String>,
-    /// CR 201.2: the visible object's names, which tell the faces it showed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub names: Vec<String>,
+    /// CR 201.2: the visible object's names, which tell the faces it showed;
+    /// none for a fully locked Room (CR 709.5), absent when no object is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
     /// A rule trigger's label, or an anonymous trigger's line (CR 708.2).

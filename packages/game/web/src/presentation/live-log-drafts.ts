@@ -44,14 +44,11 @@ export class Lines {
   readonly drafts: Draft[] = [];
   readonly #groups = new Map<string, Draft>();
   /** The view's turn, and the turn of the view before it. One diff can span
-   * cleanup and the next turn's untap, upkeep and draw; then a line belongs
-   * to the earlier turn unless it is a draw, a land, a spell, combat or an
-   * ability still on the stack, which pass `now`: no turn ends while the
-   * stack holds anything (CR 500.2). What follows core's proof that the next
-   * turn began passes `now` too (`nextTurnAt`). */
+   * cleanup and the next turn's untap, upkeep and draw; then a line belongs to
+   * the last turn core says began at or before its event, else to the earlier. */
   readonly now: number;
   readonly earlier: number;
-  readonly #began: number;
+  readonly #began: readonly { readonly at: number; readonly number: number; readonly player: number }[];
   /** The index of core's event the next lines report, if one does. */
   at: number | undefined;
   /** What core says caused each event. */
@@ -60,18 +57,16 @@ export class Lines {
   readonly #stretch: readonly number[];
   /** Moves from or to a hand or library: core may hide their order (CR 401.4, 402.3). */
   readonly #unordered: ReadonlySet<number>;
-  readonly #apnap: (player: number) => number;
-  readonly #apnapEarlier: (player: number) => number;
+  readonly #view: View;
+  readonly #before: View;
   /** Abilities by the name their own line gave them, this view's added. */
   readonly called: Map<string, LogPart>;
   constructor(now: number, earlier: number, view: View, events: readonly VisibleTableEvent[] = [], before: View | null = null, open: Resolving | null = null, called: ReadonlyMap<string, LogPart> = new Map()) {
     this.now = now; this.earlier = earlier; this.called = new Map(called);
-    this.#began = before && now === earlier + 1 ? nextTurnAt(before, events) : Infinity;
-    // A line from the earlier turn orders from that turn's active player.
-    this.#apnap = apnap(view);
-    this.#apnapEarlier = before && earlier !== now ? apnap(before) : this.#apnap;
+    this.#began = events.flatMap((e, at) => (e.kind === 'turn_began' ? [{ at, number: e.number, player: e.player }] : []));
+    this.#view = view; this.#before = before ?? view;
     const causes = this.causes = causesOf(events, open);
-    const parts = (a: VisibleTableEvent) => a.kind === 'departed' || a.kind === 'resolving' || a.kind === 'keyword_action';
+    const parts = (a: VisibleTableEvent) => a.kind === 'departed' || a.kind === 'resolving' || a.kind === 'keyword_action' || a.kind === 'turn_began';
     let stretch = 0, cause: Under | null = null;
     this.#stretch = events.map((e, i) => {
       if (e.kind === 'batch') return stretch;
@@ -82,8 +77,16 @@ export class Lines {
     const hidden = ({ zone }: { readonly zone: ZoneName }) => zone === 'hand' || zone === 'library';
     this.#unordered = new Set(events.flatMap((e, i) => (e.kind === 'moved' && (hidden(e.from) || hidden(e.to)) ? [i] : [])));
   }
-  /** The turn a line at `at` falls in, where nothing else says. */
-  turn(): number { return this.at !== undefined && this.at >= this.#began ? this.now : this.earlier; }
+  /** The turn a line at `at` falls in. */
+  turn(at = this.at): number { return (at === undefined ? undefined : this.#began.findLast((t) => t.at <= at)?.number) ?? this.earlier; }
+  /** The same for a draw, a spell, combat or an ability still on the stack: with no
+   * event to place it, it is the view's turn's, as no turn ends while the stack holds anything (CR 500.2). */
+  latest(): number { return this.at === undefined || !this.#began.length ? this.now : this.turn(); }
+  /** Players' places in APNAP order in that turn, from its owner. */
+  place(turn: number): (player: number) => number {
+    const began = this.#began.find((t) => t.number === turn);
+    return began ? apnap(this.#view, began.player) : apnap(turn === this.now ? this.#view : this.#before);
+  }
   add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.turn()): Draft {
     const draft = { player, turn, parts, extra, at: this.at };
     this.drafts.push(draft);
@@ -149,29 +152,16 @@ export class Lines {
       while (end !== null && j < sorted.length && within(sorted[j]![1]) === end && unordered(sorted[j]![1]) === hidden && sorted[j]![0].turn === first.turn && says(sorted[j]!) === says(sorted[i]!)) j++;
       if (j - i < 2) continue;
       const run = sorted.slice(i, j), players = run.map(([e]) => e.player);
-      const place = !hidden ? (player: number) => players.indexOf(player) : first.turn === this.now ? this.#apnap : this.#apnapEarlier;
+      const place = !hidden ? (player: number) => players.indexOf(player) : this.place(first.turn);
       sorted.splice(i, j - i, ...run.sort(([a], [b]) => place(a.player) - place(b.player)));
     }
     return sorted.map(([entry, i]) => { const { at, departs, pushes, flat } = this.drafts[i]!; return { entry, at, departs, pushes, flat }; });
   }
 }
 
-/** The first event that can only be the next turn's: a phase-in (CR 502.1) or
- * its draw (CR 504.1), which `before`'s turn has behind it or gives another
- * player. Core marks no turn's start and sends nothing for the untap step, so
- * what precedes that event stays unplaced. */
-function nextTurnAt(before: View, events: readonly VisibleTableEvent[]): number {
-  let turnBased = false;
-  for (const [i, e] of events.entries()) {
-    if (e.kind === 'batch') turnBased = e.cause.kind === 'turn';
-    else if (turnBased && (e.kind === 'phased_in' || (e.kind === 'drawn' && (e.player !== before.turn_owner || !['untap', 'upkeep'].includes(before.turn.step))))) return i;
-  }
-  return Infinity;
-}
-
-/** A player's place in APNAP order from the view's active player (CR 101.4). */
-export const apnap = (view: View) => {
-  const order = view.live_turn_order, start = Math.max(0, order.indexOf(view.active ?? -1));
+/** A player's place in APNAP order from the active player (CR 101.4). */
+const apnap = (view: View, active = view.active) => {
+  const order = view.live_turn_order, start = Math.max(0, order.indexOf(active ?? -1));
   return (player: number) => (order.indexOf(player) - start + order.length) % order.length;
 };
 
@@ -197,5 +187,5 @@ export const causer = (lines: Lines, before: View, view: View, at: number) => {
 
 /** "Drew a card" or "Drew N cards": draws whose cards this viewer can't name. */
 export function drew(lines: Lines, player: number, n: number): void {
-  if (n > 0) lines.add(player, [`Drew ${n === 1 ? 'a card' : `${n} cards`}`], { counts: { drawn: n }, hidden: n, did: { what: 'drew', n } }, lines.now);
+  if (n > 0) lines.add(player, [`Drew ${n === 1 ? 'a card' : `${n} cards`}`], { counts: { drawn: n }, hidden: n, did: { what: 'drew', n } }, lines.latest());
 }

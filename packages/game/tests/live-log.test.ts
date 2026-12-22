@@ -175,15 +175,15 @@ test('core\'s phasing reads where it happened: out before the spell resolves, in
   const [a, b, c] = steps(view({ objects: [bear(), card('s3', 'bolt', stack)], stack: [spell('s3', 0, { handle: 'k3' })] }),
     view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap], stack: [spell('', 0, { spell: null, handle: 't', triggered })] }));
   const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'phased_out', objects: ['b1'] }, { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] },
-    { ...c!, events: [{ kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
+    { ...c!, events: [{ kind: 'turn_began', player: 0, number: 4 }, { kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
   assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in', 'You: [Alpha] triggered']);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4]);
 });
-test('a trigger passed in the update that crosses a turn files under the new one once its draw came first', () => {
+test('a trigger passed in the update that crosses a turn files under the new one once core says it began, even before its draw', () => {
   const triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
   const passed = (handle: string): Event[] => [{ kind: 'pushed', handle, controller: 0, triggered }, ended(handle)];
   const [a, b] = steps(view({ step: 'end' }), view({ turn: 4, turn_owner: 1, active: 1 }));
-  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), by('turn'), { kind: 'drawn', player: 1, count: '1' }, ...passed('new')] }]);
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), { kind: 'turn_began', player: 1, number: 4 }, ...passed('new'), by('turn'), { kind: 'drawn', player: 1, count: '1' }] }]);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
@@ -647,4 +647,11 @@ test('rounds keep counting passes around the table after the first player leaves
   const log = readDraws(owners.map((o) => [o, 1]), at(1, 0), ...owners.map((o, i) => at(i + 1, o)));
   assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.map((row) => [row.label, row.turns?.length]), [['Round 1', 3], ['Round 2', 2], ['Round 3', 1]]);
   assert.match(liveLogPanel(read(at(8, 1)), at(8, 1), metadata).totals.label, /round 3/, 'a log that starts mid-game says the round, not the engine turn');
+});
+
+test('a card shuffled away and drawn again is drawn, not returned to hand', () => {
+  const [was, now] = steps(view({ objects: [card('g', 'land', yard())] }), view({ objects: [card('n', 'land', hand())] }));
+  const out = lines(observeLog(null, 'match', [was!, { ...now!, events: [by('resolution'), { kind: 'moved', previous: 'g', from: yard(), to: { zone: 'library', owner: 0 } }, { kind: 'shuffled', player: 0 }, { kind: 'drawn', player: 0, count: '1' }] }])).join('\n');
+  assert.match(out, /Drew \[Plain Land\]/);
+  assert.doesNotMatch(out, /to hand/);
 });

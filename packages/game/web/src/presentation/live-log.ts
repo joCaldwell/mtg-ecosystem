@@ -33,7 +33,7 @@ export interface LiveLog {
   readonly casting: Readonly<Record<string, ZoneName | null>>;
   /** Abilities on the stack, by the name their own line gave them, or the first view that showed them. */
   readonly called: ReadonlyMap<string, LogPart>;
-  /** Each turn's owner, as the views showed it. */
+  /** Each turn's owner, as core's events and the views showed it. */
   readonly owners: Readonly<Record<number, number>>;
   readonly entries: readonly LogEntry[];
   /** The resolution core paused, for a choice. */
@@ -107,7 +107,7 @@ function advance(log: LiveLog, cursor: string, view: View, sent: readonly Visibl
   const placed = lines.build(cursor), filed = sent && before ? fileLines(log.entries, log.open, placed, { cursor, before, view, events, causes: lines.causes, name: (row, at) => lines.called.get(row.handle ?? '') ?? rowName(row, at) })
     : { entries: placed.length ? [...log.entries, ...placed.map((p) => p.entry).reduce(alike, [])] : log.entries, open: missed(log.open, view) };
   const entries = filed.entries.length > MAX_ENTRIES ? filed.entries.slice(-MAX_ENTRIES) : filed.entries;
-  const owners = view.setup || log.owners[view.turn.number] === view.turn_owner ? log.owners : { ...log.owners, [view.turn.number]: view.turn_owner };
+  const owners = view.setup ? log.owners : { ...log.owners, ...Object.fromEntries(events.flatMap((e) => (e.kind === 'turn_began' ? [[e.number, e.player]] : []))), [view.turn.number]: view.turn_owner };
   const called = new Map(view.stack.flatMap((row) => {
     const name = row.handle && !row.spell && row.cast_complete ? lines.called.get(row.handle) ?? rowName(row, view) : undefined;
     return name ? [[row.handle!, name] as const] : [];
