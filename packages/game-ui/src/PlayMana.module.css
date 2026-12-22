@@ -37,7 +37,8 @@
   position: absolute;
   inset-inline-end: 0;
   inset-block: 0;
-  inline-size: 9.375rem;
+  /* Two digits a slot; more widen it. */
+  min-inline-size: 9.375rem;
   block-size: fit-content;
   margin-block: auto var(--game-shelf-below, auto);
   z-index: 2;
@@ -62,16 +63,15 @@
 }
 .empty:hover:not(:disabled), .empty:focus-visible { background: rgb(255 255 255 / .09); color: var(--game-text); }
 .empty:disabled { visibility: hidden; }
-.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(max-content, 1fr)); gap: .25rem; }
 .slot {
   --game-mana-size: 1.125rem;
   position: relative;
   display: flex;
   align-items: center;
-  gap: .3125rem;
-  min-inline-size: 0;
+  gap: .1875rem;
   block-size: 1.625rem;
-  padding: 0 .3125rem;
+  padding: 0 .125rem;
   border: 0;
   border-radius: .375rem;
   background: none;
@@ -85,7 +85,7 @@ button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08
   content: '';
   position: absolute;
   inset-block-start: .125rem;
-  inset-inline-start: calc(.3125rem + var(--game-mana-size) - .1875rem);
+  inset-inline-start: calc(var(--game-mana-size) - .0625rem);
   inline-size: .3125rem;
   block-size: .3125rem;
   border-radius: 50%;

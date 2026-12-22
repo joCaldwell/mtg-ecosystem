@@ -5,7 +5,7 @@ import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSou
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { handByName, withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, pairChoose, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
 import { ownCreatureTypes } from '../web/src/presentation/creature-types.ts';
@@ -253,6 +253,12 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   assert.deepEqual(dropTablePairs(atk, atkPair, pDraft, ['h-a', 'h-b'], 'b-c'), [[3], [2]]);
   assert.equal(dropTablePairs(atk, atkPair, pDraft, ['h-b'], 'seat:1'), null);
   assert.deepEqual(dropTablePairs(atk, atkPair, pDraft, ['h-a'], null), [[], [2]]);
+
+  // "Up to one target card for each opponent": a card only one slot takes is picked without its player, and another takes its place.
+  const each: Decision = { ...atk, reason: { reason: 'targets' } as Decision['reason'], shape: { shape: 'pick', rules: [],
+    slots: [[0, 1], [3]].map((allowed) => ({ role: { role: 'target' }, subject: 2, allowed, min: 0, max: 1, repeat: false })) } as unknown as Decision['shape'] };
+  const direct = (picks: TableDraft, id: string) => pairChoose(tablePairing(each, labels, null)!, each, { picks, armed: null }, id)?.picks;
+  assert.deepEqual([direct([[], []], 'h-a'), direct([[0], [3]], 'h-b'), direct([[0], [3]], 'b-c')], [[[0], []], [[1], [3]], [[0], []]]);
 
   const blk = combat('block', [{ subject: 3, allowed: [0, 1], most: 1 }]);
   const blkPair = tablePairing(blk, labels, null)!;

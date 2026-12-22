@@ -104,11 +104,8 @@ impl DeclarationPayment {
     }
 
     pub(super) fn payable(&self, txn: &RulesTxn) -> Result<bool, String> {
-        Ok(options::exertable(txn, self) && self.affordable(txn)?)
-    }
-
-    fn affordable(&self, txn: &RulesTxn) -> Result<bool, String> {
-        Ok(txn.can_pay_for(self.player, &self.due(), DECLARATION_USE)?
+        Ok(options::exertable(txn, self)
+            && txn.can_pay_for(self.player, &self.due(), DECLARATION_USE)?
             && txn.can_pay_life(self.player, &self.life())?)
     }
 
@@ -783,6 +780,7 @@ fn declaration_payment_step(
     Ok(())
 }
 
+/// Tests only what must hold at this moment, never what a legal play can change.
 fn validate_declaration_payment(
     txn: &RulesTxn,
     payment: &DeclarationPayment,
@@ -806,7 +804,8 @@ fn validate_declaration_payment(
         || symbols.len() > ManaCost::MAX_REPEATED_COLORED
         || !symbols.iter().all(ColorHybridSymbol::is_phyrexian)
         || payment.receipts.iter().any(|r| r.player != payment.player)
-        || (payment.stage == Stage::Spend && !payment.affordable(txn)?)
+        || (payment.stage == Stage::Spend
+            && !txn.can_pay_for(payment.player, &payment.due(), DECLARATION_USE)?)
     {
         return Err("declaration payment invariant".into());
     }
@@ -853,40 +852,33 @@ fn validate_declaration_payment(
             {
                 return Err("block payment seat invariant".into());
             }
-            // CR 506.4, 800.4a: a departure can take creatures out of the
-            // declaration, also ones the player who left doesn't own. The
-            // price stays locked (CR 509.1d), and `declaration_event` drops
-            // the pairs that are gone.
-            let mut seats = txn.state.rules.original_seating.iter();
-            let all_live = seats.all(|seat| txn.is_live(*seat));
             let mut seen = BTreeSet::new();
-            for &(blocker, attacker) in blocks {
-                let controlled = txn
-                    .current(blocker)
-                    .is_ok_and(|o| o.zone == Zone::Battlefield && o.controller == payment.player)
-                    || payment.receipts.iter().any(|r| {
-                        r.sacrificed
-                            && r.source.object == blocker
-                            && r.source.controller == payment.player
-                    });
-                let attacking = txn
-                    .state
-                    .rules
-                    .combat
-                    .iter()
-                    .any(|a| a.attacker == attacker && a.defender == payment.player);
-                if !seen.insert((blocker, attacker)) || all_live && !(controlled && attacking) {
-                    return Err("block payment declaration invariant".into());
-                }
+            if !blocks.iter().all(|pair| seen.insert(pair)) {
+                return Err("block payment declaration invariant".into());
             }
-            // CR 509.1d: do not reprice after a mana ability has changed
-            // the board. Accepted-input replay authenticates the locked cost.
+            // CR 506.4, 509.1d-g, 800.4a: a mana ability, even an unfinished
+            // one, or a departure can take creatures out of the declaration.
+            // The price stays locked, and `declaration_event` drops the pairs
+            // that are gone. Accepted-input replay authenticates both.
+            let mut seats = txn.state.rules.original_seating.iter();
             if payment.receipts.is_empty()
-                && all_live
                 && matches!(txn.state.rules.frame, Frame::DeclarationPayment { .. })
-                && block_cost(txn, blocks)? != payment.cost
+                && seats.all(|seat| txn.is_live(*seat))
             {
-                return Err("block payment cost invariant".into());
+                for &(blocker, attacker) in blocks {
+                    let controlled = txn.current(blocker).is_ok_and(|o| {
+                        o.zone == Zone::Battlefield && o.controller == payment.player
+                    });
+                    let mut combat = txn.state.rules.combat.iter();
+                    if !controlled
+                        || !combat.any(|a| a.attacker == attacker && a.defender == payment.player)
+                    {
+                        return Err("block payment declaration invariant".into());
+                    }
+                }
+                if block_cost(txn, blocks)? != payment.cost {
+                    return Err("block payment cost invariant".into());
+                }
             }
         }
     }

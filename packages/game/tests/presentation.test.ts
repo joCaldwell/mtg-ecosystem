@@ -374,7 +374,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   rooms.state.observation.view.objects.push(door(['right'], 'room-1'), door([], 'room-2'), door(['left', 'right'], 'room-3'), roomCopy);
   const fielded = livePlayModel(rooms, { ...metadata, cards: [...metadata.cards, roomPrint] }, route)!.battlefield.flat().flatMap((l) => l.cards);
   const roomCards = fielded.filter((c) => c.id.startsWith('room-')), mirrored = fielded.find((c) => c.id === 'copy-1')!;
-  assert.deepEqual([mirrored.face.name, mirrored.doors?.map((d) => d.locked)], ['Locked Room', [true, true]]);
+  assert.deepEqual([mirrored.face.name, mirrored.doors?.map((d) => d.locked), mirrored.facts?.[0]], ['Locked Room', [true, true], `${imaged.faces[0]!.name}, as a copy`]);
   assert.deepEqual(roomCards.map((c) => [c.face.name, c.face.manaCost, c.doors?.map((d) => `${d.name} ${d.locked ? `locked ${d.cost}` : 'open'}`)]),
     [['Right', '{W}', ['Left locked {1}{R}', 'Right open']], ['Locked Room', null, ['Left locked {1}{R}', 'Right locked {W}']], ['Left // Right', '{1}{R} // {W}', undefined]]);
   assert.equal(new Set(roomCards.map((c) => c.stackKey)).size, 3);

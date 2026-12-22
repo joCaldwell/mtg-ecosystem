@@ -66,6 +66,18 @@ export const PAIR_WORDS = {
   pair: { subject: 'Choose', partner: 'Target', with: 'for', one: 'target', many: 'targets' },
 } as const;
 
+/** A target only one player's slot takes needs no player picked first: the
+ * draft with it added, given back, or in place of that slot's one pick. */
+function directPair(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string) {
+  const slots = pairing.role === 'pair' ? pairing.slots.filter((slot) => slot.allowed.some((end) => end.handle === id)) : [];
+  const slot = slots.length === 1 ? slots[0]! : null, held = slot ? state.picks[slot.slot] ?? [] : [];
+  const end = slot?.allowed.find((e) => e.handle === id);
+  if (!slot || !end) return null;
+  const from = slot.max === 1 && !held.includes(end.index) ? state.picks.map((picks, i) => i === slot.slot ? [] : picks) : state.picks;
+  const picks = pairTablePick(asked, from, slot.slot, end.index);
+  return picks && { slot, picks, picked: held.includes(end.index) };
+}
+
 /** What a card or seat offers while pairing: with a creature armed, what it
  * may pair with; otherwise the creatures. */
 export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, state: LocalState, id: string) {
@@ -78,7 +90,10 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
       return { label: `${words.partner} ${words.with} ${armed.subject.label}`, short: words.partner, picked };
   }
   const slots = subjectSlots(pairing, id);
-  if (!slots.length) return null;
+  if (!slots.length) {
+    const direct = directPair(pairing, asked, state, id);
+    return direct && { label: `${words.partner} ${words.with} ${direct.slot.subject.label}`, short: words.partner, picked: direct.picked };
+  }
   return { label: armed && slots.some((slot) => slot.slot === armed.slot) ? 'Done' : words.subject,
     picked: slots.some((slot) => slot.slot === state.armed || (state.picks[slot.slot]?.length ?? 0) > 0) };
 }
@@ -99,7 +114,10 @@ export function pairChoose(pairing: TablePairing, asked: DecisionRequest, state:
     }
   }
   const slot: PairSlot | undefined = subjectSlots(pairing, id)[0];
-  if (!slot) return null;
+  if (!slot) {
+    const direct = directPair(pairing, asked, state, id);
+    return direct && { picks: direct.picks, armed: null };
+  }
   if (state.armed === slot.slot) return { picks: state.picks, armed: null };
   if (slot.allowed.length === 1) {
     const picks = pairTablePick(asked, state.picks, slot.slot, slot.allowed[0]!.index);

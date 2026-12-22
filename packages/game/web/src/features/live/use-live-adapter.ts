@@ -32,7 +32,7 @@ export interface LiveAdapterInput {
   readonly state: DraftState;
   readonly draftStep: (next: Partial<DraftStep>) => void;
   readonly take: (options: readonly TableOption[]) => void;
-  readonly takes: (options: readonly TableOption[]) => boolean;
+  readonly takes: (options: readonly TableOption[], held?: boolean) => boolean;
   readonly offered: (handle: string) => readonly TableOption[];
   readonly move: Move | null;
   readonly browse: BrowseState | null;
@@ -121,12 +121,14 @@ export function useLiveAdapter({
         const pile = pileItems(target);
         if (pile.length) return pile;
         const all = offered(id), here = [...new Map(all.map((option) => [option.index, option])).values()];
-        return [...here.map((option): PlayMenuItem => {
+        return [...here.flatMap((option): PlayMenuItem[] => {
           // One candidate may fill several slots.
           const same = all.filter((other) => other.index === option.index);
           const picked = same.some((other) => state.picks[other.slot]?.includes(other.index));
-          return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
-            ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) };
+          // Held by a place this click can't change (one taken from the start), it offers nothing.
+          if (picked && !takes(same, false)) return [];
+          return [{ id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
+            ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) }];
         }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
       }

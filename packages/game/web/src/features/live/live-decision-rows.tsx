@@ -246,11 +246,13 @@ export function useDecisionRow({
       : noneOk?.identity === identity && !noneOk.ok));
     const set = (next: TableDraft | null, armedSlot: number | null) => { if (next) draftStep({ picks: next, armed: armedSlot }); };
     const unreachable = (end: PairEnd) => end.handle === null || !reachable.has(end.handle);
-    const options: RowAction[] = pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
+    const gallery = stage.galleryShown;
+    const options: RowAction[] = gallery ? [galleryToggle(gallery.noun, stage.galleryOpen, stage.toggleGallery)] : [];
+    if (!stage.galleryOpen) options.push(...pairing.slots.filter((slot) => slot.allowed.length && unreachable(slot.subject)).map((slot): RowAction => ({
       id: `arm:${slot.slot}`, label: slot.subject.label, title: slot.requirement ?? undefined, disabled: !current, pressed: state.armed === slot.slot || (state.picks[slot.slot]?.length ?? 0) > 0,
       onSelect: () => draftStep({ armed: state.armed === slot.slot ? null : slot.slot }),
-    }));
-    if (armed) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
+    })));
+    if (armed && !stage.galleryOpen) options.push(...armed.allowed.filter(unreachable).map((end): RowAction => ({
       id: `pair:${armed.slot}:${end.index}`, label: `${gesture.partner}: ${end.label}`, disabled: !current,
       pressed: state.picks[armed.slot]?.includes(end.index) ?? false,
       onSelect: () => set(pairTablePick(asked, state.picks, armed.slot, end.index), armed.slot),
@@ -288,9 +290,10 @@ export function useDecisionRow({
       // A plan that taps creatures the player hasn't seen, or one that only
       // starts by hand, is laid out first; the next press pays it.
       const lay = payment.unseen || !payment.payable ? payment.auto : null;
-      const says = !lay && (payment.laid || payment.creatures.length > 0), picks = payment.edited?.picks ?? [];
-      // One source alone can be activated by itself; anything more is paid as the plan the table shows.
-      const several = payment.laid || picks.length > 1 || (picks.length > 0 && !staged);
+      const picks = payment.edited?.picks ?? [], paid = !lay && picks.length > 0 && payment.symbols.status === 'paid';
+      const says = !lay && (payment.laid || paid || payment.creatures.length > 0);
+      // One source alone can be activated by itself; anything more, or one that settles the cost, is paid as the plan the table shows.
+      const several = payment.laid || paid || picks.length > 1 || (picks.length > 0 && !staged);
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
         { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && picks.length > 0,
@@ -312,7 +315,7 @@ export function useDecisionRow({
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
     const commits: RowAction[] = only?.step === 'spend'
       ? [{ id: 'spend', label: explanation.submit!, onSelect: () => respond({ answer: 'pay', pay: only }) }]
-      : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !payment.advised, onSelect: () => { if (payment.advised) payment.runPlan(payment.advised, false); } }] : [];
+      : pilot ? [{ id: 'pay', label: 'Auto-pay', disabled: !payment.advised, onSelect: () => { if (payment.advised) payment.runPlan(payment.advised, false, true); } }] : [];
     return { ...words, about: payLine(shape), alert: payment.attention, options: [], commits,
       primary: commits[0]?.id ?? null, busy: !payment.ready, ...(only ? {} : spendForm(commits)) };
   }
