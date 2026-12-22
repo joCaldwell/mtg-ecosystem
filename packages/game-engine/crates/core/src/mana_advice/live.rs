@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     AbilityRows, PlannedMana, Planner, PossibleAbilityLoss, Saved, Source, Work, active_face,
-    add_mana, definition_faces, departure_stable, granted_ability, no_mana_text, object_rows,
-    possible_ability_loss,
+    add_mana, definition_faces, departure_stable, granted_ability, kept_for, no_mana_text,
+    object_rows, possible_ability_loss,
 };
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, mana_reads_pt, static_interference, tap_stable,
@@ -13,13 +13,14 @@ use crate::query::production::{
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
     Atom, Change, EventChange, EventPattern, GrantedAbility, Pred, ProducedType, Ref,
-    ReplacedEvent, Replacement, StaticEffect, StaticRule, Verb, ZoneExpr,
+    ReplacedEvent, Replacement, SpellAbilityGrant, SpellRuleGift, StaticEffect, StaticRule, Verb,
+    ZoneExpr,
 };
-use mtg_contracts::mana_spend::spend;
+use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
     Definition, FunctioningZone, ManaCost, ManaProduction, ObjectCost, Quantity,
-    QuantityModification, TriggerCondition, TriggeredAbility,
+    QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
 };
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
@@ -249,9 +250,10 @@ fn offered_sources<'a>(
 }
 
 /// The mana each activation offered to the viewer surely makes, multipliers
-/// and tap triggers included, wherever that isn't just its listed output.
-/// Counted as the advice counts it, whether or not there is advice; empty
-/// when the board can't be read or can change what a later tap makes.
+/// and tap triggers included, wherever that isn't just its listed output, and
+/// the sources whose outputs nothing visible tells apart. Counted as the
+/// advice counts it, whether or not there is advice; empty when the board
+/// can't be read or can change what a later tap makes.
 pub fn surely_made(catalog: &Catalog, observation: &Observation) -> MadeMana {
     let mut work = Work {
         remaining: Some(MAX_STEPS),
@@ -272,9 +274,13 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
     work.charge(view.objects.len() + sources.len())?;
     let offers = offered_sources(decision, sources, &objects_by_handle(view)?)?;
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
-    let mut counted = MadeMana::new();
+    let mut counted = BTreeMap::new();
+    let mut tapping = vec![];
     for (_, object, offer) in &offers {
         let always_taps = taps_for_mana.always_taps(object, work)?;
+        if always_taps {
+            tapping.push((*object, *offer));
+        }
         for (option, offered) in (0u32..).zip(&offer.options) {
             work.charge(1 + offered.outputs.len() + offered.effects.len())?;
             if !certain(always_taps, offered) {
@@ -295,7 +301,8 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
     {
         return None;
     }
-    Some(counted)
+    let alike = (taps_for_mana.alike(&tapping, work)).unwrap_or_default();
+    Some(MadeMana { counted, alike })
 }
 
 /// A payment offer that the pool alone doesn't pay.
@@ -584,7 +591,7 @@ fn attempt(
     for debts_first in orders {
         planner.restore(start.clone());
         paid = if *debts_first {
-            planner.pay_debts(debts, true, work)? && planner.plan_after(cost, work)?
+            planner.pay_debts(debts, Some(cost), work)? && planner.plan_after(cost, work)?
         } else {
             planner.plan_before(debts, cost, work)?
         } && planner.plan.len() + offers.picked.len() <= MAX_ACTIVATIONS
@@ -664,14 +671,33 @@ impl Planner<'_> {
     }
 
     /// Pays the own costs of picked sources, the newest first, each with what
-    /// is made for it and, with `chain`, what the ones before it make.
-    fn pay_debts(&mut self, debts: &[Debt], chain: bool, work: &mut Work) -> Option<bool> {
+    /// is made for it. When the `outer` cost is still to pay, also with what
+    /// the ones before it make, less what the rest needs.
+    fn pay_debts(
+        &mut self,
+        debts: &[Debt],
+        outer: Option<&ManaCost>,
+        work: &mut Work,
+    ) -> Option<bool> {
         self.holds = false;
-        for debt in debts {
-            if self.pay_nested(&debt.cost, work)?.is_none() {
+        let mut kept = vec![Kept::default(); debts.len()];
+        if let Some(cost) = outer.filter(|_| !debts.is_empty()) {
+            work.charge(debts.len())?;
+            let none = BTreeMap::new();
+            // Restricted mana pays only the outer cost.
+            let steps = debts.iter().map(|debt| {
+                let made = if debt.restricted { &none } else { &debt.made };
+                (Some(&debt.cost), made)
+            });
+            let restricted = debts.iter().filter(|debt| debt.restricted);
+            let scoped = [&self.scoped_mana].into_iter();
+            kept = kept_for(steps, cost, scoped.chain(restricted.map(|debt| &debt.made)));
+        }
+        for (debt, kept) in debts.iter().zip(&kept) {
+            if self.pay_nested(&debt.cost, kept, work)?.is_none() {
                 return Some(false);
             }
-            if chain {
+            if outer.is_some() {
                 self.credit(debt);
             }
         }
@@ -714,7 +740,7 @@ impl Planner<'_> {
             }
         }
         let outer = self.plan.len();
-        if !self.pay_debts(debts, false, work)? {
+        if !self.pay_debts(debts, None, work)? {
             return Some(false);
         }
         let mut flows = self.flows.iter();
@@ -1236,6 +1262,10 @@ struct ManaTaps<'a> {
     triggers: Vec<TapTrigger<'a>>,
     /// The viewer's multipliers that surely last the payment.
     factors: Vec<usize>,
+    /// Some permanent's text replaces the mana that a tap makes.
+    replaced: bool,
+    /// What the text of permanents does as a spell is cast.
+    casts: Vec<&'a TriggeredAbility>,
     loss: OnceCell<PossibleAbilityLoss<'a>>,
 }
 
@@ -1274,6 +1304,8 @@ impl<'a> ManaTaps<'a> {
             departing,
             triggers: vec![],
             factors: vec![],
+            replaced: false,
+            casts: vec![],
             loss: OnceCell::new(),
         };
         for holder in &view.objects {
@@ -1291,8 +1323,11 @@ impl<'a> ManaTaps<'a> {
             };
             let one_text = rows.as_ref().is_some_and(|rows| rows.mana().is_some());
             for rows in rows.iter().flat_map(|rows| rows.possible()) {
+                taps.casts.extend(cast_triggers(&rows, Some(holder)));
                 for ability in rows.statics {
                     work.charge(1)?;
+                    taps.replaced |= replaces_mana(&ability.effect)
+                        && functions_in(ability.functioning_zone, &holder.zone);
                     if let Some(factor) = mana_factor(&ability.effect)
                         && functions_in(ability.functioning_zone, &holder.zone)
                         && holder.controller == view.viewer
@@ -1330,6 +1365,93 @@ impl<'a> ManaTaps<'a> {
             }
         }
         Some(taps)
+    }
+
+    /// Which of these offers, whose sources always tap, have outputs that
+    /// nothing visible tells apart but by the symbols they can pay.
+    fn alike(
+        &self,
+        offers: &[(&VisibleObject, &ManaSource)],
+        work: &mut Work,
+    ) -> Option<BTreeSet<u32>> {
+        let mut alike = BTreeSet::new();
+        if self.replaced {
+            return Some(alike);
+        }
+        'offers: for (object, offer) in offers {
+            let outputs = || offer.options.iter().flat_map(|option| &option.outputs);
+            let count = outputs().count();
+            work.charge(1 + count)?;
+            if count < 2 {
+                continue;
+            }
+            let types = outputs().flatten().copied().collect();
+            for trigger in &self.triggers {
+                if trigger.matches(self.view, object, &types, work)? != Tri::No {
+                    continue 'offers;
+                }
+            }
+            alike.insert(offer.candidate);
+        }
+        if !alike.is_empty() && self.spent_colors_matter(work)? {
+            alike.clear();
+        }
+        Some(alike)
+    }
+
+    /// CR 601.2h, 702.44a: whether the colors spent may matter to the spell
+    /// being cast, by its own text, that of a card it enters as a copy of, or
+    /// an ability that triggers as it is cast. `None` when a text can't be
+    /// read.
+    fn spent_colors_matter(&self, work: &mut Work) -> Option<bool> {
+        let Self { catalog, view, .. } = self;
+        let top = view.stack.last().filter(|entry| !entry.cast_complete);
+        let Some(spell) = top.and_then(|entry| entry.spell.as_ref()) else {
+            return Some(false);
+        };
+        work.charge(view.objects.len())?;
+        let spell = view.objects.iter().find(|object| object.handle == *spell)?;
+        if spell.face_down {
+            return None;
+        }
+        let card = catalog.definition_by_oracle_id(spell.values_oracle_id())?;
+        let copies = |effect: &StaticEffect| matches!(effect, StaticEffect::EnterAsCopy { .. });
+        if definition_faces(std::slice::from_ref(card))
+            .any(|face| face.static_abilities.iter().any(|row| copies(&row.effect)))
+            || reads_colors_spent(card)
+        {
+            return Some(true);
+        }
+        let mut casts = self.casts.clone();
+        for rows in emblem_rows(catalog, view, work)? {
+            casts.extend(cast_triggers(&rows, None));
+        }
+        for object in &view.objects {
+            work.charge(1 + object.granted_abilities.len())?;
+            if !relevant_zone(&object.zone)
+                || object.phased_out
+                || !view.live_turn_order.contains(&object.controller)
+            {
+                continue;
+            }
+            // The text of permanents is read already.
+            if object.zone != Zone::Battlefield && !no_mana_text(object) {
+                for rows in object_rows(catalog, object)?.possible() {
+                    work.charge(rows.statics.len() + rows.triggered.len())?;
+                    casts.extend(cast_triggers(&rows, Some(object)));
+                }
+            }
+            for grant in &object.granted_abilities {
+                if grant.kind == mtg_view::GrantedAbilityKind::Triggered {
+                    let GrantedRef::Triggered(ability) = granted_ability(catalog, grant)? else {
+                        return None;
+                    };
+                    casts.extend(on_cast(ability).then_some(ability));
+                }
+            }
+        }
+        work.charge(casts.len())?;
+        Some(casts.into_iter().any(reads_colors_spent))
     }
 
     /// Each offered source and whether an option sacrifices it.
@@ -1531,6 +1653,50 @@ impl TapTrigger<'_> {
 /// CR 607.2d: the color an object's controller chose as it entered.
 fn chosen_color(object: &VisibleObject) -> Option<Color> {
     object.entry_selection.as_ref()?.color()
+}
+
+fn on_cast(ability: &TriggeredAbility) -> bool {
+    (ability.condition.event()).is_some_and(EventPattern::observes_cast)
+}
+
+/// The abilities in `rows` that trigger as a spell is cast, those a rule there
+/// gives to spells included (CR 702.85c). An emblem is no `holder`.
+fn cast_triggers<'a>(
+    rows: &AbilityRows<'a>,
+    holder: Option<&VisibleObject>,
+) -> impl Iterator<Item = &'a TriggeredAbility> {
+    let functions = move |zone| holder.is_none_or(|holder| functions_in(zone, &holder.zone));
+    let given = |effect: &'a StaticEffect| match effect {
+        StaticEffect::Rule {
+            rule:
+                StaticRule::SpellAbility(SpellAbilityGrant {
+                    gives: SpellRuleGift::Trigger { ability },
+                    ..
+                }),
+            ..
+        } => Some(ability),
+        _ => None,
+    };
+    let own = (rows.triggered.iter())
+        .filter(move |ability| functions(ability.functioning_zone) && on_cast(ability));
+    let rules = (rows.statics.iter()).filter(move |row| functions(row.functioning_zone));
+    own.chain(rules.filter_map(move |row| given(&row.effect)))
+}
+
+/// CR 106.12b: whether it replaces the mana that some player's taps make.
+fn replaces_mana(effect: &StaticEffect) -> bool {
+    matches!(
+        effect,
+        StaticEffect::Rule {
+            rule: StaticRule::Replacement {
+                replacement: Replacement {
+                    event: ReplacedEvent::ProduceMana,
+                    ..
+                },
+            },
+            ..
+        }
+    )
 }
 
 /// CR 106.12b: how many times as much mana its controller's taps make.
