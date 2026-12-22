@@ -4,7 +4,7 @@
 //! commits. CR 106.6, 601.2g-h, 602.2b, 605.3.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
-use crate::{CreaturePayer, ManaSource, ObjectHandle, TapPayer, TapPick, TapSymbol};
+use crate::{CreaturePayer, ManaEffect, ManaSource, ObjectHandle, TapPayer, TapPick, TapSymbol};
 use mtg_contracts::mana_spend::{PAYMENT_ORDER, spend};
 use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, mana_announcements};
 use schemars::JsonSchema;
@@ -252,6 +252,19 @@ impl Production<'_> {
     fn harmful(&self) -> bool {
         !self.option.effects.is_empty() || !self.option.reversible
     }
+
+    /// What the step costs beyond the tap, the dearest first: a counter, a
+    /// sacrifice, other harm, nothing. The planner compares plans the same way.
+    fn harm(&self) -> usize {
+        let any = |test: fn(&ManaEffect) -> bool| self.option.effects.iter().any(test);
+        if any(|effect| matches!(effect, ManaEffect::RemoveCounters)) {
+            0
+        } else if any(|effect| matches!(effect, ManaEffect::Sacrifice { .. })) {
+            1
+        } else {
+            2 + usize::from(!self.harmful())
+        }
+    }
 }
 
 impl<'a> Payment<'a> {
@@ -297,8 +310,9 @@ impl<'a> Payment<'a> {
     }
 
     /// The staged steps, then the advised steps and `taps` the cost still
-    /// needs. Creatures drop out first, those with mana of their own after
-    /// the others. `None` inside when the whole advice doesn't cover the cost.
+    /// needs. Steps that do harm drop out first, then creatures, those with
+    /// mana of their own after the others. `None` inside when the whole advice
+    /// doesn't cover the cost.
     #[allow(clippy::type_complexity)]
     fn needed(
         &self,
@@ -315,16 +329,18 @@ impl<'a> Payment<'a> {
         }
         let step_kind = |step: &PlannedMana| {
             let offer = self.offers.iter().find(|(o, _)| **o == step.source);
-            offer.and_then(|(_, offer)| offer.creature)
+            let harm = self.production(step).map_or(3, |made| made.harm());
+            (harm, offer.and_then(|(_, offer)| offer.creature))
         };
         let tap_kind = |pick: &TapPick| {
             let payer = (self.tap_payers.iter()).find(|p| p.candidate == pick.candidate);
-            payer.and_then(|payer| payer.creature)
+            (3, payer.and_then(|payer| payer.creature))
         };
+        let creatures = [Some(CreaturePayer::Other), Some(CreaturePayer::Own), None];
         // A creature may fund a filter that only a later turn drops.
         loop {
             let before = plan.len() + taps.len();
-            for kind in [Some(CreaturePayer::Other), Some(CreaturePayer::Own), None] {
+            for kind in (0..4).flat_map(|harm| creatures.map(|creature| (harm, creature))) {
                 prune(
                     &mut taps,
                     0,

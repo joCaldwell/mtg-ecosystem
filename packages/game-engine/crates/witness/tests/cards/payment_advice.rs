@@ -496,35 +496,40 @@ fn payment_advice_pays_what_it_names() {
         };
         assert!(done, "{board}");
     }
-    // A land staged by hand spares the creature, not the other land.
-    let mut g = setup(
-        &[record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29")],
-        "any; 0H Grizzly Bears; 0B Llanowar Elves; 0B Forest; 0B Mana Confluence",
-    );
-    exec(&mut g, "cast 0");
-    let view = read(&mut g, 0);
-    let Some(PaymentAdvice::Plan {
-        activations, taps, ..
-    }) = advice(&g, &view)
-    else {
-        panic!("expected plan")
-    };
+    // After a land is staged by hand, the fill first drops a second payment of
+    // life, then the creature, then a Forest.
     let step = |source, option, output| PlannedMana {
         source,
         option,
         output,
         hybrid: vec![],
     };
-    let [elves, forest, land] = [1, 2, 3].map(|n| g.handle_for(PlayerId(0), g.obj(n)).unwrap());
-    let advised: Vec<_> = (activations.into_iter())
-        .map(|row| step(row.source, row.option, row.output))
-        .collect();
-    assert!(advised.len() == 2 && advised.iter().any(|row| row.source == elves));
-    let hand = [step(land, 0, Some(0))];
-    let staged = mtg_core::staged_payment(view.decision.as_ref().unwrap(), &hand, &advised, &taps);
-    let staged = staged.unwrap();
-    assert!(staged.projected.is_some_and(|after| after.covered));
-    assert_eq!(staged.fill, [step(forest, 0, Some(0))]);
+    for (other, kept) in [("Forest", 2), ("Mana Confluence", 1)] {
+        let mut g = setup(
+            &[record!("d0ee5bdc-2b69-4b73-9a20-ffcc18783b29")],
+            &format!("any; 0H Grizzly Bears; 0B Llanowar Elves; 0B {other}; 0B Mana Confluence"),
+        );
+        exec(&mut g, "cast 0");
+        let view = read(&mut g, 0);
+        let Some(PaymentAdvice::Plan {
+            activations, taps, ..
+        }) = advice(&g, &view)
+        else {
+            panic!("expected plan")
+        };
+        let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let advised: Vec<_> = (activations.into_iter())
+            .map(|row| step(row.source, row.option, row.output))
+            .collect();
+        for n in [1, 2] {
+            assert!(advised.iter().any(|row| row.source == handle(n)), "{other}");
+        }
+        let hand = [step(handle(3), 0, Some(0))];
+        let decision = view.decision.as_ref().unwrap();
+        let staged = mtg_core::staged_payment(decision, &hand, &advised, &taps).unwrap();
+        assert!(staged.projected.is_some_and(|after| after.covered));
+        assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
+    }
     let mut g = setup(
         &[record!("5b6bdf5a-2742-4851-92cd-a857a3852836")],
         "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
