@@ -384,23 +384,23 @@ fn object_designations_with_sources(
     object: &Object,
     sources: Option<&[CardId]>,
 ) -> Result<mtg_view::ObjectDesignations, String> {
-    use mtg_contracts::kir::{CombatRequirement, ObjectDesignation, StaticRule};
+    use mtg_contracts::kir::{ObjectDesignation, StaticRule};
     let mut result = object.designations.clone();
     result.ring_bearer = object.ring_bearer();
     if object.present_on_battlefield() {
         debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
         let summary = txn.static_summary();
-        if summary.unresolved || summary.combat_rules {
+        if summary.unresolved || summary.designates {
             for (source, rule) in txn.static_declaration_rules_with_sources(sources, |rule| {
                 matches!(
                     rule,
-                    StaticRule::Combat {
-                        requirement: CombatRequirement::Designated(ObjectDesignation::Goaded),
+                    StaticRule::Designate {
+                        designation: ObjectDesignation::Goaded,
                         ..
                     }
                 )
             })? {
-                if let StaticRule::Combat { affects, .. } = rule
+                if let StaticRule::Designate { affects, .. } = rule
                     && txn.declaration_scope(affects, source, object.id)?
                     && let Err(i) = result.goaders.binary_search(&source.controller)
                 {

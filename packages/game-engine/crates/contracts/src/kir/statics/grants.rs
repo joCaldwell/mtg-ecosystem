@@ -207,22 +207,31 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
             }
             StaticEffect::Rule {
                 rule:
-                    StaticRule::Block {
+                    StaticRule::Combat {
                         affects:
                             Scope::Matching {
                                 filter,
                                 zone: ZoneExpr::Battlefield,
                                 member: None,
                             },
-                        restriction,
+                        rules,
                     },
                 condition: None,
             } => {
                 // CR 509.1b: read with the other block rules at declaration.
                 declaration_pred_valid(filter)
                     && !super::super::check::names_object(filter)
-                    && block_restriction_valid(restriction, |f| {
-                        !super::super::check::names_object(f)
+                    && rules.iter().all(|rule| {
+                        matches!(
+                            rule,
+                            CombatRule::Declare {
+                                other: CombatOther::Creatures { .. },
+                                ..
+                            } | CombatRule::Declare {
+                                says: CombatSays::Count { .. },
+                                ..
+                            }
+                        ) && rule.valid(|_| false, |f| !super::super::check::names_object(f))
                     })
             }
             StaticEffect::Rule {

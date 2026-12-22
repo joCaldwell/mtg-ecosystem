@@ -431,9 +431,7 @@ fn object_core(
         protection_qualities,
         keyword_changes,
         restrictions: if object.present_on_battlefield() {
-            let current: Vec<_> = txn
-                .creature_restrictions_with_sources(object.id, static_sources)?
-                .collect();
+            let current = txn.creature_restrictions(object.id, static_sources)?;
             [
                 CreatureRestriction::CantAttack,
                 CreatureRestriction::CantBeBlocked,

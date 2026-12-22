@@ -10,7 +10,7 @@ mod shape;
 pub use shape::*;
 mod check;
 pub use check::{
-    Unmet, subtract_restricted_mana, subtract_selected_mana, validate_selected_mana_cost,
+    Broken, Unmet, subtract_restricted_mana, subtract_selected_mana, validate_selected_mana_cost,
 };
 mod visible;
 pub use visible::*;
