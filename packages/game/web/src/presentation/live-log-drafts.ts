@@ -83,8 +83,8 @@ export class Lines {
     this.#unordered = new Set(events.flatMap((e, i) => (e.kind === 'moved' && (hidden(e.from) || hidden(e.to)) ? [i] : [])));
   }
   /** The turn a line at `at` falls in, where nothing else says. */
-  #turn(): number { return this.at !== undefined && this.at >= this.#began ? this.now : this.earlier; }
-  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.#turn()): Draft {
+  turn(): number { return this.at !== undefined && this.at >= this.#began ? this.now : this.earlier; }
+  add(player: number, parts: LogPart[], extra: Draft['extra'] = {}, turn = this.turn()): Draft {
     const draft = { player, turn, parts, extra, at: this.at };
     this.drafts.push(draft);
     return draft;
@@ -98,7 +98,7 @@ export class Lines {
   /** "Discarded A", then "Discarded 3: A, B, C" as more arrive in the same view;
    * with `subject`, "A was exiled", then "A, B were exiled". `rest`: cards
    * of the group this viewer can't name ("Put 3 …: A and 2 more"). */
-  group(player: number, verb: string, object: Card, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.#turn(), rest = 0, what = undefined as Did['what'] | undefined, flat = false } = {}): void {
+  group(player: number, verb: string, object: Card, { after = [] as readonly LogPart[], drawn = false, subject = false, turn = this.turn(), rest = 0, what = undefined as Did['what'] | undefined, flat = false } = {}): void {
     const key = `${player}|${verb}|${after.map((p) => (typeof p === 'string' ? p : 'object' in p ? p.object.handle : JSON.stringify(p))).join('')}|${subject}|${turn}|${flat ? '' : this.part(this.at)}`;
     const found = this.#groups.get(key);
     // A group reads at its first card's event.
