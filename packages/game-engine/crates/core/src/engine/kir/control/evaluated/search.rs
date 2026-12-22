@@ -939,7 +939,8 @@ fn settle_found_cards(
             if let Some(movement) = &occurrence.actual.movement
                 && movement.destination == Zone::Exile
             {
-                txn.link_exile_return(source, movement.successor, occurrence.id.clone(), true);
+                let moved = Some(occurrence.id.clone());
+                txn.link_exile_return(source, movement.successor, moved, true);
             }
         }
     }

@@ -14,6 +14,11 @@ const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const TECTONIC_HAZARD: &str = record!("9097243a-39fa-4e18-8316-c0e57699c783");
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
+const VAMPIRE_HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
+const OBLIVION_RING: &str = record!("bd9b9772-f5f9-4c6b-913e-7193bea5d0a7");
+const BANISHING_LIGHT: &str = record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb");
+const HOSTAGE_TAKER: &str = record!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
+const ISOCHRON_SCEPTER: &str = record!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
 const SPIKED_CORRIDOR: &str = record!("e49b902f-a556-4dab-8928-93caf0a3f609");
 const FLESH_CARVER: &str = record!("8fcaaf1c-c99b-4f28-bf95-7115a11e803d");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
@@ -107,6 +112,7 @@ fn sent(built: Board) -> BoardStart {
         ring_bearer: false,
         remembered: None,
         nothing_chosen: false,
+        exiled_with: None,
         merged: vec![],
         unexplained: vec![],
     });
@@ -227,6 +233,15 @@ fn ids(game: &Game, cards: &Catalog, seat: u8, name: &str) -> Vec<u32> {
     let mut ids: Vec<_> = owned.iter().map(|c| c.id.0).collect();
     ids.sort_unstable();
     ids
+}
+
+/// Run `script` with each tag of `named` for the id of that seat's card.
+fn run(game: &mut Game, cards: &Catalog, named: &[(&str, u8, &str)], script: &str) {
+    let used = named.iter().filter(|(tag, ..)| script.contains(tag));
+    let script = used.fold(script.to_owned(), |script, (tag, seat, name)| {
+        script.replace(tag, &id(game, cards, *seat, name).to_string())
+    });
+    exec(game, &script);
 }
 
 #[test]
@@ -558,7 +573,7 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
 
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
-    let cards = catalog(&[DARK_IMPOSTOR, SPIKED_CORRIDOR]);
+    let cards = catalog(&[SPIKED_CORRIDOR]);
     let sound = sent(
         Board::from_catalog(cards.clone(), "board")
             .battlefield(0, "Grizzly Bears")
@@ -583,9 +598,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let name: String = "generic".into();
     board.battlefield[0].counters = vec![(name.clone(), 1.into())];
     board.battlefield[0].prepared = true;
-    board.battlefield[2].kind = BoardPermanentKind::Card {
-        oracle_id: oracle_id(&cards, "Dark Impostor").into(),
-    };
     board.battlefield[3].prepared = true;
     // CR 731.2: never loaded as its top card alone.
     let merged = UnexplainedFact::MergedCards;
@@ -598,7 +610,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (BoardSubject::Player(PlayerId(1)), Unexplained { fact }),
             (card("0"), CounterUnknown { name }),
             (card("0"), StatusNotAllowed),
-            (card("2"), RemembersExiledCard),
             (card("3"), Unexplained { fact: merged }),
             (card("3"), StatusNotAllowed),
             (card("token 0"), TokenNotLoaded),
@@ -1105,13 +1116,7 @@ fn a_phased_out_permanent_that_returns_otherwise_is_named() {
     for seat in [0, 2, 3] {
         player(&mut board, seat).mana = [(Color::U, 3.into()), (Color::R, 4.into())].into();
     }
-    let run = |game: &mut Game, script: &str| {
-        let used = named.iter().filter(|(tag, ..)| script.contains(tag));
-        let script = used.fold(script.to_owned(), |script, (tag, seat, name)| {
-            script.replace(tag, &id(game, &cards, *seat, name).to_string())
-        });
-        exec(game, &script);
-    };
+    let run = |game: &mut Game, script: &str| run(game, &cards, &named, script);
     let play = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack; ");
     let ripple = |target| play("RIPPLE", target);
     let apart = ripple("BOOTS") + "pass; " + &play("OTHER", "BEARS");
@@ -1196,4 +1201,150 @@ fn a_younger_grant_from_a_graveyard_is_named() {
         [dropped(card("0"), None, DropKind::AbilityOrder)]
     );
     check(&start(&cards, &out.board), &format!("no_kw {bears}=Haste"));
+}
+
+/// The cards a permanent exiled, by their handles.
+fn cards_named(handles: &[&str]) -> Option<Vec<BoardHandle>> {
+    let handles = handles.iter().map(|handle| BoardHandle((*handle).into()));
+    Some(handles.collect())
+}
+
+/// CR 607.2a, 607.3, 610.3: each card comes back to its owner, whoever's
+/// ability exiled it, and one no permanent names stays.
+#[test]
+fn exiled_cards_return_when_what_exiled_them_leaves() {
+    let cards = catalog(&[OBLIVION_RING, BANISHING_LIGHT, NATURALIZE]);
+    let named = [
+        ("RING", 2, "Oblivion Ring"),
+        ("LIGHT", 2, "Banishing Light"),
+        ("BEARS", 0, "Grizzly Bears"),
+        ("DREADMAW", 1, "Colossal Dreadmaw"),
+        ("ROCK", 3, "Sol Ring"),
+        ("OTHER", 0, "Isamaru, Hound of Konda"),
+        ("FIRST", 2, "Naturalize"),
+        ("SECOND", 3, "Naturalize"),
+    ];
+    let zones = [Zone::Battlefield, Zone::Exile];
+    let mut built = Board::from_catalog(cards.clone(), "board");
+    for (at, (_, owner, name)) in named[..6].iter().enumerate() {
+        built = built.card(name, *owner, *owner, zones[usize::from(at > 1)]);
+    }
+    let built = built.hand(2, "Naturalize").hand(3, "Naturalize");
+    let mut board = sent(built.libraries("Island", 2));
+    for seat in [2, 3] {
+        player(&mut board, seat).mana = [(Color::G, 2.into())].into();
+    }
+    board.battlefield[0].exiled_with = cards_named(&["2", "3"]);
+    for (by_light, rock) in [(&["4"][..], "B"), (&[], "E")] {
+        board.battlefield[1].exiled_with = cards_named(by_light);
+        let mut g = loaded_as_sent(&cards, &board);
+        let script = format!(
+            "chk stack=0; restore; cast FIRST; t RING; finish; settle_stack; chk zone BEARS=B; chk ctrl BEARS=0; chk ctrl DREADMAW=1; \
+             chk zone ROCK=E; restore; pass; cast SECOND; t LIGHT; finish; settle_stack; chk zone ROCK={rock}; chk zone OTHER=E"
+        );
+        run(&mut g, &cards, &named, &script);
+        g.checked_recoverable();
+    }
+}
+
+#[test]
+fn a_card_exiled_in_a_game_exports_with_what_exiled_it() {
+    let cards = catalog(&[OBLIVION_RING, NATURALIZE]);
+    let named = [
+        ("RING", 2, "Oblivion Ring"),
+        ("BEARS", 0, "Grizzly Bears"),
+        ("NATURALIZE", 2, "Naturalize"),
+    ];
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(0, "Grizzly Bears")
+            .hand(2, "Oblivion Ring")
+            .hand(2, "Naturalize")
+            .libraries("Island", 2),
+    );
+    player(&mut board, 2).mana = [(Color::W, 3.into()), (Color::G, 2.into())].into();
+    let mut g = start(&cards, &board);
+    let script = "cast RING; finish; choice; pickc BEARS; settle_stack; chk zone BEARS=E";
+    run(&mut g, &cards, &named, script);
+    let mut loaded = loaded_as_sent(&cards, &exported(&g).board);
+    assert_eq!(exported(&g).dropped, []);
+    let script = "play NATURALIZE t=RING check; chk zone BEARS=B; chk ctrl BEARS=0";
+    run(&mut loaded, &cards, &named, script);
+    // Only a board's own answer stands for the move that exiled a card.
+    let mut saved: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let link = saved["state"]["linked_exile"][0].as_object_mut().unwrap();
+    link.remove("movement").unwrap();
+    saved["state_sha256"] = digest(&saved["state"]).unwrap().into();
+    let forged = Game::restore(g.prepared.as_ref().clone(), &saved.to_string());
+    assert!(forged.is_err());
+}
+
+/// CR 607.2a, 702.140e: the pile has the abilities of the card under its top.
+#[test]
+fn a_mutated_permanent_uses_what_a_card_under_it_exiled() {
+    let cards = catalog(&[HERON, DARK_IMPOSTOR, VAMPIRE_HOUNDS]);
+    let mut board = sent(
+        Board::from_catalog(cards.clone(), "board")
+            .battlefield(2, "Dreamtail Heron")
+            .battlefield(2, "Dark Impostor")
+            .card("Vampire Hounds", 0, 0, Zone::Exile)
+            .hand(2, "Grizzly Bears")
+            .libraries("Island", 2),
+    );
+    cover(&mut board, 0);
+    board.battlefield[0].exiled_with = cards_named(&["2"]);
+    let mut g = loaded_as_sent(&cards, &board);
+    let named = [("PILE", 2, "Dark Impostor"), ("BEARS", 2, "Grizzly Bears")];
+    let script = "restore; act_grant PILE; pickc BEARS; settle; chk pt PILE=5/6";
+    run(&mut g, &cards, &named, script);
+}
+
+#[test]
+fn what_a_permanent_exiled_is_asked_for() {
+    let cards = catalog(&[
+        OBLIVION_RING,
+        BANISHING_LIGHT,
+        HOSTAGE_TAKER,
+        ISOCHRON_SCEPTER,
+        BORROWER,
+        DEMON_BOLT,
+    ]);
+    let mut built = Board::from_catalog(cards.clone(), "board");
+    let names = "Oblivion Ring,Banishing Light,Hostage Taker,Isochron Scepter,Sol Ring";
+    for name in names.split(',') {
+        built = built.battlefield(2, name);
+    }
+    for (name, owner) in [
+        ("Grizzly Bears", 0),
+        ("Brazen Borrower", 2),
+        ("Demon Bolt", 2),
+        ("Lightning Bolt", 3),
+    ] {
+        built = built.card(name, owner, owner, Zone::Exile);
+    }
+    let mut board = sent(built.libraries("Island", 1));
+    player(&mut board, 0).exile[0].exiled = None;
+    let exile = &mut player(&mut board, 2).exile;
+    exile[0].exiled = Some(BoardExile::OnAdventure { by: None });
+    exile[1].exiled = Some(BoardExile::Foretold { this_turn: false });
+    let asks = |at, ask| (card(at), RemembersExiledCard { ask });
+    let any = || cards_named(&["5", "8"]);
+    board.battlefield[1].exiled_with = cards_named(&["8"]);
+    board.battlefield[3].exiled_with = cards_named(&["5"]);
+    board.battlefield[4].exiled_with = cards_named(&[]);
+    let expected = [
+        asks("0", any()),
+        (card("2"), RemembersEffect),
+        asks("2", None),
+        asks("3", cards_named(&["8"])),
+        (card("4"), BadValue),
+    ];
+    assert_eq!(refused(&cards, &board), expected);
+
+    board.battlefield[0].exiled_with = cards_named(&["8"]);
+    board.battlefield.truncate(2);
+    assert_eq!(
+        refused(&cards, &board),
+        [asks("0", any()), asks("1", any())]
+    );
 }
