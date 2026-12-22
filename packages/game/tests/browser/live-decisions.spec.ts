@@ -977,7 +977,7 @@ test('Esc takes back a pick made since another board opened, then closes that bo
     for (const name of on) await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
   }
 });
-test('choosing an opponent with targets shows their board until Esc takes the choice back', async ({ page }) => {
+test('choosing an opponent with targets shows their board until the choice is taken back', async ({ page }) => {
   await host(page, 'aim', { pairs: true });
   const shown = (seat: number) => expect(page.getByRole('group', { name: `Seat ${seat}: battlefield`, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Choose: Seat 2', exact: true }).click();
@@ -986,7 +986,7 @@ test('choosing an opponent with targets shows their board until Esc takes the ch
   await shown(3);
   await page.keyboard.press('Escape');
   await shown(2);
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Done: Seat 2', exact: true }).click();
   await expect(page.getByRole('group', { name: /^Seat .: battlefield$/ })).toHaveCount(0);
 });
 test('at its max a pick dims its other choices until one is deselected', async ({ page }) => {

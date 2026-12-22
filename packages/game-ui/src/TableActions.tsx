@@ -81,7 +81,7 @@ export function TableActionFind({ label, value, count, start, onChange }: {
  * while another button takes the key. `busy`: its
  * answer is on the way; a spinner covers the label in place, at the same width.
  * `card`: one it names that the table no longer shows, previewed at the button.
- * `lights`: one it names that the table shows, lit while the button is pointed at or focused. */
+ * `lights`: one it names that the table shows, lit while the button is pointed at or has keyboard focus. */
 export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card, lights, className, children, ...props }: ComponentPropsWithoutRef<'button'> & {
   tone?: 'quiet' | 'go' | 'plain' | undefined;
   keys?: readonly string[] | undefined;
@@ -95,11 +95,12 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card,
 }) {
   const play = useContext(PlayContext);
   const light = play?.light;
-  const [pointed, setPointed] = useState(false);
-  useEffect(() => pointed && lights ? light?.([lights]) : undefined, [pointed, lights, light]);
-  const show = (element: HTMLElement) => { setPointed(true); if (card) play?.hover(card, element, true); }, hide = () => { setPointed(false); if (card) play?.hover(null, null); };
-  const preview = (card || lights) && { ...(card && { 'data-play-id': card.id }), onPointerEnter: (e: PointerEvent<HTMLElement>) => { if (e.pointerType !== 'touch') show(e.currentTarget); },
-    onPointerLeave: hide, onFocus: (e: FocusEvent<HTMLElement>) => show(e.currentTarget), onBlur: hide };
+  const [pointed, setPointed] = useState(false), [focused, setFocused] = useState(false);
+  const lit = pointed || focused;
+  useEffect(() => lit && lights ? light?.([lights]) : undefined, [lit, lights, light]);
+  const show = (element: HTMLElement) => { if (card) play?.hover(card, element, true); }, hide = () => { if (card) play?.hover(null, null); };
+  const preview = (card || lights) && { ...(card && { 'data-play-id': card.id }), onPointerEnter: (e: PointerEvent<HTMLElement>) => { if (e.pointerType !== 'touch') { setPointed(true); show(e.currentTarget); } },
+    onPointerLeave: () => { setPointed(false); hide(); }, onFocus: (e: FocusEvent<HTMLElement>) => { setFocused(e.currentTarget.matches(':focus-visible')); show(e.currentTarget); }, onBlur: () => { setFocused(false); hide(); } };
   return <button type="button" {...preview} className={`${styles.action} ${className ?? ''}`} data-tone={tone} data-busy={busy || undefined} aria-busy={busy || undefined}
     aria-keyshortcuts={keys?.length && !keysIdle ? keys.join(' ') : undefined} {...props}>
     {children}{badge != null && <span className={styles.badge}>{badge}</span>}

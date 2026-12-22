@@ -15,8 +15,9 @@ export type FeltAt = {
 };
 
 /** A board picked by a chip, a digit key or a decision, and when. `since`:
- * the draft's steps before the one that opened it, which Esc takes back with it. */
-export type FeltPick = { readonly key: string; readonly seat: string | null; readonly since?: number | undefined };
+ * the draft's steps before it opened, for one a decision opened or put back;
+ * Esc takes back the steps after them before it closes the board. */
+export type FeltPick = { readonly key: string; readonly seat: string | null; since?: number | undefined };
 
 const feltKey = (at: FeltAt) => `${at.turn}:${at.ended}`;
 
@@ -48,10 +49,11 @@ export function useBoardFocus(at: FeltAt) {
     if (held.current?.seat === seat) put(null);
   }, [put]);
   // Shows a board, the viewer's for null; the call it returns puts back what
-  // it replaced, unless another was picked since or the turn moved on.
-  const borrow = useCallback((seat: string | null = null, since?: number) => {
+  // it replaced, open since `was`, unless another was picked or the turn moved on.
+  const borrow = useCallback((seat: string | null = null, since?: number, was?: number) => {
     if (shownBoard(held.current, now.current) === seat) return () => {};
     const mine = { key: feltKey(now.current), seat, since }, loan = { back: held.current };
+    if (loan.back && was !== undefined) loan.back.since = was;
     loans.current.add(loan);
     put(mine);
     return () => { if (loans.current.delete(loan) && held.current === mine) put(loan.back); };
@@ -70,15 +72,15 @@ type BoardFocus = ReturnType<typeof useBoardFocus>;
  * viewed before comes back once nothing is `held` (an answer in flight).
  * An opponent chosen to pair with something on their own board (`partner`)
  * shows it from that step of the draft on: taking the step back, or the
- * decision moving on, puts back the board before it. */
-export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, partner: string | null, steps: number, own: boolean, held: boolean, settled: boolean, { setFocus, release, borrow }: BoardFocus) {
+ * decision moving on, puts back the board before it (open since `shownSince`). */
+export function useDecisionBoard(identity: string, split: string | null | undefined, pick: string | null | undefined, partner: string | null, steps: number, shownSince: number, own: boolean, held: boolean, settled: boolean, { setFocus, release, borrow }: BoardFocus) {
   const paired = useRef<{ identity: string; partner: string | null; steps: number; opened: { at: number; back: () => void }[] }>({ identity: '', partner: null, steps: 0, opened: [] });
   useEffect(() => {
     const was = paired.current, same = was.identity === identity && !settled, { opened } = was;
     while (opened.length && (!same || steps < opened.at(-1)!.at)) opened.pop()!.back();
-    if (same && partner && partner !== was.partner && steps > was.steps) opened.push({ at: steps, back: borrow(partner, steps - 1) });
+    if (same && partner && partner !== was.partner && steps > was.steps) opened.push({ at: steps, back: borrow(partner, steps - 1, shownSince) });
     paired.current = { identity, partner, steps, opened };
-  }, [identity, partner, steps, settled, borrow]);
+  }, [identity, partner, steps, shownSince, settled, borrow]);
   const ownBack = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (own) ownBack.current ??= borrow();
