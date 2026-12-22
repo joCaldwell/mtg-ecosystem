@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -46,6 +46,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'search' ? {...base,reason:{reason:'search_library'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:0,max:2}]}}
     // Scry N: core's bottom pick over the looked-at cards, top first.
     // A counterspell's target: every candidate is a spell on the stack.
+    : mode === 'sacrifice' ? {...base,cancel:true,reason:{reason:'sacrifice_cost'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:5,max:5}]}}
     : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:options.modes ? [0,1].map(i=>({...pick.slots[0]!,role:{role:'target' as const,spec:i},allowed:[i]})) : [{...pick.slots[0]!,allowed:[0,1]}]}}
     // Which of two permanents' replacement effects applies first (CR 616.1).
     : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
@@ -77,7 +78,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'search' || mode === 'scry' || mode === 'inspected') for (const object of hand.slice(1, mode !== 'inspected' ? undefined : options.piles ? 6 : 4)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim' || mode === 'replace' || mode === 'players' || mode === 'triggers') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block' || mode === 'board' || mode === 'scry' || mode === 'search' || mode === 'put-back' || mode === 'inspected' || mode === 'divide' || mode === 'split' || mode === 'keep' || mode === 'aim' || mode === 'replace' || mode === 'players' || mode === 'triggers' || mode === 'sacrifice') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
@@ -85,6 +86,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   // The first attacker stands on the battlefield, where its attack requirement's mark shows.
   if (mode === 'attack' || mode === 'split') hand[0]!.zone = { zone: 'battlefield' } as never;
   if (mode === 'divide') for (const object of hand.slice(0, 2)) object.zone = { zone: 'battlefield' } as never;
+  if (mode === 'sacrifice') for (const object of hand.slice(1)) object.zone = { zone: 'battlefield' } as never;
   if (mode === 'keep' || mode === 'replace') for (const object of hand.slice(1, 3)) Object.assign(object, { zone: { zone: 'battlefield' }, controller: 1 });
   if (mode === 'keep') read.state.observation.view.choosing = { chooser: 0, member: 1, picks: [[1, hand[1]!.handle]], fate: 'kept', answers: [[1, true]] };
   if (mode === 'number') read.state.observation.view.choosing = { chooser: 0, member: 0, picks: [], answers: [[1, true]] };
@@ -94,7 +96,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
-  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'triggers' ? 'Stack' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : 'Pay';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'triggers' ? 'Stack' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : mode === 'sacrifice' ? 'Sacrifice' : 'Pay';
   const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
   // The opening hand keeps core's own words, as core writes them after one mulligan.
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
@@ -103,7 +105,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     ...(mode === 'attack' ? { slots: [{ name: 'Card 1', requirement: 'Card 1 must attack' }, { name: 'Card 2' }] } : options.modes ? { slots: options.modes.map((mode, i) => ({ name: `Card ${i + 1}`, mode })) } : {}),
     candidates: request.candidates.map((c, i) => ({
       text: c.candidate === 'creature_type' ? c.kind : c.candidate === 'action' ? c.action.action : `Card ${i + 1}`,
-      verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'players' ? 'Proliferate' : 'Choose',
+      verb: mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'players' ? 'Proliferate' : mode === 'sacrifice' ? 'Sacrifice' : 'Choose',
       // As core does: the six searched cards are one oracle card and face.
       ...(mode === 'replace' ? { source: { ability: 0, kind: 'effect', object: hand[i + 1]!.handle, oracle_id: hand[i + 1]!.oracle_id!, text: 'If one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless Thopter artifact creature token with flying are created instead. '.repeat(2) } } : {}),
       ...(options.hit ? { text: `Card ${i + 1} · Bear · 6 → ${i} to you`, hit: { amount_before: '6', amount_after: `${i}`, damage: 'd', damage_source: { announced: 'x', current: null }, effect: `e${i}`, effect_controller: 0,
@@ -695,6 +697,25 @@ test('Esc takes back one pick without sending, and a refused answer keeps the pi
   await expect(page.getByText('Refused: not a legal answer')).toBeVisible();
   await expect(page.getByText('2 blocks', { exact: true })).toBeVisible();
   expect(proof.commands).toEqual([{ answer: 'pick', picks: [[1, 2]] }]);
+});
+
+test('a pile gives a pick several cards from its menu, all it still takes or a count, and one Esc takes the lot back', async ({ page }) => {
+  const proof = await host(page, 'sacrifice');
+  const done = page.getByRole('button', { name: 'Sacrifice', exact: true });
+  const fromPile = async (item: string) => {
+    await page.getByRole('button', { name: /^Choosable: Sacrifice/ }).last().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+  };
+  await fromPile('Sacrifice 5');
+  await expect(done).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(done).toBeDisabled();
+  await fromPile('Choose how many…');
+  await page.getByRole('spinbutton').fill('2');
+  await page.keyboard.press('Enter');
+  await fromPile('Sacrifice 3');
+  await done.click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[5, 4, 3, 2, 1]] }]);
 });
 
 test('a library search submits cards chosen in the library panel, identical ones as one tile', async ({ page }) => {
