@@ -151,7 +151,7 @@ export interface DecisionRowInput {
   readonly state: DraftState;
   readonly draftStep: (next: Partial<DraftStep>) => void;
   readonly stepBack: () => boolean;
-  readonly take: (options: readonly TableOption[]) => void;
+  readonly take: (options: readonly TableOption[], worded?: boolean) => void;
   readonly takes: (options: readonly TableOption[]) => boolean;
   readonly offered: (handle: string) => readonly TableOption[];
   readonly openingAction: boolean;
@@ -375,7 +375,7 @@ export function useDecisionRow({
       return { id: String(option.index), label: option.label, title: option.detail || option.label, disabled: !current || short.includes(option.index) || !takes([option]), media: left ? livePicture(gone?.face.image) : media(option),
         ...(quiet.includes(option.index) ? { short: true, title: `${option.detail || option.label}: not enough mana` } : {}),
         ...(owner !== undefined ? { owner } : {}), ...(gone ? { card: gone } : {}),
-        ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option]) };
+        ...(pick.single ? {} : { pressed: picked(option) }), ...(pick.ordered && at >= 0 ? { badge: at + 1 } : {}), onSelect: () => take([option], true) };
     };
     const complete = tableDraftComplete(asked, state.picks);
     const most = tableMost(asked);
@@ -475,7 +475,11 @@ export function useDecisionRow({
     const opening = openingTableDraft(asked);
     const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
     const back = focused?.length;
-    const confirmLabel = (!pick.single || stage.galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
+    // Looked-at cards offered to cast: the confirm says what it does, and is
+    // absent once none may be.
+    const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
+    const confirmLabel = plays ? !plays.length ? null : plays.some((action) => action.startsWith('play_land')) ? 'Play' : 'Cast'
+      : (!pick.single || stage.galleryOn) && most > 0 ? explanation.submit ?? 'Confirm' : null;
     const announced: RowAction[] = asked.back ? [{ id: 'undo', label: 'Undo', disabled: !current, onSelect: () => respond({ answer: 'back' }) }] : [];
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,

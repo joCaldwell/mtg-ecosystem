@@ -7,7 +7,7 @@ import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
-import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
+import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
@@ -337,6 +337,13 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   const deep = libraryLayout(orderTop(['l1', 'l2']), () => true, () => false, () => true, { depth: 3 } as never, undefined, undefined, fromTop)!;
   assert.ok(deep.mode === 'arrange');
   assert.deepEqual([deep.rows[0]!.label, deep.rows[0]!.first], ['Third from the top', 'Third from the top']);
+});
+
+test('an offer to cast shows every card looked at, castable or not, and none for a card elsewhere', () => {
+  // `top` is another player's library top that everyone sees.
+  const view = { viewer: 0, objects: ['l1', 'l2', 'x1', 'top'].map((handle) => ({ handle, owner: handle === 'top' ? 1 : 0, zone: { zone: handle === 'x1' ? 'exile' : 'library' } })) };
+  const offer = (...cards: string[]) => ({ reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...cards.map((card) => ({ candidate: 'action', action: { action: 'cast', card } }))] }) as unknown as Decision;
+  assert.deepEqual([['l2'], [], ['x1']].map((cards) => castPool(offer(...cards), view, () => true)), [['l1', 'l2'], ['l1', 'l2'], []]);
 });
 
 test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {

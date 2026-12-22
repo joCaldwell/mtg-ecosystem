@@ -575,6 +575,30 @@ pub enum InspectVisibility {
     Unshown,
 }
 
+/// CR 107.3: the X of one resolution payment, bound as `var` in the payment
+/// and in the instruction it buys. `value` is read outside that binding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaidX {
+    pub var: u32,
+    pub value: PaidXValue,
+}
+
+/// Where a payment's X gets its value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PaidXValue {
+    /// CR 107.3f: nothing else defines it, so the payer chooses it as they
+    /// start to pay, up to the printed `maximum`.
+    Chosen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        maximum: Option<Amount>,
+    },
+    /// CR 107.3c, 608.2h: the text defines it, so nobody chooses it; it is
+    /// read once, as the payment is offered.
+    Defined { amount: Amount },
+}
+
 /// Control over verbs. A node is performed in written order (CR 608.2c).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -655,11 +679,9 @@ pub enum Node {
         /// A player who can pay must start payment.
         #[serde(default, skip_serializing_if = "is_false")]
         required: bool,
-        /// CR 107.3f: the variable binding an X nothing else defines, which
-        /// the payer chooses as they start to pay; `payment` and `node`
-        /// read it.
+        /// CR 107.3: the X `payment` and `node` read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        x: Option<u32>,
+        x: Option<PaidX>,
         node: Box<Node>,
     },
     /// CR 603.7: perform `node` when the delayed event next occurs.
@@ -1049,6 +1071,20 @@ impl Node {
             }
             _ => None,
         }
+    }
+
+    /// CR 107.3f: a payment whose payer chooses its X as they start to pay.
+    pub fn payer_chooses_x(&self) -> bool {
+        matches!(
+            self,
+            Self::IfPays {
+                x: Some(PaidX {
+                    value: PaidXValue::Chosen { .. },
+                    ..
+                }),
+                ..
+            }
+        )
     }
 
     /// CR 608.2e-f: a single token batch can follow another action in

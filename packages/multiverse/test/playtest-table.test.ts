@@ -408,6 +408,12 @@ test("the bearer stands apart from identical creatures and the seat shows times 
   assert.notEqual(a.stackKey, b.stackKey);
   assert.deepEqual([b.marks?.[0]?.key, model.player.counters.find((c) => c.key === "temptations")?.value], ["ring-bearer", 3]);
 });
+test("permanents holding different cards never pile", () => {
+  const held = (card: string) => ({ exiled_with: { cards: [card], shown: "" } });
+  const view = table([object("a", "creature", held("x")), object("b", "creature", held("y")), object("x", "room"), object("y", "walker")], { battlefield: ["a", "b"], exile: ["x", "y"] });
+  const [a, b] = buildModel(view, options).battlefield[0][0].cards;
+  assert.notEqual(a.stackKey, b.stackKey);
+});
 test("a Room's door locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
   const view = table([object("r1", "room", { locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });
   const [locked, open] = buildModel(view, options).battlefield[0][0].cards;
