@@ -1345,16 +1345,22 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
         return None;
     }
     // CR 702.140e: a merged permanent has the abilities of each component
-    // that gives any. A token names no card here.
+    // that gives any. A token names no card here, and one that is a copy,
+    // or was as it merged, doesn't have its own card's text.
     if !object.merged.is_empty() {
         if object.copied_oracle_id.is_some() {
             return None;
         }
         return (object.merged.iter())
-            .filter(|component| component.text.is_some())
+            .filter(|component| !component.face_down)
             .map(|component| {
                 let card = catalog.definition_by_oracle_id(&component.oracle_id)?;
-                (card.layout == FaceLayout::Single && card.back_face.is_none()).then_some(card)
+                let labels = card.source_labels.as_ref();
+                let text = labels.map(|l| l.text.as_str()).filter(|t| !t.is_empty());
+                (component.text.as_deref() == text
+                    && card.layout == FaceLayout::Single
+                    && card.back_face.is_none())
+                .then_some(card)
             })
             .collect::<Option<_>>()
             .map(ObjectRows::Several);
