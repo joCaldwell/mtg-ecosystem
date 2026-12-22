@@ -1,4 +1,4 @@
-import { FACE_DOWN_COPY, heldSinceTurnBegan } from "@mtg-ecosystem/deck-builder/playtest";
+import { FACE_DOWN_COPY, heldSinceTurnBegan, playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import type { BoardStart, KnownToken, Opponents, PlaytestView, TableCard, TableObject, Zone } from "../../api/client.ts";
 import { faceOf } from "../../domain/table.ts";
 
@@ -73,7 +73,10 @@ export const pileCards = (f: Pick<Frame, "objects">, id: string): string[] => [i
 export const permanentOf = (f: Frame, id: string): string => f.zones.battlefield.find((top) => f.objects[top]!.covered?.includes(id)) ?? id;
 export const leftOut = (f: Frame, { removed }: BoardChoices, id: string): boolean => pileCards(f, permanentOf(f, id)).some((card) => removed.has(card));
 /** Each card of a permanent as it lies: what an answer about it was given for. */
-export const shownBy = (f: Pick<Frame, "objects">, id: string): string => JSON.stringify(pileCards(f, id).map((card) => [card, f.objects[card]!.face, f.objects[card]!.face_down]));
+export const shownBy = (f: Pick<Frame, "objects">, id: string): string => JSON.stringify(pileCards(f, id).map((card) => {
+  const { face, face_down, copied } = f.objects[card]!;
+  return [card, face, face_down, ...(copied === undefined ? [] : [copied])];
+}));
 
 /** The playtest seats still in the game, you first. */
 export const liveSeats = (f: Frame): number[] => [0, ...f.opponents.flatMap((o, i) => o.defeated_turn === null ? [i + 1] : [])];
@@ -151,11 +154,11 @@ export function exiledBy(f: Frame, choices: BoardChoices, id: string): string[] 
   return pick.cards.filter((card) => f.zones.exile.includes(card) && !leftOut(f, choices, card) &&
     !f.objects[card]!.face_down && !f.objects[card]!.on_adventure && !choices.adventure[card]);
 }
-/** The tokens whose facts a board needs: any it does not name is a copy. */
+/** The tokens, and what cards copy, whose facts a board needs: any it does not name is a card. */
 export const tokenIds = ({ frame: f, cards }: Session): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => pileCards(f, id)).flatMap((id) => {
-    const { token, oracle_id } = f.objects[id]!;
-    return token && oracle_id !== FACE_DOWN_COPY.oracle_id && !cards[oracle_id]?.made ? [oracle_id] : [];
+    const { token, oracle_id, copied = token ? oracle_id : null } = f.objects[id]!;
+    return copied !== null && copied !== FACE_DOWN_COPY.oracle_id && !cards[copied]?.made ? [copied] : [];
   }))].sort();
 
 /** `tokens`: the catalog's facts for `tokenIds`, their best makers first. */
@@ -186,13 +189,13 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
   });
   const dealtOut = new Set(liveSeats(f).flatMap((seat) => dealFor(f, seat, choices)?.commanders.map((c) => commanderOut(seat, c.oracle_id)) ?? []));
 
+  const isCard = (obj: TableObject) => !obj.token || dealtOut.has(obj.id);
   function kind(obj: TableObject): Permanent["kind"] {
-    const { oracle_id } = obj;
-    if (!obj.token || dealtOut.has(obj.id)) return { card: { oracle_id } };
-    if (oracle_id === FACE_DOWN_COPY.oracle_id) return { token: NAMELESS };
-    const known = Object.hasOwn(tokens, oracle_id) ? tokenFacts(tokens[oracle_id]!) : madeFacts(cards[oracle_id]!);
-    return known ? { token: known }
-      : { copy: { of: { card: { oracle_id } }, card: null } };
+    const own = isCard(obj) ? obj.oracle_id : null, { oracle_id } = playedCard(cards, obj);
+    if (own && obj.copied === undefined) return { card: { oracle_id } };
+    const token = oracle_id === FACE_DOWN_COPY.oracle_id ? NAMELESS
+      : Object.hasOwn(tokens, oracle_id) ? tokenFacts(tokens[oracle_id]!) : madeFacts(cards[oracle_id]!);
+    return token && !own ? { token } : { copy: { of: token ? { token } : { card: { oracle_id } }, card: own } };
   }
   /** What one card of a permanent is; the rest is the permanent's (CR 731.2). */
   function component(id: string): NonNullable<Permanent["merged"]>[number] {
@@ -207,7 +210,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       entered_this_turn: thisTurn(obj.entered), ready: heldSinceTurnBegan(f, id), tapped: obj.tapped, damage: amount(obj.damage), counters: counters(obj),
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
-      unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(cards[f.objects[card]!.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
+      unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(playedCard(cards, f.objects[card]!), "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
       phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
@@ -242,7 +245,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       graveyard: list("graveyard"), exile: list("exile"), command: [...list("command"), ...dealt(inCommand)] };
     if (seat && !zones.library.length && seatMode(f, seat, choices) === "passive") {
       // A player who can't draw loses (CR 104.3c), so a seat that does nothing gets lands to draw.
-      const owned = Object.values(zones).flat().length + onField.filter((id) => f.objects[id]!.owner === seat && "card" in kind(f.objects[id]!)).length;
+      const owned = Object.values(zones).flat().length + onField.filter((id) => f.objects[id]!.owner === seat && isCard(f.objects[id]!)).length;
       zones.library = Array.from({ length: Math.max(0, OWNED_LIMIT - owned) }, (_, n) => ({ handle: `${ADDED_WASTES}${seat}:${n}`, oracle_id: WASTES, counters: [], exiled: null, unexplained: [] }));
     }
     const unexplained: Fact[] = [...noted((effect) => effect.seats.includes(seat))];

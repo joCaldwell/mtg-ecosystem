@@ -625,6 +625,12 @@ impl Verb {
                     | Destination::OwnerHand
                     | Destination::OwnerLibraryShuffled
                     | Destination::Battlefield { .. },
+            }
+            // CR 608.2g: the legal members are cast one at a time.
+            | Self::Play {
+                what,
+                any_number: true,
+                ..
             } => whole(what),
             Self::AddExistingCounters {
                 on,

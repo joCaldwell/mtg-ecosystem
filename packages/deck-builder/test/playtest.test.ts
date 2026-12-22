@@ -144,7 +144,7 @@ test("a rules game's board is taken as one undo step, with the tokens it made; o
   assert.deepEqual(t.act({ type: "undo" }).session.frame, before);
 });
 
-test("a planeswalker enters with its printed loyalty once, as does a creature turned over into one (none turned back), and a kept copy card becomes a token copy where it stands", () => {
+test("a planeswalker enters with its printed loyalty once, as does a creature turned over into one (none turned back), and as a card recorded as a copy of one does", () => {
   const t = table(["id-teferi", "id-nissa"], 1), f = () => t.view.session.frame, [id, nissa] = ["id-teferi", "id-nissa"].map((card) => Object.values(f().objects).find((o) => o.oracle_id === card)!.id) as [string, string];
   const loyalty = (one = id) => f().objects[one]!.counters.loyalty, enter = (face_down = false) => t.act({ type: "move", ids: [id], zone: "battlefield", ...(face_down ? { face_down } : {}) });
   t.act({ type: "move", ids: [nissa], zone: "battlefield" });
@@ -166,10 +166,17 @@ test("a planeswalker enters with its printed loyalty once, as does a creature tu
   Object.assign(frame.objects[ring]!, { copied: "id-teferi", tapped: true, controller: 1, control: [1] });
   t.act({ type: "board", frame, made: [] });
   assert.deepEqual(f().zones.battlefield.map((one) => loyalty(one)), [3, 5, undefined], "a kept board brings its own counters");
-  t.act({ type: "token-copy", id: ring, oracle_id: "id-teferi" });
-  assert.partialDeepStrictEqual(f().objects[ring], { oracle_id: "id-teferi", token: true, tapped: true, controller: 1, counters: { loyalty: 5 } });
-  assert.equal(f().objects[ring]!.copied, undefined);
-  assert.equal(t.act({ type: "undo" }).session.frame.objects[ring]!.copied, "id-teferi", "undone, it is the card again");
+  const kept = structuredClone(f().objects[ring]!), copy = (oracle_id: string | null, face = 0) => t.act({ type: "copied", id: ring, oracle_id, face }).session.frame.objects[ring]!;
+  assert.deepEqual([copy(null).copied, copy("id-nissa", 1).counters], [undefined, { loyalty: 3 }]);
+  t.act({ type: "token", copy_id: ring });
+  assert.partialDeepStrictEqual(f().objects[f().zones.battlefield.at(-1)!], { oracle_id: "id-nissa", face: 1, token: true }, "a copy of a copy (CR 707.3)");
+  const { oracle_id, token, tapped, counters } = t.act({ type: "copied", id: ring, oracle_id: null }).session.frame.objects[ring]!;
+  assert.deepEqual([oracle_id, token, tapped, { ...counters }], [kept.oracle_id, false, true, {}]);
+  for (let n = 0; n < 4; n++) t.act({ type: "undo" });
+  assert.deepEqual(f().objects[ring], kept);
+  copy("id-nissa", 1);
+  const gone = t.act({ type: "move", ids: [ring], zone: "graveyard" }).session.frame.objects[ring]!;
+  assert.deepEqual([gone.copied, gone.face], [undefined, 0], "off the battlefield it is its own card");
 });
 
 test("counters stop at zero, and a mixed batch is one undo step", () => {

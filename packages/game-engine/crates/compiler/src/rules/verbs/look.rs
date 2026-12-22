@@ -69,7 +69,8 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
                 Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
                 Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
                 Some(Owner::ThatPlayer | Owner::Their)
-                    if let Some(player) = crate::references::possessive(&top.of) =>
+                    if let Some(player) =
+                        crate::references::possessive(top.of.owner.as_deref()) =>
                 {
                     referent::answer(cx, &player)?
                 }

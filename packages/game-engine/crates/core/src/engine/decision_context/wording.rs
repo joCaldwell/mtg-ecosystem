@@ -732,7 +732,7 @@ pub(super) fn describe(
     d: &Decision<Viewer>,
     rules: Option<&Decision<Rules>>,
     ctx: &mut DecisionContext,
-) -> Result<(), QueryRejection> {
+) {
     use Reason::*;
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
@@ -845,6 +845,7 @@ pub(super) fn describe(
         }
         UntapStep { .. } => {
             verb = Some("Untap");
+            commit = verb;
             if let Frame::UntapStep { choice } = frame
                 && choice.limits.len() > 1
             {
@@ -1559,10 +1560,11 @@ pub(super) fn describe(
                 }))
             }));
     if needs_commit(&d.shape, pairing, library) {
-        let label = commit
-            .filter(|word| !word.trim().is_empty())
-            .ok_or(QueryRejection::Invariant)?;
-        ctx.submit = Some(label.into());
+        // A question that lacks its word is a gap to fix here, never a reason
+        // to refuse the view: without one the seat cannot play on.
+        let word = commit.filter(|word| !word.trim().is_empty());
+        debug_assert!(word.is_some(), "no commit word for {:?}", d.reason);
+        ctx.submit = Some(word.or(verb).unwrap_or("Confirm").into());
     } else if matches!(d.shape, Shape::Pay { .. }) {
         ctx.submit = commit.map(String::from);
     }
@@ -1587,5 +1589,4 @@ pub(super) fn describe(
             events::originals(txn, d, slots, ctx);
         }
     }
-    Ok(())
 }

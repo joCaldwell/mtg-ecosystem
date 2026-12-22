@@ -106,7 +106,7 @@ impl RulesTxn {
         &self,
         viewer: PlayerId,
         request: Option<&Decision<Viewer>>,
-    ) -> Result<Option<DecisionContext>, QueryRejection> {
+    ) -> Option<DecisionContext> {
         permitted_decision_context(self, viewer, request)
     }
 
@@ -620,10 +620,8 @@ fn permitted_decision_context(
     txn: &RulesTxn,
     viewer: PlayerId,
     request: Option<&Decision<Viewer>>,
-) -> Result<Option<DecisionContext>, QueryRejection> {
-    let Some(decision) = request.filter(|d| d.player == viewer) else {
-        return Ok(None);
-    };
+) -> Option<DecisionContext> {
+    let decision = request.filter(|d| d.player == viewer)?;
     let rules = txn.decision_for(viewer).ok().flatten();
     let mut context = provenance(txn, viewer, &decision.reason).unwrap_or_default();
     context.candidates = decision
@@ -635,13 +633,13 @@ fn permitted_decision_context(
             txn.candidate_label(viewer, c, rc)
         })
         .collect();
-    wording::describe(txn, decision, rules.as_ref(), &mut context)?;
+    wording::describe(txn, decision, rules.as_ref(), &mut context);
     context.among = play_pool(txn, viewer);
     context.progress = match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,
     };
-    Ok(Some(context))
+    Some(context)
 }
 
 /// CR 608.2g, 701.20e: the cards the chooser's open play offer is over, as far

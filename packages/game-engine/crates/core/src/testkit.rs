@@ -590,11 +590,6 @@ pub trait GameTestkit {
         controller: PlayerId,
         spec: &TargetSpec,
     ) -> bool;
-    fn permitted_decision_context(
-        &self,
-        viewer: PlayerId,
-        request: Option<&Decision<Viewer>>,
-    ) -> Result<Option<DecisionContext>, QueryRejection>;
     fn phase_in_for_next_untap(
         &mut self,
         previous_owner: PlayerId,
@@ -1262,13 +1257,6 @@ impl GameTestkit for Game {
             crate::engine::removal::TargetBinding::default(),
         )
         .unwrap()
-    }
-    fn permitted_decision_context(
-        &self,
-        viewer: PlayerId,
-        request: Option<&Decision<Viewer>>,
-    ) -> Result<Option<DecisionContext>, QueryRejection> {
-        RulesTxn::permitted_decision_context(self, viewer, request)
     }
     fn phase_in_for_next_untap(
         &mut self,
