@@ -175,7 +175,11 @@ fn player_action(
 
 /// CR 608.2c-d: "Put a land card from your hand into play": the cards you
 /// choose from your own hand or graveyard, then without "card" after a type.
-fn chosen_cards(player: &PlayerExpr, search: &SearchSpec, to: &str) -> Option<[Option<String>; 2]> {
+pub(super) fn chosen_cards(
+    player: &PlayerExpr,
+    search: &SearchSpec,
+    to: &str,
+) -> Option<[Option<String>; 2]> {
     let to = to.strip_prefix("Put ")?;
     let from = match search.from {
         SelectionZone::Hand => "hand",
@@ -249,8 +253,15 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             player_action(player, targets, words, "draws")?
         }
         Verb::GainLife { player, .. } => player_action(player, targets, "Gain life", "gains life")?,
-        Verb::LoseLife { player, .. } if player.is_you() => "Lose life".into(),
-        Verb::LoseLife { .. } => "Make a player lose life".into(),
+        // A fixed amount is always said, even past `limit`.
+        Verb::LoseLife { player, amount } => {
+            let loses = match amount.as_fixed() {
+                Some(n) => format!("loses {n} life"),
+                None => "loses life".into(),
+            };
+            player_action(player, targets, "Lose life", &loses)
+                .unwrap_or_else(|| "Make a player lose life".into())
+        }
         Verb::SetLife { .. } => "Set a life total".into(),
         Verb::ExchangeLife { .. } => "Exchange life total".into(),
         Verb::GameResult {
