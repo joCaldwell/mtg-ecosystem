@@ -292,9 +292,7 @@ pub fn encode(
         if let Some(map) = &objects_map {
             map.get(handle.0.as_str()).map(|&i| i as usize)
         } else {
-            v.objects
-                .binary_search_by(|o| o.handle.cmp(handle))
-                .ok()
+            v.objects.binary_search_by(|o| o.handle.cmp(handle)).ok()
         }
     };
     let object = |h: &ObjectHandle| object_index(h).map_or(-1, |i| i as i32);
