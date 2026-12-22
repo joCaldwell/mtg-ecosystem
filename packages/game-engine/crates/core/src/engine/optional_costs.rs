@@ -174,6 +174,7 @@ fn offered_optional_costs<'a>(
     for cost in txn.optional_cost_declarations(entry)? {
         if route_chooses && cost.chosen_object().is_some()
             || !payable_in_full(txn, entry.controller, entry.source_id()?, cost, hand)?
+            || target_payments(txn, entry, cost)? == Some(0)
         {
             continue;
         }
@@ -238,6 +239,33 @@ fn object_payments(
         .map(|payments| u32::try_from(payments).unwrap_or(u32::MAX)))
 }
 
+/// CR 601.2b-c: how many payments of `cost` leave a legal target for each one
+/// they add. `None` when the target count does not read them.
+fn target_payments(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    cost: &OptionalCostDeclaration,
+) -> Result<Option<u32>, String> {
+    if !cost.repeatable || txn.modal_declaration(entry)?.is_some() {
+        return Ok(None);
+    }
+    let program = txn.program_for(entry)?;
+    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) =
+        program.variable_target_count()
+    else {
+        return Ok(None);
+    };
+    let Some(count) = count
+        .per_payment()
+        .filter(|count| count.identity == cost.identity && !program.has_optional_targets())
+    else {
+        return Ok(None);
+    };
+    let members = actions::entry_occurrence_members(txn, entry, &program.targets[0])?;
+    let members = u32::try_from(members).unwrap_or(u32::MAX);
+    Ok(members.saturating_sub(count.base).checked_div(count.each))
+}
+
 /// CR 702.157a: the most payments of each repeatable declaration the caster
 /// may announce now, by its index in `offered`.
 pub(super) fn repeat_limits(
@@ -247,12 +275,12 @@ pub(super) fn repeat_limits(
 ) -> Result<Vec<(u32, u32)>, String> {
     let mut limits = vec![];
     for (index, cost) in (0..).zip(offered) {
-        if cost.repeatable
-            && let Some(limit) =
-                object_payments(txn, entry.controller, entry.source_id()?, cost, true)?
-        {
-            limits.push((index, limit));
+        if !cost.repeatable {
+            continue;
         }
+        let objects = object_payments(txn, entry.controller, entry.source_id()?, cost, true)?;
+        let targets = target_payments(txn, entry, cost)?;
+        limits.extend(objects.into_iter().chain(targets).min().map(|n| (index, n)));
     }
     Ok(limits)
 }

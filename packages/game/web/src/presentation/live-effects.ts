@@ -75,9 +75,11 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const players = effect.players ?? [];
   const grouped = more.length > 0 && effect.player_rule != null;
   const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
-  // An effect on its own source alone reads "→ itself", not its name twice.
+  // An effect on its own source alone reads "→ itself", not its name twice; the host
+  // words a copy of a Room "Unidentified card" where the table can name it.
   const own = effect.origin.source?.current ?? null;
-  const itself = !delayed && !!own && effect.cards?.length === 1 && effect.cards[0] === own && effect.affects === names.object(own);
+  const itself = !delayed && !!own && effect.cards?.length === 1 && effect.cards[0] === own
+    && (effect.affects === names.object(own) || effect.affects === 'Unidentified card');
   const affects = grouped
     ? (effect.player_rule!.every ? 'everyone' : null)
     : itself ? 'itself' : effect.affects ?? null;

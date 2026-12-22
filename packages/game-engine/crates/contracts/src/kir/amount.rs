@@ -190,6 +190,16 @@ pub enum DistinctCharacteristic {
     Power,
 }
 
+/// A number fixed by how often the cost `identity` was paid.
+#[derive(Clone, Copy, Debug)]
+pub struct PerPayment<'a> {
+    /// The number with no payment.
+    pub base: u32,
+    /// What each payment adds.
+    pub each: u32,
+    pub identity: &'a str,
+}
+
 impl Amount {
     /// CR 205.2a, 404.2: the card types among the cards in all graveyards,
     /// or in the graveyard of the ability's controller. Both are public.
@@ -276,8 +286,13 @@ impl Amount {
     /// CR 601.2c, 603.3d: a number read as targets are announced, before
     /// any target, step result, event value or vote exists: a fixed value,
     /// counters, devotion, life or a stat of the source or its players, and
-    /// (only for a `trigger`, reading its own source) cost payments.
-    pub fn announcement_readable(&self, trigger: bool) -> bool {
+    /// payments of a repeatable cost among `costs`: a trigger's source's, or
+    /// the spell's own, announced before its targets (CR 601.2b).
+    pub fn announcement_readable(
+        &self,
+        context: Context,
+        costs: &[crate::OptionalCostDeclaration],
+    ) -> bool {
         let object = |r: &Ref| {
             matches!(
                 r,
@@ -295,24 +310,73 @@ impl Amount {
         };
         match self {
             Self::Fixed { .. } => true,
-            Self::CostPayments { .. } | Self::Mutations {} => trigger,
+            Self::CostPayments { identity } => {
+                context != Context::Activated
+                    && costs
+                        .iter()
+                        .any(|cost| cost.repeatable && cost.identity == *identity)
+            }
+            Self::Mutations {} => context == Context::Triggered,
             Self::CountersOn { object: o, .. }
             | Self::StatOf { object: o, .. }
             | Self::SignedStatOf { object: o, .. } => object(o),
             Self::Devotion { player: p, .. }
             | Self::LifeOf { player: p }
             | Self::PlayerCounters { player: p, .. } => player(p),
-            Self::Times { of, .. } | Self::Half { of, .. } => of.announcement_readable(trigger),
-            Self::Sum { terms } => terms.iter().all(|t| t.announcement_readable(trigger)),
+            Self::Times { of, .. } | Self::Half { of, .. } => {
+                of.announcement_readable(context, costs)
+            }
+            Self::Sum { terms } => terms
+                .iter()
+                .all(|t| t.announcement_readable(context, costs)),
             Self::Difference {
                 minuend,
                 subtrahend,
             } => {
-                minuend.announcement_readable(trigger) && subtrahend.announcement_readable(trigger)
+                minuend.announcement_readable(context, costs)
+                    && subtrahend.announcement_readable(context, costs)
             }
             _ => false,
         }
     }
+    /// CR 601.2b-c, 702.33c: a number fixed by how often one cost was paid
+    /// ("one, plus one for each time this spell was kicked"). `None` for any
+    /// other number.
+    pub fn per_payment(&self) -> Option<PerPayment<'_>> {
+        let (base, each, identity) = self.linear_payments()?;
+        Some(PerPayment {
+            base,
+            each,
+            identity: identity?,
+        })
+    }
+
+    fn linear_payments(&self) -> Option<(u32, u32, Option<&str>)> {
+        match self {
+            Self::Fixed { value } => Some((value.to_u32()?, 0, None)),
+            Self::CostPayments { identity } => Some((0, 1, Some(identity))),
+            Self::Times { factor, of } => {
+                let factor = factor.to_u32()?;
+                let (base, each, identity) = of.linear_payments()?;
+                Some((
+                    base.checked_mul(factor)?,
+                    each.checked_mul(factor)?,
+                    identity,
+                ))
+            }
+            Self::Sum { terms } => terms.iter().try_fold((0u32, 0u32, None), |sum, term| {
+                let (base, each, identity) = term.linear_payments()?;
+                let one = sum.2.is_none() || identity.is_none() || sum.2 == identity;
+                one.then_some((
+                    sum.0.checked_add(base)?,
+                    sum.1.checked_add(each)?,
+                    sum.2.or(identity),
+                ))
+            }),
+            _ => None,
+        }
+    }
+
     /// CR 608.2h: a number the game state supplies when the verb reads it.
     pub fn is_resolution_count(&self) -> bool {
         match self {

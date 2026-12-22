@@ -468,7 +468,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     font: box.current?.querySelector<HTMLElement>(`[data-stage-card="${CSS.escape(drag.id)}"] [data-face]`)?.style.fontSize } : null;
   return <div ref={box} className={styles.stage} data-single={single || undefined} data-stacked={stacked || undefined} data-grouped={grouped || undefined} data-list={list || undefined} aria-busy={busy || undefined}
     style={{ '--game-stage-n': slots } as CSSProperties}>
-    <h2 className={styles.title} data-stage-words=""><b>{title}</b>{source && <span>{source}</span>}</h2>
+    <h2 className={styles.title} data-stage-words=""><b><PlayManaText text={title} /></b>{source && <span><PlayManaText text={source} /></span>}</h2>
     {detail && <p className={styles.detail} data-stage-words=""><PlayManaText text={detail} /></p>}
     {grouped ? <div className={styles.row} role="group" aria-label={title} data-grouped="" {...(whole ? { tabIndex: -1, onKeyDown: groupKey } : {})}>
       {listed.map(([row, ids], r) => <div key={row.id} className={styles.group} data-stage-group="" role="group" aria-label={`${row.label}, ${ids.length} card${ids.length === 1 ? '' : 's'}`}

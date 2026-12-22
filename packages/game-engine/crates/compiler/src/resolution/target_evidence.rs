@@ -324,7 +324,12 @@ impl<'a> Paths<'a> {
         // The account ties a zone owner's "their" to its printed subject.
         matches!(
             self.object(path),
-            Some(ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::ChoiceResult(_))
+            Some(
+                ast::ObjectRef::It(_)
+                    | ast::ObjectRef::That(_)
+                    | ast::ObjectRef::Them(_)
+                    | ast::ObjectRef::ChoiceResult(_)
+            )
         ) || matches!(
             self.player(path),
             Some(ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_))

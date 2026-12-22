@@ -242,7 +242,8 @@ pub(super) fn cast_payments(
     times_paid(&cast.ok_or("missing witnessed cast")?.paid_costs, identity)
 }
 
-fn times_paid(paid: &[String], identity: &str) -> Result<Quantity, String> {
+/// CR 601.2b, 702.33c: how often `paid` names the cost.
+pub(super) fn times_paid(paid: &[String], identity: &str) -> Result<Quantity, String> {
     let n = paid.iter().filter(|cost| *cost == identity).count();
     Ok(Quantity::from(
         i64::try_from(n).map_err(|_| "payment count exceeds selection limit")?,

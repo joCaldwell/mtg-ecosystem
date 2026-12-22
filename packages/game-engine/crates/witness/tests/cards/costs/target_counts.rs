@@ -13,6 +13,8 @@ const PHALANX_FORMATION: &str = record!("799e7bb4-b03c-4568-b321-7810868bdcd7");
 const DWARVEN_SONG: &str = record!("29b7a220-cfcf-4b44-a5fb-737fd47d46cb");
 const WAVE_OF_INDIFFERENCE: &str = record!("932a47fa-9b78-4c7b-8df8-65e0309d663c");
 const PRICE_OF_FAME: &str = record!("45d5cd4c-7285-4507-8cbf-eace7a734f41");
+const METEOR_BLAST: &str = record!("0ba1837b-67a1-40d1-b617-8c94834d02ba");
+const COMET_STORM: &str = record!("9c2b262b-53c0-41a1-8f1a-0c336453d4bf");
 const RAFT_SECURITY_OFFICER: &str = record!("60754d4b-2add-4928-8d30-8ce9c0f54f91");
 
 #[test]
@@ -74,7 +76,37 @@ fn target_count_cost_locking_hinata_and_variable_targets() {
             "",
             "can_cast 0=n",
         ),
+        (
+            "meteor blast damages a player and a creature as one event",
+            &[METEOR_BLAST],
+            "any; 0H Meteor Blast; 0B Mountain*5; 1B Vampire Nighthawk; libs Island*2",
+            "cast 0; x 2; t p1,6; pay 1..=5; settle; recover",
+            "life 1=36; zone 6=G1; zone 0=G0",
+        ),
+        (
+            "CR 608.2b: meteor blast still damages the player when the creature is gone",
+            &[METEOR_BLAST],
+            "any; 0H Meteor Blast; 0B Mountain*5; 1B Vampire Nighthawk; 1H Unsummon; 1B Island; libs Island*2",
+            "cast 0; x 2; t 6,p2; pay 1..=5; pass; cast 7; t 6; pay 8; settle",
+            "life 2=36; zone 6=H1; zone 0=G0",
+        ),
+        (
+            "comet storm kicked twice deals X to exactly three different targets",
+            &[COMET_STORM],
+            "any; 0H Comet Storm; 0B Mountain*6; 1B Grizzly Bears; libs Island*2",
+            "cast 0; add_cost kicker,kicker; x 2; chk offer_slot 0=3..3; restore; t p1,7,p3; restore; pay 1..=6; recover; settle",
+            "life 1=38; life 2=40; life 3=38; zone 7=G1",
+        ),
     ]);
+
+    // CR 601.2b-c: X is at most the targets there are, players included.
+    let mut g = setup(
+        &[METEOR_BLAST],
+        "0H Meteor Blast; 0B Mountain*9; 1B Vampire Nighthawk",
+    );
+    exec(&mut g, "cast 0");
+    let most = Some(Quantity::from(5));
+    assert!(matches!(g.next_test_decision().shape, Shape::Number { max, .. } if max == most));
 
     // Wave of Indifference: X creatures can't block this turn.
     let mut g = setup(

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { FloatSelect } from './FloatSelect.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayManaText } from './PlayMana.tsx';
 import { PlayContext, usePlay } from './play-context.ts';
 import { useDrop } from './play-drag.tsx';
 import type { PlayCard } from './play-model.ts';
@@ -162,7 +163,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     <header className={styles.heading} data-stage-words="">
       <h2>{title}</h2>
       <small>{found === total ? '' : `${found} of `}{total} {total === 1 ? 'card' : 'cards'}</small>
-      {detail && <p className={styles.detail}>{detail}</p>}
+      {detail && <p className={styles.detail}><PlayManaText text={detail} /></p>}
       {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
       <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>
     </header>

@@ -168,6 +168,9 @@ impl SpellProgram {
                 ..
             })
         );
+        // CR 115.4, 120.3: only damage acts on players and permanents alike.
+        let damage = self.variable_target_count.is_some()
+            && matches!(node.verb(), Some(kir::Verb::Damage { .. }));
         self.targets.iter().all(|target| {
             target.domain.is_battlefield_permanent()
                 || shuffle
@@ -176,6 +179,7 @@ impl SpellProgram {
                         TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
                     )
                 || reanimate && target.domain == TargetDomain::OwnGraveyardCreatureCard
+                || damage && target.domain == TargetDomain::AnyDamageTarget
         }) && node.batches_targets(self.targets.len())
     }
 
@@ -218,8 +222,13 @@ impl SpellProgram {
             // Each pick is optional; one per player is checked per pick.
             Some(kir::VariableTargetCount::PerPlayer { .. }) => (0, eligible),
             // CR 601.2c: announcement caps the pick at the computed count
-            // (core `target_decision`); afterwards any announced tuple holds.
-            Some(kir::VariableTargetCount::Computed { .. }) => (0, eligible),
+            // (core `target_decision`); afterwards any announced tuple of an
+            // optional occurrence holds. An exact count is at least what no
+            // payment announces; core reads the payments.
+            Some(kir::VariableTargetCount::Computed { count }) => {
+                let least = count.per_payment().map_or(0, |count| count.base);
+                (if required == 0 { 0 } else { least }, eligible)
+            }
             None => (required, self.targets.len() as u32),
         })
     }
