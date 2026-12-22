@@ -272,9 +272,17 @@ impl Walk<'_, '_> {
             // A single token distribution still performs once and may
             // read earlier results when it follows a direct action.
             let tokens = !in_control && node.distributes_tokens();
+            // CR 106.4, 608.2c: mana joins the actions of its sequence.
+            let mana = !in_control && matches!(node, Node::Do(Verb::AddMana { .. }));
             self.node(
                 node,
-                !(final_followup || own_effect || reads_own_effect || repeat || tokens || owners),
+                !(final_followup
+                    || own_effect
+                    || reads_own_effect
+                    || repeat
+                    || tokens
+                    || owners
+                    || mana),
             )?;
             self.steps.push(StepProducer::of(node, &nodes[..index]));
             self.decisions
