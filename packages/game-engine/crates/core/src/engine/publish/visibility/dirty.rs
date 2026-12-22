@@ -140,7 +140,7 @@ pub(super) fn compute_board_clean(
     let mut matching_combat_reads_board = false;
     for effect in rules.effects.iter().chain(old.rules.effects.iter()) {
         if let ResolvedEffectKind::Combat {
-            affects: mtg_contracts::kir::CombatScope::Matching { filter },
+            affects: mtg_contracts::kir::CombatScope::Matching { filter, .. },
             ..
         } = &effect.kind
         {

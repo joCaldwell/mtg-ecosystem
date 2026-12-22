@@ -123,6 +123,11 @@ fn apply_occurrence_leaf(
         ProposedEvent::SetClassLevel { .. } | ProposedEvent::DesignateObject { .. } => {
             designations::apply_designation(_txn, proposed, authority)?
         }
+        ProposedEvent::CompleteAction { completion }
+            if matches!(**completion, CompletedAction::Paid { .. }) =>
+        {
+            _txn.apply_paid_action(completion)?
+        }
         ProposedEvent::CompleteAction { completion } => {
             let Frame::Kernel { task } = &_txn.state.rules.frame else {
                 return Err("keyword action outside kernel".into());
@@ -132,6 +137,7 @@ fn apply_occurrence_leaf(
             }
             let action = match completion.as_ref() {
                 CompletedAction::Object { binding, .. } => binding.action,
+                CompletedAction::Paid { action, .. } => *action,
                 CompletedAction::Player { player, action, .. } => {
                     // CR 701.54d: count the instruction, even without a creature.
                     if *action == mtg_contracts::kir::KeywordAction::Tempt {
@@ -1139,6 +1145,16 @@ fn apply_occurrence_leaf(
         // CR 702.26b: every selected member is a present permanent; the
         // instruction dropped any that were not.
         ProposedEvent::PhaseOut { objects } => _txn.apply_phase_out(objects)?,
+        ProposedEvent::RemoveFromCombat { object } => {
+            if !combat::in_combat(_txn, *object) {
+                return Err("invalid removal from combat".into());
+            }
+            _txn.remove_from_combat(*object);
+            EventFacts {
+                object: Some(*object),
+                ..Default::default()
+            }
+        }
         ProposedEvent::Tap { object } => {
             let o = _txn.current(*object)?;
             if !o.present_on_battlefield() || o.tapped {

@@ -502,6 +502,9 @@ impl TableEvents {
                                         });
                                     (Some(id), row.map(|row| Box::new(row.handles.clone())))
                                 }
+                                Some(CompletedAction::Paid { object, .. }) => {
+                                    (Some(object.object), None)
+                                }
                                 Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
                                 None => (None, None),
                             };

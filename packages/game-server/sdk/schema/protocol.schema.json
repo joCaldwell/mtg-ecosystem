@@ -6431,6 +6431,16 @@
             "null"
           ]
         },
+        "exerted": {
+          "description": "CR 701.43a: the players who exerted it, sorted. It won't untap during\nthe next untap step of each.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "goaders": {
           "items": {
             "format": "uint8",
@@ -8745,6 +8755,20 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 508.1g: the declared attackers whose optional cost to attack is\npaid, out of those that offer one.",
+          "properties": {
+            "reason": {
+              "const": "optional_attack_costs",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 101.4b: public choices already made for this same instruction,\nas the number of cards each player chose to draw. An \"up to N\" draw\nasks a number from 0 to N; any other asks Accept or Decline.",
           "properties": {
             "previous": {
@@ -10637,6 +10661,19 @@
           "properties": {
             "keyword": {
               "const": "manifest_dread",
+              "type": "string"
+            }
+          },
+          "required": [
+            "keyword"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "keyword": {
+              "const": "exert",
               "type": "string"
             }
           },

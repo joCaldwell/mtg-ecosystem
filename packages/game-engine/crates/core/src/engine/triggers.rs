@@ -1651,7 +1651,12 @@ impl TriggerEventWitness {
                 },
                 Role::Sacrificed,
             ) => return Some(appearance(*object, Zone::Battlefield)),
-            (Self::CreatureAttacked { attacker, .. }, Role::Attacked) => attacker,
+            (
+                Self::CreatureAttacked { attacker, .. }
+                | Self::AttackerUnblocked { attacker, .. }
+                | Self::BecameBlocked { attacker, .. },
+                Role::Attacked,
+            ) => attacker,
             (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
             (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,
             (

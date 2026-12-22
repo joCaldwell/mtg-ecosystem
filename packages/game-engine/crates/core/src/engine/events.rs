@@ -38,19 +38,27 @@ pub enum CompletedAction {
         action: mtg_contracts::kir::KeywordAction,
         chosen: Option<ObjectId>,
     },
+    /// CR 118.8, 701.43c-d: an action done to a permanent to pay a cost,
+    /// with the static ability that offered it, if one did (CR 607.2h).
+    Paid {
+        object: ObjectBefore,
+        action: mtg_contracts::kir::KeywordAction,
+        ability: Option<u32>,
+    },
 }
 
 impl CompletedAction {
     pub(super) fn player(&self) -> PlayerId {
         match self {
             Self::Object { binding, .. } => binding.participant.controller,
+            Self::Paid { object, .. } => object.controller,
             Self::Player { player, .. } => *player,
         }
     }
 
     pub(super) fn chosen(&self) -> Option<ObjectId> {
         match self {
-            Self::Object { .. } => None,
+            Self::Object { .. } | Self::Paid { .. } => None,
             Self::Player { chosen, .. } => *chosen,
         }
     }
@@ -58,6 +66,7 @@ impl CompletedAction {
     pub(super) fn object(&self) -> Option<&ObjectBefore> {
         match self {
             Self::Object { binding, .. } => Some(&binding.participant),
+            Self::Paid { object, .. } => Some(object),
             Self::Player { .. } => None,
         }
     }
@@ -855,6 +864,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::ReverseManaActivation { .. }
             | ProposedEvent::CleanupEffects
             | ProposedEvent::PhaseOut { .. }
+            | ProposedEvent::RemoveFromCombat { .. }
     ) || matches!(event, ProposedEvent::CreateEffect { effect }
             if effect.kind.control_change().is_some())
 }
@@ -895,6 +905,10 @@ fn access(
             (keys.clone(), keys)
         }
         ProposedEvent::CompleteAction { completion } => match completion.object() {
+            Some(o) if matches!(**completion, CompletedAction::Paid { .. }) => {
+                let keys = BTreeSet::from([FactKey::Object(o.object.card)]);
+                (keys.clone(), keys)
+            }
             Some(o) => (
                 BTreeSet::from([FactKey::Object(o.object.card)]),
                 BTreeSet::new(),
@@ -1074,6 +1088,11 @@ fn access(
                 FactKey::Object(spell.card),
                 FactKey::Effects,
             ]);
+            (keys.clone(), keys)
+        }
+        // CR 506.4: an "as long as it's attacking" effect ends.
+        ProposedEvent::RemoveFromCombat { object } => {
+            let keys = BTreeSet::from([FactKey::Object(object.card), FactKey::Effects]);
             (keys.clone(), keys)
         }
         // CR 702.26d, f, g: every member of the closure changes status, and

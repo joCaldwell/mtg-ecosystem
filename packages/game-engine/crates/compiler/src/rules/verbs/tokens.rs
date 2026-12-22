@@ -48,9 +48,9 @@ pub(super) fn lower(
 /// object, read as it last existed once it has left, CR 608.2h), whose
 /// copiable values the engine reads as the step is performed (CR
 /// 707.2-707.3, 707.8a, 708.2), with the printed exceptions (CR 707.9,
-/// [`token_copy_change`]). Entering tapped is the token's entry, not a
-/// copied value (CR 707.2, 614.1c). Copies of any other object or entering
-/// in combat reject by name.
+/// [`token_copy_change`]). Entering tapped or attacking is the token's
+/// entry, not a copied value (CR 707.2, 508.4, 614.1c). Copies of any other
+/// object reject by name.
 fn copy_of(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,
@@ -67,13 +67,13 @@ fn copy_of(
         or_planeswalker_they_control,
         blocking,
     } = copy;
-    if attacking.is_some()
-        || attacking_defender.is_some()
-        || or_planeswalker_they_control.is_some()
-        || blocking.is_some()
-    {
-        return Err(operand("token", "copy_of:entry"));
-    }
+    let attacking = entry_attack(
+        cx,
+        *attacking,
+        attacking_defender.as_deref(),
+        or_planeswalker_they_control.is_some(),
+        blocking.is_some(),
+    )?;
     if !matches!(who, None | Some(ast::PlayerRef::You(_))) || for_each.is_some() {
         return Err(operand("token", "copy_of:creator"));
     }
@@ -87,9 +87,7 @@ fn copy_of(
         })
         .collect::<Result<Vec<_>, _>>()?
         .concat();
-    let count = Amount::Fixed {
-        value: fixed_positive_amount(count)?,
-    };
+    let count = amount(cx, count, None)?;
     let original = copied_permanent(cx, copy_of, "token", true)?;
     Ok(cx.act(Verb::CreateTokens {
         controller: PlayerExpr::you(cx.context),
@@ -101,7 +99,7 @@ fn copy_of(
             },
         }],
         tapped: *tapped == Some(true),
-        attacking: None,
+        attacking,
     }))
 }
 

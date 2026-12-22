@@ -446,6 +446,12 @@ pub(super) fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
             Ok(Some(query)) if query.read_once() => Ok(query.amount()),
             _ => Err(gap("amount:life-change")),
         },
+        ast::Amount::AttackedPlayerCount(_) | ast::Amount::CombatHistoryCount(_) => {
+            match crate::compose::history_amount(value) {
+                Ok(Some(query)) if query.read_once() => Ok(query.amount()),
+                _ => Err(gap("amount:attackers")),
+            }
+        }
         other => amount(other),
     }
 }

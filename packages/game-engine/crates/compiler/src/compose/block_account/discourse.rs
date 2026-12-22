@@ -780,13 +780,15 @@ impl Walker<'_> {
                 return Ok(false);
             }
         }
-        // CR 701.3a: the two sides of "attach ... to it" cannot
-        // name each other. Resolve the host from the preceding discourse.
-        if anaphor.it
-            && let Some(step) = path.strip_suffix("/to")
-            && at.strip_prefix(step) == Some("/what")
-            && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
-        {
+        // CR 509.1a, 701.3a: the two sides of "attach ... to it" and of
+        // "[a creature] blocks it" cannot name each other. Resolve the
+        // host or the attacker from the preceding discourse.
+        let one_side = |step: &str| match self.paths.effect(step) {
+            Some(ast::Effect::Attach(_)) => path.strip_prefix(step) == Some("/to"),
+            Some(ast::Effect::CombatRule(_)) => path.strip_prefix(step) == Some("/rule/attackers"),
+            _ => false,
+        };
+        if anaphor.it && at.strip_suffix("/what").is_some_and(one_side) {
             return Ok(false);
         }
         if matches!(named, Named::Target(_) | Named::Selection) && recipient_as_source(anaphor, at)

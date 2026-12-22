@@ -177,6 +177,10 @@ pub enum Verb {
     PhaseOut {
         what: SetExpr,
     },
+    /// CR 506.4: the permanents stop attacking, blocking or being attacked.
+    RemoveFromCombat {
+        what: SetExpr,
+    },
     /// CR 122.
     GiveCounters {
         player: PlayerExpr,
@@ -612,6 +616,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
+            | Self::RemoveFromCombat { what }
             | Self::Destroy {
                 what,
                 regeneration_forbidden: false,
@@ -753,6 +758,7 @@ impl Verb {
             Self::Tap { .. }
             | Self::Untap { .. }
             | Self::PhaseOut { .. }
+            | Self::RemoveFromCombat { .. }
             | Self::ChangeFace { .. } => F::Status,
             Self::GiveCounters { .. }
             | Self::RemovePlayerCounters { .. }

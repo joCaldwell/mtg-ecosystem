@@ -44,12 +44,13 @@ pub(super) struct Resolution {
     face: usize,
 }
 
-/// The one subtree of `ability` its lowerer reads whole, which the account
-/// and the reference check omit: [`closed_rider`] or [`closed_declaration_cost`].
-pub(super) fn closed_subtree(ability: &ast::Ability) -> Option<&'static str> {
-    closed_rider(ability)
-        .or_else(|| closed_declaration_cost(ability))
-        .or_else(|| closed_activation_clause(ability))
+/// The subtrees of `ability` its lowerers read whole, which the account and
+/// the reference check omit: [`closed_rider`] or [`closed_declaration_costs`].
+pub(super) fn closed_subtrees(ability: &ast::Ability) -> Vec<String> {
+    let one = closed_rider(ability).or_else(|| closed_activation_clause(ability));
+    let mut closed = closed_declaration_costs(ability);
+    closed.extend(one.map(str::to_owned));
+    closed
 }
 
 /// CR 605.1a: "if it isn't a mana ability" on an "activates an ability"
@@ -98,27 +99,26 @@ fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bo
         && crate::operands::present_fields(&is.filter).len() == 2
 }
 
-/// CR 508.1h, 509.1d: the cost lowerer proves the payer and count together. Keep
-/// the affected set and any enclosing condition in the ordinary account.
-pub(super) fn closed_declaration_cost(ability: &ast::Ability) -> Option<&'static str> {
-    let ast::Ability::Static(block) = ability else {
-        return None;
-    };
-    let (effect, path) = match block.effect.as_ref() {
-        ast::StaticEffect::Conditional(guard) if guard.otherwise.is_none() => {
-            (guard.effect.as_ref(), "/effect/effect/rule")
+/// CR 508.1h, 509.1d: the cost lowerer proves the payer and count together,
+/// for a static ability, printed or quoted, and an instruction alike. The
+/// affected set and any enclosing condition stay in the ordinary account.
+pub(super) fn closed_declaration_costs(ability: &ast::Ability) -> Vec<String> {
+    let mut closed = vec![];
+    ability.visit_operands(|path, node| {
+        let (what, rule, resolving) = match node {
+            ast::AbilityNode::StaticEffect(ast::StaticEffect::CombatRule(x)) => {
+                (&x.what, &x.rule, false)
+            }
+            ast::AbilityNode::Effect(ast::Effect::CombatRule(x)) => (&x.what, &x.rule, true),
+            _ => return,
+        };
+        if let ast::CombatRule::DeclarationCost(cost) = &**rule
+            && crate::rules::whole_declaration_cost(what, cost, resolving)
+        {
+            closed.push(format!("{path}/rule"));
         }
-        effect => (effect, "/effect/rule"),
-    };
-    let ast::StaticEffect::CombatRule(effect) = effect else {
-        return None;
-    };
-    let ast::CombatRule::DeclarationCost(rule) = effect.rule.as_ref() else {
-        return None;
-    };
-    crate::rules::declaration_cost(&effect.what, rule)
-        .is_ok()
-        .then_some(path)
+    });
+    closed
 }
 
 /// CR 106.6: the riders of a mana ability's spending restriction that the
@@ -254,14 +254,13 @@ impl Resolution {
     /// `{"player":..}`) carries its resolution entry; a deleted entry would
     /// otherwise leave the lowerer reading the operand by shape alone. A
     /// spending rider the mana-rider lowerer reads whole and a declaration-cost
-    /// rule the static lowerer reads whole are the exceptions
-    /// ([`closed_subtree`]), as are the literal operands of a cast-keyword
+    /// rule its lowerer reads whole are the exceptions
+    /// ([`closed_subtrees`]), as are the literal operands of a cast-keyword
     /// grant (`rules::cast_keyword_operands`).
     pub(super) fn referenced(&self, typed: &[ast::Ability]) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
             let operands = typed.get(index).map(reference_operands).unwrap_or_default();
-            let whole_operand = typed.get(index).and_then(closed_subtree);
             let mut closed = typed
                 .get(index)
                 .map(crate::compose::attached_player::whole_operands)
@@ -272,11 +271,10 @@ impl Resolution {
                     .map(crate::rules::cast_keyword_operands)
                     .unwrap_or_default(),
             );
+            closed.extend(typed.get(index).map(closed_subtrees).unwrap_or_default());
             closed.extend(crate::compose::linked_exile::read_operands(typed, index));
             if let Some(path) = operands.iter().find(|p| {
-                !resolved.contains(p.as_str())
-                    && !whole_operand.is_some_and(|r| p.starts_with(r))
-                    && !closed.iter().any(|r| p.starts_with(r))
+                !resolved.contains(p.as_str()) && !closed.iter().any(|r| p.starts_with(r))
             }) {
                 return Err(unsupported(
                     "resolution",

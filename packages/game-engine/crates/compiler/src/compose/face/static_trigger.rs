@@ -287,3 +287,36 @@ pub(super) fn lower_anchor_words_block(
     labels.statics.push(block.label);
     Ok(())
 }
+
+/// CR 508.1g, 701.43d: "You may exert this creature as it attacks", the
+/// source's own optional cost to attack.
+pub(super) fn lower_exert_block(
+    exert: &ast::AbilityExertOnAttack,
+    block: &BlockCtx<'_>,
+    definition: &mut Definition,
+    labels: &mut SourceLabels,
+    anchor_choices: &mut BTreeMap<usize, usize>,
+) -> Result<(), Failure> {
+    if exert.reflexive.is_some() || !crate::references::names_source(&exert.what) {
+        return Err(unsupported("compose.kind", "exert-on-attack"));
+    }
+    anchor_choices.insert(block.block, definition.static_abilities.len());
+    definition.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::Rule {
+            condition: None,
+            rule: kir::StaticRule::Combat {
+                affects: kir::Scope::Source,
+                rules: vec![kir::CombatRule::Declare {
+                    act: kir::CombatAct::Attack,
+                    other: kir::CombatOther::Any,
+                    says: kir::CombatSays::Optional {
+                        cost: kir::KeywordAction::Exert,
+                    },
+                }],
+            },
+        },
+    });
+    labels.statics.push(block.label);
+    Ok(())
+}

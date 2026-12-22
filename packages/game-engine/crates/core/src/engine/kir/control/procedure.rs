@@ -54,12 +54,16 @@ fn evaluate_procedure(
 ) -> Result<(), String> {
     let frame = txn.begin_evaluated_procedure(task.clone())?;
     match operands {
-        Evaluated::PhaseOut { what } => {
+        Evaluated::PhaseOut { what } | Evaluated::RemoveFromCombat { what } => {
             let objects = match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
                 Resolved::Absent(_) => vec![],
             };
-            txn.kernel_phase_out(frame, objects, block)
+            if matches!(operands, Evaluated::PhaseOut { .. }) {
+                txn.kernel_phase_out(frame, objects, block)
+            } else {
+                txn.kernel_remove_from_combat(frame, objects, block)
+            }
         }
         Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
         Evaluated::ChangeFace { .. } => txn.kernel_change_source_face(frame, block),

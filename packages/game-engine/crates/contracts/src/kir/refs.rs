@@ -47,6 +47,7 @@ pub enum EventObjectRole {
     ManaProducer,
     /// CR 702.122b: the source of the ability this tap paid for.
     AbilitySource,
+    /// CR 508.1m, 509.3c, 509.3g: the attacker declared, blocked or unblocked.
     Attacked,
     /// CR 509.3b, 509.3d: the other creature of a declared blocking pair.
     CombatCounterpart,
