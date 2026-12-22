@@ -1,7 +1,7 @@
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { fileLines, missed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, opening, phased, piled, placed, players, prevented, revealed, rolls, tapped, turned } from './live-log-events.ts';
+import { answered, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, piled, placed, players, prevented, revealed, rolls, tapped, turned } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -144,6 +144,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   tapped(lines, before, view, was, now, events);
   prevented(lines, view, was, now, events);
   kept(lines, was, now, events);
+  manaAdded(lines, view, was, now, events);
   players(lines, before, view, events);
   lines.at = undefined;
   return casting;

@@ -92,8 +92,12 @@ format-1 sessions migrate or restart explicitly, never misread).
    seat's board opened since the last pick included; Space never declines while a
    creature waits for its partner, nor casts without targets. Mana is always the real
    symbol: bright chosen or paid, dim owed, grey unpayable. Equivalent payments run immediately.
-   Otherwise the cost strip preselects dotted advice. Choose outputs on
-   sources, Undo locally, Auto to fill, Pay (Space) to commit, Esc to cancel.
+   Otherwise the cost strip preselects dotted advice. By hand, one owed symbol is
+   always next (click another to change it, and sources that can't pay it go dark);
+   a click on a source or reserve mana pays it. The strip shows only what is owed,
+   each used card the one symbol it pays, and reserve mana is spent only when
+   clicked. All of it is core's count, never the client's. Auto fills the rest and
+   is off when it wouldn't cover the cost; Undo and Esc work until Pay (Space).
    Side effects, and taps of creatures without mana of their own, are labelled
    before commitment; Auto-pay lays such a plan out before it pays. The board holds still through
    casting, with staged sources dimmed in place and stacks intact. Stops govern

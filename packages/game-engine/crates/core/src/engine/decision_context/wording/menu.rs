@@ -16,7 +16,7 @@ pub(super) fn loyalty(change: &Quantity) -> String {
     }
 }
 
-fn and_list(words: &[String]) -> String {
+pub(super) fn and_list(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [one] => one.clone(),

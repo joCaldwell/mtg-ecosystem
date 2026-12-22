@@ -11646,6 +11646,23 @@
       ],
       "type": "string"
     },
+    "VisibleAddedMana": {
+      "additionalProperties": false,
+      "description": "CR 106.4: one color or colorless in a [`VisibleTableEvent::ManaAdded`].",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "required": [
+        "color",
+        "amount"
+      ],
+      "type": "object"
+    },
     "VisibleAttack": {
       "additionalProperties": false,
       "description": "One declared attacker and what it attacks (CR 508.1b).",
@@ -14963,6 +14980,54 @@
             "player",
             "previous",
             "current"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 605.1b, 605.4a, 608.2: a triggered mana ability, or a spell or ability\nresolving from the stack, added `mana` to `player`'s pool. `controller`\ncontrols that ability or spell. An activated mana ability's own mana\nsends none. The source is named as in `damage_dealt`, and not at all\nonce it has left. A cast taken back sends no opposite event.",
+          "properties": {
+            "controller": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "mana_added",
+              "type": "string"
+            },
+            "mana": {
+              "description": "Each color once, in the order W, U, B, R, G, C.",
+              "items": {
+                "$ref": "#/$defs/VisibleAddedMana"
+              },
+              "type": "array"
+            },
+            "oracle_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "controller",
+            "mana"
           ],
           "type": "object"
         },

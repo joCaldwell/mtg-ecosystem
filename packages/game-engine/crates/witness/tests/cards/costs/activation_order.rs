@@ -223,7 +223,7 @@ fn joined_named_and_quoted_activation_costs() {
         ],
         "any; 0B Glass-Cast Heart; 0H Blood Fountain*13; 0B Swamp*15",
         &(fountains
-            + "act 0.1; pay 27,28; pickc T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12; pick 0; req; restore; settle"),
+            + "act 0.1; pay 27,28; pickc T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12; req; restore; settle"),
         "zone 0=G0; tok 0=0; life 0=53; life 1=27; life 3=27",
     );
     let mut g = setup(
