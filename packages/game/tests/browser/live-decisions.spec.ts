@@ -505,7 +505,8 @@ test('by hand, each click pays the symbol chosen or next, reserve mana only when
   await page.keyboard.press('Control+z');
   await expect(generic(1)).toBeVisible();
   await page.getByRole('button', { name: 'Red mana, 1 in reserve, pays generic' }).click();
-  // Space pays, though the reserve's button holds the focus.
+  // A mouse click on the reserve leaves Space to Pay.
+  await expect(page.getByRole('status').filter({ hasText: /^Paid$/ })).toBeAttached();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ plan: [{ pays: 'generic' }], taps: [], reserve: [
     { color: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }, { color: 'R', amount: '1', pays: { use: 'part', part: 'generic' } }] }]);
