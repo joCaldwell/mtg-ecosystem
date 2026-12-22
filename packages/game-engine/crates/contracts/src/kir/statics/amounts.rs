@@ -270,9 +270,10 @@ pub fn cda_amount(amount: &Amount) -> bool {
         || counted_amount(amount)
 }
 
-/// The values a layer 7 static counts from public facts: nonnegative fixed terms, counts, multiples and sums of those, the
-/// greatest mana value among permanents or graveyard cards, devotion (CR 700.5) and the number
-/// of distinct card types, basic land types or colors among a set.
+/// The values a layer 7 static counts from public facts: nonnegative fixed
+/// terms, counts, multiples and sums of those, the greatest mana value among
+/// permanents or graveyard cards, devotion (CR 700.5) and the number of
+/// distinct card types, basic land types or colors among a set.
 fn counted_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { value } => !value.is_negative(),
