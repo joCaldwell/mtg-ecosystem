@@ -26,9 +26,9 @@
 .stage[data-single]:not(:has(.pick)) { --game-stage-foot: 5rem; }
 .stage[aria-busy] .row { opacity: .6; pointer-events: none; }
 .title { display: flex; align-items: center; justify-content: center; gap: 1em; max-inline-size: var(--game-stage-room); margin: 0; font: inherit; text-align: center; text-wrap: balance; }
-.title span { flex: none; }
+.title > span { flex: none; }
 .title b { font-size: 1.6em; font-weight: 700; letter-spacing: -.04em; }
-.title span { padding-inline-start: 1em; border-inline-start: 1px solid transparent; color: #ccc; }
+.title > span { padding-inline-start: 1em; border-inline-start: 1px solid transparent; color: #ccc; }
 /* Under the title, whose gap it takes part of; the cards leave it its line. */
 .stage:has(> .detail) { --game-stage-foot: max(10rem, 3cqw + 10 * var(--game-stage-font)); }
 .detail { --game-mana-size: 1em; max-inline-size: var(--game-stage-room); margin: calc(clamp(15px, 2.2cqw, 32px) * -.65) 0 0; color: #b9bbb6; text-align: center; text-wrap: balance; }
