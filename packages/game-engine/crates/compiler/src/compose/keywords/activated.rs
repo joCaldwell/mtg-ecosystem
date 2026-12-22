@@ -243,22 +243,7 @@ pub(in crate::compose) fn cycling(
     ));
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
-        name: Some("Cycling".into()),
-        x_mana: 0,
-        hybrid_mana: vec![],
-        modal: None,
-        cost_changes: vec![],
-        functioning_zone: FunctioningZone::Hand,
-        restriction: None,
-        cost: ActivationCost(vec![
-            CostTerm::Mana { cost: mana },
-            CostTerm::Object {
-                cost: ObjectCost::Source {
-                    action: ChosenCostAction::Discard,
-                },
-            },
-        ]),
-        program,
+        ..discard_this("Cycling", mana, program)
     })
 }
 
@@ -337,7 +322,7 @@ pub(in crate::compose) fn typecycling(
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    use kir::{Amount, Atom, Destination, Pred, SearchSpec, Verb};
+    use kir::Atom;
     let reject = || unsupported("keyword", "keyword:typecycling:filter");
     let filter = keyword.filter.as_deref().ok_or_else(reject)?;
     // "Basic landcycling": `{"types": ["land"], "supertypes": ["basic"]}`.
@@ -369,29 +354,20 @@ pub(in crate::compose) fn typecycling(
         )
     };
     let mana = keyword_mana(keyword, &name, text)?;
-    let player = kir::PlayerExpr::you(Context::Activated);
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.instructions = vec![
-        Instruction::act(
-            Verb::Search {
-                player: player.clone(),
-                search: SearchSpec {
-                    group: None,
-                    filter: Pred(atoms),
-                    maximum: Amount::Fixed { value: 1.into() },
-                    to: Destination::OwnerHand,
-                    reveal: true,
-                    from: mtg_contracts::kir::SelectionZone::Library,
-                    optional: false,
-                },
-            },
-            block,
-        ),
-        Instruction::act(Verb::Shuffle { player }, block),
-    ];
+    let program = SpellProgram::instructions(SpellTiming::Instant)
+        .with_instructions(search_to_hand(atoms, block));
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Cycling),
-        name: Some(name),
+        ..discard_this(&name, mana, program)
+    })
+}
+
+/// "[Cost], Discard this card: [program]", a hand ability shown as `name`
+/// (CR 702.29a, 702.53a, 702.77a).
+fn discard_this(name: &str, mana: ManaCost, program: SpellProgram) -> ActivatedAbility {
+    ActivatedAbility {
+        keyword: None,
+        name: Some(name.into()),
         x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
@@ -407,7 +383,128 @@ pub(in crate::compose) fn typecycling(
             },
         ]),
         program,
+    }
+}
+
+/// "Search your library for a [quality] card, reveal it, put it into your
+/// hand, then shuffle" (CR 702.29e, 702.53a).
+fn search_to_hand(quality: Vec<kir::Atom>, block: u32) -> [Instruction; 2] {
+    let player = PlayerExpr::you(Context::Activated);
+    [
+        Instruction::act(
+            Verb::Search {
+                player: player.clone(),
+                search: kir::SearchSpec {
+                    group: None,
+                    filter: Pred(quality),
+                    maximum: Amount::fixed(1),
+                    to: kir::Destination::OwnerHand,
+                    reveal: true,
+                    from: kir::SelectionZone::Library,
+                    optional: false,
+                },
+            },
+            block,
+        ),
+        Instruction::act(Verb::Shuffle { player }, block),
+    ]
+}
+
+/// CR 702.53a: "Transmute [cost]" searches for a card with the discarded
+/// card's mana value, `mana_value`, as a sorcery.
+pub(in crate::compose) fn transmute(
+    keyword: &ast::KeywordInstance,
+    mana_value: Quantity,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    let quality = vec![kir::Atom::ManaValue {
+        cmp: kir::Cmp::Exactly,
+        value: Amount::Fixed { value: mana_value },
+    }];
+    Ok(discard_this(
+        "Transmute",
+        keyword_mana(keyword, "Transmute", text)?,
+        SpellProgram::instructions(SpellTiming::MainPhase)
+            .with_instructions(search_to_hand(quality, block)),
+    ))
+}
+
+/// "Put [amount] +1/+1 counters on target creature" (CR 702.77a, 702.97a).
+fn counters_on_target(timing: SpellTiming, amount: Amount, block: u32) -> SpellProgram {
+    let mut program = SpellProgram::instructions(timing).with_instructions([Instruction::act(
+        Verb::put_counters(
+            SetExpr::One {
+                object: Ref::Target { slot: 0 },
+            },
+            kir::CounterKind::PlusOnePlusOne,
+            amount,
+        ),
+        block,
+    )]);
+    program.targets.push(target(
+        TargetDomain::BattlefieldPermanent,
+        Some(PermanentFilter::any().with_types([CardKind::Creature])),
+    ));
+    program
+}
+
+/// CR 702.77a: "Reinforce N—[cost]" puts N counters at instant speed.
+pub(in crate::compose) fn reinforce(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    let n = amount(keyword).ok_or_else(|| unsupported("keyword", "keyword:reinforce:amount"))?;
+    Ok(discard_this(
+        "Reinforce",
+        spelled_keyword_mana(keyword, &format!("Reinforce {n}—"), text)?,
+        counters_on_target(SpellTiming::Instant, Amount::fixed(i64::from(n)), block),
+    ))
+}
+
+/// CR 702.97a: "Scavenge [cost]" puts counters equal to the exiled card's
+/// power, as it last was in the graveyard (CR 608.2h), as a sorcery.
+pub(in crate::compose) fn scavenge(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    let power = Amount::StatOf {
+        object: Ref::Source,
+        stat: kir::Stat::Power,
+    };
+    Ok(ActivatedAbility {
+        name: Some("Scavenge".into()),
+        ..exile_this(
+            keyword_mana(keyword, "Scavenge", text)?,
+            counters_on_target(SpellTiming::MainPhase, power, block),
+        )
     })
+}
+
+/// "[Cost], Exile this card from your graveyard: [program]" (CR 702.97a,
+/// 702.128a, 702.141a).
+fn exile_this(mana: ManaCost, program: SpellProgram) -> ActivatedAbility {
+    ActivatedAbility {
+        functioning_zone: FunctioningZone::Graveyard,
+        cost: ActivationCost(vec![
+            CostTerm::Mana { cost: mana },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
+                },
+            },
+        ]),
+        program,
+        x_mana: 0,
+        hybrid_mana: vec![],
+        restriction: None,
+        modal: None,
+        cost_changes: vec![],
+        keyword: None,
+        name: None,
+    }
 }
 
 /// CR 702.84a: "Unearth [cost]" is the graveyard ability
@@ -470,28 +567,11 @@ pub(in crate::compose) fn encore(
             count: None,
         },
     );
-    Ok(ActivatedAbility {
-        functioning_zone: FunctioningZone::Graveyard,
-        cost: ActivationCost(vec![
-            CostTerm::Mana {
-                cost: keyword_mana(keyword, "Encore", text)?,
-            },
-            CostTerm::Object {
-                cost: ObjectCost::Source {
-                    action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
-                },
-            },
-        ]),
-        program: SpellProgram::instructions(SpellTiming::MainPhase)
+    Ok(exile_this(
+        keyword_mana(keyword, "Encore", text)?,
+        SpellProgram::instructions(SpellTiming::MainPhase)
             .with_instructions([kernel(copies, block), delayed]),
-        x_mana: 0,
-        hybrid_mana: vec![],
-        restriction: None,
-        modal: None,
-        cost_changes: vec![],
-        keyword: None,
-        name: None,
-    })
+    ))
 }
 
 /// CR 702.128a, 702.129a: a graveyard copy keyword's printed name, the
@@ -541,26 +621,8 @@ pub(in crate::compose) fn graveyard_copy(
         None,
         exceptions,
     );
-    Ok(ActivatedAbility {
-        functioning_zone: FunctioningZone::Graveyard,
-        cost: ActivationCost(vec![
-            CostTerm::Mana {
-                cost: keyword_mana(keyword, name, text)?,
-            },
-            CostTerm::Object {
-                cost: ObjectCost::Source {
-                    action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
-                },
-            },
-        ]),
-        program: SpellProgram::instructions(SpellTiming::MainPhase)
-            .with_instructions([kernel(copy, block)]),
-        x_mana: 0,
-        hybrid_mana: vec![],
-        restriction: None,
-        modal: None,
-        cost_changes: vec![],
-        keyword: None,
-        name: None,
-    })
+    Ok(exile_this(
+        keyword_mana(keyword, name, text)?,
+        SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([kernel(copy, block)]),
+    ))
 }

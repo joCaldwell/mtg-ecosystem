@@ -20,6 +20,7 @@ const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
 const DARK_DEPTHS: &str = record!("c9b82110-7dfd-4617-9399-9510be449043");
 const CAPSIZE: &str = record!("77637eff-2963-4402-88f3-ca346f762fc8");
 const AETHER_SNAP: &str = record!("1a1a16e5-ce4f-42b8-a1c6-05dd635d83cc");
+const FOUR_KNOCKS: &str = record!("64fe83b1-5aae-4433-82c3-a11c8c83137e");
 const VASTWOOD_HYDRA: &str = record!("7f10540f-eaba-4e06-a79e-101f7409ac6c");
 const FORGOTTEN_ANCIENT: &str = record!("2ef75cf3-30dc-4852-a6d1-1d6391fad022");
 
@@ -88,6 +89,22 @@ fn counter_annihilation_keywords_and_entry_returns() {
              cast 3; add_cost -; t 0; pay 9..=11; settle; chk zone 0=H0; chk tok 0=0; \
              next_turn; to_main 0; land 0; settle; play 2 pay=4..=8 check",
             "zone 0=G0; tok 0:Marit Lage=1; pt T0=20/20",
+        ),
+        (
+            // CR 702.63a: the trigger that removed the last counter is not the one that sacrifices.
+            "vanishing loses a counter each upkeep of yours and is sacrificed after the last",
+            &[FOUR_KNOCKS],
+            "0H Four Knocks; 0B Plains*3; libs Island*12",
+            "play 0 pay=1,2,3 check; chk ctr 0:time=4; to_turn 1; chk ctr 0:time=4; to_turn 0; restore; chk ctr 0:time=3; to_turn 0; to_turn 0; chk ctr 0:time=1; \
+             to_turn 3; to Draw; to Upkeep; chk stack=1; restore; pass 4; req; chk ctr 0:time=0; chk zone 0=B; chk stack=1; restore; settle",
+            "zone 0=G0",
+        ),
+        (
+            "vanishing is sacrificed when a spell removes its last counter",
+            &[FOUR_KNOCKS, AETHER_SNAP],
+            "0H Four Knocks; 0H Aether Snap; 0B Plains*3; 0B Swamp*5",
+            "play 0 pay=2,3,4 check; play 1 pay=5..=9 check",
+            "zone 0=G0; step=Main",
         ),
         (
             "aether snap removes every counter from both feeders at once",

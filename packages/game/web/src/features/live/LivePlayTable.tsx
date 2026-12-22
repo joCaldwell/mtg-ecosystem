@@ -4,7 +4,7 @@ import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label }
 import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
-import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
+import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, pileTablePicks, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
 import { dropTablePairs, tablePairing } from '../../decisions/table-pairing.ts';
 import type { QueuedCoin } from '../../presentation/coin-feed.ts';
 import { fromTop } from '../../presentation/library-words.ts';
@@ -356,6 +356,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     onSplitAttack: (ids, seat) => {
       const next = declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, seat) : null;
       if (next) draftStep({ picks: next, armed: null });
+    },
+    onSplitPick: (ids) => {
+      const next = asked && pick ? pileTablePicks(asked, state.picks, ids, offered).at(-1) : null;
+      if (next) draftStep({ picks: next.picks, focus: null, armed: null });
     },
   });
 
