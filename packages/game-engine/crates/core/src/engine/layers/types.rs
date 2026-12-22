@@ -27,7 +27,7 @@ pub(in crate::engine) struct TypeLayer<'a> {
 }
 
 /// CR 205.1a: removing a card type also removes its unshared subtypes.
-pub(in crate::engine) fn retain_correlated_subtypes(facts: &mut Characteristics) {
+fn retain_correlated_subtypes(facts: &mut Characteristics) {
     let keeps = |facts: &Characteristics, s: &str| match mtg_contracts::kir::subtype_card_type(s) {
         None => true,
         Some(CardKind::Creature) => facts.can_have_creature_types(),
@@ -44,7 +44,7 @@ pub(in crate::engine) fn retain_correlated_subtypes(facts: &mut Characteristics)
 }
 
 /// CR 205.3i,m: a subtype setter replaces only its own family.
-pub(in crate::engine) fn family_contains(family: SubtypeFamily, subtype: &str) -> bool {
+fn family_contains(family: SubtypeFamily, subtype: &str) -> bool {
     match family {
         SubtypeFamily::Creature => mtg_contracts::kir::is_creature_subtype(subtype),
         SubtypeFamily::Land => mtg_contracts::kir::is_land_subtype(subtype),

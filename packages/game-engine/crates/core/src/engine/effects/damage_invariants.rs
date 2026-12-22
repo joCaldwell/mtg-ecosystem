@@ -1,32 +1,10 @@
 use super::*;
 
 impl RulesTxn {
-    #[inline]
-    pub(super) fn catalog_verbs(&self) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
-        catalog_verbs(self)
-    }
-
     /// Every change a continuous static ability of the catalog can make.
     #[inline]
     pub(super) fn static_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
         static_change_vocabulary(self)
-    }
-
-    /// Every change a resolving continuous effect of the catalog can make.
-    #[inline]
-    pub(super) fn resolved_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
-        resolved_change_vocabulary(self)
-    }
-
-    /// Every change a static or resolving continuous effect can make.
-    #[inline]
-    pub(super) fn continuous_change_vocabulary(&self) -> impl Iterator<Item = &Change> {
-        continuous_change_vocabulary(self)
-    }
-
-    #[inline]
-    pub(super) fn historical_chosen_colors(&self, colors: &[mtg_contracts::Color]) -> bool {
-        historical_chosen_colors(self, colors)
     }
 
     // CR 510.2, 613.1f: the captured keywords include resolved and static
@@ -125,12 +103,6 @@ fn catalog_programs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::Spel
         })
 }
 
-fn catalog_verbs(txn: &RulesTxn) -> impl Iterator<Item = &mtg_contracts::kir::Verb> {
-    catalog_programs(txn)
-        .flat_map(|p| &p.instructions)
-        .filter_map(Instruction::verb)
-}
-
 fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
     // CR 701.54c: facts can outlive The Ring, whose owner's count stays.
     let rules = &txn.state.rules;
@@ -151,53 +123,6 @@ fn static_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
             _ => None,
         })
         .flatten()
-}
-
-fn resolved_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
-    txn.catalog_verbs()
-        .filter_map(|verb| match verb {
-            Verb::Continuous { changes, .. } => Some(changes.as_slice()),
-            _ => verb.entry_changes(),
-        })
-        .flatten()
-}
-
-fn continuous_change_vocabulary(txn: &RulesTxn) -> impl Iterator<Item = &Change> {
-    txn.static_change_vocabulary()
-        .chain(txn.resolved_change_vocabulary())
-}
-
-/// CR 105.4, 608.2d: `colors` could have been named by a decided color
-/// choice of the catalog whose effect saves them, including one inside an
-/// ability a resolved effect grants in quotes (CR 113.10a).
-fn historical_chosen_colors(txn: &RulesTxn, colors: &[mtg_contracts::Color]) -> bool {
-    let resolved_grants =
-        txn.resolved_change_vocabulary()
-            .flat_map(|change| -> Vec<&mtg_contracts::SpellProgram> {
-                match change {
-                    Change::GrantAbility {
-                        ability: mtg_contracts::kir::GrantedAbility::Activated(ability),
-                    } => ability.programs().collect(),
-                    Change::GrantAbility {
-                        ability: mtg_contracts::kir::GrantedAbility::Triggered(ability),
-                    } => ability.programs().collect(),
-                    _ => Vec::new(),
-                }
-            });
-    catalog_programs(txn)
-        .chain(resolved_grants)
-        .flat_map(|p| &p.instructions)
-        .any(|Instruction::Kernel { node, .. }| {
-            node.any_node(&mut |node| {
-                matches!(node, Node::Choose {
-                        chooser: mtg_contracts::kir::ChoiceBy::Decision { .. },
-                        domain: mtg_contracts::kir::ChoiceDomain::Value {
-                            kind: mtg_contracts::kir::ValueDomain::Colors { minimum, maximum },
-                        },
-                        ..
-                    } if mtg_contracts::kir::colors_within(colors, *minimum, *maximum))
-            })
-        })
 }
 
 fn historical_granted_keyword(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
@@ -360,136 +285,14 @@ fn validate_characteristic_identity(
     // Replay authenticates which provider existed at the original capture.
     base.power = c.power.clone();
     base.toughness = c.toughness.clone();
-    let vocabulary = || txn.continuous_change_vocabulary();
-    if zone == Zone::Battlefield
-        && c.legendary
-        && !base.legendary
-        && vocabulary().any(|change| {
-            matches!(
-                change,
-                Change::AddSupertype {
-                    supertype: mtg_contracts::kir::Supertype::Legendary
-                }
-            )
-        })
-    {
-        base.legendary = true;
-    }
-    // CR 205.1a: a subtype setter cannot replace card types. Check
-    // additions and losses against the admitted card-type changes before
-    // dropping subtypes whose corresponding card type was removed.
-    if (base.kind != c.kind || base.additional_types != c.additional_types)
-        && vocabulary().any(|change| {
-            matches!(
-                change,
-                Change::SetCardTypes { .. } | Change::RemoveCardTypes { .. }
-            )
-        })
-    {
-        let kinds_ok = std::iter::once(c.kind)
-            .chain(c.additional_types.iter().copied())
-            .all(|kind| {
-                base.has_type(kind)
-                    || vocabulary().any(|change| match change {
-                        Change::AddTypes { kinds } | Change::SetCardTypes { kinds } => {
-                            kinds.contains(&kind)
-                        }
-                        _ => false,
-                    })
-            });
-        let removals_ok = std::iter::once(base.kind)
-            .chain(base.additional_types.iter().copied())
-            .all(|kind| {
-                c.has_type(kind)
-                    || vocabulary().any(|change| match change {
-                        Change::RemoveCardTypes { kinds } => kinds.contains(&kind),
-                        Change::SetCardTypes { kinds } => !kinds.contains(&kind),
-                        _ => false,
-                    })
-            });
-        if !kinds_ok
-            || !removals_ok
-            || c.additional_types.contains(&c.kind)
-            || c.additional_types
-                .windows(2)
-                .any(|kinds| kinds[0] >= kinds[1])
-        {
-            return Err("historical type outside admitted type replacement".into());
-        }
-        base.kind = c.kind;
-        base.additional_types.clone_from(&c.additional_types);
-        crate::engine::layers::types::retain_correlated_subtypes(&mut base);
-    }
-    if (base.additional_types != c.additional_types || base.colors != c.colors)
-            && (base.additional_types.iter().any(|kind| !c.has_type(*kind))
-                || c.additional_types.contains(&c.kind)
-                || c.additional_types.windows(2).any(|kinds| kinds[0] >= kinds[1])
-                || c.additional_types.iter().any(|kind| {
-                    !base.has_type(*kind)
-                        && !vocabulary().any(|change| matches!(change, Change::AddTypes { kinds } if kinds.contains(kind)))
-                })
-                || (base.colors != c.colors
-                    && !vocabulary().any(|change| match change {
-                        // CR 105.3: added colours join whatever the object
-                        // already had, so any result can follow an add.
-                        Change::Colors { op: mtg_contracts::kir::ChangeOp::Add, .. } => true,
-                        Change::Colors { colors: mtg_contracts::kir::ColorsValue::SourceChosen {}, .. } => {
-                            // CR 105.1: an entry choice names one color.
-                            matches!(c.colors.as_slice(), [color] if *color != mtg_contracts::Color::C)
-                        }
-                        Change::Colors { colors, .. } => colors.listed() == Some(c.colors.as_slice()),
-                        _ => false,
-                    })
-                    && !txn.historical_chosen_colors(&c.colors)))
-        {
-            return Err("historical type or color outside admitted static changes".into());
-        }
-    // CR 205.1a-b, 205.3d, 305.7: replay proves the provider at
-    // capture. Bound each difference by the same family and recipient
-    // rules as layer 4, even when a card type was also replaced.
-    use crate::engine::layers::types::{change_takes_effect, family_contains};
-    let setters = || {
-        vocabulary().filter_map(|change| match change {
-            Change::Subtypes {
-                op: ChangeOp::Set,
-                family,
-                ..
-            } if change_takes_effect(change, c) => Some(*family),
-            _ => None,
-        })
-    };
-    if base.subtypes != c.subtypes {
-        let gains_ok = c.subtypes.iter().all(|s| {
-            base.subtypes.contains(s)
-                || vocabulary().any(|change| {
-                    matches!(change, Change::Subtypes { family, subtypes, .. }
-                    if subtypes.contains(s) && family_contains(*family, s)
-                        && change_takes_effect(change, c))
-                })
-        });
-        let losses_ok = base
-            .subtypes
-            .iter()
-            .all(|s| c.subtypes.contains(s) || setters().any(|family| family_contains(family, s)));
-        if !gains_ok || !losses_ok {
-            return Err("historical subtype outside admitted changes".into());
-        }
-        base.subtypes.clone_from(&c.subtypes);
-    }
-    // CR 613.1d: a layer-4 static can make the object every creature
-    // type, and a resolved creature-subtype replacement can remove it.
-    if base.all_creature_types != c.all_creature_types {
-        let gained = c.all_creature_types
-            && c.can_have_creature_types()
-            && vocabulary().any(|change| matches!(change, Change::AllCreatureTypes));
-        let lost =
-            !c.all_creature_types && setters().any(|family| family == SubtypeFamily::Creature);
-        if !gained && !lost {
-            return Err("historical creature types outside admitted changes".into());
-        }
-        base.all_creature_types = c.all_creature_types;
-    }
+    // CR 613.1: layers 4 and 5 can change types, subtypes and colors. The
+    // engine derives the result, and restore replays it. No effect removes a
+    // supertype.
+    base.legendary |= zone == Zone::Battlefield && c.legendary;
+    base.kind = c.kind;
     base.additional_types.clone_from(&c.additional_types);
+    base.subtypes.clone_from(&c.subtypes);
+    base.all_creature_types = c.all_creature_types;
     base.colors.clone_from(&c.colors);
     if base != *c {
         return Err("modified source changed printed identity".into());
@@ -687,9 +490,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                             ..
                         }
                 )
-            }) || txn
-                .resolved_change_vocabulary()
-                .any(|c| matches!(c, Change::RemoveAllAbilities { .. })));
+            }) || historical_grant(txn, |c| matches!(c, Change::RemoveAllAbilities { .. })));
         let keywords_valid = expected_keywords
                 .iter()
                 .all(|k| removable || d.source.keywords.contains(k))
