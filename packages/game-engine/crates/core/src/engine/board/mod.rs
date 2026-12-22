@@ -2,12 +2,14 @@
 //! with an empty stack. A fact the engine can't take is refused by type,
 //! never dropped, and loading records nothing as having happened.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+mod export;
 mod inspect;
 mod load;
 mod tokens;
 mod types;
 
 use super::*;
+pub use export::export_board;
 pub(super) use load::load;
 use mtg_contracts::bulk_catalog::{BulkArtifact, ValidatedCatalog};
 use mtg_contracts::kir::CounterKind;
@@ -188,6 +190,14 @@ fn counter_kind(name: &str) -> Option<CounterKind> {
         "generic" => None,
         "loyalty" => Some(CounterKind::Loyalty),
         name => CounterKind::printed(name),
+    }
+}
+
+/// The name [`counter_kind`] reads back as `kind`.
+fn counter_name(kind: &CounterKind) -> String {
+    match kind {
+        CounterKind::Keyword { keyword } => mtg_view::keyword_wire(*keyword),
+        kind => mtg_view::counter_kind_label(kind),
     }
 }
 

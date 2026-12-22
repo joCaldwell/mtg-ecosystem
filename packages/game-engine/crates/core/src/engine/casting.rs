@@ -58,6 +58,16 @@ pub struct PlayPermissionUse {
     pub(super) count: u32,
 }
 
+impl PlayPermissionUse {
+    /// The permanent whose static ability gives the permission.
+    pub(super) fn static_source(&self) -> Option<ObjectId> {
+        match self.permission {
+            PlayPermissionId::Static { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
 enum PlayScope<'a> {
     Exact(&'a [ObjectId]),
     Filter(&'a Pred),

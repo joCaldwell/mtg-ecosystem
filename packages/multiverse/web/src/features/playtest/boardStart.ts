@@ -142,7 +142,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     const obj = f.objects[id]!;
     const exiled = (): Card["exiled"] => obj.foretold ? { foretold: { this_turn: thisTurn(obj.foretold) } }
       : obj.face_down ? "face_down"
-      : obj.on_adventure || choices.adventure[id] ? "on_adventure"
+      : obj.on_adventure || choices.adventure[id] ? { on_adventure: {} }
       : hasType(cards[obj.oracle_id]!, "Adventure") && choices.adventure[id] === undefined ? null : "face_up";
     return { handle: id, oracle_id: obj.oracle_id, counters: counters(obj), exiled: zone === "exile" ? exiled() : null, unexplained: sizeSet(obj) };
   }
