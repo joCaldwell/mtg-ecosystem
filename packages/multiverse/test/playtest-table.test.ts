@@ -4,7 +4,7 @@ import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../we
 import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, listedCards, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
-import { fixAll, fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
+import { faceDownSaid, fixAll, fixRow, fixRows, settled, tableRow } from "../web/src/features/playtest/boardFixes.ts";
 import { boardStart, dealtHandle, NO_CHOICES, opponentModes, shownBy } from "../web/src/features/playtest/boardStart.ts";
 import { recalled, toRemember } from "../web/src/features/playtest/rulesMemory.ts";
 import { keepBoard } from "../web/src/features/playtest/keepBoard.ts";
@@ -974,6 +974,8 @@ test("a merged pile goes to the rules engine whole, its cards are asked about un
   const how = row("down", "face_down_kind_unknown"), under = { owner: 0, back_face: false };
   assert.deepEqual([how.title, how.card, how.fixes.find((x) => x.label === "Manifest")!.act], ["Front (face down)", "heron", { type: "face-down", ids: ["down"], face_down: true, kind: "manifest" }]);
   view.session.frame.objects.down!.face_down_kind = "manifest";
+  const [said] = faceDownSaid(view, NO_CHOICES);
+  assert.deepEqual([said!.name, said!.fixes[said!.now]!.label, said!.fixes.map((x) => x.act)], ["Front (face down)", "Manifest", how.fixes.map((x) => x.act)], "an answer can be changed where it was given");
   const whole = sent();
   assert.partialDeepStrictEqual(whole, { commanders: [{ card: "boss", casts: "2" }], field: [{ handle: "heron", unexplained: [], merged: [
     { handle: "boss", kind: { card: { oracle_id: "walker" } }, face_down: null, ...under }, { handle: "down", kind: { card: { oracle_id: "twoFaced" } }, face_down: "manifest", ...under }] }, { handle: "aura", attached_to: { permanent: "heron" } }] });

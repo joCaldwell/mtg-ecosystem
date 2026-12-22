@@ -166,4 +166,10 @@ export const FIXTURES: ScryfallCard[] = [
       },
     ],
   },
+  {
+    oracle_id: "id-nissa", name: "Nissa, Vastwood Seer // Nissa, Sage Animist", cmc: 3, type_line: "Legendary Creature — Elf Scout // Legendary Planeswalker — Nissa",
+    color_identity: ["G"], layout: "transform", legalities: { commander: "legal" },
+    card_faces: [{ name: "Nissa, Vastwood Seer", mana_cost: "{2}{G}", type_line: "Legendary Creature — Elf Scout", oracle_text: "", power: "2", toughness: "2", colors: ["G"] },
+      { name: "Nissa, Sage Animist", mana_cost: "", oracle_text: "", type_line: "Legendary Planeswalker — Nissa", loyalty: "3", colors: ["G"] }],
+  },
 ];
