@@ -1156,13 +1156,9 @@ fn collect_recipients(
         // still legal, players and permanents alike.
         DamageTo::Objects {
             set: SetExpr::Targets { .. },
-        } if !txn
-            .entry(txn.kernel_root()?.stack_id)?
-            .entity_targets
-            .is_empty() =>
+        } if !entry.entity_targets.is_empty()
+            && txn.program_for(entry)?.variable_target_count().is_some() =>
         {
-            let frame = txn.kernel_root()?;
-            let entry = txn.entry(frame.stack_id)?;
             for (&target, legal) in entry.entity_targets.iter().zip(&frame.legal_targets) {
                 if *legal {
                     push(target, out)?;
