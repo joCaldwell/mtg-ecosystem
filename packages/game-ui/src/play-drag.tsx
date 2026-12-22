@@ -6,7 +6,7 @@ import styles from './play-drag.module.css';
 
 /** What a drop target tells the drag (useDrop registers one per target). */
 export interface DropTarget {
-  readonly takes: (ids: readonly string[], stack: readonly string[] | null) => boolean;
+  readonly takes: (ids: readonly string[], stack: readonly string[] | null, x: number, y: number) => boolean;
   /** The pointer is over it; ordered targets place their gap. */
   readonly point: (x: number, y: number, ids: readonly string[]) => void;
   readonly leave: () => void;
@@ -14,6 +14,8 @@ export interface DropTarget {
   readonly drop: (ids: readonly string[], stack: readonly string[] | null, x: number, y: number) => { readonly menu: boolean; readonly before?: string | null };
   /** Cards dropped here rest inside it; a card or a seat sends them elsewhere. */
   readonly holds: boolean;
+  /** A card: the lifted copy shrinks over it, so the card it goes onto shows. */
+  readonly onto: boolean;
 }
 
 export type BeginDrag = (e: ReactPointerEvent<HTMLElement>, ids: readonly string[], stack?: readonly string[] | null) => void;
@@ -206,6 +208,9 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     }
     copy.classList.add(styles.copy!);
     card.append(copy);
+    // Where it was grabbed, from its middle: it shrinks towards the pointer.
+    card.style.setProperty('--game-grab-x', `${s.x0 - (box.left + box.width / 2)}px`);
+    card.style.setProperty('--game-grab-y', `${s.y0 - (box.top + box.height / 2)}px`);
     if (s.ids.length > 1) {
       const count = doc.createElement('span');
       count.className = styles.count!;
@@ -233,11 +238,12 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     let found: Session['over'];
     for (const element of doc.elementsFromPoint(s.x, s.y)) {
       const hit = targets.current.get(element as HTMLElement);
-      if (hit && hit.target.takes(s.ids, s.stack)) { found = { ...hit, element: element as HTMLElement }; break; }
+      if (hit && hit.target.takes(s.ids, s.stack, s.x, s.y)) { found = { ...hit, element: element as HTMLElement }; break; }
     }
     if (s.over && s.over.key !== found?.key) s.over.target.leave();
     if (s.over?.key !== found?.key) deps.current.setOver(found?.key ?? null);
     s.over = found;
+    lifted.card.toggleAttribute('data-onto', !!found?.target.onto);
     found?.target.point(s.x, s.y, s.ids);
   }
 
@@ -254,7 +260,7 @@ export function useDragControl(root: { readonly current: HTMLElement | null }, {
     const id = s.source.dataset.playId ?? s.ids[0]!;
     const l: Landing = { s, id, from: find(root.current, id), to: undefined, at: { x: s.x, y: s.y }, phase: 'show', timer: undefined };
     landing.current = l;
-    if (release && over && over.target.takes(s.ids, s.stack)) {
+    if (release && over && over.target.takes(s.ids, s.stack, s.x, s.y)) {
       const { menu, before } = over.target.drop(s.ids, s.stack, s.x, s.y);
       // The host asks what the drop means: the copy fades where it fell.
       if (menu) { clear(l); fade(l); return; }
@@ -515,10 +521,11 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   const latest = useRef<string | null>(null);
   useEffect(() => { if (!dragging) { setCaret(null); slots.current = null; } }, [dragging]);
   // A card never takes itself.
-  const allowed = (ids: readonly string[]) => !(place.card && ids.includes(place.card)) && (adapter.canDrop?.(ids, { ...place, before: null }) ?? true);
+  const allowed = (ids: readonly string[], edge = false) => !(place.card && ids.includes(place.card))
+    && (adapter.canDrop?.(ids, { ...place, before: null, ...(edge ? { edge } : {}) }) ?? true);
   const eligible = dragging !== null && allowed(dragging);
   const live: DropTarget = {
-    takes: (ids, stack) => enabled && allowed(whole && stack ? stack : ids),
+    takes: (ids, stack, x) => enabled && allowed(whole && stack ? stack : ids, !!place.card && atEdge(ref.current, x)),
     point(x, y, ids) {
       if (!ordered || !ref.current) return;
       const element = ref.current;
@@ -539,7 +546,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
       openMenu(menu, x, y, card ?? ref.current!);
       return { menu: true };
     },
-    holds: !place.card && !whole,
+    holds: !place.card && !whole, onto: !!place.card,
   };
   const current = useRef(live);
   current.current = live;
@@ -549,7 +556,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
     if (!element || !enabled) return;
     return registerDrop(element, key, {
       takes: (...a) => current.current.takes(...a), point: (...a) => current.current.point(...a),
-      leave: () => current.current.leave(), drop: (...a) => current.current.drop(...a), holds: current.current.holds,
+      leave: () => current.current.leave(), drop: (...a) => current.current.drop(...a), holds: current.current.holds, onto: current.current.onto,
     });
   });
   const target = eligible && over === key;
@@ -570,6 +577,21 @@ function under<T>(element: HTMLElement, vars: Readonly<Record<string, string>> |
   const seen = read();
   for (const [name, value] of was) element.style.setProperty(name, value);
   return seen;
+}
+
+/** How much of a card's visible width is its edge, on each side. */
+const EDGE = .2;
+/** Whether `x` is on the left or right edge of what a lane shows of `card`:
+ * the next card may lie over its right, and in a partly tapped stack the
+ * untapped part over the tapped part's left (PlayTable.module.css .split). */
+function atEdge(card: HTMLElement | null, x: number) {
+  if (!card) return false;
+  const slot = card.closest<HTMLElement>('[data-play-slot]'), split = slot?.parentElement?.closest('[data-play-slot]');
+  const box = card.getBoundingClientRect(), next = (split ?? slot)?.nextElementSibling?.getBoundingClientRect();
+  const front = split && slot!.dataset.tapped !== undefined ? split.querySelector('[data-play-slot]:not([data-tapped]) [data-play-card]')?.getBoundingClientRect() : null;
+  const left = Math.max(box.left, front?.right ?? 0);
+  const right = next && next.width && next.top < box.bottom && next.left > left ? Math.min(box.right, next.left) : box.right;
+  return Math.min(x - left, right - x) < (right - left) * EDGE;
 }
 
 /** Where `slot` rests: less any slide it is still making (useSlide). */
