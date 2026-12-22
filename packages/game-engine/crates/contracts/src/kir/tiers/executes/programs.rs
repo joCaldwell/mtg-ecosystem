@@ -195,12 +195,23 @@ pub(super) fn validate_program(
     if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
-    // CR 601.2c, 603.3d: a computed bound is read once, as the targets are
+    // CR 601.2c, 603.3d: a computed count is read once, as the targets are
     // announced; it may read nothing that exists only later.
-    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count()
-        && !count.announcement_readable(context == Context::Triggered)
-    {
-        return cell("target", "computed_count_reads_resolution");
+    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count() {
+        let costs = match context {
+            Context::Spell => &p.optional_additional_costs,
+            Context::Activated | Context::Triggered => linked_costs,
+        };
+        if !count.announcement_readable(context, costs) {
+            return cell("target", "computed_count_reads_resolution");
+        }
+        // An exact count is checked against the payments the spell keeps, so
+        // it reads nothing else, and it is never zero (CR 115.6).
+        if p.minimum_target_count() > 0
+            && !(context == Context::Spell && count.per_payment().is_some_and(|n| n.base > 0))
+        {
+            return cell("target", "exact_computed_count");
+        }
     }
     if let Some(division) = &p.division {
         validate_division(p, division)?;

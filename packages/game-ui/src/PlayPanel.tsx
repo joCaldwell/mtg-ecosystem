@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ImgHTMLAttributes, type ReactNode } from 'react';
+import { PlayManaText } from './PlayMana.tsx';
 import styles from './PlayPanel.module.css';
 
 /** A seat's colour as `--game-panel-seat`, for a run or a name in it. */
@@ -153,10 +154,10 @@ export function panelNames(named: readonly (readonly [name: string, seat: number
 
 /** Text with each named player in their seat's colour. */
 export function PlayPanelWords({ text, names }: { text: string; names: PlayPanelNames | null }) {
-  if (!names) return <>{text}</>;
+  if (!names) return <PlayManaText text={text} />;
   return <>{text.split(names.pattern).map((piece, i) => (i % 2
     ? <PlayPanelSeat key={i} seat={names.seats.get(piece)!}>{piece}</PlayPanelSeat>
-    : piece))}</>;
+    : <PlayManaText key={i} text={piece} />))}</>;
 }
 
 /** A card in a line: a chip with its art that fits the line's rhythm. */
