@@ -59,7 +59,7 @@
 .final {
   display: flex;
   align-items: center;
-  gap: .625rem;
+  gap: .5rem;
   min-inline-size: 0;
   padding: 0;
   border: 0;
@@ -67,6 +67,10 @@
   color: inherit;
   cursor: pointer;
 }
+/* The total takes only its own room, so the name shows whole, on two lines
+   when the chip is too narrow for one. */
+.seat[data-out] .final > .life { inline-size: auto; min-inline-size: 1.5rem; margin: 0; }
+.seat[data-out] .name { min-inline-size: 0; text-align: start; white-space: normal; }
 .final:hover .name, .final[aria-expanded='true'] .name { color: var(--game-soft); }
 
 /* Life steps: always there, quiet until pointed at. */
@@ -137,7 +141,8 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
 /* Nothing paints outside the chip: the name gives way to the choice's
    verb. The clip reaches back over the gap before it for the turn dot. */
 .id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; clip-path: inset(-2px -2px -2px -.75rem); }
-.top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; }
+/* As tall as an offer's pill, so none coming or going moves the name. */
+.top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; min-block-size: 1.25rem; }
 .name {
   flex: 0 1 auto;
   min-inline-size: 3rem;
@@ -246,8 +251,8 @@ button.designation:disabled { cursor: default; }
   font: 700 .6875rem/1 var(--game-sans); font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-/* A verb, whole: the name shrinks for it. */
-.choose { white-space: nowrap; }
+/* A verb, whole and clear of the name, which shrinks for it. */
+.choose { margin-inline-start: .375rem; white-space: nowrap; }
 .choose[aria-pressed='true'] { background: var(--game-good); color: var(--game-ink); }
 /* The count is a button: a stronger fill than the tag, brighter on hover. */
 .choices { background: color-mix(in srgb, var(--game-good) 28%, transparent); }
@@ -314,6 +319,7 @@ button.designation:disabled { cursor: default; }
 }
 .seat[data-form='stack'][data-out] { padding: 0 .25rem; }
 .seat[data-form='stack'] .final { flex-direction: column; gap: 0; inline-size: 100%; }
+.seat[data-form='stack'] .final .name { margin: 0; text-align: center; }
 /* A hand count holding revealed cards: the mark lies over the count in the
    count's own box (PlaySeat.revealed), so a reveal moves nothing. */
 .revealing { position: relative; display: inline-flex; flex: none; }
