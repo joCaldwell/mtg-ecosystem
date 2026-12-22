@@ -313,6 +313,38 @@ pub(super) fn check_spell_programs(
     Ok(())
 }
 
+/// CR 608.2b: whether an instruction of a selection with several targets
+/// resolves correctly while any of them is illegal. An action that loses its
+/// target does nothing, and the other steps of a sequence still act (CR
+/// 608.2c).
+fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
+    let action = |node: &kir::Node| {
+        let slots = kir::target_slots(node);
+        // A single action can read multiple targets when it needs all of
+        // them (both fighters, or a damage source and its recipient). Only
+        // spells admit general joint actions; a trigger retains its existing
+        // two-fighter limit (CR 701.14b).
+        let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
+        slots.is_empty()
+            || matches!(node, kir::Node::Do(_))
+                && (slots.len() == 1
+                    || joint && slots.iter().all(|&slot| kir::requires_target(node, slot)))
+    };
+    match node {
+        kir::Node::Seq(steps) => steps.iter().all(action),
+        // CR 118.12a: a payment can be skipped only for a single required
+        // target.
+        kir::Node::UnlessPays { node: acted, .. } => {
+            let slots = kir::target_slots(node);
+            slots.is_empty()
+                || matches!(**acted, kir::Node::Do(_))
+                    && slots.len() == 1
+                    && slots.iter().all(|&slot| kir::needs_target(node, slot))
+        }
+        node => action(node),
+    }
+}
+
 /// CR 700.2a–d: a selection announces the targets of its chosen modes.
 /// Fixed spell selections can also announce independent player and permanent
 /// slots; a trigger's selection announces its modes' slots as a trigger's
@@ -432,27 +464,10 @@ pub(super) fn modal_shape(
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
                     let Instruction::Kernel { node, .. } = instruction;
-                    let slots = kir::target_slots(node);
-                    // CR 608.2b: a single action can read multiple targets
-                    // when it needs all of them (both fighters, or a damage
-                    // source and its recipient). A payment can be skipped
-                    // only for a single required target (CR 118.12a).
-                    let requires_all = |action: &kir::Node| {
-                        matches!(action, kir::Node::Do(_))
-                            && slots.iter().all(|&slot| kir::requires_target(action, slot))
-                    };
                     // CR 608.2b: one action over every target as a set
                     // still acts on the legal ones.
                     let whole = !ability && variant.whole_target_set(node);
-                    // Only spells admit general joint actions. A trigger
-                    // retains its existing two-fighter limit (CR 701.14b).
-                    let joint = !ability || matches!(node, kir::Node::Do(kir::Verb::Fight { .. }));
-                    !slots.is_empty()
-                        && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
-                        && !whole
-                        && !(joint && requires_all(node))
-                        && !matches!(node, kir::Node::UnlessPays { node, .. }
-                            if slots.len() == 1 && requires_all(node))
+                    !whole && !survives_lost_target(node, ability)
                 }))
             || (ability && variant.has_optional_targets())
         {
