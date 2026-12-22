@@ -718,7 +718,7 @@ fn departed_label(txn: &RulesTxn, facts: &ObjectBefore) -> CandidateLabel {
             .or(merged)
             .map_or_else(
                 || "Face-down permanent".into(),
-                |d| rooms::label(txn, top.card, &d.name),
+                |d| rooms::label(txn, top, &d.name),
             ),
         departed_oracle_id: match merged {
             Some(d) => (!d.oracle_id.starts_with("token:")).then(|| d.oracle_id.clone()),
@@ -749,7 +749,7 @@ fn object_candidate_text(
         }
     });
     if let Some(definition) = definition {
-        return rooms::label(txn, id.card, &definition.name);
+        return rooms::label(txn, id, &definition.name);
     }
     match txn.current(id).ok().map(|object| object.zone) {
         Some(Zone::Battlefield) => "Face-down permanent",
@@ -1317,11 +1317,12 @@ fn candidate_label(
             // CR 709.5e: the unlock names the door it opens.
             Action::UnlockDoor { permanent, half } => {
                 source = describe(permanent, DecisionSourceKind::Spell, None);
-                let face = match half {
-                    mtg_view::DoorHalf::Left => CardFace::Front,
-                    mtg_view::DoorHalf::Right => CardFace::Back,
-                };
-                let door = chosen_face(permanent, face).map_or("door", |d| d.name.as_str());
+                let door = txn
+                    .resolve_handle(viewer, permanent)
+                    .ok()
+                    .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
+                    .and_then(|id| rooms::door(txn, id, (*half).into()).ok())
+                    .map_or("door", |d| d.name.as_str());
                 format!("Unlock {door}")
             }
             Action::ActivateMana { object } => {
