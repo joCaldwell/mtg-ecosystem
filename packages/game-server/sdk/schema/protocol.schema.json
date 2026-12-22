@@ -1087,6 +1087,44 @@
       ],
       "type": "object"
     },
+    "BoardComponent": {
+      "additionalProperties": false,
+      "description": "A card or token a permanent's topmost one covers.",
+      "properties": {
+        "back_face": {
+          "type": "boolean"
+        },
+        "face_down": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardFaceDown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handle": {
+          "$ref": "#/$defs/BoardHandle"
+        },
+        "kind": {
+          "$ref": "#/$defs/BoardPermanentKind"
+        },
+        "owner": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "handle",
+        "kind",
+        "owner",
+        "back_face"
+      ],
+      "type": "object"
+    },
     "BoardCopyOf": {
       "oneOf": [
         {
@@ -1387,6 +1425,13 @@
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKind"
+        },
+        "merged": {
+          "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
+          "items": {
+            "$ref": "#/$defs/BoardComponent"
+          },
+          "type": "array"
         },
         "monstrous": {
           "description": "`None`: the sender does not know.",
@@ -2136,6 +2181,11 @@
             "remembers_choice"
           ],
           "type": "object"
+        },
+        {
+          "const": "cannot_merge",
+          "description": "CR 702.140a: no game merges this card with the others it is with:\nall but one were mutating spells with that one's owner.",
+          "type": "string"
         },
         {
           "const": "no_opponent",

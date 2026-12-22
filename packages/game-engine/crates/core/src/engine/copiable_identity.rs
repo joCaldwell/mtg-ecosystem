@@ -382,13 +382,14 @@ impl CopiedValues {
         shown
     }
 
-    /// CR 731.2e: whether a face-up object merged over a face-down one.
-    pub(crate) fn is_covered(&self) -> bool {
+    /// CR 731.2e: how the component a face-up object merged over is face
+    /// down, if it is.
+    pub(crate) fn covered(&self) -> Option<FaceDown> {
         match self {
             Self::Merged { host, covered, .. } => {
-                covered.is_some() || host.as_deref().is_some_and(Self::is_covered)
+                covered.or_else(|| host.as_deref().and_then(Self::covered))
             }
-            _ => false,
+            _ => None,
         }
     }
 
