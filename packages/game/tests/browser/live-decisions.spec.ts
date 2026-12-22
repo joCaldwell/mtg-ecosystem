@@ -66,7 +66,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11],max:options.looked ?? 1}]}}
     // Proliferate: any number of the other players.
-    : mode === 'players' ? {...base,reason:{reason:'choose_inspected'},candidates:[1,2,3].map(player=>({candidate:'player' as const,player})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2],min:0,max:3}]}}
+    : mode === 'players' ? {...base,reason:{reason:'choose_inspected'},candidates:[1,2,3].slice(3 - (options.many ?? 3)).map(player=>({candidate:'player' as const,player})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2].slice(3 - (options.many ?? 3)).map((_, i) => i),min:0,max:3}]}}
     // 4 damage divided over two creatures and a player, at least 1 each.
     : mode === 'divide' ? {...base,reason:{reason:'divide'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'player',player:1}],
       shape:{shape:'distribute',total:'4',default_amounts:['1','1','1'],buckets:[0,1,2].map(candidate=>({candidate,min:'1',max:'4'})),gates:[]}}
@@ -660,6 +660,10 @@ test('No attacks needs no draft verdict, and Space declares nothing while the dr
   const proof = await host(page, 'attack', { unchecked: true });
   await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
   await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Escape');
+  expect(proof.commands).toEqual([]);
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[], []] }]);
 });
@@ -953,6 +957,17 @@ test('picking a seat moves no seat', async ({ page }) => {
   await seats.first().click();
   await expect(seats.first()).toHaveAttribute('aria-pressed', 'true');
   expect(await boxes()).toEqual(before);
+});
+test('Esc takes back a pick made since another board opened, then closes that board, then takes back the pick before it', async ({ page }) => {
+  await host(page, 'players', { many: 2 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const on = ['Proliferate: Seat 3', "Show Seat 2's board", 'Proliferate: Seat 4'];
+  for (const name of on) await button(name).click();
+  while (on.length) {
+    await page.keyboard.press('Escape');
+    await expect(button(on.pop()!)).toHaveAttribute('aria-pressed', 'false');
+    for (const name of on) await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+  }
 });
 test('at its max a pick dims its other choices until one is deselected', async ({ page }) => {
   await host(page, 'type', { looked: 2 });

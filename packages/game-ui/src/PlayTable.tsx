@@ -70,6 +70,8 @@ export interface PlayTableProps {
    * only: the table never asks the host to keep it. */
   focus?: string | null | undefined;
   onFocusChange?: ((seat: string | null) => void) | undefined;
+  /** Esc leaves the shown board open for the host, which has a newer step to take back. */
+  keepFocus?: boolean | undefined;
   /** An effect to light: its source and the cards it applies to stand out
    * and the rest of the table dims; a seat whose board is not shown lights
    * its chip when it holds one of them or the effect applies to its player. */
@@ -105,7 +107,7 @@ export interface PlayStage {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
+  label = 'Table', stackSlot, stackOrder, stackAction, stackDots, turn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, keepFocus = false, highlight, rollNotice, revealNotice, onTableMenu, stage: given_stage = null }: PlayTableProps) {
   const root = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null), listedRef = useRef<PlayZone | null>(null);
   const [peek, setPeek] = useState<StackPeek | null>(null);
   const view = useMemo(() => viewerModel(host, given), [host, given]);
@@ -192,7 +194,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !e.defaultPrevented && overlay && onOverlayDismiss) { e.preventDefault(); onOverlayDismiss(); }
         else if (e.key === 'Escape' && !e.defaultPrevented && listed) { e.preventDefault(); closeList(); }
-        else if (e.key === 'Escape' && !e.defaultPrevented && !stageOpenNow && (selected.size || board)) {
+        else if (e.key === 'Escape' && !e.defaultPrevented && !stageOpenNow && (selected.size || (board && !keepFocus))) {
           e.preventDefault();
           if (selected.size) select([], 'replace');
           else setFocus(null);

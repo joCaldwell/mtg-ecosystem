@@ -244,6 +244,14 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return true;
   };
 
+  // Esc undoes in the order things were done: a pick made on the shown board goes back before that board closes.
+  const shownAt = useRef({ focus, identity, steps: 0 });
+  if (shownAt.current.focus !== focus || shownAt.current.identity !== identity) shownAt.current = { focus, identity, steps: state.past.length };
+  // Back can take back steps from before the board opened.
+  shownAt.current.steps = Math.min(shownAt.current.steps, state.past.length);
+  // An answered draft outlives its question; Esc is the table's again.
+  const pickedHere = current && state.past.length > shownAt.current.steps;
+
   const [browse, setBrowse] = useState<BrowseState | null>(null);
   const [moved, setMoved] = useState<Move | null>(null);
   // The decision the last answer went to (a refusal shows only there).
@@ -335,9 +343,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // top, so it is the shown order reversed.
   const ordering = current && pick && pick.ordered && explanation?.direction === 'resolves_last_first' && asked?.shape.shape === 'order'
     && asked.shape.min === asked.shape.items.length && asked.shape.max === asked.shape.items.length ? pick : null;
-  // Those triggers, a pick among stack objects alone and a replacement's order show on the stage.
+  // Those triggers, a pick among stack objects alone and a replacement's order show on the stage; what to copy is picked where it lies.
   const stackDecision = useStackDecision({ identity, current: !!current, ordering,
-    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement',
+    choosing: current && pick && asked?.reason.reason !== 'priority' ? pick : null, replacing: asked?.reason.reason === 'replacement' && asked.candidates.some((c) => c.candidate === 'replacement'),
     outcomes: !!asked?.candidates.some((c) => c.candidate === 'replacement' && c.choice.kind === 'destroy'), picks: state.picks,
     stack: model.stack?.cards ?? NO_CARDS, cardAt, printed, passedSource, player: model.player.name,
     effectOracle: (effect) => view.effects?.flatMap((e) => e.handle === effect && e.kind !== 'delayed_trigger' ? [e.origin.oracle_id] : [])[0], title: explanation?.prompt ?? '',
@@ -404,12 +412,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-    request, asked, explanation, current, pick, pairing, boardPick, picks: state.picks, move, payment,
+    request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, move, payment,
     acting: bar.acting, passing: autopilot.passing, beat, ended, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
   const drawers = useLiveDrawers({
-    scope, model, shown, log, effectsAuto, setFocus,
+    scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere,
     current, paymentRunning: !!payment.running, hasChoices: payment.choices.length > 0,
     produce: !!payment.produce, undo: payment.undo, stepBack,
   });
@@ -447,7 +455,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
-        focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
+        focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}
         {...form.overlay} />
     </div>

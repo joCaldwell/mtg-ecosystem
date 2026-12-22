@@ -190,10 +190,11 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   };
   // CR 607.2a, 406.3: follow only links in this view. Even if the viewer
   // can inspect a face-down card, its link shows the same back as the pile.
-  const exiles = new Map<string, string[]>();
+  // Those that return when it leaves (CR 610.3) are no part of that link.
+  const exiles = new Map<string, { readonly linked: string[]; readonly held: string[] }>();
   for (const object of view.objects) if (object.exiled_by && byHandle.has(object.exiled_by)) {
-    const names = exiles.get(object.exiled_by) ?? [];
-    names.push(faceOf(object, printed, images).name);
+    const names = exiles.get(object.exiled_by) ?? { linked: [], held: [] };
+    names[object.exiled_until_it_leaves ? 'held' : 'linked'].push(faceOf(object, printed, images).name);
     exiles.set(object.exiled_by, names);
   }
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
@@ -229,7 +230,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
-    const linked = exiles.get(object.handle);
+    const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
     const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
@@ -258,8 +259,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' && shown.face.name === faces.back_name ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
-      exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
-      linked ? `Exiled: ${linked.join(', ')}` : null,
+      exiler ? `Exiled ${object.exiled_until_it_leaves ? 'until' : 'by'} ${faceOf(exiler, printed, images).name}${object.exiled_until_it_leaves ? ' leaves the battlefield' : ''}` : null,
+      linked.length ? `Exiled: ${linked.join(', ')}` : null,
+      held.length ? `Exiled until this leaves the battlefield: ${held.join(', ')}` : null,
       // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
       ...(object.gained_abilities ?? []).map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';

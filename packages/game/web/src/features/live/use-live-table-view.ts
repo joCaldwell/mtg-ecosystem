@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { PlayCard, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { castCosts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { withAttackers, withCurrent, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Move } from './live-table-model.ts';
+import { withAttackers, withCosts, withCurrent, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -25,6 +25,8 @@ export interface LiveTableViewInput {
   readonly asked: DecisionRequest | null;
   readonly explanation: DecisionContext | null;
   readonly current: boolean;
+  /** The last answer is on its way: what the table said for it still holds. */
+  readonly inFlight: boolean;
   readonly pick: TablePick | null;
   readonly pairing: TablePairing | null;
   /** The open pick is among permanents on the battlefield. */
@@ -47,12 +49,13 @@ export interface LiveTableViewInput {
  * beat-held seat stats and stack) plus coin/dice and reveal notices. */
 export function useLiveTableView({
   own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
-  request, asked, explanation, current, pick, pairing, boardPick, picks, move, payment,
+  request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, move, payment,
   acting, passing, beat, ended, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
-  const fronted = useMemo(() => withAttackers(ordered, view, cards), [ordered, view, cards]);
+  const costed = asked && (current || inFlight) ? asked : null;
+  const fronted = useMemo(() => withAttackers(costed ? withCosts(ordered, castCosts(costed, explanation)) : ordered, view, cards), [ordered, view, cards, costed, explanation]);
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;
