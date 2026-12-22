@@ -24,7 +24,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
     : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), {candidate:'object',object:hand[2]!.handle}],
-      shape:{shape:'pay',anchor:options.declared ? {anchor:'declaration'} : {anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:options.anyColor ? [] : ['G']},...options.anyColor && {any_mana:{owed:{generic:'1',colored:['W']},spend:'any_color'}},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,...options.creatures && {creature:'other'},pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,...options.creatures && {creature:candidate ? 'other' : 'own'},options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+      shape:{shape:'pay',anchor:options.declared ? {anchor:'declaration'} : {anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:[options.anyColor ? 'C' : 'G']},...options.anyColor && {any_mana:{owed:{generic:'1',colored:['W','C']},spend:'any_color'}},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,...options.creatures && {creature:'other'},pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,...options.creatures && {creature:candidate ? 'other' : 'own'},options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
       shape:{shape:'pay',anchor:{anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['B']},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
@@ -366,9 +366,9 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   await expect.poll(() => proof.payments).toMatchObject([{ token: 'synthetic-current-decision', taps: [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
   expect(proof.commands).toEqual([]);
 });
-test('mana of any color pays: the payment keeps the printed symbols and says so', async ({ page }) => {
+test('mana of any color pays all but {C}: the payment keeps the printed symbols and says so', async ({ page }) => {
   await host(page, 'produce', { anyColor: true });
-  await expect(page.getByRole('img', { name: /^1 generic, white, Any color can pay/ })).toBeVisible();
+  await expect(page.getByRole('img', { name: /^1 generic, white, colorless, Any color can pay all but colorless/ })).toBeVisible();
 });
 test('an attack cost waits for Auto-pay, though equivalent, which pays core\'s plan for the declaration', async ({ page }) => {
   const proof = await host(page, 'produce', { declared: true, equivalent: true });

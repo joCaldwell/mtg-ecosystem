@@ -99,7 +99,7 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
       dotted={at !== null && !made?.colored[at] && !!next?.colored[at]} />)}
     {life && <span className={styles.life}>· {life} life</span>}
     {tax > 0n && <><span className={styles.tax}>+{String(tax)} tax</span>{genericPip(taxDue, generic - baseTaps, made, next, full.generic - baseTaps)}</>}
-    {anyKind && <span className={styles.note}>{anyKind}</span>}
+    {anyKind && <span className={styles.note}><PlayManaText text={anyKind} /></span>}
   </span>;
 }
 

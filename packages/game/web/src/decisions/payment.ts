@@ -92,9 +92,11 @@ export function onOwedSymbols(cost: ManaCost, owed: ManaCost, progress: PaymentP
   const colored = own.map(paid => progress.covered || (paid ?? spend()));
   return { ...progress, colored, generic, remaining: { generic: String(progress.covered ? 0n : room), colored: owed.colored.filter((_, i) => !colored[i]) } };
 }
-/** CR 609.4b, 118.14, 106.1b: which mana pays the owed symbols, when not only their own. */
-export function anyManaText({ any_mana }: PayShape): string | null {
-  return any_mana ? `Any ${any_mana.spend === 'any_type' ? 'type' : 'color'} can pay` : null;
+/** CR 609.4b, 118.14, 106.1b: which mana pays the owed symbols, when not only their own.
+ * Colorless is no color, so a {C} core still counts apart needs its own. */
+export function anyManaText({ any_mana, cost }: PayShape): string | null {
+  if (!any_mana) return null;
+  return any_mana.spend === 'any_type' ? 'Any type can pay' : `Any color can pay${cost.colored.includes('C') ? ' all but {C}' : ''}`;
 }
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {
