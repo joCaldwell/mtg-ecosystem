@@ -1,5 +1,5 @@
 import { PlayManaChips, PlayCostPip, PlayManaText, spokenMana, type PlayCard, TableAction, TableActions, type PlayManaColor, type PlayManaPool } from '@multiverse/game-ui';
-import { costText, costWithTaps, hybridToken, onOwedSymbols, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
+import { anyManaText, costText, costWithTaps, hybridToken, onOwedSymbols, type PayShape, type PaymentProgress, type Production } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import styles from './PaymentStrip.module.css';
 
@@ -62,11 +62,10 @@ export function PaymentCost({ shape, paid, committed, projected, spell, base, pr
   changes?: readonly string[];
 }) {
   // CR 609.4b: mana of any kind pays; the symbols shown are those still owed.
-  const owed = shape.tap_cost ?? shape.cost;
-  const onPips = (p: Preview) => p && shape.tap_cost ? onOwedSymbols(shape.cost, shape.tap_cost, p) : p;
+  const owed = shape.any_mana?.owed ?? shape.cost;
+  const onPips = (p: Preview) => p && shape.any_mana ? onOwedSymbols(shape.cost, owed, p) : p;
   const made = onPips(committed), next = onPips(projected);
-  // {C} stays owed under "any color", so only its absence tells "any type".
-  const anyKind = shape.tap_cost ? `Any ${owed.colored.includes('C') && !shape.cost.colored.includes('C') ? 'type' : 'color'} can pay` : null;
+  const anyKind = anyManaText(shape);
   const total = BigInt(owed.generic);
   // The life this payment will still take, as core counts it (CR 119.4).
   const life = shape.life && shape.life !== '0' ? shape.life : null;

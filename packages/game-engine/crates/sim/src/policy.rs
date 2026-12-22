@@ -810,7 +810,7 @@ impl Strategy<'_> {
                 },
                 Shape::Pay {
                     cost,
-                    tap_cost,
+                    any_mana,
                     step:
                         PayStep::Produce {
                             tap_payers, tapped, ..
@@ -834,7 +834,7 @@ impl Strategy<'_> {
                         _ => None,
                     })
                     .collect();
-                let owed = tap_cost.as_ref().unwrap_or(cost);
+                let owed = any_mana.as_ref().map_or(cost, |any| &any.owed);
                 let (due, reserved) = if !staged.is_empty() {
                     (owed.clone(), staged.clone())
                 } else if spell.is_some_and(|d| d.convoke) {
@@ -848,7 +848,7 @@ impl Strategy<'_> {
                 };
                 // CR 609.4b: taps and delve pay the owed symbols; mana pays
                 // `cost`, which is as large.
-                let due = if tap_cost.is_some() {
+                let due = if any_mana.is_some() {
                     let mut left = cost.clone();
                     left.generic.subtract(&symbols(owed));
                     left.generic.add(&symbols(&due));
