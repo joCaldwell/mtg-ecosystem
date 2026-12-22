@@ -499,6 +499,16 @@ fn payment_advice_pays_what_it_names() {
             "chk life 0=1",
         ),
         (
+            // CR 611.3a: haste while you control a Mountain, which the Petal isn't.
+            &[
+                record!("eaabd151-2160-4bff-82c0-3fa88659be98"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0G Anger; 0H Llanowar Elves; 0H Grizzly Bears; 0B Forest; 0B Mountain; 0B Lotus Petal",
+            "play 1 pay=3; cast 2",
+            "chk tap 1=y; chk zone 5=B",
+        ),
+        (
             &doubled[..],
             "any; life 0=2; 0H Raise the Alarm; 0B Caves of Koilos; 0B Lotus Petal; 1B Dictate of the Twin Gods",
             "cast 0",
@@ -606,12 +616,6 @@ fn payment_advice_pays_what_it_names() {
         "any; 0H Treasure Cruise; 0B Island*8; 0G Forest",
     );
     exec(&mut g, "cast 0; req");
-    assert_no_advice(&g, PlayerId(0));
-    // CR 611.3a: haste while you control a Mountain reads the board.
-    let anger = &[record!("eaabd151-2160-4bff-82c0-3fa88659be98")];
-    let board = "any; 0G Anger; 0H Llanowar Elves; 0H Grizzly Bears; 0B Forest; 0B Mountain";
-    let mut g = setup(anger, board);
-    exec(&mut g, "play 1 pay=3; cast 2; req");
     assert_no_advice(&g, PlayerId(0));
 }
 
