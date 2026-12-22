@@ -106,6 +106,21 @@ impl Walker<'_> {
                 );
             }
         }
+        // CR 107.3f, 603.2: the most the payer may choose for X, "the amount
+        // of life you gained", is the trigger's own life change.
+        if let Some(ast::Amount::Variant(quantity)) = amount
+            && let ast::AmountVariant::LifeChange(change) = quantity.as_ref()
+            && self.payment_x.as_ref().is_some_and(|payment| {
+                path.strip_prefix(payment.as_str()) == Some("/variableConstraints/0/maximum")
+            })
+            && self.trigger_changes_life(change)
+            && self.quantity_antecedent(path)? == "/trigger"
+        {
+            self.refer(
+                path.to_owned(),
+                step_result("/trigger".to_owned(), StepResultRole::Quantity),
+            );
+        }
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || tree.nodes(&format!("{path}/amount")).any(|node| {
                 matches!(

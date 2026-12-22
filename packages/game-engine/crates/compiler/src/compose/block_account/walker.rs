@@ -1,5 +1,6 @@
 //! Block-level reference walker (`refs` and `Walker`).
 use super::*;
+use crate::references::PaymentX;
 
 /// CR 109.5: the player "you" names in the part of the block being walked.
 pub(super) type You = ControllerRole;
@@ -65,8 +66,8 @@ pub(super) struct Walker<'a> {
     pub(super) result_x: Option<String>,
     /// The sentence binding that defines X ("where X is ..."), in scope.
     pub(super) bound_x: Option<String>,
-    /// CR 107.3f: the optional payment (a step path) whose printed {X} is
-    /// the block's only X, which its "If you do" sentence reads.
+    /// CR 107.3: the optional payment (a step path) whose X is the block's
+    /// only X, which its "If you do" sentence reads.
     pub(super) payment_x: Option<String>,
     /// A keyword cost's or a condition's payer other than a controller.
     pub(super) payer: Option<Payer>,
@@ -217,21 +218,20 @@ pub(super) fn refs(
         },
         _ => false,
     };
-    let payment_x = match (
-        typed,
-        evidence.x_symbols.iter().collect::<Vec<_>>().as_slice(),
-    ) {
-        (ast::Ability::Triggered(block), [carrier]) if !x_announced && result_x.is_none() => {
-            carrier
-                .strip_prefix("/effects/")
-                .and_then(|rest| rest.strip_suffix("/steps/0/costs/0"))
-                .and_then(|index| index.parse::<usize>().ok())
-                .filter(|index| {
-                    block.effects.get(*index).is_some_and(|sentence| {
-                        super::super::control::pays_x(sentence, block.effects.get(index + 1))
-                    })
-                })
-                .map(|index| format!("/effects/{index}/steps/0"))
+    let payment_x = match typed {
+        ast::Ability::Triggered(block) if !x_announced && result_x.is_none() => {
+            super::super::control::sole_payment_x(&block.effects).and_then(|(index, x)| {
+                let payment = format!("/effects/{index}/steps/0");
+                let symbol = match x {
+                    PaymentX::Chosen { .. } => Some(format!("{payment}/costs/0")),
+                    PaymentX::Defined { .. } => None,
+                };
+                evidence
+                    .x_symbols
+                    .iter()
+                    .eq(symbol.as_ref())
+                    .then_some(payment)
+            })
         }
         _ => None,
     };
@@ -336,7 +336,7 @@ pub(super) fn refs(
 }
 
 impl<'a> Walker<'a> {
-    /// CR 107.3f: `path` lies in the "If you do" sentence after the payment
+    /// CR 107.3: `path` lies in the "If you do" sentence after the payment
     /// whose X is the block's only X.
     pub(super) fn payment_reader(&self, path: &str) -> bool {
         self.payment_x

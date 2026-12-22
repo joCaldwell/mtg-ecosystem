@@ -122,9 +122,11 @@ test("opening choices leave table moves available, including the companion zone 
 });
 
 test("a drag into the hand brings only what would stay there: a hand selection reorders, and a token never arrives", () => {
-  const view = table([object("h", "creature"), object("b", "creature"), object("t", "creature", { token: true })], { hand: ["h"], battlefield: ["b", "t"] });
+  const view = table([object("h", "creature"), object("b", "creature"), object("t", "creature", { token: true }), object("m", "creature", { covered: ["u"] }), object("u", "creature")],
+    { hand: ["h"], battlefield: ["b", "t", "m"] });
   const { intoHand } = recorder(view).play.adapter;
-  assert.deepEqual([intoHand!(["h", "b"]), intoHand!(["b", "t"])], [["h"], ["b"]]);
+  // A merged pile arrives as every card in it (CR 731.3).
+  assert.deepEqual([intoHand!(["h", "b"]), intoHand!(["b", "t"]), intoHand!(["m"])], [["h"], ["b"], ["m", "u"]]);
 });
 
 test("live power/toughness follows +1/+1 and -1/-1 counters and set values", () => {
@@ -405,6 +407,12 @@ test("the bearer stands apart from identical creatures and the seat shows times 
   const model = buildModel(view, options), [a, b] = model.battlefield[0][0].cards;
   assert.notEqual(a.stackKey, b.stackKey);
   assert.deepEqual([b.marks?.[0]?.key, model.player.counters.find((c) => c.key === "temptations")?.value], ["ring-bearer", 3]);
+});
+test("permanents holding different cards never pile", () => {
+  const held = (card: string) => ({ exiled_with: { cards: [card], shown: "" } });
+  const view = table([object("a", "creature", held("x")), object("b", "creature", held("y")), object("x", "room"), object("y", "walker")], { battlefield: ["a", "b"], exile: ["x", "y"] });
+  const [a, b] = buildModel(view, options).battlefield[0][0].cards;
+  assert.notEqual(a.stackKey, b.stackKey);
 });
 test("a Room's door locks by hand: the locked half is marked and unlocks on a click, the log names the door, and Rooms locked apart never group", () => {
   const view = table([object("r1", "room", { locked: ["right"] }), object("r2", "room")], { battlefield: ["r1", "r2"] });

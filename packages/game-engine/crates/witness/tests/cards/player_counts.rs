@@ -63,11 +63,11 @@ fn player_counts_linked_draws_apnap_order_and_simultaneous_tokens() {
             "hand 0=4; hand 1=3; hand 2=1; tok 0=0",
         ),
         (
-            "Furious Spinesplitter counts damaged opponents; a departed one is no member",
+            "Furious Spinesplitter counts damaged opponents, one of whom left (CR 800.4i)",
             &[FURIOUS_SPINESPLITTER],
             "0B Furious Spinesplitter; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*4",
             "play 1 t=p1 pay=3 check; play 2 t=p2 pay=4 check; concede 2; to End; settle_stack",
-            "ctr 0:+1=1",
+            "ctr 0:+1=2",
         ),
     ]);
 

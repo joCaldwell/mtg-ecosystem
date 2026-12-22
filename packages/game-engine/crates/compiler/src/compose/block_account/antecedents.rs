@@ -32,6 +32,11 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         if super::super::control::exile_payment(prior, sentence) {
             return true;
         }
+        // CR 107.3c: "where X is ..." defines the X of a payment this
+        // sentence reads; no other decision prints one.
+        if prior.bindings.is_some() && !super::super::control::pays_defined_x(prior, sentence) {
+            return false;
+        }
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).
         decider_field(prior, outcome).is_some()
@@ -64,7 +69,7 @@ pub(super) fn decider_field(
         condition_kind,
         condition_position: None,
         otherwise: None,
-        bindings: None,
+        bindings: _,
         after_conditional: None,
         steps,
     } = prior
@@ -402,6 +407,19 @@ impl Walker<'_> {
             return Err(no("player_result:group"));
         }
         Ok(prior)
+    }
+
+    /// CR 603.2: the trigger is `change`'s own player gaining or losing life.
+    pub(super) fn trigger_changes_life(&self, change: &ast::AmountVariantLifeChange) -> bool {
+        use ast::PlayerFilterLifeChangeChange::{Gained, Lost};
+        let changed = match self.trigger {
+            Some(ast::Trigger::GainsLife(gains)) => (Gained, &gains.who),
+            Some(ast::Trigger::LosesLife(loses)) => (Lost, &loses.who),
+            _ => return false,
+        };
+        change.scope == ast::AmountVariantLifeChangeScope::Contextual
+            && (change.change, change.who.as_ref()) == (changed.0, Some(changed.1))
+            && matches!(**changed.1, ast::PlayerRef::You(_))
     }
 
     /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same
