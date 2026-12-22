@@ -259,6 +259,11 @@ fn payment_advice_pays_what_it_names() {
     ];
     let manabarbs = record!("0f1afedd-c60f-454f-b84a-c8117aec0128");
     let brass = record!("f25351e3-539b-4bbc-b92d-6480acf4d722");
+    let tomb = [
+        confluence,
+        record!("23467047-6dba-4498-b783-1ebc4f74b8c2"),
+        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+    ];
     let vernal = record!("bf30b8ae-0125-4a00-bae8-ac1aa7703a08");
     let reads_power = [
         record!("1d725121-e50c-42f0-9128-56802f07c89e"),
@@ -670,6 +675,13 @@ fn payment_advice_pays_what_it_names() {
             "any; life 0=3; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
             "cast 0",
             "",
+        ),
+        (
+            // The Tomb and a Confluence would cost all 3 life.
+            &tomb[..],
+            "any; life 0=3; 0H Raise the Alarm; 0B Ancient Tomb; 0B Mana Confluence*2",
+            "cast 0",
+            "chk life 0=1",
         ),
     ] {
         let mut g = setup(cards, board);
