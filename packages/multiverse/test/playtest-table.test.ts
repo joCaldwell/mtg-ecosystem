@@ -869,9 +869,9 @@ test("the cards a permanent exiled are ticked from the engine's list, sent only 
   f.zones.exile.push("down");
   assert.deepEqual(labels([]), [leave], "it may have exiled the face-down card, so it isn't said to have exiled nothing");
 
-  const started = JSON.parse(JSON.stringify(boardStart(view.session, {}, choices)));
-  const keep = (dropped: object[] = []) => keepBoard({ session: view.session, started, kept: { board: started, dropped } as never, round: 1, cards: {}, printings: {}, decks: {}, game: "game", newId: () => "new" }).action.frame;
-  assert.equal(keep([{ at: { card: "down" }, kind: "linked_exile", source: "land" }]).objects.ring!.exiled_with, undefined, "one that also exiled a face-down card is asked about again");
+  const start = (removed: string[] = []) => JSON.parse(JSON.stringify(boardStart(view.session, {}, { ...choices, removed: new Set(removed) })));
+  const keep = (dropped: object[] = [], started = start()) => keepBoard({ session: view.session, started, kept: { board: started, dropped } as never, round: 1, cards: {}, printings: {}, decks: {}, game: "game", newId: () => "new" }).action.frame;
+  assert.deepEqual([keep([{ at: { card: "down" }, kind: "linked_exile", source: "land" }]), keep([], start(["x"]))].map((frame) => frame.objects.ring!.exiled_with), [undefined, undefined], "one that also exiled a face-down card, or one left out, is asked about again");
   Object.assign(f, keep());
   assert.deepEqual(sent(NO_CHOICES), [["x", "z"], null], "starting again doesn't ask");
   f.zones.exile = f.zones.exile.filter((id) => id !== "x");

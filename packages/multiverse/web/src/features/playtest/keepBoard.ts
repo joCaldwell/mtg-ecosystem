@@ -250,6 +250,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const oldest = f.zones.battlefield.filter(stays).sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0));
 
   const unlinked = new Set(dropped.flatMap(({ kind, source }) => kind === "linked_exile" && source ? [source] : []));
+  const leftInExile = tops.some(({ id, zone }) => zone === "exile" && !f.objects[id]!.foretold && !f.objects[id]!.on_adventure);
   const inPlay = battlefield.filter((p) => !added(p.handle));
   const onField = new Set([...oldest, ...inPlay.map((p) => idOf(p.handle))]);
   const bearers = new Map<number, string>();
@@ -279,8 +280,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       ...(prepared ? { prepared } : {}), ...(monstrous ? { monstrous } : {}), ...(phased_out ? { phased_out } : {}), ...(goaded.length ? { goaded } : {}),
     });
     if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
-    // One that also exiled a card the board can't link is asked about again.
-    if (exiled_with && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card) && !printedCopy(card)).map(idOf), shown: shownBy({ objects }, id) };
+    // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
+    if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card) && !printedCopy(card)).map(idOf), shown: shownBy({ objects }, id) };
     if (ring_bearer) bearers.set(controller, id);
   }
 

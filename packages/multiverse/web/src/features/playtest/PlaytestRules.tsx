@@ -34,7 +34,9 @@ async function deal(deckId: number, seat: number, round: number): Promise<Deal> 
 
 /** Cards to tick; closing the list with any ticked answers the row. */
 function CardPick({ row, pick, disabled, onFix }: { row: FixRow; pick: NonNullable<FixRow["pick"]>; disabled: boolean; onFix: (fix: Fix) => void }) {
-  const [ticked, setTicked] = useState<string[]>([]);
+  const [picked, setTicked] = useState<string[]>([]);
+  // The list may have changed since: another permanent's answer takes its cards off it.
+  const ticked = picked.filter((id) => pick.cards.some((card) => card.id === id));
   return <MultiSelect compact label={`${row.title}: ${row.reason}`} placeholder={row.ask} disabled={disabled} find={pick.cards.length > LONG_LIST}
     options={pick.cards.map(({ id, name }) => ({ value: id, label: name }))} value={ticked} onChange={setTicked}
     actions={row.fixes.map((fix) => ({ label: fix.label, onSelect: () => onFix(fix) }))} onClose={() => { if (ticked.length) onFix(pick.choose(ticked)); }} />;

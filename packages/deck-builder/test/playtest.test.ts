@@ -138,8 +138,8 @@ test("a rules game's board is taken as one undo step, with the tokens it made; o
   linked.zones.exile.push(a!, b!);
   linked.objects.golem!.exiled_with = { cards: [a!, b!], shown: "" };
   t.act({ type: "board", frame: linked, made: [] });
-  for (const zone of ["hand", "exile"] as const) t.act({ type: "move", ids: [a!], zone });
-  assert.deepEqual(t.view.session.frame.objects.golem!.exiled_with!.cards, [b], "a card that left exile and came back was not exiled by it");
+  const links = (["hand", "exile"] as const).map((zone) => t.act({ type: "move", ids: [a!], zone }).session.frame.objects.golem!.exiled_with?.cards);
+  assert.deepEqual(links, [[b], undefined], "a card that left exile is dropped; one exiled by hand may be anyone's");
   for (let n = 0; n < 3; n++) t.act({ type: "undo" });
   assert.deepEqual(t.act({ type: "undo" }).session.frame, before);
 });

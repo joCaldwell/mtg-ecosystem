@@ -973,6 +973,9 @@ function move(
       // Back in exile it is a new object, which nothing there exiled (CR 400.7).
       for (const { exiled_with } of Object.values(frame.objects)) if (exiled_with) exiled_with.cards = exiled_with.cards.filter((card) => card !== id);
     }
+    // Nobody said what exiled it, so no link is known to be whole. A player foretells their own (CR 702.143a).
+    if (zone === "exile" && source !== "exile" && foretold === undefined)
+      for (const other of Object.values(frame.objects)) delete other.exiled_with;
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
