@@ -12,8 +12,8 @@ use mtg_contracts::{
     ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, TapPick,
-    VisibleEffectKind, VisibleObject, Zone,
+    CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId,
+    TapPick, VisibleEffectKind, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -84,6 +84,8 @@ struct Source<'a> {
     offer: Option<(u32, u32)>,
     handle: &'a ObjectHandle,
     land: bool,
+    /// What kind of creature a live offer says it is; `plan_quote` doesn't.
+    creature: Option<CreaturePayer>,
     taps: bool,
     sacrifices: bool,
     /// CR 106.6, 702.51a, 702.126a: credit only the outer purchase.
@@ -153,6 +155,9 @@ struct Planner<'a> {
     /// Whether sources that do harm come after tap payments, and lands
     /// first among sources that tie.
     careful: bool,
+    /// Whether noncreatures come first, then creatures with mana of their
+    /// own, before what each source pays is compared.
+    by_class: bool,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -646,7 +651,11 @@ impl Planner<'_> {
                         (self.careful && source.harm, source.payer.is_some()),
                         source.cost.is_some(),
                         !ready(index, source),
-                        source.harm,
+                        (
+                            source.harm,
+                            (source.creature.filter(|_| self.by_class))
+                                .map(|creature| creature == CreaturePayer::Other),
+                        ),
                         std::cmp::Reverse(useful),
                         source.tap_other.is_some(),
                         source.flex,
@@ -1883,6 +1892,7 @@ fn plan_quote(
                         handle: &o.handle,
                         amount: amount.clone(),
                         land,
+                        creature: None,
                         taps: ability.taps_source(),
                         sacrifices,
                         stable_after_departure,
@@ -1916,6 +1926,7 @@ fn plan_quote(
                     handle: &o.handle,
                     amount: 1.into(),
                     land,
+                    creature: None,
                     taps: true,
                     sacrifices: false,
                     stable_after_departure: true,
@@ -1960,6 +1971,7 @@ fn plan_quote(
         taps: vec![],
         chosen: vec![],
         careful: false,
+        by_class: false,
     };
     planner
         .plan_cost(cost, &mut Work::default())?

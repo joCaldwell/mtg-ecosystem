@@ -475,6 +475,14 @@ fn payment_advice_pays_what_it_names() {
             "chk tap 2=n; chk tap 3=y",
         ),
         (
+            // On a wide board too. The view lists handles as text, so the
+            // Elves come last.
+            &[rite][..],
+            "any; 0H Grizzly Bears; 0B Cryptolith Rite; 0B Grizzly Bears*7; 0B Llanowar Elves; 0B Grizzly Bears*13",
+            "cast 0",
+            "chk tap 9=y",
+        ),
+        (
             &[record!("e938ee4c-d5df-4d93-bd61-9e518fb1dc30")][..],
             "any; 0H Conclave Tribunal; 0B Grizzly Bears; 0B Llanowar Elves; 0B Plains*4",
             "cast 0",
