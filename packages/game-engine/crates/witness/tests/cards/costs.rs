@@ -163,6 +163,13 @@ fn core_cost_mechanics_table() {
             "life 0=38; life 1=44; tok 0=1; pt T0=3/3",
         ),
         (
+            "CR 800.4i: Tymna's X counts the opponent her attack killed",
+            &[record!("d15642e4-e61c-4d29-af48-de837991245e")],
+            "any; life 1=2; 0B Tymna the Weaver; 0B Grizzly Bears; libs Island*9",
+            "atk 0->2,1->1; to_choice; chk live 1=n; opt y; settle",
+            "life 0=40; hand 0=2",
+        ),
+        (
             "CR 734.1: Cancel after choosing X declines Flameblast Dragon's payment",
             &[FLAMEBLAST_DRAGON],
             "0B Flameblast Dragon; 0B Plains",

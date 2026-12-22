@@ -2194,8 +2194,8 @@ fn decide(
     };
     txn.record_decision(&task, decision)?;
     // CR 603.2h: taking the indicated action spends the turn's allowance
-    // before the action is performed, so the action's own events can't
-    // trigger the ability again.
+    // before the action is performed. A payment has been made by now; a
+    // trigger its own events caused is declined as it resolves.
     if perform
         && matches!(node, Node::Optional { .. } | Node::IfPays { .. })
         && let Some(used) = resolving_action(txn)?
