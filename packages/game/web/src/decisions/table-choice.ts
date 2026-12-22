@@ -306,6 +306,19 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
   });
 }
 
+/** Every candidate at once, for a choice of any number of them, such as what
+ * to proliferate; null where one could not join the rest. */
+export function allTablePicks(request: Decision, pick: TablePick): TableDraft | null {
+  const slots = tableShape(request)?.slots ?? [], all = slots[0]?.allowed ?? [];
+  if (request.reason.reason !== 'resolve_entity_choice' || pick.single || pick.ordered || slots.length !== 1 || slots[0]!.min > 0 || all.length < 2) return null;
+  let draft = emptyTableDraft(request);
+  for (const index of all) {
+    if (!admitsTablePick(request, draft, { index, slot: 0 })) return null;
+    draft = [[...draft[0]!, index]];
+  }
+  return draft;
+}
+
 /** The order slots fill in: those still short of their minimum first, then
  * those with room left, each in slot order. The prompt's "next" slot and a
  * click's placement both follow it, so they never disagree. */

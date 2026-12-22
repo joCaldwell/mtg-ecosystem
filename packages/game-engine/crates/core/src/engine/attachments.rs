@@ -119,32 +119,6 @@ impl RulesTxn {
         current_keywords_with_sources(self, object, sources)
     }
 
-    #[inline]
-    pub(crate) fn has_restriction(
-        &self,
-        object: ObjectId,
-        restriction: CreatureRestriction,
-    ) -> Result<bool, String> {
-        has_restriction(self, object, restriction)
-    }
-
-    #[inline]
-    pub(super) fn creature_restrictions(
-        &self,
-        object: ObjectId,
-    ) -> Result<impl Iterator<Item = CreatureRestriction> + '_, String> {
-        creature_restrictions(self, object)
-    }
-
-    #[inline]
-    pub(super) fn creature_restrictions_with_sources<'a>(
-        &'a self,
-        object: ObjectId,
-        sources: Option<&'a [CardId]>,
-    ) -> Result<impl Iterator<Item = CreatureRestriction> + 'a, String> {
-        creature_restrictions_with_sources(self, object, sources)
-    }
-
     /// A failed layer calculation is an error, never "untargetable".
     #[inline]
     pub(crate) fn targetable_by(
@@ -543,43 +517,6 @@ pub(super) fn current_abilities(
         keywords,
         qualities,
     })
-}
-fn has_restriction(
-    txn: &RulesTxn,
-    object: ObjectId,
-    restriction: CreatureRestriction,
-) -> Result<bool, String> {
-    Ok(txn.creature_restrictions(object)?.any(|r| r == restriction))
-}
-fn creature_restrictions(
-    txn: &RulesTxn,
-    object: ObjectId,
-) -> Result<impl Iterator<Item = CreatureRestriction> + '_, String> {
-    txn.creature_restrictions_with_sources(object, None)
-}
-fn creature_restrictions_with_sources<'a>(
-    txn: &'a RulesTxn,
-    object: ObjectId,
-    sources: Option<&'a [CardId]>,
-) -> Result<impl Iterator<Item = CreatureRestriction> + 'a, String> {
-    use mtg_contracts::kir::CombatRequirement as R;
-    Ok(txn
-        .combat_requirements(object, sources)?
-        .filter_map(|(_, rule)| match rule {
-            R::CantAttack => Some(CreatureRestriction::CantAttack),
-            R::CantBlock => Some(CreatureRestriction::CantBlock),
-            R::CantAttackOrBlock => Some(CreatureRestriction::CantAttackOrBlock),
-            R::CantBeBlocked => Some(CreatureRestriction::CantBeBlocked),
-            R::Designated(_)
-            | R::AttackEachCombat
-            | R::AttackPlayer { .. }
-            | R::CantAttackPlayer { .. }
-            | R::AttackAsThoughNoDefender
-            | R::AssignCombatDamageWithToughness
-            | R::AssignAsThoughUnblocked
-            | R::AdditionalBlocks(_)
-            | R::UnlimitedBlocks => None,
-        }))
 }
 fn targetable_by(txn: &RulesTxn, object: ObjectId, controller: PlayerId) -> Result<bool, String> {
     // CR 702.11b/18a apply only while the ability functions on battlefield.

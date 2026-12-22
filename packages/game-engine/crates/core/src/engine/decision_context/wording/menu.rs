@@ -2,8 +2,8 @@
 //! are menu labels only; an optional question keeps its own words.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Change, ColorsValue, CombatRequirement, FaceChange, PlayAction, PlayerCounterKind,
-    PlayerExpr, PlayerResult, Ref, ReplacedEvent, ZoneExpr,
+    Amount, Change, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays, FaceChange,
+    PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -270,14 +270,31 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 .or_else(|| continuous(changes))
                 .or_else(|| first_change(changes));
         }
-        Verb::RestrictCombat { restriction, .. } => match restriction {
-            CombatRequirement::CantAttack => "Can't attack",
-            CombatRequirement::CantAttackPlayer { .. } => "Can't attack you",
-            CombatRequirement::CantBlock => "Can't block",
-            CombatRequirement::CantAttackOrBlock => "Can't attack or block",
-            CombatRequirement::CantBeBlocked => "Can't be blocked",
-            CombatRequirement::AttackEachCombat => "Must attack",
-            _ => return None,
+        Verb::SetCombatRules { rules, .. } => match CombatRule::restrictions(rules).next() {
+            Some(CreatureRestriction::CantAttack) => "Can't attack",
+            Some(CreatureRestriction::CantBlock) => "Can't block",
+            Some(CreatureRestriction::CantAttackOrBlock) => "Can't attack or block",
+            Some(CreatureRestriction::CantBeBlocked) => "Can't be blocked",
+            None => match rules.first()? {
+                CombatRule::Declare {
+                    act: CombatAct::Attack,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must,
+                } => "Must attack",
+                CombatRule::Declare {
+                    act: CombatAct::Attack,
+                    other:
+                        CombatOther::Defender {
+                            player:
+                                Some(PlayerExpr::Is {
+                                    who: Ref::Controller { .. },
+                                }),
+                            ..
+                        },
+                    says: CombatSays::Cant,
+                } => "Can't attack you",
+                _ => return None,
+            },
         }
         .into(),
         Verb::InstallReplacement { replacement, .. } => match replacement.event {

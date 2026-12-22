@@ -8,6 +8,8 @@ export interface LibraryRow {
   readonly ordered: boolean; readonly first?: string; readonly last?: string; readonly max?: number;
   /** A lone card's move into this row, as a bar action: "Put on bottom". */
   readonly put?: string;
+  /** Every card's move into this row in one step. */
+  readonly all?: string;
 }
 export type LibraryPlacement = Readonly<Record<string, readonly string[]>>;
 
@@ -128,7 +130,7 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     // Scry (CR 701.22) and surveil (CR 701.25) show on the centred stage.
     const verb = dest === BOTTOM ? 'scry' : 'surveil';
     const stage = { title: `${verb[0]!.toUpperCase()}${verb.slice(1)} ${ids.length}` };
-    return { mode: 'arrange', label: `Top ${ids.length} of your library`, stage, rows: [TOP, { ...dest, max: slot.max }], start: { top: [...rest, ...allowed], [dest.id]: [] },
+    return { mode: 'arrange', label: `Top ${ids.length} of your library`, stage, rows: [TOP, { ...dest, max: slot.max, ...(slot.max >= ids.length && !rest.length && { all: `All to the ${dest.id}` }) }], start: { top: [...rest, ...allowed], [dest.id]: [] },
       draft: (p) => [(p[dest.id] ?? []).map(index).sort((a, b) => a - b)],
       progress: (p) => `${p.top?.length ?? 0} top · ${p[dest.id]?.length ?? 0} ${dest.short.toLowerCase()}`,
       staged: (p) => ({ top: [...p.top ?? []], bottom: dest.id === 'bottom' ? [...p.bottom ?? []] : [] }) };
