@@ -486,6 +486,7 @@ fn plan(
         held: BTreeMap::new(),
         holds: false,
         held_back: false,
+        keeps: true,
         plan: vec![],
         flows: vec![],
         taps: tapped.clone(),
