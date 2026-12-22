@@ -4685,7 +4685,7 @@
       "type": "object"
     },
     "Declaration": {
-      "description": "The declaration a `StaticRule::DeclarationLimit` counts.",
+      "description": "CR 508, 509: which creatures a player is declaring.",
       "enum": [
         "attack",
         "block"

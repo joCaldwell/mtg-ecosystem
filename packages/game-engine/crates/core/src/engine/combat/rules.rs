@@ -24,11 +24,7 @@ impl BoundPlayer {
 
 /// CR 508.1b: whether the rule speaks of attacking `defender` or, with
 /// `walker`, a planeswalker they control.
-pub(crate) fn attacked(
-    other: &CombatOther<BoundPlayer>,
-    defender: PlayerId,
-    walker: bool,
-) -> bool {
+pub(crate) fn attacked(other: &CombatOther<BoundPlayer>, defender: PlayerId, walker: bool) -> bool {
     match other {
         CombatOther::Any => true,
         CombatOther::Defender { player, walkers_of } => {
