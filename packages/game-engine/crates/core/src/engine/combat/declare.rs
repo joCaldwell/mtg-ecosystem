@@ -1,8 +1,8 @@
 //! CR 508.1a-d, 509.1a-c, 802.3a, 802.4b: the one reading of the live combat
 //! rules, into the question that is answered and checked.
 use super::*;
-use mtg_contracts::kir::{CombatAct, CombatObstacle, CombatOther, CombatSays};
-use mtg_view::{Declare, DeclareEnd, DeclareLimit, DeclarePair, DeclareRow};
+use mtg_contracts::kir::{CombatAct, CombatObstacle, CombatOther, CombatSays, CombatWanted};
+use mtg_view::{Declare, DeclareEnd, DeclareExactly, DeclareLimit, DeclarePair, DeclareRow};
 
 impl RulesTxn {
     #[cfg(feature = "testkit")]
@@ -42,7 +42,7 @@ pub(crate) struct Ruled<'r, 'a> {
 type Said<'r, 'a> = (
     &'r LiveRules<'a>,
     CombatAct,
-    &'r CombatOther<BoundPlayer>,
+    &'r CombatOther<BoundPlayer, ObjectId>,
     &'r CombatSays,
 );
 
@@ -71,6 +71,15 @@ impl<'r, 'a> Ruled<'r, 'a> {
     /// What the rules on this creature say of it doing `act`.
     fn said(&self, act: CombatAct) -> impl Iterator<Item = Said<'r, 'a>> {
         said(self.rules.iter().copied()).filter(move |(_, of, ..)| *of == act)
+    }
+
+    /// CR 508.1c, 509.1b: how many others must be declared with it.
+    fn company(&self, act: CombatAct) -> u32 {
+        let others = self.said(act).map(|(.., says)| match says {
+            CombatSays::Company { others } => *others,
+            _ => 0,
+        });
+        others.max().unwrap_or(0)
     }
 
     fn banned(&self, act: CombatAct) -> bool {
@@ -145,25 +154,36 @@ fn eligible<'r, 'a>(
     Ok(creatures)
 }
 
+/// CR 509.1b-c: whether a rule on `affected` speaks of the pair it makes with
+/// the creature `counterpart`.
+fn involves(
+    txn: &RulesTxn,
+    live: &LiveRules,
+    affected: ObjectId,
+    other: &CombatOther<BoundPlayer, ObjectId>,
+    counterpart: ObjectId,
+) -> Result<bool, String> {
+    Ok(match other {
+        CombatOther::Any => true,
+        // CR 509.1b: `Recipient` is the creature the rule affects.
+        CombatOther::Creatures { filter, except } => {
+            let holder = live.holder.clone().affecting(affected);
+            txn.holder_matches(filter, holder, counterpart)? != *except
+        }
+        CombatOther::Creature { object } => *object == counterpart,
+        CombatOther::Defender { .. } => false,
+    })
+}
+
 fn block_rules_permit(txn: &RulesTxn, blocker: &Ruled, attacker: &Ruled) -> Result<bool, String> {
     for (affected, act, counterpart) in [
         (attacker, CombatAct::BeBlocked, blocker.object),
         (blocker, CombatAct::Block, attacker.object),
     ] {
         for (live, _, other, says) in affected.said(act) {
-            if *says != CombatSays::Cant {
-                continue;
-            }
-            let forbidden = match other {
-                CombatOther::Creatures { filter, except } => {
-                    // CR 509.1b: `Recipient` is the creature the rule affects.
-                    let holder = live.holder.clone().affecting(affected.object);
-                    txn.holder_matches(filter, holder, counterpart)? != *except
-                }
-                CombatOther::Any => true,
-                CombatOther::Defender { .. } => false,
-            };
-            if forbidden {
+            if *says == CombatSays::Cant
+                && involves(txn, live, affected.object, other, counterpart)?
+            {
                 return Ok(false);
             }
         }
@@ -195,53 +215,58 @@ fn fold(slot: &mut Option<u32>, maximum: u32) {
     *slot = Some(slot.map_or(maximum, |m| m.min(maximum)));
 }
 
-/// CR 508.1c, 509.1b, 802.3a, 802.4b: the limits on one player's
-/// declaration, folded to the smallest: a total, and for attacks a count
-/// of creatures attacking each other living player (not that player's
-/// planeswalkers). A limit naming the declaring player counts nothing. Each
-/// affects every creature (`kir::validate_combat_rule`).
-fn limits(
-    live: &[LiveRules],
+/// CR 508.1c-d, 509.1b, 802.3a, 802.4b: the limits on one player's
+/// declaration and the requirements of it as a whole, those on the same
+/// candidates as one. Attacks at each other living player the rule names,
+/// and at the planeswalkers it names of theirs, are counted apart. A rule
+/// naming the declaring player counts nothing. `said` is of any creature
+/// the player could declare, as each affects all or none of them
+/// (`kir::validate_combat_rule`).
+fn limits<'r, 'a: 'r>(
+    txn: &RulesTxn,
+    said: impl Iterator<Item = Said<'r, 'a>>,
     player: PlayerId,
-    act: CombatAct,
     candidates: &[Candidate<Rules>],
-) -> Vec<DeclareLimit> {
-    let mut total = None;
-    let mut attacking = BTreeMap::new();
-    for (_, of, other, says) in said(live) {
-        let CombatSays::Together { most } = says else {
+) -> Result<Vec<DeclareLimit>, String> {
+    let mut limits = BTreeMap::<Option<Vec<u32>>, (Option<u32>, u32)>::new();
+    for (_, _, other, says) in said {
+        let CombatSays::Together { most, wanted } = says else {
             continue;
         };
-        if of != act {
-            continue;
-        }
+        let mut counted = vec![];
         if *other == CombatOther::Any {
-            fold(&mut total, *most);
-            continue;
-        }
-        for (index, candidate) in (0..).zip(candidates) {
-            if let Candidate::Player { player: defender } = candidate
-                && *defender != player
-                && attacked(other, *defender, false)
-            {
-                fold(attacking.entry(index).or_default(), *most);
+            counted.push(None);
+        } else {
+            let mut each = BTreeMap::<PlayerId, Vec<u32>>::new();
+            for (index, candidate) in (0..).zip(candidates) {
+                // A creature able to attack is a candidate as well.
+                let (defender, walker) = match candidate {
+                    Candidate::Player { player } => (*player, false),
+                    Candidate::Object { object } => (txn.current(*object)?.controller, true),
+                    _ => continue,
+                };
+                if defender != player && attacked(other, defender, walker) {
+                    each.entry(defender).or_default().push(index);
+                }
             }
+            counted.extend(each.into_values().map(Some));
+        }
+        for at in counted {
+            let (greatest, wants) = limits.entry(at).or_default();
+            if let Some(most) = most {
+                fold(greatest, *most);
+            }
+            *wants += u32::from(*wanted);
         }
     }
-    let limit = |candidates, most| DeclareLimit {
-        candidates,
-        most,
-        wants: 0,
-    };
-    let total = total.map(|most| limit(None, Some(most)));
-    total
-        .into_iter()
-        .chain(
-            attacking
-                .into_iter()
-                .map(|(index, most)| limit(Some(vec![index]), most)),
-        )
-        .collect()
+    let limits = limits.into_iter();
+    Ok(limits
+        .map(|(candidates, (most, wants))| DeclareLimit {
+            candidates,
+            most,
+            wants,
+        })
+        .collect())
 }
 
 /// The declaration question for `player`.
@@ -260,20 +285,17 @@ pub(super) fn request(
         limits: vec![],
         default: None,
     };
-    let (reason, act) = match act {
+    let reason = match act {
         Declaration::Attack => {
             attacks(txn, player, &live, &mut candidates, &mut problem)?;
-            (Reason::Attackers, CombatAct::Attack)
+            Reason::Attackers
         }
         Declaration::Block => {
             blocks(txn, player, &live, &mut candidates, &mut problem)?;
-            (Reason::Blockers, CombatAct::Block)
+            Reason::Blockers
         }
     };
-    problem.limits = limits(&live, player, act, &candidates);
-    if problem.limits.is_empty() {
-        offer_best_attacks(&mut problem);
-    }
+    offer_best_attacks(&mut problem);
     let mut decision = txn.decision(player, reason, candidates, Shape::Declare(problem));
     // The default is chosen from the published order, so it shows nothing
     // the order itself hides.
@@ -328,7 +350,7 @@ fn attacks(
         .map(|c| Ok((txn.object_handle_id(player, c.object)?, c)))
         .collect::<Result<Vec<_>, String>>()?;
     subjects.sort_by_key(|(handle, _)| *handle);
-    for (row, (_, creature)) in (0..).zip(subjects) {
+    for (row, (_, creature)) in (0..).zip(&subjects) {
         let object = creature.object;
         let subject = candidate_index(candidates, Candidate::Object { object });
         let said: Vec<_> = creature.said(CombatAct::Attack).collect();
@@ -355,7 +377,7 @@ fn attacks(
         });
         let (anyone, directed): (Vec<_>, Vec<_>) = said
             .iter()
-            .filter(|(.., says)| **says == CombatSays::Must)
+            .filter(|(.., says)| matches!(says, CombatSays::Must { .. }))
             .map(|(_, _, other, _)| (*other).clone())
             .chain(goads)
             .partition(|other| *other == CombatOther::Any);
@@ -384,8 +406,11 @@ fn attacks(
             allowed,
             most: 1,
             wants,
-            others: 0,
+            others: creature.company(CombatAct::Attack),
         });
+    }
+    if let Some((_, creature)) = subjects.first() {
+        problem.limits = limits(txn, creature.said(CombatAct::Attack), player, candidates)?;
     }
     Ok(())
 }
@@ -393,7 +418,8 @@ fn attacks(
 /// CR 508.1d: when each creature stands alone, one with a free attack is
 /// never legal at a defender that obeys fewer requirements.
 fn offer_best_attacks(problem: &mut Declare) {
-    if problem.act != Declaration::Attack || problem.pairs.iter().all(|p| p.wants == 0) {
+    let joint = !problem.limits.is_empty() || problem.rows.iter().any(|r| r.others > 0);
+    if joint || problem.act != Declaration::Attack || problem.pairs.iter().all(|p| p.wants == 0) {
         return;
     }
     let mut best = vec![0; problem.rows.len()];
@@ -435,30 +461,33 @@ fn blocks(
         .filter(|attack| attack.defender == player)
         .map(|attack| Ruled::read(txn, live, attack.attacker))
         .collect::<Result<_, _>>()?;
-    for (row, creature) in (0..).zip(eligible(txn, live, player, false)?) {
+    let blockers = eligible(txn, live, player, false)?;
+    for (row, creature) in (0..).zip(&blockers) {
         let object = creature.object;
         let subject = candidate_index(candidates, Candidate::Object { object });
         let mut allowed = vec![];
-        for attacker in &attackers {
-            if txn.can_block(&creature, attacker)? {
-                allowed.push(candidate_index(
-                    candidates,
-                    Candidate::Object {
-                        object: attacker.object,
-                    },
-                ));
-            }
-        }
         // CR 509.1c-d: a creature blocking several attackers pays once.
-        if txn.charged(object, &[None])? == [true] {
-            problem
-                .pairs
-                .extend(allowed.iter().map(|&candidate| DeclarePair {
+        let charge = u32::from(txn.charged(object, &[None])? == [true]);
+        for attacker in &attackers {
+            if !txn.can_block(creature, attacker)? {
+                continue;
+            }
+            let candidate = candidate_index(
+                candidates,
+                Candidate::Object {
+                    object: attacker.object,
+                },
+            );
+            allowed.push(candidate);
+            let wants = pair_wants(txn, creature, attacker)?;
+            if wants > 0 || charge > 0 {
+                problem.pairs.push(DeclarePair {
                     row,
                     candidate,
-                    wants: 0,
-                    charge: 1,
-                }));
+                    wants,
+                    charge,
+                });
+            }
         }
         // CR 509.1a: additional allowances stack, and unlimited capacity
         // overrides the default and every additive allowance.
@@ -469,13 +498,23 @@ fn blocks(
                 _ => 0,
             });
         let capacity = extra.fold(1u32, u32::saturating_add);
+        // CR 509.1c: "blocks if able" is obeyed by any block.
+        let wants = creature
+            .said(CombatAct::Block)
+            .filter(|(_, _, other, says)| {
+                matches!(says, CombatSays::Must { .. }) && **other == CombatOther::Any
+            })
+            .count() as u32;
         problem.rows.push(DeclareRow {
             subject,
             most: capacity.min(allowed.len().max(1) as u32),
             allowed,
-            wants: 0,
-            others: 0,
+            wants,
+            others: creature.company(CombatAct::Block),
         });
+    }
+    if let Some(creature) = blockers.first() {
+        problem.limits = limits(txn, creature.said(CombatAct::Block), player, candidates)?;
     }
     // CR 509.1b, 702.111b: a nonempty block of an attacker uses between its
     // least and greatest blocker counts.
@@ -487,15 +526,52 @@ fn blocks(
             continue;
         };
         let (least, most) = blocker_count_bounds(txn, &attacker)?;
-        if least > 1 || most.is_some() {
+        // CR 509.1c: "must be blocked if able", and by exactly so many.
+        let mut wants = 0;
+        let mut exactly = BTreeMap::<u32, u32>::new();
+        for (.., says) in attacker.said(CombatAct::BeBlocked) {
+            match says {
+                CombatSays::Must {
+                    wanted: CombatWanted::One,
+                } => wants += 1,
+                CombatSays::Must {
+                    wanted: CombatWanted::Exactly { creatures },
+                } => *exactly.entry(*creatures).or_default() += 1,
+                _ => {}
+            }
+        }
+        if least > 1 || most.is_some() || wants > 0 || !exactly.is_empty() {
             problem.ends.push(DeclareEnd {
                 candidate: candidate as u32,
                 least,
                 most,
-                wants: 0,
-                exactly: vec![],
+                wants,
+                exactly: exactly
+                    .into_iter()
+                    .map(|(count, wants)| DeclareExactly { count, wants })
+                    .collect(),
             });
         }
     }
     Ok(())
+}
+
+/// CR 509.1c: how many requirements `blocker` obeys by blocking `attacker`:
+/// its own to block that creature, and the attacker's that each creature
+/// able to block it does.
+fn pair_wants(txn: &RulesTxn, blocker: &Ruled, attacker: &Ruled) -> Result<u32, String> {
+    let mut wants = 0;
+    for (.., other, says) in blocker.said(CombatAct::Block) {
+        let named = matches!(other, CombatOther::Creature { object } if *object == attacker.object);
+        wants += u32::from(named && matches!(says, CombatSays::Must { .. }));
+    }
+    let every = CombatSays::Must {
+        wanted: CombatWanted::Every,
+    };
+    for (live, _, other, says) in attacker.said(CombatAct::BeBlocked) {
+        if *says == every && involves(txn, live, attacker.object, other, blocker.object)? {
+            wants += 1;
+        }
+    }
+    Ok(wants)
 }

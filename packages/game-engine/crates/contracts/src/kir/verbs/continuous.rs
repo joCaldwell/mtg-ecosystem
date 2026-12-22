@@ -14,22 +14,20 @@ pub enum CombatScope<T> {
 
 impl<T> CombatScope<T> {
     /// CR 611.2a, 514.2, 800.4m: the durations a resolving combat
-    /// restriction is admitted with. A named object's restriction lasts until
-    /// cleanup or until its controller's next turn begins (detain, CR
-    /// 701.35a), or for as long as that object has counters (CR 611.2b); a
-    /// class lasts until cleanup. The checker, the stored-effect invariant
-    /// and restore read this one predicate.
+    /// restriction is admitted with: until combat ends, until cleanup or
+    /// until its controller's next turn begins (detain, CR 701.35a), and for
+    /// a named object also for as long as that object has counters (CR
+    /// 611.2b). The checker, the stored-effect invariant and restore read
+    /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
-        match self {
-            Self::Target { .. } => match until {
-                Until::EndOfTurn | Until::ControllerNextTurn => true,
-                Until::AsLongAs { cond } => cond.reads_recipient_counters(),
-                Until::EndOfCombat
-                | Until::EndOfControllerNextTurn
-                | Until::ControllerNextStep { .. }
-                | Until::Indefinite => false,
-            },
-            Self::Matching { .. } => *until == Until::EndOfTurn,
+        match until {
+            Until::EndOfCombat | Until::EndOfTurn | Until::ControllerNextTurn => true,
+            Until::AsLongAs { cond } => {
+                matches!(self, Self::Target { .. }) && cond.reads_recipient_counters()
+            }
+            Until::EndOfControllerNextTurn
+            | Until::ControllerNextStep { .. }
+            | Until::Indefinite => false,
         }
     }
 }

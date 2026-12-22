@@ -2,7 +2,8 @@
 //! the legal target incarnation or the current members of a stated class.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{CombatRule, CombatScope as Scope, PlayerExpr, SetExpr, Until};
+use crate::engine::combat::BoundPlayer;
+use mtg_contracts::kir::{CombatRule, CombatScope as Scope, SetExpr, Until};
 
 impl RulesTxn {
     /// The stored effects one resolving `SetCombatRules` creates: none,
@@ -38,24 +39,37 @@ fn combat_rule_kinds(
     affects: &Scope<SetExpr>,
     rules: &[CombatRule],
 ) -> Result<Vec<ResolvedEffectKind>, String> {
-    let bound = |rule: &CombatRule| {
-        rule.bind(|player| {
-            let player = match player {
-                PlayerExpr::Is {
-                    who: Ref::BoundVar { id },
-                } => {
-                    super::super::control::bound_player(task.ok_or("missing player action")?, *id)?
-                }
-                // CR 109.5: "you" is the effect's own controller.
-                PlayerExpr::Is {
-                    who: Ref::Controller { .. },
-                } => txn.entry(frame.stack_id)?.controller,
-                _ => return Err("unaudited combat rule player".to_owned()),
-            };
-            Ok(combat::BoundPlayer::Is(player))
-        })
-    };
-    let rules: Vec<_> = rules.iter().map(bound).collect::<Result<_, _>>()?;
+    // CR 608.2b, 608.2h: a rule about a player or permanent that is gone, or
+    // was an illegal target, says nothing.
+    let mut live = vec![];
+    for rule in rules {
+        let bound = rule.bind(
+            |player| {
+                BoundPlayer::bind(player, |one| {
+                    match super::super::control::denoted_players_in_frame(txn, frame, task, one)
+                        .map_err(Some)?
+                    {
+                        Resolved::Present(players) => match players.as_slice() {
+                            [player] => Ok(*player),
+                            [] => Err(None),
+                            _ => Err(Some("one player expected in a combat rule".to_owned())),
+                        },
+                        Resolved::Absent(_) => Err(None),
+                    }
+                })
+            },
+            |object| rule_object(txn, frame, object).map_err(Some)?.ok_or(None),
+        );
+        match bound {
+            Ok(rule) => live.push(rule),
+            Err(None) => {}
+            Err(Some(error)) => return Err(error),
+        }
+    }
+    let rules = live;
+    if rules.is_empty() {
+        return Ok(vec![]);
+    }
     let kind = |affects| ResolvedEffectKind::Combat {
         affects,
         rules: rules.clone(),
@@ -116,41 +130,45 @@ fn combat_rule_kinds(
         }
         Scope::Target { .. } => return Err("unaudited combat prohibition target".into()),
     };
+    Ok(rule_object(txn, frame, object)?
+        .map(|target| kind(Scope::Target { target }))
+        .into_iter()
+        .collect())
+}
+
+/// CR 611.2c, 400.7: the one permanent an instruction names, while that
+/// incarnation remains on the battlefield. It is fixed now; whether it is a
+/// creature is read when it would attack or block (CR 508.1a, 509.1a).
+fn rule_object(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    object: &Ref,
+) -> Result<Option<ObjectId>, String> {
+    let entry = txn.entry(frame.stack_id)?;
     let object = match object {
+        // CR 608.2b: the saved legality is the printed filter's recheck as
+        // resolution starts.
         Ref::Target { slot } => {
             let slot = *slot as usize;
             if frame.legal_targets.get(slot) != Some(&true) {
-                return Ok(vec![]);
+                return Ok(None);
             }
-            // CR 608.2b, 400.7: the saved legality is the printed filter's
-            // recheck as resolution starts; the bound incarnation must still
-            // be on the battlefield. Whether it is a creature is read when
-            // it would attack or block (CR 611.2c, 508.1a, 509.1a).
-            *txn.bound_object_target(txn.entry(frame.stack_id)?, slot)
-                .ok_or("missing combat prohibition target")?
+            Some(
+                *txn.bound_object_target(entry, slot)
+                    .ok_or("missing combat rule target")?,
+            )
         }
-        // CR 611.2c, 400.7: the ability's own source, while that
-        // incarnation remains on the battlefield. The affected object is
-        // fixed now; the rule asks it to be a creature only when it would
-        // attack or block (CR 508.1a, 509.1a), not when the effect begins.
-        Ref::Source => txn.entry(frame.stack_id)?.source_id()?,
-        // CR 301.5f, 303.4m, 608.2h: the host the source is attached
-        // to, or was attached to when it left; nothing when that host
-        // is no longer the same battlefield object (CR 400.7). As for
-        // the source, CR 611.2c fixes the host whether or not it is a
-        // creature now.
-        Ref::AttachedTo => match txn.source_host(txn.entry(frame.stack_id)?)? {
-            Some(object) => object,
-            None => return Ok(vec![]),
-        },
-        _ => return Err("unaudited combat prohibition target".into()),
+        Ref::Source => Some(entry.source_id()?),
+        // CR 301.5f, 303.4m, 608.2h: the host the source is attached to, or
+        // was attached to when it left.
+        Ref::AttachedTo => txn.source_host(entry)?,
+        // CR 603.2: the permanent the trigger's event names.
+        Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role)?,
+        _ => return Err("unaudited combat rule object".into()),
     };
-    Ok(if txn.is_battlefield_object(object) {
-        vec![kind(Scope::Target { target: object })]
-    } else {
-        vec![]
-    })
+    Ok(object.filter(|object| txn.is_battlefield_object(*object)))
 }
+
 fn kernel_set_combat_rules(
     txn: &mut RulesTxn,
     frame: Resolving,

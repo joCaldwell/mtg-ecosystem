@@ -60,16 +60,17 @@ pub enum Declaration {
 }
 
 /// CR 508.1c-j, 509.1b-g, 510.1a-c: one thing a printed rule or a resolved
-/// effect says about the creatures it affects in combat. `P` names a player:
-/// a [`PlayerExpr`] as printed, a bound player once it is read in play.
+/// effect says about the creatures it affects in combat. `P` names a player
+/// and `O` a permanent: a [`PlayerExpr`] and a [`Ref`] as printed, a bound
+/// player and an exact object once the rule is read in play.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "combat", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CombatRule<P = PlayerExpr> {
+pub enum CombatRule<P = PlayerExpr, O = Ref> {
     /// What an affected creature does with `other` as creatures are declared.
     Declare {
         act: CombatAct,
-        other: CombatOther<P>,
+        other: CombatOther<P, O>,
         says: CombatSays,
     },
     /// How an affected creature assigns its combat damage.
@@ -89,7 +90,7 @@ pub enum CombatAct {
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CombatOther<P = PlayerExpr> {
+pub enum CombatOther<P = PlayerExpr, O = Ref> {
     Any,
     /// CR 508.1b: the player attacked is one of `player`, or the
     /// planeswalker attacked is controlled by one of `walkers_of`.
@@ -105,6 +106,25 @@ pub enum CombatOther<P = PlayerExpr> {
         filter: Pred,
         except: bool,
     },
+    /// CR 509.1b-c: the creature blocked or blocking is this one.
+    Creature {
+        object: O,
+    },
+}
+
+/// How many creatures a requirement asks for.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "wanted", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CombatWanted {
+    /// CR 508.1d, 509.1c: the affected creature does so if able; for being
+    /// blocked, at least one creature blocks it.
+    One,
+    /// CR 509.1c: each creature able to block it does so, one requirement
+    /// for each of them.
+    Every,
+    /// CR 509.1c: exactly this many creatures block it.
+    Exactly { creatures: u32 },
 }
 
 #[mtg_de::via_value(crate)]
@@ -113,8 +133,11 @@ pub enum CombatOther<P = PlayerExpr> {
 pub enum CombatSays {
     /// CR 508.1c, 509.1b.
     Cant,
-    /// CR 508.1d: it does so if able.
-    Must,
+    /// CR 508.1d, 509.1c: it does so if able.
+    Must { wanted: CombatWanted },
+    /// CR 508.1c, 509.1b: it does so only if at least `others` other
+    /// creatures are declared with it.
+    Company { others: u32 },
     /// CR 509.1b: a nonempty block of the affected attacker uses at least
     /// `least` and at most `most` creatures.
     Count {
@@ -131,9 +154,16 @@ pub enum CombatSays {
     /// CR 609.4: it can do so as though `obstacle` were absent. No other
     /// restriction is lifted.
     Despite { obstacle: CombatObstacle },
-    /// CR 508.1c, 509.1b, 802.3a, 802.4b: at most `most` of the affected
-    /// creatures do so in one player's declaration, each counted once.
-    Together { most: u32 },
+    /// CR 508.1c-d, 509.1b-c, 802.3a, 802.4b: a limit on, or a requirement
+    /// of, one player's declaration as a whole, each affected creature
+    /// counted once: at most `most` of them do so; with `wanted`, at least
+    /// one does so if able.
+    Together {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wanted: bool,
+    },
     /// CR 508.1h-j, 509.1d-f: its controller pays this once for each
     /// affected creature that does so. The multiplier is read at lock.
     Price {
@@ -161,7 +191,7 @@ pub enum DamageAssignment {
     AsThoughUnblocked,
 }
 
-impl<P> CombatOther<P> {
+impl<P, O> CombatOther<P, O> {
     pub fn player(player: P) -> Self {
         Self::Defender {
             player: Some(player),
@@ -169,7 +199,11 @@ impl<P> CombatOther<P> {
         }
     }
 
-    fn bind<Q, E>(&self, mut player: impl FnMut(&P) -> Result<Q, E>) -> Result<CombatOther<Q>, E> {
+    fn bind<Q, N, E>(
+        &self,
+        mut player: impl FnMut(&P) -> Result<Q, E>,
+        mut object: impl FnMut(&O) -> Result<N, E>,
+    ) -> Result<CombatOther<Q, N>, E> {
         Ok(match self {
             Self::Any => CombatOther::Any,
             Self::Defender {
@@ -183,11 +217,14 @@ impl<P> CombatOther<P> {
                 filter: filter.clone(),
                 except: *except,
             },
+            Self::Creature { object: creature } => CombatOther::Creature {
+                object: object(creature)?,
+            },
         })
     }
 }
 
-impl<P> CombatRule<P> {
+impl<P, O> CombatRule<P, O> {
     /// A rule about the act whoever else takes part in it.
     pub fn any(act: CombatAct, says: CombatSays) -> Self {
         Self::Declare {
@@ -201,12 +238,27 @@ impl<P> CombatRule<P> {
         Self::any(act, CombatSays::Cant)
     }
 
-    /// The same rule with each player it names bound by `player`.
-    pub fn bind<Q, E>(&self, player: impl FnMut(&P) -> Result<Q, E>) -> Result<CombatRule<Q>, E> {
+    /// CR 508.1d, 509.1c: an affected creature does so if able.
+    pub fn must(act: CombatAct, other: CombatOther<P, O>) -> Self {
+        Self::Declare {
+            act,
+            other,
+            says: CombatSays::Must {
+                wanted: CombatWanted::One,
+            },
+        }
+    }
+
+    /// The same rule with each player and object it names bound.
+    pub fn bind<Q, N, E>(
+        &self,
+        player: impl FnMut(&P) -> Result<Q, E>,
+        object: impl FnMut(&O) -> Result<N, E>,
+    ) -> Result<CombatRule<Q, N>, E> {
         Ok(match self {
             Self::Declare { act, other, says } => CombatRule::Declare {
                 act: *act,
-                other: other.bind(player)?,
+                other: other.bind(player, object)?,
                 says: says.clone(),
             },
             Self::Assign { damage } => CombatRule::Assign { damage: *damage },
@@ -223,6 +275,28 @@ impl<P> CombatRule<P> {
             _ => [None, None],
         };
         named.into_iter().flatten()
+    }
+
+    /// Whether the rule speaks of one player's declaration as a whole.
+    pub fn together(&self) -> bool {
+        matches!(
+            self,
+            Self::Declare {
+                says: CombatSays::Together { .. },
+                ..
+            }
+        )
+    }
+
+    /// The other creature the rule names.
+    pub fn object(&self) -> Option<&O> {
+        match self {
+            Self::Declare {
+                other: CombatOther::Creature { object },
+                ..
+            } => Some(object),
+            _ => None,
+        }
     }
 
     /// The act the rule forbids outright, whoever else takes part in it.
@@ -255,15 +329,16 @@ impl<P> CombatRule<P> {
 
 impl CombatRule {
     /// The combinations play reads, for printed rules and resolving effects
-    /// alike. `player` says whether the reader binds a player and `linked`
-    /// whether it binds a filter's operands.
+    /// alike. `player` and `object` say whether the reader binds a player or
+    /// a permanent, and `linked` whether it binds a filter's operands.
     pub(in crate::kir) fn valid(
         &self,
         player: impl Fn(&PlayerExpr) -> bool,
+        object: impl Fn(&Ref) -> bool,
         linked: impl Fn(&Pred) -> bool,
     ) -> bool {
         use CombatAct::{Attack, BeBlocked, Block};
-        use CombatOther::{Any, Creatures, Defender};
+        use CombatOther::{Any, Creature, Creatures, Defender};
         let Self::Declare { act, other, says } = self else {
             return true;
         };
@@ -277,6 +352,7 @@ impl CombatRule {
             Creatures { filter, .. } => {
                 *act != Attack && block_filter_valid(filter) && linked(filter)
             }
+            Creature { object: creature } => *act != Attack && object(creature),
         };
         let to_player = matches!(
             other,
@@ -288,7 +364,24 @@ impl CombatRule {
         other_valid
             && match says {
                 CombatSays::Cant => true,
-                CombatSays::Must => *act == Attack && to_player,
+                // CR 509.1c: one named attacker, never one of a class: a
+                // blocker's own count is met by any of its pairs.
+                CombatSays::Must {
+                    wanted: CombatWanted::One,
+                } => match act {
+                    Attack => to_player,
+                    Block => matches!(other, Any | Creature { .. }),
+                    BeBlocked => *other == Any,
+                },
+                CombatSays::Must {
+                    wanted: CombatWanted::Every,
+                } => *act == BeBlocked && matches!(other, Any | Creatures { .. }),
+                CombatSays::Must {
+                    wanted: CombatWanted::Exactly { creatures },
+                } => *act == BeBlocked && *other == Any && *creatures >= 1,
+                CombatSays::Company { others } => {
+                    *act != BeBlocked && *other == Any && *others >= 1
+                }
                 CombatSays::Count { least, most } => {
                     *act == BeBlocked
                         && *other == Any
@@ -302,7 +395,12 @@ impl CombatRule {
                 CombatSays::Despite {
                     obstacle: CombatObstacle::Defender,
                 } => *act == Attack && *other == Any,
-                CombatSays::Together { most } => *act != BeBlocked && to_player && *most >= 1,
+                CombatSays::Together { most, wanted } => {
+                    *act != BeBlocked
+                        && matches!(other, Any | Defender { .. })
+                        && (most.is_some() || *wanted)
+                        && most.is_none_or(|n| n >= 1)
+                }
                 CombatSays::Price {
                     mana,
                     hybrid_mana,
@@ -336,12 +434,34 @@ impl Scope {
     /// CR 508.1a, 509.1a: every creature that could be declared.
     pub fn every_creature() -> Self {
         Self::Matching {
-            filter: Pred(vec![Atom::Type {
-                kind: CardKind::Creature,
-            }]),
+            filter: Pred::creature(),
             zone: ZoneExpr::Battlefield,
             member: None,
         }
+    }
+
+    /// CR 508.1a, 509.1a: whether the scope takes in either every creature
+    /// a player could declare or none of them.
+    fn whole_declaration(&self) -> bool {
+        matches!(self, Self::Matching { filter, zone: ZoneExpr::Battlefield, member: None }
+            if filter.whole_declaration())
+    }
+}
+
+impl Pred {
+    /// "A creature", with no other quality.
+    pub fn creature() -> Self {
+        Self(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }])
+    }
+
+    pub(in crate::kir) fn whole_declaration(&self) -> bool {
+        self.only_creatures()
+            && self
+                .0
+                .iter()
+                .all(|atom| matches!(atom, Atom::Type { .. } | Atom::ControlledBy { .. }))
     }
 }
 
@@ -400,14 +520,9 @@ pub(super) fn validate_combat_rule(
                 && rules.iter().all(|rule| {
                     rule.valid(
                         |player| *player == PlayerExpr::static_controller(),
+                        |_| false,
                         |filter| choice_predicate_linked(filter, definition),
-                    ) && (!matches!(
-                        rule,
-                        CombatRule::Declare {
-                            says: CombatSays::Together { .. },
-                            ..
-                        }
-                    ) || *affects == Scope::every_creature())
+                    ) && (!rule.together() || affects.whole_declaration())
                 })
         }
         // CR 502.3: read at the step, outside the layers, so a

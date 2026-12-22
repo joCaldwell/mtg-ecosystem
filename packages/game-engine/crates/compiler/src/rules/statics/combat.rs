@@ -1,6 +1,31 @@
 //! Combat rules, block restrictions, declaration limits and costs (CR 508, 509).
 use super::*;
-use kir::{CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, DamageAssignment};
+use kir::{CombatAct, CombatOther, CombatRule, CombatSays, DamageAssignment};
+
+/// CR 109.5: a static ability names no player but its controller, and no
+/// other creature.
+struct Static;
+
+impl Named for Static {
+    fn gap(&self, detail: &str) -> Failure {
+        gap(&format!("combat-rule:{detail}"))
+    }
+
+    fn you(&self) -> PlayerExpr {
+        PlayerExpr::static_controller()
+    }
+
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        player(who)
+            .ok()
+            .filter(|who| *who == self.you())
+            .ok_or_else(|| self.gap("defender"))
+    }
+
+    fn creature(&mut self, what: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
+        Err(self.gap(&format!("creature:{}", variant(what))))
+    }
+}
 
 /// CR 609.4a, 702.122a.
 pub(super) fn cost_contribution(
@@ -27,22 +52,6 @@ pub(super) fn cost_contribution(
         _ => return Err(gap("crew-contribution:value")),
     };
     Ok(kir::CostContribution { abilities, value })
-}
-
-/// CR 508.1c, 509.1b: what a creature that "can't ..." is forbidden, when
-/// it is a combat action.
-pub(crate) fn banned(action: &ast::CantAction) -> Option<Vec<CombatRule>> {
-    use ast::CantAction as A;
-    Some(match action {
-        A::Attack => vec![CombatRule::cant(CombatAct::Attack)],
-        A::Block => vec![CombatRule::cant(CombatAct::Block)],
-        A::AttackOrBlock => vec![
-            CombatRule::cant(CombatAct::Attack),
-            CombatRule::cant(CombatAct::Block),
-        ],
-        A::BeBlocked => vec![CombatRule::cant(CombatAct::BeBlocked)],
-        _ => return None,
-    })
 }
 
 pub(super) fn prohibition(action: &ast::CantAction) -> Result<Vec<CombatRule>, Failure> {
@@ -138,52 +147,11 @@ pub(super) fn combat_rule(
     value: &ast::CombatRule,
 ) -> Result<StaticAbility, Failure> {
     use ast::CombatRule as C;
-    let (says, condition) = match value {
-        C::AttackRequirement(x)
-            if x.frequency == ast::CombatRuleAttackRequirementFrequency::EachCombat
-                && x.defender.is_none()
-                && x.when_attacking.is_none() =>
-        {
-            (
-                CombatRule::any(CombatAct::Attack, CombatSays::Must),
-                qualified_condition(x.condition.as_deref(), x.condition_kind)?,
-            )
-        }
-        C::BlockCapacity(x) => {
-            use ast::CombatRuleBlockCapacityCapacity as Capacity;
-            let creatures = match x.capacity.as_ref() {
-                Capacity::Additional(extra) => {
-                    let count = u32::try_from(fixed_value(&extra.additional)?)
-                        .ok()
-                        .filter(|count| *count > 0)
-                        .ok_or_else(|| gap("combat-rule:block-capacity:amount"))?;
-                    Some(count)
-                }
-                Capacity::Maximum(maximum)
-                    if matches!(
-                        maximum.maximum.as_ref(),
-                        ast::LandPlayAllowanceAdditional::Unlimited
-                    ) =>
-                {
-                    None
-                }
-                _ => return Err(gap("combat-rule:block-capacity:maximum")),
-            };
-            (
-                CombatRule::any(CombatAct::Block, CombatSays::More { creatures }),
-                qualified_condition(x.condition.as_deref(), x.condition_kind)?,
-            )
-        }
-        C::DamageAssignmentValue(x)
-            if x.value == ast::CombatRuleDamageAssignmentValueValue::Toughness =>
-        {
-            (
-                CombatRule::Assign {
-                    damage: DamageAssignment::WithToughness,
-                },
-                qualified_condition(x.condition.as_deref(), x.condition_kind)?,
-            )
-        }
+    use ast::CombatRuleBlockerFilterMode::Exclude;
+    let (printed, kind) = combat_condition(value);
+    let guard = || qualified_condition(printed, kind);
+    let bounded = printed.is_none() && kind.is_none();
+    match value {
         C::AssignAsUnblocked(x) => {
             // CR 609.4, 510.1: discard the chooser only when the attacker’s
             // controller is the player granted the option.
@@ -206,131 +174,59 @@ pub(super) fn combat_rule(
             if !controller {
                 return Err(gap("combat-rule:assign-as-unblocked:chooser"));
             }
-            return Ok(rule(
-                FunctioningZone::Battlefield,
-                StaticRule::Combat {
-                    affects,
-                    rules: vec![CombatRule::Assign {
-                        damage: DamageAssignment::AsThoughUnblocked,
-                    }],
-                },
-                qualified_condition(x.condition.as_deref(), x.condition_kind)?,
-            ));
+            let damage = DamageAssignment::AsThoughUnblocked;
+            Ok(combat(
+                affects,
+                vec![CombatRule::Assign { damage }],
+                guard()?,
+            ))
         }
-        C::AsThough(x)
-            if x.defenders.is_none() && x.attackers.is_none() && lacks_defender_to_attack(x) =>
+        C::DeclarationCost(x) => Ok(rule(
+            FunctioningZone::Battlefield,
+            declaration_cost(what, x)?,
+            guard()?,
+        )),
+        C::BlockerFilter(x)
+            if bounded
+                && x.mode == Exclude
+                && let Some((filter, condition)) = power_bound(&x.blockers) =>
         {
-            (
-                CombatRule::any(
-                    CombatAct::Attack,
-                    CombatSays::Despite {
-                        obstacle: CombatObstacle::Defender,
-                    },
-                ),
-                qualified_condition(x.condition.as_deref(), x.condition_kind)?,
-            )
+            Ok(only_blocked_by(declaration_scope(what)?, filter, condition))
         }
-        C::BlockerFilter(x) => {
-            if x.mode == ast::CombatRuleBlockerFilterMode::Exclude
-                && x.condition.is_none()
-                && x.condition_kind.is_none()
-                && let Some((filter, condition)) = power_bound(&x.blockers)
-            {
-                return Ok(only_blocked_by(declaration_scope(what)?, filter, condition));
-            }
-            return declaration_rule(what, x.condition.as_deref(), x.condition_kind, || {
-                Ok(cant_pair(
-                    CombatAct::BeBlocked,
-                    declaration_set(&x.blockers)?,
-                    x.mode == ast::CombatRuleBlockerFilterMode::Only,
-                ))
-            });
-        }
-        C::BlockingFilter(x) => {
+        C::BlockingFilter(x)
             if crate::references::names_source(&x.attackers)
-                && let Some(cmp) = source_blocker_power(what, value)
-            {
-                let value = kir::Amount::SignedStatOf {
-                    object: kir::Ref::Recipient,
-                    stat: kir::Stat::Power,
-                };
-                let filter = Pred(vec![Atom::Power { cmp, value }]);
-                return Ok(only_blocked_by(Scope::Source, filter, None));
-            }
-            // "Creatures with power less than this creature's power can't
-            // block creatures you control" restricts those attackers.
-            if x.mode == ast::CombatRuleBlockerFilterMode::Exclude
-                && x.condition.is_none()
-                && x.condition_kind.is_none()
-                && let Some((filter, condition @ Some(_))) = power_bound(what)
-            {
-                let affects = Scope::matching(declaration_set(&x.attackers)?);
-                return Ok(only_blocked_by(affects, filter, condition));
-            }
-            return declaration_rule(what, x.condition.as_deref(), x.condition_kind, || {
-                Ok(cant_pair(
-                    CombatAct::Block,
-                    declaration_set(&x.attackers)?,
-                    x.mode == ast::CombatRuleBlockerFilterMode::Only,
-                ))
-            });
+                && let Some(cmp) = source_blocker_power(what, value) =>
+        {
+            let value = kir::Amount::SignedStatOf {
+                object: kir::Ref::Recipient,
+                stat: kir::Stat::Power,
+            };
+            let filter = Pred(vec![Atom::Power { cmp, value }]);
+            Ok(only_blocked_by(Scope::Source, filter, None))
         }
-        C::BlockerCount(x) => {
-            return declaration_rule(what, x.condition.as_deref(), x.condition_kind, || {
-                let ast::Amount::Fixed(n) = &*x.comparison.value else {
-                    return Err(gap("combat-rule:blocker-count:amount"));
-                };
-                let n =
-                    u32::try_from(n.value).map_err(|_| gap("combat-rule:blocker-count:amount"))?;
-                use ast::CombatRuleBlockerFilterMode as M;
-                use ast::ComparisonOp as O;
-                // "can't be blocked by more than N" and "except by N or more".
-                let (least, most) = match (x.mode, x.comparison.op) {
-                    (M::Exclude, O::Gt) if n >= 1 => (None, Some(n)),
-                    (M::Only, O::Ge) if n >= 2 => (Some(n), None),
-                    _ => return Err(gap("combat-rule:blocker-count:comparison")),
-                };
-                Ok(CombatRule::any(
-                    CombatAct::BeBlocked,
-                    CombatSays::Count { least, most },
-                ))
-            });
+        // "Creatures with power less than this creature's power can't
+        // block creatures you control" restricts those attackers.
+        C::BlockingFilter(x)
+            if bounded
+                && x.mode == Exclude
+                && let Some((filter, condition @ Some(_))) = power_bound(what) =>
+        {
+            let affects = Scope::matching(declaration_set(&Static, &x.attackers)?);
+            Ok(only_blocked_by(affects, filter, condition))
         }
-        C::AttackRestriction(x) => {
-            let other = attack_defenders(&x.defenders)
-                .map_err(|_| gap("combat-rule:attack-restriction:defender"))?;
-            let condition = qualified_condition(x.condition.as_deref(), x.condition_kind)?;
-            return Ok(rule(
-                FunctioningZone::Battlefield,
-                StaticRule::Combat {
-                    affects: declaration_scope(what)?,
-                    rules: vec![CombatRule::Declare {
-                        act: CombatAct::Attack,
-                        other,
-                        says: CombatSays::Cant,
-                    }],
-                },
-                condition,
-            ));
+        value => {
+            let (on, rules) = declared(&mut Static, what, value)?;
+            Ok(combat(declaration_scope(on)?, rules, guard()?))
         }
-        C::DeclarationCost(x) => {
-            let condition = qualified_condition(x.condition.as_deref(), x.condition_kind)?;
-            return Ok(rule(
-                FunctioningZone::Battlefield,
-                declaration_cost(what, x)?,
-                condition,
-            ));
-        }
-        other => return Err(gap(&format!("combat-rule:{}", variant(other)))),
-    };
-    Ok(rule(
+    }
+}
+
+fn combat(affects: Scope, rules: Vec<CombatRule>, condition: Option<Cond>) -> StaticAbility {
+    rule(
         FunctioningZone::Battlefield,
-        StaticRule::Combat {
-            affects: scope(what, false)?,
-            rules: vec![says],
-        },
+        StaticRule::Combat { affects, rules },
         condition,
-    ))
+    )
 }
 
 /// CR 508.1c, 509.1b: "No more than N creatures can attack [you] / block
@@ -340,106 +236,77 @@ pub(super) fn declaration_limit(
     x: &ast::StaticEffectPlayerCombatRule,
 ) -> Result<StaticRule, Failure> {
     use ast::PlayerCombatRule as R;
+    let gap = |detail: &str| gap(&format!("player-combat-rule:{detail}"));
     let maximum = |amount: &ast::Amount| {
         if !matches!(*x.who, ast::PlayerRef::EachPlayer(_)) {
-            return Err(gap("player-combat-rule:who"));
+            return Err(gap("who"));
         }
         let ast::Amount::Fixed(n) = amount else {
-            return Err(gap("player-combat-rule:maximum"));
+            return Err(gap("maximum"));
         };
         u32::try_from(n.value)
             .ok()
             .filter(|n| *n >= 1)
-            .ok_or_else(|| gap("player-combat-rule:maximum"))
+            .ok_or_else(|| gap("maximum"))
     };
-    let (act, most, other) = match &*x.rule {
-        R::AttackLimit(limit) => (
-            CombatAct::Attack,
-            maximum(&limit.maximum)?,
-            match &limit.defenders {
-                None => CombatOther::Any,
-                Some(defenders) => match attack_defenders(defenders) {
-                    Ok(
-                        other @ CombatOther::Defender {
-                            walkers_of: None, ..
-                        },
-                    ) => other,
-                    _ => return Err(gap("player-combat-rule:defenders")),
-                },
-            },
+    let attacked = |defenders: Option<&[ast::CombatDefender]>, counted| match defenders {
+        None => Ok(CombatOther::Any),
+        Some(defenders) => declaration_defenders(&mut Static, defenders, counted)
+            .ok()
+            .filter(|other| !matches!(other, CombatOther::Defender { player: None, .. }))
+            .ok_or_else(|| gap("defenders")),
+    };
+    let mut affects = Scope::every_creature();
+    let (act, other, most, wanted) = match &*x.rule {
+        R::AttackLimit(limit) => {
+            let most = maximum(&limit.maximum)?;
+            let other = attacked(limit.defenders.as_deref(), false)?;
+            if matches!(
+                other,
+                CombatOther::Defender {
+                    walkers_of: Some(_),
+                    ..
+                }
+            ) {
+                return Err(gap("defenders"));
+            }
+            (CombatAct::Attack, other, Some(most), false)
+        }
+        R::BlockLimit(limit) => (
+            CombatAct::Block,
+            CombatOther::Any,
+            Some(maximum(&limit.maximum)?),
+            false,
         ),
-        R::BlockLimit(limit) => (CombatAct::Block, maximum(&limit.maximum)?, CombatOther::Any),
-        R::AttackRequirement(_) => return Err(gap("player-combat-rule:attack-requirement")),
-        R::AttackRestriction(_) => return Err(gap("player-combat-rule:attack-restriction")),
+        // CR 508.1d: "each opponent must attack with at least one creature
+        // each combat if able" asks it of each such player's declaration.
+        R::AttackRequirement(required) => {
+            if required.minimum != 1 {
+                return Err(gap("attack-requirement:minimum"));
+            }
+            let who = player(&x.who).map_err(|_| gap("who"))?;
+            if who != PlayerExpr::EachPlayer {
+                affects = Scope::matching(Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    Atom::ControlledBy { player: who },
+                ]));
+            }
+            let other = attacked(required.defenders.as_deref(), true)?;
+            (CombatAct::Attack, other, None, true)
+        }
+        R::AttackRestriction(_) => return Err(gap("attack-restriction")),
         // "May attack only the next player in the chosen direction": no seat order compiles.
-        R::AttackOnly(_) => return Err(gap("seat-direction")),
+        R::AttackOnly(_) => return Err(super::gap("seat-direction")),
     };
     Ok(StaticRule::Combat {
-        affects: Scope::every_creature(),
+        affects,
         rules: vec![CombatRule::Declare {
             act,
             other,
-            says: CombatSays::Together { most },
+            says: CombatSays::Together { most, wanted },
         }],
-    })
-}
-
-/// CR 508.1b: "you" alone, or "you or planeswalkers you control"; player
-/// and planeswalker defenders are distinct.
-pub(crate) fn attack_defenders(defenders: &[ast::CombatDefender]) -> Result<CombatOther, Failure> {
-    let other = declaration_defenders(defenders, false)?;
-    if matches!(other, CombatOther::Defender { player: None, .. }) {
-        return Err(gap("combat-rule:defender"));
-    }
-    Ok(other)
-}
-
-/// CR 508.1b: a count of creatures attacking "a planeswalker" uses a
-/// singular destination for the same class the restriction names.
-fn declaration_defenders(
-    defenders: &[ast::CombatDefender],
-    counted: bool,
-) -> Result<CombatOther, Failure> {
-    let reject = || gap("combat-rule:defender");
-    let (mut attacked, mut walkers_of) = (None, None);
-    for defender in defenders {
-        match defender {
-            ast::CombatDefender::Player(p)
-                if attacked.is_none() && player(&p.who)? == PlayerExpr::static_controller() =>
-            {
-                attacked = Some(PlayerExpr::static_controller());
-            }
-            ast::CombatDefender::Object(o) if walkers_of.is_none() => {
-                let filter = match &*o.what {
-                    ast::ObjectRef::Each(each) => &each.filter,
-                    ast::ObjectRef::Filter(one)
-                        if counted
-                            && one.up_to.is_none()
-                            && one.random.is_none()
-                            && one.group_constraints.is_none()
-                            && matches!(&*one.count, ast::Amount::Fixed(n) if n.value == 1) =>
-                    {
-                        &one.filter
-                    }
-                    _ => return Err(reject()),
-                };
-                if filter.types.as_deref() != Some(&["planeswalker".to_owned()])
-                    || filter.control != Some(ast::ObjectFilterControl::You)
-                    || present_fields(filter).len() != 2
-                {
-                    return Err(reject());
-                }
-                walkers_of = Some(PlayerExpr::static_controller());
-            }
-            _ => return Err(reject()),
-        }
-    }
-    if defenders.is_empty() {
-        return Err(reject());
-    }
-    Ok(CombatOther::Defender {
-        player: attacked,
-        walkers_of,
     })
 }
 
@@ -469,7 +336,7 @@ pub(crate) fn declaration_cost(
     let (act, other) = match (action, defenders.as_deref()) {
         (Action::Attack, Some(destinations)) => (
             CombatAct::Attack,
-            declaration_defenders(destinations, false)?,
+            declaration_defenders(&mut Static, destinations, false)?,
         ),
         (Action::Block, None) => (CombatAct::Block, CombatOther::Any),
         _ => return Err(gap("combat-rule:declaration-cost:shape")),
@@ -493,7 +360,7 @@ pub(crate) fn declaration_cost(
                     filter.controlled_by.as_deref(),
                     Some(ast::PlayerRef::They(_))
                 )
-                && declaration_defenders(attacking, true)? == other
+                && declaration_defenders(&mut Static, attacking, true)? == other
                 && present_fields(filter).len() == 3
                 && declaration_scope(what)? == Scope::every_creature()
         }
@@ -546,71 +413,20 @@ pub(crate) fn declaration_cost(
 }
 
 fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> StaticAbility {
-    rule(
-        FunctioningZone::Battlefield,
-        StaticRule::Combat {
-            affects,
-            rules: vec![cant_pair(CombatAct::BeBlocked, filter, true)],
-        },
+    combat(
+        affects,
+        vec![cant_pair(CombatAct::BeBlocked, filter, true)],
         condition,
     )
 }
 
-/// CR 509.1b: `act` is forbidden with creatures matching `filter` or, with
-/// `except`, with all others.
-fn cant_pair(act: CombatAct, filter: Pred, except: bool) -> CombatRule {
-    CombatRule::Declare {
-        act,
-        other: CombatOther::Creatures { filter, except },
-        says: CombatSays::Cant,
-    }
-}
-
-/// CR 509.1b, 613.11: block restrictions read the affected creature and its
-/// counterpart at the declaration, after every layer.
-fn declaration_rule(
-    what: &ast::ObjectRef,
-    condition: Option<&ast::Condition>,
-    kind: Option<ast::SentenceConditionKind>,
-    restriction: impl FnOnce() -> Result<CombatRule, Failure>,
-) -> Result<StaticAbility, Failure> {
-    let condition = qualified_condition(condition, kind)?;
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::Combat {
-            affects: declaration_scope(what)?,
-            rules: vec![restriction()?],
-        },
-        condition,
-    ))
-}
-
+/// CR 509.1b, 613.11: a declaration rule reads the affected creatures at
+/// the declaration, after every layer.
 fn declaration_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
     match what {
-        ast::ObjectRef::Each(x) => Ok(Scope::matching(declaration_filter(&x.filter)?)),
-        ast::ObjectRef::All(x) => Ok(Scope::matching(declaration_filter(&x.filter)?)),
+        ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
+            Ok(Scope::matching(declaration_set(&Static, what)?))
+        }
         other => scope(other, false),
     }
-}
-
-/// The creatures a restriction names ("Walls", "creatures with flying").
-fn declaration_set(what: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
-    match what {
-        ast::ObjectRef::Each(x) => declaration_filter(&x.filter),
-        ast::ObjectRef::All(x) => declaration_filter(&x.filter),
-        other => Err(gap(&format!("combat-rule:set:{}", variant(other)))),
-    }
-}
-
-fn declaration_filter(filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
-    lower_declaration_filter(filter).map_err(|e| gap(&format!("scope:{}", e.reason)))
-}
-
-/// CR 609.4, 702.3b: "can attack as though it didn't have defender".
-pub(crate) fn lacks_defender_to_attack(x: &ast::CombatRuleAsThough) -> bool {
-    x.action == ast::CombatRuleAsThoughAction::Attack
-        && matches!(&*x.pretense, ast::CombatPretense::Keyword(p)
-            if p.pretend == ast::CombatPretenseKeywordPretend::LacksKeyword
-                && p.of == ast::CombatPretenseKeywordOf::AffectedCreature
-                && bare_keyword(&p.keyword, "defender"))
 }

@@ -6,7 +6,7 @@ mod declare;
 mod rules;
 pub(crate) use declare::Ruled;
 pub use rules::BoundPlayer;
-pub(crate) use rules::{Asked, LiveRules, RuleSource, attacked};
+pub(crate) use rules::{Asked, LiveRule, LiveRules, RuleSource, attacked};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

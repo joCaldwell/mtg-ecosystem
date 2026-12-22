@@ -5,6 +5,9 @@ use effects::Holder;
 use mtg_contracts::CreatureRestriction;
 use mtg_contracts::kir::{CombatOther, CombatRule, CombatSays, PlayerExpr, Scope, StaticRule};
 
+/// A combat rule as play reads it.
+pub(crate) type LiveRule = CombatRule<BoundPlayer, ObjectId>;
+
 /// CR 109.5, 611.2c: the players a live combat rule names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -14,6 +17,20 @@ pub enum BoundPlayer {
 }
 
 impl BoundPlayer {
+    /// The players `printed` names, given the one player it is said of.
+    pub fn bind<E>(
+        printed: &PlayerExpr,
+        one: impl FnOnce(&PlayerExpr) -> Result<PlayerId, E>,
+    ) -> Result<Self, E> {
+        let (player, others) = printed.all_but();
+        let player = one(player)?;
+        Ok(if others {
+            Self::AllBut(player)
+        } else {
+            Self::Is(player)
+        })
+    }
+
     fn names(self, player: PlayerId) -> bool {
         match self {
             Self::Is(named) => named == player,
@@ -24,14 +41,18 @@ impl BoundPlayer {
 
 /// CR 508.1b: whether the rule speaks of attacking `defender` or, with
 /// `walker`, a planeswalker they control.
-pub(crate) fn attacked(other: &CombatOther<BoundPlayer>, defender: PlayerId, walker: bool) -> bool {
+pub(crate) fn attacked(
+    other: &CombatOther<BoundPlayer, ObjectId>,
+    defender: PlayerId,
+    walker: bool,
+) -> bool {
     match other {
         CombatOther::Any => true,
         CombatOther::Defender { player, walkers_of } => {
             let named = if walker { walkers_of } else { player };
             named.is_some_and(|who| who.names(defender))
         }
-        CombatOther::Creatures { .. } => false,
+        CombatOther::Creatures { .. } | CombatOther::Creature { .. } => false,
     }
 }
 
@@ -57,7 +78,7 @@ pub(crate) enum Asked {
 }
 
 impl Asked {
-    fn wants<P>(self, rule: &CombatRule<P>) -> bool {
+    fn wants<P, O>(self, rule: &CombatRule<P, O>) -> bool {
         match rule {
             CombatRule::Assign { .. } => self == Self::Damage,
             CombatRule::Declare {
@@ -95,7 +116,7 @@ pub(crate) struct LiveRules<'a> {
     pub(crate) source: RuleSource,
     pub(crate) holder: Holder<'a>,
     affects: Affects<'a>,
-    pub(crate) rules: Vec<CombatRule<BoundPlayer>>,
+    pub(crate) rules: Vec<LiveRule>,
 }
 
 impl RulesTxn {
@@ -147,11 +168,16 @@ fn combat_rules<'a>(
             };
             let you = holder.you();
             let rules = rules.iter().filter(|rule| asked.wants(rule)).map(|rule| {
-                rule.bind(|player| {
-                    (*player == PlayerExpr::static_controller())
-                        .then_some(BoundPlayer::Is(you))
-                        .ok_or("unbound combat rule player")
-                })
+                rule.bind(
+                    |player| {
+                        BoundPlayer::bind(player, |one| {
+                            (*one == PlayerExpr::static_controller())
+                                .then_some(you)
+                                .ok_or("unbound combat rule player")
+                        })
+                    },
+                    |_| Err("unbound combat rule object"),
+                )
             });
             Ok(LiveRules {
                 source,

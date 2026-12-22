@@ -405,7 +405,7 @@ pub enum ResolvedEffectKind {
     /// object, or on the current creatures of a class.
     Combat {
         affects: CombatScope<ObjectId>,
-        rules: Vec<CombatRule<combat::BoundPlayer>>,
+        rules: Vec<combat::LiveRule>,
     },
     AdditionalLandPlays {
         count: Quantity,

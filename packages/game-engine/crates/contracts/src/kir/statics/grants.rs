@@ -221,6 +221,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 // CR 509.1b: read with the other block rules at declaration.
                 declaration_pred_valid(filter)
                     && !super::super::check::names_object(filter)
+                    && !rules.is_empty()
                     && rules.iter().all(|rule| {
                         matches!(
                             rule,
@@ -231,7 +232,11 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                                 says: CombatSays::Count { .. },
                                 ..
                             }
-                        ) && rule.valid(|_| false, |f| !super::super::check::names_object(f))
+                        ) && rule.valid(
+                            |_| false,
+                            |_| false,
+                            |f| !super::super::check::names_object(f),
+                        )
                     })
             }
             StaticEffect::Rule {

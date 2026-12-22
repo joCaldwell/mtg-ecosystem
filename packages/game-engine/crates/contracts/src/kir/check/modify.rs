@@ -65,7 +65,10 @@ impl VerbDesc for Modify {
                 rules
                     .iter()
                     .flat_map(CombatRule::players)
-                    .try_for_each(|player| walk.player(player))?;
+                    .try_for_each(|player| walk.player(player.all_but().0))?;
+                for object in rules.iter().filter_map(CombatRule::object) {
+                    walk.expect(object, &[RefKind::Object], "other creature")?;
+                }
                 match affects {
                     CombatScope::Target {
                         target: SetExpr::One { object },
@@ -1301,17 +1304,19 @@ impl Walk<'_, '_> {
         if !affects.admits_until(until) {
             return unaudited("combat prohibition duration");
         }
-        // CR 109.5, 608.2h: "you", or the member of the group the
-        // instruction is performed for. A resolved effect has no source, so
-        // no filter or price reads one.
-        let you = PlayerExpr::you(self.env.context);
-        let bound = |player: &PlayerExpr| {
-            *player == you
-                || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
-                    if self.player_group == Some(*id))
-        };
+        // CR 109.5, 608.2h: one player or everyone but them, read as the
+        // instruction is performed. A resolved effect has no source, so no
+        // filter or price reads one.
+        let bound = |player: &PlayerExpr| !player.all_but().0.is_group();
+        let mut named = vec![];
+        for object in rules.iter().filter_map(CombatRule::object) {
+            if self.combat_object_readable(object)? {
+                named.push(object);
+            }
+        }
+        let named = |object: &Ref| named.contains(&object);
         let valid = |rule: &CombatRule| {
-            rule.valid(bound, |filter| !names_object(filter))
+            rule.valid(bound, named, |filter| !names_object(filter))
                 && !matches!(
                     rule,
                     CombatRule::Declare {
@@ -1322,7 +1327,7 @@ impl Walk<'_, '_> {
         };
         if !rules.is_empty()
             && rules.iter().all(valid)
-            && self.combat_scope_readable(affects, rules, until)?
+            && self.combat_scope_readable(affects, until)?
         {
             Ok(())
         } else {
@@ -1330,11 +1335,25 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Whether the kernel reads whom `rules` affect as they are set.
+    /// Whether the kernel reads `object` as the permanent a combat rule
+    /// affects or names (CR 611.2c). Whether it is a creature is read as it
+    /// would attack or block (CR 508.1a, 509.1a), so any permanent does:
+    /// one announced with any printed qualifier, rechecked as resolution
+    /// starts (CR 608.2b); the ability's own source or its host (CR 301.5f,
+    /// 303.4m); or the permanent the trigger's event names (CR 603.2).
+    fn combat_object_readable(&self, object: &Ref) -> Result<bool, KirError> {
+        Ok(match object {
+            Ref::Target { slot } => self.permanent_target(*slot)?,
+            Ref::Source | Ref::AttachedTo => true,
+            Ref::EventObject { role } => self.audit_continuous_event_object(*role).is_ok(),
+            _ => false,
+        })
+    }
+
+    /// Whether the kernel reads whom combat rules affect as they are set.
     fn combat_scope_readable(
         &self,
         affects: &CombatScope<SetExpr>,
-        rules: &[CombatRule],
         until: &Until,
     ) -> Result<bool, KirError> {
         let target = match affects {
@@ -1363,31 +1382,6 @@ impl Walk<'_, '_> {
                         .signature
                         .is_some_and(|s| s.verb == EvaluatedVerb::CreateTokens)
             }
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => {
-                for rule in rules {
-                    let CombatRule::Declare { says, .. } = rule else {
-                        return Ok(false);
-                    };
-                    let readable = match says {
-                        // CR 608.2b, 611.2c: one announced permanent with any
-                        // printed qualifier; the filter is rechecked as
-                        // resolution starts, and whether it is a creature is
-                        // read as it would attack or block (CR 508.1a,
-                        // 509.1a), so a noncreature target is restricted once
-                        // it becomes one (detain, CR 701.35a).
-                        CombatSays::Cant => self.permanent_target(*slot)?,
-                        // CR 508.1d: "attacks this turn if able".
-                        CombatSays::Must => self.unqualified_creature_target(*slot)?,
-                        _ => self.creature_target(*slot)?,
-                    };
-                    if !readable {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
             // CR 601.2c, 608.2b, 611.2c: every legal member of an announced
             // group or a variable occurrence's sole slot, each affected
             // alone as its one-target form.
@@ -1396,18 +1390,13 @@ impl Walk<'_, '_> {
                     let one = CombatScope::Target {
                         target: SetExpr::target(*slot),
                     };
-                    if !self.combat_scope_readable(&one, rules, until)? {
+                    if !self.combat_scope_readable(&one, until)? {
                         return Ok(false);
                     }
                 }
                 true
             }
-            // CR 611.2c, 301.5f, 303.4m: the ability's own source or the
-            // permanent it is attached to, while it remains a battlefield
-            // creature at resolution.
-            SetExpr::One {
-                object: Ref::Source | Ref::AttachedTo,
-            } => true,
+            SetExpr::One { object } => self.combat_object_readable(object)?,
             // CR 508.1c, 608.2c-d, 611.2b: each permanent an enclosing
             // choice chose, affected alone. Whether it is a creature is read
             // as attackers are declared.
