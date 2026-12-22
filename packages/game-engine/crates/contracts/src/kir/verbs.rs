@@ -13,7 +13,7 @@ mod tokens;
 pub use changes::{
     Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily, Supertype,
 };
-pub use continuous::{CombatProhibitionScope, ContinuousKind, Until};
+pub use continuous::{CombatScope, ContinuousKind, Until};
 pub use counters::{
     CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
     SplitHalf, plain_counter_name,
@@ -343,12 +343,12 @@ pub enum Verb {
         changes: Vec<Change>,
         until: Until,
     },
-    /// CR 508.1c, 509.1b: a combat declaration restriction. A named scope
-    /// is one object (`One`) or every legal member of a variable occurrence
-    /// (`Targets{[0]}`), one stored restriction per member (CR 608.2b).
-    RestrictCombat {
-        affects: CombatProhibitionScope<SetExpr>,
-        restriction: CombatRequirement,
+    /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
+    /// scope is one object (`One`) or every legal member of a variable
+    /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
+    SetCombatRules {
+        affects: CombatScope<SetExpr>,
+        rules: Vec<CombatRule>,
         until: Until,
     },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
@@ -577,8 +577,8 @@ impl Verb {
                     },
                 ..
             }
-            | Self::RestrictCombat {
-                affects: CombatProhibitionScope::Target { target },
+            | Self::SetCombatRules {
+                affects: CombatScope::Target { target },
                 ..
             } => whole(target),
             // CR 120.3, 608.2b: one damage event dealing the amount to each
@@ -699,7 +699,7 @@ impl Verb {
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
             Self::Continuous { .. }
-            | Self::RestrictCombat { .. }
+            | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
             | Self::Attach { .. } => F::Modify,

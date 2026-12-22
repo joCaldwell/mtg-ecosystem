@@ -1439,7 +1439,7 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     let (kinds, until) = match verb {
         // CR 608.2b, 611.2c: one restriction per legal member of a target
         // set, as at top level.
-        Verb::RestrictCombat {
+        Verb::SetCombatRules {
             affects,
             restriction,
             until,

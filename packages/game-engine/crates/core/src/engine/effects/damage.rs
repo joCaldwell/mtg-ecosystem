@@ -832,7 +832,7 @@ fn apply_effect_event(
                         && *count > Quantity::zero()
                 }
                 (
-                    kernel!(RestrictCombat { affects, restriction, .. } @ source_block),
+                    kernel!(SetCombatRules { affects, restriction, .. } @ source_block),
                     kind @ ResolvedEffectKind::CombatProhibition { .. },
                 ) => {
                     *source_block == effect.origin.source_block

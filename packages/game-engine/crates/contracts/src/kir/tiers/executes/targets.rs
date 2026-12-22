@@ -210,7 +210,7 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
 /// Compare independent leaves after erasing the member slot from their typed
 /// operands. `group_leaf_slot` proves all target reads name that same member.
 fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
-    use kir::{Change, CombatProhibitionScope, DamageTo, Destination, Ref, SetExpr};
+    use kir::{Change, CombatScope, DamageTo, Destination, Ref, SetExpr};
     if node.group_leaf_slot() != Some(member) {
         return None;
     }
@@ -228,9 +228,9 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
             }
             who
         }
-        Verb::RestrictCombat {
+        Verb::SetCombatRules {
             affects:
-                CombatProhibitionScope::Target {
+                CombatScope::Target {
                     target: SetExpr::One { object: target },
                 },
             ..
@@ -459,7 +459,7 @@ fn validate_counted_target_group(
                     | kir::Verb::PutCounters { .. }
                     | kir::Verb::Damage { .. }
                     | kir::Verb::Continuous { .. }
-                    | kir::Verb::RestrictCombat { .. }
+                    | kir::Verb::SetCombatRules { .. }
             )
         )
     };
@@ -485,7 +485,7 @@ fn validate_counted_target_group(
         // rule change, so the run installs no ordering between members.
         Some(
             kir::Verb::PutCounters { .. }
-            | kir::Verb::RestrictCombat { .. }
+            | kir::Verb::SetCombatRules { .. }
             | kir::Verb::InstallRule {
                 rule: kir::InstallableRule::Activation(_),
                 ..

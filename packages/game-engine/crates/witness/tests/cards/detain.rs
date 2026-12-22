@@ -1,5 +1,5 @@
 //! CR 400.7, 602.5, 606.2, 701.35a, 800.4m: detain combat + activation prohibitions, control change, controller departure, planeswalkers.
-use mtg_contracts::kir::{ActivationBan, CombatProhibitionScope, CombatRequirement, Until};
+use mtg_contracts::kir::{ActivationBan, CombatScope, CombatRequirement, Until};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -15,7 +15,7 @@ fn assert_detained(g: &Game, want: &[ObjectId]) {
     for e in &g.state.rules.effects {
         match &e.kind {
             ResolvedEffectKind::CombatProhibition {
-                affects: CombatProhibitionScope::Target { target },
+                affects: CombatScope::Target { target },
                 restriction: CombatRequirement::CantAttackOrBlock,
             } => {
                 assert_eq!(e.duration.until, Until::ControllerNextTurn);

@@ -470,7 +470,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
                     }
                     (
-                        Node::Do(Verb::RestrictCombat {
+                        Node::Do(Verb::SetCombatRules {
                             affects,
                             restriction,
                             until,
@@ -480,7 +480,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             restriction: saved_restriction,
                         },
                     ) => {
-                        use CombatProhibitionScope as S;
+                        use CombatScope as S;
                         once && *until == e.duration.until
                             && affects.admits_until(until)
                             && match saved_restriction {

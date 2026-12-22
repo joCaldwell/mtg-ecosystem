@@ -1746,7 +1746,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.nested_continuous(task, &verb, block)?;
         }
         Node::Do(
-            verb @ (Verb::RestrictCombat { .. }
+            verb @ (Verb::SetCombatRules { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. }),
         ) => {

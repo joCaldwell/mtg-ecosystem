@@ -18,10 +18,10 @@ pub use amounts::{cda_amount, pt_modifier_amount};
 pub(super) use amounts::{condition_amount, condition_set};
 use amounts::{condition_supported, layered_predicate, predicate_in_layer, pt_operand};
 pub use combat::{
-    BlockRestriction, CombatRequirement, ContributionValue, CostContribution, CostDeclaration,
-    Declaration, UntapStepRule,
+    CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, ContributionValue,
+    CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
-use combat::{block_restriction_valid, validate_combat_rule};
+use combat::validate_combat_rule;
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
@@ -170,9 +170,18 @@ pub enum StaticRule {
     CostContribution {
         contribution: CostContribution,
     },
+    /// CR 508-510, 613.11: what the affected creatures can, can't and must
+    /// do in combat, read from current characteristics (including keywords
+    /// and power) at each declaration and damage assignment.
     Combat {
         affects: Scope,
-        requirement: CombatRequirement,
+        rules: Vec<CombatRule>,
+    },
+    /// CR 701.15d: a designation the affected permanents have for as long
+    /// as the rule applies, given by its controller.
+    Designate {
+        affects: Scope,
+        designation: ObjectDesignation,
     },
     CantBeCountered {
         affects: Scope,
@@ -247,43 +256,6 @@ pub enum StaticRule {
     CastAsThoughFlash {
         affects: Scope,
         caster: PlayerExpr,
-    },
-    /// CR 509.1b, 613.11: a block restriction on the affected creatures,
-    /// read from current characteristics (including keywords and power) of
-    /// the affected creature and its counterpart at each declaration.
-    Block {
-        affects: Scope,
-        restriction: BlockRestriction,
-    },
-    /// CR 508.1b-c: the affected creatures can't attack `defender` or,
-    /// when printed, planeswalkers that player controls.
-    AttackRestriction {
-        #[serde(default, skip_serializing_if = "crate::is_false")]
-        planeswalkers: bool,
-        affects: Scope,
-        defender: PlayerExpr,
-    },
-    /// CR 508.1c, 509.1b: no more than `maximum` creatures can be declared
-    /// attacking or blocking in each player's declaration. With `defender`
-    /// (attacks only), it counts only creatures attacking that player, not
-    /// that player's planeswalkers (CR 802.3a). CR 802.4b: a block limit
-    /// counts one defending player's blockers, each creature once.
-    DeclarationLimit {
-        declaration: Declaration,
-        maximum: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        defender: Option<PlayerExpr>,
-    },
-    /// CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,
-    /// even if it blocks several attackers. Read the multiplier at lock.
-    DeclarationCost {
-        declaration: CostDeclaration,
-        affects: Scope,
-        mana: crate::ManaCost,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        hybrid_mana: Vec<crate::ColorHybridSymbol>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        multiplier: Option<Amount>,
     },
     /// CR 615.12: matching damage can't be prevented. No admitted
     /// prevention effect has an additional effect, so none applies and no
@@ -483,17 +455,14 @@ impl StaticRule {
             | Self::CantBeCountered { affects }
             | Self::PlayPermission { affects, .. }
             | Self::CastAsThoughFlash { affects, .. }
-            | Self::Block { affects, .. }
-            | Self::AttackRestriction { affects, .. }
-            | Self::DeclarationCost { affects, .. }
+            | Self::Designate { affects, .. }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
             Self::UntapStep {
                 step: UntapStepRule::Limit { .. },
-            }
-            | Self::DeclarationLimit { .. } => vec![],
+            } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
             }
@@ -616,10 +585,12 @@ impl StaticEffect {
                 rule:
                     StaticRule::Combat {
                         affects: Scope::Source,
-                        requirement: CombatRequirement::CantBlock,
+                        rules,
                     },
                 condition: None,
-            } if kind == CardKind::Creature => Capability::SacrificeV1,
+            } if kind == CardKind::Creature && *rules == [CombatRule::cant(CombatAct::Block)] => {
+                Capability::SacrificeV1
+            }
             Self::Continuous { changes, .. }
                 if changes.iter().any(|c| {
                     matches!(
@@ -817,10 +788,7 @@ fn validate_rule(
     let supported = match rule {
         StaticRule::CostContribution { .. }
         | StaticRule::Combat { .. }
-        | StaticRule::Block { .. }
-        | StaticRule::AttackRestriction { .. }
-        | StaticRule::DeclarationLimit { .. }
-        | StaticRule::DeclarationCost { .. }
+        | StaticRule::Designate { .. }
         | StaticRule::UntapStep { .. } => {
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }

@@ -51,32 +51,7 @@ pub enum UntapStepRule {
     },
 }
 
-/// CR 508.1b, 509.1a: only an attack names a defending destination.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CostDeclaration {
-    Attack { defender: AttackDefenderTest },
-    Block,
-}
-
-impl CostDeclaration {
-    fn valid(&self) -> bool {
-        let Self::Attack { defender } = self else {
-            return true;
-        };
-        (defender.player.is_some() || defender.planeswalker_controller.is_some())
-            && defender.player.as_ref().is_none_or(|p| {
-                matches!(p, AttackPlayerTest::Player { who } if *who == PlayerExpr::static_controller())
-            })
-            && defender
-                .planeswalker_controller
-                .as_ref()
-                .is_none_or(|p| *p == PlayerExpr::static_controller())
-    }
-}
-
-/// The declaration a `StaticRule::DeclarationLimit` counts.
+/// CR 508, 509: which creatures a player is declaring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Declaration {
@@ -84,78 +59,294 @@ pub enum Declaration {
     Block,
 }
 
-/// CR 509.1b: per-pair and per-attacker block restrictions.
+/// CR 508.1c-j, 509.1b-g, 510.1a-c: one thing a printed rule or a resolved
+/// effect says about the creatures it affects in combat. `P` names a player:
+/// a [`PlayerExpr`] as printed, a bound player once it is read in play.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "restriction", rename_all = "snake_case", deny_unknown_fields)]
-pub enum BlockRestriction {
-    /// The affected attacker can't be blocked by creatures matching
-    /// `filter` or, with `only`, except by them.
-    Blockers { only: bool, filter: Pred },
-    /// The affected creature can't block attackers matching `filter` or,
-    /// with `only`, can block only them.
-    Attackers { only: bool, filter: Pred },
-    /// A nonempty block of the affected attacker uses at most `count`
-    /// creatures ("can't be blocked by more than one creature").
-    AtMost { count: u32 },
-    /// A nonempty block of the affected attacker uses at least `count`
-    /// creatures ("can't be blocked except by three or more creatures").
-    AtLeast { count: u32 },
+#[serde(tag = "combat", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CombatRule<P = PlayerExpr> {
+    /// What an affected creature does with `other` as creatures are declared.
+    Declare {
+        act: CombatAct,
+        other: CombatOther<P>,
+        says: CombatSays,
+    },
+    /// How an affected creature assigns its combat damage.
+    Assign { damage: DamageAssignment },
+}
+
+/// What the affected creature does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CombatAct {
+    Attack,
+    Block,
+    BeBlocked,
+}
+
+/// Whom the affected creature attacks, blocks or is blocked by.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CombatOther<P = PlayerExpr> {
+    Any,
+    /// CR 508.1b: the player attacked is one of `player`, or the
+    /// planeswalker attacked is controlled by one of `walkers_of`.
+    Defender {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<P>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        walkers_of: Option<P>,
+    },
+    /// CR 509.1b: the creatures matching `filter` or, with `except`, all
+    /// others. The filter reads the affected creature as `Recipient`.
+    Creatures { filter: Pred, except: bool },
+}
+
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "says", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CombatSays {
+    /// CR 508.1c, 509.1b.
+    Cant,
+    /// CR 508.1d: it does so if able.
+    Must,
+    /// CR 509.1b: a nonempty block of the affected attacker uses at least
+    /// `least` and at most `most` creatures.
+    Count {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        least: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u32>,
+    },
+    /// CR 509.1a: it can block this many additional creatures, or any number.
+    More {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        creatures: Option<u32>,
+    },
+    /// CR 609.4: it can do so as though `obstacle` were absent. No other
+    /// restriction is lifted.
+    Despite { obstacle: CombatObstacle },
+    /// CR 508.1c, 509.1b, 802.3a, 802.4b: at most `most` of the affected
+    /// creatures do so in one player's declaration, each counted once.
+    Together { most: u32 },
+    /// CR 508.1h-j, 509.1d-f: its controller pays this once for each
+    /// affected creature that does so. The multiplier is read at lock.
+    Price {
+        mana: crate::ManaCost,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hybrid_mana: Vec<crate::ColorHybridSymbol>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multiplier: Option<Amount>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CombatRequirement<P = Ref> {
-    CantAttack,
-    CantBlock,
-    CantAttackOrBlock,
-    CantBeBlocked,
-    AttackEachCombat,
-    /// CR 508.1d: only an attack on this player meets the requirement.
-    AttackPlayer {
-        player: P,
-    },
-    /// CR 508.1c: the creature can't be declared attacking this player or,
-    /// with `planeswalkers`, a planeswalker they control. Only a resolving
-    /// effect makes one; a static's is [`StaticRule::AttackRestriction`].
-    CantAttackPlayer {
-        player: P,
-        planeswalkers: bool,
-    },
-    /// CR 701.15d: a continuous designation supplied by the rule controller.
-    Designated(ObjectDesignation),
-    AssignCombatDamageWithToughness,
-    /// CR 609.4, 510.1b: the controller may assign this attacker's damage as unblocked.
-    AssignAsThoughUnblocked,
-    AdditionalBlocks(u32),
-    UnlimitedBlocks,
-    /// CR 609.4, 702.3b: the creature can attack as though it didn't have
-    /// defender; it lifts no other restriction.
-    AttackAsThoughNoDefender,
+#[serde(rename_all = "snake_case")]
+pub enum CombatObstacle {
+    /// CR 702.3b.
+    Defender,
 }
 
-impl CombatRequirement {
-    /// Bind a resolving player's operand. Static rules supply no player.
-    pub fn resolve<P>(self, player: Option<P>) -> Option<CombatRequirement<P>> {
-        use CombatRequirement as R;
-        Some(match self {
-            R::AttackPlayer { .. } => R::AttackPlayer { player: player? },
-            R::CantAttackPlayer { planeswalkers, .. } => R::CantAttackPlayer {
-                player: player?,
-                planeswalkers,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DamageAssignment {
+    /// CR 510.1a: equal to its toughness rather than its power.
+    WithToughness,
+    /// CR 609.4, 510.1b: its controller may assign it as though unblocked.
+    AsThoughUnblocked,
+}
+
+impl<P> CombatOther<P> {
+    pub fn player(player: P) -> Self {
+        Self::Defender {
+            player: Some(player),
+            walkers_of: None,
+        }
+    }
+
+    fn bind<Q, E>(
+        &self,
+        mut player: impl FnMut(&P) -> Result<Q, E>,
+    ) -> Result<CombatOther<Q>, E> {
+        Ok(match self {
+            Self::Any => CombatOther::Any,
+            Self::Defender {
+                player: who,
+                walkers_of,
+            } => CombatOther::Defender {
+                player: who.as_ref().map(&mut player).transpose()?,
+                walkers_of: walkers_of.as_ref().map(&mut player).transpose()?,
             },
-            R::CantAttack => R::CantAttack,
-            R::CantBlock => R::CantBlock,
-            R::CantAttackOrBlock => R::CantAttackOrBlock,
-            R::CantBeBlocked => R::CantBeBlocked,
-            R::AttackEachCombat => R::AttackEachCombat,
-            R::Designated(d) => R::Designated(d),
-            R::AssignCombatDamageWithToughness => R::AssignCombatDamageWithToughness,
-            R::AssignAsThoughUnblocked => R::AssignAsThoughUnblocked,
-            R::AdditionalBlocks(n) => R::AdditionalBlocks(n),
-            R::UnlimitedBlocks => R::UnlimitedBlocks,
-            R::AttackAsThoughNoDefender => R::AttackAsThoughNoDefender,
+            Self::Creatures { filter, except } => CombatOther::Creatures {
+                filter: filter.clone(),
+                except: *except,
+            },
         })
+    }
+}
+
+impl<P> CombatRule<P> {
+    /// A rule about the act whoever else takes part in it.
+    pub fn any(act: CombatAct, says: CombatSays) -> Self {
+        Self::Declare {
+            act,
+            other: CombatOther::Any,
+            says,
+        }
+    }
+
+    pub fn cant(act: CombatAct) -> Self {
+        Self::any(act, CombatSays::Cant)
+    }
+
+    /// The same rule with each player it names bound by `player`.
+    pub fn bind<Q, E>(
+        &self,
+        player: impl FnMut(&P) -> Result<Q, E>,
+    ) -> Result<CombatRule<Q>, E> {
+        Ok(match self {
+            Self::Declare { act, other, says } => CombatRule::Declare {
+                act: *act,
+                other: other.bind(player)?,
+                says: says.clone(),
+            },
+            Self::Assign { damage } => CombatRule::Assign { damage: *damage },
+        })
+    }
+
+    /// The players the rule names.
+    pub fn players(&self) -> impl Iterator<Item = &P> {
+        let named = match self {
+            Self::Declare {
+                other: CombatOther::Defender { player, walkers_of },
+                ..
+            } => [player.as_ref(), walkers_of.as_ref()],
+            _ => [None, None],
+        };
+        named.into_iter().flatten()
+    }
+
+    /// The act the rule forbids outright, whoever else takes part in it.
+    pub fn banned(&self) -> Option<CombatAct> {
+        match self {
+            Self::Declare {
+                act,
+                other: CombatOther::Any,
+                says: CombatSays::Cant,
+            } => Some(*act),
+            _ => None,
+        }
+    }
+
+    /// CR 508.1c, 509.1b: what one static ability or effect forbids
+    /// outright. "Can't attack or block" is one restriction.
+    pub fn restrictions(rules: &[Self]) -> impl Iterator<Item = crate::CreatureRestriction> {
+        use crate::CreatureRestriction as R;
+        let bans = |act| rules.iter().any(|rule| rule.banned() == Some(act));
+        let declared = match (bans(CombatAct::Attack), bans(CombatAct::Block)) {
+            (true, true) => Some(R::CantAttackOrBlock),
+            (true, false) => Some(R::CantAttack),
+            (false, true) => Some(R::CantBlock),
+            (false, false) => None,
+        };
+        let blocked = bans(CombatAct::BeBlocked).then_some(R::CantBeBlocked);
+        declared.into_iter().chain(blocked)
+    }
+}
+
+impl CombatRule {
+    /// The combinations play reads, for printed rules and resolving effects
+    /// alike. `player` says whether the reader binds a player and `linked`
+    /// whether it binds a filter's operands.
+    pub(in crate::kir) fn valid(
+        &self,
+        player: impl Fn(&PlayerExpr) -> bool,
+        linked: impl Fn(&Pred) -> bool,
+    ) -> bool {
+        use CombatAct::{Attack, BeBlocked, Block};
+        use CombatOther::{Any, Creatures, Defender};
+        let Self::Declare { act, other, says } = self else {
+            return true;
+        };
+        let other_valid = match other {
+            Any => true,
+            Defender {
+                player: None,
+                walkers_of: None,
+            } => false,
+            Defender { .. } => *act == Attack && self.players().all(player),
+            Creatures { filter, .. } => {
+                *act != Attack && block_filter_valid(filter) && linked(filter)
+            }
+        };
+        let to_player = matches!(
+            other,
+            Any | Defender {
+                player: Some(_),
+                walkers_of: None
+            }
+        );
+        other_valid
+            && match says {
+                CombatSays::Cant => true,
+                CombatSays::Must => *act == Attack && to_player,
+                CombatSays::Count { least, most } => {
+                    *act == BeBlocked
+                        && *other == Any
+                        && (least.is_some() || most.is_some())
+                        && least.is_none_or(|n| n >= 2)
+                        && most.is_none_or(|n| n >= 1)
+                }
+                CombatSays::More { creatures } => {
+                    *act == Block && *other == Any && *creatures != Some(0)
+                }
+                CombatSays::Despite {
+                    obstacle: CombatObstacle::Defender,
+                } => *act == Attack && *other == Any,
+                CombatSays::Together { most } => *act != BeBlocked && to_player && *most >= 1,
+                CombatSays::Price {
+                    mana,
+                    hybrid_mana,
+                    multiplier,
+                } => {
+                    matches!(
+                        (act, other),
+                        (Attack, Defender { .. }) | (Block, Any)
+                    ) && price_valid(mana, hybrid_mana, multiplier.as_ref())
+                }
+            }
+    }
+}
+
+fn price_valid(
+    mana: &crate::ManaCost,
+    hybrid_mana: &[crate::ColorHybridSymbol],
+    multiplier: Option<&Amount>,
+) -> bool {
+    !mana.generic.is_negative()
+        && (mana.generic > Quantity::zero() || !mana.colored.is_empty() || !hybrid_mana.is_empty())
+        && !mana.colored.contains(&crate::Color::C)
+        && hybrid_mana.len() <= crate::ManaCost::MAX_REPEATED_COLORED
+        && hybrid_mana
+            .iter()
+            .all(crate::ColorHybridSymbol::is_phyrexian)
+        && (hybrid_mana.is_empty() || multiplier.is_none())
+        && multiplier
+            .is_none_or(|m| cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
+}
+
+impl Scope {
+    /// CR 508.1a, 509.1a: every creature that could be declared.
+    pub fn every_creature() -> Self {
+        Self::Matching {
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Creature,
+            }]),
+            zone: ZoneExpr::Battlefield,
+            member: None,
+        }
     }
 }
 
@@ -184,19 +375,6 @@ fn block_filter_valid(filter: &Pred) -> bool {
     })
 }
 
-pub(super) fn block_restriction_valid(
-    restriction: &BlockRestriction,
-    linked: impl Fn(&Pred) -> bool,
-) -> bool {
-    match restriction {
-        BlockRestriction::Blockers { filter, .. } | BlockRestriction::Attackers { filter, .. } => {
-            block_filter_valid(filter) && linked(filter)
-        }
-        BlockRestriction::AtMost { count } => *count >= 1,
-        BlockRestriction::AtLeast { count } => *count >= 2,
-    }
-}
-
 pub(super) fn validate_combat_rule(
     rule: &StaticRule,
     condition: Option<&Cond>,
@@ -208,9 +386,9 @@ pub(super) fn validate_combat_rule(
         StaticRule::CostContribution { contribution } => {
             on_battlefield && condition.is_none() && contribution.valid()
         }
-        StaticRule::Combat {
+        StaticRule::Designate {
             affects,
-            requirement: CombatRequirement::Designated(designation),
+            designation,
         } => {
             *designation == ObjectDesignation::Goaded
                 && on_battlefield
@@ -220,66 +398,21 @@ pub(super) fn validate_combat_rule(
                     !super::super::events::any_atom(&p, &|a| matches!(a, Atom::Designated { .. }))
                 })
         }
-        StaticRule::Combat {
-            affects,
-            requirement,
-        } => {
-            on_battlefield
-                && requirement.resolve::<()>(None).is_some()
-                && declaration_scope_valid(affects, definition, kind)
-        }
-        StaticRule::Block {
-            affects,
-            restriction,
-        } => {
+        StaticRule::Combat { affects, rules } => {
             on_battlefield
                 && declaration_scope_valid(affects, definition, kind)
-                && block_restriction_valid(restriction, |f| choice_predicate_linked(f, definition))
-        }
-        StaticRule::AttackRestriction {
-            affects, defender, ..
-        } => {
-            on_battlefield
-                && declaration_scope_valid(affects, definition, kind)
-                && *defender == PlayerExpr::static_controller()
-        }
-        StaticRule::DeclarationLimit {
-            declaration,
-            maximum,
-            defender,
-        } => {
-            on_battlefield
-                && *maximum >= 1
-                && match defender {
-                    None => true,
-                    Some(defender) => {
-                        *declaration == Declaration::Attack
-                            && *defender == PlayerExpr::static_controller()
-                    }
-                }
-        }
-        StaticRule::DeclarationCost {
-            affects,
-            declaration,
-            mana,
-            hybrid_mana,
-            multiplier,
-        } => {
-            on_battlefield
-                && declaration_scope_valid(affects, definition, kind)
-                && declaration.valid()
-                && !mana.generic.is_negative()
-                && (mana.generic > Quantity::zero()
-                    || !mana.colored.is_empty()
-                    || !hybrid_mana.is_empty())
-                && !mana.colored.contains(&crate::Color::C)
-                && hybrid_mana.len() <= crate::ManaCost::MAX_REPEATED_COLORED
-                && hybrid_mana
-                    .iter()
-                    .all(crate::ColorHybridSymbol::is_phyrexian)
-                && (hybrid_mana.is_empty() || multiplier.is_none())
-                && multiplier.as_ref().is_none_or(|m| {
-                    cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative)
+                && !rules.is_empty()
+                && rules.iter().all(|rule| {
+                    rule.valid(
+                        |player| *player == PlayerExpr::static_controller(),
+                        |filter| choice_predicate_linked(filter, definition),
+                    ) && (!matches!(
+                        rule,
+                        CombatRule::Declare {
+                            says: CombatSays::Together { .. },
+                            ..
+                        }
+                    ) || *affects == Scope::every_creature())
                 })
         }
         // CR 502.3: read at the step, outside the layers, so a

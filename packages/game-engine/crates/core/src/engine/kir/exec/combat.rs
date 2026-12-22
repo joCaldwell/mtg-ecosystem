@@ -2,10 +2,10 @@
 //! the legal target incarnation or the current members of a stated class.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{CombatProhibitionScope as Scope, CombatRequirement, SetExpr, Until};
+use mtg_contracts::kir::{CombatScope as Scope, CombatRequirement, SetExpr, Until};
 
 impl RulesTxn {
-    /// The stored restrictions one resolving `RestrictCombat` creates: none,
+    /// The stored restrictions one resolving `SetCombatRules` creates: none,
     /// one, or one per legal member of a variable occurrence.
     #[inline]
     pub(in crate::engine) fn combat_prohibition_kinds(

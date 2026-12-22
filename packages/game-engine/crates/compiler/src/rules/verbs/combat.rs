@@ -1,7 +1,7 @@
 //! CR 611.2a,c, 508.1c, 509.1b: temporary combat restrictions and attacking entrants (CR 508.4).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use kir::{CombatProhibitionScope, CombatRequirement};
+use kir::{CombatAct, CombatObstacle, CombatRule, CombatSays, CombatScope};
 
 /// CR 508.4, 608.2c: "that player" is the current player-group member
 /// or the attacked player. A printed alternative restricts the controller's
@@ -39,32 +39,25 @@ pub(super) fn lower(
     action: &ast::CantAction,
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
-    use ast::CantAction as A;
-    let restriction = match action {
-        A::Attack => CombatRequirement::CantAttack,
-        A::Block => CombatRequirement::CantBlock,
-        A::AttackOrBlock => CombatRequirement::CantAttackOrBlock,
-        A::BeBlocked => CombatRequirement::CantBeBlocked,
-        other => return Err(step("cant", &variant(other))),
-    };
+    let rules = crate::rules::banned(action).ok_or_else(|| step("cant", &variant(action)))?;
     // CR 611.2a: the one duration mapping reads the printed words; the
     // checker admits each scope's durations
-    // (`CombatProhibitionScope::admits_until`).
+    // (`CombatScope::admits_until`).
     let until = super::continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
-    restrict(cx, what, restriction, until)
+    restrict(cx, what, rules, until)
 }
 
-/// CR 611.2a,c: `restriction` on the printed recipient for `until`. A named
+/// CR 611.2a,c: `rules` on the printed recipient for `until`. A named
 /// permanent is restricted whenever it is a creature that could be declared
 /// (CR 508.1a, 509.1a), so a target need only be a permanent.
 fn restrict(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    restriction: CombatRequirement,
+    rules: Vec<CombatRule>,
     until: kir::Until,
 ) -> Result<Instruction, Failure> {
-    let named = |object| CombatProhibitionScope::Target {
+    let named = |object| CombatScope::Target {
         target: kir::SetExpr::One { object },
     };
     let target = |slot| named(kir::Ref::Target { slot });
@@ -94,9 +87,9 @@ fn restrict(
     if !affects.admits_until(&until) {
         return Err(operand("duration", "class_until_next_turn"));
     }
-    Ok(cx.act(Verb::RestrictCombat {
+    Ok(cx.act(Verb::SetCombatRules {
         affects,
-        restriction,
+        rules,
         until,
     }))
 }
@@ -120,12 +113,15 @@ pub(super) fn detain(
     let combat = restrict(
         cx,
         what,
-        CombatRequirement::CantAttackOrBlock,
+        vec![
+            CombatRule::cant(CombatAct::Attack),
+            CombatRule::cant(CombatAct::Block),
+        ],
         until.clone(),
     )?;
-    let Some(Verb::RestrictCombat {
+    let Some(Verb::SetCombatRules {
         affects:
-            CombatProhibitionScope::Target {
+            CombatScope::Target {
                 target: kir::SetExpr::One { object: target },
             },
         ..
@@ -154,7 +150,7 @@ pub(super) fn lower_rule(
 ) -> Result<Instruction, Failure> {
     use ast::CombatRule as C;
     let reject = || step("combat-rule", &variant(rule));
-    let restriction = match rule {
+    let rules = vec![match rule {
         C::AttackRequirement(x)
             if x.frequency == ast::CombatRuleAttackRequirementFrequency::EachCombat
                 && x.defender.is_none()
@@ -162,7 +158,7 @@ pub(super) fn lower_rule(
                 && x.condition.is_none()
                 && x.condition_kind.is_none() =>
         {
-            CombatRequirement::AttackEachCombat
+            CombatRule::any(CombatAct::Attack, CombatSays::Must)
         }
         C::AsThough(x)
             if x.condition.is_none()
@@ -171,10 +167,15 @@ pub(super) fn lower_rule(
                 && x.attackers.is_none()
                 && crate::rules::lacks_defender_to_attack(x) =>
         {
-            CombatRequirement::AttackAsThoughNoDefender
+            CombatRule::any(
+                CombatAct::Attack,
+                CombatSays::Despite {
+                    obstacle: CombatObstacle::Defender,
+                },
+            )
         }
         _ => return Err(reject()),
-    };
+    }];
     match duration {
         ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => {}
         other => return Err(operand("duration", variant(other))),
@@ -198,19 +199,19 @@ pub(super) fn lower_rule(
         // check; another referent (a trigger's event object) is refused there.
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, what)?,
         ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
-            return Ok(cx.act(Verb::RestrictCombat {
+            return Ok(cx.act(Verb::SetCombatRules {
                 affects: class(what)?,
-                restriction,
+                rules,
                 until: kir::Until::EndOfTurn,
             }));
         }
         other => return Err(operand("combat_rule_recipient", variant(other))),
     };
-    Ok(cx.act(Verb::RestrictCombat {
-        affects: CombatProhibitionScope::Target {
+    Ok(cx.act(Verb::SetCombatRules {
+        affects: CombatScope::Target {
             target: kir::SetExpr::One { object: target },
         },
-        restriction,
+        rules,
         until: kir::Until::EndOfTurn,
     }))
 }
@@ -227,7 +228,7 @@ pub(super) fn cant_attack_you(
 ) -> Result<Instruction, Failure> {
     let reject = |detail: &str| step("combat-rule:attack-restriction", detail);
     let target = crate::operands::chosen_objects(what).ok_or_else(|| reject("recipient"))?;
-    let planeswalkers =
+    let other =
         crate::rules::attack_defenders(&rule.defenders).map_err(|_| reject("defender"))?;
     let (Some(condition), Some(ast::SentenceConditionKind::If)) =
         (rule.condition.as_deref(), rule.condition_kind)
@@ -237,29 +238,33 @@ pub(super) fn cant_attack_you(
     let until = super::continuous::as_long_as(cx, condition, Some(&target))
         .map(|cond| kir::Until::AsLongAs { cond })
         .ok_or_else(|| reject("duration"))?;
-    let affects = CombatProhibitionScope::Target { target };
+    // CR 109.5: "you" is the resolving effect's controller.
+    let rule = CombatRule::Declare {
+        act: CombatAct::Attack,
+        other,
+        says: CombatSays::Cant,
+    }
+    .bind(|_| Ok::<_, Failure>(PlayerExpr::you(cx.context)))?;
+    let affects = CombatScope::Target { target };
     if !affects.admits_until(&until) {
         return Err(reject("duration"));
     }
-    Ok(cx.act(Verb::RestrictCombat {
+    Ok(cx.act(Verb::SetCombatRules {
         affects,
-        restriction: CombatRequirement::CantAttackPlayer {
-            player: Ref::controller(cx.context),
-            planeswalkers,
-        },
+        rules: vec![rule],
         until,
     }))
 }
 
 /// CR 611.2c, 109.5: a class is read at each declaration with "you" as the
 /// spell or ability's controller, so it lowers as a combat filter does.
-fn class<T>(what: &ast::ObjectRef) -> Result<CombatProhibitionScope<T>, Failure> {
+fn class<T>(what: &ast::ObjectRef) -> Result<CombatScope<T>, Failure> {
     let filter = match what {
         ast::ObjectRef::Each(set) => &set.filter,
         ast::ObjectRef::All(set) => &set.filter,
         _ => unreachable!("a class recipient"),
     };
-    Ok(CombatProhibitionScope::Matching {
+    Ok(CombatScope::Matching {
         filter: lower_declaration_filter(filter)?,
     })
 }

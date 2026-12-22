@@ -1,7 +1,7 @@
 //! Source & attachment-host mentions: last-known host/source LKI, combat restrictions, regeneration,
 //! equipment self-sacrifice, and Mark of Eviction (destroyed, moved, flickered).
 //! CR 113.7a, 301.5f, 303.4m, 400.7, 608.2h, 611.2c, 700.7, 701.19a, 704.5m.
-use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement};
+use mtg_contracts::kir::{CombatScope, CombatRequirement};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -63,7 +63,7 @@ fn source_and_host_lki_regeneration_sacrifice_and_combat_restriction() {
     assert!(g.state.rules.effects.iter().any(|e| matches!(
         &e.kind,
         ResolvedEffectKind::CombatProhibition {
-            affects: CombatProhibitionScope::Target { target },
+            affects: CombatScope::Target { target },
             restriction: CombatRequirement::CantBlock,
         } if *target == bears
     )));

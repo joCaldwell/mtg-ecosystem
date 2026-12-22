@@ -1,6 +1,6 @@
 use super::*;
 use mtg_contracts::kir::PlayerAction;
-use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement, Declaration};
+use mtg_contracts::kir::{CombatScope, CombatRequirement, Declaration};
 
 mod declare;
 pub(crate) use declare::DeclarationRule;
@@ -387,7 +387,7 @@ fn combat_requirements(
     object: ObjectId,
     sources: Option<&[CardId]>,
 ) -> Result<impl Iterator<Item = (RequirementSource, CombatRequirement<PlayerId>)>, String> {
-    use CombatProhibitionScope as S;
+    use CombatScope as S;
     let mut requirements: Vec<_> = txn
         .combat_statics(object, sources)?
         .into_iter()

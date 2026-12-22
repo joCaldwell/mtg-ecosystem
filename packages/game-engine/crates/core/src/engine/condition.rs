@@ -134,7 +134,7 @@ impl<'a> CondCtx<'a> {
         let recipients = match &effect.kind {
             ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
             ResolvedEffectKind::CombatProhibition {
-                affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
+                affects: mtg_contracts::kir::CombatScope::Target { target },
                 ..
             } => std::slice::from_ref(target),
             _ => &[],

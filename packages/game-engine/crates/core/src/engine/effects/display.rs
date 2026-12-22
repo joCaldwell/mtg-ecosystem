@@ -3,7 +3,7 @@
 //! and `live-mana.ts` with byte-identical output).
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, Atom, ChangeOp, CombatProhibitionScope, CombatRequirement, Cond, ControllerRole,
+    ActivationBan, Atom, ChangeOp, CombatScope, CombatRequirement, Cond, ControllerRole,
     DamageKindFilter, DelayedEvent, Destination, EventChange, EventObjectRole, EventPattern,
     HandSizeChange, HistoryZone, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
     ReplacedEvent, Scope, SetExpr, SubtypeFamily, Verb, ZoneExpr,
@@ -1418,7 +1418,7 @@ where
         | ResolvedEffectKind::UntapSkip { target, .. }
         | ResolvedEffectKind::Copy { target, .. } => Some(*target),
         ResolvedEffectKind::CombatProhibition {
-            affects: CombatProhibitionScope::Target { target },
+            affects: CombatScope::Target { target },
             ..
         } => Some(*target),
         _ => None,
@@ -1668,7 +1668,7 @@ where
                 }
             };
             match scope {
-                CombatProhibitionScope::Target { target } => {
+                CombatScope::Target { target } => {
                     text = capital(&requirement_text(
                         *restriction,
                         false,
@@ -1677,7 +1677,7 @@ where
                     ));
                     (cards, affects) = one_target(*target)?;
                 }
-                CombatProhibitionScope::Matching { filter } => {
+                CombatScope::Matching { filter } => {
                     table = true;
                     match noun_phrase(filter, NounBase::Creatures, Some(viewer), controller) {
                         None => {

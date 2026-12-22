@@ -270,7 +270,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 .or_else(|| continuous(changes))
                 .or_else(|| first_change(changes));
         }
-        Verb::RestrictCombat { restriction, .. } => match restriction {
+        Verb::SetCombatRules { restriction, .. } => match restriction {
             CombatRequirement::CantAttack => "Can't attack",
             CombatRequirement::CantAttackPlayer { .. } => "Can't attack you",
             CombatRequirement::CantBlock => "Can't block",
