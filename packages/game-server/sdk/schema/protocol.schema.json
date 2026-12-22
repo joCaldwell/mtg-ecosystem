@@ -823,6 +823,17 @@
             "null"
           ]
         },
+        "reserve": {
+          "description": "The reserve mana the seat picked. When present, even empty, the seat\npays by hand and no other reserve mana is spent.",
+          "items": {
+            "$ref": "#/$defs/ReservePick"
+          },
+          "maxItems": 32,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "taps": {
           "description": "Explicit reservations for this plan. Empty keeps the current choices.",
           "items": {
@@ -4312,6 +4323,29 @@
         }
       ]
     },
+    "CostPart": {
+      "description": "A part of a mana cost: a symbol of one color, or the generic mana.",
+      "oneOf": [
+        {
+          "enum": [
+            "generic"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/Color"
+            }
+          },
+          "required": [
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "CostZone": {
       "description": "CR 602.2b, 701.13a: zone an exile cost takes its card from.",
       "enum": [
@@ -5396,6 +5430,26 @@
       ],
       "type": "object"
     },
+    "FundedSource": {
+      "additionalProperties": false,
+      "description": "The mana that paid a planned source's own cost.",
+      "properties": {
+        "paid": {
+          "items": {
+            "$ref": "#/$defs/PaidMana"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "paid"
+      ],
+      "type": "object"
+    },
     "GainedAbilityLocation": {
       "description": "CR 707.9a: where a copy-gained ability is defined on its face.",
       "oneOf": [
@@ -5840,22 +5894,6 @@
         }
       ]
     },
-    "ManaAmount": {
-      "additionalProperties": false,
-      "properties": {
-        "amount": {
-          "$ref": "#/$defs/ExactQuantity"
-        },
-        "color": {
-          "$ref": "#/$defs/Color"
-        }
-      },
-      "required": [
-        "color",
-        "amount"
-      ],
-      "type": "object"
-    },
     "ManaCost": {
       "additionalProperties": false,
       "properties": {
@@ -5989,6 +6027,73 @@
         }
       ]
     },
+    "ManaFrom": {
+      "description": "Where the mana that pays comes from.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A planned activation.",
+          "properties": {
+            "from": {
+              "const": "step",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mana already floating: a restricted bucket, or unrestricted mana.",
+          "properties": {
+            "bucket": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "from": {
+              "const": "pool",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.51a, 702.126a: a tapped permanent, which makes no mana.",
+          "properties": {
+            "candidate": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "const": "tap",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "candidate"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ManaHint": {
       "oneOf": [
         {
@@ -6080,6 +6185,31 @@
       "additionalProperties": false,
       "description": "One mana ability of a source, as it would act now (CR 605.3).",
       "properties": {
+        "buckets": {
+          "additionalProperties": false,
+          "description": "With `eligible`: by color, the [`VisibleRestrictedMana::key`] its mana\nwill have.",
+          "properties": {
+            "B": {
+              "type": "string"
+            },
+            "C": {
+              "type": "string"
+            },
+            "G": {
+              "type": "string"
+            },
+            "R": {
+              "type": "string"
+            },
+            "U": {
+              "type": "string"
+            },
+            "W": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "cost": {
           "anyOf": [
             {
@@ -6203,6 +6333,40 @@
       "required": [
         "candidate",
         "options"
+      ],
+      "type": "object"
+    },
+    "ManaUses": {
+      "additionalProperties": false,
+      "description": "What the seat can still pick some mana for.",
+      "properties": {
+        "click": {
+          "description": "The parts of `pays` for which one click picks it: a tie, a side\neffect or mana chosen on activation needs the menu.",
+          "items": {
+            "$ref": "#/$defs/CostPart"
+          },
+          "type": "array"
+        },
+        "funds": {
+          "description": "It can pay into the own cost now waiting (`paid.funding`).",
+          "type": "boolean"
+        },
+        "mana": {
+          "$ref": "#/$defs/UsableMana"
+        },
+        "pays": {
+          "description": "The owed parts it can pay that no pick pays yet.",
+          "items": {
+            "$ref": "#/$defs/CostPart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mana",
+        "pays",
+        "funds",
+        "click"
       ],
       "type": "object"
     },
@@ -6408,6 +6572,33 @@
           "type": "object"
         }
       ]
+    },
+    "PaidMana": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a tapped permanent."
+        },
+        "from": {
+          "$ref": "#/$defs/ManaFrom"
+        }
+      },
+      "required": [
+        "amount",
+        "from"
+      ],
+      "type": "object"
     },
     "PassRule": {
       "additionalProperties": false,
@@ -7049,6 +7240,17 @@
           "minimum": 2,
           "type": "integer"
         },
+        "reserve": {
+          "description": "The reserve mana the seat picked. When present, even empty, the seat\npays by hand and no other reserve mana is spent.",
+          "items": {
+            "$ref": "#/$defs/ReservePick"
+          },
+          "maxItems": 32,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "staged": {
           "description": "The seat's staged activations, in order.",
           "items": {
@@ -7092,7 +7294,7 @@
               "type": "null"
             }
           ],
-          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is."
+          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is. Absent when a pick can't pay the\npart it was picked for."
         },
         "token": {
           "type": "string"
@@ -7163,18 +7365,32 @@
     },
     "PaymentProgress": {
       "additionalProperties": false,
-      "description": "What a plan pays of the decision's cost.",
+      "description": "What a plan pays, exactly as auto-pay spends it, told in the symbols the\nseat owes: `any_mana.owed` when mana of any kind pays (CR 609.4b), else\nthe decision's cost.",
       "properties": {
         "colored": {
-          "description": "Per `cost.colored` symbol, in order: paid.",
+          "description": "Per owed colored symbol, in order: what pays it.",
           "items": {
-            "type": "boolean"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PaidMana"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "type": "array"
         },
         "covered": {
-          "description": "The pool after the plan pays the whole cost, and no source waits on funding.",
+          "description": "The plan pays the whole cost, and no source waits on funding.",
           "type": "boolean"
+        },
+        "funded": {
+          "description": "Each planned source whose own mana cost is paid.",
+          "items": {
+            "$ref": "#/$defs/FundedSource"
+          },
+          "type": "array"
         },
         "funding": {
           "anyOf": [
@@ -7188,9 +7404,23 @@
           "description": "The mana cost of the newest planned source its earlier mana can't fund yet."
         },
         "generic": {
-          "description": "The generic part paid, by color in payment order.",
+          "description": "What pays the generic part.",
           "items": {
-            "$ref": "#/$defs/ManaAmount"
+            "$ref": "#/$defs/PaidMana"
+          },
+          "type": "array"
+        },
+        "idle": {
+          "description": "Planned sources never activated, because the rest pays without them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "left": {
+          "description": "The mana still floating once the plan has paid.",
+          "items": {
+            "$ref": "#/$defs/PaidMana"
           },
           "type": "array"
         },
@@ -7202,7 +7432,10 @@
         "covered",
         "colored",
         "generic",
-        "remaining"
+        "remaining",
+        "funded",
+        "left",
+        "idle"
       ],
       "type": "object"
     },
@@ -7835,6 +8068,17 @@
             "null"
           ]
         },
+        "pays": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CostPart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
+        },
         "source": {
           "type": "string"
         }
@@ -7870,6 +8114,17 @@
             "integer",
             "null"
           ]
+        },
+        "pays": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CostPart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The part of the cost the seat picked its mana for: one unit for a\ncolor, as many as fit for generic. Mana left over pays anything."
         },
         "source": {
           "type": "string"
@@ -9180,6 +9435,107 @@
         }
       ]
     },
+    "ReservePick": {
+      "additionalProperties": false,
+      "description": "Mana already floating that the seat picked for one part of the payment.",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "bucket": {
+          "description": "Index into the decision's `ManaPool.restricted`; absent for\nunrestricted mana.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "pays": {
+          "$ref": "#/$defs/ReserveUse"
+        }
+      },
+      "required": [
+        "color",
+        "pays",
+        "amount"
+      ],
+      "type": "object"
+    },
+    "ReservePickOutbound": {
+      "additionalProperties": false,
+      "description": "Mana already floating that the seat picked for one part of the payment.",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "bucket": {
+          "description": "Index into the decision's `ManaPool.restricted`; absent for\nunrestricted mana.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "pays": {
+          "$ref": "#/$defs/ReserveUse"
+        }
+      },
+      "required": [
+        "color",
+        "pays",
+        "amount"
+      ],
+      "type": "object"
+    },
+    "ReserveUse": {
+      "description": "What picked reserve mana pays.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "part": {
+              "$ref": "#/$defs/CostPart"
+            },
+            "use": {
+              "const": "part",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The own mana cost of a staged source.",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "use": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "use",
+            "source"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "RestrictedSpend": {
       "additionalProperties": false,
       "description": "One bucket allocation submitted in `PayAnswer::SpendRestricted`.",
@@ -9921,13 +10277,20 @@
           },
           "type": "array"
         },
+        "fill_reserve": {
+          "description": "When the seat pays by hand: the reserve mana that `projected` uses\nbeyond the seat's own picks.",
+          "items": {
+            "$ref": "#/$defs/ReservePickOutbound"
+          },
+          "type": "array"
+        },
         "paid": {
           "allOf": [
             {
               "$ref": "#/$defs/PaymentProgress"
             }
           ],
-          "description": "The staged activations alone."
+          "description": "The staged activations and picks alone."
         },
         "projected": {
           "anyOf": [
@@ -9938,7 +10301,7 @@
               "type": "null"
             }
           ],
-          "description": "The staged activations followed by the proposed fill and taps."
+          "description": "The staged activations followed by the proposed fill, reserve and\ntaps; absent when that is no different from `paid`."
         },
         "recommended": {
           "description": "Per offered source not yet staged: the one activation a click\ncommits. None for a tie, a side effect, mana chosen on activation,\nor restricted mana this purchase can't spend.",
@@ -9953,13 +10316,22 @@
             "$ref": "#/$defs/TapPickOutbound"
           },
           "type": "array"
+        },
+        "uses": {
+          "description": "Each activation of an unstaged source, and each kind of reserve mana.",
+          "items": {
+            "$ref": "#/$defs/ManaUses"
+          },
+          "type": "array"
         }
       },
       "required": [
         "paid",
         "fill",
+        "fill_reserve",
         "taps",
-        "recommended"
+        "recommended",
+        "uses"
       ],
       "type": "object"
     },
@@ -10256,7 +10628,7 @@
       "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
       "properties": {
         "symbol": {
-          "$ref": "#/$defs/TapSymbol"
+          "$ref": "#/$defs/CostPart"
         },
         "via": {
           "$ref": "#/$defs/TapPayKind"
@@ -10360,28 +10732,6 @@
         "candidate"
       ],
       "type": "object"
-    },
-    "TapSymbol": {
-      "oneOf": [
-        {
-          "enum": [
-            "generic"
-          ],
-          "type": "string"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "color": {
-              "$ref": "#/$defs/Color"
-            }
-          },
-          "required": [
-            "color"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "TriggerEventRead": {
       "description": "An event operand read by a trigger, as permitted for the chooser.",
@@ -10803,6 +11153,78 @@
         "rad"
       ],
       "type": "string"
+    },
+    "UsableMana": {
+      "description": "One activation, or one kind of mana already floating.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Named as in [`PlannedMana`].",
+          "properties": {
+            "from": {
+              "const": "step",
+              "type": "string"
+            },
+            "hybrid": {
+              "items": {
+                "$ref": "#/$defs/HybridPayment"
+              },
+              "type": "array"
+            },
+            "option": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "output": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "source",
+            "option"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Named as in [`ReservePick`].",
+          "properties": {
+            "bucket": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "color": {
+              "$ref": "#/$defs/Color"
+            },
+            "from": {
+              "const": "pool",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "color"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Verdict": {
       "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `floating` in the seat's pool.",

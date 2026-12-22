@@ -17,8 +17,8 @@ test('payment advice is one authenticated read with revision and token in the bo
     { ...common, advice: { kind: 'plan', anchor: { anchor: 'stack', stack: 'spell' }, taps: [], activations: [{
       source: 'lotus', option: 0, output: 1, color: 'G',
     }] }, staged: {
-      paid: { covered: false, colored: [false], generic: [], remaining: { generic: '0', colored: ['G'] } },
-      taps: [], fill: [{ source: 'lotus', option: 0, output: 1 }], recommended: [],
+      paid: { covered: false, colored: [null], generic: [], remaining: { generic: '0', colored: ['G'] }, funded: [], left: [], idle: [] },
+      taps: [], fill: [{ source: 'lotus', option: 0, output: 1 }], fill_reserve: [], recommended: [], uses: [],
     } },
   ];
   for (const result of results) {

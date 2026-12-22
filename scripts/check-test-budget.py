@@ -6,9 +6,10 @@ items, `test(`/`it(` calls in `*.test.*` and `*.spec.*` files, and `def test_` i
 Python `test-*.py` files. A table-driven test counts once.
 
 Engine test-line ceiling (Josh, 2026-12-09): lines in engine integration tests
-(`crates/*/tests`, except `core/tests/support`), test-gated items and modules in
-engine `src/`, and `packages/game-engine/tests/fixtures`. Shared helpers
-(`core/src/testkit*`, `witness/src`, `core/tests/support`) are not counted.
+(`crates/*/tests`, except `core/tests/support`), test-gated items and modules and
+`tests.rs`/`*_tests.rs` files in engine `src/`, and
+`packages/game-engine/tests/fixtures`. Shared helpers (`core/src/testkit*`,
+`witness/src`, `core/tests/support`) are not counted.
 
 Neither ceiling is a target: new tests replace old ones, so delete or fold
 superseded tests before adding one. Only Josh raises a ceiling.
@@ -34,6 +35,7 @@ FIXTURES = Path("packages/game-engine/tests/fixtures")
 SUPPORT = CRATES / "core/tests/support"
 HELPERS = (SUPPORT, CRATES / "core/src/testkit", CRATES / "core/src/testkit.rs", CRATES / "witness/src")
 GATE = re.compile(r"^(\s*)#\[cfg\((.*)\)\]")
+TEST_NAME = re.compile(r"(?:^|_)tests\.rs$")
 MODULE = re.compile(r"^(?:pub(?:\([^)]*\))? )?mod (\w+);")
 OVERRIDE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 
@@ -77,7 +79,8 @@ def inline_lines(sources):
         whole.update(choice for choice in choices if choice in sources)
 
     for file, lines in sources.items():
-        if lines and lines[0].startswith("#![cfg(test)]"):
+        # A `tests/` binary can include a test file through `#[path]`, with no gate in `src/`.
+        if TEST_NAME.search(file.name) or lines and lines[0].startswith("#![cfg(test)]"):
             whole.add(file)
         for index, line in enumerate(lines):
             gate = GATE.match(line)
