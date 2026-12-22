@@ -785,14 +785,11 @@ fn apply_effect_event(
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(InstallReplacement { replacement, until: Until::EndOfTurn } @ source_block),
+                    kernel!(InstallReplacement { replacement: rule, until: Until::EndOfTurn } @ source_block),
                     kind @ ResolvedEffectKind::Replacement { .. },
                 ) => {
                     *source_block == effect.origin.source_block
-                        && txn
-                            .instruction_replacement(frame, member, replacement)?
-                            .as_ref()
-                            == Some(kind)
+                        && replacement::installed(txn, frame, member, rule)?.as_ref() == Some(kind)
                 }
                 (
                     Instruction::Kernel {

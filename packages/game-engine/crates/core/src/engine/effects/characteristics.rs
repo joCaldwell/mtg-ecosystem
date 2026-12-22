@@ -132,17 +132,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    #[inline]
-    pub(in crate::engine) fn instruction_replacement(
-        &self,
-        frame: &Resolving,
-        task: Option<&crate::engine::kir::Task>,
-        replacement: &mtg_contracts::kir::Replacement,
-    ) -> Result<Option<ResolvedEffectKind>, String> {
-        instruction_replacement(self, frame, task, replacement)
-    }
-
-    #[inline]
     pub(in crate::engine) fn install_replacement(
         &mut self,
         frame: Resolving,
@@ -185,16 +174,6 @@ impl RulesTxn {
     ) -> Result<(), String> {
         carry_spell_changes(self, spell, permanent)
     }
-}
-
-#[inline]
-fn instruction_replacement(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    task: Option<&crate::engine::kir::Task>,
-    replacement: &mtg_contracts::kir::Replacement,
-) -> Result<Option<ResolvedEffectKind>, String> {
-    crate::engine::replacement::installed(txn, frame, task, replacement)
 }
 
 fn carry_spell_changes(
@@ -859,7 +838,7 @@ fn install_replacement(
     until: &Until,
     source_block: u32,
 ) -> Result<(), String> {
-    match txn.instruction_replacement(&frame, None, replacement)? {
+    match crate::engine::replacement::installed(txn, &frame, None, replacement)? {
         Some(kind) => txn.commit_resolved_effect(frame, kind, until, source_block),
         None => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
     }
