@@ -899,14 +899,29 @@ pub(in crate::engine::decision_context) fn payment_order(
     for &index in order {
         let bound = terms.get(usize::from(index))?;
         let source = || name(bound.source);
+        // Equal names share a count, in first-seen order. Only a token's name
+        // takes a plural.
         let chosen = || {
-            bound
-                .selected
-                .iter()
-                .copied()
-                .map(name)
-                .collect::<Vec<_>>()
-                .join(" and ")
+            let mut groups: Vec<(String, ObjectId, usize)> = vec![];
+            for &id in &bound.selected {
+                let name = name(id);
+                match groups.iter_mut().find(|group| group.0 == name) {
+                    Some(group) => group.2 += 1,
+                    None => groups.push((name, id, 1)),
+                }
+            }
+            let words = groups.into_iter().map(|(name, id, count)| {
+                if count == 1 {
+                    name
+                } else if identified_candidate_object(txn, viewer, id).is_none() {
+                    format!("{count} cards")
+                } else if name.ends_with(" Token") {
+                    format!("{count} {name}s")
+                } else {
+                    format!("{count} {name}")
+                }
+            });
+            super::menu::and_list(&words.collect::<Vec<_>>())
         };
         let mut label = match &bound.term {
             CostTerm::Mana { .. } => return None,

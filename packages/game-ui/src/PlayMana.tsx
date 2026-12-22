@@ -76,24 +76,6 @@ export function PlayColorIndicator({ colors, className, hidden = false }: { colo
   </span>;
 }
 
-/** A cost symbol, as the real symbol for any token (`3`, `G`, `G/W`, `X`):
- * dim while owed, bright once paid. A generic symbol paid in part shows its
- * contributions as a bar under it, one colour each. */
-export function PlayCostPip({ symbol, fill, dotted }: {
-  symbol: string;
-  fill?: readonly { color: PlayManaColor; percent: number }[];
-  dotted?: boolean;
-}) {
-  const paid = fill?.reduce((sum, part) => sum + part.percent, 0) ?? null;
-  const state = paid === null ? undefined : paid >= 100 ? 'on' : 'owed';
-  return <span className={styles.pip} data-suggested={dotted || undefined} aria-hidden="true">
-    <PlayManaSymbol symbol={symbol} state={state} />
-    {paid !== null && paid > 0 && paid < 100 && <span className={styles.fill}>
-      {fill!.map(({ color, percent }) => <i key={color} data-color={color} style={{ width: `${percent}%` }} />)}
-    </span>}
-  </span>;
-}
-
 function SlotBody({ slot }: { slot: Slot }) {
   return <><PlayManaSymbol symbol={slot.color} /><span className={styles.count}>{slot.total}</span></>;
 }
@@ -141,6 +123,35 @@ export function PlayManaChips({ pool, owner }: { pool: PlayManaPool | undefined;
   return <span className={styles.chips} role="group" aria-label={`${owner}: mana pool`} data-play-pool="">
     {held.map((slot) => <span key={slot.color} className={styles.chip} data-restricted={slot.restricted.length > 0 || undefined}
       title={slotTitle(slot)} role="img" aria-label={slotTitle(slot)}><SlotBody slot={slot} /></span>)}
+  </span>;
+}
+
+/** One kind of mana in the viewer's reserve while they pay by hand. */
+export interface PlayReserveMana {
+  readonly key: string;
+  readonly color: PlayManaColor;
+  readonly amount: PlayAmount;
+  /** The host's words for what restricted mana may pay (CR 106.6). */
+  readonly label?: string | undefined;
+  /** What one click pays with it, in words; null when it can pay nothing now. */
+  readonly pays: string | null;
+  /** It pays the part of the cost being pointed at. */
+  readonly lit?: boolean;
+}
+
+/** The viewer's reserve while paying: a click pays with one mana. A used-up
+ * color stays in its place at 0, and keeps the keyboard's focus. The mouse
+ * takes no focus, so Space still pays. */
+export function PlayManaReserve({ mana, label, onUse }: { mana: readonly PlayReserveMana[]; label: string; onUse: (key: string) => void }) {
+  if (!mana.length) return null;
+  return <span className={styles.chips} role="group" aria-label={label} data-play-pool="">
+    {mana.map(({ key, color, amount, label: use, pays, lit }) => {
+      const title = [`${MANA_NAMES[color]} mana, ${amount} in reserve`, use && `restricted: ${use}`, pays && `pays ${pays}`].filter(Boolean).join(', ');
+      return <button key={key} type="button" className={`${styles.chip} ${styles.reserve}`} data-restricted={use ? '' : undefined} data-zero={amountIsZero(amount) || undefined}
+        data-lit={lit || undefined} title={title} aria-label={title} aria-disabled={!pays || undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => { if (pays) onUse(key); }}>
+        <PlayManaSymbol symbol={color} /><span className={styles.count}>{amount}</span>
+      </button>;
+    })}
   </span>;
 }
 

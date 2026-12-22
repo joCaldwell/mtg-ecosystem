@@ -154,6 +154,14 @@ pub enum VisibleBatchCause {
     Other,
 }
 
+/// CR 106.4: one color or colorless in a [`VisibleTableEvent::ManaAdded`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleAddedMana {
+    pub color: Color,
+    pub amount: Quantity,
+}
+
 /// CR 401.4: an end of a library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -371,6 +379,21 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         previous: Quantity,
         current: Quantity,
+    },
+    /// CR 605.1b, 605.4a, 608.2: a triggered mana ability, or a spell or ability
+    /// resolving from the stack, added `mana` to `player`'s pool. `controller`
+    /// controls that ability or spell. An activated mana ability's own mana
+    /// sends none. The source is named as in `damage_dealt`, and not at all
+    /// once it has left. A cast taken back sends no opposite event.
+    ManaAdded {
+        player: PlayerId,
+        controller: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
+        /// Each color once, in the order W, U, B, R, G, C.
+        mana: Vec<VisibleAddedMana>,
     },
     /// CR 508.1: the attack declaration, in declaration order, before any
     /// trigger it causes. Creatures put onto the battlefield attacking never

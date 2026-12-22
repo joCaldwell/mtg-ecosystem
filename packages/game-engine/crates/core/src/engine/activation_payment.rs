@@ -695,6 +695,12 @@ impl BoundPayment {
                     // so that trace accounting is not a payment outcome.
                     fork.rules_mut().retained_auxiliary_charge =
                         txn.state.rules.retained_auxiliary_charge;
+                    // CR 111.7, 704.5d: a token there ceases to exist before
+                    // anything reads its place. Cards keep theirs (CR 404.2).
+                    let tokens = fork.state.rules.tokens.clone();
+                    for pile in fork.rules_mut().graveyards.iter_mut() {
+                        pile.retain(|id| !tokens.contains_key(&id.card));
+                    }
                     let outcome = OrderOutcome {
                         state: fork.state.rules,
                         history,

@@ -104,6 +104,21 @@ export function prevented(lines: Lines, view: View, was: ReadonlyMap<string, Vis
   }
 }
 
+/** Mana a triggered mana ability or a resolution added (CR 605.1b, 608.2),
+ * at its event, under who controls its source: "Utopia Sprawl added {U}".
+ * A long amount is a number before its symbol. */
+export function manaAdded(lines: Lines, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'mana_added') continue;
+    const object = e.source ? now.get(e.source) ?? was.get(e.source) : undefined;
+    const by: LogPart = object ? { object } : e.oracle_id ? { oracle_id: e.oracle_id } : 'An ability';
+    const mana = e.mana.map(({ color, amount: n }) => (amount(n) > 5 ? `${n} {${color}}` : `{${color}}`.repeat(amount(n)))).join(e.mana.some((m) => amount(m.amount) > 5) ? ' ' : '');
+    const words = `added ${mana}${e.player === e.controller ? '' : ` for ${seatWords(view, e.player)}`}`;
+    lines.at = i;
+    lines.add(e.controller, [by, ` ${words}`], { did: { what: 'mana', phrase: [words] } });
+  }
+}
+
 const KEPT_WORDS = { regenerated: ' regenerated', shield_counter: ' wasn\'t destroyed (shield counter)', indestructible: ' wasn\'t destroyed (indestructible)', aura_destroyed: ' wasn\'t destroyed (its Aura was instead)' } as const;
 
 /** Each permanent that stayed when it would have been destroyed (CR 701.8,

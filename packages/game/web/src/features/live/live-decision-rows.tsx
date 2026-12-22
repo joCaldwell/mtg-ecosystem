@@ -288,23 +288,25 @@ export function useDecisionRow({
       // A plan that taps creatures the player hasn't seen, or one that only
       // starts by hand, is laid out first; the next press pays it.
       const lay = payment.unseen || !payment.payable ? payment.auto : null;
-      const says = !lay && (payment.laid || payment.creatures.length > 0), several = payment.laid || payment.manual.length > 1;
+      const says = !lay && (payment.laid || payment.creatures.length > 0), picks = payment.edited?.picks ?? [];
+      // One source alone can be activated by itself; anything more is paid as the plan the table shows.
+      const several = payment.laid || picks.length > 1 || (picks.length > 0 && !staged);
       const commits: RowAction[] = [
         { id: 'undo', label: 'Undo', disabled: !payment.undo, onSelect: () => payment.undo?.() },
-        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && !!staged,
+        { id: 'finish', label: payment.production.finish, disabled: !payment.production.exit && picks.length > 0,
           onSelect: () => respond(finishAnswer(true)) },
-        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || payment.manual.length > 1 || !!payment.chooser,
+        { id: 'activate', label: payment.production.activate, title: staged?.effect || undefined, disabled: !staged || several || !!payment.chooser,
           onSelect: () => { if (staged) payment.activate(staged.plan); } },
         // Core's plan for the whole cost, with any land staged by hand.
         ...(pilot ? [{ id: 'auto', label: says ? payment.payLabel : 'Auto-pay', disabled: !lay && !payment.payable, onSelect: lay ?? payment.pay }] : []),
       ];
-      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: 'activate',
+      return { ...words, alert: payment.attention, options: [], commits, busy: !payment.ready, primary: several ? 'auto' : 'activate',
         ...(!payment.production.exit && { keyed: ['finish'], space: staged ? 'activate' : 'finish' }),
         ...(several && { keyed: ['auto'], space: 'auto' }),
         // The longer label is measured anew.
         layout: says ? 'pay' : '',
         name: staged?.effect || words.name, about: payLine(shape),
-        content: <><PaymentCost shape={shape} paid={payment.paid} committed={payment.committed} projected={payment.projected} />
+        content: <><PaymentCost shape={shape} payment={payment} pool={undefined} />
           {payment.insufficient && <span role="status">Insufficient mana</span>}</> };
     }
     const only = shape.step.step === 'spend' ? shape.step.forced : undefined;
