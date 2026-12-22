@@ -100,9 +100,10 @@ pub(super) fn admitted(left: &Definition, right: &Definition) -> Result<(), Fail
     if halves.iter().any(|h| h.modal_spell.is_some()) {
         return refuse("modal");
     }
-    if programs
+    if halves
         .iter()
-        .any(|p| !p.additional_costs.is_empty() || !p.optional_additional_costs.is_empty())
+        .flat_map(|h| &h.cast_options)
+        .any(|option| option.optional() || option.required())
     {
         return refuse("additional-cost");
     }
@@ -122,13 +123,8 @@ pub(super) fn admitted(left: &Definition, right: &Definition) -> Result<(), Fail
             || !h.mana_abilities.is_empty()
             || !h.keywords.is_empty()
             || !h.protection_qualities.is_empty()
-            || h.alternative_cost.is_some()
-            || h.alternative_spell.is_some()
-            || h.flashback.is_some()
-            || !h.graveyard_costs.is_empty()
-            || h.retrace
-            || h.aftermath
-            || h.escape.is_some()
+            || !h.cast_options.is_empty()
+            || h.only_from_graveyard
             || h.rebound.is_some()
             || h.delve
             || h.convoke

@@ -219,8 +219,12 @@ pub(in crate::compose) fn partner_with(
 /// CR 702.157a, 702.175a, 603.4: when this permanent enters, if `cost` was
 /// paid, create a token copy for each payment. An offspring token is 1/1.
 /// CR 113.7a, 608.2h: the recipe reads last known copiable values.
-pub(in crate::compose) fn paid_tokens(cost: &OptionalCostDeclaration) -> TriggeredAbility {
-    let exceptions = if cost.identity == mtg_contracts::OFFSPRING_COST {
+pub(in crate::compose) fn paid_tokens(
+    keyword: CastKeyword,
+    cost: &CastOption,
+    block: u32,
+) -> TriggeredAbility {
+    let exceptions = if keyword == CastKeyword::Offspring {
         vec![kir::CopyException::BasePowerToughness {
             power: 1.into(),
             toughness: 1.into(),
@@ -228,12 +232,17 @@ pub(in crate::compose) fn paid_tokens(cost: &OptionalCostDeclaration) -> Trigger
     } else {
         vec![]
     };
-    let tokens = source_copy(Context::Triggered, payments(cost), false, None, exceptions);
+    let tokens = source_copy(
+        Context::Triggered,
+        payments(keyword, cost),
+        false,
+        None,
+        exceptions,
+    );
     trigger_on_if(
         EventPattern::self_enters(),
-        Some(was_paid(cost)),
-        SpellProgram::instructions(SpellTiming::Instant)
-            .with_instructions([kernel(tokens, cost.source_block)]),
+        Some(was_paid(keyword)),
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([kernel(tokens, block)]),
     )
 }
 

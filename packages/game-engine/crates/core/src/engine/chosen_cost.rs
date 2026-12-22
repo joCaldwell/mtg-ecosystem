@@ -299,11 +299,11 @@ impl RulesTxn {
     #[inline]
     pub(super) fn valid_copied_payment(
         &self,
-        program: &SpellProgram,
+        definition: &Definition,
         caster: PlayerId,
         paid: &[PaidObject],
     ) -> Result<bool, String> {
-        valid_copied_payment(self, program, caster, paid)
+        valid_copied_payment(self, definition, caster, paid)
     }
 
     /// CR 601.2h: the objects `entry`'s chosen term paid and its action;
@@ -442,35 +442,6 @@ fn invocation_chosen_cost(
     entry: &StackInstance,
 ) -> Result<Option<ChosenObjectCost>, String> {
     if entry.kind.activated().is_none() {
-        // CR 702.81a, 601.2h: a retrace cast discards one land card
-        // after its mana window.
-        if entry.kind.is_spell()
-            && !txn.is_spell_copy(entry)
-            && entry.uses_printed_graveyard_route()
-        {
-            let definition = txn.stack_definition(entry)?;
-            // CR 702.138a: escape exiles other graveyard cards.
-            if let Some(escape) = &definition.escape {
-                return Ok(Some(ChosenObjectCost {
-                    minimum_power: None,
-                    action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
-                    filter: Pred::default(),
-                    count: CostQuantity::fixed(escape.exile_other),
-                    another: true,
-                }));
-            }
-            if definition.retrace {
-                return Ok(Some(ChosenObjectCost {
-                    minimum_power: None,
-                    action: Discard,
-                    filter: Pred(vec![Atom::Type {
-                        kind: CardKind::Land,
-                    }]),
-                    count: CostQuantity::fixed(1),
-                    another: false,
-                }));
-            }
-        }
         if entry.kind.is_spell() && !txn.is_spell_copy(entry) {
             return Ok(txn
                 .spell_cost_terms(entry)?
@@ -510,25 +481,23 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
     // CR 601.2f, 118.5: a required term's X locks to the announced X; paying
     // 0 life is no action.
     let mut terms = vec![];
-    for term in &txn.program_for(entry)?.additional_costs {
+    let definition = txn.stack_definition(entry)?;
+    for term in definition.required_terms() {
         terms.extend(term.locked(entry.x.as_ref())?.filter(
             |term| !matches!(term, CostTerm::PayLife { amount } if *amount == Quantity::zero()),
         ));
     }
-    let definition = txn.stack_definition(entry)?;
     let is_copy = txn.is_spell_copy(entry);
     if !is_copy && let Some(selected) = &entry.selected_additional_costs {
-        for cost in txn.optional_cost_declarations(entry)? {
-            let times = selected.iter().filter(|id| **id == cost.identity).count();
+        for (key, cost) in txn.optional_cost_declarations(entry)? {
+            let times = selected.iter().filter(|chosen| **chosen == key).count();
             if times == 0 {
                 continue;
             }
             // CR 601.2f, 702.157a: each announced payment is owed in full.
             let times = u32::try_from(times).map_err(|_| "optional cost payments")?;
-            for term in &cost.terms {
-                if !matches!(term, CostTerm::Mana { .. }) {
-                    terms.push(term.times(times).ok_or("optional cost payments")?);
-                }
+            for term in cost.fixed_terms() {
+                terms.push(term.times(times).ok_or("optional cost payments")?);
             }
         }
     }
@@ -537,7 +506,7 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
     }
     if matches!(entry.cast_from, Zone::Graveyard { .. }) && !is_copy {
         terms.extend_from_slice(
-            txn.graveyard_route_terms(definition, entry.play_permission.as_ref()),
+            &txn.graveyard_route_terms(definition, entry.play_permission.as_ref()),
         );
     }
     Ok(terms)
@@ -598,10 +567,9 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
         txn.eligible_cost_objects(entry.controller, source, cost, terms.taps_source(), true)?
             .len()
     } else if entry.kind.is_spell() && !txn.is_spell_copy(entry) {
-        let program = txn.program_for(entry)?;
-        let Some(cost) = program
-            .additional_costs
-            .iter()
+        let Some(cost) = txn
+            .stack_definition(entry)?
+            .required_terms()
             .find_map(|term| term.chosen_object().filter(|cost| cost.announces_x()))
         else {
             return Ok(None);
@@ -1129,7 +1097,7 @@ fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidO
 /// CR 707.10. Copy the entire original total-power cohort, never a source tap.
 fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObject>, String> {
     let cost = match entry.kind {
-        StackKind::Spell => txn.program_for(entry)?.printed_cost_object().cloned(),
+        StackKind::Spell => txn.stack_definition(entry)?.printed_cost_object().cloned(),
         StackKind::Activated { .. } => txn.paid_object_cost(entry)?,
         _ => None,
     };
@@ -1161,7 +1129,7 @@ fn paid_object_cost(
 ) -> Result<Option<ChosenObjectCost>, String> {
     if txn.is_spell_copy(entry) {
         return Ok(txn
-            .program_for(entry)?
+            .stack_definition(entry)?
             .printed_cost_object()
             .filter(|cost| cost.single_object())
             .cloned());
@@ -1327,11 +1295,11 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
 /// object, paid by the original's caster.
 fn valid_copied_payment(
     txn: &RulesTxn,
-    program: &SpellProgram,
+    definition: &Definition,
     caster: PlayerId,
     paid: &[PaidObject],
 ) -> Result<bool, String> {
-    let cost = program
+    let cost = definition
         .printed_cost_object()
         .filter(|cost| cost.single_object());
     if paid.len() != usize::from(cost.is_some()) {

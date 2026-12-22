@@ -11,7 +11,7 @@ const GUSH: &str = record!("16d8ee99-8ec8-429f-9ba7-818a74b6f910");
 
 #[test]
 fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
-    let key = mtg_contracts::PRINTED_ALTERNATIVE_COST;
+    let key = "printed";
     run_cases(&[
         (
             "fierce guardianship is free with controlled commander and still pays thorn tax",

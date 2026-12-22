@@ -1,0 +1,131 @@
+//! CR 118.8-9, 601.2b: the order of a face's cast options and the keys its
+//! own conditions name them by. A condition can be printed above the cost it
+//! reads, so the keys come from the face's typed blocks, before any lowers.
+use super::*;
+use std::cell::RefCell;
+
+/// An option's place in the order [`CastOptionKey`] states, and its keyword.
+type Place = (u8, Option<CastKeyword>);
+
+thread_local! {
+    static FACE: RefCell<Vec<Place>> = const { RefCell::new(vec![]) };
+}
+
+/// Restores the enclosing face's options when a face is done.
+pub(super) struct Face(Vec<Place>);
+
+impl Drop for Face {
+    fn drop(&mut self) {
+        FACE.set(std::mem::take(&mut self.0));
+    }
+}
+
+/// Reads the options the face's blocks print.
+pub(super) fn install(blocks: &[ast::Ability]) -> Face {
+    let mut places: Vec<Place> = blocks
+        .iter()
+        .flat_map(|block| match block {
+            ast::Ability::Keywords(listed) => listed
+                .keywords
+                .iter()
+                .filter_map(|one| keyword_place(&one.keyword))
+                .collect(),
+            ast::Ability::AdditionalCost(cost) => vec![(u8::from(cost.optional.is_none()), None)],
+            ast::Ability::Static(printed) if printed_alternative::declared(&printed.effect) => {
+                vec![(2, None)]
+            }
+            _ => vec![],
+        })
+        .collect();
+    places.sort_by_key(|(group, _)| *group);
+    Face(FACE.replace(places))
+}
+
+fn keyword_place(name: &str) -> Option<Place> {
+    use CastKeyword as K;
+    let (group, keyword) = match name {
+        "kicker" | "multikicker" => (0, K::Kicker),
+        "buyback" => (0, K::Buyback),
+        "squad" => (0, K::Squad),
+        "replicate" => (0, K::Replicate),
+        "casualty" => (0, K::Casualty),
+        "offspring" => (0, K::Offspring),
+        "evoke" => (2, K::Evoke),
+        "dash" => (2, K::Dash),
+        "overload" => (2, K::Overload),
+        "mutate" => (2, K::Mutate),
+        "spectacle" => (2, K::Spectacle),
+        "disturb" => (3, K::Disturb),
+        "flashback" => (3, K::Flashback),
+        "jump-start" => (3, K::JumpStart),
+        "retrace" => (3, K::Retrace),
+        "escape" => (3, K::Escape),
+        "foretell" => (3, K::Foretell),
+        _ => return None,
+    };
+    Some((group, Some(keyword)))
+}
+
+fn place(option: &CastOption) -> Place {
+    let group = if option.optional() {
+        0
+    } else if option.required() {
+        1
+    } else if option.alternative() {
+        2
+    } else {
+        3
+    };
+    (group, option.keyword)
+}
+
+fn keys(read: impl Fn(&Place) -> bool) -> Vec<CastOptionKey> {
+    FACE.with_borrow(|places| {
+        (0u8..)
+            .zip(places)
+            .filter(|(_, place)| read(place))
+            .map(|(index, _)| CastOptionKey::Printed(index))
+            .collect()
+    })
+}
+
+/// CR 607.2i, 702.33d-f: every option of this face with the keyword. None
+/// leaves an empty list, which the condition's check refuses.
+pub(crate) fn own(keyword: CastKeyword) -> Vec<CastOptionKey> {
+    keys(|(_, printed)| *printed == Some(keyword))
+}
+
+/// CR 607.2i: this face's optional additional cost printed as a sentence.
+pub(super) fn own_sentence() -> Vec<CastOptionKey> {
+    keys(|place| *place == (0, None))
+}
+
+/// CR 118.9a: whether the face already has an alternative cost, which it
+/// then casts itself or its back face for.
+pub(super) fn has_alternative(definition: &Definition) -> bool {
+    definition.cast_options.iter().any(|option| {
+        option.alternative() || matches!(option.becomes, Some(mtg_contracts::CastForm::Face(_)))
+    })
+}
+
+pub(super) fn has_keyword(definition: &Definition, keyword: CastKeyword) -> bool {
+    definition
+        .cast_options
+        .iter()
+        .any(|option| option.keyword == Some(keyword))
+}
+
+/// Puts a finished face's options in key order.
+pub(super) fn finish(definition: &mut Definition) -> Result<(), Failure> {
+    definition
+        .cast_options
+        .sort_by_key(|option| place(option).0);
+    let listed = || definition.cast_options.iter().map(place);
+    if !FACE.with_borrow(|places| listed().eq(places.iter().copied())) {
+        return Err(invalid(
+            "cast_options",
+            "a face's cast options differ from the ones its blocks print",
+        ));
+    }
+    Ok(())
+}

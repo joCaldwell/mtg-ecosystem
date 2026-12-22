@@ -39,7 +39,7 @@ pub fn uses_links(node: &Node) -> bool {
             };
             condition.any_cond(&mut |cond| {
                 HistoryQuery::compared(cond)
-                    .is_some_and(|(query, _, _)| query.paid_identity().is_some())
+                    .is_some_and(|(query, _, _)| query.paid_options().is_some())
             })
         })
 }
@@ -184,7 +184,7 @@ pub(super) fn scan_env() -> Env<'static> {
     Env {
         in_combat: false,
         // A reads scan admits nothing; definition admission decides it.
-        linked_costs: &[],
+        cast_options: &[],
         linked_type: true,
         aura: true,
         granted: false,

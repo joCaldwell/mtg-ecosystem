@@ -211,7 +211,7 @@ fn event_trigger(
         if *pattern == kir::EventPattern::self_enters() || pattern.casts_source() {
             let mut paid = Vec::new();
             paid_cost_reads(condition, &mut paid);
-            if paid.iter().any(|id| !d.declares_paid_cost(id)) {
+            if paid.iter().any(|paid| !d.declares_paid(paid)) {
                 return cell("trigger", "undeclared_cost_condition");
             }
         }
@@ -279,15 +279,13 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
         for Instruction::Kernel { node, .. } in &p.instructions {
             cost_conditions(node, &BTreeSet::new(), &mut paid).ok();
         }
-        if paid.iter().any(|id| !d.declares_paid_cost(id)) {
+        if paid.iter().any(|paid| !d.declares_paid(paid)) {
             return cell("program", "undeclared_cost_condition");
         }
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
             validate_program(
-                d.spell
-                    .as_ref()
-                    .map_or(&[], |spell| &spell.optional_additional_costs),
+                &d.cast_options,
                 p,
                 Context::Triggered,
                 a.functioning_zone,

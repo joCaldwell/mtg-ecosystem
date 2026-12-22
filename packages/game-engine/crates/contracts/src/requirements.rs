@@ -1,7 +1,7 @@
 use crate::{
-    Capability, CardKind, ChosenCostAction, CostTerm, Definition, FaceLayout, FunctioningZone,
-    HandExiled, HybridPayment, Instruction, ObjectCost, OpeningHandAction, PermanentFilter,
-    SpellCostTerm, SpellProgram, StackTargetClass, StaticEffect, TargetDomain, TargetSpec,
+    Capability, CardKind, CastZone, ChosenCostAction, CostTerm, Definition, FaceLayout,
+    FunctioningZone, HandExiled, HybridPayment, Instruction, ObjectCost, OpeningHandAction,
+    PermanentFilter, SpellProgram, StackTargetClass, StaticEffect, TargetDomain, TargetSpec,
     TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed,
     intrinsic_keyword_capability, kernel, kir, target_object,
 };
@@ -91,10 +91,10 @@ impl Definition {
         {
             set.insert(Capability::ModalChoiceV1);
         }
-        if let Some(completion) = self
-            .alternative_cost
-            .as_ref()
-            .and_then(|cost| cost.permanent_completion.as_ref())
+        for completion in self
+            .cast_options
+            .iter()
+            .filter_map(|option| option.completion.as_ref())
         {
             set.extend(kir::node_capabilities(&completion.delayed));
             // The delayed node announces no targets of its own.
@@ -114,39 +114,32 @@ impl Definition {
             .hybrid_mana
             .iter()
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
-        let may_order = |printed: &[SpellCostTerm], mode: &[CostTerm]| {
-            let count = printed
-                .iter()
-                .filter(|term| !matches!(term, SpellCostTerm::Mana { .. }))
-                .count()
+        let graveyard = self
+            .opening(CastZone::Graveyard)
+            .map_or(0, |(_, option)| option.terms.len());
+        let may_order = |mode: &[CostTerm]| {
+            let count = self.required_terms().count()
                 + mode
                     .iter()
                     .filter(|term| !matches!(term, CostTerm::Mana { .. }))
                     .count();
-            count
-                + self.graveyard_costs.len().max(
-                    self.play_permission_cost()
-                        .map_or(0, |cost| cost.terms.len()),
-                )
-                > 1
-                || phyrexian && (count != 0 || self.retrace || self.has_graveyard_discard())
+            let route = self
+                .play_permission_cost()
+                .map_or(graveyard, |cost| cost.terms.len().max(graveyard));
+            count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
         };
         let modal_terms = self.modal_spell.iter().flat_map(|modal| {
-            modal.selections.iter().filter_map(|(&mask, program)| {
-                let terms = modal.selected_cost_terms(mask, false).ok()?;
-                Some((program, terms))
-            })
+            modal
+                .selections
+                .keys()
+                .filter_map(|&mask| modal.selected_cost_terms(mask, false).ok())
         });
-        if self
-            .spell_programs()
-            .any(|p| may_order(&p.additional_costs, &[]))
-            || modal_terms
-                .clone()
-                .any(|(p, terms)| may_order(&p.additional_costs, &terms))
+        if self.spell_programs().next().is_some()
+            && (may_order(&[]) || modal_terms.clone().any(|terms| may_order(&terms)))
         {
             set.insert(Capability::OrderCostsV1);
         }
-        if modal_terms.flat_map(|(_, terms)| terms).any(|term| {
+        if modal_terms.flatten().any(|term| {
             term.chosen_object()
                 .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
         }) {

@@ -186,9 +186,8 @@ pub enum HandExileTiming {
 #[serde(tag = "exiled", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HandExiled {
     /// CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its
-    /// owner may cast it from exile for `cast_cost` rather than its mana
-    /// cost (CR 118.9).
-    Foretold { cast_cost: ManaCost },
+    /// owner may cast it with the card's option that opens exile.
+    Foretold {},
     /// CR 702.62a: face up, with `amount` counters of `counter` on it.
     WithCounters {
         counter: kir::CounterKind,
@@ -199,15 +198,7 @@ pub enum HandExiled {
 impl HandExileAction {
     /// The designation the exiled card carries, if any.
     pub fn designation(&self) -> Option<ExileDesignation> {
-        matches!(self.exiled, HandExiled::Foretold { .. }).then_some(ExileDesignation::Foretold)
-    }
-
-    /// The cost to cast the card from exile under its designation.
-    pub fn cast_cost(&self) -> Option<&ManaCost> {
-        match &self.exiled {
-            HandExiled::Foretold { cast_cost } => Some(cast_cost),
-            HandExiled::WithCounters { .. } => None,
-        }
+        matches!(self.exiled, HandExiled::Foretold {}).then_some(ExileDesignation::Foretold)
     }
 }
 

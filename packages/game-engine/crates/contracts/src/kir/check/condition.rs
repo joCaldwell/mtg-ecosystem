@@ -125,7 +125,7 @@ impl Walk<'_, '_> {
             }
             HistoryWindow::CommittedCast
                 if self.env.context != Context::Spell
-                    && !(query.paid_identity().is_some()
+                    && !(query.paid_options().is_some()
                         && self
                             .env
                             .event

@@ -43,10 +43,8 @@ fn resolution_trigger_shell(program: &SpellProgram) -> Result<(), KirError> {
     if program.resolution != SpellResolution::Instructions
         || program.timing != SpellTiming::Instant
         || program.functioning_zone != FunctioningZone::Stack
-        || !program.optional_additional_costs.is_empty()
         // A variable occurrence's optional slot is its minimum (CR 115.6).
         || (program.has_optional_targets() && program.variable_target_count().is_none())
-        || !program.additional_costs.is_empty()
     {
         return unaudited("resolution trigger program shell");
     }
@@ -516,7 +514,7 @@ impl Walk<'_, '_> {
         crate::kir::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
-            linked_costs: self.env.linked_costs,
+            cast_options: self.env.cast_options,
             linked_type: false,
             aura: false,
             granted: false,

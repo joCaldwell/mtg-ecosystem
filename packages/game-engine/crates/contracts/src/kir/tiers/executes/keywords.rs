@@ -1,4 +1,4 @@
-use super::costs::printed_alternative_terms;
+use super::costs::{fixed_mana, printed_alternative_terms};
 use super::{cell, name};
 use crate::*;
 
@@ -128,11 +128,109 @@ pub(super) fn check_printed_keywords(d: &Definition) -> Result<(), String> {
     Ok(())
 }
 
+/// CR 601.2b: one announcement asks about at most this many options.
+const MAX_CAST_OPTIONS: usize = 8;
+
+/// An option that changes neither the spell nor the permanent it becomes,
+/// and is always offered.
+fn plain(option: &CastOption) -> bool {
+    option.when.is_none() && option.becomes.is_none() && option.completion.is_none()
+}
+
+/// CR 601.2b, 601.2f-h: the option that opens a face's own graveyard: the
+/// keyword's price and terms, and where the spell goes.
+fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
+    let c = &d.characteristics;
+    let instant_or_sorcery = matches!(c.kind, CardKind::Instant | CardKind::Sorcery);
+    let required = CastRole::Extra {
+        required: true,
+        repeat: false,
+    };
+    let terms = option.fixed_terms();
+    let object = match terms.as_slice() {
+        [term] => term.chosen_object(),
+        _ => None,
+    };
+    d.spell.is_some()
+        && plain(option)
+        && option.opens == [CastZone::Graveyard]
+        && option.usable_from == [CastZone::Graveyard]
+        && terms.len() == option.terms.len()
+        && match option.keyword {
+            // CR 702.34a: mana, one life payment or one fixed sacrifice.
+            Some(CastKeyword::Flashback) => {
+                instant_or_sorcery
+                    && option.role == CastRole::Instead
+                    && option.then == Some(CastDeparture::Exile)
+                    && option.mana.as_ref().is_none_or(fixed_mana)
+                    && match terms.as_slice() {
+                        [] => option.mana.is_some(),
+                        [CostTerm::PayLife { amount }] => *amount > Quantity::zero(),
+                        _ => object.is_some_and(|cost| {
+                            cost.action == ChosenCostAction::Sacrifice
+                                && !cost.another
+                                && cost.minimum_power.is_none()
+                                && cost.valid()
+                        }),
+                    }
+            }
+            // CR 702.133a: the printed mana cost and one unrestricted discard.
+            Some(CastKeyword::JumpStart) => {
+                instant_or_sorcery
+                    && option.role == required
+                    && option.then == Some(CastDeparture::Exile)
+                    && option.mana.is_none()
+                    && option.discards_any_card()
+                    && object.is_some_and(|cost| cost.fixed_count() == Some(1) && cost.valid())
+            }
+            // CR 702.81a: the printed mana cost, announcing no X, and one
+            // discarded land card.
+            Some(CastKeyword::Retrace) => {
+                instant_or_sorcery
+                    && option.role == required
+                    && option.then.is_none()
+                    && option.mana.is_none()
+                    && !d.announces_x()
+                    && object.is_some_and(|cost| {
+                        cost.action == ChosenCostAction::Discard
+                            && cost.fixed_count() == Some(1)
+                            && cost.filter
+                                == kir::Pred(vec![kir::Atom::Type {
+                                    kind: CardKind::Land,
+                                }])
+                            && cost.valid()
+                    })
+            }
+            // CR 702.138a: fixed mana and other cards exiled from the same
+            // graveyard; delve would race that exile.
+            Some(CastKeyword::Escape) => {
+                option.role == CastRole::Instead
+                    && option.then.is_none()
+                    && option.mana.as_ref().is_some_and(fixed_mana)
+                    && !d.delve
+                    && !d.announces_x()
+                    && c.hybrid_mana.is_empty()
+                    && object.is_some_and(|cost| {
+                        cost.action == ChosenCostAction::EXILE_FROM_GRAVEYARD
+                            && matches!(cost.fixed_count(), Some(1..))
+                            && cost.another
+                            && cost.minimum_power.is_none()
+                            && cost.filter.is_empty()
+                    })
+            }
+            _ => false,
+        }
+}
+
 /// Validates casting keywords (delve, improvise, convoke, flashback, graveyard
 /// cast costs, morph, foretell/suspend hand exile, retrace, rebound, escape)
 /// and returns whether the definition carries a chosen graveyard cast cost.
 pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     let c = &d.characteristics;
+    let instant_or_sorcery = matches!(c.kind, CardKind::Instant | CardKind::Sorcery);
+    if d.cast_options.len() > MAX_CAST_OPTIONS {
+        return cell("keyword", "cast-options");
+    }
     // Keep payment surfaces that can select the same object out of one definition
     // until their selections can be validated together.
     let chosen_costs = || {
@@ -141,11 +239,10 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
             .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
     };
     let optional_costs = d
-        .spell
+        .cast_options
         .iter()
-        .chain(d.spell_programs())
-        .flat_map(|p| &p.optional_additional_costs)
-        .filter_map(OptionalCostDeclaration::chosen_object);
+        .filter(|option| option.optional())
+        .filter_map(CastOption::chosen_object);
     if d.delve
         && chosen_costs()
             .map(|(_, cost)| cost)
@@ -166,81 +263,60 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     if d.modal_spell.is_some() && !matches!(c.kind, CardKind::Instant | CardKind::Sorcery) {
         return cell("modal", "nonspell");
     }
+    let mut openers = d.cast_options.iter().filter(|option| {
+        option.opens.contains(&CastZone::Graveyard)
+            && !matches!(option.becomes, Some(CastForm::Face(_)))
+    });
+    let route = openers.next();
     // CR 702.34a: flashback is a fixed mana alternative cost of an instant
     // or sorcery whose own cost announces no X or hybrid choice.
-    if let Some(cost) = &d.flashback
-        && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-            || d.announces_x()
-            || !c.hybrid_mana.is_empty()
-            || cost.generic.is_negative()
-            || cost.colored.contains(&Color::C))
-    {
+    if route.is_some_and(|option| {
+        option.keyword == Some(CastKeyword::Flashback)
+            && (!instant_or_sorcery || d.announces_x() || !c.hybrid_mana.is_empty())
+    }) {
         return cell("keyword", "flashback");
     }
     // The announcement binds one chosen cohort. No admitted term may
     // choose an object created or moved by an earlier term (CR 400.7).
-    let chosen_graveyard_cost = d.retrace
-        || d.escape.is_some()
-        || d.graveyard_costs
-            .iter()
-            .chain(d.play_permission_cost().into_iter().flat_map(|c| &c.terms))
-            .any(|term| term.chosen_object().is_some());
-    if (chosen_graveyard_cost || d.modal_spell.is_some() || d.alternative_cost.is_some())
-        && d.spell.iter().chain(d.spell_programs()).any(|p| {
-            p.optional_additional_costs
-                .iter()
-                .any(|c| c.chosen_object().is_some())
-        })
+    let chosen_graveyard_cost = route.is_some_and(|option| option.chosen_object().is_some())
+        || d.play_permission_cost()
+            .is_some_and(|cost| cost.terms.iter().any(|term| term.chosen_object().is_some()));
+    let replaces_mana = d
+        .cast_options
+        .iter()
+        .any(|option| option.alternative() || matches!(option.becomes, Some(CastForm::Face(_))));
+    let optional = || d.cast_options.iter().filter(|option| option.optional());
+    if (chosen_graveyard_cost || d.modal_spell.is_some() || replaces_mana)
+        && optional().any(|option| option.chosen_object().is_some())
     {
         return cell("keyword", "combined-object-cost");
     }
     if chosen_graveyard_cost
-        && d.spell_programs().any(|p| {
-            p.printed_cost_object().is_some()
-                || p.optional_additional_costs.iter().any(|cost| {
-                    cost.terms
-                        .iter()
-                        .any(|term| term.chosen_counter_placement().is_some())
-                })
-        })
+        && (d.printed_cost_object().is_some()
+            || optional()
+                .flat_map(|option| &option.terms)
+                .any(|term| term.chosen_counter_placement().is_some()))
     {
         return cell("keyword", "graveyard-cast-payment");
     }
-    if !d.graveyard_costs.is_empty() {
-        let valid = match d.graveyard_costs.as_slice() {
-            [CostTerm::PayLife { amount }] => d.flashback.is_some() && *amount > Quantity::zero(),
-            [term] => term.chosen_object().is_some_and(|cost| {
-                !cost.another
-                    && cost.minimum_power.is_none()
-                    && cost.valid()
-                    && match cost.action {
-                        ChosenCostAction::Sacrifice => d.flashback.is_some(),
-                        ChosenCostAction::Discard => {
-                            d.has_graveyard_discard()
-                                && cost.fixed_count() == Some(1)
-                                && cost.filter.is_empty()
-                        }
-                        _ => false,
-                    }
-            }),
-            _ => false,
-        };
-        if !valid
-            || !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-            || d.retrace
-            || d.escape.is_some()
-            || d.spell.is_none()
-        {
-            return cell("keyword", "graveyard-cast-payment");
-        }
+    if let Some(option) = route
+        && (openers.next().is_some() || !graveyard_route(d, option))
+    {
+        return cell(
+            "keyword",
+            match option.keyword {
+                Some(CastKeyword::Retrace) => "retrace",
+                Some(CastKeyword::Escape) => "escape",
+                _ => "graveyard-cast-payment",
+            },
+        );
     }
     // CR 702.37a-b: a permanent card of one face with a fixed mana morph
     // cost. An instant or sorcery cast face down would be a creature spell
     // with no permanent to become afterwards.
     if let Some(face_down) = &d.face_down
-        && (matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+        && (instant_or_sorcery
             || d.back_face.is_some()
-            || d.flashback.is_some()
             || face_down.cost.generic.is_negative()
             || face_down.cost.colored.contains(&Color::C))
     {
@@ -250,40 +326,51 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     // for fixed mana, foretold to be cast from exile for fixed mana or
     // exiled with time counters, with no X or hybrid choice and no other
     // alternative cost to announce with it.
+    let foretell: Vec<_> = d
+        .cast_options
+        .iter()
+        .filter(|option| option.opens.contains(&CastZone::Exile))
+        .collect();
+    let foretold = d
+        .hand_exile
+        .as_ref()
+        .is_some_and(|action| action.designation().is_some());
+    if foretell.len() != usize::from(foretold)
+        || foretell.iter().any(|option| {
+            option.keyword != Some(CastKeyword::Foretell)
+                || option.role != CastRole::Instead
+                || option.opens != [CastZone::Exile]
+                || option.usable_from != [CastZone::Exile]
+                || !plain(option)
+                || option.then.is_some()
+                || !option.mana_only().is_some_and(fixed_mana)
+        })
+    {
+        return cell("keyword", "foretell");
+    }
     if let Some(action) = &d.hand_exile
         && (d.spell.is_none()
             || d.back_face.is_some()
             || d.cost_announces_x()
             || !c.hybrid_mana.is_empty()
-            || d.alternative_cost.is_some()
+            || replaces_mana
             || matches!(&action.exiled, HandExiled::WithCounters { counter, amount }
                 if *counter != kir::CounterKind::Time || *amount == 0)
-            || std::iter::once(&action.cost)
-                .chain(action.cast_cost())
-                .any(|cost| cost.generic.is_negative() || cost.colored.contains(&Color::C)))
+            || !fixed_mana(&action.cost))
     {
         return cell(
             "keyword",
-            match action.exiled {
-                HandExiled::Foretold { .. } => "foretell",
-                HandExiled::WithCounters { .. } => "hand_exile:counters",
+            if foretold {
+                "foretell"
+            } else {
+                "hand_exile:counters"
             },
         );
-    }
-    // CR 702.81a: retrace is a graveyard permission of an instant or sorcery
-    // without another graveyard route; its cast announces no X.
-    if d.retrace
-        && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-            || d.flashback.is_some()
-            || d.announces_x()
-            || d.spell.is_none())
-    {
-        return cell("keyword", "retrace");
     }
     // CR 702.88a: rebound is a one-face instant or sorcery's stack static
     // whose delayed free cast is the keyword's fixed node.
     if let Some(node) = &d.rebound
-        && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+        && (!instant_or_sorcery
             || d.spell.is_none()
             || d.back_face.is_some()
             || !matches!(node, kir::Node::Delayed { program, .. }
@@ -291,188 +378,165 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     {
         return cell("keyword", "rebound");
     }
-    // CR 702.138a: escape is the only graveyard route of a card whose own
-    // cost announces no X or hybrid choice; delve would race its exile.
-    if let Some(cost) = &d.escape
-        && (d.flashback.is_some()
-            || d.retrace
-            || d.delve
-            || d.spell.is_none()
-            || d.announces_x()
-            || !c.hybrid_mana.is_empty()
-            || cost.exile_other == 0
-            || cost.mana.generic.is_negative()
-            || cost.mana.colored.contains(&Color::C))
-    {
-        return cell("keyword", "escape");
-    }
     Ok(chosen_graveyard_cost)
 }
 
 /// CR 702.74a, 702.109a, 118.9: evoke, dash, overload, disturb, spectacle and
-/// printed alternative costs.
+/// printed alternative costs, of which a face prints at most one.
 pub(super) fn check_alternative_costs(d: &Definition) -> Result<(), String> {
-    let c = &d.characteristics;
-    // CR 702.74a, 118.9: evoke is a fixed mana alternative cost of a
-    // permanent card whose own cost announces no X or hybrid choice, and the
-    // definition carries exactly the one sacrifice trigger that reads it.
+    let mut options = d.keyed_cast_options().filter(|(_, option)| {
+        option.role == CastRole::Instead
+            && (option.opens.is_empty() || matches!(option.becomes, Some(CastForm::Face(_))))
+    });
+    let found = options.next();
     let evoke_triggers = d
         .triggered
         .iter()
         .filter(|t| {
-            t.condition.event() == Some(&kir::EventPattern::self_enters()) && matches!(
-                t.condition.intervening_if(),
-                Some(condition) if kir::HistoryQuery::compared(condition).is_some_and(|(query, _, _)| query.paid_identity() == Some(crate::EVOKE_COST))
-            )
+            let paid = t
+                .condition
+                .intervening_if()
+                .and_then(kir::HistoryQuery::compared)
+                .and_then(|(query, _, _)| query.paid_options());
+            t.condition.event() == Some(&kir::EventPattern::self_enters())
+                && matches!(paid, Some(PaidOptions::Own(keys)) if keys.iter().any(|key| {
+                    d.cast_option(*key)
+                        .is_some_and(|o| o.keyword == Some(CastKeyword::Evoke))
+                }))
         })
         .collect::<Vec<_>>();
-    if d.alternative_spell.is_some()
-        && d.alternative_cost.as_ref().is_none_or(|cost| {
-            !matches!(
-                cost.identity.as_str(),
-                crate::OVERLOAD_COST | crate::MUTATE_COST
-            )
-        })
-    {
-        return cell("keyword", "alternative-program");
+    let valid = match found {
+        None => true,
+        Some((key, option)) => alternative(d, key, option, &evoke_triggers),
+    };
+    if !valid || options.next().is_some() {
+        return cell("keyword", "alternative-cost");
     }
-    let valid_alternative_mana =
-        |mana: &ManaCost| !mana.generic.is_negative() && !mana.colored.contains(&Color::C);
+    Ok(())
+}
+
+fn alternative(
+    d: &Definition,
+    key: CastOptionKey,
+    option: &CastOption,
+    evoke_triggers: &[&TriggeredAbility],
+) -> bool {
+    use CastKeyword::{Dash, Disturb, Evoke, Mutate, Overload, Spectacle};
+    let c = &d.characteristics;
+    let mana = |valid: fn(&ManaCost) -> bool| option.mana_only().is_some_and(valid);
     let announced = |condition: &kir::Cond| {
         kir::check_cond(kir::CondSite::SpellAnnouncement, condition).is_ok()
     };
-    match &d.alternative_cost {
-        None if evoke_triggers.is_empty() => {}
-        Some(cost)
-            if cost.identity == crate::EVOKE_COST
-                && !cost.repeatable
-                && cost.condition.is_none()
-                && cost.permanent_completion.is_none()
-                && matches!(
+    let from: &[CastZone] = match option.keyword {
+        None | Some(Evoke | Dash) => &[CastZone::Hand, CastZone::Command],
+        Some(Disturb) => &[CastZone::Graveyard],
+        _ => &[],
+    };
+    // A changed program, the haste and return of dash and an offer condition
+    // each belong to the keywords below that use them.
+    let shape = option.then.is_none()
+        && option.usable_from == from
+        && (option.opens.is_empty() || option.keyword == Some(Disturb))
+        && (option.becomes.is_none()
+            || matches!(option.keyword, Some(Disturb | Mutate | Overload)))
+        && (option.completion.is_none() || option.keyword == Some(Dash))
+        && (option.when.is_none() || matches!(option.keyword, None | Some(Spectacle)))
+        && (evoke_triggers.is_empty() || option.keyword == Some(Evoke));
+    // CR 107.3b: an alternative cost pays no X and no hybrid symbol of the
+    // mana cost. A transforming card's faces check their own.
+    let fixed = option.keyword == Some(Disturb) || !d.announces_x() && c.hybrid_mana.is_empty();
+    shape
+        && fixed
+        && match option.keyword {
+            // CR 702.74a: exactly the one sacrifice trigger reads evoke.
+            Some(Evoke) => {
+                matches!(
                     c.kind,
                     CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
-                )
-                && !d.announces_x()
-                && c.hybrid_mana.is_empty()
-                && cost.mana_only().is_some_and(valid_alternative_mana)
-                && matches!(evoke_triggers.as_slice(), [t]
-                    if **t == TriggeredAbility::evoke_sacrifice(cost.source_block)) => {}
-        // CR 702.109a, 603.7d: dash alone admits a delayed trigger created by
-        // a static ability functioning on the stack, via permanent completion.
-        // The spell as it resolved supplies the source and controller.
-        Some(cost)
-            if cost.identity == crate::DASH_COST
-                && !cost.repeatable
-                && cost.condition.is_none()
-                && evoke_triggers.is_empty()
-                && c.kind == CardKind::Creature
-                && !d.announces_x()
-                && c.hybrid_mana.is_empty()
-                && cost.mana_only().is_some_and(valid_alternative_mana)
-                && cost
-                    .permanent_completion
-                    .as_ref()
-                    .is_some_and(|completion| {
+                ) && mana(fixed_mana)
+                    && matches!(evoke_triggers, [t] if t.program.instructions.first().is_some_and(
+                        |i| **t == TriggeredAbility::evoke_sacrifice(i.source_block(), key)
+                    ))
+            }
+            // CR 702.109a, 603.7d: dash alone admits a delayed trigger created
+            // by a static ability functioning on the stack, via permanent
+            // completion. The spell as it resolved supplies the source and
+            // controller.
+            Some(Dash) => {
+                c.kind == CardKind::Creature
+                    && mana(fixed_mana)
+                    && option.completion.as_ref().is_some_and(|completion| {
                         completion.grant_haste
-                            && completion.delayed
-                                == kir::Node::delayed_permanent_move(
-                                    cost.source_block,
-                                    kir::DelayedEvent::step(
-                                        crate::BeginningStep::End,
-                                        kir::PlayerExpr::EachPlayer,
-                                        false,
-                                    ),
-                                    kir::Destination::OwnerHand,
-                                )
-                    }) => {}
-        Some(cost)
-            if cost.identity == crate::OVERLOAD_COST
-                && !cost.repeatable
-                && cost.condition.is_none()
-                && cost.permanent_completion.is_none()
-                && evoke_triggers.is_empty()
-                && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-                && !d.announces_x()
-                && c.hybrid_mana.is_empty()
-                && d.modal_spell.is_none()
-                && cost
-                    .mana_only()
-                    .is_some_and(|mana| !mana.generic.is_negative())
-                && d.spell
-                    .as_ref()
-                    .zip(d.alternative_spell.as_ref())
-                    .is_some_and(|(base, alternate)| {
-                        base.targets.len() == 1
-                            && alternate.targets.is_empty()
-                            && !alternate.has_optional_targets()
-                            && alternate.variable_target_count().is_none()
-                            && alternate.timing == base.timing
-                            && alternate.resolution == base.resolution
-                            && alternate.additional_costs == base.additional_costs
-                            && alternate.optional_additional_costs == base.optional_additional_costs
-                    }) => {}
-        // CR 702.140a: only a creature spell mutates, and its target rides on
-        // the alternative program alone.
-        Some(cost)
-            if cost.identity == crate::MUTATE_COST
-                && !cost.repeatable
-                && cost.condition.is_none()
-                && cost.permanent_completion.is_none()
-                && evoke_triggers.is_empty()
-                && c.kind == CardKind::Creature
-                && d.back_face.is_none()
-                && !d.announces_x()
-                && c.hybrid_mana.is_empty()
-                && cost.mana_only().is_some_and(valid_alternative_mana)
-                && d.spell
-                    .as_ref()
-                    .is_some_and(|base| d.alternative_spell == Some(base.mutating())) => {}
-        Some(cost)
-            if cost.identity == crate::DISTURB_COST
-                && !cost.repeatable
-                && cost.condition.is_none()
-                && cost.permanent_completion.is_none()
-                && evoke_triggers.is_empty()
-                && c.kind == CardKind::Creature
-                && cost
-                    .mana_only()
-                    .is_some_and(|mana| !mana.generic.is_negative())
-                && d.transforms()
-                && d.back_face.as_ref().is_some_and(|back| {
-                    (back.characteristics.kind == CardKind::Creature
-                        || (back.characteristics.kind == CardKind::Enchantment
-                            && back.characteristics.subtypes == ["Aura"]))
-                        && back.spell.is_some()
-                }) => {}
-        Some(cost)
-            if cost.identity == crate::SPECTACLE_COST
-                && !cost.repeatable
-                && cost.permanent_completion.is_none()
-                && evoke_triggers.is_empty()
-                && d.spell.is_some()
-                && !d.announces_x()
-                && c.hybrid_mana.is_empty()
-                && cost.mana_only().is_some_and(valid_alternative_mana)
-                && cost.condition.as_ref().is_some_and(announced) => {}
-        // CR 118.9, 601.2b: a spell's own printed alternative cost, offered
-        // under its printed condition. "Without paying its mana cost" pays
-        // nothing in place of the mana cost; X would then be 0 (CR 107.3b)
-        // and a hybrid symbol has nothing to choose, so neither is admitted.
-        // Its terms are fixed mana, life (CR 119.4) and at most one chosen
-        // sacrifice or discard (CR 601.2h), the cast's only chosen objects.
-        Some(cost)
-            if cost.identity == crate::PRINTED_ALTERNATIVE_COST
-                && !cost.repeatable
-                && cost.permanent_completion.is_none()
-                && evoke_triggers.is_empty()
-                && d.spell.is_some()
-                && !d.announces_x()
-                && c.hybrid_mana.is_empty()
-                && printed_alternative_terms(&cost.terms, d.spell.as_ref())
-                && cost.condition.as_ref().is_none_or(announced) => {}
-        _ => return cell("keyword", "alternative-cost"),
-    }
-    Ok(())
+                            && matches!(&completion.delayed, kir::Node::Delayed { program, .. }
+                            if program.instructions.first().is_some_and(|i| {
+                                completion.delayed
+                                    == kir::Node::delayed_permanent_move(
+                                        i.source_block(),
+                                        kir::DelayedEvent::step(
+                                            crate::BeginningStep::End,
+                                            kir::PlayerExpr::EachPlayer,
+                                            false,
+                                        ),
+                                        kir::Destination::OwnerHand,
+                                    )
+                            }))
+                    })
+            }
+            Some(Overload) => {
+                matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+                    && d.modal_spell.is_none()
+                    && mana(|mana| !mana.generic.is_negative())
+                    && d.spell
+                        .as_ref()
+                        .zip(option.program())
+                        .is_some_and(|(base, alternate)| {
+                            base.targets.len() == 1
+                                && alternate.targets.is_empty()
+                                && !alternate.has_optional_targets()
+                                && alternate.variable_target_count().is_none()
+                                && alternate.timing == base.timing
+                                && alternate.resolution == base.resolution
+                        })
+            }
+            // CR 702.140a: only a creature spell mutates, and its target rides
+            // on the alternative program alone.
+            Some(Mutate) => {
+                c.kind == CardKind::Creature
+                    && d.back_face.is_none()
+                    && mana(fixed_mana)
+                    && d.spell
+                        .as_ref()
+                        .is_some_and(|base| option.program() == Some(&base.mutating()))
+            }
+            Some(Disturb) => {
+                option.opens == [CastZone::Graveyard]
+                    && option.becomes == Some(CastForm::Face(CardFace::Back))
+                    && c.kind == CardKind::Creature
+                    && mana(|mana| !mana.generic.is_negative())
+                    && d.transforms()
+                    && d.back_face.as_ref().is_some_and(|back| {
+                        (back.characteristics.kind == CardKind::Creature
+                            || (back.characteristics.kind == CardKind::Enchantment
+                                && back.characteristics.subtypes == ["Aura"]))
+                            && back.spell.is_some()
+                    })
+            }
+            Some(Spectacle) => {
+                d.spell.is_some() && mana(fixed_mana) && option.when.as_ref().is_some_and(announced)
+            }
+            // CR 118.9, 601.2b: a spell's own printed alternative cost, offered
+            // under its printed condition. "Without paying its mana cost" pays
+            // nothing in place of the mana cost; X would then be 0 (CR 107.3b)
+            // and a hybrid symbol has nothing to choose, so neither is admitted.
+            // Its terms are fixed mana, life (CR 119.4) and at most one chosen
+            // sacrifice or discard (CR 601.2h), the cast's only chosen objects.
+            None => {
+                d.spell.is_some()
+                    && printed_alternative_terms(d, option)
+                    && option.when.as_ref().is_none_or(announced)
+            }
+            _ => false,
+        }
 }
 
 /// CR 702.30a: an echo trigger is exactly the keyword's own ability on a

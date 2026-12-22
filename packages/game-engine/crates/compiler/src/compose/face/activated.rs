@@ -21,21 +21,18 @@ pub(super) fn lower_spell_block(
     ])?;
     ability_word(word, &face.result.lines[block.block].text)?;
     slots.clear();
-    let optional_placement = definition.spell.as_ref().and_then(|program| {
-        let [cost] = program.optional_additional_costs.as_slice() else {
-            return None;
-        };
+    let mut extras = definition.cast_options.iter().filter(|o| o.optional());
+    let optional_placement = extras.next().is_some_and(|cost| {
         cost.terms
             .iter()
             .any(|term| term.chosen_counter_placement().is_some())
-            .then(|| cost.identity.clone())
-    });
+    }) && extras.next().is_none();
     let site = control::Site {
         resolution: face.resolution,
         index: block.block,
         typed: &face.typed_blocks[block.block],
         context: Context::Spell,
-        optional_placement: optional_placement.as_deref(),
+        optional_placement,
         vars: block.vars,
         trigger: None,
     };
@@ -171,7 +168,7 @@ pub(super) fn lower_loyalty_block(
         index: block.block,
         typed: &face.typed_blocks[block.block],
         context: Context::Activated,
-        optional_placement: None,
+        optional_placement: false,
         vars: block.vars,
         trigger: None,
     };
@@ -266,7 +263,7 @@ pub(super) fn lower_activated_block(
             index: idx,
             typed: &face.typed_blocks[idx],
             context: Context::Activated,
-            optional_placement: None,
+            optional_placement: false,
             vars: block.vars,
             trigger: None,
         };
@@ -388,7 +385,7 @@ pub(super) fn lower_activated_block(
             index: idx,
             typed: &face.typed_blocks[idx],
             context: Context::Activated,
-            optional_placement: None,
+            optional_placement: false,
             vars: block.vars,
             trigger: None,
         };
@@ -443,18 +440,15 @@ pub(super) fn lower_additional_cost_block(
             ));
         }
     }
-    let spell = definition
-        .spell
-        .as_mut()
-        .ok_or_else(|| unsupported("additional-cost", "source"))?;
-    if optional.is_some() {
-        costs::optional_additional(
-            costs,
-            &face.result.lines[block.block].text,
-            block.block,
-            spell,
-        )
-    } else {
-        costs::spell_additional(costs, &face.result.lines[block.block].text, spell)
+    if definition.spell.is_none() {
+        return Err(unsupported("additional-cost", "source"));
     }
+    let line = &face.result.lines[block.block].text;
+    let option = if optional.is_some() {
+        costs::optional_additional(costs, line, definition)
+    } else {
+        costs::spell_additional(costs, line, definition)
+    }?;
+    definition.cast_options.push(option);
+    Ok(())
 }

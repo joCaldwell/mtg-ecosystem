@@ -186,11 +186,13 @@ fn alternative_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     let player = d.player;
     let entry = txn.top().ok()?;
     let def = txn.stack_definition(entry).ok()?;
-    let alternative = txn.offered_alternative_cost(entry).ok()??;
-    let index = d.candidates.iter().position(
-        |c| matches!(c, Candidate::AdditionalCost { id, .. } if *id == alternative.identity),
-    )?;
-    alternative.mana_term()?;
+    let (key, alternative) = txn.offered_alternative_cost(entry).ok()??;
+    let name = alternative.wire_name(key);
+    let index = d
+        .candidates
+        .iter()
+        .position(|c| matches!(c, Candidate::AdditionalCost { id, .. } if *id == name))?;
+    alternative.mana.as_ref()?;
     let mana = chosen_cost::mana_ceiling(txn, player)?
         .for_use(|| txn.announced_mana_use(entry))
         .all;
@@ -202,7 +204,7 @@ fn alternative_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
         payments::spell_tap_keywords(txn, entry).ok()?,
         mana,
     )?
-    .short(txn, &txn.alternative_cost_quote(entry, alternative).ok()?)?
+    .short(txn, &txn.alternative_cost_quote(entry, key).ok()?)?
     .then(|| ManaHint::ShortCasts {
         candidates: vec![index as u32],
     })
@@ -250,7 +252,7 @@ fn cast_short(
     )?;
     let handle = txn.handle_for(player, card).ok()?;
     let blocked = |program: &SpellProgram| {
-        txn.spell_proposal_obstacle(program, player, &*values().ok()?, card)
+        txn.spell_proposal_obstacle(def, program, player, &*values().ok()?, card)
             .ok()
             .map(|obstacle| obstacle.is_some())
     };
@@ -260,19 +262,19 @@ fn cast_short(
     } else {
         // CR 601.2c: with no target for the ordinary spell, only its
         // alternative (such as overload) can be cast.
-        if def.alternative_spell.is_none() || !blocked(def.spell.as_ref()?)? {
+        if !optional_costs::has_other_program(def) || !blocked(def.spell.as_ref()?)? {
             costs.push(txn.quote_face_cast_cost(player, &handle, face, None).ok()?);
         }
-        if let Some(alternative) = &def.alternative_cost
+        if let Some((_, alternative)) = def.alternative()
             && let Some((_, cost)) = txn
                 .quote_face_alternative_cast_cost(player, &handle, face)
                 .ok()?
-            && !match &def.alternative_spell {
+            && !match alternative.program() {
                 Some(program) => blocked(program)?,
                 None => false,
             }
         {
-            alternative.mana_term()?;
+            alternative.mana.as_ref()?;
             costs.push(cost);
         }
     }

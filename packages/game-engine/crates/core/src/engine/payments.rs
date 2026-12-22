@@ -381,11 +381,11 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
     Ok(life)
 }
 fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity>, String> {
-    let program = txn.program_for(stack)?;
-    if txn.is_spell_copy(stack)
-        || !program
-            .additional_costs
-            .iter()
+    if !stack.kind.is_spell()
+        || txn.is_spell_copy(stack)
+        || !txn
+            .stack_definition(stack)?
+            .required_terms()
             .any(|term| matches!(term.life(), Some(CostQuantity::X)))
     {
         return Ok(None);
@@ -876,19 +876,10 @@ fn stack_spell_payment(
     if !txn.sacrifice_payable(stack, cast) {
         return Ok(None);
     }
-    let mut terms = txn.spell_cost_terms(stack)?;
+    let terms = txn.spell_cost_terms(stack)?;
     let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
         if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
             return Ok(None);
-        }
-        // Retrace and escape provide the chosen term at invocation.
-        if !terms
-            .iter()
-            .any(|term| term.chosen_object() == Some(&chosen))
-        {
-            terms.push(CostTerm::Object {
-                cost: ObjectCost::Chosen(chosen),
-            });
         }
         selected
     } else if let Some((filter, ..)) = terms.iter().find_map(CostTerm::chosen_counter_placement) {
