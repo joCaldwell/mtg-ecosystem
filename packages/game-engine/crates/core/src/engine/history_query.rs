@@ -1247,6 +1247,20 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                             {
                                 return Err(invalid());
                             }
+                        } else if let Some(CompletedAction::Paid {
+                            object,
+                            action: paid,
+                            ..
+                        }) = completion.as_deref()
+                        {
+                            txn.validate_fact_identity(object)?;
+                            if paid != action
+                                || *action != mtg_contracts::kir::KeywordAction::Exert
+                                || object.zone != Zone::Battlefield
+                                || object.controller != record.player
+                            {
+                                return Err(invalid());
+                            }
                         } else if *action != mtg_contracts::kir::KeywordAction::Surveil
                             && txn
                                 .sampled_history_origin

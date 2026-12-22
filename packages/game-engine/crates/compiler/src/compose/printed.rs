@@ -306,7 +306,12 @@ fn printed(text: &str, statics: bool) -> Counts {
         // "if A or if B" is one disjunctive condition (CR 602.5b).
         condition: (words("if") + static_conditions
             // CR 702.138c: "escapes with" means "if this permanent escaped".
-            + phrases(&["escapes", "with"]))
+            + phrases(&["escapes", "with"])
+            // CR 509.1c: "all creatures able to block it do so" is an "if
+            // able" requirement; "attacks or blocks ... if able" is two.
+            + phrases(&["able", "to", "block"])
+            + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
+            + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
         .saturating_sub(would)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
@@ -384,7 +389,7 @@ impl Carriers {
             _ => {}
         });
         // CR 508.1h, 509.1d: the declaration cost reads the payer clause whole.
-        if let Some(rule) = resolution::closed_declaration_cost(ability) {
+        for rule in resolution::closed_declaration_costs(ability) {
             clauses.push((format!("{rule}/who"), PrintedClause::Unless));
         }
         // CR 602.5, 605.1a: "can't be activated unless they're mana
@@ -410,6 +415,13 @@ impl Carriers {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
             }
+            // CR 508.1c, 509.1b: "can't attack unless at least two other
+            // creatures attack" prints the rule itself as its "unless".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CombatRule(x)) = node
+                && let ast::CombatRule::DeclaredWith(_) = &*x.rule
+            {
+                clauses.push((format!("{path}/rule/minimum"), PrintedClause::Unless));
+            }
             // CR 603.2d: "If [event] causes a triggered ability ... to
             // trigger" prints its cause as the static's "if".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node
@@ -434,6 +446,11 @@ impl Carriers {
             // mana cost" prints the caster's choice of the alternative cost.
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AlternativeCost(_)) = node {
                 clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
+            // CR 508.1g: "you may exert this creature as it attacks" prints
+            // the attacking player's choice of the cost.
+            if let ast::AbilityNode::Ability(ast::Ability::ExertOnAttack(_)) = node {
+                clauses.push((format!("{path}/what"), PrintedClause::May));
             }
             // CR 707.5, 614.1c: "you may have this [permanent] enter as a
             // copy" prints the controller's choice to copy.

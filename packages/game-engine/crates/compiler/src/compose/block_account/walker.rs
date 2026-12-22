@@ -163,7 +163,8 @@ pub(super) fn refs(
         }
         "static" => ControllerRole::StaticController,
         // CR 614.12a: the permanent's controller-to-be chooses the word.
-        "class-level-bar" | "anchor-words" => ControllerRole::StaticController,
+        // CR 508.1g: the attacking player chooses an optional cost to attack.
+        "class-level-bar" | "anchor-words" | "exert-on-attack" => ControllerRole::StaticController,
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
         "additional-cost" => ControllerRole::ProspectiveCaster,

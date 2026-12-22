@@ -77,6 +77,7 @@ pub enum TableKeywordAction {
     Connive,
     Tempt,
     ManifestDread,
+    Exert,
 }
 
 impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
@@ -88,6 +89,7 @@ impl From<mtg_contracts::kir::KeywordAction> for TableKeywordAction {
             Kir::Connive => Self::Connive,
             Kir::Tempt => Self::Tempt,
             Kir::ManifestDread => Self::ManifestDread,
+            Kir::Exert => Self::Exert,
         }
     }
 }

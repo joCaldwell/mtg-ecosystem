@@ -275,7 +275,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::PhaseOut { what } => objects("Phase out", what),
         Verb::ClearStatus { what, status } => match status {
             ClearedStatus::Damage => objects("Remove damage from", what),
-            ClearedStatus::Combat => objects("Remove from combat", what),
+            ClearedStatus::Combat => format!("{} from combat", objects("Remove", what)),
         },
         Verb::GiveCounters { counter, .. } => match counter {
             PlayerCounterKind::Energy => "Give energy".into(),
@@ -373,8 +373,18 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 CombatRule::Declare {
                     act: CombatAct::Attack,
                     other: CombatOther::Any,
-                    says: CombatSays::Must,
+                    says: CombatSays::Must { .. },
                 } => "Must attack",
+                CombatRule::Declare {
+                    act: CombatAct::Block,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must { .. },
+                } => "Must block",
+                CombatRule::Declare {
+                    act: CombatAct::BeBlocked,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must { .. },
+                } => "Must be blocked",
                 CombatRule::Declare {
                     act: CombatAct::Attack,
                     other:

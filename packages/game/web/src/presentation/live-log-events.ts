@@ -214,6 +214,7 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
       // CR 701.22a: the count is public; the cards stay with their placement line.
       : action.keyword === 'scry' ? [`Scried ${action.looked}`]
       : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Got tempted by the Ring'])
+      : action.keyword === 'exert' ? ['Exerted ', object ? { object } : 'a permanent']
       : action.keyword === 'explore' || action.keyword === 'connive' ? [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived']
       : null;
     if (!head) continue;

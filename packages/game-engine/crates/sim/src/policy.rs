@@ -1358,6 +1358,10 @@ impl Strategy<'_> {
                     picks: vec![vec![*n]],
                 }
             }
+            // CR 508.1g: exert every attacker that can be.
+            (Reason::OptionalAttackCosts, Shape::Pick { slots, .. }) => Answer::Pick {
+                picks: slots.iter().map(|s| s.allowed.clone()).collect(),
+            },
             // CR 103.6: take every opening-hand action, first offered card
             // first.
             (Reason::OpeningHandAction, Shape::Pick { slots, .. }) => Answer::Pick {

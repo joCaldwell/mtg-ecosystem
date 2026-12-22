@@ -137,7 +137,7 @@ fn static_combat_restrictions_override_attack_requirements() {
             rules: vec![rule],
         })
     };
-    let atk = CombatRule::any(CombatAct::Attack, CombatSays::Must);
+    let atk = CombatRule::must(CombatAct::Attack, CombatOther::Any);
     let ab = vec![
         (BEAR, rule(atk.clone())),
         (ISA, rule(atk)),

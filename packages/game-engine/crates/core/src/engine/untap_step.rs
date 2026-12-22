@@ -162,6 +162,15 @@ fn commit(txn: &mut RulesTxn, set: Vec<ObjectId>) -> Result<(), String> {
     // CR 502.3, 611.2a: this was its controller's next untap step, read
     // now, whether or not the permanent was tapped.
     let active = txn.state.rules.active;
+    // CR 701.43a: and the next one of the player who exerted it.
+    let exerted = |o: &Object| active.is_some_and(|p| o.designations.exerted.contains(&p));
+    let cards = txn.state.rules.objects.values();
+    let cards: Vec<_> = cards.filter(|o| exerted(o)).map(|o| o.id.card).collect();
+    for card in cards {
+        if let Some(object) = txn.rules_mut().objects.get_mut(&card) {
+            object.designations.exerted.retain(|p| Some(*p) != active);
+        }
+    }
     let spent: BTreeSet<EffectId> = txn
         .state
         .rules

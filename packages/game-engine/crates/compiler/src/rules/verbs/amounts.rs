@@ -254,7 +254,9 @@ pub(super) fn pilot_amount_relative(
         ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
         | ast::Amount::ManaSpent(_)
-        | ast::Amount::PlayerActionCount(_) => {
+        | ast::Amount::PlayerActionCount(_)
+        | ast::Amount::AttackedPlayerCount(_)
+        | ast::Amount::CombatHistoryCount(_) => {
             crate::operands::lower_history_amount(amount, "amount")
         }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),

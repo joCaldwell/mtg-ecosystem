@@ -2085,9 +2085,21 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
                         object.present_on_battlefield() && object.tapped != tap)))
         }
         // CR 702.26b: a present permanent can still phase out.
-        Evaluated::PhaseOut { what } | Evaluated::ClearStatus { what, .. } => {
+        Evaluated::PhaseOut { what }
+        | Evaluated::ClearStatus {
+            what,
+            status: kir::ClearedStatus::Damage,
+        } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
+        }
+        // CR 506.4: a permanent in combat can still leave it.
+        Evaluated::ClearStatus {
+            what,
+            status: kir::ClearedStatus::Combat,
+        } => {
+            matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
+                    objects.iter().any(|&id| combat::in_combat(txn, id)))
         }
         // CR 701.27d-g: the source can still turn over.
         Evaluated::ChangeFace { .. } => {

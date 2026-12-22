@@ -1817,6 +1817,15 @@ pub fn optional_feasible(node: &Node) -> bool {
                 .iter()
                 .all(|change| !change.grants_keywords() || !change.possible_keywords().is_empty())
         }
+        // CR 608.2b/d, 611.2c: a combat rule on one creature; core offers it
+        // while that creature and whoever the rule names remain.
+        Node::Do(Verb::SetCombatRules {
+            affects:
+                CombatScope::Target {
+                    target: SetExpr::One { .. },
+                },
+            ..
+        }) => true,
         // CR 608.2d, 701.3: core tests both resolved objects together.
         node if node.attachment_operands().is_some() => true,
         // CR 608.2d: test the action with the current battlefield pool

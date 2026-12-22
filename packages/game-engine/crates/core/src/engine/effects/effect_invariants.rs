@@ -1,6 +1,6 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, PlayerExpr, ReplacedEvent, ReplacementUses, Stat, ValueDomain,
+    self, ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat, ValueDomain,
 };
 
 impl RulesTxn {
@@ -577,7 +577,10 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     S::Target {
                                         target:
                                             SetExpr::One {
-                                                object: Ref::Target { .. } | Ref::AttachedTo,
+                                                object:
+                                                    Ref::Target { .. }
+                                                    | Ref::AttachedTo
+                                                    | Ref::EventObject { .. },
                                             },
                                     },
                                     S::Target { target },
@@ -609,8 +612,24 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
-                                (S::Matching { filter }, S::Matching { filter: saved }) => {
-                                    filter == saved && e.target_handles.is_empty()
+                                (
+                                    S::Matching { filter, of, except },
+                                    S::Matching {
+                                        filter: saved,
+                                        of: player,
+                                        except: other,
+                                    },
+                                ) => {
+                                    filter == saved
+                                        && e.target_handles.is_empty()
+                                        && of.is_some() == player.is_some()
+                                        && player.is_none_or(|player| {
+                                            txn.state.rules.original_seating.contains(&player)
+                                        })
+                                        && other.is_none_or(|other| {
+                                            except.is_some()
+                                                && txn.state.rules.cards.contains_key(&other.card)
+                                        })
                                 }
                                 _ => false,
                             }
@@ -1024,38 +1043,79 @@ fn created_by_sibling(
                 (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
 }
 
-/// Whether `saved` is `printed` with its players bound. CR 109.5: "you" is
-/// the effect's controller. A player the instruction was performed for is
-/// another player of the game.
+/// CR 107.3a, 608.2h: `rule` with the {X} it prices at fixed as `saved` has it.
+fn fixed_price(mut rule: LiveRule, saved: &LiveRule) -> LiveRule {
+    if let (
+        CombatRule::Declare {
+            says: CombatSays::Price {
+                mana, multiplier, ..
+            },
+            ..
+        },
+        CombatRule::Declare {
+            says: CombatSays::Price { mana: paid, .. },
+            ..
+        },
+    ) = (&mut rule, saved)
+        && multiplier.is_some()
+        && paid.generic > Quantity::zero()
+    {
+        *multiplier = None;
+        mana.generic = paid.generic.clone();
+    }
+    rule
+}
+
+/// Whether `saved` are the printed combat rules with each player and
+/// permanent they name bound: "you" to the effect's controller, any other to
+/// one the match has. A rule whose player or permanent was gone is not saved
+/// (CR 608.2h).
 fn combat_rules_bound(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
     printed: &[CombatRule],
-    saved: &[CombatRule<BoundPlayer>],
+    saved: &[LiveRule],
 ) -> bool {
-    let you = effect.origin.controller;
-    printed.len() == saved.len()
-        && printed.iter().zip(saved).all(|(printed, saved)| {
+    let rules = &txn.state.rules;
+    let mut saved = saved.iter().peekable();
+    for printed in printed {
+        let bound = saved.peek().is_some_and(|saved| {
             let mut named = saved.players();
-            let bound = printed.bind(|who| match (who, named.next()) {
-                (
-                    PlayerExpr::Is {
-                        who: Ref::BoundVar { .. },
-                    },
-                    Some(BoundPlayer::Is(player)),
-                ) if *player != you && txn.state.rules.original_seating.contains(player) => {
-                    Ok(BoundPlayer::Is(*player))
-                }
-                (
-                    PlayerExpr::Is {
-                        who: Ref::Controller { .. },
-                    },
-                    _,
-                ) => Ok(BoundPlayer::Is(you)),
-                _ => Err(()),
-            });
-            bound.as_ref() == Ok(saved)
-        })
+            let bound = printed.bind(
+                |who| {
+                    let said = named.next().ok_or(())?;
+                    BoundPlayer::bind(who, |one| match (one, said) {
+                        (
+                            PlayerExpr::Is {
+                                who: Ref::Controller { .. },
+                            },
+                            _,
+                        ) => Ok(effect.origin.controller),
+                        (_, BoundPlayer::Is(player) | BoundPlayer::AllBut(player))
+                            if rules.original_seating.contains(player) =>
+                        {
+                            Ok(*player)
+                        }
+                        _ => Err(()),
+                    })
+                },
+                |_| {
+                    let object = saved.object().ok_or(())?;
+                    let known = rules.cards.contains_key(&object.card);
+                    known.then_some(*object).ok_or(())
+                },
+            );
+            bound.is_ok_and(|bound| fixed_price(bound, saved) == **saved)
+        });
+        let names_another =
+            printed.object().is_some() || printed.players().any(|who| !who.all_but().0.is_you());
+        if bound {
+            saved.next();
+        } else if !names_another && printed.multiplier().is_none() {
+            return false;
+        }
+    }
+    saved.next().is_none()
 }
 
 /// CR 608.2c, 611.2c: whether the instruction that made `effect` also made

@@ -1,4 +1,4 @@
-//! "Phases out" (CR 702.26).
+//! "Phases out" and "remove from combat" (CR 702.26, 506.4).
 use super::*;
 
 /// CR 702.26b, d, g, h: the named permanents phase out as one event, so

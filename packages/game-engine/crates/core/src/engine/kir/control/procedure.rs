@@ -55,11 +55,11 @@ fn evaluate_procedure(
     let frame = txn.begin_evaluated_procedure(task.clone())?;
     match operands {
         Evaluated::PhaseOut { what } | Evaluated::ClearStatus { what, .. } => {
-            let objects = match txn.evaluated_objects(&task, what)? {
+            let mut objects = match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
                 Resolved::Absent(_) => vec![],
             };
-            let event = match operands {
+            let event: fn(Vec<ObjectId>) -> ProposedEvent = match operands {
                 Evaluated::ClearStatus {
                     status: ClearedStatus::Damage,
                     ..
@@ -70,7 +70,11 @@ fn evaluate_procedure(
                 Evaluated::ClearStatus {
                     status: ClearedStatus::Combat,
                     ..
-                } => |objects| ProposedEvent::RemoveFromCombat { objects },
+                } => {
+                    // CR 506.4: only a permanent in combat can leave it.
+                    objects.retain(|&object| combat::in_combat(txn, object));
+                    |objects| ProposedEvent::RemoveFromCombat { objects }
+                }
                 _ => |objects| ProposedEvent::PhaseOut { objects },
             };
             txn.kernel_group_status(frame, objects, event, block)

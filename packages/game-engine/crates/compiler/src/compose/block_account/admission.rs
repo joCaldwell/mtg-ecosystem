@@ -154,6 +154,8 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         // its options; an unsplit one is refused.
         || matches!(ability, A::ClassLevelBar(bar) if bar.abilities.is_empty())
         || matches!(ability, A::AnchorWords(anchor) if anchor.options.is_empty())
+        // CR 607.2h: an exert cost is admitted once split from its trigger.
+        || matches!(ability, A::ExertOnAttack(exert) if exert.reflexive.is_none())
 }
 
 fn admitted_effect(effect: &ast::Effect) -> bool {
@@ -198,6 +200,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Choice(_)
                 | E::Color(_)
                 | E::CombatRule(_)
+                | E::PlayerCombatRule(_)
                 | E::CopyStackObject(_)
                 | E::CopyCard(_)
                 | E::ChooseNewTargets(_)
@@ -423,6 +426,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
             ast::TriggerVariant34Trigger::Explores | ast::TriggerVariant34Trigger::Connives
         ),
         T::Variant25(_) => true,
+        T::Exerts(t) => matches!(&*t.who, ast::PlayerRef::You(_)),
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
@@ -547,9 +551,11 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
     matches!(
         amount,
         A::Attribute(_)
+            | A::AttackedPlayerCount(_)
             | A::AttributeExtremum(_)
             | A::AttributeSum(_)
             | A::CastCount(_)
+            | A::CombatHistoryCount(_)
             | A::Chosen(_)
             | A::CommanderColorIdentityCount(_)
             | A::Count(_)
@@ -594,6 +600,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::EndOfTurn(_)
             | D::EndOfCombat(_)
             | D::ThisTurn(_)
+            | D::ThisCombat(_)
             | D::YourNextTurn(_)
             | D::EndOfYourNextTurn(_)
     )

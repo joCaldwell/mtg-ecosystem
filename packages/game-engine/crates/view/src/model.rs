@@ -426,6 +426,9 @@ pub enum Reason<S: Space> {
         previous: Vec<S::PreviousCommanderChoice>,
     },
     OptionalEffect,
+    /// CR 508.1g: the declared attackers whose optional cost to attack is
+    /// paid, out of those that offer one.
+    OptionalAttackCosts,
     /// CR 101.4b: public choices already made for this same instruction,
     /// as the number of cards each player chose to draw. An "up to N" draw
     /// asks a number from 0 to N; any other asks Accept or Decline.
@@ -590,6 +593,7 @@ impl<S: Space> Reason<S> {
             Self::Divide => 49,
             Self::ChooseForEach { .. } => 50,
             Self::SeparatePiles => 51,
+            Self::OptionalAttackCosts => 52,
         }
     }
 }

@@ -32,10 +32,8 @@ use body::*;
 pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
-pub(crate) use combat::{
-    attack_defenders, banned, declaration_cost, lacks_defender_to_attack, source_blocker_power,
-};
 use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
+pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
 use costs::{cost_amount, own_targets, spell_cost};
@@ -44,8 +42,9 @@ use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice
 use entry_copy::entry_copy;
 pub(crate) use entry_copy::{copy_change, token_copy_change};
 use grants::{hand_size, keyword};
+pub(super) use modify::bare_keyword;
 pub(super) use modify::bare_keyword_ability;
-use modify::{bare_keyword, modify, negative};
+use modify::{modify, negative};
 use move_replacement::move_replacement;
 pub(crate) use move_replacement::move_subject;
 use permissions::{

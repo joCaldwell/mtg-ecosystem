@@ -50,6 +50,51 @@ pub fn wants(problem: &Declare) -> bool {
         || problem.limits.iter().any(|l| l.wants > 0)
 }
 
+/// Whether each row is declared in every legal answer. Rows a price could let
+/// off count as free to stay out.
+pub fn required(problem: &Declare) -> Vec<bool> {
+    let Some(default) = &problem.default else {
+        return vec![false; problem.rows.len()];
+    };
+    // With no rule over several creatures each has its own best declaration.
+    let apart = problem.limits.is_empty()
+        && problem.ends.is_empty()
+        && problem.rows.iter().all(|row| row.others == 0);
+    let board = Board::new(problem, default);
+    let best = board.score(&board.picks);
+    let mut alike: Vec<(usize, bool)> = vec![];
+    let said = |at: usize| {
+        let pairs = problem.pairs.iter().filter(move |p| p.row as usize == at);
+        pairs.map(|p| (p.candidate, p.wants, p.charge > 0))
+    };
+    let mut answer = |at: usize| {
+        if default[at].is_empty() || apart {
+            return !default[at].is_empty();
+        }
+        if (problem.pairs.iter()).any(|p| p.charge > 0 && p.row as usize != at) {
+            return false;
+        }
+        let same = |other: usize| {
+            let (one, two) = (&problem.rows[at], &problem.rows[other]);
+            (&one.allowed, one.most, one.wants, one.others)
+                == (&two.allowed, two.most, two.wants, two.others)
+                && said(at).eq(said(other))
+        };
+        if let Some((_, known)) = alike.iter().find(|(other, _)| same(*other)) {
+            return *known;
+        }
+        let mut without = problem.clone();
+        without.rows[at].allowed.clear();
+        let nothing = vec![vec![]; problem.rows.len()];
+        let picks = repair(&without, &nothing);
+        let board = Board::new(&without, &picks);
+        let must = board.score(&board.picks) < best;
+        alike.push((at, must));
+        must
+    };
+    (0..problem.rows.len()).map(&mut answer).collect()
+}
+
 /// Whether a row may take one more candidate within the row, end and limit
 /// maximums. The finished draft still needs `repair`.
 pub fn room(problem: &Declare, picks: &[Vec<u32>], row: usize, candidate: u32) -> bool {
@@ -189,6 +234,7 @@ pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
     }
     // The best change to each row alone that obeys more.
     let mut open: BTreeMap<usize, (i64, Vec<usize>)> = BTreeMap::new();
+    let mut changed = board.picks.clone();
     for (row, picked) in board.picks.iter().enumerate() {
         for c in (0..board.candidates.len()).filter(|c| board.worth[row][*c].is_some()) {
             if picked.contains(&c) {
@@ -197,15 +243,15 @@ pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
             // One more pick, or this one in place of another.
             let replaced = (0..picked.len()).map(Some).chain([None]);
             for out in replaced.filter(|o| o.is_some() || picked.len() < board.most[row]) {
-                let mut changed = board.picks.clone();
                 match out {
                     Some(i) => changed[row][i] = c,
                     None => changed[row].push(c),
                 }
                 let gain = board.score(&changed) - score;
                 if gain > open.get(&row).map_or(0, |best| best.0) && board.permits(&changed) {
-                    open.insert(row, (gain, changed.swap_remove(row)));
+                    open.insert(row, (gain, changed[row].clone()));
                 }
+                changed[row].clone_from(picked);
             }
         }
     }

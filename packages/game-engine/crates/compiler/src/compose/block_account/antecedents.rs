@@ -218,6 +218,13 @@ pub(super) fn trigger_object_mentions(
         }
         T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
         T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
+        // The source named as the subject stays the source.
+        T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
+            &[("what", Role::Attacked)]
+        }
+        T::AttacksAndIsntBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
+            &[("what", Role::Attacked)]
+        }
         T::DealsDamage(event)
             if matches!(
                 event.to.as_deref(),
@@ -234,6 +241,14 @@ pub(super) fn trigger_object_mentions(
         .iter()
         .map(|(field, role)| (format!("{at}/{field}"), *role))
         .collect()
+}
+
+/// CR 201.5: the printed words name the ability's own source.
+fn is_source(node: &ast::ObjectRef) -> bool {
+    matches!(
+        node,
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+    )
 }
 
 /// CR 608.2h: the player a target object's description relates to it: the

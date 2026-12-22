@@ -595,7 +595,7 @@ pub(in crate::rules) fn bare_keyword_ability(
 }
 
 /// The keyword alone, with no cost, amount, filter or other parameter.
-pub(super) fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bool {
+pub(in crate::rules) fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bool {
     let ast::KeywordInstance {
         keyword,
         cost,

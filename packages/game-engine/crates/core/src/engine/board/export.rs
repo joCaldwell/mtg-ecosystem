@@ -450,6 +450,7 @@ impl Export<'_> {
             prepared,
             ring_bearer,
             goaders,
+            exerted,
             unlocked,
         } = designations;
 
@@ -539,7 +540,7 @@ impl Export<'_> {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
         // CR 800.4m: it lasts until that player's turn would have begun.
-        if goaders.iter().any(|goader| !txn.is_live(*goader)) {
+        if !exerted.is_empty() || goaders.iter().any(|goader| !txn.is_live(*goader)) {
             self.drop_fact(at, None, DropKind::TemporaryEffect);
         }
         let attached_to = match attached_to {

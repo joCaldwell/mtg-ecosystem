@@ -19,8 +19,8 @@ pub(super) use amounts::{condition_amount, condition_set};
 use amounts::{condition_supported, layered_predicate, predicate_in_layer, pt_operand};
 use combat::validate_combat_rule;
 pub use combat::{
-    CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, ContributionValue,
-    CostContribution, DamageAssignment, Declaration, UntapStepRule,
+    CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,
+    ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
@@ -328,6 +328,19 @@ impl PlayerExpr {
                 }),
             }),
         }
+    }
+
+    /// The player this names and, for [`Self::each_other_than`] them,
+    /// whether it means everyone else.
+    pub fn all_but(&self) -> (&Self, bool) {
+        if let Self::Where { condition, .. } = self
+            && let Cond::Not { condition } = &**condition
+            && let Cond::Among { players, .. } = &**condition
+            && *self == Self::each_other_than(players.clone())
+        {
+            return (players, true);
+        }
+        (self, false)
     }
 
     /// Whether this is [`Self::each_other_than`] the static's controller.

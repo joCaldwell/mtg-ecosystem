@@ -273,7 +273,9 @@ pub(crate) fn lower_x_binding(
         amount @ (ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
         | ast::Amount::ManaSpent(_)
-        | ast::Amount::PlayerActionCount(_)) => lower_history_amount(amount, "bindings").map(Some),
+        | ast::Amount::PlayerActionCount(_)
+        | ast::Amount::AttackedPlayerCount(_)
+        | ast::Amount::CombatHistoryCount(_)) => lower_history_amount(amount, "bindings").map(Some),
         other => Err(operand("bindings", variant(other))),
     }
 }

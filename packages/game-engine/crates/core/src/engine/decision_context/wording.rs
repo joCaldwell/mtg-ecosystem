@@ -1,16 +1,18 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
-use combat::{Asked, BoundPlayer, RuleSource};
 use mtg_contracts::kir::{
     Atom, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule, CombatSays, CounterKind,
     Declaration, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, Declare, DeclareRow, LibraryPartitionEnd};
+mod declaration;
 mod decline;
 mod events;
 mod menu;
 mod nouns;
 mod offers;
+use declaration::declaration_labels;
+pub use declaration::refusal_reason;
 pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
     activation, anchor_word, arranged_card, cast_route, cost_name, mode, payment_order, term_words,
@@ -362,243 +364,6 @@ fn slot_labels(
     names
 }
 
-/// One label for each creature that could be declared.
-fn declaration_labels(
-    txn: &RulesTxn,
-    d: &Decision<Viewer>,
-    problem: &Declare,
-    labels: &[CandidateLabel],
-) -> Vec<SlotLabel> {
-    let attacking = problem.act == Declaration::Attack;
-    let label = |(i, row): (usize, &DeclareRow)| {
-        let name = labels[row.subject as usize].text.clone();
-        // Creatures that stand alone each have their own best attack.
-        let must = problem.limits.is_empty()
-            && (problem.default.as_ref()).is_some_and(|picks| !picks[i].is_empty());
-        let requirement = match &d.candidates[row.subject as usize] {
-            Candidate::Object { object } if attacking => {
-                attack_requirement(txn, d.player, &name, object)
-            }
-            _ => None,
-        };
-        SlotLabel {
-            name,
-            empty: (!must).then(|| {
-                if attacking {
-                    "Stay back"
-                } else {
-                    "Don't block"
-                }
-                .into()
-            }),
-            original: None,
-            mode: None,
-            requirement,
-        }
-    };
-    problem.rows.iter().enumerate().map(label).collect()
-}
-
-/// CR 508.1d, 701.15b: the creature's attack requirements as one consequence
-/// ("X must attack, Seat 2 if able"), each clause naming the ability's source
-/// when it is another object. A directed requirement keeps the bare "attack":
-/// with only excluded players to attack, the creature still must attack.
-fn attack_requirement(
-    txn: &RulesTxn,
-    viewer: PlayerId,
-    subject: &str,
-    handle: &ObjectHandle,
-) -> Option<String> {
-    let object = txn.resolve_handle(viewer, handle).ok()?;
-    let mut clauses = vec![];
-    let live = txn.combat_rules(None, Asked::Declaration).ok()?;
-    let on = txn.combat_rules_on(&live, object, None).ok()?;
-    let said = on
-        .into_iter()
-        .flat_map(|live| live.rules.iter().map(|rule| (live.source, rule)));
-    for (source, rule) in said {
-        let clause = match rule {
-            CombatRule::Declare {
-                act: CombatAct::Attack,
-                other,
-                says: CombatSays::Must,
-            } => match other {
-                CombatOther::Defender {
-                    player: Some(BoundPlayer::Is(player)),
-                    ..
-                } => format!("attack, {} if able", player_name(*player)),
-                _ => "attack".to_owned(),
-            },
-            _ => continue,
-        };
-        // A resolved effect names the face recorded when it was created,
-        // never the current object; a source with no identity shown to the
-        // viewer gives no name.
-        let named = match source {
-            RuleSource::Static(id) if id != object => txn
-                .handle_for(viewer, id)
-                .ok()
-                .map(|h| object_candidate_text(txn, viewer, &h, false)),
-            RuleSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
-                txn.face_definition(key).ok().map(|d| d.name.clone())
-            }
-            _ => None,
-        };
-        let clause = match named {
-            Some(name) => format!("{clause} ({name})"),
-            None => clause,
-        };
-        if !clauses.contains(&clause) {
-            clauses.push(clause);
-        }
-    }
-    let goaders = txn
-        .object_designations(txn.current(object).ok()?)
-        .ok()?
-        .goaders;
-    if !goaders.is_empty() {
-        let names: Vec<_> = goaders.into_iter().map(player_name).collect();
-        clauses.push(format!(
-            "attack, a player other than {} if able",
-            names.join(" and ")
-        ));
-    }
-    (!clauses.is_empty()).then(|| format!("{subject} must {}", clauses.join(" and ")))
-}
-
-/// Why a drafted declaration is refused: the first restriction it breaks,
-/// else the requirements it could still obey.
-pub fn refusal_reason(
-    context: &DecisionContext,
-    shape: &Shape<Viewer>,
-    answer: &Answer,
-) -> Option<String> {
-    if let (Shape::Declare(problem), Some(broken)) = (shape, shape.broken_restriction(answer)) {
-        return restriction_reason(context, problem, &broken);
-    }
-    let unmet = shape.unmet_requirements(answer)?;
-    Some(requirement_reason(context, &unmet))
-}
-
-fn restriction_reason(
-    context: &DecisionContext,
-    problem: &Declare,
-    broken: &Broken,
-) -> Option<String> {
-    let number = |n: u32| match n {
-        1 => "one".to_owned(),
-        2 => "two".to_owned(),
-        3 => "three".to_owned(),
-        n => n.to_string(),
-    };
-    let creatures = |n| if n == 1 { "creature" } else { "creatures" };
-    let act = problem.act;
-    let candidate = |at: u32| Some(context.candidates.get(at as usize)?.text.as_str());
-    let row = |at: u32| candidate(problem.rows.get(at as usize)?.subject);
-    let verb = match act {
-        Declaration::Attack => "attack",
-        Declaration::Block => "block",
-    };
-    Some(match broken {
-        Broken::Row { row: at, most } => match act {
-            Declaration::Attack => format!("{} can attack only once.", row(*at)?),
-            Declaration::Block => {
-                let (n, noun) = (number(*most), creatures(*most));
-                format!("{} can block only {n} {noun}.", row(*at)?)
-            }
-        },
-        Broken::Alone { row: at, others } => {
-            let (n, noun) = (number(*others), creatures(*others));
-            format!(
-                "{} can {verb} only with at least {n} other {noun}.",
-                row(*at)?
-            )
-        }
-        Broken::Fewer {
-            candidate: at,
-            least,
-        } => {
-            let noun = match act {
-                Declaration::Attack => "attackers",
-                Declaration::Block => "blockers",
-            };
-            format!(
-                "{} needs at least {} {noun}.",
-                candidate(*at)?,
-                number(*least)
-            )
-        }
-        Broken::Together { candidates, most } => {
-            let who = match most {
-                1 => "Only one creature".to_owned(),
-                n => format!("No more than {} creatures", number(*n)),
-            };
-            match candidates {
-                None => format!("{who} can {verb}."),
-                Some(at) => {
-                    let names: Vec<_> = at.iter().filter_map(|c| candidate(*c)).collect();
-                    format!("{who} can {verb} {}.", names.join(" or "))
-                }
-            }
-        }
-    })
-}
-
-/// The reason a draft obeys fewer attack requirements than it could, worded
-/// from the labels of the slots that could close the shortfall: what they
-/// must do when they can all do it ("Grizzly Bears ×2 must attack."), else
-/// the shortfall and the alternatives.
-fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
-    let labels = unmet.slots.iter().filter_map(|i| {
-        let slot = context.slots.get(*i as usize)?;
-        Some((slot.name.as_str(), slot.requirement.as_deref()?))
-    });
-    if !unmet.joint {
-        let n = unmet.shortfall;
-        let noun = if n == 1 {
-            "requirement"
-        } else {
-            "requirements"
-        };
-        let labels: Vec<_> = labels.map(|(_, label)| label).collect();
-        return format!("{n} more {noun} can be obeyed: {}.", labels.join(" or "));
-    }
-    // Slots sharing one consequence read as one group, in slot order.
-    let mut groups: Vec<(&str, Vec<(&str, usize)>)> = vec![];
-    for (name, label) in labels {
-        let rest = label.strip_prefix(name).unwrap_or(label);
-        let at = match groups.iter().position(|(r, _)| *r == rest) {
-            Some(at) => at,
-            None => {
-                groups.push((rest, vec![]));
-                groups.len() - 1
-            }
-        };
-        match groups[at].1.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, count)) => *count += 1,
-            None => groups[at].1.push((name, 1)),
-        }
-    }
-    let groups: Vec<String> = groups
-        .into_iter()
-        .map(|(rest, names)| {
-            let mut names: Vec<String> = names
-                .into_iter()
-                .map(|(name, n)| match n {
-                    1 => name.to_owned(),
-                    n => format!("{name} ×{n}"),
-                })
-                .collect();
-            let last = names.pop().unwrap_or_default();
-            match names.is_empty() {
-                true => format!("{last}{rest}"),
-                false => format!("{} and {last}{rest}", names.join(", ")),
-            }
-        })
-        .collect();
-    format!("{}.", groups.join("; "))
-}
-
 /// CR 111.4: a token source keeps the name its stack row shows, which
 /// `entry_context` read. CR 113.7a: any other source that has left (it keeps
 /// no handle) is named by the printed card its published oracle id already
@@ -836,6 +601,14 @@ pub(super) fn describe(
                 }
             }
             ("Commander", "Where should your commander go?".into())
+        }
+        OptionalAttackCosts => {
+            verb = Some("Exert");
+            commit = Some("Attack");
+            empty = Some("Attack without exerting");
+            ctx.detail =
+                Some("An exerted creature won't untap during your next untap step.".into());
+            ("Attack", "Exert any of your attackers?".into())
         }
         LegendRule { .. } => {
             name = ctx.candidates.first().map(|l| l.text.clone());
