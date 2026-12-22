@@ -1,8 +1,8 @@
 //! Objects chosen for each player in APNAP order, then the instruction
 //! performed once on them or on the rest. CR 101.4, 101.4b, 608.2c-d.
-use mtg_contracts::kir::{CombatOther, CombatRule};
+use mtg_contracts::kir::{CardTypeName, CombatOther, CombatRule};
 use mtg_core::testkit::{
-    BoundPlayer, CardId, Game, GameTestkit, PlayerId, ResolvedEffectKind,
+    Answer, BoundPlayer, CardId, Game, GameTestkit, PlayerId, Reason, ResolvedEffectKind, Shape,
     assert_recoverable_pending,
 };
 use mtg_witness::{check, exec, record, setup};
@@ -20,23 +20,37 @@ const HEXMAGE: &str = record!("fcb2a95b-cef0-4b29-8b2b-538f380aff2b");
 const YANLING: &str = record!("5f39accf-62fd-407a-a147-781210569d33");
 const PATRON: &str = record!("fb084141-cb80-479e-b5d4-114c1f31eb6c");
 
-/// Tragic Arrogance (ruling 2015-06-22): the Myr fills both the forced
-/// artifact slot and the chosen creature slot, but is kept only once.
+/// Tragic Arrogance (ruling 2015-06-22): one pick per player holds a slot for
+/// each type they have, the forced artifact too, and the Myr offered once can
+/// fill two (CR 205.2b). A player with no choice is not asked, but a seat
+/// leaving can force every slot of a pick already open.
 #[test]
 fn tragic_arrogance_keeps_one_permanent_for_two_types() {
     let mut g = setup(
         &[TRAGIC],
-        "any; 0H Tragic Arrogance; 0B Plains*5; 1B Darksteel Myr; 1B Grizzly Bears; 1B Forest; 3B Grizzly Bears*2",
+        "any; 0H Tragic Arrogance; 0B Plains*5; 1B Darksteel Myr; 1B Grizzly Bears; 1B Forest; \
+         2B Grizzly Bears; 2>3B Grizzly Bears; 3B Darksteel Myr",
     );
     exec(&mut g, "play 0 pay=1,2,3,4,5 prio; pass 4; req");
-    check(
-        &g,
-        "prompt 0=Keep a creature for Seat 2; choosing 1=0,1,1,k",
+    let artifact_and_creature = |g: &mut Game, slots: [&[u32]; 2], picks| {
+        let d = g.req();
+        let Shape::Pick { slots: offered, .. } = &d.shape else {
+            panic!("expected a pick");
+        };
+        assert!(offered.iter().map(|s| &s.allowed[..]).eq(slots));
+        let types = vec![CardTypeName::Artifact, CardTypeName::Creature];
+        assert!(matches!(&d.reason, Reason::ChooseForEach { types: t, .. } if *t == types));
+        g.reply(&d, Answer::Pick { picks });
+    };
+    check(&g, "offer_objs=6,7; choosing 1=0,1,0");
+    artifact_and_creature(&mut g, [&[0], &[0, 1]], vec![vec![0], vec![0]]);
+    exec(
+        &mut g,
+        "req; recover; chk choosing 1=0,3,2,k; chk offer_objs=10,11; concede 2",
     );
-    exec(&mut g, "concede 2; chk offer_objs=6,7; pickc 6; req");
-    check(&g, "choosing 1=0,3,1,k");
-    exec(&mut g, "pickc 9; settle; chk zone 10=G3");
-    check(&g, "zone 6=B; zone 7=G1; zone 8=B; choosing 1=-");
+    artifact_and_creature(&mut g, [&[0], &[0]], vec![vec![0], vec![0]]);
+    exec(&mut g, "settle; chk zone 6=B; chk zone 7=G1; chk zone 8=B");
+    check(&g, "zone 11=B; choosing 1=-");
 }
 
 /// Archfiend of Depravity: the opponent keeps up to two creatures at their
