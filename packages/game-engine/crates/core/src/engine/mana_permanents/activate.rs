@@ -7,6 +7,43 @@ impl RulesTxn {
     pub fn quote_mana_counter_removal(&self, viewer: PlayerId) -> Result<Option<Quantity>, String> {
         quote_mana_counter_removal(self, viewer)
     }
+
+    #[inline]
+    pub(in crate::engine) fn mana_split(
+        &self,
+        player: PlayerId,
+        reason: Reason<Rules>,
+        colors: Vec<Color>,
+        total: Quantity,
+    ) -> Decision<Rules> {
+        mana_split(self, player, reason, colors, total)
+    }
+}
+
+/// CR 106.1a: any share, zero included, of `total` mana for each color.
+fn mana_split(
+    txn: &RulesTxn,
+    player: PlayerId,
+    reason: Reason<Rules>,
+    colors: Vec<Color>,
+    total: Quantity,
+) -> Decision<Rules> {
+    let buckets = (0..colors.len() as u32)
+        .map(|candidate| Bucket {
+            candidate,
+            min: Quantity::zero(),
+            max: total.clone(),
+        })
+        .collect();
+    txn.decision(
+        player,
+        reason,
+        colors
+            .into_iter()
+            .map(|color| Candidate::Color { color })
+            .collect(),
+        Shape::distribution(total, buckets, vec![]),
+    )
 }
 
 fn quote_mana_counter_removal(
@@ -793,25 +830,11 @@ fn permanent_mana_request(
         // CR 106.1a, 605.3b: the controller splits a combination's count
         // among its colors as the ability resolves.
         ManaStage::Color if let Some((colors, total)) = txn.combination_split(a)? => {
-            let buckets = (0..colors.len() as u32)
-                .map(|candidate| Bucket {
-                    candidate,
-                    min: Quantity::zero(),
-                    max: total.clone(),
-                })
-                .collect();
-            Ok(txn.decision(
-                a.player,
-                Reason::ManaColor {
-                    source: Some(a.source),
-                    amount: resolve::activated_amount(txn, a, total.clone())?,
-                },
-                colors
-                    .into_iter()
-                    .map(|color| Candidate::Color { color })
-                    .collect(),
-                Shape::distribution(total, buckets, vec![]),
-            ))
+            let reason = Reason::ManaColor {
+                source: Some(a.source),
+                amount: resolve::activated_amount(txn, a, total.clone())?,
+            };
+            Ok(txn.mana_split(a.player, reason, colors, total))
         }
         ManaStage::Color => {
             let candidates = mana_color_choices(txn, a)?;

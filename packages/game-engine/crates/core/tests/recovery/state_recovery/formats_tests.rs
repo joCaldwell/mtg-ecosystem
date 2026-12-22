@@ -992,6 +992,16 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert_eq!(g.req().reason, Reason::ResolveEntityChoice);
     out.push(g);
 
+    // CR 608.2d. A resolving spell's color question.
+    let mana = r#"{"op":"kernel","source_block":0,"node":{"do":{"verb":"add_mana","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"production":{"mana":"combination","colors":["B","G"],"count":{"amount":"fixed","value":"2"}}}}}"#;
+    let cat = edit_sp(B, "Unsummon", |p| {
+        (p.targets, p.instructions) = (vec![], vec![j(mana)])
+    });
+    let mut g = g0(cat, "Unsummon", "0:Island");
+    cast_res(&mut g, 0, None, &[1]);
+    g.req();
+    push_r(&mut out, g);
+
     // CR 107.14. Suspended scalar offer and the paid mana output choice.
     let term = json!({"term":"remove_player_counters","counter":"energy","amount":"1"});
     let award = j::<Value>(energy);

@@ -155,7 +155,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const ended = !!snapshot.read?.outcome;
   // The table reads the outcome before the host's record says so: nothing is
   // left to end then, and what is left to end keeps its question.
-  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined } : { playtest: undefined }) };
+  const back = way && { ...way, ...(ended || closed ? { end: undefined, rulesOff: undefined, keepBoard: undefined } : { playtest: undefined }) };
   const [rules, setRules] = useState<{ readonly game: string | null; readonly rules: PassRules }>(() => ({ game, rules: loadRules(account, game) }));
   if (rules.game !== game) setRules({ game, rules: loadRules(account, game) });
   useEffect(() => { if (ended) saveRules(account, game, rules.rules, true); }, [ended, account, game]);

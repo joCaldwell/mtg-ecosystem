@@ -506,7 +506,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   const key = `${place.zone}\u0000${place.lane ?? ''}\u0000${place.seat ?? ''}\u0000${place.card ?? ''}`;
   const ref = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState<{ before: string | null } | null>(null);
-  const slots = useRef<{ slot: HTMLElement; box: DOMRect }[] | null>(null);
+  const slots = useRef<{ slot: HTMLElement; box: DOMRect; next: DOMRect | undefined }[] | null>(null);
   // The drop reads the latest place, even before its render.
   const latest = useRef<string | null>(null);
   useEffect(() => { if (!dragging) { setCaret(null); slots.current = null; } }, [dragging]);
@@ -517,8 +517,8 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
     takes: (ids, stack) => enabled && allowed(whole && stack ? stack : ids),
     point(x, y, ids) {
       if (!ordered || !ref.current) return;
-      slots.current ??= Array.from(ref.current.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => ({ slot, box: slot.getBoundingClientRect() }))
-        .filter(({ slot }) => !ids.includes(slot.dataset.playFirst ?? ''));
+      slots.current ??= Array.from(ref.current.querySelectorAll<HTMLElement>(':scope > [data-play-slot]'), (slot) => ({ slot, box: resting(slot) }))
+        .flatMap((read, i, all) => ids.includes(read.slot.dataset.playFirst ?? '') ? [] : [{ ...read, next: all[i + 1]?.box }]);
       const next = locate(slots.current, x, y);
       latest.current = next.before;
       setCaret((prev) => prev && prev.before === next.before ? prev : next);
@@ -557,14 +557,24 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   };
 }
 
+/** Where `slot` rests: less any slide it is still making (useSlide). */
+function resting(slot: HTMLElement) {
+  const box = slot.getBoundingClientRect();
+  const slide = slot.getAnimations?.().length ? new DOMMatrixReadOnly(getComputedStyle(slot).transform).m41 : 0;
+  return new DOMRect(box.x - slide, box.y, box.width, box.height);
+}
+
 /** Where in a lane the pointer points. A lane may wrap: the visual line
  * nearest the pointer's height first (the slots level with the nearest one),
- * then the place along it by the middle of each card's visible part. */
-function locate(slots: readonly { slot: HTMLElement; box: DOMRect }[], x: number, y: number) {
+ * then the place along it by the middle of each card's visible part. That
+ * middle never lies past the card `next` to it, a held one, so lifting a card
+ * by its edge moves no other. */
+function locate(slots: readonly { slot: HTMLElement; box: DOMRect; next: DOMRect | undefined }[], x: number, y: number) {
   const off = (box: DOMRect) => Math.max(0, box.top - y, y - box.bottom);
   const line = slots.reduce<DOMRect | null>((best, { box }) => !best || off(box) < off(best) ? box : best, null);
   const on = slots.filter(({ box }) => line && box.top < line.bottom && box.bottom > line.top);
-  const at = on.find(({ box }, i) => x < (box.left + Math.min(box.right, on[i + 1]?.box.left ?? Infinity)) / 2)
+  const at = on.find(({ box, next }, i) => x < Math.min((box.left + Math.min(box.right, on[i + 1]?.box.left ?? Infinity)) / 2,
+    next && next.top < box.bottom ? next.left : Infinity))
     ?? slots[slots.indexOf(on.at(-1)!) + 1];
   return { before: at?.slot.dataset.playFirst ?? null };
 }
