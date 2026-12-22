@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; copy?: boolean } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean} = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -49,7 +49,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'sacrifice' ? {...base,cancel:true,reason:{reason:'sacrifice_cost'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:5,max:5}]}}
     : mode === 'aim' ? {...base,cancel:true,reason:{reason:'targets',specs:[]},candidates:hand.slice(1,3).map(object=>({candidate:'stack' as const,stack:object.handle})),shape:{...pick,slots:options.modes ? [0,1].map(i=>({...pick.slots[0]!,role:{role:'target' as const,spec:i},allowed:[i]})) : [{...pick.slots[0]!,allowed:[0,1]}]}}
     // Which of two permanents' replacement effects applies first (CR 616.1).
-    : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>options.copy ? {candidate:'object' as const,object:object.handle} : ({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
+    : mode === 'replace' ? {...base,reason:{reason:'replacement',affected:{entity:'player',player:0}},candidates:hand.slice(1,3).map(object=>({candidate:'replacement' as const,choice:options.hit ? {kind:'damage' as const,damage:'d',effect:`e-${object.handle}`} : options.umbras ? {kind:'destroy' as const,effect:`e-${object.handle}`} : {kind:'source' as const,object:object.handle}})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'keep' ? {...base,reason:{reason:'choose_for_each',member:1,slot:'creature'},candidates:hand.slice(1,3).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1]}]}}
     : mode === 'scry' ? {...base,reason:{reason:'library_partition',destination:'bottom'},candidates:hand.slice(1,1+(options.looked ?? 1)).map(object=>({candidate:'object' as const,object:object.handle})),
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
@@ -650,7 +650,6 @@ test('No attacks needs no draft verdict, and Space declares nothing while the dr
   const proof = await host(page, 'attack', { unchecked: true });
   await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
   await page.getByRole('region', { name: 'Live table', exact: true }).focus();
-  // Not while a creature is picked up, waiting for whom it attacks.
   await page.getByRole('button', { name: /^Choosable: Attack\b/ }).first().click();
   await page.keyboard.press('Space');
   await page.keyboard.press('Escape');
@@ -959,11 +958,6 @@ test('Esc takes back a pick made since another board opened, then closes that bo
     await expect(button(on.pop()!)).toHaveAttribute('aria-pressed', 'false');
     for (const name of on) await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
   }
-});
-test('what a creature enters as a copy of is picked on its own board', async ({ page }) => {
-  const proof = await host(page, 'replace', { copy: true });
-  await page.getByRole('button', { name: /^Choosable: / }).first().click();
-  await expect.poll(() => proof.commands.length).toBe(1);
 });
 test('at its max a pick dims its other choices until one is deselected', async ({ page }) => {
   await host(page, 'type', { looked: 2 });

@@ -479,7 +479,6 @@ test('triggers about different players or creatures read apart, each naming what
     'You: [Alpha] triggered\u00a0· Defending player: Seat 2', 'You: [Alpha] triggered\u00a0· Defending player: you',
     'You: [Alpha] trigger resolved\u00a0· Defending player: you', 'You: [Alpha] trigger resolved\u00a0· Defending player: Seat 2',
   ]);
-  // Exalted: the attacker it is about, but never the trigger's own source.
   const attacked = (handle: string, object: string) => spell('', 0, { ...about(handle, 1), event_reads: [{ kind: 'object', label: 'Attacked', object, role: 'attacked' }] });
   const [d, e] = steps(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b1', 'bear', field)], stack: [attacked('t3', 'b1'), attacked('t4', 'gone')] }));
   assert.deepEqual(lines(read(d!.observation.view as View, e!.observation.view as View)), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered']);
