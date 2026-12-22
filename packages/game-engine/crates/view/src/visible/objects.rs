@@ -147,10 +147,15 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub faces: Option<VisibleFaces>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
-    /// CR 607.2a: the permanent whose linked ability exiled this face-up
-    /// card. Face-down and unidentified rows never carry it.
+    /// CR 607.2a, 610.3: the permanent on the battlefield that exiled this
+    /// card, by a linked ability or until it leaves. Public for a card exiled
+    /// face down too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_by: Option<H>,
+    /// CR 610.3: this card returns when `exiled_by` leaves the battlefield. It
+    /// is not a card "exiled with" that permanent (CR 607.2a).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exiled_until_it_leaves: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exile_permission: Option<VisibleExilePermission>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -300,6 +305,7 @@ impl<H, E> VisibleObject<H, E> {
             faces: self.faces,
             face_down: self.face_down,
             exiled_by: self.exiled_by.map(&mut convert),
+            exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
             entry_selection: self.entry_selection,
@@ -351,6 +357,7 @@ impl<H, E> VisibleObject<H, E> {
             faces: self.faces.clone(),
             face_down: self.face_down,
             exiled_by: self.exiled_by.as_ref().map(&mut convert),
+            exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
             entry_selection: self.entry_selection.clone(),
