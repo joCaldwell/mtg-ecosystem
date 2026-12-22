@@ -1536,16 +1536,15 @@ fn check_one(g: &Game, raw: &str) {
         }
         "offer_slot" => {
             let d = g.next_test_decision();
-            let Shape::Pick { slots, .. } = &d.shape else {
-                panic!("{raw}: expected Shape::Pick, got {:?}", d.shape);
-            };
             let idx = parse_u32(arg) as usize;
+            let needed = |rows: &Vec<Vec<u32>>| rows[idx].len() as u32;
+            let offered = match &d.shape {
+                Shape::Pick { slots, .. } => (slots[idx].min, slots[idx].max),
+                Shape::Declare(p) => (p.default.as_ref().map_or(0, needed), p.rows[idx].most),
+                other => panic!("{raw}: got {other:?}"),
+            };
             let (min_s, max_s) = rhs.split_once("..").expect("min..max");
-            assert_eq!(
-                (slots[idx].min, slots[idx].max),
-                (parse_u32(min_s), parse_u32(max_s)),
-                "{raw}"
-            );
+            assert_eq!(offered, (parse_u32(min_s), parse_u32(max_s)), "{raw}");
         }
         "has_offer" | "no_offer" => {
             let d = g.next_test_decision();

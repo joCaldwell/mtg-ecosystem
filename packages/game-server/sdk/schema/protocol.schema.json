@@ -4684,6 +4684,14 @@
       ],
       "type": "object"
     },
+    "Declaration": {
+      "description": "The declaration a `StaticRule::DeclarationLimit` counts.",
+      "enum": [
+        "attack",
+        "block"
+      ],
+      "type": "string"
+    },
     "DeclarationProduction": {
       "additionalProperties": false,
       "properties": {
@@ -4702,6 +4710,200 @@
         "activate",
         "finish",
         "exit"
+      ],
+      "type": "object"
+    },
+    "DeclareEnd": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exactly": {
+          "items": {
+            "$ref": "#/$defs/DeclareExactly"
+          },
+          "type": "array"
+        },
+        "least": {
+          "description": "Creatures declared at it, when any are.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "most": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wants": {
+          "description": "Obeyed when any creature is declared at it.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "candidate",
+        "least",
+        "wants"
+      ],
+      "type": "object"
+    },
+    "DeclareExactly": {
+      "additionalProperties": false,
+      "description": "Obeyed when exactly `count` creatures are declared at the candidate.",
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wants": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "wants"
+      ],
+      "type": "object"
+    },
+    "DeclareLimit": {
+      "additionalProperties": false,
+      "description": "Counts the creatures declared at some candidates, each creature once.",
+      "properties": {
+        "candidates": {
+          "description": "None for every candidate. Only attacks name some.",
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "most": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wants": {
+          "description": "Obeyed when any creature is declared at one of them.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "wants"
+      ],
+      "type": "object"
+    },
+    "DeclarePair": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "charge": {
+          "description": "0 when free. One payment covers a row's pairs that share a charge.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "row": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wants": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "row",
+        "candidate",
+        "wants",
+        "charge"
+      ],
+      "type": "object"
+    },
+    "DeclareRow": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "most": {
+          "description": "Candidates it may be declared at: one for an attack.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "others": {
+          "description": "Other creatures that must be declared with it.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subject": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wants": {
+          "description": "Obeyed by declaring it at all.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subject",
+        "allowed",
+        "most",
+        "wants",
+        "others"
       ],
       "type": "object"
     },
@@ -5408,40 +5610,6 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "CR 508.1c–d: maximize the sum over a capacity-constrained assignment.\nA paid edge competes only if the submitted answer elected to pay it.",
-          "properties": {
-            "default_picks": {
-              "items": {
-                "items": {
-                  "format": "uint32",
-                  "maximum": 9007199254740991,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              "type": "array"
-            },
-            "edges": {
-              "items": {
-                "$ref": "#/$defs/WeightedPick"
-              },
-              "type": "array"
-            },
-            "rule": {
-              "const": "maximize",
-              "type": "string"
-            }
-          },
-          "required": [
-            "rule",
-            "edges",
-            "default_picks"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
           "properties": {
             "rule": {
               "const": "distinct",
@@ -5460,37 +5628,6 @@
           "required": [
             "rule",
             "slots"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "Each named candidate must be unpicked or picked at least this many times.",
-          "properties": {
-            "candidates": {
-              "items": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "count": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "rule": {
-              "const": "picked_at_least",
-              "type": "string"
-            }
-          },
-          "required": [
-            "rule",
-            "candidates",
-            "count"
           ],
           "type": "object"
         },
@@ -5547,33 +5684,6 @@
             "rule",
             "weights",
             "min"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "max": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "min": {
-              "format": "uint32",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "rule": {
-              "const": "total",
-              "type": "string"
-            }
-          },
-          "required": [
-            "rule",
-            "min",
-            "max"
           ],
           "type": "object"
         },
@@ -9340,6 +9450,72 @@
         },
         {
           "additionalProperties": false,
+          "description": "Which creatures attack or block, and whom (CR 508.1, 509.1). The\nanswer is one list of candidates per row.",
+          "properties": {
+            "act": {
+              "$ref": "#/$defs/Declaration"
+            },
+            "default": {
+              "description": "A legal answer that pays nothing, when some requirement exists. Without\none, declaring nothing is legal.",
+              "items": {
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "ends": {
+              "description": "The candidates with a requirement or a number of creatures of their own.",
+              "items": {
+                "$ref": "#/$defs/DeclareEnd"
+              },
+              "type": "array"
+            },
+            "limits": {
+              "description": "For any two that name candidates, one holds the other or they are apart.",
+              "items": {
+                "$ref": "#/$defs/DeclareLimit"
+              },
+              "type": "array"
+            },
+            "pairs": {
+              "description": "The pairs with a requirement or a price.",
+              "items": {
+                "$ref": "#/$defs/DeclarePair"
+              },
+              "type": "array"
+            },
+            "rows": {
+              "description": "One creature each, in answer order.",
+              "items": {
+                "$ref": "#/$defs/DeclareRow"
+              },
+              "type": "array"
+            },
+            "shape": {
+              "const": "declare",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape",
+            "act",
+            "rows",
+            "pairs",
+            "ends",
+            "limits"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "items": {
               "items": {
@@ -9659,32 +9835,6 @@
           "required": [
             "role",
             "spec"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "role": {
-              "const": "attack_with",
-              "type": "string"
-            }
-          },
-          "required": [
-            "role"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "role": {
-              "const": "block_with",
-              "type": "string"
-            }
-          },
-          "required": [
-            "role"
           ],
           "type": "object"
         }
@@ -14851,40 +15001,6 @@
         "turn",
         "source",
         "options"
-      ],
-      "type": "object"
-    },
-    "WeightedPick": {
-      "additionalProperties": false,
-      "description": "One allowed edge in a one-pick-per-slot assignment (CR 508.1d).",
-      "properties": {
-        "candidate": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "free": {
-          "type": "boolean"
-        },
-        "slot": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "weight": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "slot",
-        "candidate",
-        "weight",
-        "free"
       ],
       "type": "object"
     },

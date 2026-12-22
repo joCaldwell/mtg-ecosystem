@@ -32,14 +32,13 @@ const SOURCES: &[&str] = &[
     SACRED_KNIGHT,
 ];
 
-fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, u32)> {
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
+fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, bool)> {
+    let Shape::Declare(problem) = &d.shape else {
+        panic!("declaration")
     };
-    slots
-        .iter()
-        .map(|s| {
-            let Candidate::Object { object } = &d.candidates[s.subject.unwrap() as usize] else {
+    (problem.rows.iter().enumerate())
+        .map(|(at, s)| {
+            let Candidate::Object { object } = &d.candidates[s.subject as usize] else {
                 panic!("obj")
             };
             let id = (0..16).find(|i| g.obj(*i) == *object).unwrap();
@@ -52,7 +51,8 @@ fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, u32)> 
                 })
                 .collect();
             p.sort_unstable();
-            (id, (p, s.min))
+            let needed = (problem.default.as_ref()).is_some_and(|d| !d[at].is_empty());
+            (id, (p, needed))
         })
         .collect()
 }
@@ -116,7 +116,7 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
     );
     exec(&mut g, "pass; use 1; restore");
     let d = until(&mut g, &Reason::Attackers);
-    assert!(attack_offer(&g, &d)[&0] == (vec![1, 2, 3], 1));
+    assert!(attack_offer(&g, &d)[&0] == (vec![1, 2, 3], true));
     assert!(g.respond(d.player, d.id, d.attack(vec![])).is_err());
     g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(1))]));
     checked(&g);
@@ -154,7 +154,7 @@ fn blocker_filters_counts_and_combat_damage_assignment() {
         "any; unstarted; 0B Colossal Dreadmaw*2; 0B Grizzly Bears; 1B Palace Guard; libs Island*8",
     );
     let d = attack(&mut g, &[0, 1, 2]);
-    assert!(matches!(&d.shape, Shape::Pick { slots, .. } if slots[0].max == 3));
+    assert!(matches!(&d.shape, Shape::Declare(problem) if problem.rows[0].most == 3));
     refuses(&mut g, &d, &[(3, 0), (3, 0)]);
     accepts(&mut g, &d, &[(3, 0), (3, 1)]);
     let s0 = g.obj(0);

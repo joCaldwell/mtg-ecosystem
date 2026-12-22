@@ -28,25 +28,32 @@ fn composer_enforces_joint_prefixes_fail_to_find_and_complete_orders() {
         _ => panic!("expected answer"),
     };
     let mut d = j(
-        r#"{"token":"slots","player":0,"reason":{"reason":"blockers"},"candidates":[{"candidate":"player","player":1},{"candidate":"player","player":2}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false},{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false}],"rules":[{"rule":"picked_at_least","candidates":[0],"count":2},{"rule":"total","min":1,"max":2}]}}"#,
+        r#"{"token":"slots","player":0,"reason":{"reason":"resolve_entity_choice"},"candidates":[{"candidate":"player","player":1},{"candidate":"player","player":2}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false},{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false}],"rules":[{"rule":"filled","slots":[0,1],"min":1,"max":2}]}}"#,
     );
-    assert_eq!(
-        (allowed(&d, &[0]), allowed(&d, &[STOP])),
-        (vec![0], vec![1])
-    );
+    assert_eq!(allowed(&d, &[STOP]), vec![0, 1]);
     let Shape::Pick { rules, .. } = &mut d.shape else {
         unreachable!()
     };
     rules.push(JointRule::Distinct { slots: vec![0, 1] });
-    assert_eq!(allowed(&d, &[]), vec![1, STOP]);
+    assert_eq!(allowed(&d, &[0]), vec![1, STOP]);
     let Shape::Pick { slots, rules } = &mut d.shape else {
         unreachable!()
     };
     slots.truncate(1);
     (slots[0].repeat, slots[0].max) = (true, 2);
-    rules.pop();
-    assert_eq!(allowed(&d, &[0]), vec![0]);
+    rules.clear();
+    assert_eq!(allowed(&d, &[0]), vec![0, 1, STOP]);
     let _ = ans(&d, &[0, 0]);
+    // CR 508.1d: two creatures attack if able and one may. The second gets no
+    // pointer beside the first, and declaring neither is made legal.
+    let limited = j(
+        r#"{"token":"attack","player":0,"reason":{"reason":"attackers"},"candidates":[{"candidate":"object","object":"v0-o0"},{"candidate":"object","object":"v0-o1"},{"candidate":"player","player":1}],"shape":{"shape":"declare","act":"attack","rows":[{"subject":0,"allowed":[2],"most":1,"wants":1,"others":0},{"subject":1,"allowed":[2],"most":1,"wants":1,"others":0}],"pairs":[],"ends":[],"limits":[{"most":1,"wants":0}],"default":[[2],[]]}}"#,
+    );
+    assert_eq!(allowed(&limited, &[2]), vec![STOP]);
+    let Answer::Pick { picks } = ans(&limited, &[STOP, STOP]) else {
+        unreachable!()
+    };
+    assert_eq!(picks.concat(), [2]);
     let search = j(
         r#"{"token":"search","player":0,"reason":{"reason":"search_library"},"candidates":[{"candidate":"object","object":"v0-o0"},{"candidate":"object","object":"v0-o1"}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false}],"rules":[]}}"#,
     );
