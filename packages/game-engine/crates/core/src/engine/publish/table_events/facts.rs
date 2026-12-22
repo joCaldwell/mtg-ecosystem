@@ -1,7 +1,6 @@
 //! A scry's count, prevented damage, added mana, a permanent kept from
 //! destruction and control changes for the table log, read from what core
-//! settled. Pinned
-//! Comprehensive Rules 2026-11-06:
+//! settled. Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
