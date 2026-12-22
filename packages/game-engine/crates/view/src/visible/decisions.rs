@@ -248,6 +248,13 @@ pub struct DecisionContext {
     /// Label of the checked answer with every selection empty, distinct from Decline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,
+    /// CR 608.2c-d: what this choice's own action does to the picks; absent
+    /// when not known. A later instruction may still read the picks, so a
+    /// client may highlight and order by it, never forbid a pick. It is what
+    /// the card instructs, before replacements and "can't" effects (stun
+    /// counters, indestructible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fate: Option<VisiblePickFate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel: Option<String>,
     /// Only for producing mana during an attack or block declaration.

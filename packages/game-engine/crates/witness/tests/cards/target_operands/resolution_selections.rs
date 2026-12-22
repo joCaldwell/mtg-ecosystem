@@ -18,7 +18,7 @@ fn chosen_permanents() {
             "discard before choosing up to three lands",
             &[record!("16e015b2-f8a3-4b1a-80be-58a8f5fb5e8c")],
             "0H Frantic Search; 0B Island*3; 1B Forest; 0H Plains; 0L Mountain*2",
-            "cast 0; pay 1,2,3; choice; pickc 5,6; choice; chk offer_slot 0=0..3; chk has_offer=4; recover; pickc 1,3; settle",
+            "cast 0; pay 1,2,3; choice; pickc 5,6; choice; chk offer_slot 0=0..3; chk has_offer=4; chk fate 0=untapped; recover; pickc 1,3; settle",
             "tap 1=n; tap 2=y; tap 3=n; gy 0=3",
         ),
         (
