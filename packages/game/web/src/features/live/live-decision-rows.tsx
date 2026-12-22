@@ -3,7 +3,7 @@ import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayT
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -329,7 +329,7 @@ export function useDecisionRow({
       ...(combat && form.damageCheck.pending && built.answer ? { title: 'Checking damage…' } : {}),
       onSelect: () => { if (combat && form.damageCheck.retry) form.damageCheck.retry(); else if (done && built.answer) respond(built.answer); } }];
     if (explanation.empty) commits.unshift({ id: 'none', label: explanation.empty, disabled: !current, onSelect: () => send(emptyTableDraft(asked)) });
-    return { ...words, progress: stepProgress(asked, explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
+    return { ...words, progress: stepProgress(explanation.progress, built.progress), content: built.options, trayed: built.trayed, options: [], commits,
       primary: commits.at(-1)?.id ?? null, busy: !current };
   }
 
@@ -356,13 +356,13 @@ export function useDecisionRow({
       const counted = stageAs.title !== null;
       if (onStage.mode === 'arrange' && onStage.piles) {
         const first = shelved.placement.pile1 ?? [], none = !current || !!carried;
-        return { ...words, prompt: null, progress: stepProgress(asked, explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
+        return { ...words, prompt: null, progress: stepProgress(explanation.progress, null), busy: none, primary: 'done', options: [viewAction], commits: [
           { id: 'clear', label: 'Clear', disabled: none || !first.length, onSelect: () => setShelf({ ...shelved, placement: onStage.start }) },
           ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => libraryDone(onStage.start) }] : []),
           { id: 'done', label: explanation.submit ?? 'Confirm', disabled: none || !first.length || !tableDraftComplete(asked, shelfDraft), onSelect: () => libraryDone() }] };
       }
       return { ...words, ...counted ? { name: stageAs.title, prompt: stageSource } : { prompt: null },
-        progress: stepProgress(asked, explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
+        progress: stepProgress(explanation.progress, moves ? null : onStage.mode === 'arrange' ? onStage.progress(shelved.placement) : onStage.progress(shelved.chosen)), busy: !current || !!carried,
         primary: moves ? moves[0]!.id : 'done', options: [viewAction],
         commits: moves ?? [...(allMove ? [{ id: 'undo', label: 'Undo', disabled: !unarrange, onSelect: () => unarrange?.() },
           { id: 'all', label: allMove.label, disabled: !current || !!carried || !allMove.next, onSelect: () => { if (allMove.next) arrange(allMove.next); } }] : []), { id: 'done', ...counted ? { label: 'Confirm' } : libraryLabel(explanation.submit, explanation.empty, shelfDraft.every((slot) => !slot.length)), disabled: !current || !tableDraftComplete(asked, shelfDraft) || !!carried, onSelect: () => libraryDone() }] };
@@ -378,7 +378,7 @@ export function useDecisionRow({
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
-    const quiet = asked.mana_hint?.kind === 'short_casts' ? asked.mana_hint.candidates : [];
+    const quiet = shortCasts(asked);
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;
@@ -517,7 +517,7 @@ export function useDecisionRow({
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back ? null : stepProgress(asked, explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const progress = ballots ?? (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(unpayable ? { alert: "Can't pay any cost" } : {}),

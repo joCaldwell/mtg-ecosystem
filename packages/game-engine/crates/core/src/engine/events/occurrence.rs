@@ -1004,7 +1004,11 @@ fn apply_occurrence_leaf(
                 if next.number != previous.number
                     && let Some(events) = &mut _txn.table_events
                 {
-                    events.push(publish::table_events::Beat::TurnBegan(*owner, next.number));
+                    events.push(publish::table_events::Beat::TurnBegan(
+                        *owner,
+                        next.number,
+                        next.round,
+                    ));
                 }
                 _txn.phase_in_for_next_untap(previous_owner)?
             } else {

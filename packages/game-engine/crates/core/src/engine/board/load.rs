@@ -20,6 +20,8 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn_owner = board.active;
     rules.priority = board.active;
     rules.turn.number = board.turn;
+    // The playtester numbers four turns a round from seat 0, unused seats included.
+    rules.turn.round = (board.turn - 1) / 4 + 1;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
     load_tokens(txn, loaded)?;

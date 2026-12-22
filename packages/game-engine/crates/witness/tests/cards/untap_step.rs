@@ -109,6 +109,17 @@ fn untap_step_statics_join_limits_and_skips() {
     assert_eq!(untap_question(&mut g), None);
     check(&g, "tap 0=n; tap 2=y; tap 3=n; tap 5=n; tap 6=n");
 
+    // Two Static Orbs set the same limit, so the whole choice is one pick.
+    let mut g = setup(
+        &[STATIC_ORB],
+        "any; 0B Static Orb*2; 0B Island*3; libs Forest*6",
+    );
+    exec(&mut g, "mana 2; mana 3; mana 4; req");
+    assert_eq!(untap_question(&mut g), Some(set(&g, &[2, 3, 4])));
+    exec(&mut g, "recover; pickc 4,2");
+    assert_eq!(untap_question(&mut g), None);
+    check(&g, "tap 2=n; tap 3=y; tap 4=n");
+
     // Vorinclex + Crippling Chill + Control Magic + Tidebinder Mage: one-step skips vs as-long-as-controlled.
     let mut g = setup(
         &[VORINCLEX, TIDEBINDER_MAGE, CRIPPLING_CHILL, CONTROL_MAGIC],

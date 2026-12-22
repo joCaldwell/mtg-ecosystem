@@ -1,4 +1,5 @@
 import type { GameRecord } from "../../../shared/contracts.ts";
+import { opened } from "../../../shared/open-game.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useRef, useState } from "react";
 import { refusalMessage, resumeMessage } from "./admission.ts";
@@ -31,7 +32,8 @@ export function OpenGame({ host, game, deckName, onChanged }: {
     try {
       const result = await api.resumeGame(game.id);
       if (!mounted.current) return;
-      if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") { host.navigateGame(result.game.id, result.opening, result.game); return; }
+      const started = opened(result);
+      if (started) { host.navigateGame(started.id, result.opening, started); return; }
       failed(resumeMessage(result), retry);
       onChanged();
     } catch (failure) {

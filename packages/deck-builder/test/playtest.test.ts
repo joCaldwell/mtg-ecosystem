@@ -809,6 +809,19 @@ test("an opponent plays one of your decks: its own library, hand, command zone a
   assert.equal(reload(t).frame.zones.stack.length, 2);
 });
 
+test("drawing, playing a card or passing the turn keeps the opening hand, and one undo returns to choosing it", () => {
+  const t = table([], 1), opening = () => t.view.session.frame.opening;
+  t.act({ type: "new-game" });
+  const [first, second, played] = seatZone(t.view, "hand", 0);
+  t.act({ type: "bottom", ids: [first!, second!] });
+  for (const [action, turn] of [[{ type: "draw", count: 1 }, 1], [{ type: "move", ids: [second!, played!], zone: "battlefield" }, 1], [{ type: "next-turn" }, 1]] as [PlaytestAction, number][]) {
+    t.act(action);
+    assert.deepEqual([opening().stage, t.view.session.frame.turn, t.view.session.frame.zones.library.at(-1)], ["playing", turn, action.type === "move" ? first : second], action.type);
+    t.act({ type: "undo" });
+    assert.deepEqual([opening().stage, opening().bottom], ["choosing", [first, second]]);
+  }
+});
+
 test("turns pass in seat order among you and deck seats; only your turns count, and the new active player's permanents untap", () => {
   const t = table([], 2);
   t.act({ type: "seat-deck", seat: 2, deck_id: t.deck });
@@ -1003,8 +1016,8 @@ test("a permanent is held since its controller's last turn began only once that 
   for (const action of [{ type: "next-turn" }, { type: "control", ids: [hawk!], seat: 1 }, { type: "next-turn" }, { type: "out", seat: 1 }, { type: "undo" }, { type: "redo" }, { type: "next-turn" }] as PlaytestAction[]) seen.push((t.act(action), held()));
   assert.deepEqual(seen, [false, true, false, true, false, true, false, true]);
   const u = table([], 2), llanowar = { type: "token", oracle_id: "id-llanowar", for: 1 } as const, seats = [1, 2].map((n) => ({ type: "seat-deck" as const, seat: n, deck_id: u.deck }));
-  for (const [held, actions] of [[false, [{ type: "new-game" }, ...seats, { type: "next-turn" }, llanowar, { type: "keep" }]], [true, [{ type: "next-turn" }, llanowar, { type: "opponents", count: 1 }, { type: "next-turn" }]]] as [boolean, PlaytestAction[]][])
-    assert.equal(heldSinceTurnBegan((actions.forEach(u.act), u.view.session.frame), ids(u).battlefield.at(-1)!), held); // Kept in seat 1's first turn; then seat 2 removed in its own.
+  for (const [held, actions] of [[false, [{ type: "new-game" }, ...seats, { type: "next-turn" }, llanowar]], [true, [{ type: "next-turn" }, llanowar, { type: "opponents", count: 1 }, { type: "next-turn" }]]] as [boolean, PlaytestAction[]][])
+    assert.equal(heldSinceTurnBegan((actions.forEach(u.act), u.view.session.frame), ids(u).battlefield.at(-1)!), held); // Made in seat 1's first turn; then seat 2 removed in its own.
 });
 test("an emblem for any seat saves as a table that loads again", () => {
   const t = table([], 1);

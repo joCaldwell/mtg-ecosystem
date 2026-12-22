@@ -44,8 +44,8 @@ pub(in crate::engine) enum Exit {
 pub(in crate::engine) enum Beat {
     PrivateOrder(Vec<Queued>),
     EffectStarted,
-    /// CR 500.1: a turn's owner and number.
-    TurnBegan(PlayerId, u64),
+    /// CR 500.1: a turn's owner, number and round.
+    TurnBegan(PlayerId, u64, u64),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
@@ -691,7 +691,11 @@ impl Beat {
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
             Self::PrivateOrder(_) | Self::EffectStarted => return None,
-            Self::TurnBegan(player, number) => Event::TurnBegan { player, number },
+            Self::TurnBegan(player, number, round) => Event::TurnBegan {
+                player,
+                number,
+                round,
+            },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;

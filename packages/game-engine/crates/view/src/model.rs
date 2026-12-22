@@ -468,8 +468,8 @@ pub enum Reason<S: Space> {
     LegendRule {
         previous: Vec<S::Object>,
     },
-    /// CR 502.3, 101.2: pick one more permanent to untap under the untap
-    /// limits; `previous` are those already picked.
+    /// CR 502.3, 101.2: pick what untaps: every permanent one limit allows,
+    /// or under several limits one more, after the `previous` picks.
     UntapStep {
         previous: Vec<S::Object>,
     },

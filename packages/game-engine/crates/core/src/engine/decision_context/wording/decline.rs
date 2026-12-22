@@ -40,8 +40,18 @@ pub(super) fn unmoved(txn: &RulesTxn, task: &kir::Task, what: &SetExpr) -> Optio
                     },
                 ..
             } if shown == var && !player.is_group() && *count == Amount::fixed(1) => top = true,
+            // Whatever encloses the look came before it.
+            _ if !top => {}
             Node::If { .. } => {}
-            Node::Seq(steps) if steps.len() == 1 => {}
+            // CR 701.44a: counters put earlier leave the card where it is.
+            Node::Seq(steps)
+                if steps
+                    .split_at_checked(index as usize)
+                    .is_some_and(|(before, asked)| {
+                        asked.len() == 1
+                            && (before.iter())
+                                .all(|step| matches!(step.verb(), Some(Verb::PutCounters { .. })))
+                    }) => {}
             _ => return None,
         }
         node = node.child(index)?;

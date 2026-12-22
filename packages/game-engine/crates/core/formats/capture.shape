@@ -118,9 +118,10 @@ $.context.observation.view.players[].restricted_mana[].short_label: string
 $.context.observation.view.players[].status: string
 $.context.observation.view.priority: number
 $.context.observation.view.stack: []
-$.context.observation.view.turn {lands_played,number,schedule,step}
+$.context.observation.view.turn {lands_played,number,round,schedule,step}
 $.context.observation.view.turn.lands_played: number
 $.context.observation.view.turn.number: number
+$.context.observation.view.turn.round: number
 $.context.observation.view.turn.schedule {begun,to_come}
 $.context.observation.view.turn.schedule.begun[] {added,phase}
 $.context.observation.view.turn.schedule.begun[].added: bool
@@ -233,9 +234,10 @@ $.context.permitted_history[].stack[].selected_additional_costs[].mana.generic: 
 $.context.permitted_history[].stack[].selected_additional_costs[].text: string
 $.context.permitted_history[].stack[].spell: string
 $.context.permitted_history[].stack[].targets: []
-$.context.permitted_history[].turn {lands_played,number,schedule,step}
+$.context.permitted_history[].turn {lands_played,number,round,schedule,step}
 $.context.permitted_history[].turn.lands_played: number
 $.context.permitted_history[].turn.number: number
+$.context.permitted_history[].turn.round: number
 $.context.permitted_history[].turn.schedule {begun,to_come}
 $.context.permitted_history[].turn.schedule.begun[] {added,phase}
 $.context.permitted_history[].turn.schedule.begun[].added: bool

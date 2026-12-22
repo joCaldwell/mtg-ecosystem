@@ -3,7 +3,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays, FaceChange,
-    PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, ZoneExpr,
+    PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SearchSpec,
+    SelectionZone, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -172,6 +173,32 @@ fn player_action(
     Some(format!("{subject} {verb}"))
 }
 
+/// CR 608.2c-d: "Put a land card from your hand into play": the cards you
+/// choose from your own hand or graveyard, then without "card" after a type.
+fn chosen_cards(player: &PlayerExpr, search: &SearchSpec, to: &str) -> Option<[Option<String>; 2]> {
+    let to = to.strip_prefix("Put ")?;
+    let from = match search.from {
+        SelectionZone::Hand => "hand",
+        SelectionZone::Graveyard => "graveyard",
+        SelectionZone::Library => return None,
+    };
+    let max = search.maximum.as_fixed()?.to_u32()?;
+    if !player.is_you() || search.group.is_some() {
+        return None;
+    }
+    let min = if search.optional && max > 1 { 0 } else { max };
+    let words = |base| {
+        let noun = nouns::object_noun(&search.filter, base)?;
+        Some(format!(
+            "Put {} from your {from} {to}",
+            noun.between(min, max)
+        ))
+    };
+    let typed = (search.filter.0.iter())
+        .any(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }));
+    Some([words("card"), typed.then(|| words("permanent")).flatten()])
+}
+
 /// The menu words for one instruction, or `None` when no short words are
 /// true of it (the menu then reads "Use effect").
 pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> Option<String> {
@@ -282,7 +309,15 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
-        Verb::Search { search, .. } => super::offers::destination(&search.to).into(),
+        Verb::Search { player, search } => {
+            let to = offers::destination(&search.to);
+            chosen_cards(player, search, to)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .find(fits)
+                .unwrap_or_else(|| to.into())
+        }
         Verb::Counter { what } => match what {
             Ref::Target { slot } => target("Counter", *slot),
             _ => None,

@@ -186,9 +186,12 @@ export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, str
 /** One action a card offers, as its hover list shows it. */
 export interface CardOffer {
   readonly label: string;
-  /** Activating a mana ability: listed last, quieter. */
-  readonly mana: boolean;
+  /** A mana ability, listed last, or one core says the player can't pay for now. */
+  readonly quiet: boolean;
 }
+
+/** The candidates core says the player lacks the mana for: legal, marked as such wherever they are offered. */
+export const shortCasts = (request: Decision): readonly number[] => request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
 
 /** During priority, a mana ability or a cast short on mana stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
@@ -198,17 +201,17 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     const c = request.candidates[option.index];
     return c?.candidate === 'action' ? c.action.action : null;
   };
-  const seen = new Set<number>();
+  const seen = new Set<number>(), short = shortCasts(request);
   const offers = options.flatMap((option) => {
     const kind = action(option);
     if (kind === null || seen.has(option.index)) return [];
     seen.add(option.index);
-    return [{ label: option.label, mana: kind === 'activate_mana' }];
+    const mana = kind === 'activate_mana', unpaid = short.includes(option.index);
+    return [{ mana, offer: { label: unpaid ? `${option.label}: not enough mana` : option.label, quiet: mana || unpaid } }];
   });
-  const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
   return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
       options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
-    offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
+    offers: [false, true].flatMap((last) => offers.flatMap(({ mana, offer }) => mana === last ? [offer] : [])) };
 }
 
 /** The offered cards that picking would leave as they are, such as an untapped
@@ -284,6 +287,14 @@ function lists(shape: PickShape, draft: TableDraft): (readonly number[])[] {
   return shape.slots.map((_, i) => draft[i] ?? []);
 }
 
+type WeightRule = Extract<PickShape['rules'][number], { rule: 'weight_at_least' }>;
+
+/** A weight rule no pick can help meet: it caps how many of some candidates
+ * are picked, where any other asks for a total such as power. */
+function onlyCosts(rule: WeightRule): boolean {
+  return rule.weights.every((weight) => BigInt(weight) <= 0n);
+}
+
 /** Whether adding the option keeps within its slot's room and repeat policy
  * and core's joint rules or a declaration's maximums. A minimum never blocks
  * adding; confirming checks it. */
@@ -312,7 +323,10 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
       return at.length > 0 || filled + rule.slots.filter((i) => i === option.slot).length <= rule.max;
     }
-    return true;
+    // Where no pick adds weight, one that breaks the rule can't be made up for.
+    if (!onlyCosts(rule)) return true;
+    const sum = pickedWeight(rule.weights, [...all, [option.index]]);
+    return sum !== null && sum >= BigInt(rule.min);
   });
 }
 
@@ -444,8 +458,8 @@ export function tableMost(request: Decision): number {
  * requirement. */
 export function tableProgress(request: Decision, draft: TableDraft): string {
   const shape = tableShape(request);
-  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least');
-  if (threshold) {
+  const threshold = shape?.rules.find(rule => rule.rule === 'weight_at_least' && !onlyCosts(rule));
+  if (threshold?.rule === 'weight_at_least') {
     const power = request.reason.reason === 'chosen_object_cost' && request.reason.action === 'tap';
     return `${power ? 'Power ' : ''}${pickedWeight(threshold.weights, draft) ?? '–'} of ${threshold.min}`;
   }
@@ -458,14 +472,10 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
 }
 
-/** Only mana abilities still pay object costs one at a time (CR 601.2h).
- * Their object step may ask for a sacrifice. Repeated instructions instead
- * show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */
-export function stepProgress(request: Decision, progress: DecisionContext['progress'], picked: string | null): string | null {
+/** Repeated instructions show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */
+export function stepProgress(progress: DecisionContext['progress'], picked: string | null): string | null {
   if (!progress) return picked;
-  const { reason } = request.reason, step = `${progress.chosen + 1} of ${progress.total}`;
-  if (reason === 'sacrifice_cost' || reason === 'chosen_object_cost') return step;
-  return [`Round ${step}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
+  return [`Round ${progress.chosen + 1} of ${progress.total}`, ...picked ? [/^\d+ of \d+$/.test(picked) ? `${picked} chosen` : picked] : []].join(' · ');
 }
 
 /** The context with each modal target slot named by the mode it belongs to

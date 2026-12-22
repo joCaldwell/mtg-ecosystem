@@ -185,18 +185,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn next_chosen_objects(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        cost: &ChosenObjectCost,
-        reserve_source_tap: bool,
-        prefix: &[ObjectId],
-    ) -> Result<Vec<ObjectId>, String> {
-        next_chosen_objects(self, player, source, cost, reserve_source_tap, prefix)
-    }
-
-    #[inline]
     pub(super) fn chosen_cost_request(
         &self,
         counter_source: Option<ObjectId>,
@@ -777,21 +765,6 @@ fn can_choose_cost<A: LifeAmount>(
         Ok(true)
     }
 }
-fn next_chosen_objects(
-    txn: &RulesTxn,
-    player: PlayerId,
-    source: ObjectId,
-    cost: &ChosenObjectCost,
-    reserve_source_tap: bool,
-    prefix: &[ObjectId],
-) -> Result<Vec<ObjectId>, String> {
-    let eligible = txn.eligible_cost_objects(player, source, cost, reserve_source_tap, true)?;
-    let count = cost.locked_count()? as usize;
-    if count > eligible.len() || prefix.len() >= count || !valid_selection(prefix, &eligible) {
-        return Ok(vec![]);
-    }
-    Ok(remaining_choices(eligible, prefix))
-}
 /// CR 601.2h, 122.1: after selecting the permanent, only distinct kinds
 /// require another decision. Rebuild this same offer for a saved counter source.
 fn counter_cost_request(
@@ -964,19 +937,6 @@ fn reverse_unpayable_choice(txn: &mut RulesTxn, cast: Casting, reason: &str) -> 
     }
     Ok(())
 }
-pub(super) fn extend_chosen_objects(
-    cost: &ChosenObjectCost,
-    eligible: &[ObjectId],
-    selected: &mut Vec<ObjectId>,
-    object: ObjectId,
-) -> Result<bool, String> {
-    if eligible.binary_search(&object).is_err() {
-        return Err("ineligible cost selection".into());
-    }
-    insert_chosen(selected, object)?;
-    Ok(u32::try_from(selected.len()) == Ok(cost.locked_count()?))
-}
-
 fn chosen_cost_payable(
     txn: &RulesTxn,
     player: PlayerId,
@@ -1571,21 +1531,6 @@ fn validate_paid_object(
     Ok(())
 }
 
-/// CR 601.2h: the paid set is unordered, so the next step offers every
-/// eligible object not yet chosen (`prefix` is ascending).
-pub(super) fn remaining_choices(mut eligible: Vec<ObjectId>, prefix: &[ObjectId]) -> Vec<ObjectId> {
-    eligible.retain(|id| prefix.binary_search(id).is_err());
-    eligible
-}
-/// Store a chosen object in ascending position, so each set is stored once.
-pub(super) fn insert_chosen(selected: &mut Vec<ObjectId>, object: ObjectId) -> Result<(), String> {
-    let at = selected
-        .binary_search(&object)
-        .err()
-        .ok_or("cost object already chosen")?;
-    selected.insert(at, object);
-    Ok(())
-}
 pub(super) fn valid_selection(selected: &[ObjectId], eligible: &[ObjectId]) -> bool {
     selected.windows(2).all(|w| w[0] < w[1])
         && selected.iter().all(|id| eligible.binary_search(id).is_ok())

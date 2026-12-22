@@ -357,6 +357,10 @@ fn proceed(txn: &RulesTxn, next: &mut TurnState) -> Result<(), String> {
     };
     Ok(())
 }
+/// The one place that advances `TurnState::number` and `TurnState::round`. The
+/// round goes up when the turn passes the first player's place, whether or not
+/// that player is still in the game. An extra turn (CR 500.7) will keep its
+/// round, and the pass goes on from the turn it was added after.
 fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
     let rules = &txn.state.rules;
     let mut next = (*rules.turn).clone();
@@ -375,8 +379,12 @@ fn next_turn_state(txn: &RulesTxn) -> Result<(TurnState, PlayerId), String> {
             .number
             .checked_add(1)
             .ok_or("turn number resource limit")?;
-        next = TurnState::new(number, TurnStep::Untap);
+        let previous = owner;
         owner = txn.next_live(owner).ok_or("no next turn owner")?;
+        let first = txn.prepared.first_player();
+        let place = |player: PlayerId| (player.0 + 4 - first.0) % 4;
+        let round = next.round + u64::from(place(owner) <= place(previous));
+        next = TurnState::new(number, round, TurnStep::Untap);
     }
     Ok((next, owner))
 }

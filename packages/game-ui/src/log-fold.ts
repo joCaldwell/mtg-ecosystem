@@ -16,7 +16,7 @@ const same = (line: PlayLogLine) => JSON.stringify([line.on ?? null, line.digest
  * said once with a count, in order: "Verdant Sun's Avatar triggered ×20", then
  * "Gained 1 life ×20 (71)" and "Verdant Sun's Avatar resolved ×20". Any other
  * line between ends the stretch; the newest total stays. Lines that came to the same
- * fold with all their details. */
+ * fold with their details, each said once with its count. */
 export function foldLines(lines: readonly PlayLogLine[]): readonly PlayLogLine[] {
   const keys = lines.map(same), out: PlayLogLine[] = [];
   for (let i = 0; i < lines.length;) {
@@ -49,5 +49,11 @@ function counted(group: readonly PlayLogLine[]): PlayLogLine {
   const parts = copies && first.adds && sole ? [...first.parts.slice(0, -1), ` ×${Number(copies[1]) * n}`]
     : typeof tail === 'string' ? [...first.parts.slice(0, -1), `${tail.replace(TOTAL, '')}${times}${total}`] : [...first.parts, times];
   const lit = (k: 'cards' | 'seats') => [...new Set(group.flatMap((line) => line.lights?.[k] ?? []))];
-  return { ...first, parts, ...(first.details ? { details: group.flatMap((line) => line.details ?? []) } : {}), ...(group.some((line) => line.lights) ? { lights: { cards: lit('cards'), seats: lit('seats') } } : {}) };
+  return { ...first, parts, ...(first.details ? { details: tallied(group.flatMap((line) => line.details ?? [])) } : {}), ...(group.some((line) => line.lights) ? { lights: { cards: lit('cards'), seats: lit('seats') } } : {}) };
+}
+/** Lines that say the same, wherever they stand, once with a count at the first's place. */
+function tallied(lines: readonly PlayLogLine[]): PlayLogLine[] {
+  const groups = new Map<string, PlayLogLine[]>();
+  for (const line of lines) groups.set(same(line), [...groups.get(same(line)) ?? [], line]);
+  return [...groups.values()].map((group) => (group.length > 1 ? counted(group) : group[0]!));
 }

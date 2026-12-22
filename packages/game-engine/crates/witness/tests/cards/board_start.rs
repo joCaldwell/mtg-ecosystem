@@ -568,29 +568,32 @@ fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
 fn unused_seats_are_skipped_until_the_one_opponent_loses() {
     let cards = catalog(&[TECTONIC_HAZARD]);
     let mut built = Board::from_catalog(cards.clone(), "board").libraries("Island", 3);
-    built = built.battlefield(2, "Colossal Dreadmaw");
-    built = built.battlefield(2, "Mountain").hand(2, "Tectonic Hazard");
+    built = built.battlefield(3, "Colossal Dreadmaw");
+    built = built.battlefield(3, "Mountain").hand(3, "Tectonic Hazard");
     let mut board = sent(built);
-    [board.seats[1], board.seats[3]] = [BoardSeat::Unused, BoardSeat::Unused];
+    [board.seats[1], board.seats[2]] = [BoardSeat::Unused, BoardSeat::Unused];
+    (board.active, board.turn) = (PlayerId(3), 24);
     player(&mut board, 0).life = 13.into();
     let mut g = start(&cards, &board);
     let [dreadmaw, hazard] =
-        ["Colossal Dreadmaw", "Tectonic Hazard"].map(|name| id(&g, &cards, 2, name));
+        ["Colossal Dreadmaw", "Tectonic Hazard"].map(|name| id(&g, &cards, 3, name));
     // CR 800.4a: a seat that left is no opponent, defends nothing, is never asked.
     exec(&mut g, &format!("play {hazard} check; to Attackers"));
-    check(&g, "life 0=12; life 1=40; life 3=40");
+    check(&g, "life 0=12; life 1=40; life 2=40");
+    assert_eq!(g.turn().round, 6);
     let offered = g.req().candidates;
     let defenders = (offered.iter()).filter(|c| matches!(c, Candidate::Player { .. }));
     assert_eq!(defenders.count(), 1);
     exec(&mut g, &format!("atk {dreadmaw}->0"));
     g.pass_until(|g, d| {
-        assert!([0, 2].contains(&d.player.0));
-        g.turn().number == 7
+        assert!([0, 3].contains(&d.player.0));
+        g.turn().number == 25
     });
+    assert_eq!(g.turn().round, 7);
     g.checked_recoverable();
     // CR 104.2a.
-    exec(&mut g, &format!("to_turn 2; atk {dreadmaw}->0; to End"));
-    let (end, winner) = (Driver::settle(&mut g, u64::MAX), PlayerId(2));
+    exec(&mut g, &format!("to_turn 3; atk {dreadmaw}->0; to End"));
+    let (end, winner) = (Driver::settle(&mut g, u64::MAX), PlayerId(3));
     assert_eq!(end, Advance::Finished { winner });
 }
 
