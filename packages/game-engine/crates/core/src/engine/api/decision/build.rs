@@ -1003,12 +1003,13 @@ fn announced_target_bounds(
     let (min, max) = program
         .target_count_bounds(eligible, announced.as_ref())
         .ok_or("invalid X target count")?;
-    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) = variable else {
-        return Ok((min, max));
-    };
-    let count = txn.announcement_amount(entry, count)?;
-    let count = (count.to_u32()).unwrap_or(if count.is_negative() { 0 } else { u32::MAX });
-    Ok((min, max.min(count)))
+    if let Some(count) = division::exact_target_count(txn, program, entry)? {
+        return Ok((count, count));
+    }
+    Ok(match division::computed_target_count(txn, program, entry)? {
+        Some(count) => (min, max.min(count)),
+        None => (min, max),
+    })
 }
 fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;

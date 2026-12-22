@@ -1375,11 +1375,6 @@ impl Node {
     }
 }
 
-/// CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one
-/// slot's `optional` sets the minimum (CR 115.6): an optional slot announces
-/// at least none ("any number", "up to X"); a required `Any` slot at least
-/// one ("one or more"), a required `X` slot exactly X. Read through
-/// `SpellProgram::target_count_bounds`.
 /// CR 601.2d, 603.3d: the program's sole target occurrence divides
 /// `total` among its announced targets, at least one each, as it is put on
 /// the stack; [`Ref::DividedShare`] reads each slot's share. The division is
@@ -1391,6 +1386,11 @@ pub struct Division {
     pub total: Amount,
 }
 
+/// CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one
+/// slot's `optional` sets the minimum (CR 115.6): an optional slot announces
+/// at least none ("any number", "up to X"); a required `Any` slot at least
+/// one ("one or more"), a required `X` or `Computed` slot exactly that many.
+/// Read through `SpellProgram::target_count_bounds`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {
@@ -1402,9 +1402,12 @@ pub enum VariableTargetCount {
     PerPlayer {
         players: PlayerExpr,
     },
-    /// CR 601.2c, 107.3: "up to X", where the text defines X. The count is
-    /// read once, as the targets are announced, and never again; it reads
-    /// only what exists then ([`Amount::announcement_readable`]).
+    /// CR 601.2c, 107.3: a number the text defines: "up to X", where X is
+    /// that number, for an optional slot; exactly that many for a required
+    /// one ("another target for each time this spell was kicked"). The count
+    /// is read once, as the targets are announced, and never again; it reads
+    /// only what exists then ([`Amount::announcement_readable`]), and an
+    /// exact one only the spell's payments ([`Amount::per_payment`]).
     Computed {
         count: Amount,
     },

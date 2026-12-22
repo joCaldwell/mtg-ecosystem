@@ -799,6 +799,11 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             {
                 return history_query::cast_payments(txn, cast.stack_id, identity);
             }
+            // CR 601.2b-c: a spell on the stack keeps its own announcement.
+            if entry.kind.is_spell() {
+                let paid = entry.selected_additional_costs.as_deref();
+                return history_query::times_paid(paid.unwrap_or_default(), identity);
+            }
             let source = txn.source_facts(entry)?;
             history_query::payments(txn, &source.restored_object(), identity, None)
         }

@@ -583,13 +583,17 @@ impl Verb {
             // CR 120.3, 608.2b: one damage event dealing the amount to each
             // legal member of the whole group.
             Self::Damage {
-                source: Ref::Source,
+                source:
+                    source @ (Ref::Source
+                    | Ref::EventObject {
+                        role: EventObjectRole::Entered,
+                    }),
                 hits,
             } if matches!(hits.as_slice(), [DamageHit { to, .. }]
                 if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
             {
                 let reads = Node::Do(Self::damage(
-                    Ref::Source,
+                    *source,
                     DamageTo::Ref { who: Ref::Source },
                     hits[0].amount.clone(),
                 ));

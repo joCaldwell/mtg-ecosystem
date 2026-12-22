@@ -845,6 +845,14 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             {
                 return Err("snapshot announcement target invariant".into());
             }
+            // CR 601.2b-c: the X or payments announced leave that many
+            // targets to choose.
+            if target_stage
+                && txn.program()?.variable_target_count().is_some()
+                && !txn.top_has_target_domain()?
+            {
+                return Err("snapshot announced target invariant".into());
+            }
             if matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::Mana { .. }

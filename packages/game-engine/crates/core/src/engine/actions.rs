@@ -436,6 +436,37 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
         Some(top),
     )
 }
+/// CR 115.4, 601.2c: how many distinct members one counted or variable
+/// occurrence may announce: the objects `legal` admits and, for "any target",
+/// the players `controller` may target.
+fn occurrence_members(
+    txn: &RulesTxn,
+    spec: &TargetSpec,
+    controller: PlayerId,
+    legal: impl Fn(ObjectId) -> Result<bool, String>,
+) -> Result<usize, String> {
+    let mut members = if spec.route() == Some(TargetRoute::Entity) {
+        txn.targetable_players(controller)?.len()
+    } else {
+        0
+    };
+    for object in txn.state.rules.objects.values() {
+        members += usize::from(legal(object.id)?);
+    }
+    Ok(members)
+}
+
+/// [`occurrence_members`] for the sole occurrence of the announcing `entry`.
+pub(super) fn entry_occurrence_members(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    spec: &TargetSpec,
+) -> Result<usize, String> {
+    occurrence_members(txn, spec, entry.controller, |object| {
+        txn.object_target_legal_before_x(entry, object, spec)
+    })
+}
+
 fn has_target_domain(
     txn: &RulesTxn,
     program: &SpellProgram,
@@ -444,11 +475,22 @@ fn has_target_domain(
     source_object: Option<ObjectId>,
     entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
-    // CR 601.2c, 107.3: the fewest objects any announcement needs; the
-    // caster may announce X as zero.
-    let minimum = program
-        .target_count_bounds(u32::MAX, Some(&Quantity::zero()))
-        .map_or(0, |(minimum, _)| minimum) as usize;
+    // CR 601.2c, 107.3: the fewest targets any announcement needs. The
+    // caster may announce X as zero and pay no optional cost; an entry that
+    // has announced them needs that many.
+    let announced = match entry {
+        Some(entry) if program.variable_target_count().is_some() => txn.announced_x(entry)?,
+        _ => None,
+    };
+    let exact = match entry {
+        Some(entry) => division::exact_target_count(txn, program, entry)?,
+        None => None,
+    };
+    let minimum = exact.unwrap_or_else(|| {
+        program
+            .target_count_bounds(u32::MAX, Some(&announced.unwrap_or_else(Quantity::zero)))
+            .map_or(0, |(minimum, _)| minimum)
+    }) as usize;
     if minimum == 0 {
         return Ok(true);
     }
@@ -469,24 +511,23 @@ fn has_target_domain(
         Ok(false)
     };
     // CR 115.3, 601.2c: one counted or variable occurrence needs that many
-    // distinct legal objects. Group domains are object domains only.
+    // distinct legal members.
     if let (true, Some(spec)) = (
         program.target_group().is_some() || program.variable_target_count().is_some(),
         program.targets.first(),
     ) {
         // The shared legality test the announcement and resolution use.
-        let mut eligible = 0usize;
-        for o in txn.state.rules.objects.values() {
-            eligible += usize::from(txn.object_target_legal_by(
-                o.id,
+        let eligible = occurrence_members(txn, spec, player, |object| {
+            txn.object_target_legal_by(
+                object,
                 player,
                 source,
                 source_object,
                 spec,
                 XBound::Unannounced,
                 removal::TargetBinding::entry(entry),
-            )?);
-        }
+            )
+        })?;
         return Ok(eligible >= minimum);
     }
     let required = &program.targets[..minimum];

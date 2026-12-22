@@ -93,6 +93,15 @@ impl Walk<'_, '_> {
                 players: PlayerExpr::Is { .. },
             } => kind("one damaged player as a player set"),
             DamageTo::Players { players } => self.player(players),
+            // CR 115.4: the members of a variable "any target" occurrence,
+            // players and permanents alike.
+            DamageTo::Objects {
+                set: SetExpr::Targets { slots },
+            } if matches!(slots.as_slice(), [slot]
+                if self.domain(*slot)? == &TargetDomain::AnyDamageTarget) =>
+            {
+                Ok(())
+            }
             DamageTo::Objects { set } => self.set(set),
         }
     }
