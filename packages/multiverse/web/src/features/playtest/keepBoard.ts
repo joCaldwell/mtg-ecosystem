@@ -26,7 +26,7 @@ const DROPPED: Readonly<Record<DropKind, string>> = {
   remembered_payment: "What was paid for it is lost.",
   face_down_exile: "The playtest won't remember why it is face down.",
   face_down_kind: "The playtest won't remember how it was turned face down.",
-  copied_values: "It becomes an exact copy, without its changes.",
+  copied_values: "How it differs from the card it copies, or when it stops being a copy, is lost.",
   emblem: "The emblem is lost.",
   added_phase: "An extra phase this turn is lost.",
   mana_rule: "Floating mana loses its special rules.",
@@ -120,7 +120,6 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
 
   const inGame = new Set([...started.battlefield.flatMap(parts).map((p) => p.handle),
     ...started.seats.flatMap((seat) => typeof seat === "object" ? PLAY_ZONES.flatMap((zone) => seat.playing[zone].map((card) => card.handle)) : [])]);
-  const sentAsCard = new Set(started.battlefield.flatMap(parts).flatMap((p) => "card" in p.kind ? [p.handle] : []));
   const sentTokens = new Map(started.battlefield.flatMap(parts).flatMap((p) => "token" in p.kind ? [[p.handle, p.kind.token] as const] : []));
   const commanders = new Map(playersOf(board).flatMap(({ player }) => player.commanders.map((c) => [c.card, c] as const)));
   /** A handle the game began with is the playtest's own object; any other is
@@ -131,8 +130,6 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const played = (id: string) => inGame.has(id) || id.startsWith(prefix);
   const added = (handle: string) => handle.startsWith(ADDED_WASTES);
   const wasOf = (handle: string): TableObject | undefined => f.objects[idOf(handle)];
-  /** A copy sent as the card it copies; a dealt commander is that card for good. */
-  const printedCopy = (handle: string) => !!wasOf(handle)?.token && sentAsCard.has(handle) && !commanders.has(handle);
 
   /** The game keeps no order in these: cards still there stay as the player arranged them, and new ones follow. */
   const arranged = (zone: Zone) => zone === "hand" || zone === "exile" || zone === "command";
@@ -212,12 +209,15 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if (!again) made.set(id, { oracle_id: id, ...facts });
     return id;
   }
+  /** A card in play that is a copy of another: the playtest shows the card itself. */
+  const isCopy = (kind: Permanent["kind"]) => "copy" in kind && !!kind.copy.card && cardIds(kind)[1] !== kind.copy.card;
   function cardOf({ handle, kind }: Permanent | Component): Pick<TableObject, "oracle_id" | "token"> {
-    if ("card" in kind) return { oracle_id: kind.card.oracle_id, token: printedCopy(handle) };
+    // A dealt deck's commander, once a token copy here, is that card for good.
+    if ("card" in kind) return { oracle_id: kind.card.oracle_id, token: false };
     if ("copy" in kind && kind.copy.card) {
       const copied = tokenOf(kind), of = (copied && printedName(copied)) ?? cards[cardIds(kind)[1]!]?.name ?? "another card";
-      if (cardIds(kind)[1] !== kind.copy.card) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
-      return { oracle_id: kind.copy.card, token: printedCopy(handle) };
+      if (isCopy(kind)) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
+      return { oracle_id: kind.copy.card, token: false };
     }
     const token = tokenOf(kind), was = wasOf(handle), sent = sentTokens.get(handle);
     if (!token) return { oracle_id: cardIds(kind)[0]!, token: true };
@@ -286,9 +286,10 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       ...(hurt ? { damage: hurt } : {}), ...(class_level === 2 || class_level === 3 ? { class_level } : {}), ...(locked.length ? { locked } : {}),
       ...(prepared ? { prepared } : {}), ...(monstrous ? { monstrous } : {}), ...(phased_out ? { phased_out } : {}), ...(goaded.length ? { goaded } : {}),
     });
-    if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
+    // What it chose as a copy means nothing to the card itself.
+    if (answer && !isCopy(kind)) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
     // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
-    if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card) && !printedCopy(card)).map(idOf), shown: shownBy({ objects }, id) };
+    if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card)).map(idOf), shown: shownBy({ objects }, id) };
     if (ring_bearer) bearers.set(controller, id);
   }
 
@@ -299,8 +300,6 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const { handle, oracle_id, counters, exiled, unexplained: _none, ...rest } = card, at = { card: handle }, id = idOf(handle), was = f.objects[id];
     nothingLeft(rest);
     if (added(handle)) return;
-    // A copy is no card anywhere else (CR 111.7).
-    if (printedCopy(handle)) return lose(at, "It was a copy, so it doesn't come back.");
     const more: Partial<TableObject> = { counters: countersOf(counters, at) };
     if (was && f.zones[zone].includes(id)) more.face = was.face;
     if (exiled === "face_down") more.face_down = true;
