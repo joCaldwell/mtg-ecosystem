@@ -1196,9 +1196,9 @@ fn token_creator_oracle_id<'t>(
                         let loaded = board.and_then(|board| board.token(token.source.card));
                         return Ok(loaded.and_then(|loaded| loaded.maker.clone()));
                     };
-                    // CR 113.10a: a granted ability's key is its grantor's or
-                    // holder's, whose printed programs do not hold the granted
-                    // recipe; only the printing program names a creator.
+                    // CR 113.10a: a granted ability's key is its grantor's,
+                    // whose programs include the ones it grants; a program
+                    // that does not hold the recipe names no creator.
                     if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
                         tokens::matches_origin_recipe(program, origin, &recipe)
                     })? {

@@ -453,11 +453,7 @@ pub(super) fn creator_program_holds(
         return Ok(false);
     };
     let face = txn.face_definition(origin.key)?;
-    Ok(face
-        .spell_programs()
-        .chain(face.triggered.iter().flat_map(|a| a.programs()))
-        .chain(face.activated.iter().flat_map(|a| a.programs()))
-        .any(&mut *holds)
+    Ok(face.face_programs().into_iter().any(&mut *holds)
         || face
             .replacement_bodies()
             .into_iter()
