@@ -1675,7 +1675,7 @@ def guardrails(crates):
     groups = {}
     # Keep retired enums in the comparison so their historical rows can fall to zero.
     optional = {'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Payment',
-                'ReplacedEvent', 'EventChange'}
+                'ReplacedEvent', 'EventChange', 'ReplacementUses'}
     for enum in (*KIR_VARIANT_ENUMS, 'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet',
                  'ZoneAction', 'Reason'):
         groups[enum] = one_enum(enums, enum, optional=enum in optional)
