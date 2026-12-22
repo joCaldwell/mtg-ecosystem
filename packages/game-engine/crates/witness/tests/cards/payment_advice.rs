@@ -840,9 +840,6 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
-        record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
-        record!("72e8d67a-41e6-4074-bcbd-b54ead995237"),
-        record!(witness_only "7c699180-d18e-4599-acd1-27b951d82136"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -852,11 +849,6 @@ fn mana_hints_match_the_payment_that_follows() {
     let turned = format!("0H Ainok Survivalist; 0B Mountain*3; {haven}; 0B Forest");
     let zealot = "0H Ash Zealot; 0B Haven of the Spirit Dragon; 0B Ancient Ziggurat; 0B Forest";
     let down = "cast_down 0; pay 1..=3; settle_stack";
-    let grown = "cast 1; t 2; pay 3; settle_stack";
-    let bloom = "0H Mana Bloom; 0B Forest*4";
-    let bloomed = "cast 1; x 2; pay 2..=4; settle_stack; chk ctr 1:charge=2";
-    let prism = "0H Pentad Prism; 0B Forest*2; 0B Island";
-    let charged = "cast 1; pay 2,4; settle_stack; chk ctr 1:charge=2";
     for (board, steps, take, short) in [
         (&*suns, "", "cast 0", true),
         (&regent, "", "cast 0", false),
@@ -926,51 +918,6 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             false,
         ),
-        // CR 605.1b, 106.12a: Wild Growth adds to its land's tap, in green.
-        (
-            "0H Coiling Oracle; 0H Wild Growth; 0B Forest*2",
-            grown,
-            "cast 0",
-            true,
-        ),
-        (
-            "0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
-            grown,
-            "cast 0",
-            false,
-        ),
-        // CR 602.5b: Mana Bloom has two counters but adds one mana a turn.
-        (
-            &format!("0H Grizzly Bears; {bloom}"),
-            bloomed,
-            "cast 0",
-            false,
-        ),
-        (
-            &format!("0H Sweltering Suns; {bloom}"),
-            bloomed,
-            "cast 0",
-            true,
-        ),
-        (
-            &format!("0H Grizzly Bears; {bloom}"),
-            &format!("{bloomed}; mana 1; col R; to PostcombatMain"),
-            "cast 0",
-            true,
-        ),
-        // CR 122.1: Pentad Prism adds one mana for each counter left.
-        (
-            &format!("0H Sweltering Suns; {prism}"),
-            charged,
-            "cast 0",
-            false,
-        ),
-        (
-            &format!("0H Thunderbreak Regent; {prism}"),
-            charged,
-            "cast 0",
-            true,
-        ),
     ] {
         let mut g = setup(&cards, &format!("any; {board}"));
         exec(&mut g, steps);
@@ -1002,6 +949,59 @@ fn mana_hints_match_the_payment_that_follows() {
         let hint = read(&mut g, 0).decision.unwrap().mana_hint;
         let insufficient = short.then_some(ManaHint::Insufficient);
         assert_eq!(hint, insufficient, "{board}");
+        assert_recoverable((&g).into());
+    }
+}
+
+/// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left
+/// bound the mana: the first card is out of reach, the second takes all of it.
+#[test]
+fn mana_hints_count_triggers_and_sources_that_stay() {
+    use mtg_core::ManaHint;
+    let cards = [
+        record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+        record!("72e8d67a-41e6-4074-bcbd-b54ead995237"),
+        record!(witness_only "7c699180-d18e-4599-acd1-27b951d82136"),
+        record!("bb04f927-0348-4a14-9e74-381f18083f6a"),
+        record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
+        record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+        record!(witness_only "526cd570-046e-402a-986c-f6ece68eec47"),
+    ];
+    for (board, stages) in [
+        (
+            "0H Coiling Oracle; 0H Grizzly Bears; 0H Wild Growth; 0B Forest*2",
+            &[("cast 2; t 3; pay 4; settle_stack", [true, false])][..],
+        ),
+        (
+            "0H Sweltering Suns; 0H Grizzly Bears; 0H Mana Bloom; 0B Forest*4",
+            &[
+                ("cast 2; x 2; pay 3..=5; settle_stack", [true, false]),
+                ("mana 2; col R; to PostcombatMain", [true, true]),
+            ],
+        ),
+        (
+            "0H Thunderbreak Regent; 0H Sweltering Suns; 0H Pentad Prism; 0B Forest*2; 0B Island",
+            &[("cast 2; pay 3,5; settle_stack", [true, false])],
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}"));
+        for (steps, short) in stages {
+            exec(&mut g, steps);
+            let d = read(&mut g, 0).decision.unwrap();
+            let marked = [0, 1].map(|card| {
+                let hand = g.handle_for(d.player, g.obj(card)).unwrap();
+                let offer = d.candidates.iter().position(|c| {
+                    matches!(c, Candidate::Action { action: Action::Cast { card } } if *card == hand)
+                });
+                let offer = offer.expect("a cast offer") as u32;
+                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+                    if candidates.contains(&offer))
+            });
+            assert_eq!(marked, *short, "{board}: {steps}");
+        }
+        exec(&mut g, "cast 0");
+        let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+        assert_eq!(hint, Some(ManaHint::Insufficient), "{board}");
         assert_recoverable((&g).into());
     }
 }

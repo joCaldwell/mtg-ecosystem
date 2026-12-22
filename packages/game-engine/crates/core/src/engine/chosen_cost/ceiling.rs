@@ -4,8 +4,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{BoardReads, moves_no_counter, pred_reads_pt, tap_stable};
-use mana::board_interference;
-use mtg_contracts::kir::{Amount, Ref, SetExpr, ZoneExpr};
+use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
+use mana::{BoardProduction, board_interference};
+use mtg_contracts::CostTerm;
+use mtg_contracts::kir::{Amount, Atom, EventPattern, ProducedType, Ref, SetExpr, ZoneExpr};
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
 
@@ -36,6 +38,19 @@ impl Bound {
         Self(std::array::from_fn(|set| {
             n * usize::from(set & offered != 0)
         }))
+    }
+
+    /// This output made `n` times.
+    fn times(mut self, n: usize) -> Option<Self> {
+        for made in &mut self.0 {
+            *made = made.checked_mul(n)?;
+        }
+        Some(self)
+    }
+
+    /// Whether some of it could be of `color`.
+    fn makes(&self, color: Color) -> bool {
+        self.0[set_of(&[color])] > 0
     }
 
     /// Exactly `symbols`, `n` times over.
@@ -90,7 +105,8 @@ impl Bound {
 pub(in crate::engine) struct ManaCeiling {
     pool: Bound,
     restricted_pool: Vec<(usize, Bound)>,
-    /// One row per tap or sacrifice; true when it is the tap.
+    /// One row per tap, sacrifice or ability that needs neither; true when
+    /// it is the tap.
     groups: Vec<(ObjectId, bool, Outputs)>,
     rules: Vec<ManaUnitRule>,
     /// Whether mana under each rule could pay for another mana ability.
@@ -262,7 +278,9 @@ fn rule_index(rules: &mut Vec<ManaUnitRule>, rule: ManaUnitRule) -> usize {
 
 /// The most each set of colours and all sources together could add. A
 /// source counts its best tapping ability plus its best that only
-/// sacrifices it, whatever condition, rider or extra cost those have. A
+/// sacrifices it, whatever condition, rider or extra cost those have, plus
+/// every use of each ability that does neither ([`uses_staying`]). A tap
+/// also counts the mana triggers it could set off ([`triggered_bound`]). A
 /// flexible ability counts toward every set with a colour it could make.
 /// Restricted pool units and abilities (CR 106.6) stay apart by rule for
 /// [`ManaCeiling::for_use`]; every purchase shares this one production
@@ -283,7 +301,12 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     let counters_move = (sources.iter())
         .flat_map(|(_, abilities)| abilities)
         .any(|(_, ability)| !moves_no_counter(&ability.costs));
-    let board = board_interference(txn, false, counters_move).ok()??;
+    let mut whole = board_interference(txn, false, counters_move).ok()??;
+    whole.places_counters |= (sources.iter())
+        .flat_map(|(_, abilities)| abilities)
+        .flat_map(|(_, ability)| &ability.costs.0)
+        .any(|term| matches!(term, CostTerm::PlaceCounters { .. }));
+    let board = whole.reads;
     let account = &txn.state.rules.players[player.0 as usize];
     let mut pool = Bound::default();
     for (&color, amount) in &account.mana {
@@ -315,13 +338,13 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             .into_iter()
             .filter(|_| tappable)
         {
-            tap.free.include(Bound::any_of(&[color], 1), None);
+            let mut output = Bound::any_of(&[color], 1);
+            output.add(triggered_bound(txn, player, id, output, &whole)?)?;
+            tap.free.include(output, None);
         }
+        let mut stays = vec![];
         for (slot, ability) in abilities {
             let taps_source = ability.taps_source();
-            if !taps_source && !ability.costs.has_source_object_cost(Sacrifice) {
-                return None;
-            }
             // Tapped, summoning sick or used up: unusable all payment.
             if (taps_source && !tappable)
                 || (ability.restriction.is_some()
@@ -329,7 +352,16 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             {
                 continue;
             }
-            let output = production_bound(txn, player, id, &ability.production, board)?;
+            let mut output = production_bound(txn, player, id, &ability.production, board)?;
+            let mut extra = Bound::default();
+            let mut uses = 1;
+            if taps_source {
+                extra = triggered_bound(txn, player, id, output, &whole)?;
+                output.add(extra)?;
+            } else if !ability.costs.has_source_object_cost(Sacrifice) {
+                uses = uses_staying(txn, id, &ability, whole.places_counters)?;
+                output = output.times(uses)?;
+            }
             let rule = match &ability.spend_restriction {
                 Some(rule) => Some(rule_index(
                     &mut rules,
@@ -339,11 +371,21 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
             };
             let group = if taps_source {
                 &mut tap
-            } else {
+            } else if ability.costs.has_source_object_cost(Sacrifice) {
                 &mut sacrifice
+            } else {
+                stays.push(Alternatives::default());
+                stays.last_mut()?
             };
+            // CR 106.6: a rule on the source's mana is not on a trigger's.
+            let mut offers = vec![(output, rule)];
+            if rule.is_some() && extra != Bound::default() {
+                offers.push((extra, None));
+            }
             if ability.costs.mana().is_none() && ability.hybrid_mana.is_empty() {
-                group.free.include(output, rule);
+                for (output, rule) in offers {
+                    group.free.include(output, rule);
+                }
                 continue;
             }
             // CR 107.4e-f, 601.2f: price each announcement before choosing
@@ -356,10 +398,17 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
                 }
                 let price = costs::locked_activation_total(price, lock.as_ref()).ok()?;
                 let amount = price.generic.to_usize()?.checked_add(price.colored.len())?;
-                group.priced.push((price, output.net_of(amount), rule));
+                let spent = amount.checked_mul(uses)?;
+                for &(output, rule) in &offers {
+                    (group.priced).push((price.clone(), output.net_of(spent), rule));
+                }
             }
         }
-        for (taps, group) in [(true, tap), (false, sacrifice)] {
+        let once = [(true, tap), (false, sacrifice)];
+        for (taps, group) in once
+            .into_iter()
+            .chain(stays.into_iter().map(|group| (false, group)))
+        {
             let best = group.best(None)?.best(|_| true);
             if best != Bound::default() {
                 optimistic.add(best)?;
@@ -392,6 +441,106 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     };
     ceiling.wide = Rc::new(ceiling.sum(&vec![true; ceiling.rules.len()])?);
     Some(ceiling)
+}
+
+/// CR 602.5b, 122.1: how often a payment could use an ability that neither
+/// taps nor sacrifices its source: once if limited to once a turn, else
+/// while the counters it removes last. `None` when nothing bounds it.
+fn uses_staying(
+    txn: &RulesTxn,
+    source: ObjectId,
+    ability: &ManaAbility,
+    places_counters: bool,
+) -> Option<usize> {
+    let limit = ability.restriction.as_ref().map(|_| 1);
+    let paid = (ability.costs.removed_counters())
+        .filter(|_| !places_counters)
+        .and_then(|cost| {
+            let left = txn.current(source).ok()?.counter_count(&cost.kind);
+            left.to_usize()?
+                .checked_div(cost.amount.minimum().to_usize()?)
+        });
+    match (limit, paid) {
+        (Some(limit), Some(paid)) => Some(paid.min(limit)),
+        (limit, paid) => limit.or(paid),
+    }
+}
+
+/// CR 605.1b, 106.12a: the most every mana trigger together could add to one
+/// tap of `source` that makes `output`. A trigger is left out only when no
+/// payment could make it match.
+fn triggered_bound(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    output: Bound,
+    board: &BoardProduction,
+) -> Option<Bound> {
+    let mut sum = Bound::default();
+    if board.triggers.is_empty() {
+        return Some(sum);
+    }
+    let object = txn.current(source).ok()?;
+    let facts = txn.object_facts(object);
+    // A static that changes the source can leave with a sacrifice, so what
+    // it is without one counts too.
+    let printed = &txn.copiable_definition(source).ok()?.characteristics;
+    for &(holder, ability) in &board.triggers {
+        let (recipient, production) = ability.immediate_mana_output()?;
+        let Some(EventPattern::BecomesTapped {
+            object: filter,
+            activator: Some(activator),
+            produced,
+            ..
+        }) = ability.condition.event()
+        else {
+            return None;
+        };
+        let view = PlayerView {
+            you: holder.controller,
+            enchanted_player: holder.attached_to.and_then(AttachmentHost::player),
+        };
+        let chosen = (holder.entry_selection.as_ref()).and_then(EntrySelection::color);
+        let named = match produced {
+            None => true,
+            Some(ProducedType::Is { color }) => output.makes(*color),
+            Some(ProducedType::SourceChosen {}) => chosen.is_none_or(|color| output.makes(color)),
+        };
+        // Every other recipient is the player who taps their own source.
+        if !named
+            || !player_in(activator, Some(player), view)
+            || recipient.is_you() && holder.controller != player
+        {
+            continue;
+        }
+        let stable = tap_stable(filter, board.reads.counters_move);
+        let matches = filter.0.iter().all(|atom| match atom {
+            Atom::Is {
+                object: Ref::AttachedTo,
+            } => holder.attached_to == Some(AttachmentHost::Object(source)),
+            Atom::Is {
+                object: Ref::Source,
+            } => holder.id == source,
+            atom => {
+                !stable
+                    || matches_atom(&facts, view, atom) != Tri::No
+                    || matches_atom(&CharacteristicsFacts(printed), view, atom) == Tri::Yes
+            }
+        });
+        if !matches {
+            continue;
+        }
+        sum.add(match production.bind_color(chosen) {
+            ManaProduction::EventProducedType {} => {
+                let types: Vec<_> = (WUBRG.into_iter().chain([Color::C]))
+                    .filter(|&color| output.makes(color))
+                    .collect();
+                Bound::any_of(&types, 1)
+            }
+            production => production_bound(txn, player, source, &production, board.reads)?,
+        })?;
+    }
+    Some(sum)
 }
 
 /// The most one activation of `production` could add now, if tapping
