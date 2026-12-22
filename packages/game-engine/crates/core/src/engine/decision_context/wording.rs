@@ -991,6 +991,22 @@ pub(super) fn describe(
                 ctx.detail = Some(to.into());
             }
             ctx.detail = both(ctx.detail.take(), node.and_then(offers::rest));
+            // CR 608.2c-d: say which of your zones the cards come from.
+            let put: Vec<_> = match node.and_then(Node::verb) {
+                Some(Verb::Search { player, search }) if action == "Put into play" => {
+                    menu::chosen_cards(player, search, action)
+                }
+                _ => None,
+            }
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+            let whole = put.iter().find(|p| p.chars().count() <= PROMPT_LIMIT);
+            let prompt = whole.map_or(prompt, String::as_str);
+            if whole.is_none() {
+                ctx.detail = both(ctx.detail.take(), put.first().cloned());
+            }
             ctx.fate = node.and_then(offers::fate);
             commit = Some(action);
             empty = Some(none);
