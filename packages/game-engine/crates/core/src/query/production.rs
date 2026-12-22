@@ -250,6 +250,59 @@ pub(crate) fn static_interference(
     })
 }
 
+/// CR 602.5, 611.3a: whether the holder's controller could make more mana
+/// once this static has ended with its holder. A change of types, colors or
+/// copiable values counts whatever it sets, since a ban, a count or
+/// summoning sickness (CR 302.6) may read them; a grant only adds.
+pub(crate) fn holds_mana_back(effect: &StaticEffect, reads_pt: bool) -> bool {
+    match effect {
+        StaticEffect::Continuous { changes, .. } => changes.iter().any(|change| match change {
+            Change::RemoveAllAbilities { .. }
+            | Change::Subtypes { .. }
+            | Change::Colors { .. }
+            | Change::AddTypes { .. }
+            | Change::AddSupertype { .. }
+            | Change::SetCardTypes { .. }
+            | Change::RemoveCardTypes { .. }
+            | Change::AllCreatureTypes
+            | Change::Copy { .. } => true,
+            Change::Controller { player } => !player.is_you(),
+            Change::PowerToughness { .. }
+            | Change::SwitchPowerToughness
+            | Change::SetPowerToughness { .. } => reads_pt,
+            Change::RemoveKeywords { keywords } | Change::ForbidKeywords { keywords } => {
+                keywords.contains(&KeywordAbility::Haste)
+            }
+            Change::GrantAbility { .. }
+            | Change::AbilitiesOf { .. }
+            | Change::AddKeywords { .. }
+            | Change::ColorProtection { .. }
+            | Change::QualityProtection { .. } => false,
+        }),
+        StaticEffect::Rule { rule, .. } => match rule {
+            StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
+                let own = |atom: &Atom| match atom {
+                    Atom::ControlledBy { player } => !player.is_opponents_of_you(),
+                    _ => true,
+                };
+                abilities.covers(true)
+                    && match affects {
+                        Scope::Source => false,
+                        Scope::Matching { filter, .. } => filter.0.iter().all(own),
+                    }
+            }
+            StaticRule::PlayerRestriction(PlayerRestriction {
+                player,
+                action: PlayerAction::Activate { abilities, .. },
+            }) => abilities.covers(true) && !player.is_opponents_of_you(),
+            // [`static_interference`] refuses a rule that replaces mana or
+            // raises a mana ability's price; no other rule limits mana.
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn stable_amounts(change: &Change) -> bool {
     let stable = |amount: &Amount| matches!(amount, Amount::Fixed { .. } | Amount::History { .. });
     match change {
