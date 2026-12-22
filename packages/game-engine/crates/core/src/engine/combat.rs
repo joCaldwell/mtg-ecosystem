@@ -967,12 +967,15 @@ fn combat_defender(txn: &RulesTxn, attack: &Attacker) -> Option<DamageRecipient>
             })
     }
 }
+/// CR 510.1c, 702.19b: damage on an attacked planeswalker that also blocks is
+/// a blocker's, so trample adds no recipient there.
 fn trample_defender(txn: &RulesTxn, source: ObjectId) -> Option<DamageRecipient> {
     txn.state
         .rules
         .combat
         .iter()
         .find(|a| a.attacker == source)
+        .filter(|a| !a.planeswalker.is_some_and(|pw| a.blockers.contains(&pw)))
         .filter(|_| txn.has_keyword(source, KeywordAbility::Trample) == Ok(true))
         .and_then(|a| txn.combat_defender(a))
 }
@@ -1393,7 +1396,18 @@ fn state_based_sweep(
         let is_enchantment = current.has_type(CardKind::Enchantment);
         let is_creature = current.has_type(CardKind::Creature);
         let is_artifact = current.has_type(CardKind::Artifact);
-        if current.is_saga()
+        // CR 704.5i: zero loyalty is a graveyard move, independent of
+        // destruction, and the one way this permanent leaves in the wave.
+        if o.loyalty_counters == Quantity::zero() && current.has_type(CardKind::Planeswalker) {
+            planeswalker_moves.push(ProposedEvent::Move {
+                object: o.id,
+                destination: Zone::Graveyard {
+                    owner: txn
+                        .card_owner(o.id.card)
+                        .ok_or("missing planeswalker owner")?,
+                },
+            });
+        } else if current.is_saga()
             && let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))?
         {
             occurrences.push(sacrifice);
@@ -1426,17 +1440,6 @@ fn state_based_sweep(
                     reason,
                 });
             }
-        }
-        // CR 704.5i: zero loyalty is a graveyard move, independent of destruction.
-        if o.loyalty_counters == Quantity::zero() && current.has_type(CardKind::Planeswalker) {
-            planeswalker_moves.push(ProposedEvent::Move {
-                object: o.id,
-                destination: Zone::Graveyard {
-                    owner: txn
-                        .card_owner(o.id.card)
-                        .ok_or("missing planeswalker owner")?,
-                },
-            });
         }
         if o.attached_to.is_some() || is_enchantment || is_artifact {
             attachment_candidates.push((o, current));
