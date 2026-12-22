@@ -66,6 +66,7 @@ function deepRow(depth: number): LibraryRow {
   const place = fromTop(depth), titled = `${place[0]!.toUpperCase()}${place.slice(1)}`;
   return { ...TOP, label: titled, short: 'Card', first: titled, put: `Keep ${place}` };
 }
+
 const pileRow = (n: number): LibraryRow => ({ id: `pile${n}`, label: `Pile ${n}`, short: `Pile ${n}`, key: `${n}`, ordered: false });
 const PILE_1 = pileRow(1), PILE_2 = pileRow(2);
 
