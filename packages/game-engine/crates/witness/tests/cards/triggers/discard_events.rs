@@ -99,5 +99,19 @@ fn spell_card_triggers_after_cycling_or_from_the_graveyard() {
             "cast 1; pay 2,3; to_choice; opt y; settle",
             "zone 0=H0",
         ),
+        (
+            "discard two to return",
+            &[record!("86ef2ceb-b7e6-4451-92ec-8528ea191d3a")],
+            "step=Draw; 0G Old One Eye; 0H Island*3; libs Island*6",
+            "to_choice; restore; opt y; to_choice; pickc 1,2; settle",
+            "zone 0=H0; zone 1=G0; zone 2=G0; hand 0=2",
+        ),
+        (
+            "decline the discard",
+            &[record!("86ef2ceb-b7e6-4451-92ec-8528ea191d3a")],
+            "step=Draw; 0G Old One Eye; 0H Island*3; libs Island*6",
+            "to_choice; opt n; settle",
+            "zone 0=G0; hand 0=3",
+        ),
     ]);
 }

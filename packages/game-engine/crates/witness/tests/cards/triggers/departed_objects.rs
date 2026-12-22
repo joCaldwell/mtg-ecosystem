@@ -149,6 +149,23 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "play 0 t=5 pay=2,3 check; play 1 t=5 pay=4 prio; choice; flag cmd; settle",
             "zone 5=C1",
         ),
+        (
+            "your graveyard asks who owns the dead creature, not who controlled it (CR 400.3)",
+            &[record!("4d7a5b14-8fce-41f2-a0d5-fff3d15f41f6")],
+            "0B Field of Souls; 0>1B Grizzly Bears; 1>0B Grizzly Bears; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*6",
+            "play 3 t=1 pay=5 check; chk tok 0:Spirit Token=1; play 4 t=2 pay=6 check",
+            "zone 1=G0; zone 2=G1; tok 0=1; tok 1=0",
+        ),
+        (
+            "a graveyard source returns for another death, not for one it shared (CR 603.10a)",
+            &[
+                record!("6f16c3ac-a9b8-47e6-b18b-ae37c74d44a0"), // Nether Traitor
+                record!("e4bcd4ea-e7cd-4471-8f3b-18bb51d3d70c"), // Pyroclasm
+            ],
+            "0G Nether Traitor; 0B Grizzly Bears*2; 0H Lightning Bolt; 0H Pyroclasm; 0B Swamp; 0B Mountain*3; libs Island*6",
+            "play 3 t=1 pay=6 prio; to_choice; restore; opt y; pay 5; settle; chk zone 0=B; play 4 pay=7,8 prio; pass 4; req; chk stack=0",
+            "zone 0=G0; zone 2=G0",
+        ),
     ]);
 
     // Fool's Demise on token -> token not returned (CR 111.8); owner concedes -> not returned (CR 800.4a).
