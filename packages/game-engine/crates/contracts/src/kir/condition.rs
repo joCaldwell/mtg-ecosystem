@@ -883,8 +883,7 @@ impl Checker<'_> {
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
                 || paid
                 || query.entry_mana_test(Cmp::AtLeast, value));
-        let event_paid =
-            matches!(pattern, EventPattern::Cast { .. }) && !pattern.casts_source() && paid;
+        let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
         require(
             *value == Quantity::from(1) && (own_entry || event_paid),
             "committed_cast",

@@ -8,14 +8,47 @@ pub(super) fn fixed_sacrifice<A>(terms: &[CostTerm<ManaCost, A>]) -> bool {
         && cost.minimum_power.is_none() && cost.valid()))
 }
 
+/// CR 601.2b,f,h: what one announcement of an optional cost pays: at most
+/// one positive mana term beside at most one fixed cohort, which the payment
+/// multiplies by the times announced.
+fn optional_cost_terms(terms: &[CostTerm]) -> bool {
+    let (mut mana, mut cohorts) = (0, 0);
+    let paid = terms.iter().all(|term| match term {
+        CostTerm::Mana { cost } => {
+            mana += 1;
+            !cost.generic.is_negative()
+                && !cost.colored.contains(&Color::C)
+                && (cost.generic > Quantity::zero() || !cost.colored.is_empty())
+        }
+        _ => term.chosen_object().is_some_and(|cost| {
+            cohorts += 1;
+            matches!(
+                cost.action,
+                ChosenCostAction::Sacrifice
+                    | ChosenCostAction::Tap
+                    | ChosenCostAction::Discard
+                    | ChosenCostAction::EXILE_FROM_GRAVEYARD
+            ) && !cost.another
+                && cost.minimum_power.is_none()
+                && cost.valid()
+        }),
+    });
+    paid && !terms.is_empty() && mana <= 1 && cohorts <= 1
+}
+
 /// CR 601.2b, 601.2f-h: a spell's own additional costs: one chosen
 /// sacrifice of a reviewed quality or one positive or announced-X life
 /// payment (CR 107.3a, 119.4), and optional fixed costs with distinct identities
-/// (CR 702.33a). No ability declares either.
+/// (CR 702.33a). One cast chooses at most one cohort. No ability declares either.
 pub(super) fn spell_costs(p: &SpellProgram, context: Context) -> bool {
-    let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
+    let cohorts = usize::from(p.printed_cost_object().is_some())
+        + p.optional_additional_costs
+            .iter()
+            .filter(|c| c.chosen_object().is_some())
+            .count();
     (p.additional_costs.is_empty() && p.optional_additional_costs.is_empty())
         || (context == Context::Spell
+            && cohorts <= 1
             && matches!(p.additional_costs.as_slice(), [] | [_])
             && p.additional_costs.iter().all(|term| {
                 term.life().is_some_and(|life| match life {
@@ -48,16 +81,6 @@ pub(super) fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                         // offer condition; the core reads none here.
                         && c.condition.is_none()
                         && match c.terms.as_slice() {
-                            [CostTerm::Mana { cost }] => {
-                                mana_ok(cost)
-                                    && (cost.generic > Quantity::zero() || !cost.colored.is_empty())
-                            }
-                            terms if fixed_sacrifice(terms) => {
-                                matches!(c.identity.as_str(), KICKER_COST | BUYBACK_COST)
-                                    && !c.repeatable
-                                    && p.additional_costs.is_empty()
-                                    && p.optional_additional_costs.len() == 1
-                            }
                             [term] if term.chosen_counter_placement().is_some() => {
                                 !c.repeatable
                                     && p.additional_costs.is_empty()
@@ -65,7 +88,7 @@ pub(super) fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                                     && ActivationCost(c.terms.clone())
                                         .validate_terms(FunctioningZone::Battlefield, false)
                             }
-                            _ => false,
+                            terms => optional_cost_terms(terms),
                         }
                         && !p.optional_additional_costs[..n]
                             .iter()
