@@ -135,14 +135,44 @@ impl<S: Space> Shape<S> {
     }
 }
 
-/// A draft's shortfall from the most attack requirements it could obey.
-/// `joint` when the listed slots can all be added together, else they are
-/// alternatives.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A requirement of a declaration, by the question's own rows, candidates and
+/// limits (CR 508.1d, 509.1c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Requirement {
+    /// The row's own: to be declared, or at a candidate. All that an attack
+    /// obeys is one, without a candidate.
+    Own(u32, Option<u32>),
+    /// The candidate must be blocked, or by exactly so many.
+    End(u32, Option<u32>),
+    /// Some creature must be declared at the limit's candidates.
+    Limit(u32),
+}
+
+/// A draft's shortfall from the most requirements it could obey.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unmet {
     pub shortfall: u32,
-    pub slots: Vec<u32>,
-    pub joint: bool,
+    pub closing: Closing,
+}
+
+/// Requirements that would close a shortfall. Except for `All`, others not
+/// listed may close it too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// Each one is needed: every requirement can be obeyed at once.
+    All(Vec<Requirement>),
+    /// One creature's change obeys all of any one of these, giving up some.
+    One {
+        ways: Vec<Vec<Requirement>>,
+        given_up: i64,
+    },
+    /// Several creatures' changes obey all of `gained`, giving up some.
+    /// Single changes that give up nothing obey the others.
+    Several {
+        gained: Vec<Requirement>,
+        others: Vec<Requirement>,
+        given_up: i64,
+    },
 }
 
 /// CR 508.1c, 509.1b: a restriction a declaration breaks. Rows and candidates
@@ -262,7 +292,7 @@ impl<S: Space> Shape<S> {
 
     /// CR 508.1d, 509.1c: for a declaration that breaks no restriction but
     /// obeys too few requirements, how far it is from the most it could obey
-    /// and the rows that could close the gap.
+    /// and requirements that would close the gap.
     pub fn unmet_requirements(&self, answer: &Answer) -> Option<Unmet> {
         match (self, answer) {
             (Self::Declare(problem), Answer::Pick { picks }) => {

@@ -1,6 +1,7 @@
 //! CR 508.1c-d, 509.1b-c: the words for what a declaration must and can't be.
 use super::*;
 use combat::{Asked, BoundPlayer, RuleSource};
+use mtg_view::{Closing, Requirement, Unmet};
 
 /// One label for each creature that could be declared.
 pub(super) fn declaration_labels(
@@ -51,14 +52,28 @@ fn block_requirement(
     subject: &str,
     labels: &[CandidateLabel],
 ) -> Option<String> {
-    let mut clauses = vec![];
-    if problem.act == Declaration::Block && problem.rows[row].wants > 0 {
-        clauses.push("block".to_owned());
+    if problem.act != Declaration::Block {
+        return None;
     }
     let pairs = (problem.pairs.iter())
-        .filter(|p| p.row as usize == row && p.wants > 0 && problem.act == Declaration::Block);
-    clauses.extend(pairs.map(|p| format!("block {}", labels[p.candidate as usize].text)));
-    (!clauses.is_empty()).then(|| format!("{subject} must {}", clauses.join(" and ")))
+        .filter(|p| p.row as usize == row && p.wants > 0)
+        .map(|p| Some(p.candidate));
+    let own = (problem.rows[row].wants > 0).then_some(None);
+    let own: Vec<_> = own.into_iter().chain(pairs).collect();
+    (!own.is_empty()).then(|| Some(format!("{subject}{}", must_block(own, labels)?)))?
+}
+
+/// " must block and block X": a block at all, or of each candidate.
+fn must_block(
+    own: impl IntoIterator<Item = Option<u32>>,
+    labels: &[CandidateLabel],
+) -> Option<String> {
+    let clause = |at: Option<u32>| match at {
+        Some(at) => Some(format!("block {}", labels.get(at as usize)?.text)),
+        None => Some("block".to_owned()),
+    };
+    let clauses: Option<Vec<_>> = own.into_iter().map(clause).collect();
+    Some(format!(" must {}", clauses?.join(" and ")))
 }
 
 /// CR 508.1d, 509.1c: the requirements any of several creatures could obey,
@@ -68,33 +83,55 @@ fn shared_requirements(
     row: &DeclareRow,
     labels: &[CandidateLabel],
 ) -> Vec<String> {
-    let name = |at: &u32| labels[*at as usize].text.as_str();
-    let mut said = vec![];
-    for end in (problem.ends.iter()).filter(|end| row.allowed.contains(&end.candidate)) {
-        let blocked = format!("{} must be blocked", name(&end.candidate));
-        if end.wants > 0 {
-            said.push(blocked.clone());
+    let ends = (problem.ends.iter()).filter(|end| row.allowed.contains(&end.candidate));
+    let ends = ends.flat_map(|end| {
+        let whole = (end.wants > 0).then_some(Requirement::End(end.candidate, None));
+        let exactly = end.exactly.iter();
+        let exactly = exactly.map(|e| Requirement::End(end.candidate, Some(e.count)));
+        whole.into_iter().chain(exactly)
+    });
+    let limits = (0..).zip(&problem.limits).filter(|(_, limit)| {
+        let named = |at: &Vec<u32>| at.iter().any(|c| row.allowed.contains(c));
+        limit.wants > 0 && limit.candidates.as_ref().is_none_or(named)
+    });
+    ends.chain(limits.map(|(at, _)| Requirement::Limit(at)))
+        .filter_map(|shared| shared_requirement(problem, shared, labels))
+        .map(|(subject, rest)| subject + &rest)
+        .collect()
+}
+
+/// A requirement that isn't one creature's own: its subject, then the rest.
+fn shared_requirement(
+    problem: &Declare,
+    requirement: Requirement,
+    labels: &[CandidateLabel],
+) -> Option<(String, String)> {
+    let name = |at: &u32| Some(labels.get(*at as usize)?.text.clone());
+    Some(match requirement {
+        Requirement::Own(..) => return None,
+        Requirement::End(at, None) => (name(&at)?, " must be blocked".into()),
+        Requirement::End(at, Some(count)) => {
+            let (n, noun) = (number(count), creatures(count));
+            (
+                name(&at)?,
+                format!(" must be blocked by exactly {n} {noun}"),
+            )
         }
-        said.extend(end.exactly.iter().map(|exact| {
-            let noun = creatures(exact.count);
-            format!("{blocked} by exactly {} {noun}", number(exact.count))
-        }));
-    }
-    let act = match problem.act {
-        Declaration::Attack => "At least one creature must attack",
-        Declaration::Block => "At least one creature must block",
-    };
-    for limit in problem.limits.iter().filter(|limit| limit.wants > 0) {
-        match &limit.candidates {
-            None => said.push(act.to_owned()),
-            Some(at) if at.iter().any(|c| row.allowed.contains(c)) => {
-                let names: Vec<_> = at.iter().map(name).collect();
-                said.push(format!("{act} {}", names.join(" or ")));
-            }
-            Some(_) => {}
+        Requirement::Limit(at) => {
+            let act = match problem.act {
+                Declaration::Attack => "At least one creature must attack",
+                Declaration::Block => "At least one creature must block",
+            };
+            let rest = match &problem.limits.get(at as usize)?.candidates {
+                None => act.to_owned(),
+                Some(at) => {
+                    let names: Option<Vec<_>> = at.iter().map(name).collect();
+                    format!("{act} {}", names?.join(" or "))
+                }
+            };
+            (String::new(), rest)
         }
-    }
-    said
+    })
 }
 
 /// CR 508.1d, 701.15b: the creature's attack requirements as one consequence
@@ -178,11 +215,14 @@ pub fn refusal_reason(
     shape: &Shape<Viewer>,
     answer: &Answer,
 ) -> Option<String> {
-    if let (Shape::Declare(problem), Some(broken)) = (shape, shape.broken_restriction(answer)) {
+    let Shape::Declare(problem) = shape else {
+        return None;
+    };
+    if let Some(broken) = shape.broken_restriction(answer) {
         return restriction_reason(context, problem, &broken);
     }
     let unmet = shape.unmet_requirements(answer)?;
-    Some(requirement_reason(context, &unmet))
+    Some(requirement_reason(context, problem, &unmet))
 }
 
 fn number(n: u32) -> String {
@@ -255,65 +295,107 @@ fn restriction_reason(
     })
 }
 
-/// The reason a draft obeys fewer requirements than it could, worded from the
-/// labels of the slots that could close the shortfall: what they must do when
-/// they can all do it ("Grizzly Bears ×2 must attack."), else the shortfall
-/// and the alternatives.
-fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
-    // Slots sharing one consequence read as one group, in slot order. A
-    // requirement of the whole declaration names no slot of its own.
-    let mut groups: Vec<(&str, Vec<(&str, usize)>)> = vec![];
-    for at in &unmet.slots {
-        let Some((slot, label)) = (context.slots.get(*at as usize))
-            .and_then(|slot| Some((slot, slot.requirement.as_deref()?)))
-        else {
-            continue;
-        };
-        for said in label.split(APART) {
-            let own = said.strip_prefix(slot.name.as_str());
-            let rest = own.unwrap_or(said);
-            let at = match groups.iter().position(|(r, _)| *r == rest) {
-                Some(at) => at,
-                None => {
-                    groups.push((rest, vec![]));
-                    groups.len() - 1
-                }
-            };
-            if own.is_none() {
-                continue;
-            }
-            match groups[at].1.iter_mut().find(|(n, _)| *n == slot.name) {
-                Some((_, count)) => *count += 1,
-                None => groups[at].1.push((&slot.name, 1)),
-            }
-        }
-    }
-    let groups: Vec<String> = groups
-        .into_iter()
-        .map(|(rest, names)| {
-            let mut names: Vec<String> = names
-                .into_iter()
-                .map(|(name, n)| match n {
-                    1 => name.to_owned(),
-                    n => format!("{name} ×{n}"),
-                })
-                .collect();
-            let last = names.pop().unwrap_or_default();
-            match names.is_empty() {
-                true => format!("{last}{rest}"),
-                false => format!("{} and {last}{rest}", names.join(", ")),
-            }
-        })
-        .collect();
-    if unmet.joint && !groups.is_empty() {
-        return format!("{}.", groups.join(APART));
-    }
+/// The reason a draft obeys fewer requirements than it could: what must be
+/// obeyed when each is needed, else how many more could be and some that would
+/// do, never as the only ones.
+fn requirement_reason(context: &DecisionContext, problem: &Declare, unmet: &Unmet) -> String {
     let more = match unmet.shortfall {
         1 => "1 more requirement can be obeyed".to_owned(),
         n => format!("{n} more requirements can be obeyed"),
     };
-    match groups.is_empty() {
-        true => format!("{more}."),
-        false => format!("{more}: {}.", groups.join(" or ")),
+    let giving_up = |n: &i64| match n {
+        0 => "",
+        1 => " by giving up another",
+        _ => " by giving up others",
+    };
+    let said = |own: &[Requirement]| said(context, problem, own);
+    let named = match &unmet.closing {
+        Closing::All(gained) => said(gained).map(|said| grouped(said, true).join(APART)),
+        Closing::One { ways, given_up } => {
+            // One creature's change: what it must do itself comes first.
+            let whole = |way: &Vec<_>| {
+                let mut said = said(way)?.into_iter();
+                let (subject, mut rest) = said.next()?;
+                said.for_each(|(subject, more)| rest += &format!(" and {subject}{more}"));
+                Some((subject, rest))
+            };
+            let ways = grouped(ways.iter().filter_map(whole).collect(), false);
+            (!ways.is_empty())
+                .then(|| format!("{more}{}: {}", giving_up(given_up), ways.join(", or ")))
+        }
+        Closing::Several {
+            gained,
+            others,
+            given_up,
+        } => said(gained).map(|mut named| {
+            // Single changes obey the others, each apart from the rest.
+            named.extend(others.chunks(1).filter_map(said).flatten());
+            let from = if others.is_empty() { "" } else { " from these" };
+            let named = grouped(named, others.is_empty()).join(APART);
+            format!("{more}{from}{}: {named}", giving_up(given_up))
+        }),
+    };
+    format!("{}.", named.unwrap_or(more))
+}
+
+/// Each creature's own requirements as one, and each shared one: its subject,
+/// then the rest. `None` when the question has no words for one.
+fn said(
+    context: &DecisionContext,
+    problem: &Declare,
+    requirements: &[Requirement],
+) -> Option<Vec<(String, String)>> {
+    let row = |r: &Requirement| match r {
+        Requirement::Own(row, at) => Some((*row, *at)),
+        _ => None,
+    };
+    let same = |a: &_, b: &_| row(a).is_some_and(|a| row(b).is_some_and(|b| a.0 == b.0));
+    let one = |own: &[Requirement]| {
+        let Some((at, _)) = row(&own[0]) else {
+            return shared_requirement(problem, own[0], &context.candidates);
+        };
+        let slot = context.slots.get(at as usize)?;
+        let rest = match problem.act {
+            Declaration::Attack => {
+                let own = slot.requirement.as_deref()?.split(APART).next()?;
+                own.strip_prefix(slot.name.as_str())?.to_owned()
+            }
+            Declaration::Block => {
+                must_block(own.iter().filter_map(row).map(|r| r.1), &context.candidates)?
+            }
+        };
+        Some((slot.name.clone(), rest))
+    };
+    requirements.chunk_by(same).map(one).collect()
+}
+
+/// Subjects sharing one consequence as one group, in order: "A and B ×2" when
+/// all are needed, else "A, B or C".
+fn grouped(said: Vec<(String, String)>, all: bool) -> Vec<String> {
+    let mut groups: Vec<(String, Vec<(String, usize)>)> = vec![];
+    for (subject, rest) in said {
+        let at = groups.iter().position(|(r, _)| *r == rest);
+        let at = at.unwrap_or_else(|| {
+            groups.push((rest, vec![]));
+            groups.len() - 1
+        });
+        match groups[at].1.iter_mut().find(|(n, _)| *n == subject) {
+            Some((_, count)) => *count += 1,
+            None => groups[at].1.push((subject, 1)),
+        }
     }
+    let group = |(rest, names): (String, Vec<(String, usize)>)| {
+        let name = |(name, n)| match n {
+            2.. if all => format!("{name} ×{n}"),
+            _ => name,
+        };
+        let mut names: Vec<String> = names.into_iter().map(name).collect();
+        let last = names.pop().unwrap_or_default();
+        let and = if all { "and" } else { "or" };
+        match names.is_empty() {
+            true => format!("{last}{rest}"),
+            false => format!("{} {and} {last}{rest}", names.join(", ")),
+        }
+    };
+    groups.into_iter().map(group).collect()
 }
