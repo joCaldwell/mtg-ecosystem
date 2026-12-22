@@ -219,13 +219,15 @@ fn kept_ability_oracle_id(
     object: ObjectId,
     kept: Option<&ObjectBefore>,
 ) -> Result<String, String> {
-    // CR 708.9: one that was face down is named as it was revealed.
-    match kept.filter(|facts| facts.face_down.is_none() && txn.current(object).is_err()) {
-        Some(facts) => Ok(txn
-            .copied_oracle_id(&txn.copiable_values(facts.view())?)?
-            .unwrap_or_default()),
-        None => visible_ability_oracle_id(txn, object).map(str::to_owned),
+    if let Some(facts) = kept.filter(|_| txn.current(object).is_err()) {
+        let values = txn.copiable_values(facts.view())?;
+        // CR 708.9: one that was face down is named as it was revealed, and a
+        // copy of a face-down permanent, whose values name no card, as itself.
+        if values.card.is_some() {
+            return Ok(txn.copied_oracle_id(&values)?.unwrap_or_default());
+        }
     }
+    visible_ability_oracle_id(txn, object).map(str::to_owned)
 }
 fn visible_ability_source_name<'txn>(
     txn: &'txn RulesTxn,

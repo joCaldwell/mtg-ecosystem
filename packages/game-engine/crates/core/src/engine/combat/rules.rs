@@ -222,7 +222,8 @@ fn combat_rules<'a>(
         if !rules.is_empty() {
             live.push(LiveRules {
                 // CR 113.7a: the source's own values, not those that lent it
-                // the ability; none while it is face down (CR 708.2).
+                // the ability; while it is face down (CR 708.2), those that
+                // printed the ability.
                 source: RuleSource::Effect(
                     effect.origin.source,
                     (effect.origin.own_key)

@@ -43,8 +43,8 @@ const reads = (entry: StackIdentity, view: View, find?: (handle: string) => Visi
   const source = entry.triggered?.source;
   if (read.kind !== 'object' || read.object === source?.current || read.object === source?.announced) return [];
   const object = find?.(read.object);
-  // The card its own source became as it died has another handle (CR 400.7).
-  const itself = read.role === 'zone_change_successor' && object?.oracle_id === entry.triggered?.oracle_id;
+  // The card its own source became as it died has another handle (CR 400.7), and is not the card it was a copy of.
+  const itself = read.role === 'zone_change_successor' && object?.oracle_id === (find?.(source?.announced ?? '')?.oracle_id || entry.triggered?.oracle_id);
   return object && !itself ? [`\u00a0· ${read.label}: `, { object }] : [];
 });
 
