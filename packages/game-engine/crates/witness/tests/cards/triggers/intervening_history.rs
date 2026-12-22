@@ -30,6 +30,14 @@ fn intervening_history_cast_death_and_entries_checkpoints() {
         assert_restorable(&g);
     }
 
+    // Silversmote Ghoul: a graveyard source checks its history condition as each end step begins.
+    mtg_witness::run(
+        &[record!("67d55b4f-944e-4376-93ed-1a240bca1eae")],
+        "0G Silversmote Ghoul; 0B Pristine Talisman*3; libs Island*6",
+        "mana 1; mana 2; to End; chk stack=0; to_main 1; to_main 0; mana 1; mana 2; mana 3; to End; chk stack=1; settle",
+        "zone 0=B; tap 0=y",
+    );
+
     // Bulette: creature death recorded under pre-move controller (seat 1); forged match proof rejected.
     let mut g = setup(
         &[BULETTE],
