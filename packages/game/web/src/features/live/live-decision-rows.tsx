@@ -3,7 +3,7 @@ import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayT
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, allTablePicks, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -257,7 +257,7 @@ export function useDecisionRow({
     })));
     const most = tableMost(asked);
     const commits: RowAction[] = [
-      ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
+      ...(most >= (pairing.role === 'pair' ? 3 : 1) ? [{ id: 'clear', label: 'Clear', disabled: !current || empty, onSelect: () => draftStep({ picks: emptyTableDraft(asked), armed: null }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: none, onSelect: () => send(emptyTableDraft(asked)) }] : []),
       ...(most && explanation.submit ? [{ id: 'confirm', label: explanation.submit, disabled: declare && !declaration.retry,
         title: declaration.pending && !empty ? 'Checking declaration…' : undefined,
@@ -500,7 +500,10 @@ export function useDecisionRow({
     const empty = state.picks.every((slot) => !slot.length);
     const opening = openingTableDraft(asked);
     const untouched = state.picks.every((picks, i) => picks.length === (opening[i]?.length ?? 0));
-    const back = focused?.length, every = allTablePicks(asked, pick);
+    const back = focused?.length, yours = ownTablePicks(asked, pick, state.picks, (handle) => {
+      const card = view.objects.find((o) => o.handle === handle);
+      return (card?.zone.zone === 'battlefield' ? card.controller : card?.owner) === view.viewer;
+    });
     // Looked-at cards offered to cast: the confirm says what it does, and is
     // absent once none may be.
     const plays = stage.pooled.length ? pick.options.flatMap((option) => { const c = asked.candidates[option.index]; return c?.candidate === 'action' ? [c.action.action] : []; }) : null;
@@ -510,7 +513,7 @@ export function useDecisionRow({
     const commits: RowAction[] = back ? [{ id: 'back', label: 'Back', onSelect: () => { stepBack(); } }] : [
       ...announced,
       ...(most >= 3 ? [{ id: 'clear', label: 'Clear', disabled: !current || untouched, onSelect: () => draftStep({ picks: opening }) }] : []),
-      ...(every ? [{ id: 'all', label: 'Choose all', disabled: !current || state.picks[0]?.length === every[0]!.length, onSelect: () => draftStep({ picks: every, focus: null, armed: null }) }] : []),
+      ...(yours ? [{ id: 'all', label: 'Choose all yours', disabled: !current || state.picks[0]?.length === yours[0]!.length, onSelect: () => draftStep({ picks: yours, focus: null, armed: null }) }] : []),
       ...(explanation.empty ? [{ id: 'none', label: explanation.empty, disabled: !current || !tableDraftComplete(asked, opening), onSelect: () => send(opening) }] : []),
       ...(passOption ? [{ id: 'pass', label: passOption.label, disabled: !current, onSelect: () => take([passOption]) }] : []),
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),

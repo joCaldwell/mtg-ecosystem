@@ -2,7 +2,7 @@ import { castCostMark, commanderShort } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
-import { admitsTablePick, seatHandle, targetSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { seatHandle, targetSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
@@ -74,7 +74,7 @@ export function pairCandidate(pairing: TablePairing, asked: DecisionRequest, sta
   if (armed) {
     const ends = armed.allowed.filter((end) => end.handle === id);
     const picked = ends.some((end) => state.picks[armed.slot]?.includes(end.index));
-    if (ends.length && (picked || ends.some((end) => admitsTablePick(asked, state.picks, { slot: armed.slot, index: end.index }))))
+    if (ends.some((end) => pairTablePick(asked, state.picks, armed.slot, end.index)))
       return { label: `${words.partner} ${words.with} ${armed.subject.label}`, short: words.partner, picked };
   }
   const slots = subjectSlots(pairing, id);
@@ -90,7 +90,7 @@ export function pairChoose(pairing: TablePairing, asked: DecisionRequest, state:
   const armed = state.armed !== null ? pairing.slots[state.armed] : undefined;
   if (armed) {
     const end = armed.allowed.find((e) => e.handle === id && state.picks[armed.slot]?.includes(e.index))
-      ?? armed.allowed.find((e) => e.handle === id && admitsTablePick(asked, state.picks, { slot: armed.slot, index: e.index }));
+      ?? armed.allowed.find((e) => e.handle === id && pairTablePick(asked, state.picks, armed.slot, e.index));
     if (end) {
       const picks = pairTablePick(asked, state.picks, armed.slot, end.index);
       if (!picks) return null;
@@ -130,7 +130,7 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     if (pairing.role === 'attack') {
       const seat = c?.candidate === 'player' ? seatHandle(c.player) : partner.handle ? seatOf.get(partner.handle) : undefined;
       const short = `→ ${c?.candidate === 'player' ? c.player + 1 : commanderShort(partner.label)}`;
-      at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0 };
+      at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
     } else {
       // A copy's number ("Saproling · 2") stays where the name does not fit.
       const [name = '', copy] = partner.label.split(' · ');

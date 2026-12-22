@@ -18,7 +18,7 @@ fn chosen_permanents() {
             "discard before choosing up to three lands",
             &[record!("16e015b2-f8a3-4b1a-80be-58a8f5fb5e8c")],
             "0H Frantic Search; 0B Island*3; 1B Forest; 0H Plains; 0L Mountain*2",
-            "cast 0; pay 1,2,3; choice; pickc 5,6; choice; chk offer_slot 0=0..3; chk has_offer=4; recover; pickc 1,3; settle",
+            "cast 0; pay 1,2,3; choice; pickc 5,6; choice; chk offer_slot 0=0..3; chk has_offer=4; chk fate 0=untapped; recover; pickc 1,3; settle",
             "tap 1=n; tap 2=y; tap 3=n; gy 0=3",
         ),
         (
@@ -60,7 +60,7 @@ fn exile_by_named_player() {
             "the defending player picks two permanents they control",
             &[record!("38839894-1706-4e11-8310-5ea8dd8866d9")],
             "0B Bane of Bala Ged; 1B Sol Ring; 1B Island; 1B Grizzly Bears; 0B Forest",
-            "atk 0->1; choice; chk reason=1:ResolveEntityChoice; chk offer_objs=1,2,3; pickc 1,3; settle",
+            "atk 0->1; choice; chk reason=1:ResolveEntityChoice; chk fate 1=-; chk offer_objs=1,2,3; pickc 1,3; settle",
             "zone 1=E; zone 2=B; zone 3=E; zone 4=B",
         ),
         (

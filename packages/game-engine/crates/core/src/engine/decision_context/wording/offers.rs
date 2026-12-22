@@ -104,6 +104,51 @@ fn moves_chosen(what: &SetExpr, var: u32) -> bool {
     }
 }
 
+/// The body's one action; none when it has several steps, a condition or an option.
+fn sole_action(mut node: &Node) -> Option<&Verb> {
+    while let Node::Seq(steps) = node {
+        let [only] = steps.as_slice() else {
+            return None;
+        };
+        node = only;
+    }
+    node.verb()
+}
+
+/// CR 608.2c-d: what a choice's own action does to exactly the chosen
+/// objects or players. Anything less certain gives none.
+pub(super) fn fate(node: &Node) -> Option<VisiblePickFate> {
+    let Node::Choose {
+        var,
+        chooser: ChoiceBy::Decision { .. },
+        body,
+        ..
+    } = node
+    else {
+        return None;
+    };
+    if node.proliferate_choice() {
+        return Some(VisiblePickFate::Proliferated);
+    }
+    if node.keeps_chosen() {
+        return Some(VisiblePickFate::Kept);
+    }
+    let (what, fate) = match sole_action(body)? {
+        // CR 701.34a: the players question nested in a proliferate.
+        Verb::AddExistingCounters {
+            players: Some(PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            }),
+            ..
+        } if id == var => return Some(VisiblePickFate::Proliferated),
+        Verb::Untap { what } => (what, VisiblePickFate::Untapped),
+        Verb::Tap { what } => (what, VisiblePickFate::Tapped),
+        Verb::Destroy { what, .. } => (what, VisiblePickFate::Destroyed),
+        _ => return None,
+    };
+    moves_chosen(what, *var).then_some(fate)
+}
+
 /// The choice's domain holds only permanents on the battlefield.
 fn from_battlefield(node: Option<&Node>) -> bool {
     matches!(
