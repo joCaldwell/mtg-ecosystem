@@ -1239,18 +1239,24 @@ pub(super) fn linked_count(
                         .iter()
                         .any(|target| *player == PlayerExpr::target(target.slot))
             }
+            // CR 400.3, 701.17a: "a graveyard" is any milling player's.
+            Owner::Any => player.is_group(),
             _ => false,
         };
         if !owner_matches {
             return Err(operand("result", "unbound_destination_owner"));
         }
+        let destination = match &**owner {
+            Owner::Any => kir::ZoneExpr::Graveyards,
+            _ => kir::ZoneExpr::Graveyard { of: player.clone() },
+        };
         let mut filter = filter.clone();
         filter.relation = None;
         return Ok(Some(Amount::Count {
             set: SetExpr::Result {
                 step: 0,
                 filter: crate::operands::lower_card_filter(&filter)?,
-                destination: Some(kir::ZoneExpr::Graveyard { of: player.clone() }),
+                destination: Some(destination),
             },
         }));
     }
