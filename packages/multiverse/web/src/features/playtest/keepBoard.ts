@@ -288,6 +288,10 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     });
     // What it chose as a copy means nothing to the card itself.
     if (answer && !isCopy(kind)) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
+    if (isCopy(kind)) {
+      const token = tokenOf(kind), of = token ? token.name === null ? null : tokenCard(token) : cardIds(kind)[1];
+      if (of) objects[id]!.copied = of;
+    }
     // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
     if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card)).map(idOf), shown: shownBy({ objects }, id) };
     if (ring_bearer) bearers.set(controller, id);

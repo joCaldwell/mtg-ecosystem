@@ -27,6 +27,7 @@ export interface Deal {
   library: DealtCard[];
 }
 export interface DealtCard { handle: string; oracle_id: string; name: string }
+export const dealtCards = ({ commanders, hand, library }: Deal): DealtCard[] => [...commanders, ...hand, ...library];
 /** What the player settled in the panel. None of it changes the playtest. */
 export interface BoardChoices {
   /** Cards left out of this game, by object id or handle; one in a pile takes the pile along. */
@@ -220,8 +221,10 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     // The Ring's emblem says its owner was tempted at least once (CR 701.54c).
     const ring = emblems.filter((id) => /^The Ring\b/.test(cards[f.objects[id]!.oracle_id]!.name));
     const list = (zone: Zone) => own(zone).filter((id) => !emblems.includes(id)).map((id) => card(id, zone));
-    const dealt = (cards: readonly DealtCard[]): Card[] => cards.filter((c) => !choices.removed.has(c.handle))
-      .map(({ handle, oracle_id }) => ({ handle, oracle_id, counters: [], exiled: null, unexplained: [] }));
+    const inGame = (c: DealtCard) => !choices.removed.has(c.handle);
+    const dealt = (cards: readonly DealtCard[]): Card[] => cards.map(({ handle, oracle_id }) => ({ handle, oracle_id, counters: [], exiled: null, unexplained: [] }));
+    // A card left out of a dealt hand is replaced from the top of its library.
+    const drawn = deal ? [...deal.hand, ...deal.library].filter(inGame) : [], size = deal?.hand.length ?? 0;
     const took = (id: string) => Object.fromEntries(seats.flatMap((other, i) => {
       const damage = other === null ? 0 : stateOf(other).commander_damage[id];
       return damage ? [[i, amount(damage)]] : [];
@@ -230,12 +233,12 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     const commanders: Playing["commanders"] = Object.values(f.objects)
       .filter((obj) => obj.role === "commander" && obj.owner === seat && (onField.includes(obj.id) || (["hand", "library", "graveyard", "exile", "command"] as const).some((zone) => held(zone).includes(obj.id))))
       .map((obj) => ({ card: obj.id, casts: amount(obj.cast_count), damage: took(obj.id) }));
-    const inCommand = (deal?.commanders ?? []).filter((c) => !choices.removed.has(c.handle) && !commanderOut(seat, c.oracle_id));
+    const inCommand = (deal?.commanders ?? []).filter((c) => inGame(c) && !commanderOut(seat, c.oracle_id));
     for (const c of deal?.commanders ?? []) {
       const out = commanderOut(seat, c.oracle_id);
       if (out || inCommand.includes(c)) commanders.push({ card: out ?? c.handle, casts: "0", damage: {} });
     }
-    const zones = { hand: [...list("hand"), ...dealt(deal?.hand ?? [])], library: [...list("library"), ...dealt(deal?.library ?? [])],
+    const zones = { hand: [...list("hand"), ...dealt(drawn.slice(0, size))], library: [...list("library"), ...dealt(drawn.slice(size))],
       graveyard: list("graveyard"), exile: list("exile"), command: [...list("command"), ...dealt(inCommand)] };
     if (seat && !zones.library.length && seatMode(f, seat, choices) === "passive") {
       // A player who can't draw loses (CR 104.3c), so a seat that does nothing gets lands to draw.
