@@ -884,13 +884,13 @@ fn what_outlasts_its_host_or_its_player_exports() {
     board.battlefield[2].goaded_by = vec![PlayerId(3)];
     player(&mut board, 2).mana = [(Color::U, 2.into()), (Color::B, 3.into())].into();
     let mut g = start(&cards, &board);
-    let [boots, bears, ripple, murder] = [
+    let names = [
         "Swiftfoot Boots",
         "Grizzly Bears",
         "Reality Ripple",
         "Murder",
-    ]
-    .map(|name| id(&g, &cards, 2, name));
+    ];
+    let [boots, bears, ripple, murder] = names.map(|name| id(&g, &cards, 2, name));
     let script = format!(
         "cast {ripple}; t {boots}; finish; settle_stack; cast {murder}; t {bears}; finish; settle_stack; concede 3; req"
     );
@@ -929,9 +929,7 @@ fn a_phased_out_permanent_that_returns_otherwise_is_named() {
         ("NATURALIZE", 2, "Naturalize"),
     ];
     let mut built = Board::from_catalog(cards.clone(), "board");
-    for (_, owner, name) in &named[..5] {
-        let given = *name == "Isamaru, Hound of Konda";
-        let controller = if given { 2 } else { *owner };
+    for ((_, owner, name), controller) in named.iter().zip([2, 2, 3, 2, 0]) {
         built = built.card(name, *owner, controller, Zone::Battlefield);
     }
     for (_, owner, name) in &named[5..] {
@@ -949,63 +947,33 @@ fn a_phased_out_permanent_that_returns_otherwise_is_named() {
         });
         exec(game, &script);
     };
-    let play = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack");
+    let play = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack; ");
     let ripple = |target| play("RIPPLE", target);
-    let apart = format!("{}; pass; {}", ripple("BOOTS"), play("OTHER", "BEARS"));
-    let stolen = format!(
-        "pass 2; {}; {}",
-        play("BLIND", "DREADMAW"),
-        ripple("DREADMAW")
-    );
-    let held = |target| format!("{}; {}", play("CONTROL", target), ripple(target));
-    let freed = |target| {
-        format!(
-            "to_turn 3; to_turn 2; to Main; play NATURALIZE t=CONTROL check; chk ctrl {target}="
-        )
-    };
-    let (gone, ended) = ("; concede 0; req", "; to_turn 3; to Main");
-    let theirs = "to_turn 0; chk phased DREADMAW=n; chk ctrl DREADMAW=".to_owned();
-    use DropKind::{LastingEffect, PhaseIn};
-    for (script, row, then, [here, loaded]) in [
-        (
-            apart,
-            Some(("0", PhaseIn)),
-            "to_turn 3; chk phased BOOTS=".into(),
-            ["y", "n"],
-        ),
-        (
-            stolen.clone() + gone,
-            Some(("1", PhaseIn)),
-            "to_turn 1; chk phased DREADMAW=".into(),
-            ["n", "y"],
-        ),
-        (
-            stolen + ended,
-            Some(("1", LastingEffect)),
-            theirs,
-            ["2", "0"],
-        ),
-        (
-            held("GIVEN"),
-            Some(("3", LastingEffect)),
-            freed("GIVEN"),
-            ["2", "0"],
-        ),
-        (held("OWN"), None, freed("OWN"), ["0", "0"]),
+    let apart = ripple("BOOTS") + "pass; " + &play("OTHER", "BEARS");
+    let stolen = "pass 2; ".to_owned() + &play("BLIND", "DREADMAW") + &ripple("DREADMAW");
+    let held = |target| play("CONTROL", target) + &ripple(target);
+    let freed = "to_turn 3; to_turn 2; to Main; play NATURALIZE t=CONTROL check; chk ctrl ";
+    let (given, own) = (&format!("{freed}GIVEN="), &format!("{freed}OWN="));
+    let boots = "to_turn 3; chk phased BOOTS=";
+    let sooner = "to_turn 1; chk phased DREADMAW=";
+    let theirs = "to_turn 0; chk phased DREADMAW=n; chk ctrl DREADMAW=";
+    let (gone, ended) = ("concede 0; req", "to_turn 3; to Main");
+    let phase_in = |at| vec![(card(at), DropKind::PhaseIn)];
+    let lasting = |at| vec![(card(at), DropKind::LastingEffect)];
+    for (script, named, then, here, loaded) in [
+        (apart, phase_in("0"), boots, "y", "n"),
+        (stolen.clone() + gone, phase_in("1"), sooner, "n", "y"),
+        (stolen + ended, lasting("1"), theirs, "2", "0"),
+        (held("GIVEN"), lasting("3"), given, "2", "0"),
+        (held("OWN"), vec![], own, "0", "0"),
     ] {
         let mut g = start(&cards, &board);
         run(&mut g, &script);
         let out = exported(&g);
-        let rows = out
-            .dropped
-            .iter()
-            .filter(|row| [LastingEffect, PhaseIn].contains(&row.kind));
-        let rows: Vec<_> = rows.map(|row| (row.at.clone(), row.kind)).collect();
-        assert_eq!(
-            rows,
-            Vec::from_iter(row.map(|(at, kind)| (card(at), kind))),
-            "{script}"
-        );
+        let rows = out.dropped.iter().map(|row| (row.at.clone(), row.kind));
+        let kinds = [DropKind::LastingEffect, DropKind::PhaseIn];
+        let rows: Vec<_> = rows.filter(|(_, kind)| kinds.contains(kind)).collect();
+        assert_eq!(rows, named, "{script}");
         run(&mut g, &format!("{then}{here}"));
         run(&mut start(&cards, &out.board), &format!("{then}{loaded}"));
     }
