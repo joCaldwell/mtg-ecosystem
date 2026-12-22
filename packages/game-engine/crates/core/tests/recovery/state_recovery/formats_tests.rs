@@ -1754,7 +1754,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"aura_destroyed": {"aura": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"kind": "static", "source": obj, "key": {"card": obj.card}, "ability": 0}]}}}]
+        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]
     ]);
     sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
     let outs: Vec<InstructionOutcome> =
