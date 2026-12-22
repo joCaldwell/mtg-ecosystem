@@ -304,6 +304,11 @@ fn insert_wrap<'w>(
     Ok(())
 }
 
+/// Whether `node` reads an earlier step, or may.
+fn reads_step(node: &Node) -> bool {
+    kir::step_reads(node).is_none_or(|reads| !reads.is_empty())
+}
+
 /// Verify that each wrap covers either whole instructions or a valid slice
 /// inside one sequence without renumbering step reads.
 fn check_wrap_ranges(
@@ -330,6 +335,9 @@ fn check_wrap_ranges(
         // CR 608.2c: a wrap over several members becomes one member, which
         // would renumber every later read of a step at or after its start.
         // A member whose reads cannot be inspected has no such proof.
+        let may = ranges.iter().any(|(may_start, may_end, _, may)| {
+            may_start + 1 == *start && may_end == start && matches!(may.kind, Kind::Optional { .. })
+        });
         let (start, end) = (start - first[from], end - first[from]);
         let from_start =
             |reads: std::collections::BTreeSet<u32>| reads.range(start as u32..).next().is_some();
@@ -354,14 +362,12 @@ fn check_wrap_ranges(
         // numbering, so a member in it reading any step would be readdressed.
         // An alternative's single members are each a control body instead.
         if end - start > 1
-            // A decision over tap readers distributes over them below:
-            // no new sequence or renumbering.
+            // A decision over readers of its own tap or optional action
+            // distributes over them below: no new sequence or renumbering.
             && !(matches!(wrap.kind, Kind::Condition { condition: ast::Condition::YouDo(_), unless: false, otherwise: None, .. })
-                && members[..start].last().is_some_and(|node| node.tap_choice().is_some()))
+                && members[..start].last().is_some_and(|node| may || node.tap_choice().is_some()))
             && !matches!(wrap.kind, Kind::Instead { .. })
-            && members[start..end]
-                .iter()
-                .any(|member| kir::step_reads(member).is_none_or(|reads| !reads.is_empty()))
+            && members[start..end].iter().any(reads_step)
         {
             return reject("wrap_renumbers_reads");
         }
@@ -408,17 +414,21 @@ fn render_in_sequence(
         if let Some(child) = children.next_if(|c| c.start == at) {
             let body = render_in_sequence(child, members, offset, site)?;
             let node = wrap_node(child, body, &nodes, &mut uses_result, site)?;
-            // CR 608.2c: keep the readers siblings of their tap. Each
-            // reads the same recorded decision, in printed order.
+            // CR 608.2c: keep the readers siblings of their tap or optional
+            // action. Each reads the same recorded decision, in printed order.
             if let Node::If {
                 condition: condition @ Cond::Decision { step, .. },
                 then,
                 otherwise: None,
             } = &node
+                && let Node::Seq(readers) = &**then
                 && nodes
                     .get(*step as usize)
-                    .is_some_and(|n: &Node| n.tap_choice().is_some())
-                && let Node::Seq(readers) = &**then
+                    .and_then(kir::decided_step)
+                    .is_some_and(|(decided, _)| match decided {
+                        Node::Optional { .. } => readers.iter().any(reads_step),
+                        decided => decided.tap_choice().is_some(),
+                    })
             {
                 nodes.extend(readers.iter().cloned().map(|reader| Node::If {
                     condition: condition.clone(),

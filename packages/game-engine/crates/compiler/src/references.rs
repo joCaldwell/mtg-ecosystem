@@ -368,6 +368,26 @@ pub(crate) fn step_result(
     }
 }
 
+/// CR 608.2c: whether `sentence` mentions an object the account resolves to
+/// what the earlier step `step` acted on.
+pub(crate) fn names_objects_of(sentence: &ast::Sentence, step: &ast::Effect) -> bool {
+    use crate::resolution::vocabulary::StepResultRole;
+    let Some(path) = step_path(step) else {
+        return false;
+    };
+    let mut named = false;
+    sentence.visit_operands(|_, node| {
+        named |= typed_node(&node).and_then(lookup).is_some_and(|resolved| {
+            matches!(&resolved.entry, RefEntry::Ref(entry)
+                if matches!(&*entry.r#ref, ResolvedRef::StepResult(result)
+                    if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
+                        && result.step.strip_prefix(path.as_str())
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))))
+        });
+    });
+    named
+}
+
 /// CR 201.5, 700.7: the account names this object node the ability's
 /// source, unscoped: "this <noun>" whose noun the account matched to the
 /// face (`compose/block_account.rs`, `source_nouns`), or the card's name.
@@ -782,6 +802,9 @@ pub(crate) fn lowered(step: &ast::Effect, instruction: usize) {
             return;
         };
         if let Some(path) = placed(table, step) {
+            // A step lowered again (`control::apply` counts a wrap's
+            // instructions so) is one of its own until a reader joins it.
+            table.joined.remove(&path);
             table.lowered.insert(path, instruction);
         }
     });

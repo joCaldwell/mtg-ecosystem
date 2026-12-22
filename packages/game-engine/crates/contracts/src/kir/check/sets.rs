@@ -235,7 +235,9 @@ impl Walk<'_, '_> {
                                 .get(*step as usize)
                                 .and_then(Option::as_ref)
                                 .and_then(|p| p.signature)
-                                .is_some_and(|s| s.verb == EvaluatedVerb::Destroy) => {}
+                                .is_some_and(|s| {
+                                    matches!(s.verb, EvaluatedVerb::Destroy | EvaluatedVerb::Mill)
+                                }) => {}
                     // CR 608.2h: the members a face-up exile put into exile,
                     // only after a step whose result zone is exile (the
                     // test `LiveResult` uses). A member a replacement put
