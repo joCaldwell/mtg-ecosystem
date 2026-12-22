@@ -357,7 +357,16 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
             named.source_name = Some(token.name.clone());
             named.creator_oracle_id = token.creator_oracle_id.clone();
         }
-        _ => named.names = object.names.clone().unwrap_or_default(),
+        // The card shown, when it is not the entry's: a borrower's, or a copy's.
+        _ => {
+            if card != Some(object.values_oracle_id()) {
+                named = PilotNamed {
+                    oracle_id: Some(object.values_oracle_id().into()),
+                    ..PilotNamed::default()
+                };
+            }
+            named.names = object.names.clone().unwrap_or_default();
+        }
     }
     named
 }
