@@ -160,6 +160,8 @@ export interface AdviceRead {
   /** The staged plan read, as `stagedKey` states it. */
   readonly staged: string;
   readonly advice: PaymentAdviceResponse | 'failed';
+  /** Core's plan pays with mana its count of the staged sources leaves out. */
+  readonly uncounted?: boolean;
 }
 export interface AdviceRequest {
   readonly revision: string;
@@ -167,13 +169,31 @@ export interface AdviceRequest {
   readonly staged: readonly PlannedMana[];
 }
 export const stagedKey = (staged: readonly PlannedMana[]) => JSON.stringify(staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? []]));
+/** CR 106.12a, 605.1b: core's plan counts the mana a doubler or a "tapped for
+ * mana" trigger adds; its count of the staged sources doesn't. Such a plan,
+ * staged or filled in whole, still pays the cost, so it reads as covered.
+ * Null when the count already covers it or part of the plan is missing. */
+export function wholePlan({ advice, staged }: PaymentAdviceResponse, picks: readonly PlannedMana[]): StagedPayment | null {
+  const count = staged?.projected ?? staged?.paid;
+  if (advice.kind !== 'plan' || !staged || !count || count.covered || count.funding) return null;
+  const steps = new Set([...picks, ...staged.fill].map(p => stagedKey([p])));
+  if (!advice.activations.every(({ source, option, output, hybrid }) => steps.has(stagedKey([{ source, option, ...(output != null && { output }), ...(hybrid && { hybrid }) }])))) return null;
+  const { generic } = count.remaining;
+  const covered: PaymentProgress = { covered: true, colored: count.colored.map(() => true), remaining: { generic: '0', colored: [] },
+    generic: generic === '0' ? count.generic : [...count.generic, { color: 'C', amount: generic }] };
+  return { ...staged, taps: advice.taps, ...(staged.fill.length || advice.taps.length ? { projected: covered } : { paid: covered }) };
+}
 /** Reads the advice for one decision and staged plan. The read is aborted
  * when either changes or the table closes, and a late answer is dropped. */
 export type Advise = (request: AdviceRequest, signal: AbortSignal) => Promise<PaymentAdviceResponse | null>;
 export function loadAdvice(advise: Advise, request: AdviceRequest, done: (read: AdviceRead) => void): () => void {
   const abort = new AbortController();
   const staged = stagedKey(request.staged);
-  const finish = (advice: PaymentAdviceResponse | 'failed') => { if (!abort.signal.aborted) done({ revision: request.revision, token: request.token, staged, advice }); };
+  const finish = (advice: PaymentAdviceResponse | 'failed') => {
+    if (abort.signal.aborted) return;
+    const whole = advice === 'failed' ? null : wholePlan(advice, request.staged);
+    done({ revision: request.revision, token: request.token, staged, advice: whole && advice !== 'failed' ? { ...advice, staged: whole } : advice, ...(whole && { uncounted: true }) });
+  };
   advise(request, abort.signal).then(
     (advice) => finish(advice && advice.token === request.token && advice.revision === request.revision ? advice : 'failed'),
     () => finish('failed'),

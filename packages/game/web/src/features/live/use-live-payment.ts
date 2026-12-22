@@ -109,7 +109,9 @@ export function useLivePayment({
   const stagedNow = stagedKey(stagedPlan);
   const adviceFor = current && (payKey || produce) && draft && advise && !run && !equivalent ? draft.context : null;
   const adviceKey = adviceFor ? JSON.stringify([adviceFor.revision, adviceFor.token, stagedNow, retries]) : '';
-  useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token, staged: stagedPlan }, setAdviceRead) : undefined, [adviceKey]);
+  useEffect(() => adviceFor && advise ? loadAdvice(advise, { revision: adviceFor.revision, token: adviceFor.token, staged: stagedPlan },
+    // What core's count leaves out holds for every staged plan of one decision.
+    (read) => setAdviceRead((last) => last?.uncounted && last.token === read.token && last.revision === read.revision ? { ...read, uncounted: true } : read)) : undefined, [adviceKey]);
   // Advice for exactly this decision and revision: pending (null), failed,
   // or core's. The last answer stays shown until the staged plan's arrives.
   const adviceNow = adviceAt(adviceRead, revision, asked?.token);
@@ -303,7 +305,7 @@ export function useLivePayment({
   // is due, else hold it disabled.
   const manualRoute = !payKey || !pilot || !advise || readNow === 'failed' || !asked?.cancel;
   const continuing = (!payer || !!plan.length) && !insufficient && !paid?.covered && !paid?.funding && !chooser &&
-    (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || plan.some(p => !p.mana.length))
+    (plan.length ? (answered || !advise) && (manualRoute || offeredAdvice?.advice.kind === 'none' || !!adviceRead?.uncounted || plan.some(p => !p.mana.length))
       : manualRoute);
   const finishing = !!alternative && !!explanation?.submit && !manual.length && !chooser;
   const proceed = finishing || continuing || !!alternative;
