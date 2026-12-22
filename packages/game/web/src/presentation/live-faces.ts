@@ -1,7 +1,7 @@
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
-import { departedToken, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleObject } from './live-printings.ts';
 
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
@@ -77,7 +77,7 @@ export function counters(object: VisibleObject): PlayBadge[] {
 function roomHalves(object: VisibleObject, printed: Printings): Printed['faces'] | undefined {
   const halves = printed.cards.get(object.copied_oracle_id ?? object.oracle_id)?.faces;
   return object.zone.zone === 'battlefield' && !object.face_down && object.characteristics?.subtypes?.includes('Room')
-    && halves?.length === 2 && halves.every((half) => half.type_line?.includes('Room')) ? halves : undefined;
+    && halves && isRoom(halves) ? halves : undefined;
 }
 
 /** A Room's doors, left then right, when core reports either locked: locked
@@ -179,7 +179,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     const doors = room.filter((f) => object.names?.includes(f.name));
     const text = doors.flatMap((f) => f.oracle_text ? [exceptedText(f.oracle_text, object.copy_exceptions)] : []).join('\n') || null;
     const manaCost = pair.face.manaCost === null ? null : doors.flatMap((f) => f.mana_cost ? [f.mana_cost] : []).join(' // ') || null;
-    return { ...pair, face: { ...pair.face, name: doors.map((f) => f.name).join(' // ') || 'Locked Room', manaCost, text } };
+    return { ...pair, face: { ...pair.face, name: doors.map((f) => f.name).join(' // ') || LOCKED_ROOM, manaCost, text } };
   }
   if (!face || !card) return { face: { name: active ?? object.token?.name ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy

@@ -4,6 +4,7 @@ use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
+const TIME_BOMB: &str = record!("29062094-594d-4557-9496-11a15d7e3bb0");
 const SLIP_OUT_THE_BACK: &str = record!("82506e51-3fe1-446f-83c9-69e67583cefc");
 const CLEVER_CONCEALMENT: &str = record!("42bb7ea9-f6e4-4551-8d93-3b1eae84b865");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
@@ -22,8 +23,8 @@ fn status(g: &Game, card: u32) -> Option<PhaseReturn> {
 fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
     for target in [3u32, 4] {
         let mut g = setup(
-            &[REALITY_RIPPLE],
-            "seed=46; 0H Reality Ripple; 0B Island*2; 1B Sol Ring; 1B Forest; libs Island*8",
+            &[REALITY_RIPPLE, TIME_BOMB],
+            "seed=46; 0H Reality Ripple; 0B Island*2; 1B Sol Ring; 1B Forest; 1B Time Bomb; libs Island*8",
         );
         let id = g.obj(target);
         exec(&mut g, &format!("play 0 t={target} pay=1,2 check"));
@@ -45,7 +46,23 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
         assert_eq!(view.zone, Zone::Battlefield);
         exec(&mut g, "pass");
         check(&g, &format!("can_mana {target}=n"));
-        exec(&mut g, "to_main 1; recover");
+        // CR 500.1, 502.1, 503.1a, 504.1: every seat reads the turn begin once, before
+        // its phase-in, its upkeep trigger and its draw.
+        for seat in g.capture_table_events(|g| exec(g, "to_main 1; recover")) {
+            use VisibleTableEvent::{Drawn, PhasedIn, Pushed, TurnBegan};
+            let told: Vec<_> = (seat.iter())
+                .filter_map(|e| match e {
+                    TurnBegan { player, number } => Some(format!("turn {number} of {}", player.0)),
+                    PhasedIn { .. } => Some("in".into()),
+                    Pushed { .. } => Some("pushed".into()),
+                    Drawn { .. } => Some("drawn".into()),
+                    _ => None,
+                })
+                .collect();
+            let number = g.state.rules.turn.number;
+            let began = format!("turn {number} of 1");
+            assert_eq!(told, [began.as_str(), "in", "pushed", "drawn"]);
+        }
         assert_eq!((status(&g, target), g.obj(target)), (None, id));
     }
 
