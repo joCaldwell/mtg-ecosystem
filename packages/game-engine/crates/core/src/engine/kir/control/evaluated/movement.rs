@@ -1156,7 +1156,7 @@ fn commit_moves(
                 rules_txn.link_exile_return(
                     source,
                     successor,
-                    actual.id.occurrence.clone(),
+                    Some(actual.id.occurrence.clone()),
                     matches!(to, Destination::ExileLinkedToSource { .. }),
                 );
             }
