@@ -99,7 +99,7 @@ fn load_player(
     player.counters = facts.counters.clone();
     player.counters.retain(|_, amount| some(amount));
     player.temptations = facts.ring_temptations.clone();
-    player.upkeeps = PAST_UPKEEPS;
+    player.steps = StepCounts::with_upkeeps(PAST_UPKEEPS);
     player.mana = facts.mana.clone();
     player.mana.retain(|_, amount| some(amount));
     if facts.citys_blessing {

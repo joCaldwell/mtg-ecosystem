@@ -288,7 +288,7 @@ pub(in crate::engine) fn validate_object_row(
                 || s.rules
                     .players
                     .get(object.controller.0 as usize)
-                    .is_none_or(|p| n > p.upkeeps)
+                    .is_none_or(|p| n > p.steps.upkeeps())
             {
                 return Err("invalid upkeep control history".into());
             }
@@ -458,14 +458,6 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         {
             return Err("snapshot has an impossible ability face".into());
         }
-    }
-    // CR 702.30a: a player has at most one upkeep per turn (object checks ran in the fused scan).
-    if s.rules
-        .players
-        .iter()
-        .any(|p| p.upkeeps > s.rules.turn.number)
-    {
-        return Err("invalid upkeep control history".into());
     }
     // CR 500.1, 500.8: the turn has each printed phase once and in order,
     // the current phase holds the current step, and only combat and main

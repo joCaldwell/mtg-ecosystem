@@ -3,12 +3,13 @@ use mtg_contracts::kir::TurnPart;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
-const CARDS: [&str; 5] = [
+const CARDS: [&str; 6] = [
     record!("72e56963-a9dd-44dc-a4d3-992b4d89dd28"), // Time Stretch
     record!("8d0adc5c-3fdd-4e22-b783-5651f8e57b65"), // Final Fortune
     record!("01591d42-4ef8-471d-beda-d31186bba6a6"), // Gerrard's Hourglass Pendant
     record!("fe2afa18-54d0-4595-af27-256398793a42"), // Ugin's Nexus
     record!("84d32e68-72b9-432d-a023-7bc6a26b8ad0"), // Shatter
+    record!("17a34f8d-a80f-4331-8be5-06cbb9d10d7b"), // Terramorph
 ];
 
 /// The seats of the turns shown to come, "+" after an extra one.
@@ -93,4 +94,18 @@ fn a_permanent_that_skips_extra_turns_gives_one_as_it_leaves() {
     );
     exec(&mut g, "play 0 t=3 check; chk zone 3=E");
     assert_eq!(turns(&mut g, 3), "1+ 1 2");
+}
+
+/// CR 603.7b, 702.88a: rebound waits for its controller's own next upkeep, whoever leaves before it.
+#[test]
+fn a_watch_for_a_players_next_step_outlasts_a_seat_that_empties() {
+    let mut g = setup(&CARDS, "0H Terramorph; 0B Forest*4; libs Forest*9");
+    exec(
+        &mut g,
+        "play 0 prio; choice; pickc 9; settle; next_turn; restore; concede 1; restore",
+    );
+    assert_eq!(turns(&mut g, 2), "2 3");
+    check(&g, "stack=0; zone 0=E");
+    assert_eq!(turns(&mut g, 1), "0");
+    check(&g, "step=Upkeep; stack=1");
 }

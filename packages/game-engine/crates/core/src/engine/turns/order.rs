@@ -32,10 +32,6 @@ impl TurnState {
             extra: None,
         }
     }
-    /// Step beginnings in strict game order: turn, phase of the turn, step.
-    pub fn position(&self) -> (u64, usize, TurnStep) {
-        (self.number, self.schedule.current(), self.step)
-    }
 }
 
 /// The turn one effect added, which "that turn" names.

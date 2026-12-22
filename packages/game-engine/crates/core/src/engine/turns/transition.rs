@@ -34,17 +34,11 @@ pub(in crate::engine) fn apply(
     } else {
         vec![]
     };
-    // CR 503.1a, 702.30a: count each player's upkeeps as they begin.
-    if next.step == TurnStep::Upkeep && next.step != txn.state.rules.turn.step {
-        txn.rules_mut().players[owner.0 as usize].upkeeps += 1;
-    }
     let previous =
         (*std::mem::replace(&mut txn.rules_mut().turn, Shared::new(next.clone()))).clone();
     let previous_owner = std::mem::replace(&mut txn.rules_mut().turn_owner, *owner);
     txn.rules_mut().active = txn.is_live(*owner).then_some(*owner);
-    if next.step != previous.step || !began.is_empty() {
-        expired_effects.extend(expire_at_step_start(txn, began));
-    }
+    expired_effects.extend(expire_at_step_start(txn, began));
     if let Some(events) = &mut txn.table_events {
         for part in skipped {
             events.push(publish::table_events::Beat::Skipped(part.player, part.what));
@@ -63,6 +57,9 @@ pub(in crate::engine) fn apply(
             ));
         }
     }
+    txn.rules_mut().players[usize::from(owner.0)]
+        .steps
+        .begin(next);
     let phased_in = if next.step == TurnStep::Untap {
         txn.phase_in_for_next_untap(began)?
     } else {
@@ -97,6 +94,7 @@ fn begin_turn(txn: &mut RulesTxn) {
     if !txn.state.rules.action_uses.is_empty() {
         txn.rules_mut().action_uses.clear();
     }
+    txn.start_named_turn_watches();
     txn.rules_mut().history.rotate(number);
     txn.retire_random_outcomes(number);
     txn.retire_votes(number);
@@ -137,8 +135,6 @@ fn expire_at_step_start(txn: &mut RulesTxn, began: &[PlayerId]) -> Vec<EffectId>
     if txn.state.rules.effects.is_empty() {
         return vec![];
     }
-    // CR 514.3a: another cleanup step does begin, but no bound names cleanup
-    // (`BeginningStep` has none), so a repeated cleanup never ends one here.
     let (turn, owner) = (txn.state.rules.turn.clone(), txn.state.rules.turn_owner);
     let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
     let expires = |effect: &ResolvedEffect| -> (bool, bool) {

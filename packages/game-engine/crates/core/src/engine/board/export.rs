@@ -308,7 +308,7 @@ impl Export<'_> {
             kept_mana,
             restricted_mana,
             // `ready` tells what it is compared with (CR 702.30a).
-            upkeeps: _,
+            steps: _,
             // The check before priority reads it (CR 704.5b).
             failed_draw: _,
             // Live, by the caller.

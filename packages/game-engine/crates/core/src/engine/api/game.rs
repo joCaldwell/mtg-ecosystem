@@ -239,7 +239,7 @@ impl RulesTxn {
                     .map(|p| Player {
                         temptations: Quantity::zero(),
                         counters: BTreeMap::new(),
-                        upkeeps: 0,
+                        steps: StepCounts::default(),
                         failed_draw: false,
                         life: prepared.config.initial_life(PlayerId(p)),
                         mana: BTreeMap::new(),

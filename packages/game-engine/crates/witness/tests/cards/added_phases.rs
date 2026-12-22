@@ -22,11 +22,11 @@ fn phases(g: &Game) -> Vec<(Phase, bool)> {
 }
 
 fn play(g: &mut Game, atks: &[u32], pays: &mut Vec<bool>, stop: impl Fn(&Game) -> bool) {
-    let mut seen = g.state.rules.turn.position();
+    let mut seen = g.state.rules.turn.clone();
     for _ in 0..400 {
         let d = Driver::request(g, 1);
-        if g.state.rules.turn.position() != seen {
-            seen = g.state.rules.turn.position();
+        if g.state.rules.turn != seen {
+            seen = g.state.rules.turn.clone();
             assert_restorable(g);
             assert_recoverable_pending(g);
         }

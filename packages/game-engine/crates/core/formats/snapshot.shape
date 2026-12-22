@@ -3347,7 +3347,7 @@ $.state.play_permission_uses[][].permission.static.source.card: number
 $.state.play_permission_uses[][].permission.static.source.incarnation: number
 $.state.players[] {counters,failed_draw,last_known,life,mana,status}
 $.state.players[] {failed_draw,last_known,life,mana,restricted_mana,status}
-$.state.players[] {failed_draw,last_known,life,mana,status,upkeeps}
+$.state.players[] {failed_draw,last_known,life,mana,status,steps}
 $.state.players[] {failed_draw,last_known,life,mana,status}
 $.state.players[].counters {energy}
 $.state.players[].counters.energy: string
@@ -3421,10 +3421,12 @@ $.state.players[].restricted_mana[].restriction.permit[].source[] {atom,kind}
 $.state.players[].restricted_mana[].restriction.permit[].source[].atom: string
 $.state.players[].restricted_mana[].restriction.permit[].source[].kind: string
 $.state.players[].status: string
-$.state.players[].upkeeps: number
+$.state.players[].steps[]: number
 $.state.priority: number
 $.state.resolution_triggers {}
-$.state.resolution_triggers{}[] {capture,controller,controller_upkeeps,creator_program,cursor,firing,first_batch,origin,phase,retired,source_key,step,turn,turn_owner}
+$.state.resolution_triggers{}[] {begun,capture,controller,creator_program,cursor,firing,first_batch,origin,retired,source_key,turn}
+$.state.resolution_triggers{}[] {capture,controller,creator_program,cursor,firing,first_batch,origin,retired,source_key,turn}
+$.state.resolution_triggers{}[].begun: number
 $.state.resolution_triggers{}[].capture {actual,target}
 $.state.resolution_triggers{}[].capture {event_objects}
 $.state.resolution_triggers{}[].capture {exiled}
@@ -3455,7 +3457,6 @@ $.state.resolution_triggers{}[].capture.watched {card,incarnation}
 $.state.resolution_triggers{}[].capture.watched.card: number
 $.state.resolution_triggers{}[].capture.watched.incarnation: number
 $.state.resolution_triggers{}[].controller: number
-$.state.resolution_triggers{}[].controller_upkeeps: number
 $.state.resolution_triggers{}[].creator_program {alternate,kind,mode}
 $.state.resolution_triggers{}[].creator_program {index,kind}
 $.state.resolution_triggers{}[].creator_program {kind,mode}
@@ -3503,13 +3504,10 @@ $.state.resolution_triggers{}[].origin.Card.zone {owner,zone}
 $.state.resolution_triggers{}[].origin.Card.zone {zone}
 $.state.resolution_triggers{}[].origin.Card.zone.owner: number
 $.state.resolution_triggers{}[].origin.Card.zone.zone: string
-$.state.resolution_triggers{}[].phase: number
 $.state.resolution_triggers{}[].retired: bool
 $.state.resolution_triggers{}[].source_key {card}
 $.state.resolution_triggers{}[].source_key.card: number
-$.state.resolution_triggers{}[].step: string
 $.state.resolution_triggers{}[].turn: number
-$.state.resolution_triggers{}[].turn_owner: number
 $.state.retained_auxiliary_charge: number
 $.state.revision: number
 $.state.rule_steps: number

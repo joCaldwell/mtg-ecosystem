@@ -436,7 +436,7 @@ $.projection.history[].fact.to.owner: number
 $.projection.history[].fact.to.zone: string
 $.projection.history[].player: number
 $.projection.history[].turn: number
-$.projection.players[] {mana,restricted_mana,upkeeps}
+$.projection.players[] {mana,restricted_mana,steps}
 $.projection.players[].mana {G}
 $.projection.players[].mana {}
 $.projection.players[].mana.G: string
@@ -449,5 +449,5 @@ $.projection.players[].restricted_mana[].restriction.permit[] {battlefield,purch
 $.projection.players[].restricted_mana[].restriction.permit[].battlefield: bool
 $.projection.players[].restricted_mana[].restriction.permit[].purchase: string
 $.projection.players[].restricted_mana[].restriction.permit[].source: []
-$.projection.players[].upkeeps: number
+$.projection.players[].steps[]: number
 $.projection.timestamp_count: number

@@ -648,7 +648,9 @@ impl Walk<'_, '_, '_> {
             }
             Bound::CardTypes => at_most(Quantity::from(Kind::CARD_TYPES.len() as i64)),
             Bound::Upkeeps => at_most(Quantity::from_u64(
-                txn.state.rules.players[self.ctx.you(txn)?.0 as usize].upkeeps,
+                txn.state.rules.players[self.ctx.you(txn)?.0 as usize]
+                    .steps
+                    .upkeeps(),
             )),
             Bound::Count => !value.is_negative(),
             Bound::Any => true,
@@ -1553,7 +1555,7 @@ impl Walk<'_, '_, '_> {
                     Ok(o) if o.zone == Zone::Battlefield => (o.controller, o.control_upkeeps),
                     _ => (read.last_known.controller, read.last_known.control_upkeeps),
                 };
-                let upkeeps = txn.state.rules.players[player.0 as usize].upkeeps;
+                let upkeeps = txn.state.rules.players[player.0 as usize].steps.upkeeps();
                 let Some(since) = since.filter(|_| holder == player) else {
                     return Ok(None);
                 };

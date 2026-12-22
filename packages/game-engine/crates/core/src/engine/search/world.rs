@@ -218,7 +218,7 @@ impl SampleBuildWork {
             p.life = row.life.clone();
             p.temptations = row.temptations.clone();
             p.counters = row.counters.clone();
-            p.upkeeps = history.upkeeps;
+            p.steps = history.steps;
             p.mana = history.mana.clone();
             p.kept_mana = history.kept_mana.clone();
             p.restricted_mana = history.restricted_mana.clone();
