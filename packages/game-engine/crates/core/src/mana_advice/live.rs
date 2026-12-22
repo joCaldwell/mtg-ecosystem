@@ -294,6 +294,7 @@ fn plan(
                 offer: None,
                 handle: &object.handle,
                 land: false,
+                creature: payer.creature,
                 taps: true,
                 sacrifices: false,
                 scoped: true,
@@ -362,6 +363,7 @@ fn plan(
         taps: tapped.clone(),
         chosen: vec![],
         careful: false,
+        by_class: false,
     };
     let start = planner.save();
     let Some(first) = attempt(&mut planner, payment, &offered, work)? else {
@@ -474,8 +476,10 @@ fn attempt(
     }))
 }
 
-/// The best plan among `first` and others that leave creatures out. One pass
-/// of the planner never goes back on a source, so whole plans are compared.
+/// The best plan among `first`, one that takes sources by creature class, and
+/// others that leave creatures out. One pass of the planner never goes back on
+/// a source, so whole plans are compared. The plan by class comes first: its
+/// work doesn't grow with the number of creatures to leave out.
 /// With no `first` that the viewer's life covers, the others are tried again
 /// without the options that cost life, and there may be no plan.
 /// Every other plan shares one more allowance of work; when that runs out,
@@ -495,9 +499,10 @@ fn spare(
         remaining: Some(MAX_STEPS),
     };
     planner.careful = true;
-    let mut without = |planner: &mut Planner<'_>, out: &BTreeSet<usize>| {
+    let mut without = |planner: &mut Planner<'_>, by_class, out: &BTreeSet<usize>| {
         work.charge(planner.used.len() + out.len())?;
         planner.restore(start.clone());
+        planner.by_class = by_class;
         for &index in out {
             planner.used[index] = true;
         }
@@ -508,12 +513,13 @@ fn spare(
     };
     let creatures = &offers.creatures;
     let other = |index: &usize| creatures[index] == CreaturePayer::Other;
-    let mut outs = vec![
-        creatures.keys().copied().collect::<BTreeSet<_>>(),
-        creatures.keys().copied().filter(other).collect(),
-        BTreeSet::new(),
+    let mut tries = vec![
+        (!creatures.is_empty(), BTreeSet::new()),
+        (false, creatures.keys().copied().collect()),
+        (false, creatures.keys().copied().filter(other).collect()),
+        (false, BTreeSet::new()),
     ];
-    outs.dedup();
+    tries.dedup();
     let mut left_out = BTreeSet::new();
     let passes: &[bool] = if best.is_some() {
         &[true]
@@ -530,8 +536,8 @@ fn spare(
             // This moves the indexes in `chosen`, so `start` must hold none.
             planner.sources.retain(free);
         }
-        for out in &outs {
-            let Some(found) = without(&mut planner, out) else {
+        for (by_class, out) in &tries {
+            let Some(found) = without(&mut planner, *by_class, out) else {
                 return best;
             };
             let better = |found: &Found| best.as_ref().is_none_or(|best| found.score < best.score);
@@ -549,7 +555,7 @@ fn spare(
             tried.insert(next);
             let mut out = left_out.clone();
             out.insert(next);
-            let Some(found) = without(&mut planner, &out) else {
+            let Some(found) = without(&mut planner, false, &out) else {
                 return best;
             };
             if let Some(found) = found.filter(|found| found.score <= score) {
@@ -949,6 +955,7 @@ fn source<'a>(
                     offer: Some((option, output)),
                     handle: &object.handle,
                     land,
+                    creature: offer.creature,
                     taps: true,
                     sacrifices,
                     scoped: offered.restricted,
