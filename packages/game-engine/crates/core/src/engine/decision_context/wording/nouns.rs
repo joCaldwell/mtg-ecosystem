@@ -45,6 +45,19 @@ impl Noun {
         format!("{number} {other}{}", self.many)
     }
 
+    /// "3 lands", "up to 3 other lands", "up to one land", "1 to 3 lands".
+    pub(super) fn between(&self, min: u32, max: u32) -> String {
+        match min {
+            _ if min == max => self.counted(Some(max), false),
+            0 if max == 1 => {
+                let other = if self.another { "other " } else { "" };
+                format!("up to one {other}{}", self.one)
+            }
+            0 => format!("up to {}", self.counted(Some(max), false)),
+            _ => format!("{min} to {}", self.counted(Some(max), false)),
+        }
+    }
+
     /// A matching set without a count ("other creatures you control").
     pub(super) fn plural(self) -> String {
         if self.another {
