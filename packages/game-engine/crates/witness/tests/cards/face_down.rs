@@ -455,7 +455,10 @@ fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
         ["Lightning Bolt", "Unsummon"],
         "play 0 pay=1..=6; chk exile=4; recover",
     );
-    exec(&mut g, "land 8; req; chk zone 8=B; cast 9; req; chk stack=1; recover");
+    exec(
+        &mut g,
+        "land 8; req; chk zone 8=B; cast 9; req; chk stack=1; recover",
+    );
     reject_forged(&g, |s| s["stack"][0]["x"] = "3".into(), "announces no X");
     exec(&mut g, "settle; chk zone 7=G0; chk zone 9=G1; chk exile=2");
 }
