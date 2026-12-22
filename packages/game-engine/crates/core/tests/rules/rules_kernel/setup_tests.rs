@@ -74,16 +74,7 @@ fn full_mulligan_puts_ordered_bottoms_under_the_library_and_ends_setup() {
             }
         }
     }
-    while g.req().reason == Reason::OpeningHandAction {
-        let r = g.req();
-        g.reply(
-            &r,
-            Answer::Pick {
-                picks: vec![vec![]],
-            },
-        );
-    }
-    assert!(g.req().reason == Reason::Priority);
+    g.pass_until(|_, d| d.reason == Reason::Priority);
     assert!(g.state.rules.match_state.as_ref().unwrap().setup.is_none());
     assert!(
         (0..4).all(|s| g.hand_cards(s).is_empty() && g.state.rules.libraries[&p(s)].len() == 99)
@@ -119,4 +110,19 @@ fn setup_atomic_events_reject_wrong_phase_and_rehashed_rng_queue_order_forgeries
         |r| r["state"]["match_state"]["setup"]["players"][0]["mulligans_taken"] = 1.into(),
     ];
     reject_forged_json(&g, &muts);
+}
+
+#[test]
+fn the_round_goes_up_as_the_turn_passes_the_first_players_empty_place() {
+    let mut g = Game::new(prepared());
+    for (number, round) in (1..).zip([1, 1, 1, 1, 2, 2, 2, 3]) {
+        g.pass_until(|g, d| d.reason == Reason::Priority && g.turn().number == number);
+        let rounds = [0, 1, 2, 3].map(|seat| g.observe_seat(seat).view.turn.round);
+        assert_eq!(rounds, [round; 4], "turn {number}");
+        match number {
+            2 => g.concede(p(2)).unwrap(),
+            4 => g.checked_recoverable(),
+            _ => {}
+        }
+    }
 }

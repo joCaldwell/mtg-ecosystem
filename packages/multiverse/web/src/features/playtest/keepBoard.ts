@@ -51,7 +51,7 @@ export interface KeptGame {
   session: Session;
   started: BoardStart;
   kept: BoardExport;
-  /** The live game's round, which counts on from the turn it began on; null when its log can't say. */
+  /** The live game's round, which counts on from the turn it began on; null when it isn't known. */
   round: number | null;
   /** Cards the playtest doesn't know, by oracle id (`keepNeeds`). */
   cards: Readonly<Record<string, TableCard>>;
@@ -390,8 +390,8 @@ function turnsKnown(started: BoardStart, board: Board): boolean {
   const live = started.seats.flatMap((_, at) => playingAt(started, at) ? [at] : []);
   return live.every((at) => playingAt(board, at)) && live[(live.indexOf(started.active) + board.turn - started.turn) % live.length] === board.active;
 }
-/** Your turn count by the turns taken since the game began, for a log that
- * can't number its rounds. */
+/** Your turn count by the turns taken since the game began, for a round
+ * that isn't known. */
 function turnsPlayed(started: BoardStart, active: number, engineTurn: number): number {
   const live = started.seats.flatMap((_, at) => playingAt(started, at) ? [at] : []);
   const begun = Math.floor((started.turn - 1) / 4) + 1, passed = live.indexOf(started.active) + engineTurn - started.turn;

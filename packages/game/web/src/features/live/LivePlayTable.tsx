@@ -441,7 +441,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
 
   return <div ref={scope} className={styles.live}>
-    <LiveBar turn={view.turn.number} round={log.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
+    <LiveBar turn={view.turn.number} round={view.setup || view.players.length < 2 ? null : view.turn.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
       owner={bar.ownerLabel}
       firstStrike={bar.firstStrike} combats={bar.combats} combatToCome={bar.combatToCome} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
       rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}

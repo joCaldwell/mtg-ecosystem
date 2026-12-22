@@ -181,9 +181,10 @@ $.data.task.builder.view.stack[].targets[] {announced,current,legal}
 $.data.task.builder.view.stack[].targets[].announced: string
 $.data.task.builder.view.stack[].targets[].current: string
 $.data.task.builder.view.stack[].targets[].legal: bool
-$.data.task.builder.view.turn {lands_played,number,schedule,step}
+$.data.task.builder.view.turn {lands_played,number,round,schedule,step}
 $.data.task.builder.view.turn.lands_played: number
 $.data.task.builder.view.turn.number: number
+$.data.task.builder.view.turn.round: number
 $.data.task.builder.view.turn.schedule {begun,to_come}
 $.data.task.builder.view.turn.schedule.begun[] {added,phase}
 $.data.task.builder.view.turn.schedule.begun[].added: bool
@@ -262,9 +263,10 @@ $.data.task.observation.view.players[].player: number
 $.data.task.observation.view.players[].status: string
 $.data.task.observation.view.priority: number
 $.data.task.observation.view.stack: []
-$.data.task.observation.view.turn {lands_played,number,schedule,step}
+$.data.task.observation.view.turn {lands_played,number,round,schedule,step}
 $.data.task.observation.view.turn.lands_played: number
 $.data.task.observation.view.turn.number: number
+$.data.task.observation.view.turn.round: number
 $.data.task.observation.view.turn.schedule {begun,to_come}
 $.data.task.observation.view.turn.schedule.begun[] {added,phase}
 $.data.task.observation.view.turn.schedule.begun[].added: bool

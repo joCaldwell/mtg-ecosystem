@@ -218,6 +218,8 @@ impl Export<'_> {
         } = &**cold;
         let TurnState {
             number,
+            // Not kept: a loaded board counts its round from `number`.
+            round: _,
             step,
             lands_played,
             schedule,

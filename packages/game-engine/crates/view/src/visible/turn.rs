@@ -152,6 +152,10 @@ impl TurnStep {
 #[serde(deny_unknown_fields)]
 pub struct TurnState {
     pub number: u64,
+    /// The pass around the table this turn is in, from 1. A pass starts at the
+    /// match's first player and keeps the original seating, players who left
+    /// included. A table word, not a rules term: no rule may read it.
+    pub round: u64,
     pub step: TurnStep,
     pub lands_played: u32,
     pub schedule: PhaseSchedule,
@@ -159,9 +163,10 @@ pub struct TurnState {
 
 impl TurnState {
     /// A turn at `step` that has had only its printed phases.
-    pub fn new(number: u64, step: TurnStep) -> Self {
+    pub fn new(number: u64, round: u64, step: TurnStep) -> Self {
         Self {
             number,
+            round,
             step,
             lands_played: 0,
             schedule: PhaseSchedule::printed_through(step),
