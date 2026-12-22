@@ -718,3 +718,54 @@ fn mana_hints_match_the_payment_that_follows() {
         assert_recoverable((&g).into());
     }
 }
+
+/// CR 609.4b, 106.1b: while mana is made and while it is spent, the payment
+/// names the symbols owed and whether mana of any color or any type pays them.
+#[test]
+fn both_payment_steps_say_which_mana_may_pay() {
+    use mtg_contracts::kir::SpendAs::{AnyColor, AnyType};
+    let cards = [
+        record!("6807167a-e290-4259-940e-3cbbfa75d0a1"),
+        record!("287aae84-b098-456e-b9cb-8eac51c36360"),
+    ];
+    for (board, steps, lands, spend) in [
+        (
+            "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; 0B Mountain*2",
+            "to Main; cast 0",
+            [2, 3],
+            AnyColor,
+        ),
+        (
+            "1L Grizzly Bears; 0H Lidless Gaze; 0B Mountain*5; 0B Swamp",
+            "play 1 pay=4..=7; cast 0",
+            [2, 3],
+            AnyType,
+        ),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}; libs Island*6"));
+        exec(&mut g, steps);
+        let owed = ManaCost {
+            generic: 1.into(),
+            colored: vec![Color::G],
+        };
+        let any = Some(AnyMana { owed, spend });
+        let mut view = read(&mut g, 0);
+        for land in lands {
+            let land = g.handle_for(PlayerId(0), g.obj(land)).unwrap();
+            let d = view.decision.as_ref().unwrap();
+            assert!(matches!(&d.shape, Shape::Pay { any_mana, .. } if *any_mana == any));
+            let pay = PayAnswer::activate(source_index(d, &land).unwrap());
+            answer(&mut g, &view, Answer::Pay { pay });
+            view = read(&mut g, 0);
+        }
+        let undo_on_failure = false;
+        let pay = Finish { undo_on_failure };
+        answer(&mut g, &view, Answer::Pay { pay });
+        let shape = read(&mut g, 0).decision.unwrap().shape;
+        assert!(
+            matches!(&shape, Shape::Pay { any_mana, step: PayStep::Spend { .. }, .. } if *any_mana == any),
+            "{shape:?}"
+        );
+        assert_recoverable((&g).into());
+    }
+}

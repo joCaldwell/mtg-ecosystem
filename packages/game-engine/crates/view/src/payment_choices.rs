@@ -1,4 +1,4 @@
-use crate::{PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayer, TapPick, TapSymbol};
+use crate::{AnyMana, PayStep, Shape, Slot, SlotRole, Space, TapPay, TapPayer, TapPick, TapSymbol};
 use mtg_contracts::{Color, ManaCost, Quantity};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,7 +68,7 @@ fn before_taps(cost: &ManaCost, tapped: &[TapPick]) -> Result<ManaCost, String> 
     Ok(due)
 }
 
-/// The pool, and under `tap_cost` (CR 609.4b) the only colors that mana of
+/// The pool, and under `any_mana` (CR 609.4b) the only colors that mana of
 /// that color must still pay.
 type Funds<'a> = (&'a BTreeMap<Color, Quantity>, Option<&'a [Color]>);
 
@@ -177,7 +177,7 @@ impl<S: Space> Shape<S> {
     pub fn funding_taps(&self) -> Option<Vec<TapPick>> {
         let Self::Pay {
             cost,
-            tap_cost,
+            any_mana,
             pool,
             step: PayStep::Produce {
                 tap_payers, tapped, ..
@@ -191,9 +191,9 @@ impl<S: Space> Shape<S> {
             .iter()
             .filter(|p| !tapped.iter().any(|t| t.candidate == p.candidate))
             .collect();
-        let strict = tap_cost.as_ref().map(|_| cost.colored.as_slice());
+        let strict = any_mana.as_ref().map(|_| cost.colored.as_slice());
         let payment = tap_coverage(
-            tap_cost.as_ref().unwrap_or(cost),
+            any_mana.as_ref().map_or(cost, |any| &any.owed),
             &available,
             Some((&pool.available(), strict)),
         )?;
@@ -205,11 +205,11 @@ impl<S: Space> Shape<S> {
         (picks.len() > tapped.len()).then_some(picks)
     }
 
-    /// CR 609.4b, 702.51a: with `tap_cost`, the most further taps that fit it
+    /// CR 609.4b, 702.51a: with `any_mana`, the most further taps that fit it
     /// together. Each then takes one generic off `cost`, whatever it pays.
     pub fn joint_taps(&self) -> Option<Vec<TapPick>> {
         let Self::Pay {
-            tap_cost: Some(owed),
+            any_mana: Some(AnyMana { owed, .. }),
             step: PayStep::Produce {
                 tap_payers, tapped, ..
             },
@@ -245,7 +245,7 @@ impl<S: Space> Shape<S> {
     pub fn assign_taps(&self, picks: &[TapPick]) -> Result<Vec<TapPay>, String> {
         let Self::Pay {
             cost,
-            tap_cost,
+            any_mana,
             pool,
             step: PayStep::Produce {
                 tap_payers, tapped, ..
@@ -258,7 +258,7 @@ impl<S: Space> Shape<S> {
         if tap_payers.is_empty() {
             return Err("tap payment not offered".into());
         }
-        let mut due = before_taps(tap_cost.as_ref().unwrap_or(cost), tapped)?;
+        let mut due = before_taps(any_mana.as_ref().map_or(cost, |any| &any.owed), tapped)?;
         let mut available: BTreeMap<_, _> = tap_payers.iter().map(|p| (p.candidate, p)).collect();
         let mut open = vec![];
         for pick in picks {
@@ -275,7 +275,7 @@ impl<S: Space> Shape<S> {
             }
         }
         let mana = pool.available();
-        let strict = tap_cost.as_ref().map(|_| cost.colored.as_slice());
+        let strict = any_mana.as_ref().map(|_| cost.colored.as_slice());
         let funds = Some((&mana, strict));
         let mandatory = open.len();
         // Prefer finishing with the chosen payers and pool alone. For a

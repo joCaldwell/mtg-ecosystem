@@ -1,7 +1,7 @@
 //! The public legality contract. Every index refers to this decision's ordered
 //! candidate table, except for slot and bucket references within joint rules.
 use crate::{RestrictedSpend, TapPayKind, VisibleRestrictedMana};
-use mtg_contracts::{Color, ManaCost, Quantity};
+use mtg_contracts::{Color, ManaCost, Quantity, kir::SpendAs};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,17 +49,28 @@ pub enum Shape<S: Space = Viewer> {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<PaymentAnchor<S>>,
         cost: ManaCost,
-        /// CR 609.4b: the symbols `tap_payers` still pay, when mana may be
-        /// spent as though of another kind and `cost` counts them as generic.
-        /// Each tap then takes one generic off `cost`.
+        /// CR 609.4b, 118.14: set in both steps when mana of another kind may
+        /// pay symbols this spell owes. `cost` counts those as generic.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        tap_cost: Option<ManaCost>,
+        any_mana: Option<AnyMana>,
         /// Life still due when this payment completes (CR 119.4, 601.2h).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         life: Option<Quantity>,
         pool: ManaPool,
         step: PayStep,
     },
+}
+
+/// The symbols a spell owes and which mana may pay them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnyMana {
+    /// What is left after delve and taps. `tap_payers` pay these symbols, and
+    /// each tap takes one generic off the payment's `cost`.
+    pub owed: ManaCost,
+    /// CR 106.1b: under any color, {C} still needs colorless mana and stays in
+    /// `cost`; under any type it doesn't.
+    pub spend: SpendAs,
 }
 
 /// The one thing a mana payment belongs to, so advice and auto-pay apply
@@ -117,14 +128,14 @@ impl<S: Space> Shape<S> {
             Self::Pay {
                 anchor,
                 cost,
-                tap_cost,
+                any_mana,
                 life,
                 pool,
                 step,
             } => Shape::Pay {
                 anchor: anchor.map(f).transpose()?,
                 cost,
-                tap_cost,
+                any_mana,
                 life,
                 pool,
                 step,
