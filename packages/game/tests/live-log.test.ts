@@ -631,6 +631,12 @@ test('prevented combat hits fold into one line holding each hit', () => {
   const fog = lines(observeLog(null, 'match', [a!, { ...b!, events: [by('combat'), stop('x'), stop('w')] }]));
   assert.deepEqual([fog.length, fog.filter((l) => l.startsWith('  ')).length], [3, 2]);
 });
+test('mana a trigger added for another player reads under its source\'s controller; a resolution\'s reads on its line', () => {
+  const [a, b] = steps(...[0, 1].map(() => view({ objects: [card('x', 'relic', field)], stack: [spell('s', 1, { handle: 'k' })] })));
+  const added = (player: number, controller: number, mana: object[], named: object) => ({ kind: 'mana_added', player, controller, mana, ...named }) as Event;
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [added(1, 0, [{ color: 'G', amount: '1' }], { source: 'x', oracle_id: 'relic' }), added(1, 1, [{ color: 'U', amount: '2' }], {})] }])),
+    ['You: [Relic] added {G} for Seat 2', 'Seat 2: An ability added {U}{U}']);
+});
 test('a creature growing a counter at a time folds whatever its size; another copy of it keeps its own line', () => {
   const size = (n: number) => ({ token: { creator_oracle_id: 'relic', name: 'Gem', keywords: [] }, characteristics: { kind: 'creature', power: n, toughness: n } }) as unknown as Partial<VisibleObject>;
   const views = [1, 2, 3, 4, 5].map((n) => view({ objects: [card('t', '', field, 0, size(Math.min(n, 4))), card('u', '', field, 0, size(n < 5 ? 3 : 4))] }));
