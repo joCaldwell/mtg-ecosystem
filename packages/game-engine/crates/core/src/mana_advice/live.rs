@@ -23,8 +23,8 @@ use mtg_contracts::{
 use mtg_view::{
     Action, Answer, Candidate, CreaturePayer, Decision, MadeMana, ManaEffect, ManaOption,
     ManaSource, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView,
-    Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind, VisibleObject,
-    VisibleStackEntry, Zone,
+    PlayerId, Reason, Shape, TapPick, TapSymbol, Viewer, VisibleAbility, VisibleEffectKind,
+    VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -244,7 +244,7 @@ fn count_made(catalog: &Catalog, observation: &Observation, work: &mut Work) -> 
         }
     }
     if !counted.is_empty()
-        && !stable_production(catalog, view, &taps_for_mana.leaving(&offers), false, work)?
+        && !stable_production(&taps_for_mana, &taps_for_mana.leaving(&offers), false, work)?
     {
         return None;
     }
@@ -394,7 +394,7 @@ fn plan(
         return Some(None);
     }
     // Production that taps can change is no steadier once counters move.
-    if !stable_production(catalog, view, &leaving, counters, work)? {
+    if !stable_production(&taps_for_mana, &leaving, counters, work)? {
         return None;
     }
     let mut scoped_mana = BTreeMap::<Color, Quantity>::new();
@@ -947,23 +947,8 @@ fn source<'a>(
     let stable_after_counters = stable_after_departure && stable(true);
     // CR 605.3b, 608.2h: an offer names the mana counted now.
     work.charge(departing.len() * printed.map_or(0, <[_]>::len))?;
-    let may_leave = |filter: Option<&Pred>| {
-        (departing.iter())
-            .filter(|departing| departing.handle != object.handle)
-            .any(|departing| match filter {
-                Some(filter) => {
-                    query::matches_zone_pred(
-                        &query::in_view(view, departing),
-                        view.viewer,
-                        &ZoneExpr::Battlefield,
-                        filter,
-                    ) != query::Tri::No
-                }
-                None => (departing.characteristics.as_ref()).is_none_or(|c| {
-                    c.devotion_symbols(&[Color::W, Color::U, Color::B, Color::R, Color::G]) > 0
-                }),
-            })
-    };
+    let may_leave =
+        |filter: Option<&Pred>| taps_for_mana.may_leave(filter, view.viewer, Some(object));
     let counts_departing = printed.is_some_and(|abilities| {
         !(abilities.iter()).all(|ability| {
             ability.condition.is_some() || departure_stable(ability, false, &may_leave)
@@ -1159,6 +1144,31 @@ impl<'a> ManaTaps<'a> {
                 (&object.handle.0, leaves)
             })
             .collect()
+    }
+
+    /// Whether a departing object other than `except` may match `filter` on
+    /// the battlefield, read for `you`; for `None`, may count for devotion.
+    fn may_leave(
+        &self,
+        filter: Option<&Pred>,
+        you: PlayerId,
+        except: Option<&VisibleObject>,
+    ) -> bool {
+        (self.departing.iter())
+            .filter(|departing| except.is_none_or(|object| departing.handle != object.handle))
+            .any(|departing| match filter {
+                Some(filter) => {
+                    query::matches_zone_pred(
+                        &query::in_view(self.view, departing),
+                        you,
+                        &ZoneExpr::Battlefield,
+                        filter,
+                    ) != query::Tri::No
+                }
+                None => (departing.characteristics.as_ref()).is_none_or(|c| {
+                    c.devotion_symbols(&[Color::W, Color::U, Color::B, Color::R, Color::G]) > 0
+                }),
+            })
     }
 
     /// CR 106.12: only an ability with {T} in its cost taps for mana, and an
@@ -1385,12 +1395,12 @@ fn emblem_rows<'a>(
 
 /// `offered` holds each offered source and whether an option sacrifices it.
 fn stable_production(
-    catalog: &Catalog,
-    view: &PermittedView,
+    taps_for_mana: &ManaTaps<'_>,
     offered: &BTreeMap<&String, bool>,
     counters: bool,
     work: &mut Work,
 ) -> Option<bool> {
+    let ManaTaps { catalog, view, .. } = *taps_for_mana;
     let emblems = emblem_rows(catalog, view, work)?;
     let mut board = board_reads(catalog, view, &emblems, work)?;
     // CR 122.1: a counter may be a source's cost.
@@ -1402,7 +1412,7 @@ fn stable_production(
             && (object.characteristics.as_ref()).is_none_or(|c| c.has_type(CardKind::Creature))
     });
     for rows in &emblems {
-        if rows_interfere(rows, None, Holder::Stays, board, work)? {
+        if rows_interfere(taps_for_mana, rows, None, Holder::Stays, board, work)? {
             return Some(false);
         }
     }
@@ -1420,7 +1430,7 @@ fn stable_production(
                 None => Holder::Stays,
             };
             for rows in object_rows(catalog, object)?.possible() {
-                if rows_interfere(&rows, Some(&object.zone), holder, board, work)? {
+                if rows_interfere(taps_for_mana, &rows, Some(object), holder, board, work)? {
                     return Some(false);
                 }
             }
@@ -1442,22 +1452,36 @@ fn stable_production(
 }
 
 /// Whether an ability of one holder can change production mid-payment. An
-/// emblem, whose every ability functions (CR 114.4), has no `zone`. What a
-/// permanent does as another is tapped for mana is [`ManaTaps`]' to judge.
+/// emblem, whose every ability functions (CR 114.4), is no `object`, and any
+/// permanent its condition reads may leave. What a permanent does as another
+/// is tapped for mana is [`ManaTaps`]' to judge.
 fn rows_interfere(
+    taps_for_mana: &ManaTaps<'_>,
     rows: &AbilityRows<'_>,
-    zone: Option<&Zone>,
+    object: Option<&VisibleObject>,
     holder: Holder,
     board: BoardReads,
     work: &mut Work,
 ) -> Option<bool> {
+    let zone = object.map(|object| &object.zone);
     let functions = |functioning| zone.is_none_or(|zone| functions_in(functioning, zone));
     let permanent = zone == Some(&Zone::Battlefield);
+    let may_leave = |filter: &Pred| {
+        object.is_none_or(|o| taps_for_mana.may_leave(Some(filter), o.controller, None))
+    };
     for ability in rows.statics {
         work.charge(1)?;
+        if let StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. } =
+            &ability.effect
+            && condition.is_some()
+        {
+            work.charge(taps_for_mana.departing.len())?;
+        }
         if functions(ability.functioning_zone)
             && !(permanent && mana_factor(&ability.effect).is_some())
-            && static_interference(&ability.effect, holder, board, |steps| work.charge(steps))?
+            && static_interference(&ability.effect, holder, board, may_leave, |steps| {
+                work.charge(steps)
+            })?
         {
             return Some(true);
         }
