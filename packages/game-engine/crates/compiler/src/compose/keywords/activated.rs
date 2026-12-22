@@ -474,10 +474,13 @@ pub(in crate::compose) fn scavenge(
         object: Ref::Source,
         stat: kir::Stat::Power,
     };
-    Ok(exile_this(
-        keyword_mana(keyword, "Scavenge", text)?,
-        counters_on_target(SpellTiming::MainPhase, power, block),
-    ))
+    Ok(ActivatedAbility {
+        name: Some("Scavenge".into()),
+        ..exile_this(
+            keyword_mana(keyword, "Scavenge", text)?,
+            counters_on_target(SpellTiming::MainPhase, power, block),
+        )
+    })
 }
 
 /// "[Cost], Exile this card from your graveyard: [program]" (CR 702.97a,
