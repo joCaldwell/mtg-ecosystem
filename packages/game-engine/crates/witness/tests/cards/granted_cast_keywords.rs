@@ -188,13 +188,13 @@ fn granted_convoke_and_improvise_offer_pay_and_spend() {
         let payer = tap_payers.iter().find(|p| Some(p.candidate) == at);
         payer.map(|p| p.pays.iter().map(|p| (p.via, p.symbol)).collect::<Vec<_>>())
     };
-    use {TapPayKind::*, TapSymbol::Generic};
+    use {CostPart::Generic, TapPayKind::*};
     assert_eq!(pays(1), Some(vec![(Improvise, Generic)]));
     assert_eq!(pays(6), None);
     assert_eq!(
         pays(7),
         Some(vec![
-            (Convoke, TapSymbol::Color(Color::W)),
+            (Convoke, CostPart::Color(Color::W)),
             (Convoke, Generic)
         ])
     );

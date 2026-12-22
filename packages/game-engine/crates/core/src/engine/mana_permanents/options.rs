@@ -1,8 +1,11 @@
 //! CR 605.3a, 106.6, 734.1: a mana source's abilities as one payment offer
 //! describes them, read from each ability's costs, production and riders.
 use super::*;
+use crate::engine::effects::display::format_restricted_mana;
 use crate::engine::payments::ManaUse;
+use crate::engine::triggers::mana_origin;
 use mtg_contracts::kir::{DamageHit, DamageTo};
+use mtg_contracts::mana_spend::{ManaUnitRule, RestrictedMana};
 use mtg_view::{ManaEffect, ManaOption};
 
 /// Most outputs one option lists, and most mana in one output; past either
@@ -131,6 +134,7 @@ fn mana_option(
                 outputs: vec![vec![color]],
                 restricted: false,
                 eligible: false,
+                buckets: Default::default(),
                 cost: None,
                 hybrid: vec![],
                 effects: vec![],
@@ -189,10 +193,16 @@ fn mana_option(
         effects.push(rider_effect(rider));
     }
     effects.dedup();
+    let outputs = txn.mana_outputs(player, source, &ability)?;
+    let eligible = spend_eligible(txn, source, &ability, use_on)?;
     Ok(ManaOption {
-        outputs: txn.mana_outputs(player, source, &ability)?,
+        buckets: match &ability.spend_restriction {
+            Some(rule) if eligible => bucket_keys(txn, player, source, rule, &outputs)?,
+            _ => Default::default(),
+        },
+        outputs,
         restricted: ability.spend_restriction.is_some(),
-        eligible: spend_eligible(txn, source, &ability, use_on)?,
+        eligible,
         cost: txn.mana_ability_quote(player, source, &ability)?,
         hybrid: ability.hybrid_mana.clone(),
         // CR 734.1: what `keeps_payment` keeps whole.
@@ -288,6 +298,33 @@ pub(in crate::engine) fn rider_effect(node: &Node) -> ManaEffect {
         },
         _ => ManaEffect::Other,
     }
+}
+
+/// By color, the key the pool will show for the mana `rule` binds as `source`
+/// makes it (CR 106.6, 603.7e).
+fn bucket_keys(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    rule: &ManaUnitRule,
+    outputs: &[Vec<Color>],
+) -> Result<BTreeMap<Color, String>, String> {
+    let colors: BTreeSet<Color> = outputs.iter().flatten().copied().collect();
+    if colors.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let restriction = bound_spend_rule(txn, source, rule)?.bind_origin(mana_origin(source));
+    let mut unit = RestrictedMana {
+        restriction,
+        color: Color::C,
+        amount: 1.into(),
+    };
+    Ok((colors.into_iter())
+        .map(|color| {
+            unit.color = color;
+            (color, format_restricted_mana(&unit, player, player).key)
+        })
+        .collect())
 }
 
 /// Whether `use_on` may spend the restricted mana `ability` adds (CR 106.6);

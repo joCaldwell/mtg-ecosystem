@@ -20,8 +20,8 @@ fn short(
     for (_, pays) in &taps {
         let colors: Vec<_> = (pays.iter())
             .filter_map(|pay| match pay.symbol {
-                TapSymbol::Color(color) => Some(color),
-                TapSymbol::Generic => None,
+                CostPart::Color(color) => Some(color),
+                CostPart::Generic => None,
             })
             .collect();
         available.add(Bound::tap(&colors))?;

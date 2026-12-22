@@ -5,7 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{HistoryZone, Pred, SpellRuleGift, StaticRule, TapKeyword};
-use mtg_view::{TapPay, TapSymbol};
+use mtg_view::{CostPart, TapPay};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::engine) struct TapKeywords {
@@ -168,18 +168,18 @@ pub(in crate::engine) fn tap_candidates_for(
                     .filter(|&&c| c != Color::C)
                     .map(|&c| TapPay {
                         via,
-                        symbol: TapSymbol::Color(c),
+                        symbol: CostPart::Color(c),
                     }),
             );
             pays.push(TapPay {
                 via,
-                symbol: TapSymbol::Generic,
+                symbol: CostPart::Generic,
             });
         }
         if keywords.improvise && characteristics.has_type(CardKind::Artifact) {
             pays.push(TapPay {
                 via: mtg_view::TapPayKind::Improvise,
-                symbol: TapSymbol::Generic,
+                symbol: CostPart::Generic,
             });
         }
         if !pays.is_empty() {
