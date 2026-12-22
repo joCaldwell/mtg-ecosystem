@@ -104,8 +104,11 @@ impl DeclarationPayment {
     }
 
     pub(super) fn payable(&self, txn: &RulesTxn) -> Result<bool, String> {
-        Ok(options::exertable(txn, self)
-            && txn.can_pay_for(self.player, &self.due(), DECLARATION_USE)?
+        Ok(options::exertable(txn, self) && self.affordable(txn)?)
+    }
+
+    fn affordable(&self, txn: &RulesTxn) -> Result<bool, String> {
+        Ok(txn.can_pay_for(self.player, &self.due(), DECLARATION_USE)?
             && txn.can_pay_life(self.player, &self.life())?)
     }
 
@@ -749,7 +752,8 @@ fn declaration_payment_step(
             let restricted = txn.resolve_restricted_spend(player, DECLARATION_USE, restricted)?;
             let cost = payment.due();
             let life = payment.life();
-            if !txn.can_pay_life(player, &life)? {
+            // CR 800.4a: an exerted creature may have left with its owner.
+            if !payment.payable(txn)? {
                 return txn.abandon_declaration_payment(&payment, true);
             }
             txn.validate_spending(player, &cost, DECLARATION_USE, unrestricted, &restricted)?;
@@ -797,7 +801,7 @@ fn validate_declaration_payment(
         || symbols.len() > ManaCost::MAX_REPEATED_COLORED
         || !symbols.iter().all(ColorHybridSymbol::is_phyrexian)
         || payment.receipts.iter().any(|r| r.player != payment.player)
-        || (payment.stage == Stage::Spend && !payment.payable(txn)?)
+        || (payment.stage == Stage::Spend && !payment.affordable(txn)?)
     {
         return Err("declaration payment invariant".into());
     }

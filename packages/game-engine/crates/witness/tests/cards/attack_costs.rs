@@ -194,3 +194,22 @@ fn exerting_attackers() {
         ),
     ]);
 }
+
+/// CR 800.4a: the exerted creature leaves with its owner as the mana is
+/// allocated, so the cost can't be paid and the declaration starts over.
+#[test]
+fn an_exerted_creature_leaves_during_payment() {
+    let mut g = setup(
+        &[HOODED_BRAWLER, PROPAGANDA],
+        "any; 1>0B Hooded Brawler; 0B Plains*2; 2B Propaganda; libs Island*8",
+    );
+    exec(&mut g, "atk 0->2; pickc 0; mana 1; mana 2");
+    let pay = PayAnswer::Finish {
+        undo_on_failure: true,
+    };
+    let d = g.req();
+    g.reply(&d, Answer::Pay { pay });
+    exec(&mut g, "req; concede 1; recover");
+    g.complete_test_mana();
+    exec(&mut g, "req; chk reason=Attackers; chk tap 1=n");
+}
