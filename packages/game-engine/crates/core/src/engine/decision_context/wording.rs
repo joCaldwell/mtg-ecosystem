@@ -584,6 +584,14 @@ pub(super) fn describe(
             }
             ("Commander", "Where should your commander go?".into())
         }
+        OptionalAttackCosts => {
+            verb = Some("Exert");
+            commit = Some("Attack");
+            empty = Some("Attack without exerting");
+            ctx.detail =
+                Some("An exerted creature won't untap during your next untap step.".into());
+            ("Attack", "Exert any of your attackers?".into())
+        }
         LegendRule { .. } => {
             name = ctx.candidates.first().map(|l| l.text.clone());
             verb = Some("Keep");

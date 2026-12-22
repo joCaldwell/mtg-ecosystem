@@ -247,14 +247,15 @@ fn combat_rule_text(
 
 /// Whether an effect's first combat rule helps or hinders its creatures.
 pub(super) fn combat_mark(rules: &[LiveRule]) -> EffectMark {
-    use CombatSays::{Cant, Company, Count, Despite, More, Must, Price, Together};
+    use CombatSays::{Cant, Company, Count, Despite, More, Must, Optional, Price, Together};
     let (icon, tone) = match rules.first() {
         Some(CombatRule::Assign {
             damage: DamageAssignment::WithToughness,
         }) => (EffectMarkIcon::Shift, EffectMarkTone::Neutral),
         Some(CombatRule::Declare { act, says, .. }) => match (act, says) {
             (_, Must { .. }) => (EffectMarkIcon::Attack, EffectMarkTone::Bad),
-            (CombatAct::BeBlocked, Cant | Count { .. }) | (_, Despite { .. } | More { .. }) => {
+            (CombatAct::BeBlocked, Cant | Count { .. })
+            | (_, Despite { .. } | More { .. } | Optional { .. }) => {
                 (EffectMarkIcon::Attack, EffectMarkTone::Good)
             }
             (_, Cant | Count { .. } | Company { .. } | Together { .. } | Price { .. }) => {

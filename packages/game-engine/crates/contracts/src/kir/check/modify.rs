@@ -1338,7 +1338,8 @@ impl Walk<'_, '_> {
                 named,
                 |filter| !names_object(filter),
                 Amount::is_announced_x,
-            ) && (!rule.together() || affects.whole_declaration())
+            ) && !rule.optional()
+                && (!rule.together() || affects.whole_declaration())
         };
         if !rules.is_empty()
             && rules.iter().all(valid)

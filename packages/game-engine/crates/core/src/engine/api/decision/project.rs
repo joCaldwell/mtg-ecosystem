@@ -178,6 +178,7 @@ fn viewer_reason(
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
         },
         Reason::AdditionalCosts => Reason::AdditionalCosts,
+        Reason::OptionalAttackCosts => Reason::OptionalAttackCosts,
         Reason::ChooseModes => Reason::ChooseModes,
         Reason::ManaCostChoices => Reason::ManaCostChoices,
         Reason::ManaAbility { source } => Reason::ManaAbility {

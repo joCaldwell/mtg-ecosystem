@@ -138,6 +138,8 @@ pub enum KeywordAction {
     Tempt,
     /// CR 701.62a-b: completed even if no card could be manifested.
     ManifestDread,
+    /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
+    Exert,
 }
 
 impl KeywordAction {
@@ -1802,7 +1804,7 @@ fn check_event_branches(
                 KeywordAction::Surveil | KeywordAction::Tempt
             ) | (
                 ActionSubject::Object(_),
-                KeywordAction::Connive | KeywordAction::Explore
+                KeywordAction::Connive | KeywordAction::Explore | KeywordAction::Exert
             )
         ))
     {

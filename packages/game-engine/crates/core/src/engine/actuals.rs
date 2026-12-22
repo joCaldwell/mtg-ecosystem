@@ -1302,11 +1302,25 @@ fn occurrence_actuals(
         ..
     } = &occurrence.actual
     {
-        members.push(vec![Facet::KeywordAction {
+        let completion = occurrence.actual.completion.clone();
+        // CR 607.2h: the static ability whose offered cost this paid.
+        let applied = match completion.as_deref() {
+            Some(CompletedAction::Paid {
+                object,
+                ability: Some(ability),
+                ..
+            }) => Some(Facet::StaticApplied {
+                object: object.object,
+                ability: *ability,
+            }),
+            _ => None,
+        };
+        let action = Facet::KeywordAction {
             player: *player,
             action: *action,
-            completion: occurrence.actual.completion.clone(),
-        }]);
+            completion,
+        };
+        members.push([action].into_iter().chain(applied).collect());
     }
     if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
         let count = match occurrence.quantities.as_slice() {

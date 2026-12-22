@@ -265,6 +265,7 @@ fn load_permanent(
         prepared: facts.prepared,
         ring_bearer: facts.ring_bearer,
         goaders,
+        exerted: vec![],
         unlocked,
     };
     // The board gives the loyalty it has, not the printed one.

@@ -71,9 +71,11 @@ pub(crate) enum RuleSource {
 pub(crate) enum Asked {
     /// The whole-creature bans a permanent's published row shows.
     Restrictions,
-    /// Every declaration rule but prices.
+    /// Every declaration rule but costs.
     Declaration,
     Price,
+    /// The optional costs of attacking (CR 508.1g).
+    Options,
     Damage,
 }
 
@@ -85,6 +87,7 @@ impl Asked {
                 says: CombatSays::Price { .. },
                 ..
             } => self == Self::Price,
+            rule if rule.optional() => self == Self::Options,
             CombatRule::Declare { .. } => {
                 self == Self::Declaration || self == Self::Restrictions && rule.banned().is_some()
             }
@@ -101,6 +104,7 @@ impl Asked {
             Self::Restrictions => |rule| any(rule, Self::Restrictions),
             Self::Declaration => |rule| any(rule, Self::Declaration),
             Self::Price => |rule| any(rule, Self::Price),
+            Self::Options => |rule| any(rule, Self::Options),
             Self::Damage => |rule| any(rule, Self::Damage),
         }
     }

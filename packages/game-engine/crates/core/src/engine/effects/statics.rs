@@ -1104,7 +1104,8 @@ fn untap_step_set(txn: &RulesTxn) -> Result<UntapStepSet, String> {
     // CR 502.3: a Skip names the controller's own untap step, and every
     // permanent here is the active player's.
     'base: for object in tapped().filter(|o| o.controller == active) {
-        if skipped(object.id) {
+        // CR 701.43a: "your next untap step" is the exerting player's.
+        if skipped(object.id) || object.designations.exerted.contains(&active) {
             continue;
         }
         for (source, rule) in &rules {

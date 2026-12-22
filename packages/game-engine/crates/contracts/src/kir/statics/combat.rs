@@ -174,6 +174,9 @@ pub enum CombatSays {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multiplier: Option<Amount>,
     },
+    /// CR 508.1g: as it is declared, its controller may choose to do this to
+    /// it as an optional cost.
+    Optional { cost: KeywordAction },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -314,6 +317,17 @@ impl<P, O> CombatRule<P, O> {
         }
     }
 
+    /// CR 508.1g: whether the rule offers an optional cost.
+    pub fn optional(&self) -> bool {
+        matches!(
+            self,
+            Self::Declare {
+                says: CombatSays::Optional { .. },
+                ..
+            }
+        )
+    }
+
     /// The act the rule forbids outright, whoever else takes part in it.
     pub fn banned(&self) -> Option<CombatAct> {
         match self {
@@ -430,6 +444,10 @@ impl CombatRule {
                             .as_ref()
                             .is_none_or(|by| hybrid_mana.is_empty() && amount(by))
                 }
+                // CR 701.43d.
+                CombatSays::Optional { cost } => {
+                    *act == Attack && *other == Any && *cost == KeywordAction::Exert
+                }
             }
     }
 }
@@ -538,6 +556,7 @@ pub(super) fn validate_combat_rule(
                         |filter| choice_predicate_linked(filter, definition),
                         |by| cost_amount(by) && !by.as_fixed().is_some_and(Quantity::is_negative),
                     ) && (!rule.together() || affects.whole_declaration())
+                        && (!rule.optional() || *affects == Scope::Source)
                 })
         }
         // CR 502.3: read at the step, outside the layers, so a
