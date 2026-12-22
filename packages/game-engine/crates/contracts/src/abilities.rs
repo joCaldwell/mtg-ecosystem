@@ -686,6 +686,17 @@ impl TriggeredAbility {
         }
     }
 
+    /// CR 607.2d: whether its event or its immediate mana is of the color
+    /// its source chose as it entered.
+    pub fn reads_source_chosen_color(&self) -> bool {
+        self.condition
+            .event_alternatives()
+            .any(kir::EventPattern::names_source_chosen)
+            || self
+                .immediate_mana_output()
+                .is_some_and(|(_, production)| production.reads_source_chosen())
+    }
+
     /// Executable versions of this ability's program: its selections when
     /// modal, otherwise the program itself.
     pub fn programs(&self) -> impl Iterator<Item = &SpellProgram> {

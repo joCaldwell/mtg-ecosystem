@@ -646,7 +646,7 @@ impl BoundPayment {
             }
         }
         // A cast admits at most one spell term and one graveyard term.
-        // Activations admit at most six nonmana terms (two with energy). A Phyrexian
+        // Activations admit at most six nonmana terms (three with energy). A Phyrexian
         // payment combines its symbols into at most one additional term.
         debug_assert!(self.terms.len() < u8::BITS as usize);
         let mut permutations_in_order = vec![];

@@ -227,6 +227,11 @@ impl Walk<'_, '_> {
                 self.reads_declaration = true;
                 Ok(())
             }
+            // Your life total is always readable.
+            Cond::Measured {
+                measure: crate::kir::Measure::LifeAboveStarting {},
+                ..
+            } => Ok(()),
             // No resolving reader: a scan stops here, as the check rejects.
             Cond::Measured { .. } => {
                 if self.scan {

@@ -205,6 +205,15 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     {
         return Ok(MoveOrigin::Hand);
     }
+    if matches!(
+        what,
+        SetExpr::Matching {
+            zone: ZoneExpr::Hand { .. },
+            ..
+        }
+    ) {
+        return Ok(MoveOrigin::Hand);
+    }
     if picked_from_mill(txn, task, what)? {
         return Ok(MoveOrigin::Milled);
     }
@@ -497,7 +506,7 @@ fn move_members(
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
         SetExpr::Matching {
-            zone: zone @ ZoneExpr::Battlefield,
+            zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Hand { .. }),
             filter,
         } => match txn.evaluated_set(task, zone, filter)? {
             Resolved::Present(ids) => ids,
@@ -1206,9 +1215,17 @@ fn shuffle_owners(
                 txn.measured_player(task, &PlayerExpr::OwnerOf { object: *object })?
             }
             SetExpr::Matching {
-                zone: ZoneExpr::Graveyard { of },
+                zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
                 ..
             } => txn.measured_player(task, of)?,
+            // CR 701.24d: each player shuffles, whoever has no graveyard too.
+            SetExpr::Matching {
+                zone: ZoneExpr::Graveyards,
+                ..
+            } => {
+                owners.extend(txn.apnap_players());
+                continue;
+            }
             // The audit proves these slots all read your graveyard.
             SetExpr::Targets { .. } => {
                 Resolved::Present(txn.entry(txn.kernel_root()?.stack_id)?.controller)
@@ -1537,8 +1554,8 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         vec![]
     };
-    // Only an unfiltered graveyard can suspend a shuffle. Concession can
-    // remove frozen members but cannot add a card to that graveyard.
+    // Only an unfiltered hand or graveyard can suspend a shuffle. Concession
+    // can remove frozen members but cannot add a card to that zone.
     if *to == Destination::OwnerLibraryShuffled {
         if !reads_filter(what) {
             return Err("unexpected shuffle progress".into());
