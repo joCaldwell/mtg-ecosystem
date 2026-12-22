@@ -1625,6 +1625,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "phase": {
       f.phase = action.phase;
+      // Creatures leave combat as it ends (CR 511.3); tidyCombat drops the blocks.
+      if (f.phase === "main2" || f.phase === "end") for (const id of f.zones.battlefield) f.objects[id]!.attacking = null;
       // A seat that left during its turn keeps the turn without acting
       // (CR 800.4j), so the step moves and nothing untaps or draws.
       if (!takesTurns(f, f.active)) break;

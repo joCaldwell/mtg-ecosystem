@@ -949,7 +949,7 @@ test("an emblem for any seat saves as a table that loads again", () => {
   for (const seat of [0, 1]) t.act({ type: "token", oracle_id: "emblem", for: seat });
   assert.equal(reload(t).frame.zones.command.length, 3);
 });
-test("blocks clear when an attacker leaves and marked damage stays until cleared or its permanent leaves", () => {
+test("blocks clear when an attacker leaves, attacks end with combat, and marked damage stays until cleared or its permanent leaves", () => {
   const t = table(["id-ball", "id-squadron-hawk"], 1);
   const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
   t.act({ type: "attack", ids: [hawk], defender: 1 });
@@ -960,6 +960,10 @@ test("blocks clear when an attacker leaves and marked damage stays until cleared
   assert.deepEqual([seat(t, 1).life, objects()[ball]!.blocking, objects()[ball]!.damage, objects()[hawk]!.damage], [40, undefined, 2, undefined]);
   t.act({ type: "clear-damage" });
   assert.equal(objects()[ball]!.damage, undefined);
+  // Moving on from combat ends every attack (CR 511.3).
+  t.act({ type: "attack", ids: [ball], defender: 1 });
+  t.act({ type: "phase", phase: "main2" });
+  assert.equal(objects()[ball]!.attacking, null);
 });
 test("recorded targets save as picked, drop a target that leaves the table and clear when their object leaves the stack", () => {
   const t = table(["id-squadron-hawk"], 1);

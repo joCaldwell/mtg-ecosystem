@@ -30,6 +30,7 @@ const VANQUISHERS_BANNER: &str = record!("8cf38025-5821-45a0-9483-266353b7e82d")
 const OUTPOST_SIEGE: &str = record!("ebb24fc7-dc71-4712-8c2a-b5920f78e55d");
 const CAPTIVE: &str = record!("0272ca81-e727-4f4b-b06e-072d70bb5558");
 const PATHWAY: &str = record!("1c633e02-95ef-445e-b4e0-fbfbc5ed9cc9");
+const HEMOPHAGE: &str = record!("46bfdcec-7cdc-413e-aa77-ed98b64f147b");
 const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
@@ -857,7 +858,7 @@ fn a_mutated_commander_loads_exports_and_leaves_as_both_cards() {
 /// and a game's own pile loads as a board's does.
 #[test]
 fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
-    let cards = catalog(&[HERON, HERMIT, FIRESINGER]);
+    let cards = catalog(&[HERON, HERMIT, FIRESINGER, HEMOPHAGE]);
     let built = |under: &str| {
         let built = Board::from_catalog(cards.clone(), "board")
             .battlefield(2, "Dreamtail Heron")
@@ -911,20 +912,25 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
         assert_eq!(refused(&cards, &board), [(card(&covered), CannotMerge)]);
     }
 
-    let places = "2B Grizzly Bears; 2B Island*4; 2H Dreamtail Heron; libs Mountain*3";
-    let mut g = start(&cards, &on_board(&[HERON], places).1);
-    let [bears, heron] = ["Grizzly Bears", "Dreamtail Heron"].map(|n| id(&g, &cards, 2, n));
-    let island = ids(&g, &cards, 2, "Island")[0];
+    // CR 702.140e, 731.2e: under a creature mutated over the pile, the first
+    // card stays face down and the one below it keeps its abilities.
+    let places = "2B Thelonite Hermit; 2B Swamp*3; 2B Dreamtail Heron; 2H Insatiable Hemophage; libs Island*3";
+    let (_, mut pile) = on_board(&[HERON, HERMIT, HEMOPHAGE], places);
+    pile.battlefield[0].face_down = Some(BoardFaceDown::Morph);
+    cover(&mut pile, 0);
+    let mut g = start(&cards, &pile);
+    let swamp = ids(&g, &cards, 2, "Swamp")[0];
     let script = format!(
-        "cast {heron}; add_cost mutate; t {bears}; pay {island}..={}; choice; inst 1; settle_order",
-        island + 3
+        "cast [Insatiable Hemophage]; add_cost mutate; t [Thelonite Hermit]; pay {swamp}..={}; choice; inst 0; settle_order; \
+         restore; chk face_down [Thelonite Hermit]=n; chk pt [Thelonite Hermit]=3/3; chk kw [Thelonite Hermit]=Deathtouch,Flying; chk hand 2=1",
+        swamp + 2
     );
-    exec(&mut g, &script);
+    run(&mut g, &cards, &script);
     let out = exported(&g);
     assert_eq!(out.dropped, []);
     let again = loaded_as_sent(&cards, &out.board);
-    assert_eq!(under(&g, 0), ["Grizzly Bears", "Dreamtail Heron"]);
-    assert_eq!(under(&g, 0), under(&again, 0));
+    let names = ["Insatiable Hemophage", "?", "Dreamtail Heron"];
+    assert_eq!([under(&g, 0), under(&again, 0)], [names, names]);
 }
 
 /// Start `board` and see that it exports as it was sent.

@@ -179,8 +179,8 @@ fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
 }
 
 /// CR 731.2: the cards and tokens of one permanent become one object, the
-/// one its first was. Those over it go first: what merged under a face-down
-/// one keeps its abilities once the permanent is face up (CR 702.140e).
+/// one its first was. Those over it go first, then those under it: a board
+/// doesn't say in which order they joined.
 fn load_merges(
     txn: &mut RulesTxn,
     loaded: &LoadedBoard,
