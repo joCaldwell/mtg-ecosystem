@@ -196,7 +196,7 @@ const FACTS: { [F in Fact]: (s: Subject) => Answer } = {
 
 /** Every refusal the engine has. A new one fails the typecheck here. */
 const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed>]: (s: Subject, detail: DetailOf<K>) => Answer } = {
-  card_not_supported: (s) => remove(s, `The game can't ${s.obj?.token ? "copy" : "play"} this card yet.`),
+  card_not_supported: (s) => remove(s, "The game can't use this card yet."),
   zone_not_allowed: (s) => {
     if (s.obj && zoneOf(s) === "command") return { reason: "Only a commander can be in the command zone.", ask: "Move it to",
       fixes: (["hand", "graveyard", "exile"] as const).map((zone) => ({ label: { hand: "Hand", graveyard: "Graveyard", exile: "Exile" }[zone], act: { type: "move", ids: [s.id!], zone } })) };

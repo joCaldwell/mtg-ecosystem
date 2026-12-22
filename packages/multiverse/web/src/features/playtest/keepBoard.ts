@@ -26,7 +26,7 @@ const DROPPED: Readonly<Record<DropKind, string>> = {
   remembered_payment: "What was paid for it is lost.",
   face_down_exile: "The playtest won't remember why it is face down.",
   face_down_kind: "The playtest won't remember how it was turned face down.",
-  copied_values: "What made it differ from the printed card is lost.",
+  copied_values: "How it differs from the card it copies, or when it stops being a copy, is lost.",
   emblem: "The emblem is lost.",
   added_phase: "An extra phase this turn is lost.",
   mana_rule: "Floating mana loses its special rules.",
@@ -208,12 +208,14 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if (!again) made.set(id, { oracle_id: id, ...facts });
     return id;
   }
+  /** A card in play that is a copy of another: the playtest shows the card itself. */
+  const isCopy = (kind: Permanent["kind"]) => "copy" in kind && !!kind.copy.card && cardIds(kind)[1] !== kind.copy.card;
   function cardOf({ handle, kind }: Permanent | Component): Pick<TableObject, "oracle_id" | "token"> {
     // A dealt deck's commander, once a token copy here, is that card for good.
     if ("card" in kind) return { oracle_id: kind.card.oracle_id, token: false };
     if ("copy" in kind && kind.copy.card) {
       const copied = tokenOf(kind), of = (copied && printedName(copied)) ?? cards[cardIds(kind)[1]!]?.name ?? "another card";
-      if (cardIds(kind)[1] !== kind.copy.card) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
+      if (isCopy(kind)) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
       return { oracle_id: kind.copy.card, token: false };
     }
     const token = tokenOf(kind), was = wasOf(handle), sent = sentTokens.get(handle);
@@ -283,7 +285,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       ...(hurt ? { damage: hurt } : {}), ...(class_level === 2 || class_level === 3 ? { class_level } : {}), ...(locked.length ? { locked } : {}),
       ...(prepared ? { prepared } : {}), ...(monstrous ? { monstrous } : {}), ...(phased_out ? { phased_out } : {}), ...(goaded.length ? { goaded } : {}),
     });
-    if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
+    // What it chose as a copy means nothing to the card itself.
+    if (answer && !isCopy(kind)) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
     // One that also exiled a card the board can't link, or may have exiled one left out, is asked about again.
     if (exiled_with && !leftInExile && !unlinked.has(cardIds(kind)[0] ?? "")) objects[id]!.exiled_with = { cards: exiled_with.filter((card) => !added(card)).map(idOf), shown: shownBy({ objects }, id) };
     if (ring_bearer) bearers.set(controller, id);

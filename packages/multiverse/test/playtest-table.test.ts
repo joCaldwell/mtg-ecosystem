@@ -839,6 +839,9 @@ test("a game's board goes back into the playtest: one just begun there and back 
   assert.deepEqual(keep(played, [], 8, { ...view.session, cards: { ...view.session.cards, ...Object.fromEntries(made.map((card) => [card.oracle_id, card])) }, frame: { ...f, ...frame } as never }).action, { type: "board", frame, made: [] }, "keeping it again changes nothing");
   token.colors = ["R"];
   assert.notEqual(keep(played).action.frame.objects.gold!.oracle_id, "treasure", "a token that became another of its name isn't the old card");
+  assert.equal(at("heron").remembered.color, "R");
+  at("heron").kind = { copy: { of: { card: { oracle_id: "walker" } }, card: "creature" } };
+  assert.equal(keep(played).action.frame.objects.heron!.remembered, undefined, "a card that chose as a copy comes back as itself, without the choice");
   assert.deepEqual(view, before);
 });
 
