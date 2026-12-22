@@ -742,7 +742,7 @@ fn both_payment_steps_say_which_mana_may_pay() {
         answer(&mut g, &made, Answer::Pay { pay });
         for (view, step) in [(made, "produce"), (read(&mut g, 0), "spend")] {
             let shape = serde_json::to_value(view.decision.unwrap().shape).unwrap();
-            let said = (&shape["step"]["kind"], &shape["any_mana"]);
+            let said = (&shape["step"]["step"], &shape["any_mana"]);
             assert_eq!(said, (&step.into(), &any));
         }
         assert_recoverable((&g).into());
