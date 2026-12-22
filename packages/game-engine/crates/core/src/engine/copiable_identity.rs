@@ -353,8 +353,9 @@ impl CopiedValues {
         }
     }
 
-    /// CR 707.9a-b: adds `exceptions`, those of the "enters as a copy" static
-    /// ability `rule` names, which are part of the copied values.
+    /// CR 707.9a-b: adds what `exceptions` gain and change, which is part of
+    /// the copied values. They are those of the "enters as a copy" ability at
+    /// `static_index` in the values of `key`.
     pub(in crate::engine) fn except(
         &mut self,
         (key, static_index): (ValuesKey, u32),

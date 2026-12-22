@@ -173,8 +173,8 @@ impl Prepared {
     }
 
     /// The Oracle ID of every card whose text is in the game: its cards, and
-    /// those the board's tokens and cards copy. The catalog also holds the makers of
-    /// the board's tokens, whose own text is in no game.
+    /// those the board's tokens and cards copy. The catalog also holds the
+    /// makers of the board's tokens, whose own text is in no game.
     pub(in crate::engine) fn cards_with_text(&self) -> BTreeSet<&str> {
         let loaded = self.loaded_board().into_iter();
         let copied = loaded
