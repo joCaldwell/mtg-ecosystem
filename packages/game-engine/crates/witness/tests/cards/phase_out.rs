@@ -52,7 +52,9 @@ fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
             use VisibleTableEvent::{Drawn, PhasedIn, Pushed, TurnBegan};
             let told: Vec<_> = (seat.iter())
                 .filter_map(|e| match e {
-                    TurnBegan { player, number } => Some(format!("turn {number} of {}", player.0)),
+                    TurnBegan { player, number, .. } => {
+                        Some(format!("turn {number} of {}", player.0))
+                    }
                     PhasedIn { .. } => Some("in".into()),
                     Pushed { .. } => Some("pushed".into()),
                     Drawn { .. } => Some("drawn".into()),

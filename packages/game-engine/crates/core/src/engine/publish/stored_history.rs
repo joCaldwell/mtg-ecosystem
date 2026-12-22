@@ -1908,9 +1908,10 @@ impl StoredPermittedView {
             all_safe &= self.stack.write_canonical_checked(writer)?;
         }
         put(writer, &mut meta_len, b"]")?;
-        // TurnState fields in exact lexical order: lands_played, number, schedule, step.
+        // TurnState fields in exact lexical order: lands_played, number, round, schedule, step.
         let TurnState {
             number,
+            round,
             step,
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
@@ -1919,6 +1920,8 @@ impl StoredPermittedView {
         put_u64(writer, &mut meta_len, u64::from(*lands_played))?;
         put(writer, &mut meta_len, b",\"number\":")?;
         put_u64(writer, &mut meta_len, *number)?;
+        put(writer, &mut meta_len, b",\"round\":")?;
+        put_u64(writer, &mut meta_len, *round)?;
         put(writer, &mut meta_len, b",\"schedule\":{\"begun\":[")?;
         for (i, entry) in begun.iter().enumerate() {
             if i != 0 {
@@ -2060,14 +2063,15 @@ impl StoredPermittedView {
         // `,"stack":[]` (11)
         // `,"turn":{"lands_played":` (24)
         // `,"number":` (10)
+        // `,"round":` (9)
         // `,"schedule":{"begun":[` (22)
         // `],"to_come":[` (13)
         // `]},"step":` (10)
         // `},"turn_owner":` (15)
         // `,"viewer":` (10)
         // `}` (1)
-        // Total fixed = 209 bytes.
-        let mut len = 209usize;
+        // Total fixed = 218 bytes.
+        let mut len = 218usize;
         len = len.saturating_add(opt_player_len(*active));
         if let Some(choosing) = choosing {
             len = len
@@ -2128,13 +2132,15 @@ impl StoredPermittedView {
         }
         let TurnState {
             number,
+            round,
             step,
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
         } = &**turn;
         len = len
             .saturating_add(u64_len(u64::from(*lands_played)))
-            .saturating_add(u64_len(*number));
+            .saturating_add(u64_len(*number))
+            .saturating_add(u64_len(*round));
         for (i, entry) in begun.iter().enumerate() {
             if i != 0 {
                 len = len.saturating_add(1);
@@ -3219,8 +3225,8 @@ fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(),
 fn write_turn_state<W: Write>(out: &mut W, turn: &TurnState) -> Result<(), String> {
     write!(
         out,
-        "{{\"lands_played\":{},\"number\":{},\"schedule\":{{\"begun\":[",
-        turn.lands_played, turn.number
+        "{{\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":{{\"begun\":[",
+        turn.lands_played, turn.number, turn.round
     )
     .map_err(|e| e.to_string())?;
     for (i, tp) in turn.schedule.begun.iter().enumerate() {

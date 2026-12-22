@@ -35,11 +35,11 @@ function card(handle: string, oracle: string, zone: Zone, owner = 0, extra: Part
 }
 const seat = (player: number, over: Partial<Player> = {}): Player =>
   ({ player, life: '40', hand_count: 7, library_count: 80, graveyard: [], mana: {}, status: 'live', ...over });
-function view(over: Partial<Omit<View, 'turn'>> & { turn?: number; lands?: number; step?: View['turn']['step'] } = {}): View {
-  const { turn = 3, lands = 0, step = 'precombat_main', ...rest } = over;
+function view(over: Partial<Omit<View, 'turn'>> & { turn?: number; round?: number; lands?: number; step?: View['turn']['step'] } = {}): View {
+  const { turn = 3, round = 1, lands = 0, step = 'precombat_main', ...rest } = over;
   return {
     ...base, setup: null, active: 0, priority: 0, turn_owner: 0, combat: [], stack: [], objects: [], random_outcomes: [],
-    players: [seat(0), seat(1)], ...rest, turn: { number: turn, step, lands_played: lands },
+    players: [seat(0), seat(1)], ...rest, turn: { number: turn, round, step, lands_played: lands },
   } as View;
 }
 function spell(handle: string, controller = 0, extra: Partial<View['stack'][number]> = {}): View['stack'][number] {
@@ -175,7 +175,7 @@ test('core\'s phasing reads where it happened: out before the spell resolves, in
   const [a, b, c] = steps(view({ objects: [bear(), card('s3', 'bolt', stack)], stack: [spell('s3', 0, { handle: 'k3' })] }),
     view({ objects: [bear({ phased_out: true }), zap] }), view({ turn: 4, step: 'upkeep', objects: [bear(), zap], stack: [spell('', 0, { spell: null, handle: 't', triggered })] }));
   const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'phased_out', objects: ['b1'] }, { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: yard() }] },
-    { ...c!, events: [{ kind: 'turn_began', player: 0, number: 4 }, { kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
+    { ...c!, events: [{ kind: 'turn_began', player: 0, number: 4, round: 1 }, { kind: 'phased_in', objects: ['b1'] }, { kind: 'pushed', handle: 't', controller: 0, triggered }] }]);
   assert.deepEqual(lines(log), ['Seat 2: [Bear] phased out', 'You: [Zap] resolved', 'Seat 2: [Bear] phased in', 'You: [Alpha] triggered']);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4]);
 });
@@ -183,7 +183,7 @@ test('a trigger passed in the update that crosses a turn files under the new one
   const triggered = { ability: { origin: 'intrinsic' as const, index: 0 }, handle: 't', oracle_id: 'alpha', source: null };
   const passed = (handle: string): Event[] => [{ kind: 'pushed', handle, controller: 0, triggered }, ended(handle)];
   const [a, b] = steps(view({ step: 'end' }), view({ turn: 4, turn_owner: 1, active: 1 }));
-  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), { kind: 'turn_began', player: 1, number: 4 }, ...passed('new'), by('turn'), { kind: 'drawn', player: 1, count: '1' }] }]);
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), { kind: 'turn_began', player: 1, number: 4, round: 1 }, ...passed('new'), by('turn'), { kind: 'drawn', player: 1, count: '1' }] }]);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
@@ -658,13 +658,17 @@ test('the monarch, the city\'s blessing and an emblem read once gained', () => {
   assert.deepEqual(lines(read(view({ emblems: [{ ...emblems[0]!, owner: 1 }] }), view({ players, emblems }), view({ players, emblems }))), ['You: Became the monarch', "You: Got the city's blessing", 'You: Got an emblem from [Alpha]', 'You: Got an emblem named The Ring']);
 });
 
-test('rounds keep counting passes around the table after the first player leaves', () => {
+test('rounds read as the views give them, after the first player leaves and in a log that starts mid-game', () => {
   const players = (left: boolean) => [seat(0, left ? { status: 'left' } : {}), seat(1), seat(2)];
-  const at = (turn: number, owner: number) => view({ turn, turn_owner: owner, active: owner, players: players(turn > 3), live_turn_order: turn > 3 ? [1, 2] : [0, 1, 2] });
-  const owners = [0, 1, 2, 1, 2, 1];
-  const log = readDraws(owners.map((o) => [o, 1]), at(1, 0), ...owners.map((o, i) => at(i + 1, o)));
+  const at = (turn: number, owner: number, round: number, over: Partial<View> = {}) => view({ ...over as object, turn, round, turn_owner: owner, active: owner, players: players(turn > 3), live_turn_order: turn > 3 ? [1, 2] : [0, 1, 2] });
+  const owners = [0, 1, 2, 1, 2, 1], given = [1, 1, 1, 2, 2, 3];
+  const log = readDraws(owners.map((o) => [o, 1]), at(1, 0, 1), ...owners.map((o, i) => at(i + 1, o, given[i]!)));
   assert.deepEqual(liveLogPanel(log, log.view!, metadata).turns.map((row) => [row.label, row.turns?.length]), [['Round 1', 3], ['Round 2', 2], ['Round 3', 1]]);
-  assert.match(liveLogPanel(read(at(8, 1)), at(8, 1), metadata).totals.label, /round 3/, 'a log that starts mid-game says the round, not the engine turn');
+  const rolled = [{ kind: 'dice', id: 0, turn: 13, player: 1, source: { kind: 'effect' }, dice: [{ sides: 20, natural: 14 }] }] as unknown as View['random_outcomes'];
+  const [first, after] = steps(at(12, 1, 6), at(14, 1, 7, { random_outcomes: rolled! })), { events: _missed, ...gap } = after!;
+  const late = liveLogPanel(observeLog(null, 'match', [first!, gap]), after!.observation.view, metadata);
+  assert.equal(late.totals.label, 'Since round 6');
+  assert.deepEqual(late.turns.map((row) => row.label), ['Round 7'], 'a roll in a turn no view showed takes the next turn\'s round');
 });
 
 test('a card shuffled away and drawn again is drawn, not returned to hand', () => {

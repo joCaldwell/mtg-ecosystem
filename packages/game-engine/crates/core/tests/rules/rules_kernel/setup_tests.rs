@@ -120,3 +120,29 @@ fn setup_atomic_events_reject_wrong_phase_and_rehashed_rng_queue_order_forgeries
     ];
     reject_forged_json(&g, &muts);
 }
+
+#[test]
+fn the_round_goes_up_as_the_turn_passes_the_first_players_empty_place() {
+    let mut g = Game::new(prepared());
+    let turns = [1, 1, 1, 1, 2, 2, 2, 3].into_iter().zip(1..);
+    let events = g.capture_table_events(|g| {
+        (0..4).for_each(|_| pick_flag(g, Flag::Keep));
+        for (round, number) in turns.clone() {
+            g.pass_until(|g, _| g.turn().number == number);
+            for seat in 0..4 {
+                let turn = g.observe_seat(seat).view.turn;
+                assert_eq!((turn.round, turn.number), (round, number));
+            }
+            match number {
+                2 => g.concede(p(2)).unwrap(),
+                4 => g.checked_recoverable(),
+                _ => {}
+            }
+        }
+    });
+    let began = events[0].iter().filter_map(|e| match e {
+        VisibleTableEvent::TurnBegan { round, number, .. } => Some((*round, *number)),
+        _ => None,
+    });
+    assert!(began.eq(turns));
+}
