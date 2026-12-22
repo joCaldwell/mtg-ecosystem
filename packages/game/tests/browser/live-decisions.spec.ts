@@ -763,7 +763,7 @@ test('a set kept for another seat opens its board, the earlier keep marked', asy
 test('keeping one of each type: a type with one candidate is taken, the other is chosen on the table', async ({ page }) => {
   const proof = await host(page, 'keep', { modes: ['Artifact', 'Creature'] }), bar = page.getByRole('region', { name: 'Test' });
   await expect(bar.getByRole('button', { name: /^Card 1/ })).toBeDisabled();
-  await page.getByRole('button', { name: /^Card 2/ }).and(page.locator(':enabled')).last().click();
+  await page.getByRole('button', { name: /^Choosable: Card 2/ }).click();
   await bar.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0], [1]] }]);
 });
