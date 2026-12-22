@@ -473,6 +473,18 @@ impl HistoryQuery {
             && self.check().is_ok()
     }
 
+    /// CR 603.6a: a number of permanents that entered. No continuous
+    /// modifier reads one; a condition does.
+    pub(super) fn counts_arrivals(&self) -> bool {
+        matches!(
+            self.event,
+            HistoryEvent::Move {
+                to: HistoryZone::Battlefield,
+                ..
+            }
+        )
+    }
+
     /// CR 701.54c-d: a game total, retained independently of the turn log.
     pub fn temptations() -> Self {
         Self::count(
@@ -684,8 +696,8 @@ impl HistoryQuery {
                         || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
                         || !matches!(self.window, Turn | PreviousTurn | Combat)
-                        || first_uncaptured(participant, false).is_some()
-                        || first_uncaptured(counterpart, false).is_some()
+                        || first_uncaptured(participant, false, false).is_some()
+                        || first_uncaptured(counterpart, false, false).is_some()
                     {
                         return Err(error(
                             "block relation requires a bound candidate and declaration window",
@@ -728,7 +740,8 @@ impl HistoryQuery {
             | CreateToken {}
             | KeywordAction { .. } => None,
         };
-        if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {
+        let moved = matches!(self.event, Move { .. });
+        if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true, moved)) {
             return Err(error(&format!(
                 "predicate needs facts absent from retained appearance: {atom:?}"
             )));
@@ -737,7 +750,8 @@ impl HistoryQuery {
     }
 }
 
-fn first_uncaptured(pred: &Pred, source: bool) -> Option<&Atom> {
+/// CR 111.1: only a move's appearance (`moved`) knows whether it was a token.
+fn first_uncaptured(pred: &Pred, source: bool, moved: bool) -> Option<&Atom> {
     pred.0.iter().find_map(|atom| match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -755,9 +769,10 @@ fn first_uncaptured(pred: &Pred, source: bool) -> Option<&Atom> {
         | Atom::IsNot {
             object: Ref::Source,
         } if source => None,
+        Atom::NotToken if moved => None,
         Atom::AnyOf { alternatives } => alternatives
             .iter()
-            .find_map(|pred| first_uncaptured(pred, source)),
+            .find_map(|pred| first_uncaptured(pred, source, moved)),
         _ => Some(atom),
     })
 }
