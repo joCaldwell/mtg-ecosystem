@@ -229,6 +229,9 @@ pub(crate) enum Reach {
     Any,
 }
 
+/// How much of each lot, by index, a payment takes.
+type Used = Vec<(usize, Quantity)>;
+
 /// How much of each lot pays `source`'s own `cost`; none when it can't be
 /// paid yet.
 pub(crate) fn fund(
@@ -236,7 +239,7 @@ pub(crate) fn fund(
     cost: &ManaCost,
     lots: &[Lot],
     reach: Reach,
-) -> Option<Vec<(usize, Quantity)>> {
+) -> Option<Used> {
     let mut due = cost.clone();
     let mut used = vec![];
     for (at, lot) in lots.iter().enumerate() {
@@ -391,7 +394,7 @@ impl ManaRun {
         cost: &ManaCost,
         pool: &ManaPool,
         last: bool,
-    ) -> Option<(Vec<Lot>, Vec<(usize, Quantity)>)> {
+    ) -> Option<(Vec<Lot>, Used)> {
         let lots = self.lots(pool, source.is_some())?;
         let used = match source {
             Some(source) => {
