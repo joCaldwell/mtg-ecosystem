@@ -1,9 +1,9 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, CounterKind, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, CounterKind, Declaration, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
 };
-use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
+use mtg_view::{ChooseValueKind, Declare, DeclareRow, LibraryPartitionEnd};
 mod decline;
 mod events;
 mod menu;
@@ -289,7 +289,6 @@ fn target_name(spec: &TargetSpec) -> String {
 }
 
 fn slot_labels(
-    txn: &RulesTxn,
     d: &Decision<Viewer>,
     rules: Option<&Decision<Rules>>,
     slots: &[Slot],
@@ -312,7 +311,6 @@ fn slot_labels(
                     None => role,
                 }
             }
-            SlotRole::AttackWith | SlotRole::BlockWith => subject.cloned().unwrap_or_default(),
             SlotRole::Choice if matches!(d.reason, Reason::ChooseModes) => {
                 if i == 0 { "Modes" } else { "Entwine" }.into()
             }
@@ -328,31 +326,50 @@ fn slot_labels(
             match d.reason {
                 Reason::AdditionalCosts => "No extras",
                 Reason::Targets { .. } => "No target",
-                Reason::Attackers => "Stay back",
-                Reason::Blockers => "Don't block",
                 Reason::ChosenObjectCost { .. } => "Pay normally",
                 _ => "Choose none",
             }
             .into()
         });
-        let requirement = match (slot.role, subject, slot.subject) {
-            (SlotRole::AttackWith, Some(text), Some(index)) => {
-                match &d.candidates[index as usize] {
-                    Candidate::Object { object } => attack_requirement(txn, d.player, text, object),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
         names.push(SlotLabel {
             name,
             empty,
             original: None,
             mode: None,
-            requirement,
+            requirement: None,
         });
     }
     names
+}
+
+/// One label for each creature that could be declared.
+fn declaration_labels(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    problem: &Declare,
+    labels: &[CandidateLabel],
+) -> Vec<SlotLabel> {
+    let attacking = problem.act == Declaration::Attack;
+    let label = |(i, row): (usize, &DeclareRow)| {
+        let name = labels[row.subject as usize].text.clone();
+        // Creatures that stand alone each have their own best attack.
+        let must = problem.limits.is_empty()
+            && (problem.default.as_ref()).is_some_and(|picks| !picks[i].is_empty());
+        let requirement = match &d.candidates[row.subject as usize] {
+            Candidate::Object { object } if attacking => {
+                attack_requirement(txn, d.player, &name, object)
+            }
+            _ => None,
+        };
+        SlotLabel {
+            name,
+            empty: (!must).then(|| if attacking { "Stay back" } else { "Don't block" }.into()),
+            original: None,
+            mode: None,
+            requirement,
+        }
+    };
+    problem.rows.iter().enumerate().map(label).collect()
 }
 
 /// CR 508.1d, 701.15b: the creature's attack requirements as one consequence
@@ -551,6 +568,7 @@ fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
                 || slots.len() > 1
                 || slots.iter().any(|s| s.max != 1 || s.min < s.max)
         }
+        Shape::Declare(problem) => !problem.rows.is_empty(),
         Shape::Pay { .. } => false,
         Shape::Number { .. }
         | Shape::Order { .. }
@@ -1293,6 +1311,9 @@ pub(super) fn describe(
         Shape::Pick { .. } if empty.is_some() => Some(Answer::Pick {
             picks: vec![vec![]; slots.len()],
         }),
+        Shape::Declare(problem) if empty.is_some() => Some(Answer::Pick {
+            picks: vec![vec![]; problem.rows.len()],
+        }),
         Shape::Order { min: 0, .. } => {
             empty = Some("Keep order");
             Some(Answer::Order { order: vec![] })
@@ -1311,15 +1332,17 @@ pub(super) fn describe(
                     Candidate::Object { .. } | Candidate::Player { .. } | Candidate::Stack { .. }
                 )
             {
-                let role = slots
-                    .iter()
-                    .find(|s| s.subject == Some(i as u32))
-                    .map(|s| s.role);
+                let declared = match &d.shape {
+                    Shape::Declare(problem) => (problem.rows.iter())
+                        .any(|row| row.subject == i as u32)
+                        .then_some(problem.act),
+                    _ => None,
+                };
                 label.verb = Some(
-                    match role {
-                        Some(SlotRole::AttackWith) => "Attack with",
-                        Some(SlotRole::BlockWith) => "Block with",
-                        _ => action,
+                    match declared {
+                        Some(Declaration::Attack) => "Attack with",
+                        Some(Declaration::Block) => "Block with",
+                        None => action,
                     }
                     .into(),
                 );
@@ -1365,12 +1388,13 @@ pub(super) fn describe(
             matches!(s.role, SlotRole::Target { .. })
                 || s.subject.is_some() && matches!(d.reason, ChosenObjectCost { .. })
         });
-    if !shown && !slots.iter().any(|s| s.role == SlotRole::AttackWith) {
-        return Ok(());
-    }
-    let labels = slot_labels(txn, d, rules, slots, &ctx.candidates);
-    if shown || labels.iter().any(|label| label.requirement.is_some()) {
-        ctx.slots = labels;
+    if let Shape::Declare(problem) = &d.shape {
+        let labels = declaration_labels(txn, d, problem, &ctx.candidates);
+        if labels.len() > 1 || labels.iter().any(|label| label.requirement.is_some()) {
+            ctx.slots = labels;
+        }
+    } else if shown {
+        ctx.slots = slot_labels(d, rules, slots, &ctx.candidates);
         if retarget {
             events::originals(txn, d, slots, ctx);
         }

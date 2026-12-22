@@ -32,6 +32,14 @@ pub(super) fn check(problem: &Declare, picks: &[Vec<u32>]) -> Result<(), String>
     Ok(())
 }
 
+/// Whether the problem holds a requirement. Without one, declaring nothing is legal.
+pub fn wants(problem: &Declare) -> bool {
+    problem.rows.iter().any(|r| r.wants > 0)
+        || problem.pairs.iter().any(|p| p.wants > 0)
+        || (problem.ends.iter()).any(|e| e.wants > 0 || !e.exactly.is_empty())
+        || problem.limits.iter().any(|l| l.wants > 0)
+}
+
 /// The draft itself when it is legal, else a legal declaration that keeps
 /// what it can of the draft. It never elects a payment the draft did not.
 pub fn repair(problem: &Declare, draft: &[Vec<u32>]) -> Vec<Vec<u32>> {

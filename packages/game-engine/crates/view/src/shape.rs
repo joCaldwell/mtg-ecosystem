@@ -168,8 +168,6 @@ pub struct Slot {
 pub enum SlotRole {
     Choice,
     Target { spec: u32 },
-    AttackWith,
-    BlockWith,
 }
 
 /// Everything that decides whether an attack or block declaration is legal
@@ -250,33 +248,12 @@ pub struct DeclareLimit {
     pub wants: u32,
 }
 
-/// One allowed edge in a one-pick-per-slot assignment (CR 508.1d).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WeightedPick {
-    pub slot: u32,
-    pub candidate: u32,
-    pub weight: u32,
-    pub free: bool,
-}
-
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
 pub enum JointRule {
-    /// CR 508.1c–d: maximize the sum over a capacity-constrained assignment.
-    /// A paid edge competes only if the submitted answer elected to pay it.
-    Maximize {
-        edges: Vec<WeightedPick>,
-        default_picks: Vec<Vec<u32>>,
-    },
     Distinct {
         slots: Vec<u32>,
-    },
-    /// Each named candidate must be unpicked or picked at least this many times.
-    PickedAtLeast {
-        candidates: Vec<u32>,
-        count: u32,
     },
     /// Each named candidate must be picked at most this many times.
     /// Part of the observation and saved-work decision formats.
@@ -289,10 +266,6 @@ pub enum JointRule {
     WeightAtLeast {
         weights: Vec<Quantity>,
         min: Quantity,
-    },
-    Total {
-        min: u32,
-        max: u32,
     },
     /// The number of nonempty slots among `slots` lies in `[min, max]`; a
     /// slot listed n times counts n times. It counts subjects, not picks.

@@ -183,11 +183,14 @@ impl RulesTxn {
         live_battlefield_rules(self, sources, wanted)
     }
 
-    /// CR 509.1b, 114.4: the live block rules of permanents and of
-    /// command-zone grants, each with the holder its filters read.
+    /// CR 508.1c, 509.1b, 114.4: the live rules of permanents and of
+    /// command-zone grants on who may attack or block, whom and how many,
+    /// each with the holder its filters read.
     #[inline]
-    pub(in crate::engine) fn block_rules(&self) -> Result<Vec<(Holder<'_>, &StaticRule)>, String> {
-        block_rules(self)
+    pub(crate) fn declaration_rules(
+        &self,
+    ) -> Result<Vec<combat::DeclarationRule<'_>>, String> {
+        declaration_rules(self)
     }
 
     #[inline]
@@ -692,7 +695,7 @@ fn static_player(
 /// CR 109.5, 601.2e: the source facts a filter reads. A cast permission
 /// binds these at proposal. A resolved effect only binds “you”.
 #[derive(Clone)]
-pub(in crate::engine) struct Holder<'a> {
+pub(crate) struct Holder<'a> {
     you: PlayerId,
     source: Option<ObjectId>,
     selection: Option<EntrySelection>,
@@ -752,6 +755,10 @@ impl<'a> Holder<'a> {
     /// CR 202.3e: a spell's mana value counts its announced X.
     pub(in crate::engine) fn with_spell_x(self, spell_x: Option<&'a Quantity>) -> Self {
         Self { spell_x, ..self }
+    }
+
+    pub(in crate::engine) fn you(&self) -> PlayerId {
+        self.you
     }
 
     pub(in crate::engine) fn affecting(self, recipient: ObjectId) -> Self {
@@ -1668,8 +1675,19 @@ fn static_declaration_rules(
     live_battlefield_rules(txn, None, wanted)
 }
 
-fn block_rules(txn: &RulesTxn) -> Result<Vec<(Holder<'_>, &StaticRule)>, String> {
-    let wanted = |r: &StaticRule| matches!(r, StaticRule::Block { .. });
+fn declaration_rules(txn: &RulesTxn) -> Result<Vec<combat::DeclarationRule<'_>>, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.declaration_rules {
+        return Ok(vec![]);
+    }
+    let wanted = |r: &StaticRule| {
+        matches!(
+            r,
+            StaticRule::Block { .. }
+                | StaticRule::AttackRestriction { .. }
+                | StaticRule::DeclarationLimit { .. }
+        )
+    };
     let mut rules: Vec<_> = txn
         .static_declaration_rules(wanted)?
         .into_iter()
