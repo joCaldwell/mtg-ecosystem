@@ -1,12 +1,18 @@
 //! CR 106.4, 508.1d/f-k, 509.1d-g, 601.2f, 734.1: attack & block declaration costs and reversals.
 use mtg_core::testkit::*;
-use mtg_witness::{exec, record as r7, run, setup};
+use mtg_witness::{exec, record as r7, run, run_cases, setup};
 
 const ANNEX: &str = r7!("9a1fbe72-4a17-42be-8e23-d7d30a5e59c1");
 const ARCHANGEL: &str = r7!("ff5caed4-0276-476d-8fae-edae2536df7f");
 const PROPAGANDA: &str = r7!("ea9709b6-4c37-4d5a-b04d-cd4c42e4f9dd");
 const BAIRD: &str = r7!("69aa6809-5468-413a-94c9-562e6de93957");
 const SPHERE_OF_SAFETY: &str = r7!("92f6c063-a740-4c3c-a60a-569fd298854d");
+const WAR_CADENCE: &str = r7!("49d0fdd6-cc8f-4fe1-a6bd-4321dac18404");
+const WAR_TAX: &str = r7!("fd5ff6ad-f3f1-470f-adef-fb4ce6536365");
+const FORBIDDING_SPIRIT: &str = r7!("efd8dc6c-8233-45b2-99bd-e38ca2e0b35f");
+const BRAINWASH: &str = r7!("5a81755f-bc44-47ac-8039-8847a5e37922");
+const QAL_SISMA: &str = r7!("636e9863-29ac-476a-86db-d8f73b4adbf4");
+const MYR_PROTOTYPE: &str = r7!("496e0fbb-cb01-41d6-9c56-23e3ae2bb4f7");
 
 fn attacking(g: &Game) -> Vec<ObjectId> {
     g.state.rules.combat.iter().map(|a| a.attacker).collect()
@@ -86,4 +92,53 @@ fn attack_and_block_declaration_costs() {
         }
         assert!(attacking(&g) == [bears] && g.state.rules.combat[0].planeswalker == Some(jace));
     }
+}
+
+/// CR 508.1h, 509.1f, 611.2c: a resolved ability, an Aura and a creature's own text set prices.
+#[test]
+fn prices_from_an_instruction_and_for_one_creature() {
+    run_cases(&[
+        (
+            "X was fixed when the ability resolved, and is paid for each attacker",
+            &[WAR_TAX],
+            "any; 0B War Tax; 0B Island*4; 0B Grizzly Bears*2; libs Island*8",
+            "use 0 x=1 pay=1,2; atk 5->1,6->2; recover; pay 3,4; chk stack=0; to_turn 1; to_main 0; atk 5->1; req",
+            "tap 5=y",
+        ),
+        (
+            "and for each blocker",
+            &[WAR_CADENCE],
+            "any; 0B War Cadence; 0B Mountain*3; 0B Grizzly Bears; 1B Grizzly Bears; 1B Plains*2; libs Island*8",
+            "use 0 x=2 pay=1,2,3; atk 4->1; blk 5->4; pay 6,7",
+            "blocks 5=4",
+        ),
+        (
+            "the price ends as its creator's next turn begins",
+            &[FORBIDDING_SPIRIT],
+            "any; 0H Forbidding Spirit; 0B Plains*3; 1B Grizzly Bears; 1B Plains*2; 2B Grizzly Bears; libs Island*8",
+            "play 0 pay=1,2,3; to_main 1; atk 4->0; pay 5,6; to_main 2; atk 7->1; to_main 0; to_main 1; atk 4->0; req",
+            "tap 4=y; tap 5=n",
+        ),
+        (
+            "only the enchanted creature has a price",
+            &[BRAINWASH],
+            "any; 0H Brainwash; 0B Plains*4; 0B Grizzly Bears*2; libs Island*8",
+            "play 0 t=5 pay=1; atk 5->1,6->1; pay 2,3,4",
+            "tap 5=y; tap 6=y",
+        ),
+        (
+            "a creature's own price to attack, and to block",
+            &[QAL_SISMA],
+            "any; 0B Qal Sisma Behemoth; 0B Mountain*2; 1B Qal Sisma Behemoth; 1B Mountain*2; libs Island*8",
+            "atk 0->1; pay 1,2; blk 3->0; pay 4,5",
+            "blocks 3=0",
+        ),
+        (
+            "and one counted from its counters",
+            &[MYR_PROTOTYPE],
+            "any; 1B Myr Prototype; 1B Plains; libs Island*8",
+            "to_main 1; settle; chk pt 0=3/3; atk 0->2; pay 1",
+            "tap 0=y; tap 1=y",
+        ),
+    ]);
 }
