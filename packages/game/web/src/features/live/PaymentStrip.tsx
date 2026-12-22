@@ -117,7 +117,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, plan, pool, pay, auto,
   // Without an alternative, Continue and Pay never apply together, so
   // Continue stands in Pay's place; with one, Continue is the alternative's.
   const continues = !alternative && proceed;
-  return <TableActions className={styles.strip} label={prompt} busy={busy} backdrop>
+  return <TableActions className={styles.strip} label={spokenMana(prompt)} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
       <b title={spokenMana(prompt)}><PlayManaText text={name} /></b>
       <StackPaymentCost {...cost} />
