@@ -28,7 +28,7 @@ const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 
  * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
  * how many and where come from the host. Hidden, it keeps its search,
  * filters and scroll. */
-export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, display, onDisplay, onView }: {
+export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, search = false, display, onDisplay, onView }: {
   readonly title: string;
   /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
   readonly detail?: string | null | undefined;
@@ -43,6 +43,8 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   readonly groups?: ReadonlyMap<string, readonly string[]> | undefined;
   /** A drag inside it reorders the zone (PlayPlace.ordered). */
   readonly ordered?: boolean | undefined;
+  /** A library search: it opens with the cursor in its search box. */
+  readonly search?: boolean | undefined;
   readonly display: GalleryDisplay;
   readonly onDisplay: (next: GalleryDisplay) => void;
   /** Shows the table; the host keeps the Gallery to return to. */
@@ -76,8 +78,9 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   // Only a whole zone in its own order reorders.
   const drop = useDrop({ zone, ordered: true }, true, false, ordered && sort === 'order' && !needle && !type && !only);
 
-  // It opens with the keys on its cards; `/` finds while it is shown.
-  useEffect(() => { root.current?.focus({ preventScroll: true }); }, []);
+  // It opens with the keys on its cards, a search with them in its box; `/`
+  // finds while it is shown.
+  useEffect(() => { (search ? find.current : root.current)?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const doc = root.current?.ownerDocument;
     if (!doc) return;
@@ -171,8 +174,9 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
       <label className={styles.find}>
         <PlayIcon name="search" />
         <input ref={find} type="search" aria-label="Search cards" placeholder="Search cards" value={query} onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Escape') return;
+          data-search={search || undefined} data-esc-stage={(search && !query) || undefined} onKeyDown={(e) => {
+            // A search's empty box leaves Escape to the stage, which closes it.
+            if (e.key !== 'Escape' || (search && !query)) return;
             e.preventDefault();
             if (query) setQuery('');
             else root.current?.focus({ preventScroll: true });

@@ -525,13 +525,13 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn graveyard_cast_choices(
+    pub(super) fn granted_cast_choices(
         &self,
         player: PlayerId,
         object: &Object,
         face: CardFace,
     ) -> Result<Vec<Option<ObjectId>>, String> {
-        graveyard_cast_choices(self, player, object, face)
+        granted_cast_choices(self, player, object, face)
     }
 
     #[inline]
@@ -711,14 +711,20 @@ fn priority_spell_with_grant(
         return Err(RuleError::illegal("card cannot be cast as that face"));
     }
     let play_permission = match grant {
-        // CR 609.4b: of several permissions that cost the same, the caster
-        // uses the one whose mana spending is widest; the first of equals.
+        // CR 601.2b, 609.4b: the ordinary cast pays the printed cost where a
+        // permission allows it (`granted_cast_choices` offers the others),
+        // under the one whose mana spending is widest; the first of equals.
         GrantChoice::Printed if object.zone == Zone::Exile => txn
             .play_permissions(player, object, face, false)?
             .into_iter()
             .rev()
             .filter_map(|(id, limit)| limit.is_none().then_some(id))
-            .max_by_key(|id| txn.permission_spend(Some(id))),
+            .max_by_key(|id| {
+                (
+                    txn.permission_cost(id).is_none(),
+                    txn.permission_spend(Some(id)),
+                )
+            }),
         GrantChoice::Printed => None,
         GrantChoice::Unlimited | GrantChoice::Limited(_) => {
             let wanted = match grant {
@@ -1302,10 +1308,6 @@ fn resolution_spell_announcement(
     if !castable
         || txn.validate_cast_permission(player).is_err()
         || current.face_down.is_some()
-        // CR 406.3b: a face-down card only by a player who may look at it.
-        || current
-            .exiled_face_down
-            .is_some_and(|face_down| !face_down.may_look(player))
         || !txn.play_permission_matches(&permission, player, current, face, false)?
     {
         return Ok(None);
@@ -1599,7 +1601,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
     }
     // CR 601.2b: X is announced before the hybrid symbols' payments.
     if definition.cost_announces_x() && stack.x.is_none() {
-        if stack.play_cost.is_printed() || !definition.announces_x() {
+        if !replaces_mana_cost(txn, stack) || !definition.announces_x() {
             return Ok(Frame::AnnounceX { cast });
         }
         // CR 107.3b: paying neither the mana cost nor an alternative
@@ -1611,7 +1613,7 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
             .x = Some(Quantity::zero());
         return txn.spell_announcement_frame(cast);
     }
-    if !definition.characteristics.hybrid_mana.is_empty() && stack.hybrid_colors.is_empty() {
+    if !txn.entry_hybrid_symbols(stack)?.is_empty() && stack.hybrid_colors.is_empty() {
         return Ok(Frame::HybridCost { cast });
     }
     let program = txn.program_for(stack)?;
@@ -1669,6 +1671,10 @@ fn play_permission_matches(
         });
     if !origin
         || !copy_admitted
+        // CR 406.3b: a face-down card only by a player who may look at it.
+        || object
+            .exiled_face_down
+            .is_some_and(|face_down| !face_down.may_look(player))
         || (land && permission.action != PlayAction::Play)
         // CR 716.3d: never as the Adventure; a foretold card has one face.
         || (matches!(permission.id, PlayPermissionId::Exile(_)) && face != CardFace::Front)
@@ -1742,7 +1748,7 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
         id: PlayPermissionId::Resolved(effect.id),
         origin: PlayOrigin::Zone(*zone),
         action: *action,
-        scope: if cost.is_some() {
+        scope: if cost.is_some() && *zone == PlayZone::OwnGraveyard {
             // CR 702.34a, 712.6: a captured card can have another face.
             // Only an instant or sorcery can be the resulting spell.
             static SPELL: std::sync::LazyLock<Pred> = std::sync::LazyLock::new(|| {
@@ -2276,36 +2282,53 @@ fn grant_routes(
     let mixed = costs
         .next()
         .is_some_and(|first| costs.any(|cost| cost != first));
-    let has_resolved_rules_change = mixed
+    let has_unnamed_printed = mixed
         && grants.iter().any(|(id, _)| {
-            matches!(id, PlayPermissionId::Resolved(_)) && txn.permission_cost(id).is_none()
+            !matches!(id, PlayPermissionId::Static { .. }) && txn.permission_cost(id).is_none()
         });
-    let mut routes = Vec::new();
+    let mut routes: Vec<(Option<ObjectId>, PlayPermissionId)> = Vec::new();
     for (id, limit) in grants {
         let source = match &id {
             PlayPermissionId::Static { source, .. } if limit.is_some() || mixed => Some(*source),
             PlayPermissionId::Resolved(_)
-                if has_resolved_rules_change && txn.permission_cost(&id).is_some() =>
+                if has_unnamed_printed && txn.permission_cost(&id).is_some() =>
             {
                 Some(object.id)
             }
             _ => None,
         };
-        if !routes.iter().any(|(key, _)| *key == source) {
-            routes.push((source, id));
+        // CR 609.4b: of two at one cost, the wider spending serves.
+        match routes.iter_mut().find(|(key, _)| *key == source) {
+            None => routes.push((source, id)),
+            Some((_, kept))
+                if txn.permission_spend(Some(&id)) > txn.permission_spend(Some(kept)) =>
+            {
+                *kept = id;
+            }
+            Some(_) => {}
         }
     }
     Ok(routes)
 }
 
-fn graveyard_cast_choices(
+fn granted_cast_choices(
     txn: &RulesTxn,
     player: PlayerId,
     object: &Object,
     face: CardFace,
 ) -> Result<Vec<Option<ObjectId>>, String> {
     let mut choices = Vec::new();
-    for (source, _) in grant_routes(txn, player, object, face)? {
+    let mut routes = grant_routes(txn, player, object, face)?;
+    // The ordinary cast from exile already takes a permission to pay the
+    // printed cost, or else the only one there is.
+    if object.zone == Zone::Exile {
+        let costed = |(_, id): &(_, PlayPermissionId)| txn.permission_cost(id).is_some();
+        if routes.iter().all(costed) {
+            return Ok(choices);
+        }
+        routes.retain(costed);
+    }
+    for (source, _) in routes {
         // Without a printed cast, the ordinary cast action already offers
         // the unnamed grant.
         if source.is_none()
@@ -2389,6 +2412,15 @@ fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Stri
         && !txn.is_spell_copy(entry)
         && entry.source_id()?.face == CardFace::Back
         && txn.physical_definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
+}
+/// CR 118.9, 107.3b: whether this cast pays another cost in place of the
+/// printed mana cost, by its resolving effect or by its permission. Then no
+/// X or hybrid symbol of the mana cost is announced or paid.
+pub(super) fn replaces_mana_cost(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    !entry.play_cost.is_printed()
+        || (entry.play_permission.as_ref())
+            .and_then(|id| txn.permission_cost(id))
+            .is_some_and(|cost| matches!(cost.alternative, Some(PermissionMana::Cost(_))))
 }
 /// CR 702.34a: a grant can supply flashback even on a spell with no
 /// printed flashback. A different permission supersedes the printed route.

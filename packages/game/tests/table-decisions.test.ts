@@ -5,7 +5,7 @@ import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbo
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { withReasons } from '../web/src/features/live/live-table-model.ts';
+import { handByName, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
@@ -532,4 +532,9 @@ test('the felt follows the turn once the viewer is out (the next seat in while i
   assert.equal(shownBoard(null, { ...at, out: true, next: 1 }), 'seat:1');
   assert.equal(shownBoard({ key: '8:false', seat: 'seat:1' }, { ...at, turn: 8, active: 2, out: true, ended: true, winner: 3 }), 'seat:3');
   assert.equal(shownBoard(null, { ...at, turn: 8, active: 2, out: true, ended: true }), 'seat:2');
+});
+
+test("a board game's hand opens in the order it had in the playtest, identical cards in turn", () => {
+  const cards = ['Island', 'Opt', 'Island', 'Delver of Secrets'].map((name, i) => ({ id: `h${i}`, face: { name } }));
+  assert.deepEqual(handByName(cards, ['Delver of Secrets // Insectile Aberration', 'Island', 'Opt', 'Island']), ['h3', 'h0', 'h1', 'h2']);
 });
