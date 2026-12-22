@@ -447,10 +447,12 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
             ),
             _ => false,
         },
-        crate::ClauseAt::Step { step, change } => matches!(
-            d.grant_steps().get(step as usize),
-            Some((_, Verb::Continuous { changes, .. })) if grant(changes, change)
-        ),
+        crate::ClauseAt::Step { step, change } => match d.grant_steps().get(step as usize) {
+            Some((_, Verb::Continuous { changes, .. })) => grant(changes, change),
+            // CR 114.2: an emblem's one quote.
+            Some((_, Verb::CreateEmblem { .. })) => change == 0,
+            _ => false,
+        },
     }
 }
 
