@@ -83,6 +83,16 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
   return label?.hit ? null : label?.source?.object ?? null;
 }
 
+/** An option's label without the number that tells it from its twins. */
+export const unnumbered = ({ label, ordinal }: Pick<TableOption, 'label' | 'ordinal'>) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
+
+/** A trigger to order, by its source's printed `card`. Core words one whose
+ * source has left by its rules text, which its row says already. */
+export function triggerName(option: Pick<TableOption, 'label' | 'ordinal' | 'detail'>, card: string | undefined): string {
+  const said = unnumbered(option);
+  return card && option.detail.endsWith(said) ? option.label.replace(said, () => card) : option.label;
+}
+
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
   const shape = tableShape(request);
   const ordered = request.shape.shape === 'order';

@@ -1,19 +1,12 @@
 import { useState } from 'react';
 import { CenterStage, type LibraryRow, type PlayCard, type PlayStackOrder, type PlayStage } from '@multiverse/game-ui';
-import type { TableDraft, TableOption, TablePick } from '../../decisions/table-choice.ts';
+import { triggerName, unnumbered, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { artOf, decisionImage, type PrintedSource } from '../../presentation/live-printings.ts';
 
 /** The order's one row: the first card resolves first. */
 const ORDER_ROW: LibraryRow = { id: 'order', label: 'Order', short: 'Resolves', key: 'o', ordered: true, first: 'Resolves first' };
 /** Triggers in a row that read the same stand as one pile from this many. */
 const PILE = 3;
-const unnumbered = ({ label, ordinal }: TableOption) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
-/** A trigger to order, by its source's card. Core words one whose source has
- * left by its rules text, which the row says already: its printed card names it. */
-const triggerName = (option: TableOption, printed: ReadonlyMap<string, PrintedSource>): string => {
-  const said = unnumbered(option), card = option.detail.endsWith(said) && option.oracle ? printed.get(option.oracle)?.name : undefined;
-  return card ? option.label.replace(said, card) : option.label;
-};
 /** The shown order with each pile core listed in a row kept as one entry,
  * unless it was `split`; `parted` are the piles no longer together in it. */
 function pilesOf(shown: readonly number[], options: readonly TableOption[], split: ReadonlySet<number>): { readonly entries: readonly (readonly number[])[]; readonly parted: readonly number[] } {
@@ -82,9 +75,9 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const [away, setAway] = useState<string | null>(null);
   const shown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
   const orderCards = ordering && shown ? shown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
-    const from = option.object ? cardAt(option.object) : undefined, image = decisionImage(from, option.oracle ? printed.get(option.oracle) : undefined);
+    const from = option.object ? cardAt(option.object) : undefined, card = option.oracle ? printed.get(option.oracle) : undefined, image = decisionImage(from, card);
     const text = option.detail || option.label;
-    return { id: `order:${option.index}`, face: { name: triggerName(option, printed), image, art: artOf(image), typeLine: 'Triggered ability', text },
+    return { id: `order:${option.index}`, face: { name: triggerName(option, card?.name), image, art: artOf(image), typeLine: 'Triggered ability', text },
       onStack: { ability: true, tone: 0, controller: player, source: option.object, lines: [text] } };
   })) : null;
   // On the stage a mass return's many alike triggers are one pile, moved together.

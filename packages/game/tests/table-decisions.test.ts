@@ -4,7 +4,7 @@ import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, costWithTaps, loadAdvice, onOwedSymbols, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, hasLeft, modeSlotNames, offerNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerName, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
@@ -442,6 +442,8 @@ test('the main button names the top of the stack; the hidden tab title marks a m
   assert.equal(passLabel('Impact Tremors: trigger'), 'Resolve Impact Tremors trigger');
   assert.deepEqual(passParts(passLabel('Elesh Norn, Grand Cenobite: trigger', true)), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger copy' });
   assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger' });
+  // A trigger to order is named by its card, also once that card has left and core words it by its text.
+  assert.deepEqual([triggerName({ label: 'Draw. · 2', ordinal: 2, detail: 'saw Bear die: Draw.' }, 'Card'), triggerName({ label: 'Old name', detail: 'Draw.' }, 'Card')], ['Card · 2', 'Old name']);
   assert.equal(moveTitle('Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, true), '● Your move · Game');
   assert.equal(moveTitle('● Your move · Game', true, false), 'Game');
