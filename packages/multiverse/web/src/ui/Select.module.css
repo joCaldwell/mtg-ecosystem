@@ -29,6 +29,24 @@
   max-width: min(var(--panel-w), calc(100vw - var(--s-8)));
 }
 
+/* One size whatever is typed, so nothing moves under the pointer. */
+.find {
+  width: 16rem;
+}
+
+.find > div {
+  height: calc(var(--s-8) * 8);
+}
+
+.find [role="listbox"] {
+  flex: 1;
+  max-height: none;
+}
+
+.find [role="listbox"]:empty {
+  display: none;
+}
+
 .option {
   cursor: pointer;
 }

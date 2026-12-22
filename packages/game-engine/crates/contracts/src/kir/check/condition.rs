@@ -214,6 +214,11 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 checked
             }
+            // CR 508.3d: [`crate::kir::check_cond`] asks the scope.
+            Cond::DeclaredAttackers { .. } => {
+                self.reads_declaration = true;
+                Ok(())
+            }
             // No resolving reader: a scan stops here, as the check rejects.
             Cond::Measured { .. } => {
                 if self.scan {
@@ -410,5 +415,12 @@ impl ResolutionScope for Walk<'_, '_> {
             Some(Some(guarded)) => Ok(*guarded),
             _ => scope("decision step does not precede its reader"),
         }
+    }
+
+    /// CR 603.4, 603.7: a delayed or reflexive ability has its own event.
+    fn whole_declaration(&self) -> bool {
+        self.env.context == Context::Triggered
+            && !self.nested_trigger
+            && (self.env.event).is_some_and(EventPattern::is_whole_declaration)
     }
 }

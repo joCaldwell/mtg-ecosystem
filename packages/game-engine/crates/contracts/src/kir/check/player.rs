@@ -69,6 +69,9 @@ impl VerbDesc for Player {
                     if scan.reads.contains(&Ref::Source) || scan.reads.contains(&Ref::Grantor) {
                         return kind("emblem trigger reads card source");
                     }
+                    if scan.reads_declaration {
+                        return kind("emblem trigger reads its declaration");
+                    }
                     // CR 114.3: only effects on players whose execution
                     // and targeting need no source characteristics or
                     // card identity can resolve from the command zone.
