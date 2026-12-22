@@ -1243,6 +1243,106 @@ pub(in crate::engine) fn viewer_one_target(
     Some(face_name.to_owned())
 }
 
+/// Display name of an object for a specific viewer (matches `live-faces.ts` `faceOf`).
+pub(in crate::engine) fn viewer_object_name(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    object_id: ObjectId,
+) -> Option<String> {
+    let object = txn.current(object_id).ok()?;
+    if !txn.visible_to(viewer, object) {
+        return None;
+    }
+    if object.face_down.is_some() || object.exiled_face_down.is_some() {
+        return Some(if object.zone == Zone::Exile {
+            "Face-down card".into()
+        } else {
+            "Face-down".into()
+        });
+    }
+    let identified = txn.object_identity_visible(viewer, object);
+    if !identified {
+        return Some("Unidentified card".into());
+    }
+    if let Some(token) = txn
+        .state
+        .rules
+        .tokens
+        .get(&object.top().card)
+        .filter(|t| t.is_token(object))
+    {
+        let copied = txn.object_copied_oracle_id(object).ok()?;
+        if copied.is_none() {
+            return Some(token.generated_definition().ok()?.name.clone());
+        }
+    }
+    // CR 709.5, 707.2: a Room, or a copy of one, has its open doors' names.
+    if object.zone == Zone::Battlefield {
+        let values = txn.copiable_values(CopiableView::Live(object.id)).ok()?;
+        if let Some(lock) = values.lock() {
+            let doors = lock.names(values.definition);
+            return Some(if doors.is_empty() {
+                "Locked Room".into()
+            } else {
+                doors.join(" // ")
+            });
+        }
+    }
+    let physical = txn.physical_definition(object.top().card).ok()?;
+    let copied = txn.object_copied_oracle_id(object).ok()?;
+    let card_def = copied
+        .as_deref()
+        .and_then(|oid| txn.prepared.catalog.definition_by_oracle_id(oid))
+        .unwrap_or(physical);
+    let faces = txn.visible_faces(object).ok().flatten();
+    let active = faces.as_ref().map(|f| match f.active_face {
+        Some(mtg_view::ViewCardFace::Back) => f.back_name.as_str(),
+        _ => f.front_name.as_str(),
+    });
+    let published_names = txn.object_names(object).unwrap_or_default();
+    let card_faces: Vec<&str> = std::iter::once(card_def.name.as_str())
+        .chain(card_def.back_face.as_deref().map(|b| b.name.as_str()))
+        .collect();
+    let face_name = if let Some(active_name) = active {
+        card_faces.iter().copied().find(|&f| f == active_name)
+    } else if card_faces.len() == 1 {
+        Some(card_faces[0])
+    } else {
+        let mut matching = card_faces
+            .iter()
+            .copied()
+            .filter(|f| published_names.contains(f));
+        match (matching.next(), matching.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    };
+    let Some(face_name) = face_name else {
+        return Some(
+            active
+                .map(str::to_owned)
+                .or_else(|| {
+                    txn.state
+                        .rules
+                        .tokens
+                        .get(&object.top().card)
+                        .filter(|t| t.is_token(object))
+                        .and_then(|t| t.generated_definition().ok().map(|d| d.name.clone()))
+                })
+                .unwrap_or_else(|| "Unidentified card".into()),
+        );
+    };
+    if let Some(f) = faces
+        && card_faces.len() >= 2
+        && f.layout == mtg_view::ViewFaceLayout::Split
+        && (f.active_face == Some(mtg_view::ViewCardFace::Fused)
+            || (f.active_face.is_none() && object.zone != Zone::Stack))
+    {
+        return Some(card_faces.join(" // "));
+    }
+    Some(face_name.to_owned())
+}
+
 /// Display name of an oracle ID (matches `names.oracle(oracleId)` in `live-play.ts`).
 pub(in crate::engine) fn oracle_display_name(txn: &RulesTxn, oracle_id: &str) -> Option<String> {
     if oracle_id.is_empty() {

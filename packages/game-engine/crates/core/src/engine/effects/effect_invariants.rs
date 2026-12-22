@@ -1,6 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat, ValueDomain,
+    self, ChoiceDomain, ColorsValue, CombatSays, PlayerExpr, ReplacedEvent, ReplacementUses, Stat,
+    ValueDomain,
 };
 
 impl RulesTxn {
