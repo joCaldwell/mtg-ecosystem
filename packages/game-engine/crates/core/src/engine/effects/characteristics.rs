@@ -514,6 +514,16 @@ fn characteristic_amount(
                 .map(|(_, c)| c.printed_mana_value())
                 .fold(Quantity::zero(), Quantity::max)
         }
+        // CR 607.2a, 611.3a, 613.4c: the cards the source's linked ability
+        // exiled, read each time. A card's own stats come from its defining
+        // ability and the effects that reach exile, never from a layer-7
+        // result of a permanent (CR 613.8a). CR 107.1b: no bonus is negative.
+        Amount::Total {
+            set: SetExpr::LinkedExile { .. },
+            stat,
+        } => txn
+            .total_stat(txn.linked_cards(source.id), *stat)?
+            .max(Quantity::zero()),
         Amount::PlayerCounters { player, counter } => {
             txn.static_player_counters(player, source.controller, *counter)
         }

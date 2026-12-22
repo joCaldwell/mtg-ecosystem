@@ -2872,6 +2872,16 @@ mod worker {
                 true,
                 Some(&[]),
             ),
+            // Both Signets wait. The Mountain funds the second, which makes
+            // the {U} still owed and the mana that funds the first.
+            row(
+                ADEPT,
+                &[(SIGNET, false), (SIGNET, false), (MOUNTAIN, false)],
+                &[(0, Some(Of(U))), (1, None)],
+                None,
+                true,
+                Some(&[]),
+            ),
             row(
                 CROW,
                 &[(ISLAND, true), (MOUNTAIN, true)],

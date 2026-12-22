@@ -81,6 +81,7 @@ impl Walk<'_, '_> {
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
                 self.reads_links = true;
+                self.linked_cards = true;
                 Ok(())
             }
             SetExpr::LinkedExile { .. } => {
@@ -342,6 +343,15 @@ impl Walk<'_, '_> {
                     | TargetDomain::Stack { .. }
                     | TargetDomain::StackOrBattlefield
             ) =>
+            {
+                Ok(())
+            }
+            // CR 608.2b, 608.2d: the legal targets among cards in graveyards,
+            // which a choice may take from as the instruction resolves.
+            SetExpr::Targets { slots }
+                if slots.iter().all(|slot| {
+                    matches!(self.domain(*slot), Ok(TargetDomain::GraveyardCard { .. }))
+                }) =>
             {
                 Ok(())
             }

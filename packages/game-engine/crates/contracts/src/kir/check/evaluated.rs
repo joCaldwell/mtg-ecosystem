@@ -104,6 +104,11 @@ impl Walk<'_, '_> {
                     },
                 characteristic: DistinctCharacteristic::Color,
             } => self.audited_relative_filter(filter),
+            // CR 607.2a, 607.3: the total over the linked exiled cards.
+            Amount::Total {
+                set: SetExpr::LinkedExile { .. },
+                ..
+            } => Ok(()),
             Amount::LifeOf { player } if Self::evaluated_singleton(player) => {
                 self.audit_evaluated_player(player)
             }
