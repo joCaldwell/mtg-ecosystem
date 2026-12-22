@@ -702,13 +702,13 @@ pub(super) fn describe(
                 commit = Some("Set order");
                 // CR 401.7: a shorter library takes them at its bottom.
                 let held = txn.state.rules.libraries.get(&viewer).map_or(0, Vec::len);
-                place = Some(u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth)))
-                    .filter(|&place| place > 1);
-                let named = crate::engine::effects::display::from_top(*depth);
+                let at = u32::try_from(held + 1).map_or(*depth, |end| end.min(*depth));
+                place = Some(at).filter(|&place| place > 1);
+                let named = crate::engine::effects::display::from_top(at);
                 ("Library", format!("Put {named} · top first"))
             } else {
-                commit = Some("Put back");
-                ("Library", format!("Put {n} back · first ends on top"))
+                commit = Some("Set order");
+                ("Library", format!("Put {n} on top · top first"))
             }
         }
         OrderLibraryBottom => {
@@ -916,6 +916,23 @@ pub(super) fn describe(
             } else {
                 format!("{verb} {what} for {who}")
             };
+            let prompt = match offers::one_graveyard(txn, d) {
+                Some(owner) => {
+                    let whose = if owner == viewer {
+                        "your".to_owned()
+                    } else {
+                        format!("{}'s", player_name(owner))
+                    };
+                    let full = format!("{prompt} in {whose} graveyard");
+                    if full.chars().count() <= PROMPT_LIMIT {
+                        full
+                    } else {
+                        ctx.detail = Some(format!("In {whose} graveyard"));
+                        prompt
+                    }
+                }
+                None => prompt,
+            };
             ("Selection", prompt)
         }
         ResolveObjectChoice | ResolveEntityChoice | ResolveCardChoice | ChooseInspected
@@ -928,7 +945,18 @@ pub(super) fn describe(
             ctx.fate = node.and_then(offers::fate);
             commit = Some(action);
             empty = Some(none);
-            ("Selection", prompt.into())
+            let limited = one.is_some_and(|slot| (n as usize) < slot.allowed.len());
+            let count = |n: u32| if n == 1 { "one".into() } else { n.to_string() };
+            let prompt = if action == "Keep" && limited {
+                match min {
+                    0 => format!("Choose up to {} to keep", count(n)),
+                    _ if min == n => format!("Choose {} to keep", count(n)),
+                    _ => format!("Choose {min}–{n} to keep"),
+                }
+            } else {
+                prompt.into()
+            };
+            ("Selection", prompt)
         }
         ChooseValue { kind } => {
             if matches!(kind, ChooseValueKind::Vote) {

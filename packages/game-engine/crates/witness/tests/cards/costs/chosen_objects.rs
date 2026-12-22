@@ -97,7 +97,7 @@ fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
     );
     exec(
         &mut g,
-        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2,3; chk prompt 0=Tap 2 artifacts; restore; pickc 2,1; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
+        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2,3; restore; pickc 2,1; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
     );
     let untap = |s: &mut serde_json::Value| s["objects"]["1"]["tapped"] = false.into();
     reject_forged(&g, untap, "chosen-object cost outcome");

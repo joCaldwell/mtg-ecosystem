@@ -136,15 +136,21 @@ fn trigger_order_source_label(
     trigger: &PendingTrigger,
 ) -> CandidateLabel {
     let source = trigger_candidate_source(txn, viewer, trigger);
+    let unnamed = std::borrow::Cow::Borrowed("Triggered ability");
     let fallback = match trigger.ability {
-        EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        EffectiveTriggerAbility::Rule { ability } => ability.label().into(),
         EffectiveTriggerAbility::Emblem { emblem, index } => {
-            txn.emblem_line(&emblem, index).unwrap_or("Emblem")
+            txn.emblem_line(&emblem, index).unwrap_or("Emblem").into()
         }
-        _ => "Triggered ability",
+        // CR 113.7a: another object's grant names its grantor, never the
+        // source this seat can't identify. Its own lines would name it.
+        ability @ EffectiveTriggerAbility::Granted { .. } if !trigger.own_grant() => {
+            trigger_source_label(txn, trigger.source_key, ability, false).unwrap_or(unnamed)
+        }
+        _ => unnamed,
     };
     CandidateLabel {
-        text: source_text(&source, fallback),
+        text: source_text(&source, &fallback),
         source,
         ..CandidateLabel::default()
     }
