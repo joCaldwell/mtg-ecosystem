@@ -155,6 +155,8 @@ export function useLivePayment({
   const told = running || (edited?.picks && adviceRead?.staged !== stagedKey([])) ? paid : null;
   const remaining = told?.remaining ?? owed;
   const rows = paid && owed ? paidRows(paid, owed) : [];
+  /** What each source still only suggested would pay. */
+  const planned = staging?.projected && owed ? paidRows(staging.projected, owed) : [];
   const hint = asked?.mana_hint?.kind;
   // CR 702.51a, 702.126a: the offered payers include the reserved ones.
   // Resend only indices so core can reassign every symbol, even after reload.
@@ -396,7 +398,7 @@ export function useLivePayment({
   const markOf = (id: string): string | null => {
     const picked = staged.find(p => p.plan.source === id)?.plan.pays, tap = tapReserved.get(id)?.pay;
     if (picked || tap) return partSymbol(picked ?? tap!.symbol, numeral);
-    const row = rows.find(r => r.from.from === 'step' && r.from.source === id);
+    const row = [...rows, ...planned].find(r => r.from.from === 'step' && r.from.source === id);
     if (!row) return null;
     if (row.pays === 'generic' || 'color' in row.pays) return partSymbol(row.pays, numeral);
     const { source } = row.pays, own = fill.find(p => p.plan.source === source), symbols: readonly string[] = own ? optionCostText(own.ability).match(/[^{}]+(?=})/g) ?? [] : [];
