@@ -187,9 +187,7 @@ impl RulesTxn {
     /// command-zone grants on who may attack or block, whom and how many,
     /// each with the holder its filters read.
     #[inline]
-    pub(crate) fn declaration_rules(
-        &self,
-    ) -> Result<Vec<combat::DeclarationRule<'_>>, String> {
+    pub(crate) fn declaration_rules(&self) -> Result<Vec<combat::DeclarationRule<'_>>, String> {
         declaration_rules(self)
     }
 

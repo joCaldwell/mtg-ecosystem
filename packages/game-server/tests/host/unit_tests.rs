@@ -1211,12 +1211,10 @@ mod policy {
         let walker = &mut o["view"]["objects"][9];
         walker["characteristics"]["kind"] = "planeswalker".into();
         let objects = [0, 1, 9].map(|at| o["view"]["objects"][at]["handle"].clone());
-        let slot = |subject| {
-            json!({"role": {"role": "attack_with"}, "subject": subject, "allowed": [2, 3],
-                "min": 0, "max": 1, "repeat": false})
-        };
+        let row = |subject| json!({"subject": subject, "allowed": [2, 3], "most": 1, "wants": 0, "others": 0});
         o["decision"]["reason"] = json!({"reason": "attackers"});
-        o["decision"]["shape"] = json!({"shape": "pick", "slots": [slot(0), slot(1)], "rules": []});
+        o["decision"]["shape"] = json!({"shape": "declare", "act": "attack",
+            "rows": [row(0), row(1)], "pairs": [], "ends": [], "limits": []});
         o["decision"]["candidates"] = json!([
             {"candidate": "object", "object": objects[0]},
             {"candidate": "object", "object": objects[1]},
@@ -1264,7 +1262,7 @@ mod policy {
             slots: vec![Slot {
                 allowed: vec![0, 1, 2, 3],
                 max: 4,
-                ..slot
+                ..slot.clone()
             }],
             rules: vec![JointRule::WeightAtLeast {
                 weights: [0, 2, 4, 1].map(Into::into).to_vec(),
@@ -1275,14 +1273,35 @@ mod policy {
         let picks = vec![vec![1, 2, 3]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
 
+        let offer_shape = Shape::Pick {
+            slots: vec![slot],
+            rules: vec![],
+        };
         // A passive seat attacks if it must (CR 508.1d) and declines every "you may".
         let d = obs.decision.as_mut().unwrap();
         d.reason = mtg_core::Reason::Attackers;
-        let (slots, rules) = (vec![slot], vec![]);
-        d.shape = Shape::Pick { slots, rules };
+        let row = |subject, wants| mtg_core::DeclareRow {
+            subject,
+            allowed: vec![3],
+            most: 1,
+            wants,
+            others: 0,
+        };
+        let mut problem = mtg_core::Declare {
+            act: mtg_contracts::kir::Declaration::Attack,
+            rows: vec![row(0, 0), row(1, 1)],
+            pairs: vec![],
+            ends: vec![],
+            limits: vec![],
+            default: None,
+        };
+        problem.default = Some(mtg_core::declare::repair(&problem, &[vec![], vec![]]));
+        d.shape = Shape::Declare(problem);
         let mut seats = super::seats("passive,bot,bot,bot");
-        let picks = vec![vec![0]];
+        let picks = vec![vec![], vec![3]];
         assert_eq!(seats.decide(0, &obs, 0).unwrap(), Answer::Pick { picks });
+        let d = obs.decision.as_mut().unwrap();
+        (d.reason, d.shape) = (mtg_core::Reason::OptionalEffect, offer_shape);
         let offer = [Flag::Accept, Flag::Decline].map(|flag| Candidate::Flag { flag });
         obs.decision.as_mut().unwrap().candidates = offer.into();
         let picks = vec![vec![1]];

@@ -67,14 +67,8 @@ fn check_attackers(g: &mut Game, seat: u8, banned: ObjectId, free: ObjectId) {
     let d = g.req();
     assert_eq!(d.reason, Reason::Attackers);
     g.checked_recoverable();
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
-    };
-    let may = |o| {
-        d.index(&Candidate::Object { object: o })
-            .is_some_and(|i| slots.iter().any(|s| s.subject == Some(i)))
-    };
-    assert!(!may(banned) && may(free));
+    let may = d.subjects();
+    assert!(!may.contains(&banned) && may.contains(&free));
     g.reply(&d, d.attack(vec![]));
 }
 

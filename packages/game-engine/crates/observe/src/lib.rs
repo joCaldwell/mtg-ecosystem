@@ -208,6 +208,7 @@ pub fn encode(
             Shape::Distribute { .. } | Shape::CombatDistribute { .. } => 2,
             Shape::Number { .. } => 3,
             Shape::Pay { .. } => 4,
+            Shape::Declare(_) => 5,
         },
         i32::from(d.reason.code()),
         micro as i32,

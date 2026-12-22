@@ -84,7 +84,8 @@ impl<S: Space> Decision<S> {
                 .map(|(source, object)| (source, Candidate::Object { object })),
         )
     }
-    fn assign(&self, choices: impl Iterator<Item = (S::Object, Candidate<S>)>) -> Answer {
+    /// A declaration of creatures at players, planeswalkers or attackers.
+    pub fn assign(&self, choices: impl IntoIterator<Item = (S::Object, Candidate<S>)>) -> Answer {
         let Shape::Declare(problem) = &self.shape else {
             return Answer::Pick { picks: vec![] };
         };
@@ -188,7 +189,12 @@ impl<S: Space> Decision<S> {
         self.candidates
             .iter()
             .enumerate()
-            .filter(|(i, _)| problem.rows.iter().any(|r| r.allowed.contains(&(*i as u32))))
+            .filter(|(i, _)| {
+                problem
+                    .rows
+                    .iter()
+                    .any(|r| r.allowed.contains(&(*i as u32)))
+            })
             .filter_map(|(_, c)| match c {
                 Candidate::Object { object } => Some(object.clone()),
                 _ => None,

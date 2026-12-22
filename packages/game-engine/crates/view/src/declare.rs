@@ -8,7 +8,7 @@
 //! blockers, a limit on creatures some of which block several, and creatures
 //! declared only with others. Those are tried case by case, and only where the
 //! flow without the rule breaks it and could still beat the best case so far.
-use crate::{Declare, Unmet};
+use crate::{Answer, Declare, Unmet};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Whether a declaration obeys the rules, else why not.
@@ -32,12 +32,64 @@ pub(super) fn check(problem: &Declare, picks: &[Vec<u32>]) -> Result<(), String>
     Ok(())
 }
 
+impl Declare {
+    /// A legal answer that pays nothing: no creature, unless a rule asks for one.
+    pub fn default_answer(&self) -> Answer {
+        let none = || vec![vec![]; self.rows.len()];
+        Answer::Pick {
+            picks: self.default.clone().unwrap_or_else(none),
+        }
+    }
+}
+
 /// Whether the problem holds a requirement. Without one, declaring nothing is legal.
 pub fn wants(problem: &Declare) -> bool {
     problem.rows.iter().any(|r| r.wants > 0)
         || problem.pairs.iter().any(|p| p.wants > 0)
         || (problem.ends.iter()).any(|e| e.wants > 0 || !e.exactly.is_empty())
         || problem.limits.iter().any(|l| l.wants > 0)
+}
+
+/// Whether a row may take one more candidate within the row, end and limit
+/// maximums. The finished draft still needs `repair`.
+pub fn room(problem: &Declare, picks: &[Vec<u32>], row: usize, candidate: u32) -> bool {
+    let held = |named: &dyn Fn(u32) -> bool| {
+        let others = (picks.iter().enumerate())
+            .filter(|(at, picks)| *at != row && picks.iter().any(|c| named(*c)))
+            .count();
+        others as u32
+    };
+    let (own, picked) = (&problem.rows[row], &picks[row]);
+    own.allowed.contains(&candidate)
+        && !picked.contains(&candidate)
+        && picked.len() < own.most as usize
+        && (problem.ends.iter())
+            .filter(|end| end.candidate == candidate)
+            .all(|end| end.most.is_none_or(|most| held(&|c| c == candidate) < most))
+        && problem.limits.iter().all(|limit| {
+            let named = |c| (limit.candidates.as_ref()).is_none_or(|named| named.contains(&c));
+            !named(candidate) || limit.most.is_none_or(|most| held(&named) < most)
+        })
+}
+
+/// CR 509.1b, 702.111b: gives a candidate that has some creatures, but fewer
+/// than its least, idle ones with room. `repair` withdraws one still short.
+pub fn reinforce(problem: &Declare, draft: &mut [Vec<u32>]) {
+    for end in &problem.ends {
+        let n = draft.iter().filter(|p| p.contains(&end.candidate)).count();
+        for _ in n..if n == 0 { 0 } else { end.least as usize } {
+            let idle = (0..draft.len())
+                .find(|&at| draft[at].is_empty() && room(problem, draft, at, end.candidate));
+            let Some(at) = idle else { break };
+            draft[at].push(end.candidate);
+        }
+    }
+}
+
+/// Whether a pair costs something to declare.
+pub fn priced(problem: &Declare, row: usize, candidate: u32) -> bool {
+    (problem.pairs.iter())
+        .any(|p| p.charge > 0 && p.row as usize == row && p.candidate == candidate)
 }
 
 /// The draft itself when it is legal, else a legal declaration that keeps

@@ -8,6 +8,7 @@ use mtg_view::{Declare, DeclareEnd, DeclareLimit, DeclarePair, DeclareRow};
 pub(crate) type DeclarationRule<'a> = (effects::Holder<'a>, &'a StaticRule);
 
 impl RulesTxn {
+    #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn creatures(
         &self,
@@ -29,6 +30,7 @@ impl RulesTxn {
     }
 }
 
+#[cfg(feature = "testkit")]
 fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<ObjectId>, String> {
     let eligible = eligible(txn, player, attacking)?;
     Ok(eligible.into_iter().map(|c| c.object).collect())
@@ -266,16 +268,12 @@ impl<'a> Bans<'a> {
     }
 
     fn permit(&self, txn: &RulesTxn, defender: PlayerId, walker: bool) -> bool {
-        !self
-            .statics
+        !self.statics.iter().any(|(who, you, walkers)| {
+            (!walker || *walkers) && txn.static_player(who, *you, defender)
+        }) && !self
+            .resolved
             .iter()
-            .any(|(who, you, walkers)| {
-                (!walker || *walkers) && txn.static_player(who, *you, defender)
-            })
-            && !self
-                .resolved
-                .iter()
-                .any(|(who, walkers)| (!walker || *walkers) && *who == defender)
+            .any(|(who, walkers)| (!walker || *walkers) && *who == defender)
     }
 }
 

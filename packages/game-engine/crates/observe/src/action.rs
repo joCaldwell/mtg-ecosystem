@@ -1,5 +1,6 @@
 //! Categorical prefixes of one permitted decision. A pointer is offered only
-//! if its prefix extends to a structurally valid answer.
+//! if its prefix extends to a structurally valid answer; an attack or block
+//! declaration is made legal once finished.
 use mtg_contracts::Quantity;
 use mtg_view::*;
 pub const STOP: usize = 128;
@@ -142,6 +143,30 @@ impl Composer {
                     }
                 }
                 Answer::Pick { picks }
+            }
+            // The masks hold only the row, end and limit maximums; `repair`
+            // makes the finished draft legal. Training records the steps of
+            // the answer returned here, not the ones taken.
+            Shape::Declare(problem) => {
+                let mut picks = vec![vec![]; problem.rows.len()];
+                for (i, row) in problem.rows.iter().enumerate() {
+                    while picks[i].len() < row.most as usize {
+                        let mut choices = Choices::new(i, picks.iter().map(Vec::len).sum());
+                        choices.pointer[STOP] = 1;
+                        for &id in &row.allowed {
+                            choices.pointer[pointer(d, id)?] =
+                                declare::room(problem, &picks, i, id) as u8;
+                        }
+                        let a = select!(choices);
+                        if a == STOP {
+                            break;
+                        }
+                        picks[i].push(a as u32);
+                    }
+                }
+                Answer::Pick {
+                    picks: declare::repair(problem, &picks),
+                }
             }
             Shape::Order { items, min, max } => {
                 let mut order = vec![];

@@ -1,7 +1,8 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, CounterKind, Declaration, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, CounterKind, Declaration, Destination, Node, Pred, SetExpr, Verb,
+    ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, Declare, DeclareRow, LibraryPartitionEnd};
 mod decline;
@@ -363,7 +364,14 @@ fn declaration_labels(
         };
         SlotLabel {
             name,
-            empty: (!must).then(|| if attacking { "Stay back" } else { "Don't block" }.into()),
+            empty: (!must).then(|| {
+                if attacking {
+                    "Stay back"
+                } else {
+                    "Don't block"
+                }
+                .into()
+            }),
             original: None,
             mode: None,
             requirement,

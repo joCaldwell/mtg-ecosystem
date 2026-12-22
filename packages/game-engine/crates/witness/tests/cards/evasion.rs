@@ -48,18 +48,17 @@ pub(crate) fn attack(g: &mut Game, attackers: &[u32]) -> Decision<Rules> {
 }
 
 pub(crate) fn offered(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, Vec<u32>> {
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
+    let Shape::Declare(problem) = &d.shape else {
+        panic!("declaration")
     };
     let id = |c: &Candidate<Rules>| match c {
         Candidate::Object { object } => (0..64).find(|i| g.obj(*i) == *object).unwrap(),
         o => panic!("{o:?}"),
     };
-    slots
-        .iter()
+    (problem.rows.iter())
         .map(|s| {
             (
-                id(&d.candidates[s.subject.unwrap() as usize]),
+                id(&d.candidates[s.subject as usize]),
                 s.allowed
                     .iter()
                     .map(|a| id(&d.candidates[*a as usize]))
@@ -71,30 +70,8 @@ pub(crate) fn offered(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, Vec<u32>> 
 
 pub(super) fn refuses(g: &mut Game, d: &Decision<Rules>, blocks: &[(u32, u32)]) {
     let before = g.snapshot().unwrap();
-    let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("pick")
-    };
-    let idx = |o| {
-        d.candidates
-            .iter()
-            .position(|c| *c == Candidate::Object { object: o })
-            .map(|i| i as u32)
-    };
-    let pairs: Vec<_> = blocks.iter().map(|(b, a)| (g.obj(*b), g.obj(*a))).collect();
-    let picks = slots
-        .iter()
-        .map(|s| {
-            pairs
-                .iter()
-                .filter(|(b, _)| idx(*b) == s.subject)
-                .filter_map(|(_, a)| idx(*a).or(Some(u32::MAX)))
-                .collect()
-        })
-        .collect();
-    assert!(
-        g.respond(d.player, d.id, Answer::Pick { picks }).is_err()
-            && g.snapshot().unwrap() == before
-    );
+    let answer = d.block(blocks.iter().map(|(b, a)| (g.obj(*b), g.obj(*a))).collect());
+    assert!(g.respond(d.player, d.id, answer).is_err() && g.snapshot().unwrap() == before);
 }
 
 pub(super) fn accepts(g: &mut Game, d: &Decision<Rules>, blocks: &[(u32, u32)]) {

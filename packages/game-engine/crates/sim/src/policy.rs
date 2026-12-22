@@ -1,9 +1,9 @@
 //! Policies choose a response from the acting seat's permitted observation.
 use mtg_contracts::{CardKind, Catalog, Color, ManaCost, Quantity};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, FaceUpRoute, Flag, JointRule, ObjectHandle, Observation,
-    PayAnswer, PayStep, PlayerId, PlayerTargetEntity, Reason, ReplacementOption, Shape, TurnStep,
-    Viewer, Zone,
+    Action, Answer, Candidate, Decision, Declare, FaceUpRoute, Flag, JointRule, ObjectHandle,
+    Observation, PayAnswer, PayStep, PlayerId, PlayerTargetEntity, Reason, ReplacementOption,
+    Shape, TurnStep, Viewer, Zone, declare,
 };
 use serde::{Deserialize, Serialize};
 mod entry_choice;
@@ -345,61 +345,52 @@ impl PolicyMemory {
         answer
     }
 }
-/// CR 508.1c-d: declare attackers slot by slot, required slots (a minimum
-/// or a `Filled` listing) first, keeping every prefix completable to an
-/// answer the joint rules admit. A wanted or required slot takes the first
-/// defender `keep` accepts; a required slot that can't stay empty takes the
-/// first completable defender even if `keep` refused it.
+/// CR 508.1c-d: the wanted attackers each at the first of its defenders with
+/// room, made legal and paid by `settle`.
 pub(crate) fn plan_attacks(
-    slots: &[mtg_core::Slot],
-    rules: &[JointRule],
+    problem: &Declare,
     wants: impl Fn(usize) -> bool,
     defenders: impl Fn(usize) -> Vec<u32>,
-    mut keep: impl FnMut(&[Vec<u32>]) -> bool,
-) -> Vec<Vec<u32>> {
-    let required = |n: usize| {
-        slots[n].min > 0
-            || rules.iter().any(
-                |r| matches!(r, JointRule::Filled { slots, .. } if slots.contains(&(n as u32)))
-                    || matches!(r,JointRule::Maximize{edges,..} if edges.iter().any(|e| e.slot as usize==n && e.weight>0)),
-            )
+    pays: impl FnMut(&Answer) -> bool,
+) -> Answer {
+    let mut left: Vec<_> = (0..problem.rows.len())
+        .map(|row| if wants(row) { defenders(row) } else { vec![] }.into_iter())
+        .collect();
+    let mut next = |draft: &[Vec<u32>], row: usize| {
+        left[row].find(|defender| declare::room(problem, draft, row, *defender))
     };
-    let mut picks = vec![vec![]; slots.len()];
-    // A decided slot is closed to the completion search.
-    let mut open = slots.to_vec();
-    let mut order: Vec<_> = (0..slots.len()).collect();
-    order.sort_by_key(|n| !required(*n));
-    for n in order {
-        let (min, max) = (open[n].min, open[n].max);
-        let mut fallback = None;
-        if required(n) || wants(n) {
-            for defender in defenders(n) {
-                if !mtg_core::pick_permits(rules, &open[n], &picks, n, defender) {
-                    continue;
-                }
-                picks[n] = vec![defender];
-                (open[n].min, open[n].max) = (1, 1);
-                if mtg_core::pick_feasible(&open, rules, &mut picks, 0) {
-                    fallback.get_or_insert(defender);
-                    if keep(&picks) {
-                        break;
-                    }
-                }
-                picks[n].clear();
-                (open[n].min, open[n].max) = (min, max);
-            }
-        }
-        if picks[n].is_empty() {
-            (open[n].min, open[n].max) = (0, 0);
-            if !mtg_core::pick_feasible(&open, rules, &mut picks, 0)
-                && let Some(defender) = fallback
-            {
-                picks[n] = vec![defender];
-                (open[n].min, open[n].max) = (1, 1);
-            }
-        }
+    let mut draft = vec![vec![]; problem.rows.len()];
+    for row in 0..draft.len() {
+        draft[row] = next(&draft, row).into_iter().collect();
     }
-    picks
+    settle(problem, draft, next, pays)
+}
+/// The draft made legal. While `pays` refuses its price, its last priced pick
+/// gives way to the `next` one of that creature.
+fn settle(
+    problem: &Declare,
+    mut draft: Vec<Vec<u32>>,
+    mut next: impl FnMut(&[Vec<u32>], usize) -> Option<u32>,
+    mut pays: impl FnMut(&Answer) -> bool,
+) -> Answer {
+    loop {
+        let answer = Answer::Pick {
+            picks: declare::repair(problem, &draft),
+        };
+        if pays(&answer) {
+            return answer;
+        }
+        let priced = draft.iter().enumerate().rev().find_map(|(row, picks)| {
+            let at = (picks.iter()).rposition(|c| declare::priced(problem, row, *c))?;
+            Some((row, at))
+        });
+        let Some((row, at)) = priced else {
+            return answer;
+        };
+        draft[row].remove(at);
+        let instead = next(&draft, row);
+        draft[row].extend(instead);
+    }
 }
 pub(crate) fn payment_source(d: &Decision<Viewer>, object: ObjectHandle) -> Result<Answer, String> {
     let source = d
@@ -1080,9 +1071,9 @@ impl Strategy<'_> {
                 }
                 Answer::Pick { picks }
             }
-            (Reason::Attackers, Shape::Pick { slots, rules }) => {
+            (Reason::Attackers, Shape::Declare(problem)) => {
                 let wants = |n: usize| {
-                    let Some(subject) = slots[n].subject.and_then(|i| object(i).ok()) else {
+                    let Ok(subject) = object(problem.rows[n].subject) else {
                         return false;
                     };
                     self.policy == Policy::Develop
@@ -1096,7 +1087,7 @@ impl Strategy<'_> {
                         })
                 };
                 let defenders = |n: usize| {
-                    let mut defenders = slots[n].allowed.clone();
+                    let mut defenders = problem.rows[n].allowed.clone();
                     defenders.sort_by_key(|i| match &d.candidates[*i as usize] {
                         Candidate::Object { .. } => 0,
                         Candidate::Player { player } => 1 + (player.0 + 4 - v.viewer.0) % 4,
@@ -1104,92 +1095,33 @@ impl Strategy<'_> {
                     });
                     defenders
                 };
-                let picks = plan_attacks(slots, rules, wants, defenders, |picks| {
-                    let Some(game) = game else { return true };
+                plan_attacks(problem, wants, defenders, |answer| {
+                    let (Some(game), Answer::Pick { picks }) = (game, answer) else {
+                        return true;
+                    };
                     // CR 508.1h: the engine quotes the declaration's total
                     // cost to attack. Keep the attack when the total is
                     // free, or when a plan that taps no chosen attacker
                     // pays it (and this turn's earlier one was not unpaid).
-                    let answer = Answer::Pick {
-                        picks: picks.to_vec(),
-                    };
-                    let attackers = picks
-                        .iter()
-                        .zip(slots)
+                    let attackers = (picks.iter().zip(&problem.rows))
                         .filter(|(pick, _)| !pick.is_empty())
-                        .filter_map(|(_, slot)| object(slot.subject?).ok())
+                        .filter_map(|(_, row)| object(row.subject).ok())
                         .collect::<Vec<_>>();
                     let reserved = attackers.iter().collect::<Vec<_>>();
-                    let Some(plan) = fund_declaration(game, &answer, &reserved) else {
-                        return false;
-                    };
-                    declaration_plan = plan;
-                    true
-                });
-                Answer::Pick { picks }
+                    let plan = fund_declaration(game, answer, &reserved);
+                    declaration_plan = plan.clone().flatten();
+                    plan.is_some()
+                })
             }
-            (Reason::Blockers, Shape::Pick { slots, rules }) => {
-                let legal_attackers = slots
-                    .iter()
-                    .map(|slot| {
-                        Ok((
-                            object(slot.subject.ok_or("missing blocker")?)?,
-                            slot.allowed
-                                .iter()
-                                .copied()
-                                .map(object)
-                                .collect::<Result<Vec<_>, _>>()?,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                // CR 509.1b, 702.111b: (least, greatest) blockers of each
-                // attacker named by a count rule.
-                let mut counted: Vec<(_, usize, Option<usize>)> = vec![];
-                for r in rules {
-                    let (candidates, least, most) = match r {
-                        JointRule::PickedAtLeast { candidates, count } => {
-                            (candidates, *count as usize, None)
-                        }
-                        JointRule::PickedAtMost { candidates, count } => {
-                            (candidates, 1, Some(*count as usize))
-                        }
-                        _ => continue,
-                    };
-                    for c in candidates {
-                        let attacker = object(*c)?;
-                        match counted.iter_mut().find(|(a, _, _)| *a == attacker) {
-                            Some((_, l, m)) => {
-                                *l = (*l).max(least);
-                                *m = match (*m, most) {
-                                    (Some(a), Some(b)) => Some(a.min(b)),
-                                    (a, b) => a.or(b),
-                                };
-                            }
-                            None => counted.push((attacker, least, most)),
-                        }
-                    }
-                }
-                // CR 509.1b: a block limit caps the creatures that block;
-                // this policy blocks with each creature at most once.
-                let cap = rules
-                    .iter()
-                    .filter_map(|r| match r {
-                        JointRule::Filled { max, .. } => Some(*max as usize),
-                        _ => None,
-                    })
-                    .min()
-                    .unwrap_or(usize::MAX);
-                let mut blocks = vec![];
-                let mut blocked = Vec::new();
+            (Reason::Blockers, Shape::Declare(problem)) => {
+                let mut draft = vec![vec![]; problem.rows.len()];
                 if self.policy == Policy::Develop {
-                    for (blocker_handle, attackers) in &legal_attackers {
-                        if blocks.len() >= cap {
-                            break;
-                        }
+                    for (at, row) in problem.rows.iter().enumerate() {
+                        let blocker_handle = object(row.subject)?;
                         let blocker = v
                             .objects
                             .iter()
-                            .find(|o| &o.handle == blocker_handle)
+                            .find(|o| o.handle == blocker_handle)
                             .ok_or("missing public blocker")?;
                         let bd = self.def(blocker.values_oracle_id()).ok();
                         let toughness = blocker
@@ -1198,14 +1130,17 @@ impl Strategy<'_> {
                             .and_then(|c| c.toughness.as_ref())
                             .or_else(|| bd.and_then(|d| d.characteristics.toughness.as_ref()))
                             .ok_or("missing blocker toughness")?;
-                        for attacker in attackers {
-                            if blocked.contains(attacker) {
+                        for &candidate in &row.allowed {
+                            if draft.iter().any(|picks| picks.contains(&candidate))
+                                || !declare::room(problem, &draft, at, candidate)
+                            {
                                 continue;
                             }
+                            let attacker = object(candidate)?;
                             let a = v
                                 .objects
                                 .iter()
-                                .find(|o| &o.handle == attacker)
+                                .find(|o| o.handle == attacker)
                                 .ok_or("missing public attacker")?;
                             let ad = self.def(a.values_oracle_id()).ok();
                             let power = a
@@ -1226,68 +1161,26 @@ impl Strategy<'_> {
                                 || blocker
                                     .has_keyword_ability(mtg_contracts::KeywordAbility::Deathtouch)
                             {
-                                blocks.push((blocker_handle.clone(), attacker.clone()));
-                                blocked.push(attacker.clone());
+                                draft[at].push(candidate);
                                 break;
                             }
                         }
                     }
                 }
-                // CR 509.1b, 702.111b: complete a counted block with remaining
-                // legal blockers, or withdraw it. Observation/catalog only.
-                for (attacker, least, most) in &counted {
-                    let n = blocks.iter().filter(|(_, a)| a == attacker).count();
-                    if n == 0 {
-                        continue;
-                    }
-                    let mut added = vec![];
-                    while n + added.len() < *least && blocks.len() + added.len() < cap {
-                        let Some((blocker_handle, _)) =
-                            legal_attackers.iter().find(|(blocker, allowed)| {
-                                allowed.contains(attacker)
-                                    && !blocks.iter().any(|(b, _)| b == blocker)
-                                    && !added.contains(blocker)
-                            })
-                        else {
-                            break;
-                        };
-                        added.push(blocker_handle.clone());
-                    }
-                    // CR 509.1b: least above most leaves no legal block.
-                    let total = n + added.len();
-                    if total < *least || most.is_some_and(|m| total > m) {
-                        blocks.retain(|(_, a)| a != attacker);
-                    } else {
-                        blocks.extend(added.into_iter().map(|b| (b, attacker.clone())));
-                    }
-                }
-
-                let answer = Answer::Pick {
-                    picks: legal_attackers
-                        .iter()
-                        .map(|(blocker_handle, _)| {
-                            blocks
-                                .iter()
-                                .find(|(b, _)| b == blocker_handle)
-                                .and_then(|(_, a)| {
-                                    d.index(&Candidate::Object { object: a.clone() })
-                                })
-                                .into_iter()
-                                .collect()
-                        })
-                        .collect(),
-                };
+                declare::reinforce(problem, &mut draft);
                 // CR 509.1c–e: no payment is compulsory. A chosen blocker
                 // may tap for mana once the declaration has been locked.
-                if let Some(game) = game {
-                    let Some(plan) = fund_declaration(game, &answer, &[]) else {
-                        return Ok(Answer::Pick {
-                            picks: vec![vec![]; slots.len()],
-                        });
-                    };
-                    declaration_plan = plan;
-                }
-                answer
+                settle(
+                    problem,
+                    draft,
+                    |_, _| None,
+                    |answer| {
+                        let Some(game) = game else { return true };
+                        let plan = fund_declaration(game, answer, &[]);
+                        declaration_plan = plan.clone().flatten();
+                        plan.is_some()
+                    },
+                )
             }
             (
                 Reason::Sacrifice | Reason::SacrificeCost | Reason::ForcedSacrifice,
