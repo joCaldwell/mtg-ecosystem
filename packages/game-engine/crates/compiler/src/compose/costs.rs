@@ -406,7 +406,7 @@ pub(super) fn keyword(
     k: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<Vec<CostTerm>, Failure> {
-    use ast::Cost::{Discard, Energy, Mana, PayLife, Sacrifice, TapObjects};
+    use ast::Cost::{Discard, Energy, Exile, Mana, PayLife, Sacrifice, TapObjects};
     let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
     if keywords::parameters(k) != ["cost"] {
         return Err(reject());
@@ -421,7 +421,14 @@ pub(super) fn keyword(
     }
     // Only the shapes with a checked payment route have a dash spelling.
     match (k.keyword.as_str(), costs) {
-        ("kicker" | "buyback" | "equip", [Sacrifice(_)])
+        ("equip", [Sacrifice(_)])
+        // CR 601.2b: an optional additional cost, checked as a whole by
+        // `optional_cost_terms` in the contracts.
+        | (
+            "kicker" | "multikicker" | "buyback" | "squad" | "offspring" | "replicate",
+            [Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_)]
+            | [Mana(_), Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_)],
+        )
         | ("ward", [PayLife(_) | Sacrifice(_) | Discard(_)])
         | ("unearth", [Energy(_)])
         | ("entwine" | "escalate", [Sacrifice(_) | TapObjects(_)])
@@ -438,7 +445,7 @@ pub(super) fn keyword(
         let span = line.recorded_costs.get(&path).ok_or_else(reject)?;
         let end = span.end;
         let term = line.text.get(start..end).ok_or_else(reject)?;
-        let chosen = matches!(cost, TapObjects(_) | Discard(_));
+        let chosen = matches!(cost, TapObjects(_) | Discard(_) | Exile(_));
         let offset = if matches!(cost, Energy(_)) {
             "Pay ".len()
         } else {
@@ -451,9 +458,10 @@ pub(super) fn keyword(
             return Err(reject());
         }
         match cost {
-            Sacrifice(_) | TapObjects(_) | Discard(_) => {
+            Sacrifice(_) | TapObjects(_) | Discard(_) | Exile(_) => {
                 let verb = match cost {
                     TapObjects(_) => "Tap ",
+                    Exile(_) => "Exile ",
                     Discard(_) => "Discard ",
                     _ => "Sacrifice ",
                 };

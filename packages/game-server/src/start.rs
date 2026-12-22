@@ -134,8 +134,10 @@ impl MatchStart {
 /// Whether a board's handles, rows and token lists are few and short enough to
 /// look at.
 pub fn bounded(board: &BoardStart) -> bool {
-    let mut rows = board.battlefield.len();
+    let covered = || board.battlefield.iter().flat_map(|p| &p.merged);
+    let mut rows = board.battlefield.len() + covered().count();
     let mut handles: Vec<_> = board.battlefield.iter().map(|p| &p.handle).collect();
+    handles.extend(covered().map(|part| &part.handle));
     handles.extend(
         board
             .battlefield
@@ -161,7 +163,9 @@ pub fn bounded(board: &BoardStart) -> bool {
             handles.extend(list.iter().map(|card| &card.handle));
         }
     }
-    let tokens_fit = board.battlefield.iter().all(|p| match &p.kind {
+    let kinds = board.battlefield.iter().map(|p| &p.kind);
+    let mut kinds = kinds.chain(covered().map(|part| &part.kind));
+    let tokens_fit = kinds.all(|kind| match kind {
         BoardPermanentKind::Token(token) => {
             let keywords = token.keywords.as_ref().map_or(0, Vec::len);
             token.makers.len().max(keywords) <= MAX_TOKEN_NAMES

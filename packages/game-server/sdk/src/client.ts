@@ -27,7 +27,7 @@ export type {
   DraftCheckRequest, DraftCheckResponse,
   PaymentAdviceRequest, PaymentAdviceResponse, PaymentActivation,
   AutopilotRequest, PassStops,
-  AutopilotResult, PilotPass, PilotStatus, PilotWhy, StopWhy, Verdict,
+  AutopilotResult, PilotNamed, PilotPass, PilotStatus, PilotWhy, StopWhy, Verdict,
   BoardStart, BoardRefusal,
 } from '../generated/protocol-types.js';
 export type { SeatBootstrap } from '../generated/bootstrap.js';

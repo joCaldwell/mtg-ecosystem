@@ -38,7 +38,7 @@ export function SavedGames({ host, query, decks, decksLoading }: {
             <div>
               <strong>{deck?.name ?? (decks ? "Deleted deck" : "Deck unavailable")}</strong>
               <div className={styles.meta}>
-                <span>{gameStatus(game)}</span>
+                <span>{gameStatus(game)}{game.bots === null && " · From a playtest"}</span>
                 <time dateTime={new Date(game.updated_at).toISOString()}>Updated {updatedDate.format(game.updated_at)}</time>
               </div>
             </div>
