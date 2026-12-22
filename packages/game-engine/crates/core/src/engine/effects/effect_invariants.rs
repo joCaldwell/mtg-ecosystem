@@ -554,8 +554,24 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
-                                (S::Matching { filter }, S::Matching { filter: saved }) => {
-                                    filter == saved && e.target_handles.is_empty()
+                                (
+                                    S::Matching { filter, of, except },
+                                    S::Matching {
+                                        filter: saved,
+                                        of: player,
+                                        except: other,
+                                    },
+                                ) => {
+                                    filter == saved
+                                        && e.target_handles.is_empty()
+                                        && of.is_some() == player.is_some()
+                                        && player.is_none_or(|player| {
+                                            txn.state.rules.original_seating.contains(&player)
+                                        })
+                                        && other.is_none_or(|other| {
+                                            except.is_some()
+                                                && txn.state.rules.cards.contains_key(&other.card)
+                                        })
                                 }
                                 _ => false,
                             }

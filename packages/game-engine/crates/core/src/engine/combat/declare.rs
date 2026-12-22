@@ -36,6 +36,8 @@ fn creatures(txn: &RulesTxn, player: PlayerId, attacking: bool) -> Result<Vec<Ob
 /// A creature with the live declaration rules that affect it.
 pub(crate) struct Ruled<'r, 'a> {
     pub object: ObjectId,
+    /// CR 302.6: it attacks only those a rule lets it attack anyway.
+    sick: bool,
     rules: Vec<&'r LiveRules<'a>>,
 }
 
@@ -65,7 +67,11 @@ impl<'r, 'a> Ruled<'r, 'a> {
         object: ObjectId,
     ) -> Result<Self, String> {
         let rules = txn.combat_rules_on(live, object, None)?;
-        Ok(Self { object, rules })
+        Ok(Self {
+            object,
+            sick: false,
+            rules,
+        })
     }
 
     /// What the rules on this creature say of it doing `act`.
@@ -80,6 +86,18 @@ impl<'r, 'a> Ruled<'r, 'a> {
             _ => 0,
         });
         others.max().unwrap_or(0)
+    }
+
+    /// CR 609.4: whether a rule lets it attack whom `whom` takes as though
+    /// `without` were absent.
+    fn despite(
+        &self,
+        without: CombatObstacle,
+        whom: impl Fn(&CombatOther<BoundPlayer, ObjectId>) -> bool,
+    ) -> bool {
+        self.said(CombatAct::Attack).any(|(_, _, other, says)| {
+            matches!(says, CombatSays::Despite { obstacle } if *obstacle == without) && whom(other)
+        })
     }
 
     fn banned(&self, act: CombatAct) -> bool {
@@ -114,7 +132,7 @@ fn eligible<'r, 'a>(
         {
             continue;
         }
-        let creature = Ruled::read(txn, live, object.id)?;
+        let mut creature = Ruled::read(txn, live, object.id)?;
         if creature.banned(act) {
             continue;
         }
@@ -131,17 +149,15 @@ fn eligible<'r, 'a>(
                 continue;
             }
             let keywords = txn.current_keywords(object.id)?;
-            if !(object.attack_ready || keywords.contains(&KeywordAbility::Haste))
-                || (keywords.contains(&KeywordAbility::Defender)
-                        // CR 609.4, 702.3b.
-                        && !creature.said(act).any(|(.., says)| {
-                            *says == CombatSays::Despite {
-                                obstacle: CombatObstacle::Defender,
-                            }
-                        }))
+            // CR 302.6, 609.4, 702.3b, 702.10b.
+            let sick = !object.attack_ready && !keywords.contains(&KeywordAbility::Haste);
+            if sick && !creature.despite(CombatObstacle::SummoningSickness, |_| true)
+                || keywords.contains(&KeywordAbility::Defender)
+                    && !creature.despite(CombatObstacle::Defender, |_| true)
             {
                 continue;
             }
+            creature.sick = sick;
         } else if txn
             .current_keywords(object.id)?
             .contains(&KeywordAbility::Decayed)
@@ -357,9 +373,11 @@ fn attacks(
         let open: Vec<_> = defenders
             .iter()
             .filter(|(_, defender, walker)| {
-                !said.iter().any(|(_, _, other, says)| {
-                    **says == CombatSays::Cant && attacked(other, *defender, *walker)
-                })
+                let at = |other: &_| attacked(other, *defender, *walker);
+                !said
+                    .iter()
+                    .any(|(_, _, other, says)| **says == CombatSays::Cant && at(other))
+                    && (!creature.sick || creature.despite(CombatObstacle::SummoningSickness, at))
             })
             .collect();
         let destinations: Vec<_> = open

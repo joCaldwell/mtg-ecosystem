@@ -1,7 +1,7 @@
 //! CR 611.2a,c, 508.1c, 509.1b: temporary combat restrictions and attacking entrants (CR 508.4).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::{Named, attack_defenders, declared};
+use crate::rules::{Named, attack_defenders, creatures_of, declared, declared_by_players};
 use kir::{CombatAct, CombatRule, CombatSays, CombatScope};
 
 /// CR 508.4, 608.2c: "that player" is the current player-group member
@@ -46,7 +46,12 @@ impl Named for StepCx<'_> {
     }
 
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        pilot_player(self, who)
+        let who = pilot_player(self, who)?;
+        Ok(if who == PlayerExpr::opponents_of(self.you()) {
+            PlayerExpr::each_other_than(self.you())
+        } else {
+            who
+        })
     }
 
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
@@ -74,7 +79,7 @@ fn affected(
 ) -> Result<CombatScope<kir::SetExpr>, Failure> {
     // CR 611.2c, 109.5: a class is read at each declaration with "you" as
     // the spell or ability's controller, as a combat filter is.
-    let filter = match what {
+    let printed = match what {
         ast::ObjectRef::Each(set) => &set.filter,
         ast::ObjectRef::All(set) => &set.filter,
         one => {
@@ -85,9 +90,42 @@ fn affected(
             });
         }
     };
+    // CR 608.2c: whose creatures they are, and which one they are not.
+    let of = super::printed_controller(cx, printed, None)?;
+    let mut filter = printed.clone();
+    if of.is_some() {
+        filter.control = None;
+        filter.controlled_by = None;
+    }
+    let except = referent::excluded_other(cx, printed, &mut filter)?;
     Ok(CombatScope::Matching {
-        filter: lower_declaration_filter(filter)?,
+        filter: lower_declaration_filter(&filter)?,
+        of,
+        except,
     })
+}
+
+/// CR 508.1c-d, 509.1b, 611.2c: a rule on the declarations of the players
+/// `who` names.
+pub(super) fn player_rule(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    rule: &ast::PlayerCombatRule,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let who = pilot_player(cx, who)?;
+    let rules = vec![declared_by_players(cx, rule)?];
+    let (filter, of) = if who.is_group() {
+        (creatures_of(who), None)
+    } else {
+        (kir::Pred::creature(), Some(who))
+    };
+    let affects = CombatScope::Matching {
+        filter,
+        of,
+        except: None,
+    };
+    lasting(cx, affects, rules, duration)
 }
 
 fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure> {

@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use crate::engine::combat::BoundPlayer;
-use mtg_contracts::kir::{CombatRule, CombatScope as Scope, SetExpr, Until};
+use mtg_contracts::kir::{CombatRule, CombatScope as Scope, PlayerExpr, SetExpr, Until};
 
 impl RulesTxn {
     /// The stored effects one resolving `SetCombatRules` creates: none,
@@ -41,23 +41,22 @@ fn combat_rule_kinds(
 ) -> Result<Vec<ResolvedEffectKind>, String> {
     // CR 608.2b, 608.2h: a rule about a player or permanent that is gone, or
     // was an illegal target, says nothing.
+    let one_player = |one: &PlayerExpr| match super::super::control::denoted_players_in_frame(
+        txn, frame, task, one,
+    )
+    .map_err(Some)?
+    {
+        Resolved::Present(players) => match players.as_slice() {
+            [player] => Ok(*player),
+            [] => Err(None),
+            _ => Err(Some("one player expected in a combat rule".to_owned())),
+        },
+        Resolved::Absent(_) => Err(None),
+    };
     let mut live = vec![];
     for rule in rules {
         let bound = rule.bind(
-            |player| {
-                BoundPlayer::bind(player, |one| {
-                    match super::super::control::denoted_players_in_frame(txn, frame, task, one)
-                        .map_err(Some)?
-                    {
-                        Resolved::Present(players) => match players.as_slice() {
-                            [player] => Ok(*player),
-                            [] => Err(None),
-                            _ => Err(Some("one player expected in a combat rule".to_owned())),
-                        },
-                        Resolved::Absent(_) => Err(None),
-                    }
-                })
-            },
+            |player| BoundPlayer::bind(player, one_player),
             |object| rule_object(txn, frame, object).map_err(Some)?.ok_or(None),
         );
         match bound {
@@ -91,9 +90,21 @@ fn combat_rule_kinds(
                 .map(|target| kind(Scope::Target { target }))
                 .collect());
         }
-        Scope::Matching { filter } => {
+        Scope::Matching { filter, of, except } => {
+            let of = match of.as_ref().map(one_player).transpose() {
+                Ok(of) => of,
+                Err(None) => return Ok(vec![]),
+                Err(Some(error)) => return Err(error),
+            };
+            // CR 608.2h: with the excepted creature gone, all are others.
+            let except = match except {
+                Some(object) => rule_object(txn, frame, object)?,
+                None => None,
+            };
             return Ok(vec![kind(Scope::Matching {
                 filter: filter.clone(),
+                of,
+                except,
             })]);
         }
         Scope::Target {

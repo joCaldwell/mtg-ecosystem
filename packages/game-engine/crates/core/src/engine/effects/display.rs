@@ -1587,9 +1587,20 @@ where
                     text = said(false).map_or_else(unnamed, |said| capital(&said));
                     (cards, affects) = one_target(*target)?;
                 }
-                CombatScope::Matching { filter } => {
+                CombatScope::Matching { filter, of, except } => {
                     table = true;
-                    affects = noun_phrase(filter, NounBase::Creatures, Some(viewer), controller);
+                    affects = noun_phrase(filter, NounBase::Creatures, Some(viewer), controller)
+                        .map(|noun| {
+                            let other = if except.is_some() { "other " } else { "" };
+                            let theirs = match of {
+                                Some(player) if *player == viewer => " you control".into(),
+                                Some(player) => {
+                                    format!(" {} controls", player_name(viewer, *player))
+                                }
+                                None => String::new(),
+                            };
+                            format!("{other}{noun}{theirs}")
+                        });
                     text = match (&affects, said(true)) {
                         (Some(noun), Some(said)) => format!("{} {said}", capital(noun)),
                         _ => unnamed(),

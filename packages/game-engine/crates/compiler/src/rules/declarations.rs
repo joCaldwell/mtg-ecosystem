@@ -167,14 +167,17 @@ pub(crate) fn declared<'a>(
             }
         }
         C::AsThough(x)
-            if x.defenders.is_none() && x.attackers.is_none() && lacks_defender_to_attack(x) =>
+            if x.attackers.is_none()
+                && let Some(obstacle) = obstacle_to_attack(x) =>
         {
-            CombatRule::any(
-                CombatAct::Attack,
-                CombatSays::Despite {
-                    obstacle: CombatObstacle::Defender,
+            CombatRule::Declare {
+                act: CombatAct::Attack,
+                other: match x.defenders.as_deref() {
+                    None => CombatOther::Any,
+                    Some(defenders) => attack_defenders(named, defenders)?,
                 },
-            )
+                says: CombatSays::Despite { obstacle },
+            }
         }
         C::BlockerFilter(x) => cant_pair(
             CombatAct::BeBlocked,
@@ -214,6 +217,74 @@ pub(crate) fn declared<'a>(
         other => return Err(named.gap(&variant(other))),
     };
     Ok((what, vec![said]))
+}
+
+/// CR 508.1c-d, 509.1b: what a sentence about players says of each one's
+/// declaration ("no more than N creatures can attack [you] each combat",
+/// "each opponent can't block with more than N creatures"). "You" names the
+/// controller alone (CR 802.3a); other shapes refuse by name.
+pub(crate) fn declared_by_players(
+    named: &mut impl Named,
+    rule: &ast::PlayerCombatRule,
+) -> Result<CombatRule, Failure> {
+    use ast::PlayerCombatRule as R;
+    let mut attacked = |defenders: Option<&[ast::CombatDefender]>, counted| match defenders {
+        None => Ok(CombatOther::Any),
+        Some(defenders) => declaration_defenders(named, defenders, counted)
+            .ok()
+            .filter(|other| !matches!(other, CombatOther::Defender { player: None, .. }))
+            .ok_or_else(|| named.gap("player:defenders")),
+    };
+    let together = |act, other, most, wanted| CombatRule::Declare {
+        act,
+        other,
+        says: CombatSays::Together { most, wanted },
+    };
+    Ok(match rule {
+        R::AttackLimit(limit) => {
+            let other = attacked(limit.defenders.as_deref(), false)?;
+            let most = number(named, &limit.maximum, "player:maximum")?;
+            if matches!(
+                other,
+                CombatOther::Defender {
+                    walkers_of: Some(_),
+                    ..
+                }
+            ) {
+                return Err(named.gap("player:defenders"));
+            }
+            together(CombatAct::Attack, other, Some(most), false)
+        }
+        R::BlockLimit(limit) => {
+            let most = number(named, &limit.maximum, "player:maximum")?;
+            together(CombatAct::Block, CombatOther::Any, Some(most), false)
+        }
+        // CR 508.1d: "each opponent must attack with at least one creature
+        // each combat if able" asks it of each such player's declaration.
+        R::AttackRequirement(required) => {
+            if required.minimum != 1 {
+                return Err(named.gap("player:attack-requirement:minimum"));
+            }
+            let other = attacked(required.defenders.as_deref(), true)?;
+            together(CombatAct::Attack, other, None, true)
+        }
+        R::AttackRestriction(x) => CombatRule::Declare {
+            act: CombatAct::Attack,
+            other: attacked(Some(&x.defenders), false)?,
+            says: CombatSays::Cant,
+        },
+        // "May attack only the next player in the chosen direction": no seat order compiles.
+        R::AttackOnly(_) => return Err(named.gap("player:seat-direction")),
+    })
+}
+
+/// The creatures each of `who` could declare.
+pub(crate) fn creatures_of(who: PlayerExpr) -> Pred {
+    let mut creatures = Pred::creature();
+    if who != PlayerExpr::EachPlayer {
+        creatures.0.push(kir::Atom::ControlledBy { player: who });
+    }
+    creatures
 }
 
 fn declaring(action: ast::CombatRuleDeclaredWithAction) -> CombatAct {
@@ -273,12 +344,17 @@ pub(crate) fn declaration_defenders(
                     _ => return Err(named.gap("defender")),
                 };
                 if filter.types.as_deref() != Some(&["planeswalker".to_owned()])
-                    || filter.control != Some(ast::ObjectFilterControl::You)
                     || present_fields(filter).len() != 2
                 {
                     return Err(named.gap("defender"));
                 }
-                walkers_of = Some(named.you());
+                walkers_of = Some(match filter.control {
+                    Some(ast::ObjectFilterControl::You) => named.you(),
+                    Some(ast::ObjectFilterControl::Opponent) => {
+                        PlayerExpr::each_other_than(named.you())
+                    }
+                    _ => return Err(named.gap("defender")),
+                });
             }
             _ => return Err(named.gap("defender")),
         }
@@ -313,11 +389,21 @@ pub(crate) fn declaration_set(named: &impl Named, what: &ast::ObjectRef) -> Resu
     lower_declaration_filter(filter).map_err(|e| named.gap(&format!("set:{}", e.reason)))
 }
 
-/// CR 609.4, 702.3b: "can attack as though it didn't have defender".
-fn lacks_defender_to_attack(x: &ast::CombatRuleAsThough) -> bool {
-    x.action == ast::CombatRuleAsThoughAction::Attack
-        && matches!(&*x.pretense, ast::CombatPretense::Keyword(p)
-            if p.pretend == ast::CombatPretenseKeywordPretend::LacksKeyword
-                && p.of == ast::CombatPretenseKeywordOf::AffectedCreature
-                && bare_keyword(&p.keyword, "defender"))
+/// CR 302.6, 609.4, 702.3b, 702.10b: what "can attack as though it had
+/// haste" or "didn't have defender" disregards.
+fn obstacle_to_attack(x: &ast::CombatRuleAsThough) -> Option<CombatObstacle> {
+    use ast::CombatPretenseKeywordPretend::{HasKeyword, LacksKeyword};
+    let ast::CombatPretense::Keyword(p) = &*x.pretense else {
+        return None;
+    };
+    if x.action != ast::CombatRuleAsThoughAction::Attack
+        || p.of != ast::CombatPretenseKeywordOf::AffectedCreature
+    {
+        return None;
+    }
+    match p.pretend {
+        LacksKeyword if bare_keyword(&p.keyword, "defender") => Some(CombatObstacle::Defender),
+        HasKeyword if bare_keyword(&p.keyword, "haste") => Some(CombatObstacle::SummoningSickness),
+        _ => None,
+    }
 }

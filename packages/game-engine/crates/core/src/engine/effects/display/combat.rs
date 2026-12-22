@@ -185,6 +185,27 @@ fn combat_rule_text(
             "can attack as though it didn\u{2019}t have defender",
             "can attack as though they didn\u{2019}t have defender",
         ),
+        (
+            CombatAct::Attack,
+            CombatOther::Any,
+            CombatSays::Despite {
+                obstacle: CombatObstacle::SummoningSickness,
+            },
+        ) => number(
+            "can attack as though it had haste",
+            "can attack as though they had haste",
+        ),
+        (
+            CombatAct::Block,
+            CombatOther::Any,
+            CombatSays::Together {
+                most: Some(most),
+                wanted: false,
+            },
+        ) => format!(
+            "can block with only {} per player{each_combat}",
+            creatures(*most)
+        ),
         (CombatAct::Block, CombatOther::Any, CombatSays::More { creatures }) => match creatures {
             None => "can block any number of creatures".into(),
             Some(1) => "can block an additional creature each combat".into(),

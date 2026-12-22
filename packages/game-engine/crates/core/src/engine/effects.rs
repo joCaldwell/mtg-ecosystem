@@ -404,7 +404,7 @@ pub enum ResolvedEffectKind {
     /// CR 508.1c-d, 509.1b, 611.2c: combat rules in force on one captured
     /// object, or on the current creatures of a class.
     Combat {
-        affects: CombatScope<ObjectId>,
+        affects: CombatScope<ObjectId, PlayerId, ObjectId>,
         rules: Vec<combat::LiveRule>,
     },
     AdditionalLandPlays {

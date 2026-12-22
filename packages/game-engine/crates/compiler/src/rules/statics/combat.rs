@@ -18,7 +18,14 @@ impl Named for Static {
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
         player(who)
             .ok()
-            .filter(|who| *who == self.you())
+            .map(|who| {
+                if who == PlayerExpr::opponents_of(self.you()) {
+                    PlayerExpr::each_other_than(self.you())
+                } else {
+                    who
+                }
+            })
+            .filter(|who| *who.all_but().0 == self.you())
             .ok_or_else(|| self.gap("defender"))
     }
 
@@ -229,84 +236,14 @@ fn combat(affects: Scope, rules: Vec<CombatRule>, condition: Option<Cond>) -> St
     )
 }
 
-/// CR 508.1c, 509.1b: "No more than N creatures can attack [you] / block
-/// each combat", a limit on every player's declaration. "You" names the
-/// static's controller alone (CR 802.3a); other shapes refuse by name.
+/// CR 508.1c-d, 509.1b: a rule on each player's declaration.
 pub(super) fn declaration_limit(
     x: &ast::StaticEffectPlayerCombatRule,
 ) -> Result<StaticRule, Failure> {
-    use ast::PlayerCombatRule as R;
-    let gap = |detail: &str| gap(&format!("player-combat-rule:{detail}"));
-    let maximum = |amount: &ast::Amount| {
-        if !matches!(*x.who, ast::PlayerRef::EachPlayer(_)) {
-            return Err(gap("who"));
-        }
-        let ast::Amount::Fixed(n) = amount else {
-            return Err(gap("maximum"));
-        };
-        u32::try_from(n.value)
-            .ok()
-            .filter(|n| *n >= 1)
-            .ok_or_else(|| gap("maximum"))
-    };
-    let attacked = |defenders: Option<&[ast::CombatDefender]>, counted| match defenders {
-        None => Ok(CombatOther::Any),
-        Some(defenders) => declaration_defenders(&mut Static, defenders, counted)
-            .ok()
-            .filter(|other| !matches!(other, CombatOther::Defender { player: None, .. }))
-            .ok_or_else(|| gap("defenders")),
-    };
-    let mut affects = Scope::every_creature();
-    let (act, other, most, wanted) = match &*x.rule {
-        R::AttackLimit(limit) => {
-            let most = maximum(&limit.maximum)?;
-            let other = attacked(limit.defenders.as_deref(), false)?;
-            if matches!(
-                other,
-                CombatOther::Defender {
-                    walkers_of: Some(_),
-                    ..
-                }
-            ) {
-                return Err(gap("defenders"));
-            }
-            (CombatAct::Attack, other, Some(most), false)
-        }
-        R::BlockLimit(limit) => (
-            CombatAct::Block,
-            CombatOther::Any,
-            Some(maximum(&limit.maximum)?),
-            false,
-        ),
-        // CR 508.1d: "each opponent must attack with at least one creature
-        // each combat if able" asks it of each such player's declaration.
-        R::AttackRequirement(required) => {
-            if required.minimum != 1 {
-                return Err(gap("attack-requirement:minimum"));
-            }
-            let who = player(&x.who).map_err(|_| gap("who"))?;
-            if who != PlayerExpr::EachPlayer {
-                affects = Scope::matching(Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                    Atom::ControlledBy { player: who },
-                ]));
-            }
-            let other = attacked(required.defenders.as_deref(), true)?;
-            (CombatAct::Attack, other, None, true)
-        }
-        R::AttackRestriction(_) => return Err(gap("attack-restriction")),
-        // "May attack only the next player in the chosen direction": no seat order compiles.
-        R::AttackOnly(_) => return Err(super::gap("seat-direction")),
-    };
+    let who = player(&x.who).map_err(|_| gap("player-combat-rule:who"))?;
     Ok(StaticRule::Combat {
-        affects,
-        rules: vec![CombatRule::Declare {
-            act,
-            other,
-            says: CombatSays::Together { most, wanted },
-        }],
+        rules: vec![declared_by_players(&mut Static, &x.rule)?],
+        affects: Scope::matching(creatures_of(who)),
     })
 }
 

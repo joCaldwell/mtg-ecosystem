@@ -80,7 +80,13 @@ impl VerbDesc for Modify {
                     } => walk.set(set),
                     CombatScope::Target { .. } => unaudited("restricted creature set"),
                     // Its filter binds only "you" (`audit_combat_rules`).
-                    CombatScope::Matching { .. } => Ok(()),
+                    CombatScope::Matching { of, except, .. } => {
+                        of.iter().try_for_each(|player| walk.player(player))?;
+                        except.iter().try_for_each(|object| {
+                            walk.expect(object, &[RefKind::Object], "excepted creature")
+                                .map(drop)
+                        })
+                    }
                 }
             }
             Verb::Continuous { what, changes, .. } => {
@@ -1320,10 +1326,11 @@ impl Walk<'_, '_> {
                 && !matches!(
                     rule,
                     CombatRule::Declare {
-                        says: CombatSays::Price { .. } | CombatSays::Together { .. },
+                        says: CombatSays::Price { .. },
                         ..
                     }
                 )
+                && (!rule.together() || affects.whole_declaration())
         };
         if !rules.is_empty()
             && rules.iter().all(valid)
@@ -1358,11 +1365,15 @@ impl Walk<'_, '_> {
     ) -> Result<bool, KirError> {
         let target = match affects {
             // CR 611.2c, 109.5: a class read at each declaration, its "you"
-            // the saved controller; it names no source object.
-            CombatScope::Matching { filter } => {
+            // the saved controller; its filter names no source object.
+            CombatScope::Matching { filter, of, except } => {
                 return Ok(!filter.0.is_empty()
                     && super::super::statics::declaration_pred_valid(filter)
-                    && !names_object(filter));
+                    && !names_object(filter)
+                    && of.as_ref().is_none_or(|player| !player.is_group())
+                    && except
+                        .as_ref()
+                        .map_or(Ok(true), |object| self.combat_object_readable(object))?);
             }
             CombatScope::Target { target } => target,
         };

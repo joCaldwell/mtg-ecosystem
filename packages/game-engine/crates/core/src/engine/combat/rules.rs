@@ -108,7 +108,7 @@ impl Asked {
 
 enum Affects<'a> {
     Printed(&'a Scope),
-    Set(&'a CombatScope<ObjectId>),
+    Set(&'a CombatScope<ObjectId, PlayerId, ObjectId>),
 }
 
 /// What one static ability or resolved effect says, as far as it was asked.
@@ -275,7 +275,13 @@ fn combat_rules_on<'r, 'a>(
                         }
                         continue;
                     }
-                    CombatScope::Matching { filter } => filter,
+                    CombatScope::Matching { of, except, .. }
+                        if of.is_some_and(|player| player != target.controller)
+                            || *except == Some(object) =>
+                    {
+                        continue;
+                    }
+                    CombatScope::Matching { filter, .. } => filter,
                 }
             }
         };

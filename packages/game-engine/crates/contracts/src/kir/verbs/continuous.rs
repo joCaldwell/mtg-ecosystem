@@ -3,16 +3,26 @@ use super::*;
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
 /// live class of creatures. It does not grant or remove an ability. A
 /// class is every creature its filter takes at each declaration, "you"
-/// being the player who controlled the spell or ability (CR 109.5).
+/// being the player who controlled the spell or ability (CR 109.5). With
+/// `of`, that player controls it; it is never the object `except`. As in
+/// [`super::CombatRule`], `P` and `O` name them as printed or as bound.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CombatScope<T> {
-    Target { target: T },
-    Matching { filter: Pred },
+pub enum CombatScope<T, P = PlayerExpr, O = Ref> {
+    Target {
+        target: T,
+    },
+    Matching {
+        filter: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<P>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<O>,
+    },
 }
 
-impl<T> CombatScope<T> {
+impl<T, P, O> CombatScope<T, P, O> {
     /// CR 611.2a, 514.2, 800.4m: the durations a resolving combat
     /// restriction is admitted with: until combat ends, until cleanup or
     /// until its controller's next turn begins (detain, CR 701.35a), and for
@@ -29,6 +39,12 @@ impl<T> CombatScope<T> {
             | Until::ControllerNextStep { .. }
             | Until::Indefinite => false,
         }
+    }
+
+    /// CR 508.1a, 509.1a: whether the scope takes in either every creature
+    /// a player could declare or none of them.
+    pub(in crate::kir) fn whole_declaration(&self) -> bool {
+        matches!(self, Self::Matching { filter, except: None, .. } if filter.whole_declaration())
     }
 }
 

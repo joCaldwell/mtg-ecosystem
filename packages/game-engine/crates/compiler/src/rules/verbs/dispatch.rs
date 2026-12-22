@@ -21,6 +21,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Detain(_)
         | E::Cant(_)
         | E::CombatRule(_)
+        | E::PlayerCombatRule(_)
         | E::PlayerRule(_)
         | E::PlayerGainAbilities(_)
         | E::Prohibit(_)
@@ -189,7 +190,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::LegendRuleExemption(_)
         | E::CostModification(_)
         | E::BecomeBlocked(_)
-        | E::PlayerCombatRule(_)
         | E::ChooseOption(_)
         | E::ChooseDirection(_) => None,
     }
@@ -411,13 +411,18 @@ fn dispatch_continuous_and_rules(
             combat::lower(cx, &e.what, &e.action, required(name, &e.duration)?)
         }
         E::CombatRule(e) => {
-            reads_only(s, &["what", "rule", "duration"])?;
-            match &*e.rule {
+            reads_only(s, &["what", "rule", "duration", "optional"])?;
+            let lowered = match &*e.rule {
                 ast::CombatRule::AttackRestriction(x) if e.duration.is_none() => {
                     combat::cant_attack_you(cx, &e.what, x)
                 }
                 rule => combat::lower_rule(cx, &e.what, rule, required(name, &e.duration)?),
-            }
+            };
+            optional_setter(cx, name, e.optional.is_some(), None, lowered)
+        }
+        E::PlayerCombatRule(e) => {
+            reads_only(s, &["who", "rule", "duration"])?;
+            combat::player_rule(cx, &e.who, &e.rule, required(name, &e.duration)?)
         }
         E::PlayerRule(e) => {
             reads_only(s, &["rule", "duration"])?;

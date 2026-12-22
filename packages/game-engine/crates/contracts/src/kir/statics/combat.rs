@@ -180,6 +180,9 @@ pub enum CombatSays {
 pub enum CombatObstacle {
     /// CR 702.3b.
     Defender,
+    /// CR 302.6: it hasn't been under its controller's control since their
+    /// turn began.
+    SummoningSickness,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -392,9 +395,10 @@ impl CombatRule {
                 CombatSays::More { creatures } => {
                     *act == Block && *other == Any && *creatures != Some(0)
                 }
-                CombatSays::Despite {
-                    obstacle: CombatObstacle::Defender,
-                } => *act == Attack && *other == Any,
+                CombatSays::Despite { obstacle } => match obstacle {
+                    CombatObstacle::Defender => *act == Attack && *other == Any,
+                    CombatObstacle::SummoningSickness => *act == Attack,
+                },
                 CombatSays::Together { most, wanted } => {
                     *act != BeBlocked
                         && matches!(other, Any | Defender { .. })
@@ -519,7 +523,7 @@ pub(super) fn validate_combat_rule(
                 && !rules.is_empty()
                 && rules.iter().all(|rule| {
                     rule.valid(
-                        |player| *player == PlayerExpr::static_controller(),
+                        |player| *player.all_but().0 == PlayerExpr::static_controller(),
                         |_| false,
                         |filter| choice_predicate_linked(filter, definition),
                     ) && (!rule.together() || affects.whole_declaration())
