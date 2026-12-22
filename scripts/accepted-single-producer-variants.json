@@ -1,5 +1,4 @@
 [
- {"variant": "QuantityModification::Skip", "item": "CAP-130"},
  {"variant": "QuantityModification::Subtract", "item": "CAP-28"},
  {"variant": "StaticRule::ActivationCost", "item": "CAP-66"},
  {"variant": "EventPattern::Copy", "item": "CAP-71"},
@@ -18,7 +17,6 @@
  {"variant": "Atom::ManaCostX", "item": "CAP-132"},
  {"variant": "Amount::Least", "item": "CAP-198"},
  {"variant": "StaticRule::CostContribution", "item": "CAP-239"},
- {"variant": "StaticRule::ModifyTokens", "item": "CAP-242"},
  {"variant": "StaticRule::SkipStep", "item": "CAP-254"},
  {"variant": "InstallableRule::PlayerKeywords", "item": "CAP-262"},
  {"variant": "InstallableRule::MaximumHandSize", "item": "CAP-262"},
@@ -30,5 +28,14 @@
  {"variant": "Amount::Mutations", "item": "CAP-310"},
  {"variant": "Verb::CreateEmblem", "item": "BOARD-7"},
  {"variant": "Cond::DeclaredAttackers", "item": "CAP-328"},
- {"variant": "Destination::OwnerLibraryNth", "item": "CAP-343"}
+ {"variant": "Destination::OwnerLibraryNth", "item": "CAP-343"},
+ {"variant": "ReplacedEvent::CreateTokens", "item": "CAP-242"},
+ {"variant": "EventChange::Tokens", "item": "CAP-242"},
+ {"variant": "EventChange::Nothing", "item": "CAP-130"},
+ {"variant": "EventChange::Redirect", "item": "AMB-1"},
+ {"variant": "EventChange::DestroySource", "item": "AMB-1"},
+ {"variant": "ReplacedEvent::DrawCard", "item": "AMB-1"},
+ {"variant": "ReplacedEvent::GainLife", "item": "AMB-1"},
+ {"variant": "ReplacedEvent::PutCounters", "item": "AMB-1"},
+ {"variant": "ReplacedEvent::ProduceMana", "item": "AMB-1"}
 ]
