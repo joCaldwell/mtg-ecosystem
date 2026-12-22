@@ -59,7 +59,7 @@ export function PlaySeatTags({ name, tags, expanded, onMore }: {
   const folded = tags.slice(fit.shown), rest = folded.map((tag) => tag.label).join(', ');
   return <div ref={root} className={styles.tags} role="group" aria-label={`${name}: counters`}>
     {tags.map((tag, i) => <span key={tag.key} data-seat-tag="" className={i < fit.shown ? styles.tag : styles.unseen}>{tag.view(fit.bare)}</span>)}
-    <button type="button" className={`${styles.more} ${folded.length ? '' : styles.unseen}`} title={rest} aria-label={`${name}: ${folded.length} more: ${rest}`}
+    <button type="button" className={`${styles.more} ${folded.length ? '' : styles.unseen}`} {...folded.length ? { title: rest, 'aria-label': `${name}: ${folded.length} more: ${rest}` } : {}}
       aria-haspopup="dialog" aria-expanded={expanded} onClick={(e) => onMore(e.currentTarget)}>+{folded.length || 1}</button>
   </div>;
 }

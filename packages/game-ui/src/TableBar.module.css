@@ -169,8 +169,8 @@
 .go:hover { background: var(--game-text); }
 .go .kbd { background: rgb(0 0 0 / .1); box-shadow: none; color: var(--game-bar-go-key); }
 .go:disabled, .step:disabled { cursor: default; opacity: .6; }
-/* A label longer than its room wraps, balanced, its keys after its last
-   word (≤80rem it first drops its keys and .goMinor), so no ellipsis cuts a
+/* A label longer than its room first drops its spare words (fitWords; ≤80rem
+   the keys and a title always), then wraps, balanced, so no ellipsis cuts a
    name; three lines still fit the bar. */
 .goText { line-height: 1.1; }
 /* The primary's and the status's contents, which useBarFlow keeps at their
@@ -178,7 +178,8 @@
    width, so its ▾ follows the edge. */
 .goFrame, .statusFrame { display: inline-flex; align-items: center; min-width: 0; }
 .goFrame { display: block; white-space: normal; text-wrap: balance; overflow-wrap: break-word; }
-.goFrame > .keys { margin-inline-start: 8px; vertical-align: middle; }
+.goKeys { margin-inline-start: 8px; vertical-align: middle; }
+.goFrame [data-gone] { display: none; }
 .statusFrame { gap: 10px; }
 .go[data-flowing] > .goFrame, .status[data-flowing] > .statusFrame { flex-shrink: 0; }
 /* Growing, the box reveals its content rather than drawing it past its edge. */
@@ -518,11 +519,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .substeps:not(:has([aria-current])) { display: none; }
   .track:has(> .stepNow) > .trackRow > .step[aria-current] { display: none; }
   .track > .stepNow { display: inline-flex; cursor: pointer; }
-  .go .keys, .goMinor:not([data-fit]) { display: none; }
+  .goKeys, .goMinor[data-spare="0"] { display: none; }
   .go:not(.goMore) { padding-inline-end: 12px; }
-  /* Words that may go take no height: on the name's line they show, and
-     wrapped under it they fall outside the box and are clipped. Only down:
-     one word wider than the room keeps its ends, over the padding. */
-  .goText { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; overflow: visible clip; line-height: 1.3; }
-  .goMinor[data-fit] { block-size: 0; white-space: pre; }
+  .goText { line-height: 1.3; }
 }

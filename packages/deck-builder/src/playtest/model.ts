@@ -145,10 +145,10 @@ export interface TableObject {
   /** Marked monstrous by hand (CR 701.37b). Absent unless monstrous, and only
    * on the battlefield. */
   monstrous?: true;
-  /** What a rules game knew was chosen as it entered, and the face that asked
-   * (CR 614.12a), so the next one isn't told again. Recorded, never enforced;
+  /** What a rules game knew was chosen as it entered, and what the permanent
+   * showed then (CR 614.12a), so the next one isn't told again. Recorded, never enforced;
    * only on the battlefield. */
-  remembered?: { answer: RememberedChoice; face: number };
+  remembered?: { answer: RememberedChoice; shown: string };
 }
 /** A choice made as a permanent entered, in the rules engine's own words. */
 const rememberedChoice = z.union([
@@ -2198,7 +2198,7 @@ const objectSchema = z.object({
   fused: z.literal(true).optional(),
   goaded: z.array(seat).min(1).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length).optional(),
   monstrous: z.literal(true).optional(),
-  remembered: z.object({ answer: rememberedChoice, face: z.number().int().min(0).max(20) }).optional(),
+  remembered: z.object({ answer: rememberedChoice, shown: z.string().max(100_000) }).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit

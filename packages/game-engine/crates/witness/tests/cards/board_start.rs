@@ -587,9 +587,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
         oracle_id: oracle_id(&cards, "Dark Impostor").into(),
     };
     board.battlefield[3].prepared = true;
-    // CR 731.2: never loaded as its top card alone.
-    let merged = UnexplainedFact::MergedCards;
-    board.battlefield[3].unexplained.push(merged);
     assert_eq!(
         refused(&cards, &board),
         [
@@ -599,7 +596,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (card("0"), CounterUnknown { name }),
             (card("0"), StatusNotAllowed),
             (card("2"), RemembersExiledCard),
-            (card("3"), Unexplained { fact: merged }),
             (card("3"), StatusNotAllowed),
             (card("token 0"), TokenNotLoaded),
             (card("token 1"), TokenSizeUnknown),

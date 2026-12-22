@@ -1,6 +1,6 @@
 import { FACE_DOWN_COPY, heldSinceTurnBegan, makeOpponent } from "@mtg-ecosystem/deck-builder/playtest";
 import type { BoardExport, BoardStart, DropKind, NotNow, PlaytestAction, TableCard, TableObject, TokenPrinting, Zone } from "../../api/client.ts";
-import { ADDED_WASTES, COUNTERS, dealtDeck, engineSeats, hasType, STEPS, tokenFacts, type Frame, type Session, type Token } from "./boardStart.ts";
+import { ADDED_WASTES, COUNTERS, dealtDeck, engineSeats, hasType, shownBy, STEPS, tokenFacts, type Frame, type Session, type Token } from "./boardStart.ts";
 
 // A rules game's board as the playtest's own, the inverse of `boardStart`.
 // Every field the engine sends is read here or named in a row: the typecheck
@@ -77,7 +77,7 @@ const tokenOf = (kind: Permanent["kind"]): OutToken | null =>
 /** The card a permanent is or copies, by oracle id. */
 const cardIds = (kind: Permanent["kind"]): string[] =>
   "card" in kind ? [kind.card.oracle_id] : "copy" in kind ? [...(kind.copy.card ? [kind.copy.card] : []), ...("card" in kind.copy.of ? [kind.copy.of.card.oracle_id] : [])] : [];
-const parts = (p: Permanent): (Permanent | Component)[] => [p, ...(p.merged ?? [])];
+const parts = <P extends { merged?: readonly unknown[] | undefined }>(p: P): (P | NonNullable<P["merged"]>[number])[] => [p, ...(p.merged ?? [])];
 
 /** What must be read before a board can be kept: the cards to show or name
  * that the playtest doesn't know, the makers of its tokens, and whether a
@@ -113,9 +113,9 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const turn = round ?? turnsPlayed(started, active, engineTurn);
   const now = { turn, seat: seatOf(active) };
 
-  const inGame = new Set([...started.battlefield.flatMap((p) => [p.handle, ...(p.merged ?? []).map((c) => c.handle)]),
+  const inGame = new Set([...started.battlefield.flatMap(parts).map((p) => p.handle),
     ...started.seats.flatMap((seat) => typeof seat === "object" ? PLAY_ZONES.flatMap((zone) => seat.playing[zone].map((card) => card.handle)) : [])]);
-  const sentAsCard = new Set(started.battlefield.flatMap((p) => "card" in p.kind ? [p.handle] : []));
+  const sentAsCard = new Set(started.battlefield.flatMap(parts).flatMap((p) => "card" in p.kind ? [p.handle] : []));
   const commanders = new Map(playersOf(board).flatMap(({ player }) => player.commanders.map((c) => [c.card, c] as const)));
   /** A handle the game began with is the playtest's own object; any other is a new one. */
   const ids = new Map<string, string>();
@@ -252,16 +252,17 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, merged, unexplained: _none, ...rest } = p;
     nothingLeft(rest);
     const at = { card: handle }, id = idOf(handle), owner = seatOf(outOwner), controller = seatOf(outController), was = f.objects[id];
-    const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at), printed = cards[card.oracle_id];
+    const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at);
+    const under = (merged ?? []).map((part) => {
+      const { handle: _handle, kind: _kind, owner: _owner, back_face: _back, face_down: _down, ...rest } = part;
+      nothingLeft(rest);
+      return { part, card: cardOf(part), down: faceDown(part) };
+    });
     const answer = nothing_chosen ? "nothing" as const : remembered?.chosen === "player" ? lose(at, DROPPED.remembered_choice) : remembered;
-    const locked = printed && hasType(printed, "Room") && !down ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
+    const locked = [{ card, down }, ...under].some((part) => !part.down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
     const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);
     const chain = was?.control.filter((seat) => !gone.has(seat)) ?? [];
-    const covered = (merged ?? []).map((part) => {
-      const { handle, kind: _kind, owner, back_face, face_down: _down, ...rest } = part;
-      nothingLeft(rest);
-      return put(handle, seatOf(owner), cardOf(part), { face: faceNow(handle, back_face), face_down: faceDown(part) });
-    });
+    const covered = under.map(({ part, card, down }) => put(part.handle, seatOf(part.owner), card, { face: faceNow(part.handle, part.back_face), face_down: down }));
     const host = attached_to && "permanent" in attached_to ? idOf(attached_to.permanent) : null;
     put(handle, owner, card, {
       controller, control: was && (chain.at(-1) ?? owner) === controller ? chain : controller === owner ? [] : [controller],
@@ -270,8 +271,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       timestamp: oldest.length + n + 1, ...since(id, controller, p), ...(covered.length ? { covered } : {}),
       ...(hurt ? { damage: hurt } : {}), ...(class_level === 2 || class_level === 3 ? { class_level } : {}), ...(locked.length ? { locked } : {}),
       ...(prepared ? { prepared } : {}), ...(monstrous ? { monstrous } : {}), ...(phased_out ? { phased_out } : {}), ...(goaded.length ? { goaded } : {}),
-      ...(answer ? { remembered: { answer, face } } : {}),
     });
+    if (answer) objects[id]!.remembered = { answer, shown: shownBy({ objects }, id) };
     if (ring_bearer) bearers.set(controller, id);
   }
 
