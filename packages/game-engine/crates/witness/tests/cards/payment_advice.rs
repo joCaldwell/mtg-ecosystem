@@ -261,6 +261,10 @@ fn payment_advice_pays_what_it_names() {
         record!("1d725121-e50c-42f0-9128-56802f07c89e"),
         record!("75564721-e4e9-463a-b49e-f0c7cd6f53a7"),
     ];
+    let evangel = [
+        record!("4a2fea39-99d6-4766-9f2c-0a63925349cb"),
+        record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+    ];
     for (cards, board, steps, after) in [
         (
             &[
@@ -612,6 +616,13 @@ fn payment_advice_pays_what_it_names() {
             "play 0 pay=2,3; cast 1",
             "",
         ),
+        (
+            // CR 118.3, 601.2g-h: a creature the cost may tap makes no mana.
+            &evangel[..],
+            "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Sol Ring",
+            "act 0",
+            "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -721,6 +732,27 @@ fn payment_advice_pays_what_it_names() {
             ][..],
             "any; life 0=4; 0H Palace Guard; 0B Caves of Koilos; 0B Raucous Audience; 0B Soul of Eternity",
             "cast 0; req",
+        ),
+        // CR 118.3: only a creature could pay, or the last one made mana.
+        (
+            &evangel[..],
+            "any; 0B Selesnya Evangel; 0B Grizzly Bears; 0B Llanowar Elves",
+            "act 0; req",
+        ),
+        (
+            &evangel[..],
+            "any; 0B Selesnya Evangel; 0B Llanowar Elves; 0B Forest",
+            "act 0; mana 1; req",
+        ),
+        (
+            // CR 702.56a: each replicate payment taps another Dalek.
+            &[
+                record!("90b540ab-b05a-4d29-b896-7ff5da0b101d"),
+                record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
+                rite,
+            ][..],
+            "any; 0H Exterminate!; 0B Woodland Changeling*2; 0B Cryptolith Rite; 0B Swamp*3",
+            "cast 0; add_cost replicate,replicate; t 1; mana 1; col B; req",
         ),
     ] {
         let mut g = setup(cards, board);

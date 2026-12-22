@@ -93,7 +93,7 @@ fn entwine_escalate_overload_and_escape_scenarios() {
 
 #[test]
 fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
-    // Collective Effort: tap distinct creatures for escalate, mana advice declined, abandoned payment reverses.
+    // Collective Effort: tap distinct creatures for escalate, which leaves mana advice, abandoned payment reverses.
     let mut start = setup(
         &[EFFORT],
         "any; 0H Collective Effort; 0H Colossal Dreadmaw; 0B Llanowar Elves; 1B Glorious Anthem; 0B Plains*3; 0B Forest*6; libs Forest*4",
@@ -125,7 +125,7 @@ fn escalate_taps_distinct_creatures_copied_entwine_and_devoid_reduction() {
                         &g.prepared.catalog,
                         &g.observe_seat(0)
                     )
-                    .is_none()
+                    .is_some()
             );
             exec(&mut g, "recover");
         }

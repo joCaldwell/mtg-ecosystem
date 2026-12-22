@@ -17,9 +17,9 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
-    CardKind, Catalog, ChosenCostAction, Color, CostCardZone, CostTerm, CounterPlacementSubject,
-    Definition, FunctioningZone, ManaCost, ManaProduction, ObjectCost, Quantity,
-    QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
+    CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
+    CounterPlacementSubject, Definition, FunctioningZone, ManaCost, ManaProduction, ObjectCost,
+    Quantity, QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
 };
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
@@ -166,13 +166,32 @@ fn advice(
         PaymentAnchor::Declaration if life.is_none() => None,
         PaymentAnchor::Object { .. } | PaymentAnchor::Declaration => return None,
     };
-    let limit = |counters: bool, work: &mut Work| match entry {
-        Some(entry) => entry_limit(catalog, view, &objects, entry, counters, work),
+    let limit = |counters: bool, taps: &mut Vec<_>, work: &mut Work| match entry {
+        Some(entry) => entry_limit(catalog, view, &objects, entry, counters, taps, work),
         None => Some(Limit::Free),
     };
 
-    let first = limit(false, &mut work)?;
+    let mut taps = vec![];
+    let first = limit(false, &mut taps, &mut work)?;
     if first == Limit::Refuse {
+        return None;
+    }
+    // CR 107.3a: an X of 0 taps nothing.
+    let x = entry.and_then(|entry| entry.x.as_ref());
+    let due = taps.iter().filter_map(|cost| cost.locked(x).transpose());
+    let taps = due.collect::<Result<Vec<_>, _>>().ok()?;
+    let payment = Payment {
+        catalog,
+        view,
+        decision,
+        objects: &objects,
+        own: entry
+            .and_then(|entry| entry.ability.as_ref())
+            .and_then(|ability| ability.source.current.as_ref()),
+        taps: &taps,
+        picked,
+    };
+    if !taps.is_empty() && !payment.taps_left(&mut work)? {
         return None;
     }
     work.charge(1 + cost.colored.len() + pool.restricted.len())?;
@@ -190,21 +209,11 @@ fn advice(
             answer: Answer::Pay { pay },
         });
     }
-    let payment = Payment {
-        catalog,
-        view,
-        decision,
-        objects: &objects,
-        own: entry
-            .and_then(|entry| entry.ability.as_ref())
-            .and_then(|ability| ability.source.current.as_ref()),
-        picked,
-    };
     if let Some(plan) = plan(&payment, first, false, &mut work)? {
         return Some(plan);
     }
     // CR 118.3, 122.1: a counter is spent only when nothing else pays.
-    let last = limit(true, &mut work)?;
+    let last = limit(true, &mut vec![], &mut work)?;
     if last == Limit::Refuse {
         return None;
     }
@@ -316,7 +325,49 @@ struct Payment<'a> {
     objects: &'a Objects<'a>,
     /// The source of the ability being activated.
     own: Option<&'a ObjectHandle>,
+    /// The costs still due that tap permanents the seat chooses.
+    taps: &'a [ChosenObjectCost],
     picked: Option<Picked<'a>>,
+}
+
+impl Payment<'_> {
+    /// CR 118.3, 601.2h: whether each of `taps` surely has enough untapped
+    /// permanents left. The seat may have tapped or reserved one already.
+    fn taps_left(&self, work: &mut Work) -> Option<bool> {
+        let reserved = match &self.decision.shape {
+            Shape::Pay {
+                step: PayStep::Produce { tapped, .. },
+                ..
+            } => &tapped[..],
+            // Only a spell reserves permanents, and this step doesn't name them.
+            _ => self.own.map(|_| &[][..])?,
+        };
+        let steps = self.picked.iter().flat_map(|p| p.staging.steps());
+        let mut gone: BTreeSet<_> = steps.map(|step| &step.source).collect();
+        let candidates = &self.decision.candidates;
+        for pick in reserved {
+            if let Candidate::Object { object } = candidates.get(pick.candidate as usize)? {
+                gone.insert(object);
+            }
+        }
+        work.charge(gone.len() + self.taps.len() * self.view.objects.len())?;
+        Some(self.taps.iter().all(|cost| {
+            let left = self.view.objects.iter().filter(|o| {
+                o.controller == self.view.viewer
+                    && !o.tapped
+                    && !gone.contains(&o.handle)
+                    && !(cost.another && Some(&o.handle) == self.own)
+                    && self.fits(cost, o).is_yes()
+            });
+            (cost.fixed_count()).is_some_and(|due| left.count() >= due as usize)
+        }))
+    }
+
+    fn fits(&self, cost: &ChosenObjectCost, object: &VisibleObject) -> Tri {
+        let object = query::in_view(self.view, object);
+        let you = self.view.viewer;
+        query::matches_zone_pred(&object, you, &ZoneExpr::Battlefield, &cost.filter)
+    }
 }
 
 /// One pass over the offered sources, with the options that remove counters
@@ -335,6 +386,7 @@ fn plan(
         decision,
         objects,
         own,
+        taps,
         picked,
     } = *payment;
     let Shape::Pay {
@@ -463,6 +515,10 @@ fn plan(
     if limit == Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
+    // CR 118.3: a source that a cost still due may tap is the seat's to use.
+    work.charge(proved.len() * taps.len())?;
+    let kept = |source: &Source<'_>, cost| payment.fits(cost, &view.objects[source.object_index]);
+    proved.retain(|source| taps.iter().all(|cost| kept(source, cost) == Tri::No));
     // What a picked sacrifice takes is gone before a later source counts it.
     proved.retain(|source| departed.is_empty() || !source.counts_departing);
     if proved.is_empty() || counters && !proved.iter().any(|source| source.removes_counters) {
@@ -925,10 +981,12 @@ enum Limit {
 }
 
 /// The strictest limit among cost terms still to pay, for a pass that may
-/// remove `counters` from its sources.
+/// remove `counters` from its sources. Those that tap chosen permanents join
+/// `taps`; beside a {T}, each means another permanent than the source.
 fn cost_limit<'t, A: 't>(
     terms: impl IntoIterator<Item = &'t CostTerm<mtg_contracts::ManaCost, A>>,
     counters: bool,
+    taps: &mut Vec<ChosenObjectCost>,
     work: &mut Work,
 ) -> Option<Limit> {
     let chosen = |filter| {
@@ -939,8 +997,10 @@ fn cost_limit<'t, A: 't>(
         }
     };
     let mut limit = Limit::Free;
+    let (before, mut taps_source) = (taps.len(), false);
     for term in terms {
         work.charge(1)?;
+        taps_source |= matches!(term, CostTerm::TapSource);
         limit = limit.max(match term {
             CostTerm::Mana { .. } | CostTerm::RemovePlayerCounters { .. } => Limit::Free,
             CostTerm::TapSource
@@ -961,7 +1021,16 @@ fn cost_limit<'t, A: 't>(
             CostTerm::Object { cost } => {
                 let (action, filter) = match cost {
                     ObjectCost::Source { action } => (*action, None),
-                    ObjectCost::Chosen(cost) => (cost.action, Some(&cost.filter)),
+                    ObjectCost::Chosen(cost) => {
+                        if cost.action == ChosenCostAction::Tap {
+                            // CR 702.122a: total power may move as sources tap.
+                            if cost.minimum_power.is_some() {
+                                return Some(Limit::Refuse);
+                            }
+                            taps.push(cost.clone());
+                        }
+                        (cost.action, Some(&cost.filter))
+                    }
                 };
                 match action {
                     ChosenCostAction::Discard
@@ -969,8 +1038,6 @@ fn cost_limit<'t, A: 't>(
                     | ChosenCostAction::Exile {
                         from: CostCardZone::Graveyard | CostCardZone::Hand,
                     } => Limit::Free,
-                    // Any untapped permanent may be the one to tap.
-                    ChosenCostAction::Tap if filter.is_some() => Limit::Refuse,
                     ChosenCostAction::Tap
                     | ChosenCostAction::Sacrifice
                     | ChosenCostAction::ReturnToHand
@@ -980,6 +1047,9 @@ fn cost_limit<'t, A: 't>(
                 }
             }
         });
+    }
+    for cost in &mut taps[before..] {
+        cost.another |= taps_source;
     }
     Some(limit)
 }
@@ -991,6 +1061,7 @@ fn entry_limit(
     objects: &BTreeMap<&String, (usize, &VisibleObject)>,
     entry: &VisibleStackEntry,
     counters: bool,
+    taps: &mut Vec<ChosenObjectCost>,
     work: &mut Work,
 ) -> Option<Limit> {
     let incomplete = |spell: bool| {
@@ -1007,7 +1078,7 @@ fn entry_limit(
     }
     if let Some(ability) = &entry.ability {
         return (incomplete(false) == 1)
-            .then(|| activation_limit(catalog, objects, ability, entry, counters, work))?;
+            .then(|| activation_limit(catalog, objects, ability, entry, counters, taps, work))?;
     }
     if incomplete(true) != 1 {
         return None;
@@ -1023,7 +1094,7 @@ fn entry_limit(
     } else {
         active_face(catalog, spell)?
     };
-    cast_limit(catalog, view, definition, entry, counters, work)
+    cast_limit(catalog, view, definition, entry, counters, taps, work)
 }
 
 /// CR 602.2b: a printed ability with no hybrid or mode left to read; any
@@ -1034,6 +1105,7 @@ fn activation_limit(
     ability: &VisibleAbility,
     entry: &VisibleStackEntry,
     counters: bool,
+    taps: &mut Vec<ChosenObjectCost>,
     work: &mut Work,
 ) -> Option<Limit> {
     let index = ability.ability.printed_index()?;
@@ -1057,7 +1129,7 @@ fn activation_limit(
     {
         return None;
     }
-    cost_limit(&activated.cost.0, counters, work)
+    cost_limit(&activated.cost.0, counters, taps, work)
 }
 
 /// The view doesn't say from which zone the spell was cast, so every
@@ -1068,6 +1140,7 @@ fn cast_limit(
     definition: &Definition,
     entry: &VisibleStackEntry,
     counters: bool,
+    taps: &mut Vec<ChosenObjectCost>,
     work: &mut Work,
 ) -> Option<Limit> {
     let hybrid = &definition.characteristics.hybrid_mana;
@@ -1081,7 +1154,7 @@ fn cast_limit(
     {
         return None;
     }
-    let mut limit = cost_limit(&definition.graveyard_costs, counters, work)?;
+    let mut limit = cost_limit(&definition.graveyard_costs, counters, taps, work)?;
     // CR 702.66a: the seat chooses what to exile after the mana window, which
     // changes the mana due. A sacrificed source would be a card to exile.
     if definition.delve {
@@ -1100,13 +1173,13 @@ fn cast_limit(
     };
     for face in std::iter::once(definition).chain(definition_faces(permission)) {
         if let Some(cost) = face.play_permission_cost() {
-            limit = limit.max(cost_limit(&cost.terms, counters, work)?);
+            limit = limit.max(cost_limit(&cost.terms, counters, taps, work)?);
         }
     }
     // The quote already includes announced X and the mana component.
     if let Some(modal) = &definition.modal_spell {
         let terms = modal.selected_cost_terms(entry.mode_mask?, entry.copy);
-        limit = limit.max(cost_limit(&terms.ok()?, counters, work)?);
+        limit = limit.max(cost_limit(&terms.ok()?, counters, taps, work)?);
     }
     let selected = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
     // Every program may be the selected one.
@@ -1121,12 +1194,17 @@ fn cast_limit(
                 .flat_map(|modal| modal.selections.values()),
         )
     {
-        limit = limit.max(cost_limit(&program.additional_costs, counters, work)?);
+        limit = limit.max(cost_limit(&program.additional_costs, counters, taps, work)?);
         // CR 118.9: an announced alternative's life or objects.
         for cost in (program.optional_additional_costs.iter()).chain(&definition.alternative_cost) {
             work.charge(1 + selected.len())?;
-            if selected.iter().any(|row| row.id == cost.identity) {
-                limit = limit.max(cost_limit(&cost.terms, counters, work)?);
+            // CR 601.2f, 702.157a: each announced payment is owed in full.
+            let times = selected.iter().filter(|row| row.id == cost.identity);
+            let times = u32::try_from(times.count()).ok()?;
+            if times > 0 {
+                let terms = cost.terms.iter().map(|term| term.times(times));
+                let terms = terms.collect::<Option<Vec<_>>>()?;
+                limit = limit.max(cost_limit(&terms, counters, taps, work)?);
             }
         }
     }
