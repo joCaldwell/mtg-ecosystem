@@ -13,8 +13,10 @@
 //! yields [`Tri::Unknown`], never a guess, and nothing here reaches rules
 //! state. Target legality additionally needs hexproof, shroud, protection, a
 //! required filter and per-ability restrictions, which stay with the core.
+mod face_down;
 mod granted;
 pub(crate) mod production;
+pub(crate) use face_down::face_down_definition;
 pub(crate) use granted::ability_at;
 pub use granted::{GrantedRef, granted_ability};
 

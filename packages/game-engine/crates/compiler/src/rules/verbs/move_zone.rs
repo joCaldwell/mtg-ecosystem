@@ -456,12 +456,22 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         let slot = graveyard_target(cx, what, own_library)?;
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
     }
-    let to = lower_zone_destination(to)?;
+    // CR 400.3, 400.7e: a permanent put into your graveyard became a card you
+    // own, so "your library" is its owner's.
+    let yours = to.zone == ast::Zone::Library && to.owner.as_deref() == Some(&Owner::Your);
+    let mut place = to.as_ref().clone();
+    if yours && cx.event.your_dead() {
+        place.owner = Some(Box::new(Owner::ItsOwner));
+    }
+    let to = lower_zone_destination(&place)?;
     if let Some(object) = referent::successor(cx, what, &to)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to,
         }));
+    }
+    if yours {
+        return Err(operand("destination", "library"));
     }
     // CR 700.7: the account binds "this <noun>" to the source; a source that
     // left through its trigger is the event object, read above.

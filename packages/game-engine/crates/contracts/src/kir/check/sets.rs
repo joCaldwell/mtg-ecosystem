@@ -88,7 +88,7 @@ impl Walk<'_, '_> {
             }
             // CR 702.51c: read only by its two own operands
             // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
-            SetExpr::TappedFor { .. } if self.scan => Ok(()),
+            SetExpr::TappedFor { .. } if self.scan => self.reference(&Ref::Source).map(drop),
             SetExpr::TappedFor { .. } => unaudited("permanents tapped for a cost"),
             SetExpr::One { object } => self
                 .expect(

@@ -6879,6 +6879,25 @@
         }
       ]
     },
+    "PredefinedToken": {
+      "description": "CR 111.10: the table key of a predefined token. KIR carries only the\n[`TokenRecipe`]; this identity is derived from a whole recipe that equals\na row ([`PredefinedToken::of`]).",
+      "enum": [
+        "treasure",
+        "gold",
+        "food",
+        "clue",
+        "blood",
+        "walker",
+        "shard",
+        "powerstone",
+        "junk",
+        "lander",
+        "mutagen",
+        "vibranium",
+        "heartwood"
+      ],
+      "type": "string"
+    },
     "PresentationDescriptor": {
       "additionalProperties": false,
       "description": "Artifact location/integrity only; the offline producer owns its JSON shape.",
@@ -11367,17 +11386,6 @@
       ],
       "type": "object"
     },
-    "VisibleManaTemplate": {
-      "description": "CR 111.10: predefined token templates that print a mana ability.",
-      "enum": [
-        "treasure",
-        "gold",
-        "powerstone",
-        "vibranium",
-        "heartwood"
-      ],
-      "type": "string"
-    },
     "VisibleMoveReason": {
       "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
       "oneOf": [
@@ -13553,19 +13561,19 @@
           "description": "CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a\ncopied card identity has active recipe text with no static abilities,\ntriggers on tapping for mana, or mana abilities that read power or\ntoughness. Keywords and grants are separate. Absence gives no proof.",
           "type": "boolean"
         },
-        "mana_template": {
+        "name": {
+          "type": "string"
+        },
+        "predefined": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VisibleManaTemplate"
+              "$ref": "#/$defs/PredefinedToken"
             },
             {
               "type": "null"
             }
           ],
-          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana abilities,\ncosts and output. Omitted means unproved. Read the object row\nfor usability and the token identity for display."
-        },
-        "name": {
-          "type": "string"
+          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana and activated\nabilities, with their costs. Omitted means unproved, or a recipe with\nneither. Read the object row for usability and the token identity\nfor display."
         }
       },
       "required": [
