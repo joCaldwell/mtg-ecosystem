@@ -907,10 +907,12 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             txn.rules_mut().turn_owner = player;
             txn.stamp_opening_hand_turn_owner(player);
             txn.rules_mut().priority = player;
-            let number = txn.state.rules.turn.number;
-            txn.rules_mut().turn = Shared::new(TurnState::new(number, TurnStep::Untap));
+            let (number, round) = (txn.state.rules.turn.number, 1);
+            txn.rules_mut().turn = Shared::new(TurnState::new(number, round, TurnStep::Untap));
             if let Some(events) = &mut txn.table_events {
-                events.push(publish::table_events::Beat::TurnBegan(player, number));
+                events.push(publish::table_events::Beat::TurnBegan(
+                    player, number, round,
+                ));
             }
             txn.rules_mut().frame = Frame::EnterStep;
             txn.rules_mut()

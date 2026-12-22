@@ -511,7 +511,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     if s.rules.players.len() != 4
         || s.knowledge.visibility.len() != 4
         || s.rules.turn_owner.0 >= 4
-        || s.rules.turn.number == 0
+        || !(1..=s.rules.turn.number).contains(&s.rules.turn.round)
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
         || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
         || s.rules.priority.0 >= 4
