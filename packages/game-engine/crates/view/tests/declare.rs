@@ -137,10 +137,11 @@ fn every(rows: &[DeclareRow]) -> Vec<Picks> {
 }
 
 /// The rules read straight off the shape: the requirements obeyed, or none
-/// when a restriction is broken.
-fn obeyed(p: &Declare, picks: &Picks) -> Option<u32> {
+/// when a restriction is broken. All that an attack obeys is one entry.
+fn obeyed(p: &Declare, picks: &Picks) -> Option<BTreeMap<Requirement, u32>> {
     let declared = picks.iter().filter(|r| !r.is_empty()).count() as u32;
-    let mut score = 0;
+    let mut obeyed = BTreeMap::new();
+    let mut obey = |requirement, wants| *obeyed.entry(requirement).or_default() += wants;
     for (r, row) in p.rows.iter().enumerate() {
         if picks[r].is_empty() {
             continue;
@@ -148,12 +149,12 @@ fn obeyed(p: &Declare, picks: &Picks) -> Option<u32> {
         if declared <= row.others {
             return None;
         }
-        score += row.wants;
+        obey(Requirement::Own(r as u32, None), row.wants);
         let own = p.pairs.iter().filter(|q| q.row as usize == r);
-        score += own
-            .filter(|q| picks[r].contains(&q.candidate))
-            .map(|q| q.wants)
-            .sum::<u32>();
+        for q in own.filter(|q| picks[r].contains(&q.candidate)) {
+            let at = (p.act == Declaration::Block).then_some(q.candidate);
+            obey(Requirement::Own(q.row, at), q.wants);
+        }
     }
     for e in &p.ends {
         let n = picks
@@ -165,24 +166,21 @@ fn obeyed(p: &Declare, picks: &Picks) -> Option<u32> {
             if n < e.least || e.most.is_some_and(|m| n > m) {
                 return None;
             }
-            score += e.wants;
-            score += e
-                .exactly
-                .iter()
-                .filter(|x| x.count == n)
-                .map(|x| x.wants)
-                .sum::<u32>();
+            obey(Requirement::End(e.candidate, None), e.wants);
+            for x in e.exactly.iter().filter(|x| x.count == n) {
+                obey(Requirement::End(e.candidate, Some(n)), x.wants);
+            }
         }
     }
-    for l in &p.limits {
+    for (at, l) in (0..).zip(&p.limits) {
         let inside = |c: &u32| l.candidates.as_ref().is_none_or(|all| all.contains(c));
         let n = picks.iter().filter(|r| r.iter().any(inside)).count() as u32;
         if l.most.is_some_and(|m| n > m) {
             return None;
         }
-        score += if n > 0 { l.wants } else { 0 };
+        obey(Requirement::Limit(at), if n > 0 { l.wants } else { 0 });
     }
-    Some(score)
+    Some(obeyed)
 }
 
 fn payments(p: &Declare, picks: &Picks) -> BTreeSet<(u32, u32)> {
@@ -240,13 +238,16 @@ fn the_solver_agrees_with_every_declaration() {
         let scored: Vec<_> = all
             .iter()
             .map(|d| (d, obeyed(&p, d), payments(&p, d)))
+            .map(|(d, met, paid)| (d, met.as_ref().map(|m| m.values().sum()), paid, met))
             .collect();
         let mut best = BTreeMap::new();
-        for (draft, score, paid) in &scored {
+        for (draft, score, paid, met) in &scored {
             // CR 508.1d, 509.1c: only payments the draft makes count.
-            let target = *best.entry(paid.clone()).or_insert_with(|| {
-                let open = scored.iter().filter(|(.., other)| other.is_subset(paid));
-                open.filter_map(|(_, score, _)| *score).max().unwrap()
+            let target: u32 = *best.entry(paid.clone()).or_insert_with(|| {
+                let open = scored
+                    .iter()
+                    .filter(|(_, _, other, _)| other.is_subset(paid));
+                open.filter_map(|(_, score, ..)| *score).max().unwrap()
             });
             let legal = *score == Some(target);
             let shape: Shape = Shape::Declare(p.clone());
@@ -276,8 +277,29 @@ fn the_solver_agrees_with_every_declaration() {
                 shortfall,
                 "{draft:?} of {p:?}"
             );
-            if let Some(missing) = missing {
-                assert!(!missing.slots.is_empty(), "{draft:?} of {p:?}");
+            // Some best declaration for the draft obeys all of each one
+            // creature's way, and what the draft obeys unless it gives that up.
+            let times = |met: &Option<BTreeMap<_, u32>>, r: &Requirement| {
+                met.iter().find_map(|met| met.get(r).copied()).unwrap_or(0)
+            };
+            let obeys = |way: &Vec<Requirement>, given_up| {
+                scored.iter().any(|(_, score, other, after)| {
+                    *score == Some(target)
+                        && other.is_subset(paid)
+                        && way.iter().all(|r| times(after, r) > times(met, r))
+                        && (given_up > 0
+                            || (met.iter().flatten()).all(|(r, n)| times(after, r) >= *n))
+                })
+            };
+            match missing.map(|m| m.closing) {
+                None => {}
+                Some(Closing::One { ways, given_up }) => assert!(
+                    !ways.is_empty() && ways.iter().all(|way| obeys(way, given_up)),
+                    "{ways:?} for {draft:?} of {p:?}"
+                ),
+                Some(Closing::All(gained) | Closing::Several { gained, .. }) => {
+                    assert!(!gained.is_empty(), "{draft:?} of {p:?}")
+                }
             }
         }
     }
@@ -424,5 +446,8 @@ fn creatures_that_must_attack_under_a_limit_are_alternatives() {
     let mut p = problem(Declaration::Attack, rows, vec![]);
     p.limits.push(limit(None, Some(1), 0));
     let unmet = unmet(&p, &[vec![], vec![], vec![]]).unwrap();
-    assert_eq!((unmet.slots, unmet.joint), (vec![0, 1, 2], false));
+    let ways = (0..3)
+        .map(|row| vec![Requirement::Own(row, None)])
+        .collect();
+    assert_eq!(unmet.closing, Closing::One { ways, given_up: 0 });
 }

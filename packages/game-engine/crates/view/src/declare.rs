@@ -8,7 +8,8 @@
 //! blockers, a limit on creatures some of which block several, and creatures
 //! declared only with others. Those are tried case by case, and only where the
 //! flow without the rule breaks it and could still beat the best case so far.
-use crate::{Answer, Broken, Declare, Unmet};
+use crate::{Answer, Broken, Closing, Declare, Requirement, Unmet};
+use mtg_contracts::kir::Declaration;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Whether a declaration obeys the rules, else why not.
@@ -216,7 +217,7 @@ pub fn broken(problem: &Declare, draft: &[Vec<u32>]) -> Option<Broken> {
 }
 
 /// CR 508.1d, 509.1c: how far a draft that breaks no restriction is from the
-/// most requirements it could obey, and the rows that could close the gap.
+/// most requirements it could obey, and requirements that would close the gap.
 pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
     let board = Board::new(problem, draft);
     let score = board.score(&board.picks);
@@ -224,16 +225,24 @@ pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
         return None;
     }
     // A legal draft comes back as it was, so this is the best score.
-    let repaired: Vec<Vec<usize>> = repair(problem, draft)
-        .iter()
-        .map(|p| board.positions(p))
-        .collect();
+    let repair = repair(problem, draft);
+    let repaired: Vec<Vec<usize>> = repair.iter().map(|p| board.positions(p)).collect();
     let shortfall = u32::try_from(board.score(&repaired) - score).ok()?;
     if shortfall == 0 {
         return None;
     }
-    // The best change to each row alone that obeys more.
-    let mut open: BTreeMap<usize, (i64, Vec<usize>)> = BTreeMap::new();
+    let (before, after) = (board.obeyed(&board.picks), board.obeyed(&repaired));
+    let (gained, given_up) = change(&before, &after);
+    // A payment is never forced, so what one buys isn't needed.
+    let mut picks = (0..).zip(&repair);
+    let free = picks.all(|(row, p)| !p.iter().any(|c| priced(problem, row, *c)));
+    let closing = |closing| Some(Unmet { shortfall, closing });
+    if free && after == board.asked() {
+        return closing(Closing::All(gained));
+    }
+    // Each change to one row alone that obeys more: by how many, how many it
+    // gives up, and what it gains.
+    let mut single = vec![];
     let mut changed = board.picks.clone();
     for (row, picked) in board.picks.iter().enumerate() {
         for c in (0..board.candidates.len()).filter(|c| board.worth[row][*c].is_some()) {
@@ -248,44 +257,43 @@ pub fn unmet(problem: &Declare, draft: &[Vec<u32>]) -> Option<Unmet> {
                     None => changed[row].push(c),
                 }
                 let gain = board.score(&changed) - score;
-                if gain > open.get(&row).map_or(0, |best| best.0) && board.permits(&changed) {
-                    open.insert(row, (gain, changed[row].clone()));
+                if gain > 0 && board.permits(&changed) {
+                    let (gained, given_up) = change(&before, &board.obeyed(&changed));
+                    single.push((gain, given_up, gained));
                 }
                 changed[row].clone_from(picked);
             }
         }
     }
-    let mut together = board.picks.clone();
-    for (row, (_, picks)) in &open {
-        together[*row].clone_from(picks);
+    let closes = single.iter().filter(|s| s.0 == i64::from(shortfall));
+    if let Some(given_up) = closes.clone().map(|s| s.1).min() {
+        let ways = closes.filter(|s| s.1 == given_up).map(|s| s.2.clone());
+        let mut ways: Vec<_> = ways.collect::<BTreeSet<_>>().into_iter().collect();
+        let all = ways.clone();
+        ways.retain(|way| {
+            let within = |w: &Vec<_>| w.len() < way.len() && w.iter().all(|r| way.contains(r));
+            !all.iter().any(within)
+        });
+        return closing(Closing::One { ways, given_up });
     }
-    let rows = |rows: Vec<usize>, joint| {
-        let slots = rows.into_iter().map(|row| row as u32).collect();
-        Some(Unmet {
-            shortfall,
-            slots,
-            joint,
-        })
-    };
-    if board.permits(&together) && board.score(&together) == score + i64::from(shortfall) {
-        return rows(open.into_keys().collect(), true);
-    }
-    let changed: Vec<usize> = (0..repaired.len())
-        .filter(|&row| {
-            let set = |picks: &[usize]| picks.iter().copied().collect::<BTreeSet<_>>();
-            set(&repaired[row]) != set(&board.picks[row])
-        })
-        .collect();
-    let most = open.values().map(|(gain, _)| *gain).max();
-    open.retain(|_, (gain, _)| Some(*gain) == most);
-    if changed.iter().all(|row| open.contains_key(row)) {
-        return rows(open.into_keys().collect(), false);
-    }
-    // A row the repair only empties makes way for the others.
-    let filled: Vec<usize> = (changed.iter().copied())
-        .filter(|row| !repaired[*row].is_empty())
-        .collect();
-    rows(if filled.is_empty() { changed } else { filled }, true)
+    let others = single.into_iter().filter(|s| s.1 == 0).flat_map(|s| s.2);
+    let others: BTreeSet<_> = others.filter(|r| !gained.contains(r)).collect();
+    closing(Closing::Several {
+        gained,
+        others: others.into_iter().collect(),
+        given_up,
+    })
+}
+
+/// How many times each requirement is obeyed.
+type Obeyed = BTreeMap<Requirement, i64>;
+
+/// The requirements obeyed more after a change, and how many it gives up.
+fn change(before: &Obeyed, after: &Obeyed) -> (Vec<Requirement>, i64) {
+    let times = |obeyed: &Obeyed, r| obeyed.get(r).copied().unwrap_or(0);
+    let gained = after.keys().filter(|r| times(after, r) > times(before, r));
+    let fewer = before.iter().map(|(r, n)| (n - times(after, r)).max(0));
+    (gained.copied().collect(), fewer.sum())
 }
 
 /// Requirements obeyed and room left by one candidate being chosen.
@@ -302,6 +310,8 @@ struct End {
 
 /// A limit over some candidates, inside the next larger one.
 struct Group {
+    /// Its place among the problem's limits.
+    limit: u32,
     most: usize,
     wants: i64,
     parent: Option<usize>,
@@ -399,7 +409,7 @@ impl<'a> Board<'a> {
     fn read_limits(&mut self) {
         let rows = self.problem.rows.len();
         let mut sets = vec![];
-        for limit in &self.problem.limits {
+        for (at, limit) in (0..).zip(&self.problem.limits) {
             let most = limit.most.map_or(rows, |m| rows.min(m as usize));
             let wants = i64::from(limit.wants);
             match &limit.candidates {
@@ -411,6 +421,7 @@ impl<'a> Board<'a> {
                     self.positions(c).into_iter().collect::<BTreeSet<_>>(),
                     most,
                     wants,
+                    at,
                 )),
             }
         }
@@ -427,6 +438,7 @@ impl<'a> Board<'a> {
         // A combat rule names one defending player, so limits nest or are apart.
         self.groups = (0..sets.len())
             .map(|i| Group {
+                limit: sets[i].3,
                 most: sets[i].1,
                 wants: sets[i].2,
                 parent: (i + 1..sets.len()).find(|&j| !sets[i].0.is_disjoint(&sets[j].0)),
@@ -503,27 +515,70 @@ impl<'a> Board<'a> {
             && (self.groups.iter().zip(self.grouped(&chosen))).all(|(g, n)| n <= g.most)
     }
 
-    /// The requirements these picks obey.
+    /// How many requirements these picks obey.
     fn score(&self, picks: &[Vec<usize>]) -> i64 {
-        let chosen = self.chosen(picks);
         let mut score = 0;
-        for ((picked, worth), row) in picks.iter().zip(&self.worth).zip(&self.problem.rows) {
-            if !picked.is_empty() {
-                score += i64::from(row.wants);
+        self.count(picks, |_, wants| score += wants);
+        score
+    }
+
+    /// The requirements these picks obey.
+    fn obeyed(&self, picks: &[Vec<usize>]) -> Obeyed {
+        let mut obeyed = Obeyed::new();
+        self.count(picks, |requirement, wants| {
+            obeyed.insert(requirement, wants);
+        });
+        obeyed.retain(|_, wants| *wants > 0);
+        obeyed
+    }
+
+    /// Calls `obey` once for each requirement these picks serve.
+    fn count(&self, picks: &[Vec<usize>], mut obey: impl FnMut(Requirement, i64)) {
+        use Requirement::*;
+        let attack = self.problem.act == Declaration::Attack;
+        let chosen = self.chosen(picks);
+        for (row, picked) in picks.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+            let at = |c: &usize| self.worth[row][*c].unwrap_or(0);
+            // An attacker attacks once, so its best candidate says it all.
+            let best = picked.iter().map(at).max().filter(|_| attack);
+            let wants = i64::from(self.problem.rows[row].wants) + best.unwrap_or(0);
+            obey(Own(row as u32, None), wants);
+            for c in picked.iter().filter(|_| !attack) {
+                obey(Own(row as u32, Some(self.candidates[*c])), at(c));
             }
-            score += picked.iter().filter_map(|c| worth[*c]).sum::<i64>();
         }
-        for (end, &n) in self.ends.iter().zip(&chosen).filter(|(_, n)| **n > 0) {
-            let exact = end.exactly.iter().filter(|(_, count)| *count == n);
-            score += end.wants + exact.map(|(wants, _)| wants).sum::<i64>();
+        for (c, &n) in chosen.iter().enumerate().filter(|(_, n)| **n > 0) {
+            obey(End(self.candidates[c], None), self.ends[c].wants);
+            for (wants, count) in self.ends[c].exactly.iter().filter(|e| e.1 == n) {
+                obey(End(self.candidates[c], Some(*count as u32)), *wants);
+            }
         }
         for (group, n) in self.groups.iter().zip(self.grouped(&chosen)) {
-            score += if n > 0 { group.wants } else { 0 };
+            obey(Limit(group.limit), if n > 0 { group.wants } else { 0 });
         }
-        if picks.iter().any(|p| !p.is_empty()) {
-            score += self.total_wants;
+        for (at, limit) in (0..).zip(&self.problem.limits) {
+            if limit.candidates.is_none() && !chosen.iter().all(|n| *n == 0) {
+                obey(Limit(at), i64::from(limit.wants));
+            }
         }
-        score
+    }
+
+    /// Every requirement some open pair serves, whether or not all can be
+    /// obeyed together.
+    fn asked(&self) -> Obeyed {
+        let open = |worth: &Vec<Option<i64>>| {
+            let all = 0..worth.len();
+            all.filter(|c| worth[*c].is_some()).collect::<Vec<_>>()
+        };
+        let open: Vec<_> = self.worth.iter().map(open).collect();
+        let mut asked = self.obeyed(&open);
+        for c in open.into_iter().flatten() {
+            for (wants, count) in &self.ends[c].exactly {
+                let exactly = Some(*count as u32);
+                asked.insert(Requirement::End(self.candidates[c], exactly), *wants);
+            }
+        }
+        asked
     }
 }
 
