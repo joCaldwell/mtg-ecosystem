@@ -876,7 +876,7 @@ impl Walk<'_, '_> {
     pub(super) fn linked_as_plain(&self, to: &Destination) -> Option<Destination> {
         (*to == Destination::ExileLinkedToSource { face_down: false }
             && matches!(self.env.context, Context::Triggered | Context::Activated))
-        .then(|| Destination::exile())
+        .then(Destination::exile)
     }
 
     /// CR 108.3, 608.2h: the owner of a target off the stack, or the
