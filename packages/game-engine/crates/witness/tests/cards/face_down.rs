@@ -22,6 +22,7 @@ const WEAPON: &str = record!("104565b1-2db8-4c01-ae3d-14087768be45");
 const PIPES: &str = record!("1b8870fd-2d8a-42af-8173-b747d8d4c04f");
 const GONTI: &str = record!("d5be0ff6-39d9-4f9f-a028-e62dc38463f2");
 const EXTRACT: &str = record!("5c30a92b-2e88-4e66-b0a5-fa05304136e7");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const BIOMASS: &str = record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6");
 
 fn seen(view: &Observation, zone: Zone) -> VisibleObject {
@@ -450,8 +451,8 @@ fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
 
     // CR 107.3b, 118.9: a free cast asks for neither X nor hybrid colors.
     let mut g = hidden_from_the_table(
-        &[EXTRACT, BIOMASS],
-        "any; empty; 0H Extract Power; 0B Island*6; 0B Grizzly Bears; 0L Forest; 1L Biomass Mutation; 2L {a}; 3L {b}",
+        &[EXTRACT, BIOMASS, TWINCAST],
+        "any; empty; 0H Extract Power; 0B Island*6; 0B Grizzly Bears; 0L Forest; 1L Biomass Mutation; 2L {a}; 3L {b}; 0H Twincast; 0B Island*2",
         ["Lightning Bolt", "Unsummon"],
         "play 0 pay=1..=6; chk exile=4; recover",
     );
@@ -460,5 +461,9 @@ fn cards_looked_at_and_exiled_face_down_are_played_by_the_looker() {
         "land 8; req; chk zone 8=B; cast 9; req; chk stack=1; recover",
     );
     reject_forged(&g, |s| s["stack"][0]["x"] = "3".into(), "announces no X");
-    exec(&mut g, "settle; chk zone 7=G0; chk zone 9=G1; chk exile=2");
+    // CR 707.10: a copy has the same X, and no hybrid choice to repeat.
+    exec(
+        &mut g,
+        "cast 12; t s0; pay 13,14; pass 4; req; chk stack=2; recover; settle; chk zone 7=G0; chk zone 9=G1; chk exile=2",
+    );
 }

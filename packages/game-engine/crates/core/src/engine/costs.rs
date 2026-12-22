@@ -960,11 +960,10 @@ pub(super) fn entry_object_targets(entry: &StackInstance) -> Vec<ObjectId> {
 fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     if txn.is_spell_copy(entry) {
         let symbols = txn.entry_hybrid_symbols(entry)?;
-        let valid_hybrid = if symbols.is_empty() {
-            entry.hybrid_colors.is_empty()
-        } else {
-            stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors).is_ok()
-        };
+        // CR 118.9, 707.10: a copy repeats the choices made for its original,
+        // which announced none when it was cast without its mana cost.
+        let valid_hybrid = entry.hybrid_colors.is_empty()
+            || stack_costs::validate_hybrid_choice(symbols, &entry.hybrid_colors).is_ok();
         return if entry.cost_lock.is_none()
             && valid_hybrid
             && entry.paid.is_none()

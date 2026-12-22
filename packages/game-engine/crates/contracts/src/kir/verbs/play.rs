@@ -37,9 +37,10 @@ pub enum PermissionMana {
 }
 
 /// CR 118.9, 601.2f-h: what a cast from its owner's graveyard, or a free one
-/// from exile ([`PermissionCost::free`]), pays under a play permission. An `alternative` replaces the mana cost; without one,
-/// `terms` are paid in addition to it. CR 702.34a: `exile_on_leave` exiles
-/// the spell whenever it would leave the stack.
+/// from exile ([`PermissionCost::free`]), pays under a play permission. An
+/// `alternative` replaces the mana cost; without one, `terms` are paid in
+/// addition to it. CR 702.34a: `exile_on_leave` exiles the spell whenever it
+/// would leave the stack.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PermissionCost {
