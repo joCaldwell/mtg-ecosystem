@@ -89,7 +89,7 @@ export function pairMoves(lines: Lines, before: View, view: View, events: readon
     if (o && prior && !source.has(o) && free.delete(prior)) source.set(o, prior);
   }
   // A cancelled cast's card goes back face down with nothing naming it to the
-  // other seats (CR 733.1): the spell that left says which card it was.
+  // other seats (CR 734.1): the spell that left says which card it was.
   for (const e of events) {
     if (e.kind !== 'departed' || e.outcome.result !== 'withdrawn') continue;
     const prior = was.get(before.stack.find((entry) => entry.handle === e.handle)?.spell ?? '');
