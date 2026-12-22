@@ -122,9 +122,11 @@ test("opening choices leave table moves available, including the companion zone 
 });
 
 test("a drag into the hand brings only what would stay there: a hand selection reorders, and a token never arrives", () => {
-  const view = table([object("h", "creature"), object("b", "creature"), object("t", "creature", { token: true })], { hand: ["h"], battlefield: ["b", "t"] });
+  const view = table([object("h", "creature"), object("b", "creature"), object("t", "creature", { token: true }), object("m", "creature", { covered: ["u"] }), object("u", "creature")],
+    { hand: ["h"], battlefield: ["b", "t", "m"] });
   const { intoHand } = recorder(view).play.adapter;
-  assert.deepEqual([intoHand!(["h", "b"]), intoHand!(["b", "t"])], [["h"], ["b"]]);
+  // A merged pile arrives as every card in it (CR 731.3).
+  assert.deepEqual([intoHand!(["h", "b"]), intoHand!(["b", "t"]), intoHand!(["m"])], [["h"], ["b"], ["m", "u"]]);
 });
 
 test("live power/toughness follows +1/+1 and -1/-1 counters and set values", () => {
