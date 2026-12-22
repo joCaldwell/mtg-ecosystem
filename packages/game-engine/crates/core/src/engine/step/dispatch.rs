@@ -231,13 +231,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     old.extend(new);
                 }
             }
-            txn.stage_target_triggers()?;
-            // CR 601.2d: the division follows the targets.
-            if txn.begin_division(cast.stack_id)? {
-                txn.rules_mut().frame = Frame::Divide { cast };
-            } else {
-                txn.after_entity_targets(cast)?;
-            }
+            txn.after_targets(cast)?;
         }
         Frame::Mana { mut cast } => {
             let input = txn
