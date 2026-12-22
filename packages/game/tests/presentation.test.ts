@@ -6,7 +6,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
-import { facesOf } from '../web/src/presentation/live-faces.ts';
+import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource } from '../web/src/presentation/live-printings.ts';
 import { stackAliases } from '../web/src/presentation/live-stack.ts';
@@ -371,6 +371,9 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });
   const turned = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!.battlefield.flat().flatMap(l => l.cards).find(c => c.id === inHand.handle)!;
   assert.deepEqual([turned.face.name, turned.otherFace?.name, turned.facts?.includes(turned.imageFact!), turned.imageFact, turned.face.typeLine], ['Right', 'Left', true, 'Now: creature — Gargoyle Soldier', 'Creature — Gargoyle Soldier']);
+  // CR 707.2: a two-faced card that became a copy still sends its own faces, and is named as what it copies.
+  const became = { ...inHand, token: undefined, oracle_id: halves.oracle_id, copied_oracle_id: imaged.oracle_id, names: [imaged.faces[0]!.name], copy_exceptions: null };
+  assert.equal(faceOf(became, printedCards({ ...metadata, cards: [...metadata.cards, halves] }), route).name, imaged.faces[0]!.name);
   const privatePrint = printed.get(imaged.oracle_id)!.image!;
   assert.match(privatePrint, /^\/api\/card-images\/private\/grid\//);
   assert.deepEqual([splitCard.face.image, spModel.stack?.cards[0]?.face.image, spModel.effects?.[0]?.source.image], [privatePrint, privatePrint, privatePrint]);

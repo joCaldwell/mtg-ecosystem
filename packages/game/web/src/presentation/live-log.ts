@@ -120,7 +120,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   const casting = { ...wasCasting };
   const { was, now, moves, through, source, spellEntry, copy } = pairMoves(lines, before, view, events);
   const priorStack = new Map(before.stack.flatMap((entry) => entry.handle ? [[entry.handle, entry] as const] : []));
-  const departed = departures(lines, priorStack, events, was, now, casting);
+  const departed = departures(lines, view, priorStack, events, was, now, casting);
   const { destination, unseen, landDrop, elsewhere } = accountHidden(lines, before, view, moves, departed, copy, events);
   emitMoves(lines, before, view, was, now, moves, through, source, departed, destination, unseen, casting, events, spellEntry, copy, landDrop, elsewhere);
   abilities(lines, priorStack, view, was, now, events);
