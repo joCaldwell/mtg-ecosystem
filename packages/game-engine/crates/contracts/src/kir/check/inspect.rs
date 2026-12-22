@@ -1,6 +1,11 @@
 //! Hidden-zone inspection and unshown manifest-prefix checking (CR 701.20, 701.40).
 use super::*;
 
+/// A fixed positive number of cards.
+fn fixed_count(count: &Amount) -> Option<u32> {
+    count.as_fixed()?.to_u32().filter(|count| *count > 0)
+}
+
 impl Walk<'_, '_> {
     pub(super) fn inspect(
         &mut self,
@@ -54,9 +59,10 @@ impl Walk<'_, '_> {
                 } else {
                     self.single_player(player)?;
                 }
-                if *count == 0 || !(group || inspected(player)) {
-                    return unaudited("inspected library subject or count");
+                if !(group || inspected(player)) {
+                    return unaudited("inspected library subject");
                 }
+                self.inspected_count(count, until.is_some())?;
                 // CR 701.20a: only a reveal runs "until" a match.
                 if until.is_some() && visibility != InspectVisibility::Public {
                     return unaudited("private inspection until");
@@ -106,7 +112,8 @@ impl Walk<'_, '_> {
                 count, until: None, ..
             } = source
         {
-            self.public_prefix = Some((var, *count));
+            // CR 700.3: only a prefix of a fixed size is split into piles.
+            self.public_prefix = fixed_count(count).map(|count| (var, count));
         }
         let result = self.nested(body, true);
         self.public_prefix = previous;
@@ -119,6 +126,23 @@ impl Walk<'_, '_> {
         }
         self.bound.pop();
         result
+    }
+
+    /// CR 107.3a, 608.2h: how many cards an inspection shows: a fixed
+    /// positive number, the announced X, or a number the game state supplies
+    /// as it begins. A reveal "until" stops at a fixed number of matches.
+    fn inspected_count(&mut self, count: &Amount, until: bool) -> Result<(), KirError> {
+        self.amount(count)?;
+        if fixed_count(count).is_some() {
+            return Ok(());
+        }
+        if until || count.as_fixed().is_some() {
+            return unaudited("inspected library count");
+        }
+        if self.scan || count.is_announced_x() {
+            return Ok(());
+        }
+        self.audit_verb_amount(count)
     }
 
     /// CR 701.40a, 701.40e: a player manifests the top cards of their own
@@ -145,7 +169,7 @@ impl Walk<'_, '_> {
             || player.is_you()
             || matches!(player, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
                 if self.env.targets.len() == 1 && *slot == 0);
-        if !actor || viewer != player || *count == 0 {
+        if !actor || viewer != player || fixed_count(count).is_none() {
             return unaudited("unshown inspection subject");
         }
         let Node::ForEach {

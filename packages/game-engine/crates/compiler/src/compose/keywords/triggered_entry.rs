@@ -227,7 +227,7 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
             viewer: you.clone(),
             source: kir::InspectSource::LibraryTop {
                 player: you.clone(),
-                count: n,
+                count: Amount::fixed(i64::from(n)),
                 until: None,
             },
             visibility: kir::InspectVisibility::Private,

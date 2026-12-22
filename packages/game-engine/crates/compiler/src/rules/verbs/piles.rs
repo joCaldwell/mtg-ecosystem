@@ -63,7 +63,7 @@ pub(super) fn lower(
                                 ..
                             },
                     } if *source_block == cx.source_block && *var == pool && player.is_you() => {
-                        Some(*count)
+                        count.as_fixed().and_then(Quantity::to_u32)
                     }
                     _ => None,
                 })
