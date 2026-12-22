@@ -281,6 +281,7 @@ fn execute_kernel(
             Verb::Attach { .. }
                 | Verb::AddMana { .. }
                 | Verb::GiveCounters { .. }
+                | Verb::RemovePlayerCounters { .. }
                 | Verb::RemoveCounters { .. }
                 | Verb::TransferCounters { .. }
                 | Verb::SetClassLevel { .. }

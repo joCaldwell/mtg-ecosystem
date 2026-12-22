@@ -233,8 +233,6 @@ pub enum UnexplainedFact {
     Initiative,
     Dungeon,
     DayNight,
-    Experience,
-    Rad,
 }
 
 /// What a permanent's controller chose as it entered, with every legal

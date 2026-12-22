@@ -243,7 +243,17 @@ pub(super) fn pilot_amount_relative(
         }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),
         ast::Amount::CounterCount(count) => {
-            crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
+            use crate::operands::CounterHolder;
+            crate::operands::lower_counter_amount(count, |on| {
+                Ok(match on {
+                    ast::AmountCounterCountOn::ObjectRef(on) => {
+                        CounterHolder::Object(pilot_object(cx, on)?)
+                    }
+                    ast::AmountCounterCountOn::PlayerRef(who) => {
+                        CounterHolder::Player(pilot_player(cx, who)?)
+                    }
+                })
+            })
         }
         ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),

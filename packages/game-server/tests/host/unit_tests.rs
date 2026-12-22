@@ -2428,7 +2428,7 @@ mod worker {
                 return serde_json::json!("unused");
             }
             serde_json::json!({"playing": {
-                "life": "31", "starting_life": "40", "poison": "0", "energy": "0", "mana": {},
+                "life": "31", "starting_life": "40", "counters": {}, "mana": {},
                 "citys_blessing": false, "ring_temptations": "0", "commanders": [],
                 "hand": cards("hand", 1), "library": cards("library", 9), "graveyard": [],
                 "exile": [], "command": [], "unexplained": []}})

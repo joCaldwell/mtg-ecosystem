@@ -170,6 +170,14 @@ pub enum Verb {
         counter: PlayerCounterKind,
         amount: Amount,
     },
+    /// CR 122.1, 729.1: remove up to `amount` counters from the player, who
+    /// loses no more than they have. Only a rule's own trigger does this; no
+    /// card's program is admitted with it.
+    RemovePlayerCounters {
+        player: PlayerExpr,
+        counter: PlayerCounterKind,
+        amount: Amount,
+    },
     /// CR 122.6, 608.2c: each part puts its counters on each object it
     /// names. The parts are one simultaneous placement; an object two parts
     /// name gets both, one event per object carrying every kind.
@@ -685,6 +693,7 @@ impl Verb {
             | Self::PhaseOut { .. }
             | Self::ChangeFace { .. } => F::Status,
             Self::GiveCounters { .. }
+            | Self::RemovePlayerCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
             | Self::SetClassLevel { .. }

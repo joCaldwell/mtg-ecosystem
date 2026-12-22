@@ -224,6 +224,9 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             PlayerCounterKind::Energy => "Give energy".into(),
             _ => format!("Give {} counters", counter.name()),
         },
+        Verb::RemovePlayerCounters { counter, .. } => {
+            format!("Remove {} counters", counter.name())
+        }
         Verb::PutCounters { parts } => match parts.as_slice() {
             [part] if one(&part.amount) => format!("Put a {} counter", counter_name(&part.counter)),
             [part] => format!("Put {} counters", counter_name(&part.counter)),

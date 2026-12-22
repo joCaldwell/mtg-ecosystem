@@ -514,6 +514,9 @@ fn characteristic_amount(
                 .map(|(_, c)| c.printed_mana_value())
                 .fold(Quantity::zero(), Quantity::max)
         }
+        Amount::PlayerCounters { player, counter } => {
+            txn.static_player_counters(player, source.controller, *counter)
+        }
         Amount::Devotion { player, colors } if *player == PlayerExpr::static_controller() => {
             txn.devotion(source.controller, colors)?
         }

@@ -246,12 +246,18 @@ fn apply_occurrence_leaf(
             counter,
             amount,
         } => {
-            if !matches!(
-                authority,
-                BatchAuthority::BoundPayment(_) | BatchAuthority::ScalarPayment
-            ) || !_txn.can_pay_counters(*player, *counter, amount)
-            {
-                return Err("unpayable player counter cost".into());
+            let allowed = match authority {
+                BatchAuthority::BoundPayment(_) | BatchAuthority::ScalarPayment => {
+                    _txn.can_pay_counters(*player, *counter, amount)
+                }
+                BatchAuthority::RemovePlayerCounters => {
+                    amount.is_positive()
+                        && *amount <= _txn.player_counter_total(*player, Some(*counter))
+                }
+                _ => false,
+            };
+            if !allowed {
+                return Err("invalid player counter removal".into());
             }
             _txn.rules_mut().players[player.0 as usize].remove_counters(*counter, amount);
             EventFacts::default()

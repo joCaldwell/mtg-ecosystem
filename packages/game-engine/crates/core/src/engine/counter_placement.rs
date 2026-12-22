@@ -3,7 +3,7 @@
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
-use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters, PlayerExpr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,6 +217,37 @@ impl RulesTxn {
         counter: Option<PlayerCounterKind>,
     ) -> Quantity {
         player_counter_total(self, player, counter)
+    }
+
+    /// CR 122.1: the counters several players have among them.
+    #[inline]
+    pub(super) fn player_counter_sum(
+        &self,
+        players: &[PlayerId],
+        counter: Option<PlayerCounterKind>,
+    ) -> Quantity {
+        player_counter_sum(self, players, counter)
+    }
+
+    /// CR 122.1: a static ability's count of the counters `controller` or
+    /// their opponents have.
+    #[inline]
+    pub(super) fn static_player_counters(
+        &self,
+        players: &PlayerExpr,
+        controller: PlayerId,
+        counter: Option<PlayerCounterKind>,
+    ) -> Quantity {
+        static_player_counters(self, players, controller, counter)
+    }
+
+    #[inline]
+    pub(super) fn authorize_player_counter_removal(
+        &self,
+        cause: &BatchCause,
+        group: &EventGroup,
+    ) -> Result<(), String> {
+        authorize_player_counter_removal(self, cause, group)
     }
 
     #[inline]
@@ -745,6 +776,54 @@ fn player_counter_total(
             total
         }
     }
+}
+fn player_counter_sum(
+    txn: &RulesTxn,
+    players: &[PlayerId],
+    counter: Option<PlayerCounterKind>,
+) -> Quantity {
+    let mut sum = Quantity::zero();
+    for &player in players {
+        sum.add(&txn.player_counter_total(player, counter));
+    }
+    sum
+}
+fn static_player_counters(
+    txn: &RulesTxn,
+    players: &PlayerExpr,
+    controller: PlayerId,
+    counter: Option<PlayerCounterKind>,
+) -> Quantity {
+    let mut read = txn.live_players();
+    read.retain(|&player| txn.static_player(players, controller, player));
+    txn.player_counter_sum(&read, counter)
+}
+fn authorize_player_counter_removal(
+    txn: &RulesTxn,
+    cause: &BatchCause,
+    group: &EventGroup,
+) -> Result<(), String> {
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
+        return Err("player counter removal requires a resolving instruction".into());
+    };
+    let (frame, node, block) = txn.active_kernel_node()?;
+    let mtg_contracts::kir::Node::Do(mtg_contracts::kir::Verb::RemovePlayerCounters {
+        player,
+        counter,
+        amount,
+    }) = node
+    else {
+        return Err("missing player counter removal instruction".into());
+    };
+    if *cause != txn.instruction_cause(frame, block)?
+        || task
+            .player_counter_removal(txn, player, *counter, amount)?
+            .as_ref()
+            != Some(group)
+    {
+        return Err("player counter removal must match its instruction".into());
+    }
+    Ok(())
 }
 fn give_counters(
     txn: &mut RulesTxn,

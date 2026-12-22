@@ -107,6 +107,8 @@ impl Walk<'_, '_> {
             Amount::LifeOf { player } if Self::evaluated_singleton(player) => {
                 self.audit_evaluated_player(player)
             }
+            // CR 122.1: one player's counters, or a group's added together.
+            Amount::PlayerCounters { player, .. } => self.audit_evaluated_player(player),
             Amount::Times { factor, of } if *factor >= Quantity::from(1) => self.audit_quantity(of),
             // CR 107.1a: half of an evaluated number, rounded as printed.
             Amount::Half { of, .. } => self.audit_quantity(of),

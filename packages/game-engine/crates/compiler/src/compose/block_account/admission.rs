@@ -498,6 +498,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::OpponentCount(_)
             | C::Pays(_)
             | C::PlayerActionHistory(_)
+            | C::PlayerCounters(_)
             | C::PrecedingAction(_)
             | C::Remains(_)
             | C::Status(_)

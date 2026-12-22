@@ -96,6 +96,7 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::Tap { .. }
             | V::Untap { .. }
             | V::GiveCounters { .. }
+            | V::RemovePlayerCounters { .. }
             | V::PutCounters { .. }
             | V::AddExistingCounters { .. }
             | V::SetClassLevel { .. }
