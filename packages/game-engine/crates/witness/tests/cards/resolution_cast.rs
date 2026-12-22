@@ -166,11 +166,12 @@ fn casts_from_among_exiled_and_looked_at_cards() {
             &[
                 record!("43832745-5d7d-4957-8e30-2072ad012564"),
                 record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b"),
+                record!("09c96077-3804-4f12-a613-5bebc5e0413f"),
                 RISHKARS_EXPERTISE,
             ],
             "any; step=BeginCombat; 0B Velomachus Lorehold; 0B Sphere of Resistance; 0B Forest*3; 0H Giant Growth; 1B Grizzly Bears; 0L Lightning Bolt; 0L Brazen Borrower; 0L Rishkar's Expertise; 0L Storm Crow; 0L Island*4",
-            "atk 0->1; cast 5; t 0; pay 2,3; choice; chk private 0=7; chk offer_count=4; chk can_cast 9=y; chk can_cast 8=n; chk can_cast_back 8=y; cast 7; t p1; chk reason=Pay; recover; cancel; chk private 0=7; chk offer_count=4; chk lib_order 0=7,8,9,10,11,12,13,14; recover; cast 7; t p1; pay 4; settle",
-            "life 1=29; zone 7=G0; lib 0=7",
+            "atk 0->1; cast 5; t 0; pay 2,3; choice; chk private 0=7; chk offer_count=4; chk can_cast 9=y; chk can_cast 8=n; chk can_cast_back 8=y; cast 7; t p1; chk reason=Pay; recover; finish; chk private 0=7; chk offer_count=4; chk lib_order 0=7,8,9,10,11,12,13,14; recover; cast 7; t p1; pay 4; settle",
+            "life 1=37; zone 7=G0; lib 0=7",
         ),
     ]);
 }

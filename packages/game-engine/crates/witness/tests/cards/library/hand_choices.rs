@@ -162,7 +162,7 @@ fn silent_blade_oni_casts_from_the_hand_it_looked_at() {
     );
     exec(
         &mut g,
-        "atk 0->1; choice; chk reason=0:OptionalEffect; chk offer_count=3; recover",
+        "atk 0->1; choice; blk -; choice; chk reason=0:OptionalEffect; chk offer_count=3; recover",
     );
     assert_eq!([0, 2, 3].map(|seat| shown(&g, seat)), [3, 0, 0]);
     exec(&mut g, "cast 1; t p1; settle");

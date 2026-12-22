@@ -85,7 +85,7 @@ fn prefix_choice_table_scenarios() {
         (
             "aetherworks marvel casts one card it saw and puts the rest on the bottom",
             &[AETHERWORKS_MARVEL, AETHERTIDE_WHALE],
-            "any; empty; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L Grizzly Bears; 0L Forest; 0L Sol Ring; 0L Storm Crow; 0L Island; 0L Colossal Dreadmaw; 0L Plains",
+            "any; 0H Aethertide Whale; 0B Aetherworks Marvel; 0B Island*6; 0L Grizzly Bears; 0L Forest; 0L Sol Ring; 0L Storm Crow; 0L Island; 0L Colossal Dreadmaw; 0L Plains",
             "play 0 pay=2..=7; settle_stack; use 1 prio; choice; chk reason=0:OptionalEffect; chk private 0=6; chk offer_count=5; chk can_cast 9=n; recover; cast 10; settle; chk zone 10=B; chk zone 8=L0; chk lib 0=6; to_turn 1; to_turn 0; to_main 0",
             "zone 14=H0",
         ),
