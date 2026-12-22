@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CenterStage, Gallery, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
+import { emptyLook, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
 import { askedPrompt, detailNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
@@ -107,7 +107,7 @@ export function useLiveStage({
   const browsed = browse ? allPiles.find((pile) => pile.id === browse.pile) ?? null : null;
   const galleryIds = useMemo(() => {
     if (!pick || !asked || !request || asked.reason.reason === 'priority' || passing || forcing || pairing || sources || running) return [];
-    const seen = new Set<string>();
+    const seen = new Set<string>(emptyLook(asked) ? libraryCards(view, (id) => !!cardAt(id)) : []);
     for (const c of asked.candidates) {
       const id = c.candidate === 'object' ? aliases.get(c.object) ?? c.object : null;
       if (id && !reachable.has(id) && cardAt(id)) seen.add(id);

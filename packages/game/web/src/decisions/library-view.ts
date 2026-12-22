@@ -74,14 +74,31 @@ function pileChoice(request: Decision, shown: (handle: string) => boolean, conte
     draft: (chosen) => [chosen.map((id) => ids.indexOf(id))], progress: () => null };
 }
 
+/** The library cards core shows the viewer: those in `h`'s library, or with
+ * no `h` those of the one library it shows any of. */
+export function libraryCards(view: { readonly objects: readonly { readonly handle: string; readonly owner: number; readonly zone: { readonly zone: string } }[] },
+  shown: (handle: string) => boolean, h?: string): readonly string[] {
+  const held = view.objects.filter((o) => o.zone.zone === 'library' && shown(o.handle));
+  const owners = new Set(held.filter((o) => h === undefined || o.handle === h).map((o) => o.owner));
+  return owners.size === 1 ? held.filter((o) => owners.has(o.owner)).map((o) => o.handle) : [];
+}
+
+/** A look with no card it may take: core still asks, and the cards are shown. */
+export const emptyLook = (request: Decision): boolean => request.reason.reason === 'choose_inspected' && !request.candidates.length;
+
 /** The panel layout for a library decision, or null when the decision is
  * not one or a candidate is not a card the client can show. `piled`: the
  * card sits in a library, graveyard, exile or another player's revealed hand;
  * `hand`: every card shown in that revealed hand, `looked`: every card core
  * shows in that library; each none for a card elsewhere. */
-export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null, hand: (handle: string) => readonly string[] = () => [], looked: (handle: string) => readonly string[] = () => []): LibraryLayout | null {
+export function libraryLayout(request: Decision, shown: (handle: string) => boolean, inHand: (handle: string) => boolean, piled: (handle: string) => boolean, context?: DecisionContext | null, hand: (handle: string) => readonly string[] = () => [], looked: (handle?: string) => readonly string[] = () => []): LibraryLayout | null {
   const choice = pileChoice(request, shown, context);
   if (choice) return choice;
+  if (emptyLook(request) && request.shape.shape === 'pick') {
+    const seen = looked(), slots = request.shape.slots, draft = (): TableDraft => slots.map(() => []);
+    if (!seen.length || seen.length >= STAGE_PICKS) return null;
+    return { mode: 'choose', label: 'Cards you looked at', stage: CARDS, ids: seen, off: new Set(seen), max: 0, draft, progress: () => tableProgress(request, draft()) };
+  }
   const handles = request.candidates.map((c) => c.candidate === 'object' && shown(c.object) ? c.object : null);
   if (!handles.length || handles.some((h) => h === null)) return null;
   const ids = handles as string[];

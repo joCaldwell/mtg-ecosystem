@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { GALLERY_DISPLAY, HotkeySheet, PlayTable, TableAction, TableActions, TableMenu, type GalleryDisplay, type PlayCard, type PlayFace, type PlayReveal, type PlayRows, type PlaySettings, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label } from '../../decisions/controls.ts';
-import { libraryLayout } from '../../decisions/library-view.ts';
+import { libraryCards, libraryLayout } from '../../decisions/library-view.ts';
 import { poolText, type Advise, type Pilot, type PilotNamed } from '../../decisions/payment.ts';
 import type { HeldPasses, PriorityStops } from '../../decisions/priority-stops.ts';
 import { chooseTablePick, onTableHandles, modeSlotNames, openingTableDraft, seatHandle, tableAnswer, tableDraftComplete, tablePick, targetSlots, type TableDraft, type TableOption } from '../../decisions/table-choice.ts';
@@ -206,15 +206,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // library panel or on the stage, never by table clicks.
   const handKey = handIds.join(' ');
   const theirs = (h: string) => { const o = view.objects.find((x) => x.handle === h); return o?.zone.zone === 'hand' && o.owner !== view.viewer ? o.owner : null; };
-  /** Every card core shows in the library `h` is in. */
-  const libraryBeside = (h: string) => {
-    const at = view.objects.find((x) => x.handle === h);
-    return at?.zone.zone !== 'library' ? [] : view.objects.flatMap((o) => (o.zone.zone === 'library' && o.owner === at.owner && cardAt(o.handle) ? [o.handle] : []));
-  };
   const library = useMemo(() => asked ? libraryLayout(asked, (h) => !!cardAt(h), (h) => handIds.includes(h),
     (h) => theirs(h) !== null || PILED.has(view.objects.find((x) => x.handle === h)?.zone.zone ?? ''), explanation,
     (h) => { const seat = theirs(h); return seat === null ? [] : view.objects.flatMap((o) => (theirs(o.handle) === seat && cardAt(o.handle) ? [o.handle] : [])); },
-    libraryBeside) : null,
+    (h) => libraryCards(view, (id) => !!cardAt(id), h)) : null,
   [asked, explanation, cards, aliases, handKey, view]);
   const pick = useMemo(() => {
     const found = asked && !library ? tablePick(asked, labels, explanation) : null;
