@@ -283,7 +283,7 @@ impl BoardPlayer {
 #[derive(Clone, Copy)]
 enum BoardTokenIs<'b> {
     Described(&'b BoardToken),
-    /// CR 707.2: by the card's Oracle ID. The card itself isn't in the game.
+    /// CR 707.2: by the card's Oracle ID. The card itself need not be in the game.
     CopyOf(&'b str),
 }
 
