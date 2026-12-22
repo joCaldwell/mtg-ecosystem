@@ -448,11 +448,88 @@ fn attack_requirement(
     (!clauses.is_empty()).then(|| format!("{subject} must {}", clauses.join(" and ")))
 }
 
+/// Why a drafted declaration is refused: the first restriction it breaks,
+/// else the requirements it could still obey.
+pub fn refusal_reason(
+    context: &DecisionContext,
+    shape: &Shape<Viewer>,
+    answer: &Answer,
+) -> Option<String> {
+    if let (Shape::Declare(problem), Some(broken)) = (shape, shape.broken_restriction(answer)) {
+        return restriction_reason(context, problem.act, &broken);
+    }
+    let unmet = shape.unmet_requirements(answer)?;
+    Some(requirement_reason(context, &unmet))
+}
+
+fn restriction_reason(
+    context: &DecisionContext,
+    act: Declaration,
+    broken: &Broken,
+) -> Option<String> {
+    let number = |n: u32| match n {
+        1 => "one".to_owned(),
+        2 => "two".to_owned(),
+        3 => "three".to_owned(),
+        n => n.to_string(),
+    };
+    let creatures = |n| if n == 1 { "creature" } else { "creatures" };
+    let row = |at: u32| Some(context.slots.get(at as usize)?.name.as_str());
+    let candidate = |at: u32| Some(context.candidates.get(at as usize)?.text.as_str());
+    let verb = match act {
+        Declaration::Attack => "attack",
+        Declaration::Block => "block",
+    };
+    Some(match broken {
+        Broken::Row { row: at, most } => match act {
+            Declaration::Attack => format!("{} can attack only once.", row(*at)?),
+            Declaration::Block => {
+                let (n, noun) = (number(*most), creatures(*most));
+                format!("{} can block only {n} {noun}.", row(*at)?)
+            }
+        },
+        Broken::Alone { row: at, others } => {
+            let (n, noun) = (number(*others), creatures(*others));
+            format!(
+                "{} can {verb} only with at least {n} other {noun}.",
+                row(*at)?
+            )
+        }
+        Broken::Fewer {
+            candidate: at,
+            least,
+        } => {
+            let noun = match act {
+                Declaration::Attack => "attackers",
+                Declaration::Block => "blockers",
+            };
+            format!(
+                "{} needs at least {} {noun}.",
+                candidate(*at)?,
+                number(*least)
+            )
+        }
+        Broken::Together { candidates, most } => {
+            let who = match most {
+                1 => "Only one creature".to_owned(),
+                n => format!("No more than {} creatures", number(*n)),
+            };
+            match candidates {
+                None => format!("{who} can {verb}."),
+                Some(at) => {
+                    let names: Vec<_> = at.iter().filter_map(|c| candidate(*c)).collect();
+                    format!("{who} can {verb} {}.", names.join(" or "))
+                }
+            }
+        }
+    })
+}
+
 /// The reason a draft obeys fewer attack requirements than it could, worded
 /// from the labels of the slots that could close the shortfall: what they
 /// must do when they can all do it ("Grizzly Bears ×2 must attack."), else
 /// the shortfall and the alternatives.
-pub fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
+fn requirement_reason(context: &DecisionContext, unmet: &mtg_view::Unmet) -> String {
     let labels = unmet.slots.iter().filter_map(|i| {
         let slot = context.slots.get(*i as usize)?;
         Some((slot.name.as_str(), slot.requirement.as_deref()?))

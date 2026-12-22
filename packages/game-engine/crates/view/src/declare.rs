@@ -8,7 +8,7 @@
 //! blockers, a limit on creatures some of which block several, and creatures
 //! declared only with others. Those are tried case by case, and only where the
 //! flow without the rule breaks it and could still beat the best case so far.
-use crate::{Answer, Declare, Unmet};
+use crate::{Answer, Broken, Declare, Unmet};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Whether a declaration obeys the rules, else why not.
@@ -112,6 +112,61 @@ pub fn repair(problem: &Declare, draft: &[Vec<u32>]) -> Vec<Vec<u32>> {
         .into_iter()
         .map(|row| row.into_iter().map(|c| board.candidates[c]).collect())
         .collect()
+}
+
+/// CR 508.1c, 509.1b: the first restriction a draft breaks, in row order.
+pub fn broken(problem: &Declare, draft: &[Vec<u32>]) -> Option<Broken> {
+    let creatures = |named: &dyn Fn(u32) -> bool| {
+        let declared = draft.iter().filter(|p| p.iter().any(|c| named(*c)));
+        declared.count() as u32
+    };
+    let rows = (0..).zip(&problem.rows).zip(draft);
+    rows.filter(|(_, picks)| !picks.is_empty())
+        .find_map(|((at, row), picks)| {
+            if picks.len() > row.most as usize {
+                return Some(Broken::Row {
+                    row: at,
+                    most: row.most,
+                });
+            }
+            if creatures(&|_| true) <= row.others {
+                return Some(Broken::Alone {
+                    row: at,
+                    others: row.others,
+                });
+            }
+            let ends = problem.ends.iter();
+            let end = ends
+                .filter(|end| picks.contains(&end.candidate))
+                .find_map(|end| {
+                    let n = creatures(&|c| c == end.candidate);
+                    let candidate = end.candidate;
+                    if n < end.least {
+                        return Some(Broken::Fewer {
+                            candidate,
+                            least: end.least,
+                        });
+                    }
+                    end.most
+                        .filter(|most| n > *most)
+                        .map(|most| Broken::Together {
+                            candidates: Some(vec![candidate]),
+                            most,
+                        })
+                });
+            end.or_else(|| {
+                problem.limits.iter().find_map(|limit| {
+                    let named = |c| (limit.candidates.as_ref()).is_none_or(|n| n.contains(&c));
+                    let most = limit.most?;
+                    (picks.iter().any(|c| named(*c)) && creatures(&named) > most).then(|| {
+                        Broken::Together {
+                            candidates: limit.candidates.clone(),
+                            most,
+                        }
+                    })
+                })
+            })
+        })
 }
 
 /// CR 508.1d, 509.1c: how far a draft that breaks no restriction is from the

@@ -1,7 +1,7 @@
 //! The combat declaration solver against every declaration of small boards,
 //! and against its work limit on wide ones.
 use mtg_contracts::kir::Declaration;
-use mtg_view::declare::{repair, unmet, work};
+use mtg_view::declare::{broken, repair, unmet, work};
 use mtg_view::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -267,6 +267,8 @@ fn the_solver_agrees_with_every_declaration() {
                     "{draft:?} of {p:?}"
                 );
             }
+            let restricted = broken(&p, draft).is_some();
+            assert_eq!(restricted, score.is_none(), "{draft:?} of {p:?}");
             let missing = unmet(&p, draft);
             let shortfall = score.map_or(0, |score| target - score);
             assert_eq!(
