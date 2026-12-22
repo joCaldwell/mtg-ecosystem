@@ -64,10 +64,10 @@ function sameTable(a: PlaytestView, b: PlaytestView): boolean {
     && JSON.stringify(x.frame) === JSON.stringify(y.frame) && JSON.stringify(x.ui) === JSON.stringify(y.ui);
 }
 const SAVE_AFTER = 200;
-const zero = (): Record<UiField, number> => ({ selected: 0, pinned: 0, draft: 0 });
+const zero = (): Record<UiField, number> => ({ selected: 0, pinned: 0, draft: 0, rules: 0 });
 
 /** The playtest table's server state and the browser's table UI (selection,
- * pinned card, observation draft). Writes run one at a time against the
+ * pinned card, observation draft, rules choices). Writes run one at a time against the
  * latest version. Each UI field counts its local edits and the edits the
  * server acknowledged: a write sends only fields with unacknowledged edits,
  * and a reread takes the saved value of every other field. So one tab never
@@ -170,7 +170,7 @@ export class PlaytestSync {
     const held = this.state.view;
     if (held && view && sameTable(held, view)) view = held;
     this.set({ view, behind });
-    if (view) this.setUi(prunedUi(this.state.ui, view.session.frame.objects));
+    if (view) this.setUi(prunedUi(this.state.ui, view.session.frame));
   }
   private settle(change: Change) {
     this.changes = this.changes.filter((c) => c !== change);
@@ -305,8 +305,8 @@ export class PlaytestSync {
       if (read) {
         const saved = tableUi(read.session.ui);
         let next = sameSession
-          ? mergeUi(this.state.ui, saved, this.dirty, read.session.frame.objects)
-          : prunedUi(saved, read.session.frame.objects);
+          ? mergeUi(this.state.ui, saved, this.dirty, read.session.frame)
+          : prunedUi(saved, read.session.frame);
         // A first read, or another session, may recover this browser's newer draft.
         const draft = sameSession ? next.draft : carried ?? this.recovered(read, next.draft);
         if (draft !== next.draft) {

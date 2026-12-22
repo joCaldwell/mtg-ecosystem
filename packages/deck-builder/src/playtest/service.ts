@@ -11,7 +11,7 @@ import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
 import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
-import { applyChange, bump } from "./change.ts";
+import { applyChange, bump, setRules } from "./change.ts";
 import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
 import {
   actionSchema,
@@ -29,6 +29,7 @@ export type {
   PlaytestAction,
   PlaytestUiPatch,
   PlaytestView,
+  RulesChoices,
   TableCard,
   TableObject,
   CardFace,
@@ -299,7 +300,7 @@ export function changePlaytest(
     // fresh start seats it.
     const own = action.type === "new-game" ? getDeck(db, actor, deckId) : null;
     if (action.type === "board")
-      for (const { oracle_id } of Object.values(action.frame.objects))
+      for (const oracle_id of Object.values(action.frame.objects).flatMap((obj) => [obj.oracle_id, ...(obj.copied === undefined ? [] : [obj.copied])]))
         if (oracle_id === FACE_DOWN_COPY.oracle_id) s.cards[oracle_id] ??= structuredClone(FACE_DOWN_COPY);
         else if (!MADE_TOKEN.test(oracle_id)) s.cards[oracle_id] ??= tokenSource(db, actor, oracle_id);
     const changed = applyChange(
@@ -376,6 +377,7 @@ export function savePlaytestUi(
         );
     }
     Object.assign(s.ui, patch);
+    setRules(s);
     bump(s);
     const saved = write(db, actor, s);
     return held ? answer(saved, held) : saved;

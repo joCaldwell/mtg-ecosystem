@@ -3,12 +3,16 @@
 .head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: var(--s-3) 0 var(--s-5) var(--s-4); }
 .head h2 { margin: 0; font-size: var(--game-text-title); font-weight: 600; }
 .head p { grid-column: 1 / -1; margin: 0; color: var(--game-muted); font-size: var(--game-panel-meta); }
-.body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-block-start: 2.5rem; }
 .body:focus, .changes:focus { outline: none; }
 .group { padding-block-end: var(--s-6); }
 .title { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: 0 var(--s-4) var(--s-3); }
 .group h3 { margin: 0; color: var(--game-faint); font-size: var(--game-panel-meta); font-weight: 500; }
 .list { display: grid; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
+
+/* Whose the cards under it are; it stays in sight above a long list. */
+.owner { position: sticky; inset-block-start: 0; z-index: 1; margin: 0; background: var(--game-dialog); padding: var(--s-5) var(--s-4) var(--s-3); color: var(--game-text); font-size: var(--game-panel-meta); font-weight: 600; overflow-wrap: anywhere; }
+.changes .owner { position: static; padding-inline: 0; background: none; }
 
 .row { display: grid; border-radius: var(--r-md); background: var(--game-panel-tile); }
 .about {

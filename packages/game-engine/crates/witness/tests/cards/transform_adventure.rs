@@ -227,7 +227,11 @@ fn adventure_and_commander_adventure_lifecycle() {
             })
             .is_none()
     );
-    exec(&mut g, "play 0 pay=3,4,5; settle_stack; recover");
+    // CR 716.3d, 734.1: a cancelled cast leaves it on an Adventure, to cast again.
+    exec(
+        &mut g,
+        "cast 0; cancel; recover; play 0 pay=3,4,5; settle_stack; recover",
+    );
     assert_eq!(g.current(g.obj(0)).unwrap().exile_permission, None);
     check(&g, "zone 0=B; kind 0=Creature; pt 0=3/1; has_kw 0=flying");
 
