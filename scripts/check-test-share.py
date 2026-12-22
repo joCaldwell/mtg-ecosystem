@@ -5,9 +5,9 @@ Usage: check-test-share.py [BASE]   (default: the merge base with origin/main)
 
 Counts added lines in Rust, TypeScript and Python source between BASE and HEAD.
 A line is test code when its file is test code (a `tests/` directory, the
-witness crate, `*.test.*`/`*.spec.*`, `test-*.py`, or a Rust module declared
-`#[cfg(test)] mod name;`, with its submodules) or it sits at or below the first
-inline `#[cfg(test)] mod name {` in a Rust file. Generated data (JSON,
+witness crate, `*.test.*`/`*.spec.*`, `test-*.py`, `tests.rs`/`*_tests.rs`, or
+a Rust module declared `#[cfg(test)] mod name;`, with its submodules) or it sits
+at or below the first inline `#[cfg(test)] mod name {` in a Rust file. Generated data (JSON,
 snapshots) is not counted. Test lines are net (added minus deleted, at least 0), so folding
 duplicated test helpers never fails. Net test lines may be at most 25% of the
 added code plus net test lines, or 30 lines, whichever is larger, so a small
@@ -22,7 +22,7 @@ SHARE = 0.25
 FLOOR = 30
 SOURCE = ("*.rs", "*.ts", "*.tsx", "*.mts", "*.mjs", "*.js", "*.py")
 TEST_FILE = re.compile(
-    r"(?:^|/)tests?/|packages/game-engine/crates/witness/|\.(?:test|spec)\.[a-z]+$|(?:^|/)test[-_][^/]*\.py$"
+    r"(?:^|/)tests?/|packages/game-engine/crates/witness/|\.(?:test|spec)\.[a-z]+$|(?:^|/)test[-_][^/]*\.py$|(?:^|[/_])tests\.rs$"
 )
 GATED_MOD = re.compile(r"^#\[cfg\(test\)\]\n(?:#\[.*\]\n)*(?:pub(?:\([^)]*\))? )?mod (\w+);", re.M)
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
