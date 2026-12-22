@@ -315,9 +315,10 @@ struct Walk<'a, 'e> {
     /// Inside a repeat's body (CR 608.2c): every pass performs the same
     /// nodes, so only a fixed token recipe there has one durable address.
     repeated: bool,
-    /// Whether the node is inside a coin flip's or die roll's body, which
-    /// is performed once (`Node::performed_once_at`) but may read the bound
-    /// number; a token recipe there is fixed, an effect may not be.
+    /// Whether the node is inside the body of a coin flip, die roll, vote or
+    /// choice for each player, which is performed once
+    /// (`Node::performed_once_at`) but may read what it bound; a token
+    /// recipe there is fixed, an effect may not be.
     random_value: bool,
     /// The variable of the innermost decided value choice whose body is
     /// being checked. That body is performed once (CR 608.2d,

@@ -45,6 +45,11 @@ fn combat_prohibition_kinds(
             task.ok_or("missing player action")?,
             id,
         )?),
+        // CR 109.5: "you" is the effect's own controller.
+        CombatRequirement::CantAttackPlayer {
+            player: Ref::Controller { .. },
+            ..
+        } => Some(txn.entry(frame.stack_id)?.controller),
         _ => None,
     };
     let restriction = restriction
@@ -85,6 +90,24 @@ fn combat_prohibition_kinds(
             let task = task.ok_or("missing member result")?;
             return Ok(txn
                 .step_objects(task, *step)?
+                .into_iter()
+                .filter(|&target| txn.is_battlefield_object(target))
+                .map(|target| kind(Scope::Target { target }))
+                .collect());
+        }
+        // CR 608.2c-d, 611.2c: each object the enclosing choice chose that is
+        // still on the battlefield, restricted alone.
+        Scope::Target {
+            target:
+                chosen @ SetExpr::Pool {
+                    pool: Ref::BoundVar { .. },
+                },
+        } => {
+            let task = task.ok_or("missing chosen objects")?;
+            let Resolved::Present(objects) = txn.evaluated_objects(task, chosen)? else {
+                return Ok(vec![]);
+            };
+            return Ok(objects
                 .into_iter()
                 .filter(|&target| txn.is_battlefield_object(target))
                 .map(|target| kind(Scope::Target { target }))

@@ -568,6 +568,7 @@ fn creature_restrictions_with_sources<'a>(
             R::Designated(_)
             | R::AttackEachCombat
             | R::AttackPlayer { .. }
+            | R::CantAttackPlayer { .. }
             | R::AttackAsThoughNoDefender
             | R::AssignCombatDamageWithToughness
             | R::AssignAsThoughUnblocked
