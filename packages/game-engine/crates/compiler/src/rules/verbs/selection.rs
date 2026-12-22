@@ -94,8 +94,35 @@ fn prefix_pool(pool: &ast::ObjectRef) -> Result<Option<u32>, Failure> {
 
 /// CR 107.3a, 607.2d, 608.2c: the filter of a card picked among inspected
 /// ones. X is the announced one unless the sentence defines it.
-fn picked_filter(cx: &StepCx<'_>, filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+pub(super) fn picked_filter(
+    cx: &StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<kir::Pred, Failure> {
     crate::operands::lower_picked_card_filter(filter, cx.x.is_none())
+}
+
+/// CR 608.2c, 608.2g: the inspected cards `among` names, in a library or a
+/// hand, for a cast among them: `None` when it names no inspection. A cast
+/// card leaves the pool for the stack, so "the rest" of a library's cards
+/// is the pool itself.
+pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+    let Some((var, _)) = crate::references::inspection(among) else {
+        return Ok(None);
+    };
+    let except = except(var, &crate::references::prefix_picks())?;
+    if crate::references::is_prefix(var) {
+        crate::references::picked_from_prefix(PrefixPick {
+            pool: var,
+            chosen: None,
+            stays: false,
+            placed: false,
+        });
+    }
+    Ok(Some(SetExpr::Revealed {
+        var,
+        filter: kir::Pred::default(),
+        except,
+    }))
 }
 
 /// The selection `what` makes among a library-prefix inspection's cards,
@@ -474,12 +501,9 @@ pub(super) fn inspected_destination(
 }
 
 /// CR 608.2c: "the rest", the cards of a library-prefix inspection the
-/// block's picks among them left, and their owner, you. `None` when the
-/// account did not resolve `what` to the rest of such picks.
-pub(super) fn rest(
-    cx: &StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<Option<(SetExpr, PlayerExpr)>, Failure> {
+/// block's picks and casts among them left, and their owner. `None` when
+/// the account did not resolve `what` to the rest of such picks.
+pub(super) fn rest(what: &ast::ObjectRef) -> Result<Option<(SetExpr, PlayerExpr)>, Failure> {
     let Some(picks) = crate::references::remainder(what) else {
         return Ok(None);
     };
@@ -489,13 +513,15 @@ pub(super) fn rest(
     if picks.iter().any(|pick| pick.pool != pool) {
         return Err(reject("remainder_choice"));
     }
+    let owner =
+        crate::references::inspected_owner(pool).ok_or_else(|| reject("remainder_choice"))?;
     Ok(Some((
         SetExpr::Revealed {
             var: pool,
             filter: kir::Pred::default(),
             except: except(pool, &picks)?,
         },
-        PlayerExpr::you(cx.context),
+        owner,
     )))
 }
 
@@ -507,7 +533,7 @@ pub(super) fn shuffle_rest(
     cx: &StepCx<'_>,
     what: &ast::ObjectRef,
 ) -> Result<Option<Instruction>, Failure> {
-    let Some((_, owner)) = rest(cx, what)? else {
+    let Some((_, owner)) = rest(what)? else {
         return Ok(None);
     };
     if crate::references::prefix_picks()

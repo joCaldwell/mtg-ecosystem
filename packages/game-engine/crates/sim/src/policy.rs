@@ -229,6 +229,9 @@ struct PaymentAttempt {
     announced_cost: Option<ManaCost>,
     turn: u64,
     failed: [Vec<PaymentAction>; 4],
+    /// CR 734.1: casts chosen from a resolving instruction this turn. The
+    /// same one is offered again only once it was reversed.
+    resolution_casts: Vec<Action<Viewer>>,
 }
 impl PaymentAttempt {
     fn next_priority(&mut self, view: &mtg_core::PermittedView) {
@@ -239,7 +242,13 @@ impl PaymentAttempt {
         if self.turn != view.turn.number {
             self.turn = view.turn.number;
             self.failed.iter_mut().for_each(Vec::clear);
+            self.resolution_casts.clear();
         }
+    }
+
+    /// Whether a resolving instruction's cast has not been tried this turn.
+    fn untried(&self, candidate: &Candidate<Viewer>) -> bool {
+        !matches!(candidate, Candidate::Action { action } if self.resolution_casts.contains(action))
     }
 
     fn abandoned(&mut self, player: PlayerId) {
@@ -507,18 +516,28 @@ impl Strategy<'_> {
             // A filtered discard can avoid the larger default discard.
             (Reason::OptionalEffect, Shape::Pick { slots, .. })
                 if slots.first().is_some_and(|slot| {
-                    slot.allowed
-                        .iter()
-                        .any(|i| d.candidate(*i).is_ok_and(optional_object))
+                    slot.allowed.iter().any(|i| {
+                        d.candidate(*i).is_ok_and(|candidate| {
+                            optional_object(candidate) && self.memory.payment.untried(candidate)
+                        })
+                    })
                 }) =>
             {
                 let index = slots[0]
                     .allowed
                     .iter()
                     .copied()
-                    .find(|i| d.candidate(*i).is_ok_and(optional_object))
+                    .find(|i| {
+                        d.candidate(*i).is_ok_and(|candidate| {
+                            optional_object(candidate) && self.memory.payment.untried(candidate)
+                        })
+                    })
                     .ok_or("missing optional object")?;
-                d.pick_one(d.candidate(index)?)?
+                let chosen = d.candidate(index)?;
+                if let Candidate::Action { action } = chosen {
+                    self.memory.payment.resolution_casts.push(action.clone());
+                }
+                d.pick_one(chosen)?
             }
             (Reason::OptionalEffect, _)
                 if d.candidates
