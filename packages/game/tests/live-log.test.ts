@@ -216,6 +216,11 @@ test('an activation completing between views is named once unless withdrawn', ()
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...aiming!, events: [push] }, { ...last!, events: [end] }])), expected);
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...last!, events: [push, { ...end, outcome: { result: 'withdrawn' } }] }])), []);
+  // Another seat's cancelled cast of a face-down exiled card: it goes back unnamed, and nothing was exiled.
+  const hidden = (id: string) => view({ objects: [card(id, '', { zone: 'exile' }, 1, { face_down: true })] });
+  const [exiled, casting, kept] = steps(hidden('e1'), view({ objects: [card('s1', 'bear', { zone: 'stack' }, 1)], stack: [spell('s1', 1, { handle: 'k', cast_complete: false })] }), hidden('e2'));
+  assert.deepEqual(lines(observeLog(null, 'match', [exiled!, { ...casting!, events: [{ kind: 'moved', from: { zone: 'exile' }, to: { zone: 'stack' }, previous: 'e1', successor: 's1' }, { kind: 'pushed', handle: 'k', controller: 1, spell: 's1' }] },
+    { ...kept!, events: [{ ...end, outcome: { result: 'withdrawn' }, destination: { zone: 'exile' } }] }])), []);
   // CR 707.2, 113.7a: its source became a copy as it resolved; the ability keeps the card it was printed on.
   const bears = view({ objects: [card('r', 'relic', field, 1, { copied_oracle_id: 'bear' })] }), became = { kind: 'became_copy', object: 'r', copied_oracle_id: 'bear' } as const;
   assert.deepEqual(lines(observeLog(null, 'match', [first!, { ...steps(view(), bears)[1]!, events: [push, by('resolution'), became, end] }])),
@@ -525,11 +530,11 @@ test('one resolution\'s like moves from hidden zones read in APNAP order, its pu
     ended('k', { destination: null })] }])), ['Seat 2: [Relic] ability resolved · 3 artifacts went to the graveyard', "  Seat 3's [Gem] ×2 went to the graveyard", '  [Gem] went to the graveyard']);
 });
 test("core's designations: goaded, monstrous, and a Room's door by its printed half (CR 701.15a, 701.37a, 709.5e)", () => {
-  const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field)];
+  const objects = [card('b1', 'bear', field, 1), card('b2', 'bear', field, 1), card('a1', 'alpha', field), card('r1', 'room', field), card('r2', 'relic', field, 0, { copied_oracle_id: 'room' })];
   const [p, q] = steps(view({ objects }), view({ objects }));
   const designated = (object: string, designation: unknown) => ({ kind: 'object_designated', player: 0, object, designation }) as Event;
-  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } })] }])),
-    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door]']);
+  assert.deepEqual(lines(observeLog(null, 'match', [p!, { ...q!, events: [designated('b1', 'goaded'), designated('b2', 'goaded'), designated('a1', 'monstrous'), designated('r1', { unlocked: { half: 'right' } }), designated('r2', { unlocked: { half: 'right' } })] }])),
+    ['You: Goaded [Bear] ×2', 'You: [Alpha] became monstrous', 'You: Unlocked [Yard Door] ×2']);
 });
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
   const merged = [{ oracle_id: 'alpha', name: 'Alpha' }, { oracle_id: 'bear', name: 'Bear' }], aim = { announced: 'b', current: 'b', legal: true, role: null };
