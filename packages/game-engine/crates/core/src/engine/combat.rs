@@ -1,9 +1,12 @@
 use super::*;
 use mtg_contracts::kir::PlayerAction;
-use mtg_contracts::kir::{CombatScope, CombatRequirement, Declaration};
+use mtg_contracts::kir::{CombatRule, CombatScope, DamageAssignment, Declaration};
 
 mod declare;
-pub(crate) use declare::DeclarationRule;
+mod rules;
+pub(crate) use declare::Ruled;
+pub use rules::BoundPlayer;
+pub(crate) use rules::{Asked, LiveRules, RuleSource, attacked};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,16 +107,6 @@ impl RulesTxn {
     #[inline]
     pub(super) fn combat_decision_player(&self) -> Option<PlayerId> {
         combat_decision_player(self)
-    }
-
-    #[inline]
-    pub(super) fn combat_requirements(
-        &self,
-        object: ObjectId,
-        sources: Option<&[CardId]>,
-    ) -> Result<impl Iterator<Item = (RequirementSource, CombatRequirement<PlayerId>)>, String>
-    {
-        combat_requirements(self, object, sources)
     }
 
     #[inline]
@@ -375,82 +368,6 @@ fn combat_decision_player(txn: &RulesTxn) -> Option<PlayerId> {
         _ => None,
     }
 }
-/// Who imposes a combat requirement: a static ability's source, or the
-/// resolved effect's source and the face whose program created it.
-#[derive(Clone, Copy)]
-pub(super) enum RequirementSource {
-    Static(ObjectId),
-    Effect(ObjectId, copiable_identity::ValuesKey),
-}
-fn combat_requirements(
-    txn: &RulesTxn,
-    object: ObjectId,
-    sources: Option<&[CardId]>,
-) -> Result<impl Iterator<Item = (RequirementSource, CombatRequirement<PlayerId>)>, String> {
-    use CombatScope as S;
-    let mut requirements: Vec<_> = txn
-        .combat_statics(object, sources)?
-        .into_iter()
-        .map(|(source, rule)| (RequirementSource::Static(source), rule))
-        .collect();
-    let mut creature = None;
-    let mut values = None;
-    for effect in &txn.state.rules.effects {
-        let ResolvedEffectKind::CombatProhibition {
-            affects,
-            restriction,
-        } = &effect.kind
-        else {
-            continue;
-        };
-        // CR 611.2c, 613.11: these change combat rules. Read characteristics
-        // after the layers, at declaration, including creatures that arrived later.
-        let is_creature = match creature {
-            Some(value) => value,
-            None => {
-                let value = txn
-                    .current(object)
-                    .is_ok_and(Object::present_on_battlefield)
-                    && txn
-                        .structural_characteristics(object)?
-                        .has_type(CardKind::Creature);
-                creature = Some(value);
-                value
-            }
-        };
-        if is_creature
-            && match affects {
-                S::Target { target } => *target == object,
-                // CR 611.2c, 109.5: the class is read now, "you" being the
-                // player who controlled the spell or ability.
-                S::Matching { filter } => {
-                    if values.is_none() {
-                        values = Some((
-                            txn.derived_characteristics_with_sources(object, sources)?,
-                            txn.current_keywords_with_sources(object, sources)?,
-                        ));
-                    }
-                    let Some((characteristics, keywords)) = values.as_ref() else {
-                        return Err("class values unread".into());
-                    };
-                    txn.declaration_predicate(
-                        filter,
-                        effects::Holder::resolved(effect.origin.controller),
-                        txn.current(object)?,
-                        characteristics,
-                        keywords,
-                    )?
-                }
-            }
-        {
-            requirements.push((
-                RequirementSource::Effect(effect.origin.source, effect.origin.source_key),
-                *restriction,
-            ));
-        }
-    }
-    Ok(requirements.into_iter())
-}
 fn is_battlefield_planeswalker(txn: &RulesTxn, object: ObjectId) -> bool {
     txn.current(object)
         .is_ok_and(Object::present_on_battlefield)
@@ -592,10 +509,15 @@ fn combat_damage_amount(txn: &RulesTxn, source: ObjectId) -> Result<Quantity, St
         .max(Quantity::zero()))
 }
 fn assigns_with_toughness(txn: &RulesTxn, source: ObjectId) -> Result<bool, String> {
-    Ok(txn
-        .combat_statics(source, None)?
+    assigns(txn, source, DamageAssignment::WithToughness)
+}
+fn assigns(txn: &RulesTxn, source: ObjectId, wanted: DamageAssignment) -> Result<bool, String> {
+    let live = txn.combat_rules(None, Asked::Damage)?;
+    let on = txn.combat_rules_on(&live, source, None)?;
+    Ok(on
         .iter()
-        .any(|(_, rule)| *rule == CombatRequirement::AssignCombatDamageWithToughness))
+        .flat_map(|live| &live.rules)
+        .any(|rule| matches!(rule, CombatRule::Assign { damage } if *damage == wanted)))
 }
 /// CR 609.4, 510.1a–c: only a blocked attacker assigning damage has this choice.
 fn offers_unblocked(txn: &RulesTxn, attack: &Attacker) -> Result<bool, String> {
@@ -603,10 +525,7 @@ fn offers_unblocked(txn: &RulesTxn, attack: &Attacker) -> Result<bool, String> {
     Ok(attack.blocked
         && unblocked_choice(txn, source).is_none()
         && txn.assigns_in_damage_step(source)?
-        && txn
-            .combat_statics(source, None)?
-            .iter()
-            .any(|(_, rule)| *rule == CombatRequirement::AssignAsThoughUnblocked)
+        && assigns(txn, source, DamageAssignment::AsThoughUnblocked)?
         && txn.combat_damage_amount(source)? > Quantity::zero())
 }
 /// A damage choice may instead be a distribution, including one for a blocker.

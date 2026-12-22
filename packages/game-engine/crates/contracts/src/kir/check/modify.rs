@@ -67,17 +67,17 @@ impl VerbDesc for Modify {
                     .flat_map(CombatRule::players)
                     .try_for_each(|player| walk.player(player))?;
                 match affects {
-                CombatScope::Target {
-                    target: SetExpr::One { object },
-                } => walk
-                    .expect(object, &[RefKind::Object], "restricted creature")
-                    .map(drop),
-                CombatScope::Target {
-                    target: set @ (SetExpr::Targets { .. } | SetExpr::Pool { .. }),
-                } => walk.set(set),
-                CombatScope::Target { .. } => unaudited("restricted creature set"),
-                // Its filter binds only "you" (`audit_combat_rules`).
-                CombatScope::Matching { .. } => Ok(()),
+                    CombatScope::Target {
+                        target: SetExpr::One { object },
+                    } => walk
+                        .expect(object, &[RefKind::Object], "restricted creature")
+                        .map(drop),
+                    CombatScope::Target {
+                        target: set @ (SetExpr::Targets { .. } | SetExpr::Pool { .. }),
+                    } => walk.set(set),
+                    CombatScope::Target { .. } => unaudited("restricted creature set"),
+                    // Its filter binds only "you" (`audit_combat_rules`).
+                    CombatScope::Matching { .. } => Ok(()),
                 }
             }
             Verb::Continuous { what, changes, .. } => {

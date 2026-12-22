@@ -1441,10 +1441,10 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         // set, as at top level.
         Verb::SetCombatRules {
             affects,
-            restriction,
+            rules,
             until,
         } => (
-            txn.combat_prohibition_kinds(&frame, Some(&task), affects, *restriction)?,
+            txn.combat_rule_kinds(&frame, Some(&task), affects, rules)?,
             until,
         ),
         Verb::InstallReplacement {

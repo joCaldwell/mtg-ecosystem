@@ -1,8 +1,9 @@
 //! Immediate tasks for the deciding seat. Only the projected shape can authorize an answer.
 use super::*;
+use combat::{Asked, BoundPlayer, RuleSource};
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, CounterKind, Declaration, Destination, Node, Pred, SetExpr, Verb,
-    ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule, CombatSays, CounterKind,
+    Declaration, Destination, Node, Pred, SetExpr, Verb, ZoneExpr,
 };
 use mtg_view::{ChooseValueKind, Declare, DeclareRow, LibraryPartitionEnd};
 mod decline;
@@ -392,29 +393,35 @@ fn attack_requirement(
 ) -> Option<String> {
     let object = txn.resolve_handle(viewer, handle).ok()?;
     let mut clauses = vec![];
-    for (source, requirement) in txn.combat_requirements(object, None).ok()? {
-        let clause = match requirement {
-            // A resolved effect lasts its own duration, not every combat.
-            mtg_contracts::kir::CombatRequirement::AttackEachCombat
-                if matches!(source, RequirementSource::Effect(..)) =>
-            {
-                "attack".to_owned()
-            }
-            mtg_contracts::kir::CombatRequirement::AttackEachCombat => "attack".to_owned(),
-            mtg_contracts::kir::CombatRequirement::AttackPlayer { player } => {
-                format!("attack, {} if able", player_name(player))
-            }
+    let live = txn.combat_rules(None, Asked::Declaration).ok()?;
+    let on = txn.combat_rules_on(&live, object, None).ok()?;
+    let said = on
+        .into_iter()
+        .flat_map(|live| live.rules.iter().map(|rule| (live.source, rule)));
+    for (source, rule) in said {
+        let clause = match rule {
+            CombatRule::Declare {
+                act: CombatAct::Attack,
+                other,
+                says: CombatSays::Must,
+            } => match other {
+                CombatOther::Defender {
+                    player: Some(BoundPlayer::Is(player)),
+                    ..
+                } => format!("attack, {} if able", player_name(*player)),
+                _ => "attack".to_owned(),
+            },
             _ => continue,
         };
         // A resolved effect names the face recorded when it was created,
         // never the current object; a source with no identity shown to the
         // viewer gives no name.
         let named = match source {
-            RequirementSource::Static(id) if id != object => txn
+            RuleSource::Static(id) if id != object => txn
                 .handle_for(viewer, id)
                 .ok()
                 .map(|h| object_candidate_text(txn, viewer, &h, false)),
-            RequirementSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
+            RuleSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
                 txn.face_definition(key).ok().map(|d| d.name.clone())
             }
             _ => None,

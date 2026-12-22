@@ -101,7 +101,10 @@ pub enum CombatOther<P = PlayerExpr> {
     },
     /// CR 509.1b: the creatures matching `filter` or, with `except`, all
     /// others. The filter reads the affected creature as `Recipient`.
-    Creatures { filter: Pred, except: bool },
+    Creatures {
+        filter: Pred,
+        except: bool,
+    },
 }
 
 #[mtg_de::via_value(crate)]
@@ -166,10 +169,7 @@ impl<P> CombatOther<P> {
         }
     }
 
-    fn bind<Q, E>(
-        &self,
-        mut player: impl FnMut(&P) -> Result<Q, E>,
-    ) -> Result<CombatOther<Q>, E> {
+    fn bind<Q, E>(&self, mut player: impl FnMut(&P) -> Result<Q, E>) -> Result<CombatOther<Q>, E> {
         Ok(match self {
             Self::Any => CombatOther::Any,
             Self::Defender {
@@ -202,10 +202,7 @@ impl<P> CombatRule<P> {
     }
 
     /// The same rule with each player it names bound by `player`.
-    pub fn bind<Q, E>(
-        &self,
-        player: impl FnMut(&P) -> Result<Q, E>,
-    ) -> Result<CombatRule<Q>, E> {
+    pub fn bind<Q, E>(&self, player: impl FnMut(&P) -> Result<Q, E>) -> Result<CombatRule<Q>, E> {
         Ok(match self {
             Self::Declare { act, other, says } => CombatRule::Declare {
                 act: *act,
@@ -311,10 +308,8 @@ impl CombatRule {
                     hybrid_mana,
                     multiplier,
                 } => {
-                    matches!(
-                        (act, other),
-                        (Attack, Defender { .. }) | (Block, Any)
-                    ) && price_valid(mana, hybrid_mana, multiplier.as_ref())
+                    matches!((act, other), (Attack, Defender { .. }) | (Block, Any))
+                        && price_valid(mana, hybrid_mana, multiplier.as_ref())
                 }
             }
     }

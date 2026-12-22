@@ -4,9 +4,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, BlockRestriction, BlockingSubject, Change, Cmp, Context, DelayedEvent,
-    EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation, PlayerExpr, Pred, Ref,
-    Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb, ZoneExpr,
+    Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
+    Context, DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation,
+    PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb,
+    ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -55,18 +56,22 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         }),
         command(StaticEffect::Rule {
             condition: None,
-            rule: StaticRule::Block {
+            rule: StaticRule::Combat {
                 affects,
-                restriction: BlockRestriction::Blockers {
-                    only: true,
-                    filter: Pred(vec![Atom::Power {
-                        cmp: Cmp::AtMost,
-                        value: Amount::SignedStatOf {
-                            object: Ref::Recipient,
-                            stat: Stat::Power,
-                        },
-                    }]),
-                },
+                rules: vec![CombatRule::Declare {
+                    act: CombatAct::BeBlocked,
+                    other: CombatOther::Creatures {
+                        filter: Pred(vec![Atom::Power {
+                            cmp: Cmp::AtMost,
+                            value: Amount::SignedStatOf {
+                                object: Ref::Recipient,
+                                stat: Stat::Power,
+                            },
+                        }]),
+                        except: true,
+                    },
+                    says: CombatSays::Cant,
+                }],
             },
         }),
     ];

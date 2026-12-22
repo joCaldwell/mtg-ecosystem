@@ -526,7 +526,10 @@ pub(in crate::compose) fn encore(
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    use kir::{Change, CombatAct, CombatOther, CombatRule, CombatSays, CombatScope, Domain, Node, StepRole, Until};
+    use kir::{
+        Change, CombatAct, CombatOther, CombatRule, CombatSays, CombatScope, Domain, Node,
+        StepRole, Until,
+    };
     let tokens = SetExpr::Pool {
         pool: Ref::StepResult {
             step: 0,

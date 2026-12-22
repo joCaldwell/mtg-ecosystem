@@ -2,9 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{
-    ActivationBan, ActivationProhibition, Allowance, Change, Cond,
-    GrantedAbility, HandSizeChange, HistoryZone, PlayerAction, PlayerRestriction, Scope,
-    SpellAbilityGrant, SpellCostChange, StaticRule, UntapStepRule, ZoneExpr,
+    ActivationBan, ActivationProhibition, Allowance, Change, Cond, GrantedAbility, HandSizeChange,
+    HistoryZone, PlayerAction, PlayerRestriction, Scope, SpellAbilityGrant, SpellCostChange,
+    StaticRule, UntapStepRule, ZoneExpr,
 };
 
 mod cda;

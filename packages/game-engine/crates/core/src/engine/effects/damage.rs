@@ -832,12 +832,12 @@ fn apply_effect_event(
                         && *count > Quantity::zero()
                 }
                 (
-                    kernel!(SetCombatRules { affects, restriction, .. } @ source_block),
-                    kind @ ResolvedEffectKind::CombatProhibition { .. },
+                    kernel!(SetCombatRules { affects, rules, .. } @ source_block),
+                    kind @ ResolvedEffectKind::Combat { .. },
                 ) => {
                     *source_block == effect.origin.source_block
                         && txn
-                            .combat_prohibition_kinds(frame, member, affects, *restriction)?
+                            .combat_rule_kinds(frame, member, affects, rules)?
                             .contains(kind)
                 }
                 (

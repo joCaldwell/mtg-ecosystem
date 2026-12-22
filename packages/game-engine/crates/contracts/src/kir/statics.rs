@@ -17,11 +17,11 @@ mod spells;
 pub use amounts::{cda_amount, pt_modifier_amount};
 pub(super) use amounts::{condition_amount, condition_set};
 use amounts::{condition_supported, layered_predicate, predicate_in_layer, pt_operand};
+use combat::validate_combat_rule;
 pub use combat::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, ContributionValue,
     CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
-use combat::validate_combat_rule;
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{

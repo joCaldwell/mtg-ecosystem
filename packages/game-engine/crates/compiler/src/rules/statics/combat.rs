@@ -368,11 +368,7 @@ pub(super) fn declaration_limit(
                 },
             },
         ),
-        R::BlockLimit(limit) => (
-            CombatAct::Block,
-            maximum(&limit.maximum)?,
-            CombatOther::Any,
-        ),
+        R::BlockLimit(limit) => (CombatAct::Block, maximum(&limit.maximum)?, CombatOther::Any),
         R::AttackRequirement(_) => return Err(gap("player-combat-rule:attack-requirement")),
         R::AttackRestriction(_) => return Err(gap("player-combat-rule:attack-restriction")),
         // "May attack only the next player in the chosen direction": no seat order compiles.
@@ -489,8 +485,7 @@ pub(crate) fn declaration_cost(
         (ast::CombatRuleDeclarationCostScope::EachAffectedCreature, None) => true,
         (ast::CombatRuleDeclarationCostScope::Declaration, Some(ast::Amount::Count(count))) => {
             let filter = &count.of;
-            let (CombatAct::Attack, Some(attacking)) = (act, filter.attacking.as_deref())
-            else {
+            let (CombatAct::Attack, Some(attacking)) = (act, filter.attacking.as_deref()) else {
                 return Err(gap("combat-rule:declaration-cost:scope"));
             };
             filter.types.as_deref() == Some(&["creature".to_owned()])

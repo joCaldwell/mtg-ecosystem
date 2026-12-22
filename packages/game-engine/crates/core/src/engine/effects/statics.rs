@@ -146,17 +146,6 @@ impl RulesTxn {
         declaration_scope(self, scope, source, target)
     }
 
-    /// `declaration_scope` for a rule held by `holder`.
-    #[inline]
-    pub(in crate::engine) fn holder_scope(
-        &self,
-        scope: &Scope,
-        holder: Holder,
-        target: ObjectId,
-    ) -> Result<bool, String> {
-        holder_scope(self, scope, holder, target)
-    }
-
     /// CR 502.3: the permanents the active player untaps in this untap
     /// step, read once from current control and characteristics.
     #[inline]
@@ -164,16 +153,8 @@ impl RulesTxn {
         untap_step_set(self)
     }
 
-    /// CR 509.1b, 508.1c: the live block and attack restrictions.
-    #[inline]
-    pub(in crate::engine) fn static_declaration_rules(
-        &self,
-        wanted: fn(&StaticRule) -> bool,
-    ) -> Result<Vec<(&Object, &StaticRule)>, String> {
-        static_declaration_rules(self, wanted)
-    }
-
-    /// Like [`Self::static_declaration_rules`], reusing a prebuilt static-source index.
+    /// CR 604.1, 611.3a: the battlefield static rules `wanted` takes whose
+    /// conditions hold, reusing a prebuilt static-source index when given.
     #[inline]
     pub(in crate::engine) fn static_declaration_rules_with_sources<'a>(
         &'a self,
@@ -181,14 +162,6 @@ impl RulesTxn {
         wanted: fn(&StaticRule) -> bool,
     ) -> Result<Vec<(&'a Object, &'a StaticRule)>, String> {
         live_battlefield_rules(self, sources, wanted)
-    }
-
-    /// CR 508.1c, 509.1b, 114.4: the live rules of permanents and of
-    /// command-zone grants on who may attack or block, whom and how many,
-    /// each with the holder its filters read.
-    #[inline]
-    pub(crate) fn declaration_rules(&self) -> Result<Vec<combat::DeclarationRule<'_>>, String> {
-        declaration_rules(self)
     }
 
     #[inline]
@@ -419,15 +392,6 @@ impl RulesTxn {
         sources: Option<&'a [CardId]>,
     ) -> Result<Vec<StaticChange<'a, (ability_layers::StaticKey, u32)>>, String> {
         static_changes_bound(self, target, layer, sources)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn combat_statics(
-        &self,
-        target: ObjectId,
-        sources: Option<&[CardId]>,
-    ) -> Result<Vec<(ObjectId, CombatRequirement<PlayerId>)>, String> {
-        combat_statics(self, target, sources)
     }
 
     #[inline]
@@ -1087,7 +1051,10 @@ fn declaration_scope(
     source: &Object,
     target: ObjectId,
 ) -> Result<bool, String> {
-    holder_scope(txn, scope, Holder::of(source), target)
+    match scope {
+        Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
+        Scope::Matching { filter, .. } => txn.holder_matches(filter, Holder::of(source), target),
+    }
 }
 
 /// A missing or off-battlefield target never matches ([`holder_matches`]);
@@ -1104,18 +1071,6 @@ fn chosen_target_in(
         }
     }
     Ok(false)
-}
-
-fn holder_scope(
-    txn: &RulesTxn,
-    scope: &Scope,
-    holder: Holder,
-    target: ObjectId,
-) -> Result<bool, String> {
-    match scope {
-        Scope::Source => Ok(holder.source == Some(target) && txn.current(target).is_ok()),
-        Scope::Matching { filter, .. } => txn.holder_matches(filter, holder, target),
-    }
 }
 
 /// The active player, the permanents that untap in their untap step, and
@@ -1666,45 +1621,6 @@ fn live_battlefield_rules<'a>(
     txn.live_static_rules(txn.battlefield_statics(sources)?, wanted)
 }
 
-fn static_declaration_rules(
-    txn: &RulesTxn,
-    wanted: fn(&StaticRule) -> bool,
-) -> Result<Vec<(&Object, &StaticRule)>, String> {
-    live_battlefield_rules(txn, None, wanted)
-}
-
-fn declaration_rules(txn: &RulesTxn) -> Result<Vec<combat::DeclarationRule<'_>>, String> {
-    let summary = txn.static_summary();
-    if !summary.unresolved && !summary.declaration_rules {
-        return Ok(vec![]);
-    }
-    let wanted = |r: &StaticRule| {
-        matches!(
-            r,
-            StaticRule::Block { .. }
-                | StaticRule::AttackRestriction { .. }
-                | StaticRule::DeclarationLimit { .. }
-        )
-    };
-    let mut rules: Vec<_> = txn
-        .static_declaration_rules(wanted)?
-        .into_iter()
-        .map(|(source, rule)| (Holder::of(source), rule))
-        .collect();
-    // An emblem's rule has no condition (`kir::emblem_static_supported`).
-    for (emblem, _, effect) in txn.emblem_statics()? {
-        if let StaticEffect::Rule {
-            rule,
-            condition: None,
-        } = effect
-            && wanted(rule)
-        {
-            rules.push((Holder::resolved(emblem.owner), rule));
-        }
-    }
-    Ok(rules)
-}
-
 fn rule_holds(txn: &RulesTxn, source: &Object, condition: Option<&Cond>) -> Result<bool, String> {
     let Some(condition) = condition else {
         return Ok(true);
@@ -1928,55 +1844,6 @@ fn static_changes_bound<'a>(
     }
     matching.sort_by_key(|(timestamp, (key, _), _, _)| (*timestamp, txn.source_rank(key.source)));
     Ok(matching)
-}
-
-fn combat_statics(
-    txn: &RulesTxn,
-    target: ObjectId,
-    sources: Option<&[CardId]>,
-) -> Result<Vec<(ObjectId, CombatRequirement<PlayerId>)>, String> {
-    debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
-    let summary = txn.static_summary();
-    if !summary.unresolved && !summary.combat_rules {
-        return Ok(vec![]);
-    }
-    let Ok(target) = txn.current(target) else {
-        return Ok(vec![]);
-    };
-    if !target.present_on_battlefield() {
-        return Ok(vec![]);
-    }
-    let mut rules =
-        live_battlefield_rules(txn, sources, |r| matches!(r, StaticRule::Combat { .. }))?
-            .into_iter()
-            .filter_map(|(source, rule)| match rule {
-                StaticRule::Combat {
-                    affects,
-                    requirement,
-                } => Some((source, affects, *requirement)),
-                _ => None,
-            })
-            .peekable();
-    if rules.peek().is_none() {
-        return Ok(vec![]);
-    }
-    // CR 508.1c, 509.1b, 510.1: read when attackers or blockers are
-    // declared or combat damage is assigned, on the creature's values then.
-    // No layer application reads a combat rule.
-    let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
-    let keywords = txn.current_keywords_with_sources(target.id, sources)?;
-    let mut requirements = vec![];
-    for (source, affects, requirement) in rules {
-        if txn.action_scope_matches(affects, source, target, &facts, &keywords, None)? {
-            requirements.push((
-                source.id,
-                requirement
-                    .resolve(None)
-                    .ok_or("unbound static combat requirement")?,
-            ));
-        }
-    }
-    Ok(requirements)
 }
 
 fn activation_forbidden(

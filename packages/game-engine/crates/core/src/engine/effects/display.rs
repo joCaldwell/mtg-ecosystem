@@ -3,10 +3,11 @@
 //! and `live-mana.ts` with byte-identical output).
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, Atom, ChangeOp, CombatScope, CombatRequirement, Cond, ControllerRole,
-    DamageKindFilter, DelayedEvent, Destination, EventChange, EventObjectRole, EventPattern,
-    HandSizeChange, HistoryZone, Node, PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
-    ReplacedEvent, Scope, SetExpr, SubtypeFamily, Verb, ZoneExpr,
+    ActivationBan, Atom, ChangeOp, CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays,
+    CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, DelayedEvent,
+    Destination, EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, Node,
+    PlayAction, PlayZone, PlayerAction, PlayerExpr, Pred, Ref, ReplacedEvent, Scope, SetExpr,
+    SubtypeFamily, Verb, ZoneExpr,
 };
 use mtg_contracts::{ManaSpendEffect, ManaSpendPermit, RestrictedMana};
 use mtg_view::{
@@ -655,72 +656,132 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
     })
 }
 
-fn requirement_text(
-    rule: CombatRequirement<PlayerId>,
+/// What one resolved effect says of the creatures it affects; `None` when
+/// the display has no words for it.
+fn combat_rules_text(
+    rules: &[CombatRule<BoundPlayer>],
     plural: bool,
     viewer: PlayerId,
     once: bool,
-) -> String {
-    match rule {
-        CombatRequirement::Designated { .. } => {
-            if plural { "are goaded" } else { "is goaded" }.into()
-        }
-        CombatRequirement::AttackPlayer { player } => format!(
-            "{} {} if able",
-            if plural { "attack" } else { "attacks" },
-            player_name(viewer, player)
-        ),
-        CombatRequirement::CantAttackPlayer {
-            player,
-            planeswalkers,
-        } => {
-            let (who, theirs) = if player == viewer {
-                ("you".into(), "planeswalkers you control")
-            } else {
-                (player_name(viewer, player), "their planeswalkers")
-            };
-            if planeswalkers {
-                format!("can\u{2019}t attack {who} or {theirs}")
-            } else {
-                format!("can\u{2019}t attack {who}")
+) -> Option<String> {
+    let bans = CombatRule::restrictions(rules).map(|ban| {
+        Some(
+            match ban {
+                CreatureRestriction::CantAttack => "can\u{2019}t attack",
+                CreatureRestriction::CantBlock => "can\u{2019}t block",
+                CreatureRestriction::CantAttackOrBlock => "can\u{2019}t attack or block",
+                CreatureRestriction::CantBeBlocked => "can\u{2019}t be blocked",
             }
+            .to_owned(),
+        )
+    });
+    let others = rules
+        .iter()
+        .filter(|rule| rule.banned().is_none())
+        .map(|rule| combat_rule_text(rule, plural, viewer, once));
+    let said: Vec<_> = bans.chain(others).collect::<Option<_>>()?;
+    Some(said.join(" and "))
+}
+
+fn combat_rule_text(
+    rule: &CombatRule<BoundPlayer>,
+    plural: bool,
+    viewer: PlayerId,
+    once: bool,
+) -> Option<String> {
+    let number = |one: &str, many: &str| if plural { many } else { one }.to_owned();
+    let (act, other, says) = match rule {
+        CombatRule::Declare { act, other, says } => (*act, other, says),
+        CombatRule::Assign { damage } => {
+            return Some(match damage {
+                DamageAssignment::AsThoughUnblocked => number(
+                    "may assign combat damage as though it weren\u{2019}t blocked",
+                    "may assign combat damage as though they weren\u{2019}t blocked",
+                ),
+                DamageAssignment::WithToughness => number(
+                    "assigns combat damage equal to its toughness rather than its power",
+                    "assign combat damage equal to their toughness rather than their power",
+                ),
+            });
         }
-        CombatRequirement::AdditionalBlocks(n) => {
-            if n == 1 {
-                "can block an additional creature each combat".into()
-            } else {
-                format!("can block {n} additional creatures each combat")
-            }
-        }
-        CombatRequirement::CantAttack => "can\u{2019}t attack".into(),
-        CombatRequirement::CantBlock => "can\u{2019}t block".into(),
-        CombatRequirement::CantAttackOrBlock => "can\u{2019}t attack or block".into(),
-        CombatRequirement::CantBeBlocked => "can\u{2019}t be blocked".into(),
-        CombatRequirement::AttackEachCombat => format!(
+    };
+    Some(match (act, other, says) {
+        (CombatAct::Attack, CombatOther::Any, CombatSays::Must) => format!(
             "{}{} if able",
-            if plural { "attack" } else { "attacks" },
+            number("attacks", "attack"),
             if once { "" } else { " each combat" }
         ),
-        CombatRequirement::AssignAsThoughUnblocked => if plural {
-            "may assign combat damage as though they weren\u{2019}t blocked"
-        } else {
-            "may assign combat damage as though it weren\u{2019}t blocked"
+        (
+            CombatAct::Attack,
+            CombatOther::Defender {
+                player: Some(BoundPlayer::Is(player)),
+                walkers_of: None,
+            },
+            CombatSays::Must,
+        ) => format!(
+            "{} {} if able",
+            number("attacks", "attack"),
+            player_name(viewer, *player)
+        ),
+        (
+            CombatAct::Attack,
+            CombatOther::Defender {
+                player: Some(BoundPlayer::Is(player)),
+                walkers_of,
+            },
+            CombatSays::Cant,
+        ) => {
+            let (who, theirs) = if *player == viewer {
+                ("you".into(), "planeswalkers you control")
+            } else {
+                (player_name(viewer, *player), "their planeswalkers")
+            };
+            match walkers_of {
+                None => format!("can\u{2019}t attack {who}"),
+                Some(of) if *of == BoundPlayer::Is(*player) => {
+                    format!("can\u{2019}t attack {who} or {theirs}")
+                }
+                Some(_) => return None,
+            }
         }
-        .into(),
-        CombatRequirement::AssignCombatDamageWithToughness => if plural {
-            "assign combat damage equal to their toughness rather than their power"
-        } else {
-            "assigns combat damage equal to its toughness rather than its power"
-        }
-        .into(),
-        CombatRequirement::UnlimitedBlocks => "can block any number of creatures".into(),
-        CombatRequirement::AttackAsThoughNoDefender => if plural {
-            "can attack as though they didn\u{2019}t have defender"
-        } else {
-            "can attack as though it didn\u{2019}t have defender"
-        }
-        .into(),
-    }
+        (
+            CombatAct::Attack,
+            CombatOther::Any,
+            CombatSays::Despite {
+                obstacle: CombatObstacle::Defender,
+            },
+        ) => number(
+            "can attack as though it didn\u{2019}t have defender",
+            "can attack as though they didn\u{2019}t have defender",
+        ),
+        (CombatAct::Block, CombatOther::Any, CombatSays::More { creatures }) => match creatures {
+            None => "can block any number of creatures".into(),
+            Some(1) => "can block an additional creature each combat".into(),
+            Some(n) => format!("can block {n} additional creatures each combat"),
+        },
+        _ => return None,
+    })
+}
+
+/// Whether an effect's first combat rule helps or hinders its creatures.
+fn combat_mark(rules: &[CombatRule<BoundPlayer>]) -> EffectMark {
+    use CombatSays::{Cant, Count, Despite, More, Must, Price, Together};
+    let (icon, tone) = match rules.first() {
+        Some(CombatRule::Assign {
+            damage: DamageAssignment::WithToughness,
+        }) => (EffectMarkIcon::Shift, EffectMarkTone::Neutral),
+        Some(CombatRule::Declare { act, says, .. }) => match (act, says) {
+            (_, Must) => (EffectMarkIcon::Attack, EffectMarkTone::Bad),
+            (CombatAct::BeBlocked, Cant | Count { .. }) | (_, Despite { .. } | More { .. }) => {
+                (EffectMarkIcon::Attack, EffectMarkTone::Good)
+            }
+            (_, Cant | Count { .. } | Together { .. } | Price { .. }) => {
+                (EffectMarkIcon::Ban, EffectMarkTone::Bad)
+            }
+        },
+        _ => (EffectMarkIcon::Attack, EffectMarkTone::Good),
+    };
+    EffectMark::new(icon, tone)
 }
 
 fn player_action_text(
@@ -1417,7 +1478,7 @@ where
         ResolvedEffectKind::ActivationProhibition { target, .. }
         | ResolvedEffectKind::UntapSkip { target, .. }
         | ResolvedEffectKind::Copy { target, .. } => Some(*target),
-        ResolvedEffectKind::CombatProhibition {
+        ResolvedEffectKind::Combat {
             affects: CombatScope::Target { target },
             ..
         } => Some(*target),
@@ -1638,61 +1699,25 @@ where
             };
             (cards, affects) = one_target(*target)?;
         }
-        ResolvedEffectKind::CombatProhibition {
+        ResolvedEffectKind::Combat {
             affects: scope,
-            restriction,
+            rules,
         } => {
-            mark = match restriction {
-                CombatRequirement::AttackPlayer { .. } => {
-                    EffectMark::new(EffectMarkIcon::Attack, EffectMarkTone::Bad)
-                }
-                CombatRequirement::Designated { .. }
-                | CombatRequirement::AdditionalBlocks(_)
-                | CombatRequirement::UnlimitedBlocks
-                | CombatRequirement::CantBeBlocked
-                | CombatRequirement::AttackAsThoughNoDefender
-                | CombatRequirement::AssignAsThoughUnblocked => {
-                    EffectMark::new(EffectMarkIcon::Attack, EffectMarkTone::Good)
-                }
-                CombatRequirement::AttackEachCombat => {
-                    EffectMark::new(EffectMarkIcon::Attack, EffectMarkTone::Bad)
-                }
-                CombatRequirement::AssignCombatDamageWithToughness => {
-                    EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral)
-                }
-                CombatRequirement::CantAttack
-                | CombatRequirement::CantAttackPlayer { .. }
-                | CombatRequirement::CantBlock
-                | CombatRequirement::CantAttackOrBlock => {
-                    EffectMark::new(EffectMarkIcon::Ban, EffectMarkTone::Bad)
-                }
-            };
+            mark = combat_mark(rules);
+            let unnamed = || fallback("Combat restriction", &source_name);
+            let said = |plural| combat_rules_text(rules, plural, viewer, once_duration);
             match scope {
                 CombatScope::Target { target } => {
-                    text = capital(&requirement_text(
-                        *restriction,
-                        false,
-                        viewer,
-                        once_duration,
-                    ));
+                    text = said(false).map_or_else(unnamed, |said| capital(&said));
                     (cards, affects) = one_target(*target)?;
                 }
                 CombatScope::Matching { filter } => {
                     table = true;
-                    match noun_phrase(filter, NounBase::Creatures, Some(viewer), controller) {
-                        None => {
-                            text = fallback("Combat restriction", &source_name);
-                            affects = None;
-                        }
-                        Some(noun) => {
-                            text = format!(
-                                "{} {}",
-                                capital(&noun),
-                                requirement_text(*restriction, true, viewer, once_duration)
-                            );
-                            affects = Some(noun);
-                        }
-                    }
+                    affects = noun_phrase(filter, NounBase::Creatures, Some(viewer), controller);
+                    text = match (&affects, said(true)) {
+                        (Some(noun), Some(said)) => format!("{} {said}", capital(noun)),
+                        _ => unnamed(),
+                    };
                 }
             }
         }

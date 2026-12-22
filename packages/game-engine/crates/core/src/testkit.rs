@@ -809,8 +809,9 @@ impl GameTestkit for Game {
         RulesTxn::blank_view(self, viewer)
     }
     fn can_block(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
-        let rules = self.declaration_rules().unwrap();
-        RulesTxn::can_block(self, &rules, blocker, attacker).unwrap()
+        let live = self.combat_rules(None, combat::Asked::Declaration).unwrap();
+        let ruled = |object| combat::Ruled::read(self, &live, object).unwrap();
+        RulesTxn::can_block(self, &ruled(blocker), &ruled(attacker)).unwrap()
     }
     fn can_pay(&self, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {
         RulesTxn::can_pay(self, player, cost)
@@ -1138,7 +1139,8 @@ impl GameTestkit for Game {
         RulesTxn::has_land_play_allowance(self, player).unwrap()
     }
     fn has_restriction(&self, object: ObjectId, restriction: CreatureRestriction) -> bool {
-        RulesTxn::has_restriction(self, object, restriction).unwrap()
+        let restrictions = self.creature_restrictions(object, None).unwrap();
+        restrictions.contains(&restriction)
     }
     fn has_target_domain(
         &self,

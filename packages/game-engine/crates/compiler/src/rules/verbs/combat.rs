@@ -228,8 +228,7 @@ pub(super) fn cant_attack_you(
 ) -> Result<Instruction, Failure> {
     let reject = |detail: &str| step("combat-rule:attack-restriction", detail);
     let target = crate::operands::chosen_objects(what).ok_or_else(|| reject("recipient"))?;
-    let other =
-        crate::rules::attack_defenders(&rule.defenders).map_err(|_| reject("defender"))?;
+    let other = crate::rules::attack_defenders(&rule.defenders).map_err(|_| reject("defender"))?;
     let (Some(condition), Some(ast::SentenceConditionKind::If)) =
         (rule.condition.as_deref(), rule.condition_kind)
     else {
