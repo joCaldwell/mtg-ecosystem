@@ -18,17 +18,17 @@ impl RulesTxn {
     }
 }
 
-/// The player, the creature and both values read, when the whole exchange
-/// can happen. CR 208.3, 400.7: a creature that left, returned as a new
-/// object or stopped being one has no such value. CR 119.7-119.8: the
+/// The effect on the creature and the player's gain or loss, when the whole
+/// exchange can happen. CR 208.3, 400.7: a creature that left, returned as a
+/// new object or stopped being one has no such value. CR 119.7-119.8: the
 /// player must be able to gain or lose the difference.
-fn exchangeable(
+pub(in crate::engine) fn exchanged(
     txn: &RulesTxn,
     frame: &Resolving,
     player: &PlayerExpr,
     object: &Ref,
     stat: Stat,
-) -> Result<Option<(PlayerId, ObjectId, Quantity, Quantity)>, String> {
+) -> Result<Option<(ResolvedEffectKind, Option<ProposedEvent>)>, String> {
     let Ref::Source = object else {
         return Err("unsupported exchanged object".into());
     };
@@ -49,12 +49,27 @@ fn exchangeable(
         return Ok(None);
     };
     let life = txn.state.rules.players[usize::from(player.0)].life.clone();
-    let barred = match value.cmp(&life) {
-        std::cmp::Ordering::Greater => txn.player_restricted(player, PlayerAction::GainLife)?,
-        std::cmp::Ordering::Less => txn.player_restricted(player, PlayerAction::LoseLife)?,
-        std::cmp::Ordering::Equal => false,
+    let change = life_change(player, &life, &value);
+    let barred = match &change {
+        Some(ProposedEvent::GainLife { .. }) => {
+            txn.player_restricted(player, PlayerAction::GainLife)?
+        }
+        Some(_) => txn.player_restricted(player, PlayerAction::LoseLife)?,
+        None => false,
     };
-    Ok((!barred).then_some((player, object, life, value)))
+    if barred {
+        return Ok(None);
+    }
+    let (power, toughness) = match stat {
+        Stat::Power => (Some(life), None),
+        _ => (None, Some(life)),
+    };
+    let kind = ResolvedEffectKind::Continuous {
+        targets: vec![object],
+        changes: vec![ResolvedChange::SetPowerToughness { power, toughness }],
+        announced_x: None,
+    };
+    Ok(Some((kind, change)))
 }
 
 /// CR 613.4b: the creature's side is an effect that sets the one value and
@@ -69,25 +84,11 @@ fn kernel_exchange_life(
     stat: Stat,
     source_block: u32,
 ) -> Result<(), String> {
-    let Some((player, object, life, value)) = exchangeable(txn, &frame, player, object, stat)?
-    else {
+    let Some((kind, change)) = exchanged(txn, &frame, player, object, stat)? else {
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     };
-    let change = life_change(player, &life, &value);
-    let (power, toughness) = match stat {
-        Stat::Power => (Some(life), None),
-        _ => (None, Some(life)),
-    };
-    let actual = txn.create_resolved_effect(
-        (&frame, &[]),
-        ResolvedEffectKind::Continuous {
-            targets: vec![object],
-            changes: vec![ResolvedChange::SetPowerToughness { power, toughness }],
-            announced_x: None,
-        },
-        &Until::Indefinite,
-        source_block,
-    )?;
+    let actual =
+        txn.create_resolved_effect((&frame, &[]), kind, &Until::Indefinite, source_block)?;
     if let Some(proposed) = change {
         let cause = txn.instruction_cause(&frame, source_block)?;
         txn.commit_batch(cause, EventGroup::Occurrence { proposed })?;

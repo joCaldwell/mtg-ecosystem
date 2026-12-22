@@ -1,7 +1,7 @@
 //! Per-player amounts: simultaneous damage/life-loss, departed players, lifelink, and APNAP draws.
 //! CR 119.3, 120.3-4, 121.2c, 608.2c/h, 702.15b, 708.2a, 800.4a.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const ACIDIC_SOIL: &str = record!("4ccc1ac5-db90-4fc9-9795-7afaf7466c3e");
 const STRONGHOLD_DISCIPLINE: &str = record!("90e46d04-9d53-4a24-aff0-f8c61e1db97d");
@@ -10,6 +10,9 @@ const HIDETSUGU: &str = record!("b68e965a-96f4-447a-99be-35dbd27846e9");
 const BLESSED_DEFIANCE: &str = record!("04e3d36f-5dec-422c-a371-15e135fdface");
 const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const NATURES_RESURGENCE: &str = record!("276f49ee-7cf3-4a4d-9b14-74aedcbef69f");
+const ARBITER: &str = record!(witness_only "62705a41-7c4d-4e6c-85b0-36a9d27ab5ae");
+pub(super) const SPHINX: &str = record!(witness_only "1d86ae29-4705-4bbc-8922-9b4e031df5b1");
+const RAVAGER: &str = record!(witness_only "b83080af-9616-4dc3-bc47-6ef84b9ccc1b");
 
 fn dmg_hits(actuals: &[Actual]) -> Vec<(u8, Quantity, Option<GroupId>)> {
     actuals
@@ -224,4 +227,33 @@ fn natures_resurgence_fixes_every_count_before_the_first_draw() {
         })
         .collect();
     assert_eq!(drawers, [0, 0, 0, 2, 3, 3]);
+}
+
+/// CR 107.1a, 119.5: every life total is read before any changes, and setting
+/// one is a gain or a loss of the difference.
+#[test]
+fn life_totals_set_and_lost_in_thirds() {
+    run_cases(&[
+        (
+            "each player reaches the highest total",
+            &[ARBITER],
+            "life 0=12; life 1=31; life 2=52; life 3=7; 0H Arbiter of Knollridge; 0B Plains*7; libs Forest*6",
+            "play 0 pay=1..=7 prio; settle",
+            "life 0=52; life 1=52; life 2=52; life 3=52",
+        ),
+        (
+            "each player loses a third, rounded up",
+            &[RAVAGER],
+            "life 1=10; life 2=9; life 3=1; 0H Dire Fleet Ravager; 0B Swamp*5; libs Forest*6",
+            "play 0 pay=1..=5 prio; settle",
+            "life 0=26; life 1=6; life 2=6; live 3=n",
+        ),
+        (
+            "a player above 10 loses the difference and one below gains it",
+            &[SPHINX],
+            "life 2=4; 0H Magister Sphinx*2; 0B Plains*6; 0B Island*6; 0B Swamp*2; libs Forest*6",
+            "play 0 pay=2,3,4,5,6,8,14 prio; choice; t p1; settle; play 1 pay=7,9,10,11,12,13,15 prio; choice; t p2; settle",
+            "life 0=40; life 1=10; life 2=10; life 3=40",
+        ),
+    ]);
 }
