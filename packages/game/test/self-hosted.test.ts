@@ -104,9 +104,12 @@ test("a board is checked and started on the owner's server over the relay", asyn
     assert.ok(f.calls.includes('board:[{"turn":3},["bot","passive","bot"]]'));
     // The game as a board comes back the same way, or the reason it can't yet.
     const read = (path: string) => f.api(`/api/games/${game.id}/${path}`, {}).then(r => r.json());
-    assert.deepEqual((await read("board")).board, { state: "ready", started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] } });
+    assert.deepEqual((await read("board")).board, { state: "ready", before_error: false, started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] } });
     f.local.board = async () => ({ started: {}, answer: { state: "not_now", reason: "deciding" } }) as never;
     assert.deepEqual([(await read("board")).board, await read("board/ready")], [{ state: "not_now", reason: "deciding" }, { not_now: "deciding" }]);
+    f.setStatus({ rule_fault: true }); await until(() => f.record(game.id).state === "paused", "rules error");
+    f.local.board = async stopped => ({ started: {}, answer: { state: "ready", export: stopped.pause } }) as never;
+    assert.partialDeepStrictEqual((await read("board")).board, { before_error: true, export: "rule_fault" }, "a game a rules error stopped still answers");
     await f.api(`/api/games/${game.id}/end`, { method: "POST", body: "{}" });
     assert.deepEqual(await read("board/ready"), { not_now: "game_over" });
   } finally { await f.close(); }
