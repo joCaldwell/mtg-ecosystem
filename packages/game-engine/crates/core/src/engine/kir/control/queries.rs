@@ -485,18 +485,21 @@ impl RulesTxn {
 fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, String> {
     let mut prefix = task.clone();
     while prefix.path.pop().is_some() {
-        if let Node::BindObjects {
-            var,
-            set: SetExpr::Matching { zone, .. },
-            ..
-        } = txn.node_at(&prefix)?.0
+        if let Node::BindObjects { var, set, .. } = txn.node_at(&prefix)?.0
             && *var == id
         {
-            return Ok(Some(match zone {
-                ZoneExpr::Battlefield => Zone::Battlefield,
-                ZoneExpr::Graveyard { of } if of.is_you() => Zone::Graveyard {
+            return Ok(Some(match set {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                } => Zone::Battlefield,
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    ..
+                } if of.is_you() => Zone::Graveyard {
                     owner: txn.entry(txn.kernel_root()?.stack_id)?.controller,
                 },
+                SetExpr::LinkedExile { .. } => Zone::Exile,
                 _ => return Err("invalid count zone".into()),
             }));
         }
@@ -510,6 +513,8 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     Ok(match set {
         SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
+        // CR 607.2a: the cards this object's linked ability exiled.
+        SetExpr::LinkedExile { .. } => txn.linked_cards(entry.source_id()?),
         // The checker proves that each part names a distinct public zone.
         SetExpr::Union { parts } => {
             let mut objects = vec![];

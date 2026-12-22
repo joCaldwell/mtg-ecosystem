@@ -284,6 +284,12 @@ impl Walk<'_, '_> {
                     },
                 stat: Stat::Power | Stat::Toughness,
             } => self.set(set),
+            // CR 607.2a, 607.3, 202.3: the total over the cards this object's
+            // linked ability exiled, which every seat sees.
+            Amount::Total {
+                set: set @ SetExpr::LinkedExile { .. },
+                ..
+            } => self.set(set),
             Amount::Total { .. } => kind("total outside the battlefield or of another stat"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
