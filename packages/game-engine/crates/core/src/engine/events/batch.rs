@@ -575,7 +575,7 @@ fn facts(
                 players.insert(*player);
             }
 
-            ProposedEvent::PutOnTopOwnerLibrary { object } => {
+            ProposedEvent::PutInOwnerLibrary { object, .. } => {
                 objects.insert(*object);
                 libraries.insert(
                     txn.state

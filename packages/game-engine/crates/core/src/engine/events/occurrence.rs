@@ -619,13 +619,13 @@ fn apply_occurrence_leaf(
             }
         }
 
-        ProposedEvent::PutOnTopOwnerLibrary { object } => {
+        ProposedEvent::PutInOwnerLibrary { object, depth } => {
             let owner = _txn
                 .state
                 .rules
                 .cards
                 .get(&object.card)
-                .ok_or("missing top-library card")?
+                .ok_or("missing library card")?
                 .owner;
             let previous_top = _txn
                 .state
@@ -634,6 +634,18 @@ fn apply_occurrence_leaf(
                 .get(&owner)
                 .and_then(|cards| cards.first())
                 .copied();
+            // CR 401.4, 401.7: the cards one event puts in a library share
+            // the place counted before any of them is in it: its bottom
+            // when it holds fewer cards.
+            let above = usize::try_from(depth.saturating_sub(1)).map_err(|_| "library depth")?;
+            let above = movement
+                .prior
+                .unwrap_or(_txn)
+                .state
+                .rules
+                .libraries
+                .get(&owner)
+                .map_or(0, |cards| above.min(cards.len()));
             let EventFacts {
                 movement: Some(movement),
                 ..
@@ -647,18 +659,21 @@ fn apply_occurrence_leaf(
                 movement,
             )?
             else {
-                return Err("top-library movement invariant".into());
+                return Err("library movement invariant".into());
             };
             // CR 614.1a: a replacement (unearth's exile) can divert the
-            // move; only a card that reached the library goes on top.
+            // move. CR 731.3a, 903.9c: a merged permanent's cards that
+            // reached the library go there together, in their owner's order.
             if movement.destination == (Zone::Library { owner }) {
                 let cards = _txn
                     .rules_mut()
                     .libraries
                     .get_mut(&owner)
                     .ok_or("missing owner library")?;
-                cards.retain(|card| *card != object.card);
-                cards.insert(0, object.card);
+                let landed: Vec<_> = movement.landed().map(|id| id.card).collect();
+                cards.retain(|card| !landed.contains(card));
+                let above = above.min(cards.len());
+                cards.splice(above..above, landed);
             }
             EventFacts {
                 movement: Some(movement),

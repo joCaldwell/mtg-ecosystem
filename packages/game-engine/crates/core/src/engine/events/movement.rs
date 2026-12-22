@@ -270,8 +270,12 @@ fn leave_merged(
     depart(txn, o)?;
     let hidden = o.face_down_component();
     let mut components = Vec::with_capacity(arrivals.len());
-    // The last placed in a pile is its top.
-    for (previous, entering) in arrivals.into_iter().rev() {
+    let settled: Vec<_> = arrivals.iter().map(|(previous, _)| *previous).collect();
+    // The last placed in a pile is its top, and in a library its bottom.
+    let (library, piles): (Vec<_>, Vec<_>) = arrivals
+        .into_iter()
+        .partition(|(_, entering)| matches!(entering.zone, Zone::Library { .. }));
+    for (previous, entering) in piles.into_iter().rev().chain(library) {
         let (successor, zone) = (entering.id, entering.zone);
         land(txn, entering)?;
         tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast: None })?;
@@ -282,7 +286,7 @@ fn leave_merged(
             destination: zone,
         });
     }
-    components.reverse();
+    components.sort_by_key(|part| settled.iter().position(|id| *id == part.previous));
     let host = components
         .iter()
         .find(|part| part.previous == o.id)
@@ -423,7 +427,7 @@ fn depart(txn: &mut RulesTxn, o: &Object) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts `entering` into its zone, a library's on top.
+/// Puts `entering` into its zone, a library's on the bottom.
 fn land(txn: &mut RulesTxn, entering: Object) -> Result<(), String> {
     let card = entering.id.card;
     if let Zone::Library { owner } = entering.zone {

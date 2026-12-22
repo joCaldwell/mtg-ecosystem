@@ -617,6 +617,21 @@ fn move_event(from: Option<&ZoneExpr>, to: &ZoneExpr) -> Option<&'static str> {
     None
 }
 
+/// CR 401.7: a card's place counted from the top of a library.
+pub(in crate::engine) fn from_top(depth: u32) -> String {
+    let ordinal = match depth {
+        1 => return "on top".into(),
+        2 => "second".into(),
+        3 => "third".into(),
+        4 => "fourth".into(),
+        5 => "fifth".into(),
+        6 => "sixth".into(),
+        7 => "seventh".into(),
+        _ => format!("number {depth}"),
+    };
+    format!("{ordinal} from the top")
+}
+
 fn destination_text(to: &Destination, source: &str) -> Option<String> {
     Some(match to {
         Destination::Exile { .. } | Destination::ExileLinkedToSource { .. } => "exile it".into(),
@@ -627,6 +642,12 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
         Destination::OwnerLibraryTop => "put it on top of its owner\u{2019}s library".into(),
         Destination::OwnerLibraryBottom | Destination::OwnerLibraryBottomRandom => {
             "put it on the bottom of its owner\u{2019}s library".into()
+        }
+        Destination::OwnerLibraryNth { depth } => {
+            format!(
+                "put it into its owner\u{2019}s library {}",
+                from_top(*depth)
+            )
         }
         Destination::OwnerLibraryShuffled => "shuffle it into its owner\u{2019}s library".into(),
         Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),

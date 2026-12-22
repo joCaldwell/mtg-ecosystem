@@ -5,14 +5,14 @@ use super::*;
 
 /// CR 401.4: the end a card put into a library went to, proven by the
 /// event that put it there. A plain move lands at the bottom
-/// (`events/occurrence.rs`), a top move on top. A replacement that sent it
-/// there proves neither; a later shuffle clears it in `finish_batch`.
+/// (`events/occurrence.rs`), a top move on top, a numbered place is neither end. A replacement
+/// that sent it there proves neither; a later shuffle clears it in `finish_batch`.
 pub(super) fn position(proposed: &ProposedEvent, m: &MoveOutcome) -> Option<LibraryEnd> {
     if m.redirect.is_some() || !matches!(m.destination, Zone::Library { .. }) {
         return None;
     }
     match proposed {
-        ProposedEvent::PutOnTopOwnerLibrary { .. } => Some(LibraryEnd::Top),
+        ProposedEvent::PutInOwnerLibrary { depth: 1, .. } => Some(LibraryEnd::Top),
         ProposedEvent::Move {
             destination: Zone::Library { .. },
             ..
