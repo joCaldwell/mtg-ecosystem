@@ -848,35 +848,29 @@ fn validate_declaration_payment(
             {
                 return Err("block payment seat invariant".into());
             }
-            // CR 800.4a: a player who leaves takes their creatures along, and
-            // the price stays locked (CR 509.1d).
-            let left = |object: ObjectId| {
-                let owner = txn.card_owner(object.card);
-                owner.is_some_and(|owner| !txn.is_live(owner))
-            };
+            // CR 506.4, 800.4a: a departure can take creatures out of the
+            // declaration, also ones the player who left doesn't own. The
+            // price stays locked (CR 509.1d), and `declaration_event` drops
+            // the pairs that are gone.
             let mut seats = txn.state.rules.original_seating.iter();
             let all_live = seats.all(|seat| txn.is_live(*seat));
             let mut seen = BTreeSet::new();
             for &(blocker, attacker) in blocks {
-                let controlled = left(blocker)
-                    || txn.current(blocker).is_ok_and(|o| {
-                        o.zone == Zone::Battlefield && o.controller == payment.player
-                    })
+                let controlled = txn
+                    .current(blocker)
+                    .is_ok_and(|o| o.zone == Zone::Battlefield && o.controller == payment.player)
                     || payment.receipts.iter().any(|r| {
                         r.sacrificed
                             && r.source.object == blocker
                             && r.source.controller == payment.player
                     });
-                if !seen.insert((blocker, attacker))
-                    || !controlled
-                    || !left(attacker)
-                        && !txn
-                            .state
-                            .rules
-                            .combat
-                            .iter()
-                            .any(|a| a.attacker == attacker && a.defender == payment.player)
-                {
+                let attacking = txn
+                    .state
+                    .rules
+                    .combat
+                    .iter()
+                    .any(|a| a.attacker == attacker && a.defender == payment.player);
+                if !seen.insert((blocker, attacker)) || all_live && !(controlled && attacking) {
                     return Err("block payment declaration invariant".into());
                 }
             }

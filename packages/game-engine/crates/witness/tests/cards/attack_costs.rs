@@ -13,6 +13,7 @@ const FORBIDDING_SPIRIT: &str = r7!("efd8dc6c-8233-45b2-99bd-e38ca2e0b35f");
 const BRAINWASH: &str = r7!("5a81755f-bc44-47ac-8039-8847a5e37922");
 const QAL_SISMA: &str = r7!("636e9863-29ac-476a-86db-d8f73b4adbf4");
 const MYR_PROTOTYPE: &str = r7!("496e0fbb-cb01-41d6-9c56-23e3ae2bb4f7");
+const LIVING_LANDS: &str = r7!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 const HOODED_BRAWLER: &str = r7!("4e40a68a-5e0c-4f4f-9757-02f8139797e2");
 const TRUEHEART_TWINS: &str = r7!("5d3be0d2-0940-4904-9f12-de592c990bdb");
 const GLORYBRINGER: &str = r7!("b75c3902-633e-4d24-acde-d7a9cc8f466e");
@@ -116,11 +117,11 @@ fn prices_from_an_instruction_and_for_one_creature() {
             "blocks 5=4",
         ),
         (
-            "a blocker that leaves with its owner while its price is paid",
-            &[WAR_CADENCE],
-            "any; 0B War Cadence; 0B Mountain*3; 0B Grizzly Bears; 2>1B Grizzly Bears; 1B Plains*2; libs Island*8",
-            "use 0 x=2 pay=1,2,3; atk 4->1; blk 5->4; req; concede 2; recover; pay 6,7; to PostcombatMain",
-            "life 1=38",
+            "an attacker leaves combat with another player's effect while a block's price is paid",
+            &[WAR_CADENCE, LIVING_LANDS],
+            "any; 0B War Cadence; 0B Mountain*3; 0B Forest; 1B Grizzly Bears; 1B Plains*2; 3B Living Lands; libs Island*8",
+            "use 0 x=2 pay=1,2,3; atk 4->1; blk 5->4; req; concede 3; recover; pay 6,7; to PostcombatMain",
+            "life 1=40; tap 6=y",
         ),
         (
             "the price ends as its creator's next turn begins",
