@@ -121,6 +121,12 @@ test("opening choices leave table moves available, including the companion zone 
   assert.equal(recorder(companion).play.adapter.canDrop!(["h1"], { zone: "companion", before: null }), true);
 });
 
+test("a drag into the hand brings only what would stay there: a hand selection reorders, and a token never arrives", () => {
+  const view = table([object("h", "creature"), object("b", "creature"), object("t", "creature", { token: true })], { hand: ["h"], battlefield: ["b", "t"] });
+  const { intoHand } = recorder(view).play.adapter;
+  assert.deepEqual([intoHand!(["h", "b"]), intoHand!(["b", "t"])], [["h"], ["b"]]);
+});
+
 test("live power/toughness follows +1/+1 and -1/-1 counters and set values", () => {
   const birds = { power: "0", toughness: "1" };
   assert.equal(liveStats(birds, object("a", "creature")), null);
