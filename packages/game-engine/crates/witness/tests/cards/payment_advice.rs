@@ -524,7 +524,8 @@ fn payment_advice_pays_what_it_names() {
         for n in [1, 2] {
             assert!(advised.iter().any(|row| row.source == handle(n)), "{other}");
         }
-        let hand = [step(handle(3), 0, Some(0))];
+        // It makes {G}, so either advised source can pay the rest.
+        let hand = [step(handle(3), 0, Some(4))];
         let decision = view.decision.as_ref().unwrap();
         let staged = mtg_core::staged_payment(decision, &hand, &advised, &taps).unwrap();
         assert!(staged.projected.is_some_and(|after| after.covered));
