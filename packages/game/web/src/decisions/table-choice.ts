@@ -1,5 +1,6 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
 import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
+import { costText } from './payment.ts';
 
 export { seatHandle };
 
@@ -144,13 +145,16 @@ export function askedPrompt(request: Decision, { prompt, detail }: Pick<Decision
 
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
- * question; for a choice of player, what its line says after asking for one (Sylvan Offering asks twice). */
-export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+ * question or `shown` elsewhere, after why a decline is all there is; for a choice of player, what its line says after
+ * asking for one (Sylvan Offering asks twice). */
+export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
-  const offer = flag('accept') || (flag('decline') && request.candidates.some((c) => c.candidate === 'action' || c.candidate === 'object'));
-  if (offer) return detailNote(context);
+  const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
+  const offer = flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
+  const none = !over || plays ? null : over === 1 ? "It can't be played now" : 'None of the cards can be played now', detail = offer && !shown ? detailNote(context) : null;
+  if (offer) return none && detail ? `${none}. ${detail}` : none ?? detail;
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
-  return request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
+  return !shown && request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
@@ -205,6 +209,19 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
   return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
       options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
     offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
+}
+
+/** What each card costs to cast now where core says so (CR 601.2f): from hand or
+ * the command zone only when that is not its printed cost. A card core names no
+ * cost for, or two, has none here: it may be unknown (X, hybrid symbols). */
+export function castCosts(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<string, string> {
+  const said = new Map<string, Set<string>>();
+  if (request.reason.reason === 'priority') for (const [i, c] of request.candidates.entries()) {
+    if (c.candidate !== 'action' || c.action.action !== 'cast') continue;
+    const mana = context?.candidates?.[i]?.mana;
+    said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(mana ? costText(mana) : ''));
+  }
+  return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
 }
 
 /** The options that play or cast a card from hand, one per candidate:
