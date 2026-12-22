@@ -367,7 +367,11 @@ fn plan(
     let Some(first) = attempt(&mut planner, payment, &offered, work)? else {
         return Some(None);
     };
-    let Found { plan, taps, .. } = spare(planner, payment, &offered, start, first);
+    let covered = life_covers(payment, &offered, &first.plan)?;
+    let first = covered.then_some(first);
+    let Some(Found { plan, taps, .. }) = spare(planner, payment, &offered, start, first) else {
+        return Some(None);
+    };
     let activations = plan
         .into_iter()
         .map(|row| {
@@ -472,6 +476,8 @@ fn attempt(
 
 /// The best plan among `first` and others that leave creatures out. One pass
 /// of the planner never goes back on a source, so whole plans are compared.
+/// With no `first` that the viewer's life covers, the others are tried again
+/// without the options that cost life, and there may be no plan.
 /// Every other plan shares one more allowance of work; when that runs out,
 /// the best so far stands.
 fn spare(
@@ -479,23 +485,23 @@ fn spare(
     payment: &Payment<'_>,
     offers: &Offers<'_>,
     start: Saved,
-    first: Found,
-) -> Found {
+    first: Option<Found>,
+) -> Option<Found> {
     let mut best = first;
-    if best.score == Score::default() {
+    if (best.as_ref()).is_some_and(|best| best.score == Score::default()) {
         return best;
     }
     let mut work = Work {
         remaining: Some(MAX_STEPS),
     };
     planner.careful = true;
-    let mut without = |out: &BTreeSet<usize>| {
+    let mut without = |planner: &mut Planner<'_>, out: &BTreeSet<usize>| {
         work.charge(planner.used.len() + out.len())?;
         planner.restore(start.clone());
         for &index in out {
             planner.used[index] = true;
         }
-        let Some(found) = attempt(&mut planner, payment, offers, &mut work)? else {
+        let Some(found) = attempt(planner, payment, offers, &mut work)? else {
             return Some(None);
         };
         Some(life_covers(payment, offers, &found.plan)?.then_some(found))
@@ -509,53 +515,92 @@ fn spare(
     ];
     outs.dedup();
     let mut left_out = BTreeSet::new();
-    for out in outs {
-        let Some(found) = without(&out) else {
-            return best;
-        };
-        if let Some(found) = found.filter(|found| found.score < best.score) {
-            (best, left_out) = (found, out);
+    let passes: &[bool] = if best.is_some() {
+        &[true]
+    } else {
+        &[true, false]
+    };
+    for &life in passes {
+        if !life {
+            let free = |source: &Source<'_>| {
+                (source.offer).is_none_or(|(option, _)| {
+                    life_cost(offers, source.handle, option).is_some_and(|cost| cost.is_zero())
+                })
+            };
+            planner.sources.retain(free);
         }
-    }
-    let mut tried = BTreeSet::new();
-    while let Some(next) = (best.uses.iter().copied())
-        .filter(|index| creatures.contains_key(index) && !tried.contains(index))
-        .min_by_key(|index| (!other(index), *index))
-    {
-        tried.insert(next);
-        let mut out = left_out.clone();
-        out.insert(next);
-        let Some(found) = without(&out) else {
-            return best;
-        };
-        if let Some(found) = found.filter(|found| found.score <= best.score) {
-            (best, left_out) = (found, out);
+        for out in &outs {
+            let Some(found) = without(&mut planner, out) else {
+                return best;
+            };
+            let better = |found: &Found| best.as_ref().is_none_or(|best| found.score < best.score);
+            if let Some(found) = found.filter(better) {
+                (best, left_out) = (Some(found), out.clone());
+            }
+        }
+        let mut tried = BTreeSet::new();
+        while let Some((score, next)) = best.as_ref().and_then(|best| {
+            let next = (best.uses.iter().copied())
+                .filter(|index| creatures.contains_key(index) && !tried.contains(index))
+                .min_by_key(|index| (!other(index), *index))?;
+            Some((best.score, next))
+        }) {
+            tried.insert(next);
+            let mut out = left_out.clone();
+            out.insert(next);
+            let Some(found) = without(&mut planner, &out) else {
+                return best;
+            };
+            if let Some(found) = found.filter(|found| found.score <= score) {
+                (best, left_out) = (Some(found), out);
+            }
         }
     }
     best
 }
 
-/// CR 119.4: whether the viewer's life covers all the life and damage that
-/// `plan` and the payment itself cost, so that no order of them stops short.
+/// The life and damage that one offered option of `source` costs. `None`
+/// when that amount isn't fixed.
+fn life_cost(offers: &Offers<'_>, source: &ObjectHandle, option: u32) -> Option<Quantity> {
+    let mut cost = Quantity::zero();
+    for effect in &offers
+        .sources
+        .get(&source.0)?
+        .options
+        .get(option as usize)?
+        .effects
+    {
+        if let ManaEffect::Damage { amount } | ManaEffect::Life { amount } = effect {
+            cost.add(amount.as_ref()?);
+        }
+    }
+    Some(cost)
+}
+
+/// Whether the viewer's life covers all the life and damage that `plan` and
+/// the payment itself cost, so that no order of them stops short (CR 119.4).
+/// The seat chose the payment's own life, so that may be all of it; a source
+/// that costs any must leave some (CR 704.5a).
 fn life_covers(payment: &Payment<'_>, offers: &Offers<'_>, plan: &[PlannedMana]) -> Option<bool> {
     let Shape::Pay { life, .. } = &payment.decision.shape else {
         return None;
     };
-    let mut due = life.clone().unwrap_or_default();
+    let mut sources = Quantity::zero();
     for row in plan {
-        let options = &offers.sources.get(&row.source.0)?.options;
-        for effect in &options.get(row.offer?.0 as usize)?.effects {
-            if let ManaEffect::Damage { amount } | ManaEffect::Life { amount } = effect {
-                let Some(amount) = amount else {
-                    return Some(false);
-                };
-                due.add(amount);
-            }
-        }
+        let Some(cost) = life_cost(offers, &row.source, row.offer?.0) else {
+            return Some(false);
+        };
+        sources.add(&cost);
     }
+    let mut due = life.clone().unwrap_or_default();
+    due.add(&sources);
     let view = payment.view;
     let you = (view.players.iter()).find(|player| player.player == view.viewer)?;
-    Some(due.is_zero() || you.life >= due)
+    Some(if sources.is_zero() {
+        due.is_zero() || you.life >= due
+    } else {
+        you.life > due
+    })
 }
 
 /// Which sources a plan may use while other terms of the same cost are
