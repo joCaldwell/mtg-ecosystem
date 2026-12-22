@@ -2168,17 +2168,10 @@ fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>
             changes.push(((effect.timestamp, 0), change));
         }
     }
+    // CR 613.7m: one controller's ties stay in object-table order, as in the
+    // layers.
     changes.sort_by_key(|(timestamp, _)| *timestamp);
     let mut size = Some(Quantity::from(7));
-    for group in changes.chunk_by(|a, b| a.0 == b.0) {
-        if let Some((_, set)) = group
-            .iter()
-            .find(|(_, change)| matches!(change, HandSizeChange::Set { .. }))
-            && group.iter().any(|(_, other)| set != other)
-        {
-            return Err("simultaneous hand-size setters require timestamp order".into());
-        }
-    }
     for (_, change) in changes {
         match change {
             HandSizeChange::Unlimited => size = None,
