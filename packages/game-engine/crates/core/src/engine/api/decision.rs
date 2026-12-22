@@ -304,6 +304,9 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             txn.resolution_payment_request(frame.stack_id, payment)?
         }
         Frame::SpecialAction { payment } => txn.special_action_request(payment)?,
+        Frame::DeclarationPayment { payment } if txn.declaration_options_moot(payment) => {
+            return Ok(None);
+        }
         Frame::DeclarationPayment { payment } => txn.declaration_payment_request(payment)?,
         Frame::ManaAbility { activation } => return txn.permanent_mana_request(activation),
         Frame::ManaTrigger { mana } => txn.mana_child_request(mana)?,

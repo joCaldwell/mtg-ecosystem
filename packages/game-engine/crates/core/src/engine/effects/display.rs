@@ -17,6 +17,9 @@ use mtg_view::{
 };
 use std::collections::BTreeSet;
 
+mod combat;
+use combat::{combat_mark, combat_rules_text};
+
 fn player_name(viewer: PlayerId, player: PlayerId) -> String {
     if player == viewer {
         "You".into()
@@ -654,134 +657,6 @@ fn destination_text(to: &Destination, source: &str) -> Option<String> {
         Destination::OwnerGraveyard => "put it into its owner\u{2019}s graveyard".into(),
         _ => return None,
     })
-}
-
-/// What one resolved effect says of the creatures it affects; `None` when
-/// the display has no words for it.
-fn combat_rules_text(
-    rules: &[CombatRule<BoundPlayer>],
-    plural: bool,
-    viewer: PlayerId,
-    once: bool,
-) -> Option<String> {
-    let bans = CombatRule::restrictions(rules).map(|ban| {
-        Some(
-            match ban {
-                CreatureRestriction::CantAttack => "can\u{2019}t attack",
-                CreatureRestriction::CantBlock => "can\u{2019}t block",
-                CreatureRestriction::CantAttackOrBlock => "can\u{2019}t attack or block",
-                CreatureRestriction::CantBeBlocked => "can\u{2019}t be blocked",
-            }
-            .to_owned(),
-        )
-    });
-    let others = rules
-        .iter()
-        .filter(|rule| rule.banned().is_none())
-        .map(|rule| combat_rule_text(rule, plural, viewer, once));
-    let said: Vec<_> = bans.chain(others).collect::<Option<_>>()?;
-    Some(said.join(" and "))
-}
-
-fn combat_rule_text(
-    rule: &CombatRule<BoundPlayer>,
-    plural: bool,
-    viewer: PlayerId,
-    once: bool,
-) -> Option<String> {
-    let number = |one: &str, many: &str| if plural { many } else { one }.to_owned();
-    let (act, other, says) = match rule {
-        CombatRule::Declare { act, other, says } => (*act, other, says),
-        CombatRule::Assign { damage } => {
-            return Some(match damage {
-                DamageAssignment::AsThoughUnblocked => number(
-                    "may assign combat damage as though it weren\u{2019}t blocked",
-                    "may assign combat damage as though they weren\u{2019}t blocked",
-                ),
-                DamageAssignment::WithToughness => number(
-                    "assigns combat damage equal to its toughness rather than its power",
-                    "assign combat damage equal to their toughness rather than their power",
-                ),
-            });
-        }
-    };
-    Some(match (act, other, says) {
-        (CombatAct::Attack, CombatOther::Any, CombatSays::Must) => format!(
-            "{}{} if able",
-            number("attacks", "attack"),
-            if once { "" } else { " each combat" }
-        ),
-        (
-            CombatAct::Attack,
-            CombatOther::Defender {
-                player: Some(BoundPlayer::Is(player)),
-                walkers_of: None,
-            },
-            CombatSays::Must,
-        ) => format!(
-            "{} {} if able",
-            number("attacks", "attack"),
-            player_name(viewer, *player)
-        ),
-        (
-            CombatAct::Attack,
-            CombatOther::Defender {
-                player: Some(BoundPlayer::Is(player)),
-                walkers_of,
-            },
-            CombatSays::Cant,
-        ) => {
-            let (who, theirs) = if *player == viewer {
-                ("you".into(), "planeswalkers you control")
-            } else {
-                (player_name(viewer, *player), "their planeswalkers")
-            };
-            match walkers_of {
-                None => format!("can\u{2019}t attack {who}"),
-                Some(of) if *of == BoundPlayer::Is(*player) => {
-                    format!("can\u{2019}t attack {who} or {theirs}")
-                }
-                Some(_) => return None,
-            }
-        }
-        (
-            CombatAct::Attack,
-            CombatOther::Any,
-            CombatSays::Despite {
-                obstacle: CombatObstacle::Defender,
-            },
-        ) => number(
-            "can attack as though it didn\u{2019}t have defender",
-            "can attack as though they didn\u{2019}t have defender",
-        ),
-        (CombatAct::Block, CombatOther::Any, CombatSays::More { creatures }) => match creatures {
-            None => "can block any number of creatures".into(),
-            Some(1) => "can block an additional creature each combat".into(),
-            Some(n) => format!("can block {n} additional creatures each combat"),
-        },
-        _ => return None,
-    })
-}
-
-/// Whether an effect's first combat rule helps or hinders its creatures.
-fn combat_mark(rules: &[CombatRule<BoundPlayer>]) -> EffectMark {
-    use CombatSays::{Cant, Count, Despite, More, Must, Price, Together};
-    let (icon, tone) = match rules.first() {
-        Some(CombatRule::Assign {
-            damage: DamageAssignment::WithToughness,
-        }) => (EffectMarkIcon::Shift, EffectMarkTone::Neutral),
-        Some(CombatRule::Declare { act, says, .. }) => match (act, says) {
-            (_, Must) => (EffectMarkIcon::Attack, EffectMarkTone::Bad),
-            (CombatAct::BeBlocked, Cant | Count { .. }) | (_, Despite { .. } | More { .. }) => {
-                (EffectMarkIcon::Attack, EffectMarkTone::Good)
-            }
-            (_, Cant | Count { .. } | Together { .. } | Price { .. }) => {
-                (EffectMarkIcon::Ban, EffectMarkTone::Bad)
-            }
-        },
-        _ => (EffectMarkIcon::Attack, EffectMarkTone::Good),
-    };
-    EffectMark::new(icon, tone)
 }
 
 fn player_action_text(
@@ -1705,15 +1580,27 @@ where
         } => {
             mark = combat_mark(rules);
             let unnamed = || fallback("Combat restriction", &source_name);
-            let said = |plural| combat_rules_text(rules, plural, viewer, once_duration);
+            let said =
+                |plural| combat_rules_text(txn, rules, plural, (viewer, controller), once_duration);
             match scope {
                 CombatScope::Target { target } => {
                     text = said(false).map_or_else(unnamed, |said| capital(&said));
                     (cards, affects) = one_target(*target)?;
                 }
-                CombatScope::Matching { filter } => {
+                CombatScope::Matching { filter, of, except } => {
                     table = true;
-                    affects = noun_phrase(filter, NounBase::Creatures, Some(viewer), controller);
+                    affects = noun_phrase(filter, NounBase::Creatures, Some(viewer), controller)
+                        .map(|noun| {
+                            let other = if except.is_some() { "other " } else { "" };
+                            let theirs = match of {
+                                Some(player) if *player == viewer => " you control".into(),
+                                Some(player) => {
+                                    format!(" {} controls", player_name(viewer, *player))
+                                }
+                                None => String::new(),
+                            };
+                            format!("{other}{noun}{theirs}")
+                        });
                     text = match (&affects, said(true)) {
                         (Some(noun), Some(said)) => format!("{} {said}", capital(noun)),
                         _ => unnamed(),

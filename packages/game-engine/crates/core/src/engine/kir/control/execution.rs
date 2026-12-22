@@ -1953,6 +1953,9 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         Node::Do(verb @ Verb::Continuous { .. }) if mtg_contracts::kir::optional_feasible(node) => {
             txn.nested_continuous_kind(task, verb)?.is_some()
         }
+        Node::Do(Verb::SetCombatRules { affects, rules, .. }) => !txn
+            .combat_rule_kinds(txn.kernel_root()?, Some(task), affects, rules)?
+            .is_empty(),
         node if node.attachment_operands().is_some() => attach::possible(txn, task, node)?,
         // CR 608.2d: probe the same action with all candidates. No
         // selection is committed before the optional is accepted.

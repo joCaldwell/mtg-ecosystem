@@ -1,5 +1,5 @@
-//! Permanent status verbs: tap, untap, phase out and face change
-//! (CR 701.26, 702.26, 701.27).
+//! Permanent status verbs: tap, untap, phase out, remove from combat and
+//! face change (CR 701.26, 702.26, 506.4, 701.27).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
@@ -17,7 +17,9 @@ impl VerbDesc for Status {
                 union::status_parts(parts)?;
                 parts.iter().try_for_each(|part| walk.set(part))
             }
-            Verb::Tap { what } | Verb::PhaseOut { what } => walk.set(what),
+            Verb::Tap { what } | Verb::PhaseOut { what } | Verb::RemoveFromCombat { what } => {
+                walk.set(what)
+            }
             Verb::Untap { what } => walk.battlefield_recipient(what),
             Verb::ChangeFace { what, .. } => {
                 walk.expect(what, &[RefKind::Object], "object").map(drop)
@@ -62,6 +64,12 @@ impl VerbDesc for Status {
                         object: Ref::EventObject { role },
                     },
                 ..
+            }
+            | Evaluated::RemoveFromCombat {
+                what:
+                    SetExpr::One {
+                        object: Ref::EventObject { role },
+                    },
             } if walk
                 .env
                 .event
@@ -69,8 +77,10 @@ impl VerbDesc for Status {
             {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 702.26b: the same battlefield permanent operands as a tap.
-            Evaluated::TapStatus { what, .. } | Evaluated::PhaseOut { what } => {
+            // CR 702.26b, 506.4: the same battlefield permanent operands as a tap.
+            Evaluated::TapStatus { what, .. }
+            | Evaluated::PhaseOut { what }
+            | Evaluated::RemoveFromCombat { what } => {
                 walk.check_tap_status(what)?;
                 Ok(Tiers::EXECUTES)
             }
@@ -103,6 +113,7 @@ impl VerbDesc for Status {
             Verb::PhaseOut { .. } => {
                 out.insert(Capability::PhaseOutV1);
             }
+            Verb::RemoveFromCombat { .. } => {}
             _ => foreign(verb),
         }
     }

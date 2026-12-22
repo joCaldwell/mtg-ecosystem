@@ -6,7 +6,7 @@ mod declare;
 mod rules;
 pub(crate) use declare::Ruled;
 pub use rules::BoundPlayer;
-pub(crate) use rules::{Asked, LiveRules, RuleSource, attacked};
+pub(crate) use rules::{Asked, LiveRule, LiveRules, RuleSource, attacked};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -498,6 +498,9 @@ fn hand(txn: &RulesTxn, player: PlayerId) -> Vec<ObjectId> {
         .collect()
 }
 fn combat_damage_amount(txn: &RulesTxn, source: ObjectId) -> Result<Quantity, String> {
+    if assigns(txn, source, DamageAssignment::Nothing)? {
+        return Ok(Quantity::zero());
+    }
     let facts = txn.characteristics(source)?;
     let assigned = if txn.assigns_with_toughness(source)? {
         facts.toughness
@@ -758,6 +761,15 @@ fn validate_split(
         return Err("incomplete damage distribution".into());
     }
     Ok(())
+}
+/// CR 506.4: attacking, blocking, or a planeswalker being attacked.
+pub(super) fn in_combat(txn: &RulesTxn, object: ObjectId) -> bool {
+    let rules = &txn.state.rules;
+    rules.blocking_creatures.contains(&object)
+        || rules
+            .combat
+            .iter()
+            .any(|a| a.attacker == object || a.planeswalker == Some(object) && !a.defender_removed)
 }
 fn remove_from_combat(txn: &mut RulesTxn, object: ObjectId) {
     remove_creature_from_combat(txn, object);

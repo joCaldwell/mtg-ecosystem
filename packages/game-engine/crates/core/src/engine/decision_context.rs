@@ -1909,7 +1909,7 @@ fn same_mana(a: &ManaCost, b: &ManaCost) -> bool {
     a.generic == b.generic && colored(a) == colored(b)
 }
 /// Printed symbol text for a mana cost, generic first; empty for no mana.
-fn mana_symbols(mana: &ManaCost) -> String {
+pub(super) fn mana_symbols(mana: &ManaCost) -> String {
     let generic = (mana.generic != Quantity::zero()).then(|| format!("{{{}}}", mana.generic));
     generic
         .into_iter()

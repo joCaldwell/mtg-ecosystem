@@ -16,6 +16,8 @@ mod characteristic_pt;
 mod chosen_colour;
 mod coin_flips;
 mod colour_counts;
+mod combat_removal;
+mod combat_requirements;
 mod committed_event_roles;
 mod continuous;
 mod control;

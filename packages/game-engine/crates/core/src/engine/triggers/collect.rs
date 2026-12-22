@@ -560,13 +560,19 @@ fn collect_triggers(
                 witnesses.push(TriggerEventWitness::StaticApplied {
                     object,
                     ability,
-                    controller_at_match: txn
-                        .state
-                        .rules
-                        .cards
-                        .get(&object.card)
-                        .ok_or("missing static-applied card")?
-                        .owner,
+                    // CR 108.4: a card in no zone where it has a
+                    // controller has its owner's abilities.
+                    controller_at_match: match txn.current(object) {
+                        Ok(o) if o.present_on_battlefield() => o.controller,
+                        _ => {
+                            txn.state
+                                .rules
+                                .cards
+                                .get(&object.card)
+                                .ok_or("missing static-applied card")?
+                                .owner
+                        }
+                    },
                     member: member.id.clone(),
                 });
             }

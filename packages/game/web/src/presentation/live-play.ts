@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -241,6 +241,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
     const goaders = object.designations?.goaders.map(name) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
+    const exerters = object.designations?.exerted?.map(name) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
     // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).
@@ -268,6 +269,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
+      exerted ? exerted.label : null,
       commander && !covered.some((part) => part.tag) ? 'Commander' : null,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' && shown.face.name === faces.back_name ? `Active face: Back, ${faces.back_name}` : null,
@@ -322,6 +324,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(level !== null ? [classLevelMark(level)] : []),
         ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaded ? [goaded] : []),
+        ...(exerted ? [exerted] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.

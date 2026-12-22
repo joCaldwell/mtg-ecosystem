@@ -273,6 +273,9 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Tap { what } => objects("Tap", what),
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
+        Verb::RemoveFromCombat { what } => {
+            format!("{} from combat", objects("Remove", what))
+        }
         Verb::GiveCounters { counter, .. } => match counter {
             PlayerCounterKind::Energy => "Give energy".into(),
             _ => format!("Give {} counters", counter.name()),
@@ -369,8 +372,18 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 CombatRule::Declare {
                     act: CombatAct::Attack,
                     other: CombatOther::Any,
-                    says: CombatSays::Must,
+                    says: CombatSays::Must { .. },
                 } => "Must attack",
+                CombatRule::Declare {
+                    act: CombatAct::Block,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must { .. },
+                } => "Must block",
+                CombatRule::Declare {
+                    act: CombatAct::BeBlocked,
+                    other: CombatOther::Any,
+                    says: CombatSays::Must { .. },
+                } => "Must be blocked",
                 CombatRule::Declare {
                     act: CombatAct::Attack,
                     other:

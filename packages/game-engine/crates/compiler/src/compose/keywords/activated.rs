@@ -527,8 +527,7 @@ pub(in crate::compose) fn encore(
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     use kir::{
-        Change, CombatAct, CombatOther, CombatRule, CombatSays, CombatScope, Domain, Node,
-        StepRole, Until,
+        Change, CombatAct, CombatOther, CombatRule, CombatScope, Domain, Node, StepRole, Until,
     };
     let tokens = SetExpr::Pool {
         pool: Ref::StepResult {
@@ -547,13 +546,12 @@ pub(in crate::compose) fn encore(
                 affects: CombatScope::Target {
                     target: tokens.clone(),
                 },
-                rules: vec![CombatRule::Declare {
-                    act: CombatAct::Attack,
-                    other: CombatOther::player(PlayerExpr::Is {
+                rules: vec![CombatRule::must(
+                    CombatAct::Attack,
+                    CombatOther::player(PlayerExpr::Is {
                         who: Ref::BoundVar { id: 0 },
                     }),
-                    says: CombatSays::Must,
-                }],
+                )],
                 until: Until::EndOfTurn,
             }),
             Node::Do(Verb::Continuous {

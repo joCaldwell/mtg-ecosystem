@@ -13,6 +13,10 @@ pub struct ObjectDesignations {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ring_bearer: bool,
     pub goaders: Vec<PlayerId>,
+    /// CR 701.43a: the players who exerted it, sorted. It won't untap during
+    /// the next untap step of each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exerted: Vec<PlayerId>,
     /// CR 709.5c: the Room's unlocked doors, sorted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlocked: Vec<DoorHalf>,
@@ -25,6 +29,7 @@ impl ObjectDesignations {
             && !self.prepared
             && !self.ring_bearer
             && self.goaders.is_empty()
+            && self.exerted.is_empty()
             && self.unlocked.is_empty()
     }
     pub fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
@@ -49,8 +54,10 @@ impl ObjectDesignations {
     pub fn valid(&self, zone: Zone, seats: usize) -> bool {
         (zone == Zone::Battlefield || self.is_empty())
             && !matches!(self.class_level, Some(0 | 1))
-            && self.goaders.windows(2).all(|p| p[0] < p[1])
-            && self.goaders.iter().all(|p| (p.0 as usize) < seats)
+            && [&self.goaders, &self.exerted].into_iter().all(|players| {
+                players.windows(2).all(|p| p[0] < p[1])
+                    && players.iter().all(|p| (p.0 as usize) < seats)
+            })
             && self.unlocked.windows(2).all(|h| h[0] < h[1])
     }
 }

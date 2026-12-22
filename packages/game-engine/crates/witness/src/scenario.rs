@@ -16,7 +16,7 @@
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,
-//!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
+//!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `refuse <pairs>`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
 //!             `chk <expectation>`
 //!
@@ -154,6 +154,16 @@ pub fn exec(g: &mut Game, script: &str) {
 pub fn check(g: &Game, expected: &str) {
     for raw in parts(expected) {
         check_one(g, raw);
+    }
+}
+
+/// The answer declaring `attacker->seat` or `blocker->attacker` pairs (`-` for none).
+fn declaration(g: &Game, d: &Decision<Rules>, pairs: &str) -> Answer {
+    let pairs = items(pairs).filter_map(|pair| pair.split_once("->"));
+    let pairs = pairs.map(|(card, to)| (resolve_obj(g, card), to));
+    match d.reason {
+        Reason::Attackers => d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect()),
+        _ => d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect()),
     }
 }
 
@@ -996,28 +1006,19 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     && game.state.rules.stack.is_empty()
             });
         }
-        "atk" | "blk" => {
-            let reason = if cmd == "atk" {
-                Reason::Attackers
-            } else {
-                Reason::Blockers
-            };
-            let Some(d) = advance_auto(g, |_, d| d.reason == reason) else {
+        "atk" | "blk" | "refuse" => {
+            let Some(d) = advance_auto(g, |_, d| {
+                d.reason == Reason::Attackers && cmd != "blk"
+                    || d.reason == Reason::Blockers && cmd != "atk"
+            }) else {
                 return;
             };
             assert_restorable(g);
-            let pairs = items(if rest == "-" { "" } else { rest }).map(|pair| {
-                let (card, to) = pair
-                    .split_once("->")
-                    .unwrap_or_else(|| panic!("bad {cmd} pair {pair:?}"));
-                (resolve_obj(g, card), to)
-            });
-            let answer = if cmd == "atk" {
-                d.attack(pairs.map(|(a, s)| (a, PlayerId(parse_u8(s)))).collect())
-            } else {
-                d.block(pairs.map(|(b, a)| (b, resolve_obj(g, a))).collect())
-            };
-            g.reply(&d, answer);
+            let answer = declaration(g, &d, rest);
+            match cmd {
+                "refuse" => assert!(g.respond(d.player, d.id, answer).is_err(), "legal: {rest}"),
+                _ => g.reply(&d, answer),
+            }
         }
         "dmg_dist" => {
             let d = next_checked(g);

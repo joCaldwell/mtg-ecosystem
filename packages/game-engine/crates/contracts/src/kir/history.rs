@@ -619,12 +619,13 @@ impl HistoryQuery {
                     || !matches!(
                         self.player,
                         HistoryPlayer::Controller
+                            | HistoryPlayer::Any
                             | HistoryPlayer::CandidateController
                             | HistoryPlayer::BoundVar { .. }
                     )
                 {
                     return Err(error(
-                        "distinct participants require one player this turn or combat",
+                        "distinct participants require one player or any this turn or combat",
                     ));
                 }
             }
