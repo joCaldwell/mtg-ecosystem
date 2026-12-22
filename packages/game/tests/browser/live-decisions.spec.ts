@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; tappers?: boolean; short?: boolean; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -23,8 +23,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     : mode === 'discard' ? {...base,reason:{reason:'resolve_card_choice'},shape:{...pick,slots:[{...pick.slots[0]!,min:0}]},candidates:[{candidate:'object',object:hand[0]!.handle}]}
     : mode === 'payment' ? {...base,reason:{reason:'spend_mana',source:null},candidates:[],shape:{shape:'pay',cost:{generic:'9007199254740993',colored:['U']},pool:{unrestricted:{U:'1',C:'9007199254740993'}},step:{step:'spend',forced:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}}}}
     // A spell's mana payment on its produce step: two offered sources on hand objects.
-    : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), {candidate:'object',object:hand[2]!.handle}],
-      shape:{shape:'pay',anchor:options.declared ? {anchor:'declaration'} : {anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:[options.anyColor ? 'C' : 'G']},...options.anyColor && {any_mana:{owed:{generic:'1',colored:['W','C']},spend:'any_color'}},pool:{unrestricted:{}},step:{step:'produce',tap_payers:[{candidate:2,...options.creatures && {creature:'other'},pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,...options.creatures && {creature:candidate ? 'other' : 'own'},options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
+    : mode === 'produce' ? {...base,reason:{reason:'mana',source:null},candidates:[...hand.slice(0,2).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})), ...hand.slice(2,options.tappers ? 4 : 3).map(object=>({candidate:'object' as const,object:object.handle}))],
+      shape:{shape:'pay',anchor:options.declared ? {anchor:'declaration'} : {anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:[options.anyColor ? 'C' : 'G']},...options.anyColor && {any_mana:{owed:{generic:'1',colored:['W','C']},spend:'any_color'}},pool:{unrestricted:options.reserve ?? {}},step:{step:'produce',tap_payers:options.tappers ? [2,3].map(candidate=>({candidate,pays:[{via:'convoke' as const,symbol:{color:'G' as const}},{via:'convoke' as const,symbol:'generic' as const}]})) : [{candidate:2,...options.creatures && {creature:'other'},pays:[{via:'convoke',symbol:'generic'}]}],tapped:[],sources:[0,1].map(candidate=>({candidate,...options.creatures && {creature:candidate ? 'other' : 'own'},options:[{outputs:[[candidate ? 'G' : 'C']],reversible:true}]})),equivalent:!!options.equivalent}}}
     // Paying from a board: Plains ×5 (one tapped before), a dual and a Talisman stand-in.
     : mode === 'board' ? {...base,cancel:true,reason:{reason:'mana',source:null},candidates:hand.slice(1).map(object=>({candidate:'action' as const,action:{action:'activate_mana' as const,object:object.handle}})),
       shape:{shape:'pay',anchor:{anchor:'stack',stack:'synthetic-stack'},cost:{generic:'2',colored:['B']},pool:{unrestricted:options.reserve ?? {}},step:{step:'produce',tap_payers:[],tapped:[],sources:[0,1,2,3,4,5].map(candidate=>({candidate,
@@ -100,7 +100,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
   if (mode === 'trigger') read.state.observation.view.stack = [{ handle: 'synthetic-trigger', spell: null, controller: 1, cast_complete: true, targets: [], player_targets: options.aimed ? [0] : [],
     triggered: { handle: 'synthetic-trigger-t', oracle_id: hand[0]!.oracle_id, source: { announced: hand[0]!.handle, current: hand[0]!.handle }, ability: { origin: 'intrinsic', index: 0 } } }] as never;
   const name = mode === 'type' ? 'Creature type' : mode === 'search' ? 'Library' : mode === 'scry' ? 'Opt' : mode === 'put-back' ? 'Brainstorm' : 'Test';
-  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Put back' : mode === 'triggers' ? 'Stack' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : mode === 'sacrifice' ? 'Sacrifice' : 'Pay';
+  const submit = mode === 'attack' ? 'Attack' : mode === 'block' ? 'Block' : mode === 'search' ? 'Find' : mode === 'discard' ? 'Discard' : mode === 'put-back' ? 'Set order' : mode === 'triggers' ? 'Stack' : mode === 'inspected' ? 'Confirm' : mode === 'divide' ? 'Deal damage' : mode === 'sacrifice' ? 'Sacrifice' : 'Pay';
   const prompt = mode === 'type' ? 'Choose a creature type' : mode === 'search' ? 'Find up to 2 cards' : 'Choose';
   // The opening hand keeps core's own words, as core writes them after one mulligan.
   read.state.observation.decision_context = mode === 'opening' ? { ...read.state.observation.decision_context!, candidates: [{ text: 'Keep 7' }, { text: 'Mulligan −1' }] } : { name, prompt, submit,
@@ -135,7 +135,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     read.state.observation.view.players[0]!.hand_count = 0;
   }
   if (mode === 'produce' || mode === 'board') read.state.observation.view.stack = [{handle:'synthetic-stack',spell:catalog.definitions[0].oracle_id,controller:0,cast_complete:false,targets:[]}];
-  const taps = mode === 'produce' && !options.doubled ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
+  const taps = mode === 'produce' && !options.doubled && !options.tappers ? [{ candidate: 2, pay: { via: 'convoke', symbol: 'generic' } }] : [];
   const plan = { kind: 'plan', anchor: options.declared ? { anchor: 'declaration' } : { anchor: 'stack', stack: 'synthetic-stack' }, taps, activations: [
     { source: hand[1]!.handle, option: 0, output: 0 },
     { source: hand[0]!.handle, option: 0, output: 0, color: 'C' }] };
@@ -143,13 +143,19 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
     [token]: { ...plan, activations: [5, 1, 2].map((i, index) => ({ source: hand[i]!.handle, option: 0, output: index ? 0 : 1 })) },
   } : {};
   // Core's judgement of a staged plan as this host answers it: each mana pays
-  // the part it was picked for, else the first it can; the rest of the plan fills in.
+  // the part it was picked for, else the first it can; the rest of the plan fills in. Two picks for one symbol are no plan.
   type Part = 'generic' | { color: string };
   type Step = { source: string; option: number; output?: number | undefined; pays?: Part };
   type Reserve = { color: string; amount: string; pays: { part: Part } }[];
   const judge = (shape: Extract<Decision['shape'], { shape: 'pay' }>, staged: Step[], activations: Step[], reserve?: Reserve) => {
     if (shape.step.step !== 'produce') throw Error('fixture');
     const { generic, colored } = shape.any_mana?.owed ?? shape.cost;
+    const open: Part[] = [...colored.map(color => ({ color })), ...Array<Part>(Number(generic)).fill('generic')];
+    for (const part of [...staged.map(p => p.pays), ...(reserve ?? []).map(p => p.pays.part)]) {
+      const at = part ? open.findIndex(p => JSON.stringify(p) === JSON.stringify(part)) : 0;
+      if (at < 0) return undefined;
+      if (part) open.splice(at, 1);
+    }
     const sources = shape.step.sources.map(({ candidate, options }) => { const c = request.candidates[candidate]; return { source: c?.candidate === 'action' && c.action.action === 'activate_mana' ? c.action.object : '', options }; });
     const count = (steps: Step[], picks: Reserve, tapped: typeof taps) => {
       const rows: ({ color: string | null; amount: string; from: object } | null)[] = colored.map(() => null), units: typeof rows = [], left: typeof rows = [];
@@ -256,6 +262,17 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
+      const pay = command.command.answer.pay, shape = request.shape;
+      if (pay?.step === 'tap' && shape.shape === 'pay' && shape.step.step === 'produce') {
+        // Core reopens the symbols tapped for, and puts a tap that names none on the first it lists.
+        const due = [...shape.cost.colored, ...Array<string>(Number(shape.cost.generic) + shape.step.tapped.length).fill('generic')];
+        const tapped = pay.picks.map((p: { candidate: number; pay?: object }) => ({ pay: { via: 'convoke', symbol: { color: 'G' } }, ...p }));
+        for (const { pay: { symbol } } of tapped) due.splice(due.indexOf(symbol.color ?? symbol), 1);
+        request.shape = { ...shape, cost: { generic: String(due.filter(c => c === 'generic').length), colored: due.filter(c => c !== 'generic') as never }, step: { ...shape.step, tapped } };
+        consumed.add(command.command_id);
+        read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
+        if (read.state.status === 'available') read.state.observation.decision = Object.assign(request, { token: `synthetic-tap-${commands.length}` });
+      }
       if (options.late && commands.length === 1) await commit(command.command_id);
       await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return;
     }
@@ -435,6 +452,47 @@ test('Auto-pay for an attack cost shows a plan that taps creatures, one Undo tak
   await expect(pay).toBeEnabled();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments).toMatchObject([{ taps: [{ candidate: 2 }], plan: [1,0].map(i => ({ source: proof.names[i], option: 0, output: 0 })) }]);
+});
+test('an attack cost paid with a land and reserve mana sends both with Space', async ({ page }) => {
+  const proof = await host(page, 'produce', { declared: true, doubled: true, reserve: { R: '1' } });
+  await page.getByRole('button', { name: 'Red mana, 1 in reserve, pays generic' }).click();
+  await page.locator(`[data-play-id="${proof.names[1]}"]`).click();
+  await expect(page.getByRole('status').filter({ hasText: '1 generic left to pay' })).toBeAttached();
+  // Auto lays the last source, then pays the plan the table shows.
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeEnabled();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.payments).toMatchObject([{ plan: [1, 0].map(i => ({ source: proof.names[i] })), reserve: [{ color: 'R', amount: '1', pays: { use: 'part', part: 'generic' } }] }]);
+  expect(proof.commands).toEqual([]);
+});
+test('a creature tapped for the cost pays a symbol the mana picks leave and keeps it, and with none left does nothing', async ({ page }) => {
+  const proof = await host(page, 'produce', { tappers: true });
+  const card = (i: number) => page.locator(`[data-play-id="${proof.names[i]}"]`), paid = page.getByRole('status').filter({ hasText: /^Paid$/ }), owes = page.getByRole('status').filter({ hasText: '1 generic left to pay' });
+  const tap = (...candidates: number[]) => ({ answer: 'pay', pay: { step: 'tap', picks: candidates.map(candidate => ({ candidate, pay: { via: 'convoke', symbol: 'generic' } })) } });
+  let answer = () => {}; const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route('**/payment-advice', async route => { await held; await route.fallback(); });
+  // The tap waits for core to count the green source clicked just before it.
+  await card(1).click();
+  await card(2).click();
+  answer();
+  await expect.poll(() => proof.commands).toEqual([tap(2)]);
+  await expect(owes).toBeAttached();
+  await card(0).click();
+  await expect(paid).toBeAttached();
+  await card(3).click();
+  await page.keyboard.press('Control+z');
+  await expect(owes).toBeAttached();
+  await card(3).click();
+  await expect.poll(() => proof.commands).toEqual([tap(2), tap(2, 3)]);
+  await expect(paid).toBeAttached();
+  // Undo takes back the last pick, here a tap, and the other stays where it was.
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => proof.commands).toEqual([tap(2), tap(2, 3), tap(2)]);
+  await expect(owes).toBeAttached();
+  await card(0).click();
+  await expect(paid).toBeAttached();
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.payments).toMatchObject([{ plan: [{ source: proof.names[1], pays: { color: 'G' } }, { source: proof.names[0], pays: 'generic' }], reserve: [] }]);
 });
 test('an attack cost core proves unpayable says so', async ({ page }) => {
   await host(page, 'produce', { declared: true, short: true });
@@ -916,7 +974,7 @@ test('Scry 3: keys and a drag reorder and move cards, View table and back keep t
   await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
 });
 
-test('Brainstorm: row keys put two hand cards on top, in order, and Put back sends them', async ({ page }) => {
+test('Brainstorm: row keys put two hand cards on top, in order, and Set order sends them', async ({ page }) => {
   const proof = await host(page, 'put-back');
   const card = (i: number) => page.locator('[data-stage-card] [data-face]').nth(i);
   const order = () => page.locator('[data-stage-card]').evaluateAll((all) => all.map((e) => `${e.hasAttribute('data-lower') ? 'H' : 'T'}:${e.getAttribute('data-stage-card')}`));
@@ -926,7 +984,7 @@ test('Brainstorm: row keys put two hand cards on top, in order, and Put back sen
   await card(1).focus();
   await page.keyboard.press('t');
   await expect.poll(async () => (await order()).slice(0, 2)).toEqual([`T:${b}`, `T:${a}`]);
-  await page.getByRole('button', { name: 'Put back', exact: true }).click();
+  await page.getByRole('button', { name: 'Set order', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [1, 0] }]);
 });
 

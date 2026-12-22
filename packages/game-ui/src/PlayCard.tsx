@@ -261,7 +261,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A card holding an amount stands alone (candidateSplit).
   const amount = play.adapter.amount?.(card.id) ?? null;
   // The parts of a cost its copies pay, and those the host suggests, over the whole stack.
-  const staged = offers.flatMap((o, i) => o?.pays ? [{ id: ids[i]!, ...o, pays: o.pays }] : []);
+  // A copy that pays none yet still needs its way back out of a stack.
+  const staged = offers.flatMap((o, i) => o?.pays || (o?.pays === null && ids.length > 1) ? [{ ...o, id: ids[i]!, pays: o.pays }] : []);
   // Generic is one numeral however many copies it takes: two side by side would read as another number.
   const suggest = offers.flatMap((o) => o?.suggest ?? []).filter((s, i, all) => !/^\d+$/.test(s) || all.indexOf(s) === i);
   // What choosing it does, for assistive tech: the hover list is hidden from it.
@@ -541,7 +542,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {/* What it pays of a cost: in the middle, or on the top edge while the stack holds a free copy, clear of the next click. */}
     {staged.length > 0 && <span className={styles.used} data-free={staged.length < ids.length || undefined}>
       {staged.map(({ id, pays, locked, label }) => {
-        const mark = <>{locked && <PlayIcon name="lock" />}<PlayManaSymbol symbol={pays} /></>;
+        const mark = <>{locked && <PlayIcon name="lock" />}{pays ? <PlayManaSymbol symbol={pays} /> : <PlayIcon name="close" />}</>;
         // A card alone is its own way back; in a stack each copy's symbol is.
         return ids.length === 1 ? <span key={id}>{mark}</span>
           : <button type="button" key={id} aria-label={label} title={label} onClick={() => play.adapter.choose?.(id)}>{mark}</button>;
