@@ -45,9 +45,14 @@ export interface Printings {
   readonly tokens: TokenPrintings;
 }
 
-/** An emblem by the card that made it, or its own name (CR 114). */
-export const emblemMaker = (emblem: NonNullable<View['emblems']>[number], printed: Printings): string | undefined =>
-  emblem.name ?? (emblem.creator ? printed.cards.get(emblem.creator) : undefined)?.faces[0]?.name;
+/** An emblem by the card that made it, on the face that says so, or its own
+ * name (CR 114). */
+export function emblemMaker(emblem: NonNullable<View['emblems']>[number], printed: Printings): string | undefined {
+  const faces = (emblem.creator ? printed.cards.get(emblem.creator) : undefined)?.faces;
+  // Core writes the loyalty cost before the line with its own minus.
+  const line = (emblem.abilities[0] ?? '').replace(/^\S+: /, '');
+  return emblem.name ?? (faces?.find((f) => f.oracle_text?.includes(line)) ?? faces?.[0])?.name;
+}
 
 /** An emblem's trigger, as the stack and the list of passes name it: by the
  * emblem that has the ability, never by its text. */

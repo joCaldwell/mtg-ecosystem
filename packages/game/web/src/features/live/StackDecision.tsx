@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { CenterStage, type LibraryRow, type PlayCard, type PlayStackOrder, type PlayStage } from '@multiverse/game-ui';
-import { triggerName, unnumbered, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { CenterStage, type LibraryRow, type PlayCard, type PlayFace, type PlayStackOrder, type PlayStage } from '@multiverse/game-ui';
+import { triggerNames, unnumbered, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import type { PilotNamed } from '../../decisions/payment.ts';
 import { artOf, decisionImage, type PrintedSource } from '../../presentation/live-printings.ts';
 
 /** The order's one row: the first card resolves first. */
@@ -44,7 +45,7 @@ export interface StackDecision {
  * table. The table, set aside by View table or Esc, keeps the draft. The
  * answer is the caller's: it maps the shown order, and a chosen card takes
  * its options. */
-export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, effectOracle, player, title, source, onTake }: {
+export function useStackDecision({ identity, current, ordering, choosing, replacing, outcomes, picks, stack, cardAt, printed, passedSource, effectOracle, player, title, source, onTake }: {
   /** The decision's identity: a new one drops the order and shows the stage. */
   readonly identity: string;
   readonly current: boolean;
@@ -61,6 +62,8 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   readonly stack: readonly PlayCard[];
   readonly cardAt: (id: string) => PlayCard | undefined;
   readonly printed: ReadonlyMap<string, PrintedSource>;
+  /** The face of a trigger's source that has left, or of an emblem. */
+  readonly passedSource?: ((named: PilotNamed) => PlayFace | null) | undefined;
   /** The card an ongoing effect came from. */
   readonly effectOracle: (effect: string) => string | undefined;
   /** The viewer's name, as a trigger's controller. */
@@ -74,10 +77,12 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const [split, setSplit] = useState<{ readonly identity: string; readonly piles: ReadonlySet<number> } | null>(null);
   const [away, setAway] = useState<string | null>(null);
   const shown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : ordering.options.map((option) => option.index) : null;
+  // Only an emblem's trigger has no source object (CR 114.4).
+  const names = triggerNames(ordering?.options ?? [], (option, text) => passedSource?.(option.object ? { oracle_id: option.oracle } : { emblem: text })?.name);
   const orderCards = ordering && shown ? shown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
     const from = option.object ? cardAt(option.object) : undefined, card = option.oracle ? printed.get(option.oracle) : undefined, image = decisionImage(from, card);
     const text = option.detail || option.label;
-    return { id: `order:${option.index}`, face: { name: triggerName(option, card?.name), image, art: artOf(image), typeLine: 'Triggered ability', text },
+    return { id: `order:${option.index}`, face: { name: names.get(option.index)!.name, image, art: artOf(image), typeLine: 'Triggered ability', text },
       onStack: { ability: true, tone: 0, controller: player, source: option.object, lines: [text] } };
   })) : null;
   // On the stage a mass return's many alike triggers are one pile, moved together.
@@ -94,7 +99,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const piles = new Map(ordering && shown ? pilesOf(shown, ordering.options, apart).entries.map((pile) => [`order:${pile[0]}`, pile]) : []);
   const stageCard = (id: string): PlayCard => {
     const card = orderCards!.find((c) => c.id === id)!, pile = piles.get(id);
-    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: unnumbered({ ...ordering!.options.find((option) => option.index === pile[0])!, label: card.face.name }) } } : card;
+    return pile && pile.length > 1 ? { ...card, face: { ...card.face, name: names.get(pile[0]!)!.alike } } : card;
   };
   // Every candidate a stack object, or a replacement's source on the table;
   // open until a single pick is made.
