@@ -4301,6 +4301,21 @@
       ],
       "type": "string"
     },
+    "CreaturePayer": {
+      "description": "A payer that is a creature, a land creature too. Automatic payments spare\ncreatures while anything else pays, and `Other` ones the longest.",
+      "oneOf": [
+        {
+          "const": "own",
+          "description": "It has a mana ability of its own, usable now or not: one of its\ncopiable values, or a basic land type's (CR 305.6).",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Any other creature: only a grant or a tap payment lets it pay.",
+          "type": "string"
+        }
+      ]
+    },
     "CreatureType": {
       "description": "A validated choice from CR 205.3m, serialized by its printed name.",
       "type": "string"
@@ -6011,6 +6026,16 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "creature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreaturePayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "options": {
           "items": {
@@ -10047,6 +10072,16 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "creature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CreaturePayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "pays": {
           "items": {

@@ -23,7 +23,7 @@ impl RulesTxn {
 
     /// The printed mana abilities that still function (CR 113.10, 305.7).
     #[inline]
-    pub(super) fn printed_mana_abilities(
+    pub(in crate::engine) fn printed_mana_abilities(
         &self,
         object: ObjectId,
     ) -> Result<&[ManaAbility], String> {
