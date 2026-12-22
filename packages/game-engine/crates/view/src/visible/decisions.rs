@@ -235,6 +235,10 @@ pub struct DecisionContext {
     pub slots: Vec<SlotLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<OrderDirection>,
+    /// CR 401.7: the place from the top of the library where the first card
+    /// in the order goes; absent when it is the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submit: Option<String>,
     /// Label of the checked answer with every selection empty, distinct from Decline.
