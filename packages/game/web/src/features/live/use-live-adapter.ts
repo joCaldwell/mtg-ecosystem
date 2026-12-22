@@ -1,8 +1,8 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import type { PlayAdapter, PlayCard, PlayMenuItem, PlayMenuTarget, PlayPlace } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
-import { cardOffers, idlePicks, pileTablePicks, playOffers, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
-import { dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
+import { cardOffers, idlePicks, pileTablePicks, playOffers, shortCasts, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -60,6 +60,7 @@ export function useLiveAdapter({
   const dropOn = (place: PlayPlace): string | null | undefined =>
     place.card ?? (place.zone === 'battlefield' ? (place.seat ? undefined : null) : place.zone.startsWith('seat:') ? place.zone : undefined);
   const dropPairs = (ids: readonly string[], handle: string | null) => declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, handle) : null;
+  const going = (ids: readonly string[], handle: string | null) => handle && declaring && asked ? dropped(asked, declaring, state.picks, ids, handle) : ids;
   const setPairs = (picks: TableDraft | null) => { if (picks) draftStep({ picks, armed: null }); };
   // A hand card dropped on your board plays it when core offers exactly one
   // way to; otherwise its menu opens there with every offer. Dropped on the
@@ -122,7 +123,7 @@ export function useLiveAdapter({
           // One candidate may fill several slots.
           const same = all.filter((other) => other.index === option.index);
           const picked = same.some((other) => state.picks[other.slot]?.includes(other.index));
-          return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : {}),
+          return { id: `offer:${option.index}`, label: option.label, ...(picked ? { detail: 'Chosen' } : shortCasts(asked).includes(option.index) ? { detail: 'Not enough mana' } : {}),
             ...(option.detail ? { title: option.detail } : {}), disabled: !takes(same), onSelect: () => take(same) };
         }), ...autopilot.verdict && onRulesChange ? muteItems(here, autopilot.pilotStatus?.abilities ?? [], rules.mutes,
           (key) => printed.get(key.oracle)?.name ?? sourceName(cardAt(id)?.face.name) ?? 'Ability', (mutes) => onRulesChange({ ...rules, mutes })) : []];
@@ -158,7 +159,7 @@ export function useLiveAdapter({
       if (place.zone === 'hand') return ids.length > 0 && ids.every((id) => handIds.includes(id));
       if (handDrop(ids, place)) return true;
       const handle = dropOn(place);
-      return handle !== undefined && dropPairs(ids, handle) !== null;
+      return handle !== undefined && dropPairs(going(ids, handle), handle) !== null;
     },
     move: (ids, place): PlayMenuTarget | void => {
       if (handDrop(ids, place)) {
@@ -169,10 +170,10 @@ export function useLiveAdapter({
       }
       const handle = dropOn(place);
       if (handle !== undefined) {
-        // A stack of several that may attack there asks how many.
-        const ready = attacking && handle && place.stack ? ids.filter((id) => dropPairs([id], handle) !== null) : [];
-        if (ready.length > 1) { form.setSplitting({ ids: ready, at: handle!, identity }); return; }
-        setPairs(dropPairs(ids, handle));
+        // A stack asks how many when several of it may attack there together.
+        const ready = going(ids, handle);
+        if (attacking && handle && place.stack && ready.length > 1) { form.setSplitting({ ids: ready, at: handle, identity }); return; }
+        setPairs(dropPairs(ready, handle));
         return;
       }
       if (place.zone !== 'hand' || !ids.every((id) => handIds.includes(id))) return;
@@ -222,7 +223,7 @@ export function useLiveAdapter({
       const action = verbs.length === 1 && actions.length === 1 ? actions[0] : undefined;
       return { label: places.length ? `${verb} ${places.join(', ')}` : verb, picked, ...(action ? { short: action } : {}),
         ...(count > 1 ? { count } : {}), ...(payment.payment && pick.single ? { grouped: true } : {}), ...(quiet || !picked && idle?.has(id) ? { quiet: true } : {}),
-        ...(offers.length ? { offers: offers.map(({ label, mana }) => ({ label, quiet: mana })) } : {}) };
+        ...(offers.length ? { offers } : {}) };
     },
     door: (id, half) => doorOption(id, half)?.label ?? null,
     openDoor: (id, half) => { const option = doorOption(id, half); if (option) take([option]); },

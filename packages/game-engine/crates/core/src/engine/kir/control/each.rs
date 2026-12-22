@@ -284,6 +284,10 @@ fn begin_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<
     advance(txn, task, node)
 }
 fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<(), String> {
+    // CR 608.2d, 704.3: state-based actions after a departure can change the
+    // offer an answer was accepted for, so ask again.
+    let pending = txn.state.rules.pending.as_ref();
+    let stale = pending.is_some_and(|input| txn.validate_pending(input).is_err());
     let input = txn.rules_mut().pending.take();
     let Stage::Ask(AskKind::Each {
         decider,
@@ -295,6 +299,10 @@ fn answer_each_choice(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result
     };
     if decider.is_some_and(|player| !txn.is_live(player)) {
         return txn.return_kernel(task.resume);
+    }
+    if stale {
+        txn.install_kernel(task);
+        return Ok(());
     }
     let member = *remaining.first().ok_or("missing member")?;
     let each = each_node(node)?;

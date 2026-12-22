@@ -3,7 +3,7 @@ import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayT
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -378,7 +378,7 @@ export function useDecisionRow({
     const focused = focusId ? offered(focusId) : null;
     const picked = (option: TableOption) => state.picks[option.slot]?.includes(option.index) ?? false;
     const short = asked.mana_hint?.kind === 'cost_outcomes' ? asked.mana_hint.short : [];
-    const quiet = asked.mana_hint?.kind === 'short_casts' ? asked.mana_hint.candidates : [];
+    const quiet = shortCasts(asked);
     const unpayable = short.length > 0 && pick.options.every((option) => option.index === pick.pass || short.includes(option.index));
     const button = (option: TableOption): RowAction => {
       const at = pick.ordered ? state.picks[0]?.indexOf(option.index) ?? -1 : -1;

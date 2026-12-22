@@ -258,6 +258,12 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
     if object_choice && (!unchanged || original.id != pending.decision_id) {
         return Err("resolution object choice offer changed".into());
     }
+    // CR 608.2d, 800.4a: a type's slot can go while every pick stays offered.
+    let each_choice =
+        matches!(&txn.state.rules.frame, Frame::Kernel { task } if task.has_each_choice());
+    if each_choice && (!unchanged || current.reason != original.reason) {
+        return Err("choice for each player offer changed".into());
+    }
     if !unchanged
         && matches!(
             &txn.state.rules.frame,

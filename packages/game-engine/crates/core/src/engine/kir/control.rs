@@ -839,6 +839,9 @@ impl Task {
     pub(in crate::engine) fn has_public_object_choice(&self) -> bool {
         self.object_pick().is_some()
     }
+    pub(in crate::engine) fn has_each_choice(&self) -> bool {
+        matches!(self.stage, Stage::Ask(AskKind::Each { .. }))
+    }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
     }

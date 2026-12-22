@@ -186,9 +186,12 @@ export function onTableHandles(pick: TablePick, aliases: ReadonlyMap<string, str
 /** One action a card offers, as its hover list shows it. */
 export interface CardOffer {
   readonly label: string;
-  /** Activating a mana ability: listed last, quieter. */
-  readonly mana: boolean;
+  /** A mana ability, listed last, or one core says the player can't pay for now. */
+  readonly quiet: boolean;
 }
+
+/** The candidates core says the player lacks the mana for: legal, marked as such wherever they are offered. */
+export const shortCasts = (request: Decision): readonly number[] => request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
 
 /** During priority, a mana ability or a cast short on mana stays clickable
  * without a glow. Any other action keeps the card lit. Mana abilities come
@@ -198,17 +201,17 @@ export function cardOffers(request: Decision, options: readonly TableOption[]): 
     const c = request.candidates[option.index];
     return c?.candidate === 'action' ? c.action.action : null;
   };
-  const seen = new Set<number>();
+  const seen = new Set<number>(), short = shortCasts(request);
   const offers = options.flatMap((option) => {
     const kind = action(option);
     if (kind === null || seen.has(option.index)) return [];
     seen.add(option.index);
-    return [{ label: option.label, mana: kind === 'activate_mana' }];
+    const mana = kind === 'activate_mana', unpaid = short.includes(option.index);
+    return [{ mana, offer: { label: unpaid ? `${option.label}: not enough mana` : option.label, quiet: mana || unpaid } }];
   });
-  const short = request.mana_hint?.kind === 'short_casts' ? request.mana_hint.candidates : [];
   return { quiet: request.reason.reason === 'priority' && options.length > 0 &&
       options.every(option => action(option) === 'activate_mana' || short.includes(option.index)),
-    offers: [...offers.filter((offer) => !offer.mana), ...offers.filter((offer) => offer.mana)] };
+    offers: [false, true].flatMap((last) => offers.flatMap(({ mana, offer }) => mana === last ? [offer] : [])) };
 }
 
 /** The offered cards that picking would leave as they are, such as an untapped
