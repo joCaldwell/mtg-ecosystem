@@ -2,7 +2,7 @@ import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame,
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { openGame } from "../../../shared/open-game.ts";
+import { opened, openGame, starting } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
@@ -25,8 +25,6 @@ function savedStatus(game: GameRecord): string {
   }
   return "";
 }
-/** Never held by its server yet, which is still making room for it: the site keeps trying, so it is opening, not paused. */
-const starting = (game: GameRecord) => game.state === "paused" && game.pause === "native_unavailable" && game.absent_since != null && game.catalog_sha256 === undefined;
 /** Seat requests refused while the site calls the game live, one a status read, before the page says so. */
 const REFUSALS = 12;
 /** The table bar's word for a game that is not live. */
@@ -56,7 +54,7 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
       result => {
         if (!active) return;
         if (result.game) {
-          if (result.admission.state === "supported" && result.admission.launch_ready && result.game.state === "active") {
+          if (opened(result)) {
             latest.current.host.navigateGame(result.game.id, result.opening, result.game);
           } else {
             latest.current.onConflict();

@@ -263,6 +263,8 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   // A stack dropped where one may attack in all sends that one; with no such limit it may all go.
   const oneAttacks = { ...atk, shape: { ...atk.shape, limits: [{ most: 1, wants: 0 }] } } as Decision;
   assert.deepEqual([oneAttacks, atk].map((asked) => dropped(asked, atkPair, [], ['h-a', 'h-b'], 'seat:1')), [['h-a'], ['h-a', 'h-b']]);
+  // Another already declared there gives way, as to a single creature.
+  assert.deepEqual(dropped(lim, limPair, limDraft, limPair.slots.map((slot) => slot.subject.handle!), 'h-a'), [limPair.slots[1]!.subject.handle]);
   assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 });
 

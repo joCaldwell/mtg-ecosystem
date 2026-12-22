@@ -1,7 +1,7 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { fromTop } from './library-words.ts';
 import { drew, END_WORDS, ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
-import { cast } from './live-log-stack.ts';
+import { cast, copying } from './live-log-stack.ts';
 import { cardPart, isType, seatOwns, seatWords, type Card, type Did, type LogPart, type VisibleObject } from './log-lines.ts';
 import type { View } from './live-printings.ts';
 
@@ -288,9 +288,8 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     for (let e = movedFrom.get(handle), hops = 0; e && hops < events.length; e = e.successor ? movedFrom.get(e.successor) : undefined, hops++) last = e;
     return last && !(last.successor && shown.has(last.successor)) ? last : undefined;
   };
-  // CR 707.5: a permanent that enters as a copy reads by its own card, then what it copied. One an effect made a copy since has a line for that.
-  const entering = (to: VisibleObject): LogPart[] => (to.copied_oracle_id && to.oracle_id && !to.token && !to.face_down && !events.some((e) => e.kind === 'became_copy' && e.object === to.handle)
-    ? [{ oracle_id: to.oracle_id }, ' as a copy of ', { oracle_id: to.copied_oracle_id }] : [{ object: to }]);
+  // One that enters as a copy reads by its own card, then what it copied.
+  const entering = (to: VisibleObject): LogPart[] => { const copy = copying(to, events); return copy.length ? [{ oracle_id: to.oracle_id! }, ...copy] : [{ object: to }]; };
   const tokens: VisibleObject[] = [];
   const milled = new Set(events.flatMap((e) => (e.kind === 'keyword_action' && e.action.keyword === 'mill' ? e.objects : [])));
   /** A line its card leads ("Bears died"). */

@@ -60,6 +60,7 @@ export function useLiveAdapter({
   const dropOn = (place: PlayPlace): string | null | undefined =>
     place.card ?? (place.zone === 'battlefield' ? (place.seat ? undefined : null) : place.zone.startsWith('seat:') ? place.zone : undefined);
   const dropPairs = (ids: readonly string[], handle: string | null) => declaring && asked ? dropTablePairs(asked, declaring, state.picks, ids, handle) : null;
+  const going = (ids: readonly string[], handle: string | null) => handle && declaring && asked ? dropped(asked, declaring, state.picks, ids, handle) : ids;
   const setPairs = (picks: TableDraft | null) => { if (picks) draftStep({ picks, armed: null }); };
   // A hand card dropped on your board plays it when core offers exactly one
   // way to; otherwise its menu opens there with every offer. Dropped on the
@@ -156,7 +157,7 @@ export function useLiveAdapter({
       if (place.zone === 'hand') return ids.length > 0 && ids.every((id) => handIds.includes(id));
       if (handDrop(ids, place)) return true;
       const handle = dropOn(place);
-      return handle !== undefined && dropPairs(ids, handle) !== null;
+      return handle !== undefined && dropPairs(going(ids, handle), handle) !== null;
     },
     move: (ids, place): PlayMenuTarget | void => {
       if (handDrop(ids, place)) {
@@ -168,9 +169,9 @@ export function useLiveAdapter({
       const handle = dropOn(place);
       if (handle !== undefined) {
         // A stack asks how many when several of it may attack there together.
-        const ready = attacking && handle && place.stack ? dropped(asked!, attacking, state.picks, ids, handle) : [];
-        if (ready.length > 1) { form.setSplitting({ ids: ready, at: handle!, identity }); return; }
-        setPairs(dropPairs(ids, handle));
+        const ready = going(ids, handle);
+        if (attacking && handle && place.stack && ready.length > 1) { form.setSplitting({ ids: ready, at: handle, identity }); return; }
+        setPairs(dropPairs(ready, handle));
         return;
       }
       if (place.zone !== 'hand' || !ids.every((id) => handIds.includes(id))) return;

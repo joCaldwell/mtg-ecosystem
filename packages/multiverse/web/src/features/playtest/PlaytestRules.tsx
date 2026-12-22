@@ -5,7 +5,7 @@ import { useGameServers } from "../../api/useGameServers.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../ui/index.ts";
-import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
+import { admissionMessage, OpenGame, opened, openGame } from "../play/index.ts";
 import { commanderless, faceDownSaid, fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { ByOwner } from "./ByOwner.tsx";
@@ -163,11 +163,11 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
     setLaunching(true);
     setProblem(null);
     try {
-      const { admission, game, opening } = await api.launchBoard(board, modes, s.deck_id, request.current, server);
+      const result = await api.launchBoard(board, modes, s.deck_id, request.current, server), { admission, game } = result, started = opened(result);
       if (!mounted.current) return;
       // The rules game opens with the hand in the order it has here.
       const hand = ownedIds(view, "hand", 0).map((id) => s.cards[f.objects[id]!.oracle_id]!.name);
-      if (game?.state === "active" && admission.state === "supported" && admission.launch_ready) return gameBrowserHost.navigateGame(game.id, opening, game, hand);
+      if (started) return gameBrowserHost.navigateGame(started.id, result.opening, started, hand);
       request.current = null;
       check.answer(check.key, admission);
       if (game) games.reload();
