@@ -156,6 +156,10 @@ pub struct EffectOrigin {
     /// CR 113.7a, 712.15: the program key of the stack item that created the
     /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,
+    /// CR 113.7a, 608.2h: the values the source was last known by, only when
+    /// another card, `source_key`, lent it the ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_key: Option<copiable_identity::ValuesKey>,
     /// CR 113.7a, 603.7: the face whose program created the effect, when it
     /// is neither the grantor's nor `source_key` (a follow-up a granted
     /// ability created).

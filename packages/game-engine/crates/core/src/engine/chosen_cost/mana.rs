@@ -211,6 +211,8 @@ pub(super) struct BoardProduction<'a> {
     pub reads: BoardReads,
     /// CR 605.1b: each permanent's trigger that adds mana to a tap for mana.
     pub triggers: Vec<(&'a Object, &'a TriggeredAbility)>,
+    /// Each permanent whose static may hold its controller's mana back.
+    pub holding: Vec<&'a Object>,
     /// CR 615.5: replaced damage can put counters on a permanent.
     pub places_counters: bool,
 }
@@ -228,7 +230,7 @@ pub(super) fn board_interference(
 ) -> Result<Option<BoardProduction<'_>>, String> {
     use crate::engine::ResolvedChange;
     use crate::query::production::{
-        Holder, damage_moves_counters, mana_reads_pt, static_interference,
+        Holder, damage_moves_counters, holds_mana_back, mana_reads_pt, static_interference,
     };
     use effects::ResolvedEffectKind;
     use mtg_contracts::{
@@ -352,6 +354,7 @@ pub(super) fn board_interference(
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
     let mut triggers = vec![];
+    let mut holding = vec![];
     for (object, definition, abilities) in battlefield {
         let held = triggers.len();
         triggers.extend(
@@ -363,6 +366,9 @@ pub(super) fn board_interference(
             || txn
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
+                    if !proof && holds_mana_back(effect, board.reads_pt) {
+                        holding.push(object);
+                    }
                     // Every source may be a producer in the unbounded ceiling.
                     static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
                         .unwrap_or(true)
@@ -394,6 +400,7 @@ pub(super) fn board_interference(
         (!(proof && reads_battlefield && changes_counted_facts)).then_some(BoardProduction {
             reads: board,
             triggers,
+            holding,
             places_counters,
         }),
     )

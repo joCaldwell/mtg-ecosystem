@@ -509,6 +509,13 @@ impl<'d> CopiableValues<'d, '_> {
             .ok_or_else(|| "face-down characteristics have no values key".into())
     }
 
+    /// The key that names these values: a merged permanent is its topmost
+    /// component (CR 731.2a), and face-down ones have none (CR 708.2).
+    pub(crate) fn naming_key(&self) -> Option<ValuesKey> {
+        let top = |card| ValuesKey::printed(card, CardFace::Front);
+        self.key.or_else(|| self.card.map(top))
+    }
+
     /// The values of the face that is up.
     pub(crate) fn current(&self) -> Result<&'d Definition, String> {
         match self.lock {
@@ -1220,9 +1227,9 @@ fn token_creator_oracle_id<'t>(
                         let loaded = board.and_then(|board| board.token(token.source.card));
                         return Ok(loaded.and_then(|loaded| loaded.maker.clone()));
                     };
-                    // CR 113.10a: a granted ability's key is its grantor's or
-                    // holder's, whose printed programs do not hold the granted
-                    // recipe; only the printing program names a creator.
+                    // CR 113.10a: a granted ability's key is its grantor's,
+                    // whose programs include the ones it grants; a program
+                    // that does not hold the recipe names no creator.
                     if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
                         tokens::matches_origin_recipe(program, origin, &recipe)
                     })? {
