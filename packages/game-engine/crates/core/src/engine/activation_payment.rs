@@ -898,11 +898,11 @@ fn stack_activation_payment(
     let terms = txn.locked_activation_terms(stack)?;
     let player = stack.controller;
     let source = stack.source_id()?;
-    if stack.id != cast.stack_id || stack.paid.is_some() || cast.origin.is_spell() {
+    if stack.id != cast.stack_id || stack.payment.paid.is_some() || cast.origin.is_spell() {
         return Err("activation payment binding invariant".into());
     }
     txn.validate_cost_lock(stack)?;
-    let announcement = stack.counter_removal.as_ref();
+    let announcement = stack.declaration.counter_removal.as_ref();
     if terms.chosen_counter_removal().is_some() != announcement.is_some()
         || announcement.is_some_and(|removal| removal.paid.is_some())
     {
@@ -918,7 +918,7 @@ fn stack_activation_payment(
         return Ok(None);
     };
     let cost = txn.mana_due(stack, cast)?;
-    let life = payments::phyrexian_life(&stack.hybrid_colors);
+    let life = payments::phyrexian_life(&stack.declaration.hybrid);
     if !txn.can_pay_life(player, &life)?
         || !txn.can_pay_announced(stack, &cost)?
         || txn
@@ -1093,10 +1093,10 @@ fn complete_stack_payment(
             .stack
             .last_mut()
             .ok_or("missing paid invocation")?;
-        entry.convoked_by = convoked_by;
-        entry.paid_costs = (!receipt.is_empty()).then(|| Box::new(receipt));
+        entry.declaration.convoked_by = convoked_by;
+        entry.payment.receipt = (!receipt.is_empty()).then(|| Box::new(receipt));
     }
-    if let Some(removal) = &stack.counter_removal
+    if let Some(removal) = &stack.declaration.counter_removal
         && removal.count > Quantity::zero()
     {
         let cost = txn
@@ -1113,7 +1113,7 @@ fn complete_stack_payment(
         txn.rules_mut()
             .stack
             .last_mut()
-            .and_then(|entry| entry.counter_removal.as_mut())
+            .and_then(|entry| entry.declaration.counter_removal.as_mut())
             .ok_or("missing counter removal announcement")?
             .paid = Some(fact.clone());
     }
@@ -1148,12 +1148,14 @@ fn complete_stack_payment(
         .stack
         .last_mut()
         .ok_or("missing paid invocation")?
-        .paid = Some(stack.total_cost.clone());
+        .payment
+        .paid = Some(stack.payment.total.clone());
     let bound = chosen_cost::payment_reads(txn, txn.top()?)?;
     txn.rules_mut()
         .stack
         .last_mut()
         .ok_or("missing paid invocation")?
+        .declaration
         .bound = bound.map(|reads| Box::new(publish::StackBound::Payment(*reads)));
     match stack.kind {
         StackKind::Activated { ability, .. } => {

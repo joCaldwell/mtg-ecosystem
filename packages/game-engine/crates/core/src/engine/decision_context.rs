@@ -992,7 +992,7 @@ pub(super) fn announced_costs(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<Vec<VisibleChosenCost>>, String> {
-    let Some(selected) = &entry.selected_additional_costs else {
+    let Some(selected) = &entry.declaration.options else {
         return Ok(None);
     };
     if txn.is_face_down(entry.source_id()?) {
@@ -1004,11 +1004,12 @@ pub(super) fn announced_costs(
     let declarations = txn.optional_cost_declarations(entry)?;
     selected
         .iter()
-        .map(|selected| {
+        .flat_map(|row| std::iter::repeat_n(row, row.times as usize))
+        .map(|row| {
             declarations
                 .iter()
                 .copied()
-                .find(|(key, _)| key == selected)
+                .find(|(key, _)| row.option.is(*key))
                 .and_then(cost_label)
                 .ok_or_else(|| "missing announced cost label".to_string())
         })
@@ -1072,7 +1073,7 @@ fn zone_cast_offer(
     let offer = casting::cast_offer_route(txn, viewer, id.card, face, grant, None).ok()?;
     // No selected X or hybrid payments are available at priority. The
     // ordinary quote may still return a total with these parts left out.
-    let mana = offer.quote.ok().filter(|cost| {
+    let mana = offer.quote.as_ref().ok().cloned().filter(|cost| {
         txn.proposal_definition(ObjectId { face, ..id }, false)
             .is_ok_and(|d| {
                 !d.cost_announces_x()
@@ -1094,10 +1095,10 @@ fn zone_cast_offer(
         });
     }
     Some(ZoneCastOffer {
-        keyword: wording::cast_route(offer.route)
+        keyword: wording::cast_route(&offer)
             .map(|word| keyword_text(txn, viewer, word, card, face == CardFace::Back)),
         mana,
-        terms: wording::offered_terms(offer.route, &offer.terms),
+        terms: wording::offered_terms(&offer),
         permission_oracle_id: casting::permission_oracle_id(txn, offer.permission.as_ref(), None),
     })
 }

@@ -77,7 +77,7 @@ fn fixed_count_target_filtered_farewell_and_x_modal_spells() {
     cast_modes(&mut g, &[0b001, 0b010, 0b100], 0b010);
     exec(&mut g, "req; chk reason=Targets; restore; chk offer_objs=4");
     assert!(
-        g.top().unwrap().mode_mask == Some(0b010)
+        g.top().unwrap().declaration.modes == Some(0b010)
             && g.observe_seat(1).view.stack.last().unwrap().mode_mask == Some(0b010)
     );
     exec(&mut g, "t 4; pay 1..=3; settle; chk zone 4=G1");

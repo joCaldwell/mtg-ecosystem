@@ -893,16 +893,17 @@ fn present_targets<'a>(
 
 fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
     let completed = txn.top()?;
-    if completed.id != entry.id || !completed.kind.is_spell() || completed.paid.is_none() {
+    if completed.id != entry.id || !completed.kind.is_spell() || completed.payment.paid.is_none() {
         return Err("cast occurrence requires a completed paid spell".into());
     }
+    let from = entry.cast_facts()?.from;
     let witness = TriggerEventWitness::SpellCast {
         cast: Box::new(CastOccurrence {
-            x: entry.x.clone(),
+            x: entry.declaration.x.clone(),
             stack_id: entry.id,
             caster: entry.controller,
-            cast_from: entry.cast_from,
-            priority_paid_exile: entry.cast_from == Zone::Exile,
+            cast_from: from,
+            priority_paid_exile: from == Zone::Exile,
             spell: txn.object_before(entry.source_id()?)?,
             announcement: None,
             targets: RulesTxn::targeted_permanents(entry).into_iter().collect(),
@@ -935,12 +936,12 @@ fn collect_cast_triggers(txn: &mut RulesTxn, entry: &StackInstance) -> Result<()
 
 fn collect_copy_triggers(txn: &mut RulesTxn, copy: StackId) -> Result<(), String> {
     let entry = txn.top()?;
-    if entry.id != copy || !entry.kind.is_spell() || entry.paid.is_some() {
+    if entry.id != copy || !entry.kind.is_spell() || entry.payment.paid.is_some() {
         return Err("copy occurrence requires an unpaid spell copy".into());
     }
     let witness = TriggerEventWitness::SpellCopied {
         copy: Box::new(CopyOccurrence {
-            x: entry.x.clone(),
+            x: entry.declaration.x.clone(),
             stack_id: entry.id,
             copier: entry.controller,
             spell: txn.object_before(entry.source_id()?)?,
@@ -961,15 +962,13 @@ fn collect_activation_triggers(
     player: PlayerId,
 ) -> Result<(), String> {
     let entry = txn.entry(activation)?;
+    let source = (entry.source_facts.clone()).ok_or("missing activation source facts")?;
     let witness = TriggerEventWitness::AbilityActivated {
         activation: Box::new(ActivationOccurrence {
             stack_id: activation,
             player,
-            source: entry
-                .source_facts
-                .clone()
-                .ok_or("missing activation source facts")?,
-            from: entry.cast_from,
+            from: source.zone,
+            source,
         }),
     };
     txn.collect_trigger_witness(

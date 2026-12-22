@@ -345,7 +345,8 @@ fn chosen_paid_objects<'e>(
     };
     let reserved = entry.copy_of.is_none() && txn.chosen_tap_reservation(entry);
     Ok(entry
-        .chosen_payment
+        .declaration
+        .paid
         .get(usize::from(reserved)..)
         .map(|paid| (cost.action, paid)))
 }
@@ -466,7 +467,7 @@ fn locked_activation_chosen(
     entry: &StackInstance,
 ) -> Result<Option<ChosenObjectCost>, String> {
     match txn.stack_cost_terms(entry).and_then(ActivationCost::chosen) {
-        Some(cost) => cost.locked(entry.x.as_ref()),
+        Some(cost) => cost.locked(entry.declaration.x.as_ref()),
         None => Ok(None),
     }
 }
@@ -483,31 +484,27 @@ fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTer
     let mut terms = vec![];
     let definition = txn.stack_definition(entry)?;
     for term in definition.required_terms() {
-        terms.extend(term.locked(entry.x.as_ref())?.filter(
+        terms.extend(term.locked(entry.declaration.x.as_ref())?.filter(
             |term| !matches!(term, CostTerm::PayLife { amount } if *amount == Quantity::zero()),
         ));
     }
     let is_copy = txn.is_spell_copy(entry);
-    if !is_copy && let Some(selected) = &entry.selected_additional_costs {
+    if !is_copy && let Some(selected) = &entry.declaration.options {
         for (key, cost) in txn.optional_cost_declarations(entry)? {
-            let times = selected.iter().filter(|chosen| **chosen == key).count();
-            if times == 0 {
+            let Some(row) = selected.iter().find(|row| row.option.is(key)) else {
                 continue;
-            }
+            };
             // CR 601.2f, 702.157a: each announced payment is owed in full.
-            let times = u32::try_from(times).map_err(|_| "optional cost payments")?;
             for term in cost.fixed_terms() {
-                terms.push(term.times(times).ok_or("optional cost payments")?);
+                terms.push(term.times(row.times).ok_or("optional cost payments")?);
             }
         }
     }
-    if let (Some(modal), Some(mask)) = (&definition.modal_spell, entry.mode_mask) {
+    if let (Some(modal), Some(mask)) = (&definition.modal_spell, entry.declaration.modes) {
         terms.extend(modal.selected_cost_terms(mask, is_copy)?);
     }
-    if matches!(entry.cast_from, Zone::Graveyard { .. }) && !is_copy {
-        terms.extend_from_slice(
-            &txn.graveyard_route_terms(definition, entry.play_permission.as_ref()),
-        );
+    if matches!(entry.cast_zone(), Some(Zone::Graveyard { .. })) {
+        terms.extend_from_slice(&txn.graveyard_route_terms(definition, entry.permission()));
     }
     Ok(terms)
 }
@@ -1051,7 +1048,8 @@ fn record_chosen_payment(
         .stack
         .last_mut()
         .ok_or("missing chosen-cost activation")?
-        .chosen_payment = paid;
+        .declaration
+        .paid = paid;
     // The reveal must already be recorded for visible_to. Reserve in
     // public order so an unordered cost cannot disclose selection order.
     for object in actuals::unordered_visibility_order(txn, visible.into_iter())? {
@@ -1071,7 +1069,8 @@ fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
     let rules = &txn.state.rules;
     rules.stack.iter().chain(rules.detached.values()).any(|e| {
         !txn.is_spell_copy(e)
-            && e.chosen_payment
+            && e.declaration
+                .paid
                 .iter()
                 .any(|p| p.before.object == object && p.outcome == CostOutcome::Revealed)
     })
@@ -1085,9 +1084,9 @@ fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidO
         return None;
     }
     let paid = if entry.copy_of.is_none() && txn.chosen_tap_reservation(entry) {
-        entry.chosen_payment.get(1..)?
+        entry.declaration.paid.get(1..)?
     } else {
-        &entry.chosen_payment
+        &entry.declaration.paid
     };
     match paid {
         [object] => Some(object),
@@ -1105,7 +1104,8 @@ fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObjec
         Some(c) if c.minimum_power.is_some() && entry.kind.activated().is_some() => {
             let reserved = entry.copy_of.is_none() && txn.chosen_tap_reservation(entry);
             Ok(entry
-                .chosen_payment
+                .declaration
+                .paid
                 .get(usize::from(reserved)..)
                 .ok_or("missing reserved tap")?
                 .to_vec())
@@ -1115,8 +1115,11 @@ fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObjec
     }
 }
 fn paid_cost_amount(txn: &RulesTxn, entry: &StackInstance) -> Result<Quantity, String> {
-    match (&entry.counter_removal, txn.paid_cost_object(entry)) {
-        (Some(removal), _) if entry.paid.is_some() => Ok(removal.count.clone()),
+    match (
+        &entry.declaration.counter_removal,
+        txn.paid_cost_object(entry),
+    ) {
+        (Some(removal), _) if entry.payment.paid.is_some() => Ok(removal.count.clone()),
         (None, Some(_)) => Ok(Quantity::from(1)),
         _ => Err("invocation has no single paid cost amount".into()),
     }
@@ -1163,14 +1166,14 @@ fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
         .stack
         .iter()
         .chain(rules.detached.values())
-        .any(|e| e.chosen_payment.iter().any(matches))
+        .any(|e| e.declaration.paid.iter().any(matches))
     {
         let rules = txn.rules_mut();
         for receipt in rules
             .stack
             .iter_mut()
             .chain(rules.cold.detached.values_mut())
-            .flat_map(|e| &mut e.chosen_payment)
+            .flat_map(|e| &mut e.declaration.paid)
         {
             if receipt.before.object == object
                 && let CostOutcome::Tapped { later_untapped, .. } = &mut receipt.outcome
@@ -1230,13 +1233,13 @@ fn validate_chosen_cost_frame(
     Ok(())
 }
 fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    let paid = &entry.chosen_payment;
+    let paid = &entry.declaration.paid;
     // CR 707.10. Only an ability copy stores its original controller in
     // copy_of. A spell copy carries the payer in its paid object facts.
     let spell_copy = txn.is_spell_copy(entry);
     let copy = spell_copy || entry.copy_of.is_some();
     // An unpaid entry may not have announced its X yet.
-    let cost = if entry.paid.is_some() || copy {
+    let cost = if entry.payment.paid.is_some() || copy {
         txn.paid_object_cost(entry)?
     } else {
         None
@@ -1540,7 +1543,7 @@ pub(super) fn payment_reads(
 ) -> Result<Option<Box<publish::PaymentReads>>, String> {
     use mtg_contracts::kir::{Context, CostRead, cost_reads};
     use publish::{AmountRead, PaymentReads};
-    if entry.counter_removal.is_some() && entry.paid.is_some() {
+    if entry.declaration.counter_removal.is_some() && entry.payment.paid.is_some() {
         let read = cost_reads(txn.program_for(entry)?, Context::Activated, true)
             .map_err(|e| e.to_string())?;
         if matches!(read, Some(CostRead::Amount)) {
@@ -1554,7 +1557,7 @@ pub(super) fn payment_reads(
             ));
         }
     }
-    if entry.chosen_payment.is_empty() {
+    if entry.declaration.paid.is_empty() {
         return Ok(None);
     }
     let Some(paid) = paid_object(txn, entry) else {

@@ -863,7 +863,7 @@ fn payment_decision(
         Frame::Mana { cast } | Frame::SpendMana { cast } if cast.origin.is_spell() => {
             let entry = txn.top()?;
             let owed = txn.mana_owed(entry, cast)?;
-            txn.permission_spend(entry.play_permission.as_ref())
+            txn.permission_spend(entry.permission())
                 .filter(|_| owed != cost)
                 .map(|spend| AnyMana { owed, spend })
         }

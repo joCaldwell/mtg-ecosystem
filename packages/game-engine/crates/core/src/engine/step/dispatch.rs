@@ -107,7 +107,8 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .stack
                 .last_mut()
                 .ok_or("missing hybrid spell")?
-                .hybrid_colors = colors;
+                .declaration
+                .hybrid = colors;
             txn.continue_announcement(cast)?;
         }
         Frame::AnnounceX { cast } => txn.bind_x(cast)?,
@@ -224,7 +225,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .collect::<Result<Vec<_>, _>>()?;
             let top = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
             top.targets.extend(objects);
-            top.target_players.extend(pick_players);
+            top.declaration.target_players.extend(pick_players);
             if top.announced_targets.is_empty() {
                 top.announced_targets = announced;
             } else {
@@ -333,7 +334,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 // independently. An instruction that needs its illegal target
                 // is skipped; any other still executes, and its own actions
                 // on that target do nothing.
-                if stack.mode_mask.is_some()
+                if stack.declaration.modes.is_some()
                     && program.targets.len() > 1
                     && program.target_group().is_none()
                 {

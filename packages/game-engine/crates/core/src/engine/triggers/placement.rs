@@ -795,19 +795,18 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 };
                 let placed =
                     StackInstance::ability(stack_id, trigger.controller, trigger.source, kind);
-                txn.rules_mut().stack.push(StackInstance {
+                let mut placed = StackInstance {
                     death_controller: trigger.death_controller,
-                    bound,
-                    cast_from: trigger
-                        .source_facts
-                        .as_ref()
-                        .map_or(Zone::Stack, |f| f.zone),
                     source_facts: trigger.source_facts,
                     source_key: trigger.source_key,
                     source_transforms,
-                    paid: (!targeted).then_some(zero_mana_cost()),
                     ..placed
-                });
+                };
+                placed.declaration.bound = bound;
+                if targeted {
+                    placed.payment = cast::Payment::owed(zero_mana_cost());
+                }
+                txn.rules_mut().stack.push(placed);
                 placement.changed |= placement.cleanup;
                 if let Some(events) = &mut txn.table_events {
                     events.push(publish::table_events::Beat::Push(stack_id));
@@ -914,7 +913,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 return Err("targeted trigger kind invariant".into());
             };
             top.player_targets = players;
-            top.paid = Some(top.total_cost.clone());
+            top.payment.paid = Some(top.payment.total.clone());
             let controller = top.controller;
             txn.record_event(Event::TriggerPlaced {
                 trigger_id,

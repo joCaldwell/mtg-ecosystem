@@ -10,7 +10,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
 ) -> Result<Option<VisiblePaidCosts<O>>, String> {
     // CR 707.10: a copy keeps the creatures that convoked the original, but
     // nothing was paid for it.
-    if entry.paid.is_none()
+    if entry.payment.paid.is_none()
         || entry.copy_of.is_some()
         || txn.is_spell_copy(entry)
         || matches!(entry.kind, StackKind::Triggered { .. })
@@ -26,9 +26,10 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         handle: handle(&row.handles),
         name: row.name.clone(),
     };
-    let receipt = entry.paid_costs.as_deref();
+    let receipt = entry.payment.receipt.as_deref();
     let terms = payment_receipt::locked_terms(txn, entry)?;
     let mut objects: Vec<_> = entry
+        .declaration
         .convoked_by
         .iter()
         .map(|row| permanent(PaidAction::Convoke, row))
@@ -71,6 +72,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
             // CR 107.1c: the announced count, owned by the announcement.
             (CostTerm::RemoveSourceCounters { cost }, None) if cost.amount.fixed().is_none() => {
                 entry
+                    .declaration
                     .counter_removal
                     .as_ref()
                     .filter(|removal| removal.count > Quantity::zero())

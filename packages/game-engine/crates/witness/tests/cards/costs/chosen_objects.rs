@@ -78,7 +78,7 @@ fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() 
             "recover; pickc 3,2; req; chk reason=0:Priority; chk hand 0=1; chk zone 2=G0; chk zone 3=G0",
         );
         let swap = |s: &mut serde_json::Value| {
-            s["stack"][0]["chosen_payment"]
+            s["stack"][0]["declaration"]["paid"]
                 .as_array_mut()
                 .unwrap()
                 .swap(0, 1)

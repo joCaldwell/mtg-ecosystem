@@ -158,7 +158,7 @@ fn equip_qualifiers_and_undaunted_cost_reduction() {
                     "cast 0; req"
                 },
             );
-            assert_eq!(g.top().unwrap().total_cost, quote);
+            assert_eq!(g.top().unwrap().payment.total, quote);
             exec(
                 &mut g,
                 &format!(

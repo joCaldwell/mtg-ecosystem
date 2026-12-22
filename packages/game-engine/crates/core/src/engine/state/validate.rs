@@ -707,11 +707,13 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             ) || (matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
                 Frame::Finished { .. } | Frame::Fault { .. }
-            ) && stack.paid.is_none()
+            ) && stack.payment.paid.is_none()
                 && !txn.is_spell_copy(stack)));
         // CR 601.2c, 601.2f, 602.2b: targets are bound before the cost
         // locks, so a locked entry keeps them even when the game ends unpaid.
-        if (!incomplete_top || stack.cost_lock.is_some() || !stack.target_players.is_empty())
+        if (!incomplete_top
+            || stack.payment.lock.is_some()
+            || !stack.declaration.target_players.is_empty())
             && !txn.announced_target_count_valid(program, stack)?
         {
             return Err("snapshot announced target invariant".into());
@@ -779,21 +781,20 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::Payment { cast, .. } => {
             let top = txn.top()?;
-            let prior_top = match top.cast_from {
-                Zone::Library { owner } if cast.origin.is_spell() && cast.pile_slot == Some(0) => {
+            let prior_top = match top.cast_zone() {
+                Some(Zone::Library { owner }) if cast.pile_slot == Some(0) => {
                     Some((owner, cast.original_object))
                 }
                 _ => None,
             };
-            let pile = match top.cast_from {
-                Zone::Graveyard { owner } => Some((owner, txn.graveyard(owner).len())),
-                Zone::Library { owner } => Some((
+            let pile = match top.cast_zone() {
+                Some(Zone::Graveyard { owner }) => Some((owner, txn.graveyard(owner).len())),
+                Some(Zone::Library { owner }) => Some((
                     owner,
                     s.rules.libraries.get(&owner).map_or(0, |pile| pile.len()),
                 )),
                 _ => None,
-            }
-            .filter(|_| cast.origin.is_spell());
+            };
             let valid_pile_slot = match pile {
                 Some((owner, len)) => {
                     s.rules
@@ -820,14 +821,13 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 } else {
                     cast.original_object != top.source_id()?
                 }
-                || top.paid.is_some()
+                || top.payment.paid.is_some()
                 || !cast_from::valid(txn, cast, top)?
                 || (cast.revealed_hand_consumed
-                    && !(cast.origin.is_spell()
-                        && top.cast_from
-                            == (Zone::Hand {
-                                owner: s.rules.cards[&top.source_id()?.card].owner,
-                            })))
+                    && top.cast_zone()
+                        != Some(Zone::Hand {
+                            owner: s.rules.cards[&top.source_id()?.card].owner,
+                        }))
             {
                 return Err("snapshot casting frame invariant".into());
             }
@@ -927,7 +927,7 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
             if matches!(stage, Frame::Payment { order: None, .. })
                 && cast.spending.is_some()
                 && (cast.origin.is_spell()
-                    || top.total_cost != zero_mana_cost()
+                    || top.payment.total != zero_mana_cost()
                     || txn.locked_activation_chosen(top)?.is_some())
             {
                 return Err("snapshot payment lacks its bound order".into());

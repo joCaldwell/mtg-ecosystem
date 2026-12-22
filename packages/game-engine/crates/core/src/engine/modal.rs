@@ -12,7 +12,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use chosen_cost::{ChosenFunding, FundingVerdict};
-use costs::SpellCostChoices;
 use mtg_contracts::{ChosenObjectCost, ModalSpell};
 
 /// The announced mode indexes in printed order and each mode's printed line.
@@ -26,7 +25,7 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
-        selected: &[CastOptionKey],
+        selected: &[ChosenOption],
         entry: Option<&StackInstance>,
     ) -> Result<bool, String> {
         modal_has_selection(self, modal, player, source, source_object, selected, entry)
@@ -120,7 +119,7 @@ fn modal_allows_optional_cost(
         return Ok(true);
     };
     let source = txn.targeting_characteristics(entry)?;
-    let evidence = mode_condition(txn, modal, entry.controller, &[key])?;
+    let evidence = mode_condition(txn, modal, entry.controller, &[ChosenOption::printed(key)])?;
     legal_selections(
         txn,
         modal,
@@ -142,7 +141,7 @@ fn modal_has_selection(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
-    selected: &[CastOptionKey],
+    selected: &[ChosenOption],
     entry: Option<&StackInstance>,
 ) -> Result<bool, String> {
     let evidence = mode_condition(txn, modal, player, selected)?;
@@ -201,7 +200,7 @@ fn mode_condition(
     txn: &RulesTxn,
     modal: &ModalSpell,
     player: PlayerId,
-    selected: &[CastOptionKey],
+    selected: &[ChosenOption],
 ) -> Result<Option<ConditionEvidence>, String> {
     modal
         .conditional_count
@@ -212,7 +211,7 @@ fn mode_condition(
             }
             mtg_contracts::ModalCountCondition::ChosenOption { chosen_options } => {
                 Ok(ConditionEvidence {
-                    passed: selected.iter().any(|key| chosen_options.contains(key)),
+                    passed: selected.iter().any(|row| row.option.is_any(chosen_options)),
                     observed: vec![],
                 })
             }
@@ -255,7 +254,7 @@ fn mode_payment_objects(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<(ChosenObjectCost, Vec<ObjectId>)>, String> {
-    payment_objects_for_mode(txn, entry, entry.mode_mask)
+    payment_objects_for_mode(txn, entry, entry.declaration.modes)
 }
 
 fn payment_objects_for_mode(
@@ -307,24 +306,17 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     let source = entry.source_id()?;
     // CR 601.2c, 601.2f: a reduction counting targets not yet announced
     // leaves this quote a bound, not the cost; the payment window checks.
-    if txn.cost_reduced_by_targets(source, entry.controller, entry.cast_from)? {
+    let cast = entry.cast_facts()?;
+    if txn.cost_reduced_by_targets(source, entry.controller, cast.from)? {
         return Ok(true);
     }
-    let lock = txn.cost_lock_inputs(source, entry.controller, entry.cast_from, 0, &[], None)?;
-    let mana = txn.construct_spell_cost(
-        source,
-        entry.cast_from,
-        None,
-        SpellCostChoices {
-            mode_mask: Some(mask),
-            cost: entry.play_cost.clone(),
-            permission: entry.play_permission.clone(),
-            ..SpellCostChoices::default()
-        },
-        None,
-        &lock,
-    )?;
-    let spend = txn.permission_spend(entry.play_permission.as_ref());
+    let lock = txn.cost_lock_inputs(source, entry.controller, cast.from, 0, &[], None)?;
+    let declared = cast::Declaration {
+        modes: Some(mask),
+        ..Default::default()
+    };
+    let mana = txn.construct_spell_cost(source, cast, &declared, &lock)?;
+    let spend = txn.permission_spend(entry.permission());
     txn.chosen_cost_funding(
         &mtg_contracts::mana_spend::payable(&mana, spend),
         ChosenFunding {
@@ -403,7 +395,7 @@ fn modal_declaration<'txn>(
     })
 }
 fn unbound_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    Ok(entry.mode_mask.is_none() && txn.modal_declaration(entry)?.is_some())
+    Ok(entry.declaration.modes.is_none() && txn.modal_declaration(entry)?.is_some())
 }
 struct ModeOffer {
     evidence: Option<ConditionEvidence>,
@@ -417,12 +409,7 @@ fn mode_offer(
 ) -> Result<ModeOffer, String> {
     let source = txn.targeting_characteristics(entry)?;
     let choices = modal.announced_choices();
-    let evidence = mode_condition(
-        txn,
-        modal,
-        entry.controller,
-        entry.selected_additional_costs.as_deref().unwrap_or(&[]),
-    )?;
+    let evidence = mode_condition(txn, modal, entry.controller, entry.declaration.chosen())?;
     let mut legal = BTreeMap::new();
     for key in legal_selections(
         txn,
@@ -533,7 +520,7 @@ fn announced_modes(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<AnnouncedModes>, String> {
-    let Some(key) = entry.mode_mask else {
+    let Some(key) = entry.declaration.modes else {
         return Ok(None);
     };
     let modal = txn
@@ -572,7 +559,7 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String>
     } else {
         return Err("missing mode answer".into());
     };
-    if entry.id != stack_id || entry.mode_mask.is_some() || entry.mode_condition.is_some() {
+    if entry.id != stack_id || entry.declaration.modes.is_some() || entry.mode_condition.is_some() {
         return Err("modal announcement binding invariant".into());
     }
     let entry = txn
@@ -580,7 +567,7 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<(), String>
         .stack
         .last_mut()
         .ok_or("missing modal occurrence")?;
-    entry.mode_mask = Some(mask);
+    entry.declaration.modes = Some(mask);
     entry.mode_condition = evidence;
     Ok(())
 }
@@ -605,7 +592,7 @@ fn bind_trigger_modes(
     stack_id: StackId,
 ) -> Result<(), String> {
     txn.bind_mode_answer(stack_id)?;
-    if txn.top()?.mode_mask == Some(0) {
+    if txn.top()?.declaration.modes == Some(0) {
         return txn.reject_trigger_placement(
             placement,
             stack_id,
@@ -623,7 +610,7 @@ fn bind_trigger_modes(
     let StackKind::Triggered { trigger_id, .. } = top.kind else {
         return Err("modal trigger kind invariant".into());
     };
-    top.paid = Some(top.total_cost.clone());
+    top.payment.paid = Some(top.payment.total.clone());
     let player = top.controller;
     txn.record_event(Event::TriggerPlaced {
         trigger_id,
@@ -634,7 +621,7 @@ fn bind_trigger_modes(
     Ok(())
 }
 fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    if matches!(entry.kind, StackKind::Triggered { .. }) && entry.mode_mask == Some(0) {
+    if matches!(entry.kind, StackKind::Triggered { .. }) && entry.declaration.modes == Some(0) {
         return Err("zero-mode trigger remained on the stack".into());
     }
     let modal = txn.modal_declaration(entry)?;
@@ -664,14 +651,14 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
         };
     // A spell or activation locks its cost after its modes.
     let stopped = matches!(frame, Frame::Finished { .. } | Frame::Fault { .. })
-        && entry.paid.is_none()
-        && entry.cost_lock.is_none();
+        && entry.payment.paid.is_none()
+        && entry.payment.lock.is_none();
     let announcing = matches!(frame, Frame::ChooseModes { cast } if cast.stack_id == entry.id);
     // A placed trigger's bound selection is still in its placement frame
     // only while that selection's target is chosen.
     let placing = matches!(frame, Frame::TriggerTargets { stack_id, .. } if *stack_id == entry.id);
     if placing
-        && let (Some(modal), Some(mask)) = (modal, entry.mode_mask)
+        && let (Some(modal), Some(mask)) = (modal, entry.declaration.modes)
         && modal
             .selections
             .get(&mask)
@@ -679,14 +666,14 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
     {
         return Err("modal trigger placement binding invariant".into());
     }
-    match (modal, entry.mode_mask) {
+    match (modal, entry.declaration.modes) {
         (None, None) if !announcing => {}
         (Some(_), None) if choosing || stopped => {}
         (Some(modal), Some(mask)) if modal.selections.contains_key(&mask) && !announcing => {}
         _ => return Err("modal announcement binding invariant".into()),
     }
     let conditional = modal
-        .zip(entry.mode_mask)
+        .zip(entry.declaration.modes)
         .and_then(|(modal, mask)| {
             modal
                 .conditional_count
@@ -706,7 +693,8 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
             }
             let mtg_contracts::ModalCountCondition::Board(condition) = &range.condition else {
                 let selected = entry
-                    .selected_additional_costs
+                    .declaration
+                    .options
                     .as_ref()
                     .ok_or("missing optional cost announcement before modes")?;
                 return if mode_condition(txn, modal, entry.controller, selected)?.as_ref()

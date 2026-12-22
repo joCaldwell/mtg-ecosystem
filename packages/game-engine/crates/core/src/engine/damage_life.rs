@@ -471,7 +471,7 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             .unwrap_or_else(|| costs::CostLock::activation(vec![]));
         lock.set_life(txn.locked_activation_life(entry)?);
         let total = costs::locked_activation_total(
-            activated.announced_cost(&entry.hybrid_colors, entry.x.as_ref()),
+            activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
             Some(&lock),
         )?;
         let top = txn
@@ -479,15 +479,15 @@ fn continue_activation_after_targets(txn: &mut RulesTxn, mut cast: Casting) -> R
             .stack
             .last_mut()
             .ok_or("missing activation")?;
-        top.total_cost = total;
-        top.cost_lock = Some(lock);
+        top.payment.total = total;
+        top.payment.lock = Some(lock);
     }
     let entry = txn.top()?;
     let terms = txn
         .stack_cost_terms(entry)
         .ok_or("missing activation terms")?;
     // CR 601.2g: only a locked cost requiring mana opens a mana window.
-    if entry.total_cost != zero_mana_cost() {
+    if entry.payment.total != zero_mana_cost() {
         txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
     } else {
         cast.spending = Some(BTreeMap::new());

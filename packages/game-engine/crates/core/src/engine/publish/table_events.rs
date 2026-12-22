@@ -498,7 +498,11 @@ impl TableEvents {
                                     let id = binding.participant.object;
                                     let row =
                                         before.entry(binding.origin.stack).ok().and_then(|entry| {
-                                            entry.convoked_by.iter().find(|row| row.object == id)
+                                            entry
+                                                .declaration
+                                                .convoked_by
+                                                .iter()
+                                                .find(|row| row.object == id)
                                         });
                                     (Some(id), row.map(|row| Box::new(row.handles.clone())))
                                 }

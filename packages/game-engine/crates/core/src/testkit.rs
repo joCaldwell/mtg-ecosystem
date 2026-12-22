@@ -3,7 +3,6 @@
 //! production crates never do (`scripts/engine-structure-check.py`). It exposes
 //! the engine namespace that in-source tests previously saw through
 //! `use super::*`, so scenario and witness binaries build outside `--lib`.
-pub use crate::engine::costs::total_cost;
 pub use crate::engine::events::{FactKey, independent_footprints};
 pub use crate::engine::history_query::HistoryContext;
 pub use crate::engine::layers::types::{apply_type_change, change_takes_effect};
@@ -819,15 +818,9 @@ impl GameTestkit for Game {
     }
 
     fn casting_cost(&self, card: CardId, caster: PlayerId, from: Zone) -> Result<ManaCost, String> {
-        RulesTxn::casting_cost(
-            self,
-            self.object_id(card).ok_or("missing spell object")?,
-            caster,
-            from,
-            None,
-            &mtg_contracts::kir::PlayCost::Printed,
-            None,
-        )
+        let source = self.object_id(card).ok_or("missing spell object")?;
+        let (effect, declared) = (Default::default(), Default::default());
+        Ok(costs::price_cast(self, source, caster, from, None, &effect, &declared)?.1)
     }
     fn check_history_capacity(&mut self) -> Result<(), String> {
         Ok(RulesTxn::check_history_capacity(self)?)

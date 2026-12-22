@@ -451,21 +451,20 @@ fn move_candidates(
             }
             // CR 702.88a, 707.10: only a card cast from its controller's hand
             // rebounds; a copy was never cast.
-            if entry.cast_from
-                == (Zone::Hand {
+            if entry.cast_zone()
+                == Some(Zone::Hand {
                     owner: entry.controller,
                 })
-                && !txn.is_spell_copy(entry)
                 && txn.stack_definition(entry)?.rebound.is_some()
             {
                 add(MoveRule::Rebound { stack: entry.id }, Zone::Exile);
             }
-            if entry.paid.is_some()
+            if entry.payment.paid.is_some()
                 && !txn.is_spell_copy(entry)
-                && let Some(paid) = &entry.selected_additional_costs
+                && let Some(paid) = &entry.declaration.options
                 && let definition = txn.stack_definition(entry)?
-                && paid.iter().any(|key| {
-                    (definition.cast_option(*key))
+                && paid.iter().any(|row| {
+                    (row.option.resolve(definition))
                         .is_some_and(|option| option.then == Some(CastDeparture::OwnerHand))
                 })
             {

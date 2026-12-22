@@ -170,7 +170,7 @@ pub struct CompletedSpell {
 pub struct CompletionCosts {
     pub oracle_id: String,
     pub face: CardFace,
-    pub selected: Vec<CastOptionKey>,
+    pub selected: Vec<ChosenOption>,
 }
 
 /// CR 400.7d, 607.2i, 707.2: read the actual incarnation's receipt
@@ -233,7 +233,7 @@ pub(super) fn payments(
     if costs.oracle_id != owner.oracle_id || costs.face != face {
         return Ok(Quantity::zero());
     }
-    times_paid(&costs.selected, options)
+    Ok(times_paid(&costs.selected, options))
 }
 
 /// CR 702.56a, 608.2h: how often the witnessed cast paid the cost, read from
@@ -244,18 +244,14 @@ pub(super) fn cast_payments(
     options: &[CastOptionKey],
 ) -> Result<Quantity, String> {
     let cast = txn.state.rules.history.cast(cast);
-    times_paid(&cast.ok_or("missing witnessed cast")?.paid_costs, options)
+    let cast = cast.ok_or("missing witnessed cast")?;
+    Ok(times_paid(&cast.paid_costs, options))
 }
 
 /// CR 601.2b, 702.33c-d: how often `paid` names any of `options`.
-pub(super) fn times_paid(
-    paid: &[CastOptionKey],
-    options: &[CastOptionKey],
-) -> Result<Quantity, String> {
-    let n = paid.iter().filter(|key| options.contains(key)).count();
-    Ok(Quantity::from(
-        i64::try_from(n).map_err(|_| "payment count exceeds selection limit")?,
-    ))
+pub(super) fn times_paid(paid: &[ChosenOption], options: &[CastOptionKey]) -> Quantity {
+    let asked = paid.iter().filter(|row| row.option.is_any(options));
+    Quantity::from(asked.map(|row| i64::from(row.times)).sum::<i64>())
 }
 
 impl CompletedSpell {
@@ -268,13 +264,15 @@ impl CompletedSpell {
         let (definition, face) = completion_owner(txn, source, facts.face_down.is_some())?;
         Ok(Self {
             stack_id: entry.id,
-            x: entry.x.clone().unwrap_or_default(),
+            x: entry.declaration.x.clone().unwrap_or_default(),
             costs: CompletionCosts {
                 oracle_id: definition.oracle_id.clone(),
                 face,
                 selected: paid_options(txn, entry),
             },
-            convoked_by: entry.convoked_by.iter().map(|row| row.object).collect(),
+            convoked_by: (entry.declaration.convoked_by.iter())
+                .map(|row| row.object)
+                .collect(),
         })
     }
 }
@@ -339,7 +337,7 @@ pub struct HistoryCastFacts {
     pub mana_value: Quantity,
     pub spent: BTreeMap<Color, Quantity>,
     /// Options of the cast face ([`paid_options`]).
-    pub paid_costs: Vec<CastOptionKey>,
+    pub paid_costs: Vec<ChosenOption>,
     /// The canonical announcement owned by a pending or resolving cast trigger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub announcement_sha256: Option<String>,
@@ -878,15 +876,15 @@ fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), St
     };
     let face = root.face(costs.face).ok_or_else(invalid)?;
     // CR 702.138b: a cast also records the option that opened its zone, once.
-    let (opened, declared): (Vec<_>, Vec<_>) = (costs.selected.iter().copied())
-        .partition(|key| (face.cast_option(*key)).is_some_and(|option| !option.opens.is_empty()));
+    let (opened, declared): (Vec<_>, Vec<_>) = (costs.selected.iter().cloned())
+        .partition(|row| (row.option.resolve(face)).is_some_and(|option| !option.opens.is_empty()));
     optional_costs::validate_cost_selections(
         face.keyed_cast_options()
             .filter(|(_, option)| option.optional() || option.alternative()),
         &declared,
     )
     .map_err(|_| invalid())?;
-    if opened.len() > 1 {
+    if opened.len() > 1 || opened.iter().any(|row| row.times != 1) {
         return Err(invalid());
     }
     Ok(())
@@ -1409,14 +1407,14 @@ fn validate_stack_cast_history(txn: &RulesTxn, entry: &StackInstance) -> Result<
         return Ok(());
     }
     let cast = txn.state.rules.history.cast(entry.id);
-    let valid = if entry.paid.is_none() || txn.is_spell_copy(entry) {
+    let valid = if entry.payment.paid.is_none() || txn.is_spell_copy(entry) {
         cast.is_none()
     } else {
         cast.is_some_and(|cast| {
             entry.source.is_some()
                 && entry.source == cast.spell.object
                 && entry.controller == cast.spell.controller
-                && entry.cast_from == cast.from
+                && entry.cast_zone() == Some(cast.from)
                 && paid_options(txn, entry) == cast.paid_costs
                 && txn
                     .stack_mana_value(entry)
@@ -1488,20 +1486,19 @@ fn record_cast_history(
 }
 /// CR 702.33d, 702.138b: the options announced for the spell, then its own
 /// option that opened the zone it was cast from.
-pub(super) fn paid_options(txn: &RulesTxn, entry: &StackInstance) -> Vec<CastOptionKey> {
-    let mut paid = entry.selected_additional_costs.clone().unwrap_or_default();
-    if entry.kind.is_spell()
-        && !txn.is_spell_copy(entry)
+pub(super) fn paid_options(txn: &RulesTxn, entry: &StackInstance) -> Vec<ChosenOption> {
+    let mut paid = entry.declaration.chosen().to_vec();
+    if let Some(cast) = &entry.cast
         && let (Ok(source), Ok(definition)) = (entry.source_id(), txn.stack_definition(entry))
         && let Ok(Some((key, _))) = costs::opening_option(
             txn,
             source.card,
             definition,
-            entry.cast_from,
-            entry.play_permission.as_ref(),
+            cast.from,
+            cast.permission.as_ref(),
         )
     {
-        paid.push(key);
+        paid.push(ChosenOption::printed(key));
     }
     paid
 }
@@ -1509,7 +1506,7 @@ pub(super) fn paid_options(txn: &RulesTxn, entry: &StackInstance) -> Vec<CastOpt
 /// keyword names options of another spell, read from the face it was cast as.
 fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Result<bool, String> {
     match asked {
-        PaidOptions::Own(keys) => Ok(cast.paid_costs.iter().any(|key| keys.contains(key))),
+        PaidOptions::Own(keys) => Ok(cast.paid_costs.iter().any(|row| row.option.is_any(keys))),
         PaidOptions::Keyword(_) if cast.paid_costs.is_empty() => Ok(false),
         PaidOptions::Keyword(keyword) => {
             let spell = cast.spell.object.ok_or("paid option of an unnamed spell")?;
@@ -1518,7 +1515,7 @@ fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Re
             let card = txn.physical_definition(spell.card)?;
             let face = card.face(spell.face).ok_or("missing cast face")?;
             Ok((cast.paid_costs.iter())
-                .filter_map(|key| face.cast_option(*key))
+                .filter_map(|row| row.option.resolve(face))
                 .any(|option| option.keyword == Some(*keyword)))
         }
     }
@@ -1533,7 +1530,7 @@ fn history_cast_facts(
         spell: Box::new(HistoryAppearance::from(
             &txn.object_before(entry.source_id()?)?,
         )),
-        from: entry.cast_from,
+        from: entry.cast_facts()?.from,
         step: txn.state.rules.turn.step,
         active: txn.state.rules.turn_owner,
         mana_value: if completed {
@@ -1608,8 +1605,8 @@ fn read_history(
         if let Some(entry) = context.cast.and_then(|id| txn.entry(id).ok())
             && txn.is_spell_copy(entry)
         {
-            let paid = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
-            return Ok(i64::from(paid.iter().any(|key| options.contains(key))).into());
+            let paid = times_paid(entry.declaration.chosen(), options);
+            return Ok(i64::from(paid > Quantity::zero()).into());
         }
     }
 

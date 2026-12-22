@@ -43,7 +43,9 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     rej_cast(&mut mid, 0);
 
     announce(&mut g, 0);
-    assert!(g.state.rules.stack[0].paid.is_none() && g.state.rules.players[0].mana.is_empty());
+    assert!(
+        g.state.rules.stack[0].payment.paid.is_none() && g.state.rules.players[0].mana.is_empty()
+    );
     let empty_m =
         matches!(&g.state.rules.frame, Frame::Mana { cast } if cast.mana_activations.is_empty());
     assert!(empty_m);
@@ -95,8 +97,8 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     );
     assert!(m3.state.rules.frame == frame && m3.state.rules.priority == prio);
     assert_eq!(
-        m3.top().unwrap().paid.as_ref(),
-        Some(&m3.top().unwrap().total_cost)
+        m3.top().unwrap().payment.paid.as_ref(),
+        Some(&m3.top().unwrap().payment.total)
     );
     assert_eq!(m3.mana(p(0), U), Some(q(0)));
     let (st, tr) = (m3.state.clone(), m3.trace.clone());
@@ -109,11 +111,15 @@ fn casting_mana_stages_rejections_forgeries_and_m3_foundation_contracts() {
     let adv = g.advance(Budget::new(1));
     let spend_q =
         matches!(adv, Advance::AwaitingDecision(d) if matches!(d.reason, Reason::SpendMana { .. }));
-    assert!(spend_q && g.state.rules.stack[0].paid.is_none() && g.mana(p(0), U) == Some(q(1)));
+    assert!(
+        spend_q && g.state.rules.stack[0].payment.paid.is_none() && g.mana(p(0), U) == Some(q(1))
+    );
     ans(&mut g, Some(0), spend_pay([(U, q(1))].into()));
     let d = g.req();
     assert!(
-        d.player == p(0) && d.reason == Reason::Priority && g.state.rules.stack[0].paid.is_some()
+        d.player == p(0)
+            && d.reason == Reason::Priority
+            && g.state.rules.stack[0].payment.paid.is_some()
     );
     assert!(g.state.rules.objects[&sr_land(0)].tapped && g.mana(p(0), U) == Some(q(0)));
     assert_replay_eq(&g);

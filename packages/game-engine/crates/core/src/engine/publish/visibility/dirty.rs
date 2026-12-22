@@ -61,10 +61,12 @@ pub(super) fn frame_clean(f: &Frame) -> bool {
 pub(super) fn stack_clean(r: &RulesTables) -> bool {
     r.detached.is_empty()
         && r.stack.iter().all(|e| {
-            !(matches!(e.cast_from, Zone::Hand { .. })
-                && matches!(e.kind, StackKind::Activated { .. }))
+            !(matches!(e.kind, StackKind::Activated { .. })
+                && (e.source_facts.as_ref())
+                    .is_some_and(|fact| matches!(fact.zone, Zone::Hand { .. })))
                 && !e
-                    .chosen_payment
+                    .declaration
+                    .paid
                     .iter()
                     .any(chosen_cost::PaidObject::is_revealed)
         })

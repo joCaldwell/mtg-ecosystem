@@ -350,7 +350,17 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         exec(&mut g, "finish_undo");
         g.req();
         if ok {
-            assert!(g.state.rules.stack.last().unwrap().mana_uncounterable);
+            assert!(
+                g.state
+                    .rules
+                    .stack
+                    .last()
+                    .unwrap()
+                    .cast
+                    .as_ref()
+                    .unwrap()
+                    .mana_uncounterable
+            );
         } else {
             check(&g, "stack=0");
         }

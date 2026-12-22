@@ -161,16 +161,16 @@ pub(super) fn validate(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Stri
     // CR 702.51c, 707.10: only a spell is convoked, and its copy keeps the
     // creatures. Its convoke may be gone by now (a grantor left); the 601.2h
     // payment checked it.
-    if !entry.convoked_by.is_empty() && !entry.kind.is_spell() {
+    if !entry.declaration.convoked_by.is_empty() && !entry.kind.is_spell() {
         return Err("only a spell is convoked".into());
     }
-    last_known::validate_paid(txn, &entry.convoked_by)?;
+    last_known::validate_paid(txn, &entry.declaration.convoked_by)?;
     // CR 707.10. Copies can retain announced choices, but paid nothing.
-    let Some(costs) = &entry.paid_costs else {
+    let Some(costs) = &entry.payment.receipt else {
         return Ok(());
     };
     if costs.is_empty()
-        || entry.paid.is_none()
+        || entry.payment.paid.is_none()
         || entry.copy_of.is_some()
         || txn.is_spell_copy(entry)
         || matches!(entry.kind, StackKind::Triggered { .. })
@@ -182,6 +182,7 @@ pub(super) fn validate(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Stri
         && (!entry.kind.is_spell()
             || costs.improvised.iter().any(|row| {
                 entry
+                    .declaration
                     .convoked_by
                     .iter()
                     .any(|convoker| convoker.object == row.object)

@@ -204,7 +204,7 @@ impl PaymentReads {
             })
             .collect();
         let amount = self.amount.as_ref().and_then(|read| read.project(viewer));
-        let action = (!objects.is_empty() && !entry.chosen_payment.is_empty())
+        let action = (!objects.is_empty() && !entry.declaration.paid.is_empty())
             .then(|| txn.paid_object_cost(entry).ok().flatten())
             .flatten()
             .map(|cost| cost.action.into());

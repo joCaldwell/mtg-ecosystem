@@ -5,7 +5,7 @@ use crate::engine::*;
 pub(in crate::engine) fn spell_program<'a>(
     definition: &'a Definition,
     mode_mask: Option<u8>,
-    costs: Option<&[CastOptionKey]>,
+    chosen: &'a [ChosenOption],
 ) -> Result<&'a SpellProgram, String> {
     if let Some(mask) = mode_mask {
         return definition
@@ -14,9 +14,8 @@ pub(in crate::engine) fn spell_program<'a>(
             .and_then(|modal| modal.selections.get(&mask))
             .ok_or_else(|| "missing selected spell program".into());
     }
-    if let Some(alternate) = costs.into_iter().flatten().find_map(|key| {
-        definition
-            .cast_option(*key)
+    if let Some(alternate) = chosen.iter().find_map(|row| {
+        (row.option.resolve(definition))
             .filter(|option| option.alternative())
             .and_then(CastOption::program)
     }) {
@@ -316,7 +315,11 @@ fn program_for<'a>(
             return Err("face-down program with a printed key".into());
         }
         let ability = origin.trigger(txn, index)?;
-        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+        return selected(
+            &ability.program,
+            ability.modal.as_ref(),
+            stack.declaration.modes,
+        );
     }
     if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Rule { ability },
@@ -331,7 +334,11 @@ fn program_for<'a>(
     } = &stack.kind
     {
         let ability = txn.emblem_trigger(*emblem, *index)?;
-        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+        return selected(
+            &ability.program,
+            ability.modal.as_ref(),
+            stack.declaration.modes,
+        );
     }
     if let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Followup { creator, cursor },
@@ -346,11 +353,16 @@ fn program_for<'a>(
     if stack.kind.is_spell() {
         return Ok(spell_program(
             txn.stack_definition(stack)?,
-            stack.mode_mask,
-            stack.selected_additional_costs.as_deref(),
+            stack.declaration.modes,
+            stack.declaration.chosen(),
         )?);
     }
-    ability_program(txn, &stack.kind, stack.program_key()?, stack.mode_mask)
+    ability_program(
+        txn,
+        &stack.kind,
+        stack.program_key()?,
+        stack.declaration.modes,
+    )
 }
 /// CR 113.7a: the face whose program `program_for` reads for an ability;
 /// none for a spell (`stack_definition`), a rule or an emblem ability.

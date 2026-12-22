@@ -178,7 +178,10 @@ pub mod division;
 
 pub mod frame;
 pub use frame::*;
+pub mod cast;
 pub mod casting;
+use cast::CounterRemoval;
+pub use cast::{ChosenOption, OptionRef};
 pub mod intrinsic_mana;
 pub mod library_position_memory;
 pub mod mana_permanents;

@@ -811,37 +811,30 @@ pub(super) fn replacement(frame: &Frame) -> (&'static str, &'static str) {
     }
 }
 
-/// The printed keyword for the route chosen by the spell cost reader.
+/// The printed keyword that opens the zone of a cast offer.
 pub(in crate::engine::decision_context) fn cast_route(
-    route: costs::CastRoute,
+    offer: &casting::CastOfferRoute<'_>,
 ) -> Option<&'static str> {
-    use costs::CastRoute::*;
-    Some(match route {
-        // CR 702.143a: foretelling is the hand action; the later cast is an
-        // ordinary cast for the foretell cost.
-        Resolution
-        | FaceDown
-        | Permission
-        | Ordinary
-        | Opened(None | Some(CastKeyword::Foretell)) => {
-            return None;
-        }
-        Aftermath => "Aftermath",
-        Opened(Some(keyword)) => keyword.label(false),
-    })
+    if offer.aftermath {
+        return Some("Aftermath");
+    }
+    // CR 702.143a: foretelling is the hand action; the later cast is an
+    // ordinary cast for the foretell cost.
+    (offer.keyword)
+        .filter(|keyword| *keyword != CastKeyword::Foretell)
+        .map(|keyword| keyword.label(false))
 }
 
 /// What a cast offer says it takes beside mana. Retrace and escape name it by
 /// their own word.
 pub(in crate::engine::decision_context) fn offered_terms(
-    route: costs::CastRoute,
-    terms: &[CostTerm],
+    offer: &casting::CastOfferRoute<'_>,
 ) -> Vec<String> {
     use CastKeyword::{Escape, Retrace};
-    match route {
-        costs::CastRoute::Opened(Some(Retrace | Escape)) => vec![],
-        _ => term_words(terms).unwrap_or_default(),
+    if matches!(offer.keyword, Some(Retrace | Escape)) {
+        return vec![];
     }
+    term_words(&offer.terms).unwrap_or_default()
 }
 
 /// CR 601.2b: the mana shows beside the label, so name what else it takes.

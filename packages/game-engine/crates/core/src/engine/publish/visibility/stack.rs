@@ -326,7 +326,7 @@ pub(in crate::engine::publish) fn event_reads<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Vec<TriggerEventRead<H, O>> {
-    match instance.bound.as_deref() {
+    match instance.declaration.bound.as_deref() {
         Some(publish::StackBound::Trigger(reads)) => reads.project(txn, viewer),
         _ => vec![],
     }
@@ -578,7 +578,8 @@ fn project_stack_entry<
     let mode_targets = mode_targets(txn, instance, chosen_modes.as_ref().map_or(0, Vec::len))?;
     let paid_costs = paid_costs::project(txn, viewer, instance)?;
     let (tax, cost_changes) = instance
-        .cost_lock
+        .payment
+        .lock
         .as_ref()
         .map(|lock| {
             let (increases, changes) = lock.reasons();
@@ -596,6 +597,7 @@ fn project_stack_entry<
         .unwrap_or_default();
     Ok(VisibleStackEntry {
         bound: instance
+            .declaration
             .bound
             .as_deref()
             .and_then(publish::StackBound::payment)
@@ -612,12 +614,12 @@ fn project_stack_entry<
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         mode_targets,
         selected_additional_costs: decision_context::announced_costs(txn, instance)?,
-        x: instance.x.clone(),
-        divided: instance.divided.clone(),
-        hybrid_colors: instance.hybrid_colors.clone(),
+        x: instance.declaration.x.clone(),
+        divided: instance.declaration.divided.clone(),
+        hybrid_colors: instance.declaration.hybrid.clone(),
         mana_value: (instance.kind.is_spell()
             && !txn.is_face_down(instance.source_id()?)
-            && (instance.x.is_some()
+            && (instance.declaration.x.is_some()
                 || txn
                     .physical_definition(instance.source_id()?.card)?
                     .back_face
@@ -638,7 +640,7 @@ fn project_stack_entry<
         permission_oracle_id: if instance.kind.is_spell() && !copy {
             casting::permission_oracle_id(
                 txn,
-                instance.play_permission.as_ref(),
+                instance.permission(),
                 Some(instance.source_id()?.card),
             )
         } else {

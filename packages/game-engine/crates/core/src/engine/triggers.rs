@@ -2708,7 +2708,7 @@ impl TriggerEventWitness {
             Self::SpellCast { cast } => cast
                 .announcement
                 .as_ref()
-                .and_then(|a| a.bound.as_ref())
+                .and_then(|a| a.declaration.bound.as_ref())
                 .map_or(0, stored_history::payload_charge),
             _ => 0,
         }
@@ -2717,6 +2717,7 @@ impl TriggerEventWitness {
 
 pub fn entry_history_charge(entry: &StackInstance) -> usize {
     let charge = entry
+        .declaration
         .bound
         .as_ref()
         .map_or(0, stored_history::payload_charge);

@@ -42,24 +42,8 @@ pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAnnouncement {
-    mode_mask: Option<u8>,
-    x: Option<Quantity>,
-    costs: Option<Vec<CastOptionKey>>,
-    hybrid: Vec<HybridPayment>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    paid: Vec<chosen_cost::PaidObject>,
-    /// CR 702.51c: a copy was convoked by the original's creatures.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) convoked_by: Vec<PaidPermanent>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) bound: Option<Box<publish::PaymentReads>>,
+    pub(super) declaration: cast::Declaration,
     pub targets: Vec<AnnouncedTarget>,
-    /// CR 601.2c, 707.10: a per-player pick's player for each target.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    target_players: Vec<PlayerId>,
-    /// CR 707.10, 115.7f: the copy keeps the original's division.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    divided: Vec<Quantity>,
 }
 
 #[mtg_de::via_value]
@@ -180,7 +164,7 @@ fn is_spell_copy(txn: &RulesTxn, entry: &StackInstance) -> bool {
                 matches!(identity.spec, TokenTemplate::SpellCopy { stack_id, .. } if stack_id == entry.id))
 }
 fn stack_entry_complete(txn: &RulesTxn, entry: &StackInstance) -> bool {
-    entry.paid.as_ref() == Some(&entry.total_cost) || txn.is_spell_copy(entry)
+    entry.payment.paid.as_ref() == Some(&entry.payment.total) || txn.is_spell_copy(entry)
 }
 
 impl RulesTxn {
@@ -318,22 +302,12 @@ pub fn freeze_spell_announcement(
     let program = txn.program_for(entry)?;
     let targets = freeze_target_tuple(entry, program)?;
     Ok(SpellAnnouncement {
-        mode_mask: entry.mode_mask,
-        x: entry.x.clone(),
-        costs: entry.selected_additional_costs.clone(),
-        hybrid: entry.hybrid_colors.clone(),
-        // CR 707.10: a copy refers to the object the original paid.
-        paid: txn.copied_payment(entry)?,
-        convoked_by: entry.convoked_by.clone(),
-        bound: entry
-            .bound
-            .as_deref()
-            .and_then(publish::StackBound::payment)
-            .cloned()
-            .map(Box::new),
+        declaration: cast::Declaration {
+            // CR 707.10: a copy refers to the object the original paid.
+            paid: txn.copied_payment(entry)?,
+            ..entry.declaration.clone()
+        },
         targets,
-        target_players: entry.target_players.clone(),
-        divided: entry.divided.clone(),
     })
 }
 /// CR 601.2c, 707.10: the selected program orders occurrences. Storage
@@ -483,7 +457,8 @@ fn validate_frozen_announcement(
     let Some(announcement) = &cast.announcement else {
         return Ok(!needed);
     };
-    if !needed || announcement.x != cast.x {
+    let declared = &announcement.declaration;
+    if !needed || declared.x != cast.x {
         return Ok(false);
     }
     let Some(receipt) = txn.state.rules.history.cast(cast.stack_id) else {
@@ -506,33 +481,24 @@ fn validate_frozen_announcement(
         return Ok(live.source == Some(cast.spell.object) && original == *announcement);
     }
     let definition = txn.fact_definition(&cast.spell)?;
-    let program = state::spell_program(
-        definition,
-        announcement.mode_mask,
-        announcement.costs.as_deref(),
-    )?;
+    let program = state::spell_program(definition, declared.modes, declared.chosen())?;
     let mana_value = definition
         .characteristics
-        .stack_mana_value(announcement.x.as_ref());
+        .stack_mana_value(declared.x.as_ref());
     // The cast's own record adds the option that opened its zone, which a
     // copy never announces.
-    let announced = (receipt.paid_costs.iter()).filter(|key| {
-        definition
-            .cast_option(**key)
-            .is_none_or(|option| option.opens.is_empty())
+    let announced = (receipt.paid_costs.iter()).filter(|row| {
+        (row.option.resolve(definition)).is_none_or(|option| option.opens.is_empty())
     });
     if mana_value != receipt.mana_value
-        || announcement.x.is_some() != definition.cost_announces_x()
-        || announcement.mode_mask.is_some() != definition.modal_spell.is_some()
-        || !announced.eq(announcement.costs.iter().flatten())
-        || !txn.valid_copied_payment(definition, cast.caster, &announcement.paid)?
+        || declared.x.is_some() != definition.cost_announces_x()
+        || declared.modes.is_some() != definition.modal_spell.is_some()
+        || !announced.eq(declared.chosen())
+        || !txn.valid_copied_payment(definition, cast.caster, &declared.paid)?
     {
         return Ok(false);
     }
-    let expected = match (
-        announcement.paid.as_slice(),
-        definition.printed_cost_object(),
-    ) {
+    let expected = match (declared.paid.as_slice(), definition.printed_cost_object()) {
         ([paid], Some(cost)) => paid.bound_reads(
             txn,
             program,
@@ -543,14 +509,10 @@ fn validate_frozen_announcement(
     };
     publish::StackBound::validate(
         txn,
-        announcement
-            .bound
-            .clone()
-            .map(|reads| publish::StackBound::Payment(*reads))
-            .as_ref(),
+        declared.bound.as_deref(),
         expected.map(|reads| publish::StackBound::Payment(*reads)),
     )?;
-    last_known::validate_paid(txn, &announcement.convoked_by)?;
+    last_known::validate_paid(txn, &declared.convoked_by)?;
     let objects = announcement
         .targets
         .iter()
@@ -572,11 +534,16 @@ pub fn valid_target_tuple(
     let targets = &announcement.targets;
     let count = targets.len();
     let count_valid = program
-        .target_count_bounds(u32::MAX, announcement.x.as_ref())
+        .target_count_bounds(u32::MAX, announcement.declaration.x.as_ref())
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
     check_tuple_domains(program).is_ok()
         && count_valid
-        && division::valid_target_players(program, count, &announcement.target_players, original)
+        && division::valid_target_players(
+            program,
+            count,
+            &announcement.declaration.target_players,
+            original,
+        )
         && targets.iter().enumerate().all(|(slot, target)| {
             let Some(spec) = target_spec_at(program, slot, count) else {
                 return false;
@@ -668,7 +635,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             .ok_or("missing frozen spell announcement")?;
         if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
             announcement.targets = freeze_target_tuple(live, txn.program_for(live)?)?;
-            announcement.target_players.clone_from(&live.target_players);
+            (announcement.declaration.target_players).clone_from(&live.declaration.target_players);
         } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
             announcement.targets.clone_from(&update.after);
         }
@@ -987,7 +954,11 @@ fn copy_slot_candidates(
         spec,
         copy.announcement.targets[slot].candidate(),
         TargetingSpell::Copy(copy),
-        copy.announcement.target_players.get(slot).copied(),
+        copy.announcement
+            .declaration
+            .target_players
+            .get(slot)
+            .copied(),
     )
 }
 
@@ -1064,7 +1035,7 @@ fn target_alternatives(
                                 copy.characteristics(),
                                 ability.and_then(|entry| entry.source),
                                 spec,
-                                XBound::Entry(copy.announcement.x.as_ref()),
+                                XBound::Entry(copy.announcement.declaration.x.as_ref()),
                                 removal::TargetBinding {
                                     entry: ability,
                                     pick,
@@ -1361,10 +1332,8 @@ fn place_spell_copies(
                 StackInstance {
                     effect_source_handles,
                     source_facts,
-                    source: Some(source),
-                    paid: None,
-                    cast_from: Zone::Stack,
-                    ..copy_entry(StackKind::Spell, controller)
+                    payment: cast::Payment::owed(zero_mana_cost()),
+                    ..StackInstance::ability(id, controller, Some(source), StackKind::Spell)
                 }
             }
             CopyTemplate::Ability(entry) => {
@@ -1373,21 +1342,9 @@ fn place_spell_copies(
             }
         };
         entry.id = id;
-        entry.mode_mask = announcement.mode_mask;
-        entry.hybrid_colors.clone_from(&announcement.hybrid);
-        entry
-            .selected_additional_costs
-            .clone_from(&announcement.costs);
-        entry.x.clone_from(&announcement.x);
-        entry.divided.clone_from(&announcement.divided);
-        entry.chosen_payment.clone_from(&announcement.paid);
-        entry.convoked_by.clone_from(&announcement.convoked_by);
-        // CR 707.10: an ability copy keeps the original's bound, its
-        // trigger event's reads or its payment's (`ability_copy`).
-        if matches!(template, CopyTemplate::Spell { .. }) {
-            entry.bound = (announcement.bound.clone())
-                .map(|reads| Box::new(publish::StackBound::Payment(*reads)));
-        }
+        // CR 707.10: each choice made for the original stays made, a pick's
+        // player included.
+        entry.declaration.clone_from(&announcement.declaration);
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
         } else {
@@ -1395,10 +1352,6 @@ fn place_spell_copies(
             &selected[index as usize * n..(index as usize + 1) * n]
         };
         write_target_tuple(&mut entry, targets);
-        // CR 707.10: each of the copy's picks stays the original's player's.
-        entry
-            .target_players
-            .clone_from(&announcement.target_players);
         txn.rules_mut().stack.push(entry);
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::Push(id));
@@ -1422,71 +1375,19 @@ fn place_spell_copies(
     txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
 }
 
-/// A copy's entry before its announcement and targets are written.
-fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
-    StackInstance {
-        target_update: None,
-        target_triggers: vec![],
-        mode_mask: None,
-        mode_condition: None,
-        alternative_condition: None,
-        cost_lock: None,
-        hybrid_colors: vec![],
-        selected_additional_costs: None,
-        x: None,
-        divided: vec![],
-        counter_removal: None,
-        death_controller: None,
-        chosen_payment: vec![],
-        bound: None,
-        paid_costs: None,
-        convoked_by: vec![],
-        effect_source_handles: vec![],
-        source_facts: None,
-        entity_targets: vec![],
-        announced_entity_targets: vec![],
-        stack_targets: vec![],
-        announced_stack_targets: vec![],
-        kind,
-        source_key: None,
-        source_transforms: 0,
-        player_targets: vec![],
-        target_players: vec![],
-        id: StackId(0),
-        source: None,
-        controller,
-        copy_of: None,
-        targets: vec![],
-        announced_targets: vec![vec![]; 4],
-        paid: Some(zero_mana_cost()),
-        mana_uncounterable: false,
-        mana_entry_counters: Vec::new(),
-        play_cost: PlayCost::Printed,
-        cast_children: vec![],
-        departure: StackDeparture::Unchanged,
-        total_cost: zero_mana_cost(),
-        play_permission: None,
-        cast_from: Zone::Stack,
-    }
-}
-
 /// CR 113.7a, 603.4, 707.10: an ability's copy keeps what the ability was as
 /// it triggered or was activated: its source and face, event, intervening
 /// condition, the counters removed to pay for it and the controller it
 /// triggered or was activated for (`copy_of`). It pays nothing.
 fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
     StackInstance {
-        counter_removal: original.counter_removal.clone(),
         death_controller: original.death_controller,
         effect_source_handles: original.effect_source_handles.clone(),
         source_facts: original.source_facts.clone(),
         source_key: original.source_key,
         source_transforms: original.source_transforms,
-        source: original.source,
         copy_of: Some(original.copy_of.unwrap_or(original.controller)),
-        cast_from: original.cast_from,
-        bound: original.bound.clone(),
-        ..copy_entry(original.kind.clone(), copier)
+        ..StackInstance::ability(StackId(0), copier, original.source, original.kind.clone())
     }
 }
 impl Copies<'_> {
@@ -1494,8 +1395,8 @@ impl Copies<'_> {
         match &self.copied {
             Copied::Spell { definition, .. } => state::spell_program(
                 definition,
-                self.announcement.mode_mask,
-                self.announcement.costs.as_deref(),
+                self.announcement.declaration.modes,
+                self.announcement.declaration.chosen(),
             ),
             Copied::Ability { program, .. } => Ok(program),
         }
@@ -1508,7 +1409,7 @@ impl Copies<'_> {
             Copied::Spell { definition, .. } => definition
                 .modal_spell
                 .as_ref()
-                .zip(self.announcement.mode_mask)
+                .zip(self.announcement.declaration.modes)
                 .map(|(modal, key)| modal::labelled_modes(modal, key))
                 .transpose(),
             Copied::Ability { entry, .. } => txn.announced_modes(entry),

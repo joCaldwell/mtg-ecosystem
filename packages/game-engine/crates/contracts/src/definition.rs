@@ -274,8 +274,8 @@ impl Definition {
 
     /// CR 702.146a: the option that casts this transforming card as its back
     /// face. It pays only mana.
-    pub fn transformed_cast(&self) -> Option<&CastOption> {
-        self.cast_options.iter().find(|option| {
+    pub fn transformed_cast(&self) -> Option<(CastOptionKey, &CastOption)> {
+        self.keyed_cast_options().find(|(_, option)| {
             self.transforms()
                 && option.becomes == Some(CastForm::Face(CardFace::Back))
                 && option.mana_only().is_some()

@@ -1418,9 +1418,9 @@ fn check_one(g: &Game, raw: &str) {
             };
             assert_eq!(got, rhs, "{raw}");
         }
-        "cost" => assert_eq!(top().total_cost, parse_mana_cost(rhs), "{raw}"),
+        "cost" => assert_eq!(top().payment.total, parse_mana_cost(rhs), "{raw}"),
         "paid" => assert_eq!(
-            top().paid,
+            top().payment.paid,
             (rhs != "-").then(|| parse_mana_cost(rhs)),
             "{raw}"
         ),

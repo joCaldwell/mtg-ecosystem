@@ -56,15 +56,15 @@ pub(in crate::engine) fn spell_tap_keywords(
         return Ok(TapKeywords::default());
     }
     let mut keywords = TapKeywords::printed(txn.stack_definition(entry)?);
-    if txn.is_spell_copy(entry) {
+    let Some(from) = entry.cast_zone() else {
         return Ok(keywords);
-    }
+    };
     let characteristics = txn.derived_characteristics_with_sources(entry.source_id()?, None)?;
     granted(
         txn,
         &Cast {
             caster: entry.controller,
-            from: entry.cast_from,
+            from,
             characteristics: &characteristics,
             spent_by: Some(entry.id),
         },

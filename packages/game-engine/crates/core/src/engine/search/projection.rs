@@ -190,7 +190,7 @@ enum ProjectedHistoryFact {
         active: PlayerId,
         mana_value: Quantity,
         spent: BTreeMap<Color, Quantity>,
-        paid_costs: Vec<CastOptionKey>,
+        paid_costs: Vec<ChosenOption>,
     },
     Life {
         gain: bool,

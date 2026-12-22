@@ -54,7 +54,7 @@ pub(super) fn valid(
     top: &StackInstance,
 ) -> Result<bool, RuleError> {
     let Some(before) = &cast.before else {
-        return Ok(!(cast.origin.is_spell() && kept(top.cast_from)));
+        return Ok(!top.cast_zone().is_some_and(kept));
     };
     let CastFrom {
         object,
@@ -65,10 +65,9 @@ pub(super) fn valid(
     state::validate::validate_card_row(txn, object)?;
     attachments::validate_row_times(txn, object)?;
     tokens::validate_row_counters(txn, object)?;
-    Ok(cast.origin.is_spell()
-        && kept(top.cast_from)
+    Ok(kept(object.zone)
         && object.id == cast.original_object
-        && object.zone == top.cast_from
+        && Some(object.zone) == top.cast_zone()
         && object.phased_out.is_none()
         && (links.is_empty() || object.zone == Zone::Exile)
         && linked_returns::valid_links_to(txn, links, object.id)

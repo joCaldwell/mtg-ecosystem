@@ -33,6 +33,7 @@ const VAULT_SKIRGE: &str = record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 const LAY_WASTE: &str = record!("04cc9d99-69a9-499b-91bc-f2f30d217bdd");
 const OTAWARA: &str = record!("e9b6a394-691c-425a-9307-76d8edc7375e");
 const QUAGMIRE_DRUID: &str = record!("560e1e81-6675-4d08-8e82-cdf1abd4b3d0");
+const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const RITE_OF_REPLICATION: &str = record!("fb60739e-1dc3-481d-a056-ad72e665c680");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const BONE_SPLINTERS: &str = record!("0c936582-d4c0-4da8-bc7e-49da5a433939");
@@ -64,11 +65,11 @@ fn core_cost_mechanics_table() {
             "tok 0=1; zone 10=B",
         ),
         (
-            "rite of replication kicked",
-            &[RITE_OF_REPLICATION],
-            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears",
-            "cast 0; add_cost 0; t 10; pay 1..=9; settle",
-            "tok 0=5; zone 10=B",
+            "CR 702.33d, 707.10: a kicked spell saved between its questions is paid, and its copy is kicked too",
+            &[RITE_OF_REPLICATION, TWINCAST],
+            "empty; 0H Rite of Replication; 0B Island*9; 1B Grizzly Bears; 0H Twincast; 0B Island*2",
+            "cast 0; add_cost 0; req; restore; t 10; req; restore; pay 1..=9; cast 11; t s0; pay 12,13; pass 4; req; restore; chk stack=2; settle; recover",
+            "tok 0=10; zone 10=B",
         ),
         (
             "CR 702.33d, 707.12: a cast copy of a card counts as kicked",
@@ -346,7 +347,8 @@ fn x_hybrid_sacrifice_cycling_flashback_delve_and_convoke() {
     );
     exec(&mut g, "cast 0; x 2; t p1; req");
     let mut forged = g.fork();
-    forged.state.rules.stack[0].cast_from = Zone::Graveyard { owner: PlayerId(0) };
+    let cast = forged.state.rules.stack[0].cast.as_mut().unwrap();
+    cast.from = Zone::Graveyard { owner: PlayerId(0) };
     assert!(forged.validate_state().is_err());
     exec(&mut g, "pay 1,2,3; settle; chk life 1=38; chk zone 0=G0");
 

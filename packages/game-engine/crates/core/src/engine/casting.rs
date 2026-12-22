@@ -108,7 +108,10 @@ pub(super) enum GrantChoice {
 }
 
 pub(super) struct CastOfferRoute<'a> {
-    pub route: costs::CastRoute,
+    /// The word for the option, or the grant, that opens the zone.
+    pub keyword: Option<CastKeyword>,
+    /// CR 702.127a.
+    pub aftermath: bool,
     pub quote: Result<ManaCost, String>,
     pub terms: std::borrow::Cow<'a, [CostTerm]>,
     pub permission: Option<PlayPermissionId>,
@@ -996,36 +999,43 @@ pub(super) fn cast_offer_route<'a>(
         ..proposal.original_object
     };
     let definition = txn.proposal_definition(source, proposal.face_down)?;
-    let (route, _) = costs::cast_route(
-        txn,
-        source,
-        proposal.cast_from,
-        definition,
-        &costs::SpellCostChoices {
-            cost: PlayCost::Printed,
-            permission: proposal.play_permission.clone(),
-            ..Default::default()
-        },
-        x,
-        None,
-    )?;
+    let permission = proposal.play_permission.as_ref();
+    let from = proposal.cast_from;
+    let declared = cast::Declaration {
+        x: x.cloned(),
+        ..Default::default()
+    };
+    let base = costs::base_price(txn, source, from, permission, &PlayCost::Printed, &[])?;
+    let facts = cast::CastFacts::new(from, proposal.play_permission.clone(), base);
+    costs::base_mana(txn, source, definition, &facts, &declared)?;
     let price = || -> Result<ManaCost, String> {
         txn.validate_ordinary_cast_quote(source, definition, viewer)?;
         graveyard_life_payable(txn, viewer, &proposal, definition)?;
-        txn.casting_cost(
-            source,
-            viewer,
-            proposal.cast_from,
-            x,
-            &PlayCost::Printed,
-            proposal.play_permission.clone(),
-        )
+        let lock = txn.cost_lock_inputs(source, viewer, from, 0, &[], x)?;
+        txn.construct_spell_cost(source, &facts, &declared, &lock)
+    };
+    let in_graveyard = matches!(from, Zone::Graveyard { .. });
+    let permission_cost = permission.and_then(|id| txn.permission_cost(id));
+    let granted = permission_cost.is_some() || in_graveyard && permission.is_some();
+    let aftermath = !granted && in_graveyard && definition.only_from_graveyard;
+    let keyword = if granted {
+        // CR 702.34a: a permission that exiles the spell is flashback.
+        permission_cost
+            .is_some_and(|cost| cost.exile_on_leave)
+            .then_some(CastKeyword::Flashback)
+    } else if aftermath {
+        None
+    } else {
+        let opened = costs::opening_option(txn, source.card, definition, from, permission)?;
+        costs::opened_or_transformed(txn, source, from, opened)?
+            .and_then(|(_, (_, option))| option.keyword)
     };
     Ok(CastOfferRoute {
-        route,
+        keyword,
+        aftermath,
         quote: price(),
-        terms: if matches!(proposal.cast_from, Zone::Graveyard { .. }) {
-            txn.graveyard_route_terms(definition, proposal.play_permission.as_ref())
+        terms: if in_graveyard {
+            txn.graveyard_route_terms(definition, permission)
         } else {
             std::borrow::Cow::Borrowed(&[])
         },
@@ -1052,6 +1062,26 @@ fn validate_ordinary_cast_quote(
     }
     Ok(())
 }
+fn price_proposal(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    source: ObjectId,
+    proposal: &SpellAnnouncement,
+    declared: &cast::Declaration,
+) -> Result<ManaCost, String> {
+    let permission = proposal.play_permission.as_ref();
+    let from = proposal.cast_from;
+    Ok(costs::price_cast(
+        txn,
+        source,
+        viewer,
+        from,
+        permission,
+        &PlayCost::Printed,
+        declared,
+    )?
+    .1)
+}
 fn quote_optional_cast_cost(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -1074,25 +1104,19 @@ fn quote_optional_cast_cost(
     {
         return Err("optional cost quote requires a complete nonhybrid announcement".into());
     }
+    let selected = ChosenOption::rows(selected.iter().copied());
     optional_costs::validate_cost_selections(
         definition
             .keyed_cast_options()
             .filter(|(_, option)| option.optional()),
-        selected,
+        &selected,
     )?;
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, &[], x)?;
-    txn.construct_spell_cost(
-        source,
-        proposal.cast_from,
-        x,
-        costs::SpellCostChoices {
-            optional: selected,
-            permission: proposal.play_permission,
-            ..Default::default()
-        },
-        None,
-        &lock,
-    )
+    let declared = cast::Declaration {
+        options: Some(selected),
+        x: x.cloned(),
+        ..Default::default()
+    };
+    price_proposal(txn, viewer, source, &proposal, &declared)
 }
 fn quote_hybrid_cast_cost(
     txn: &RulesTxn,
@@ -1126,18 +1150,12 @@ fn quote_hybrid_face_cast_cost(
     if symbols.is_empty() != hybrid.is_empty() {
         return Err("hybrid quote requires one choice per printed symbol".into());
     }
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, &[], x)?;
-    txn.construct_spell_cost(
-        source,
-        proposal.cast_from,
-        x,
-        costs::SpellCostChoices {
-            permission: proposal.play_permission,
-            ..Default::default()
-        },
-        (!hybrid.is_empty()).then_some(hybrid),
-        &lock,
-    )
+    let declared = cast::Declaration {
+        x: x.cloned(),
+        hybrid: hybrid.to_vec(),
+        ..Default::default()
+    };
+    price_proposal(txn, viewer, source, &proposal, &declared)
 }
 fn quote_alternative_cast_cost(
     txn: &RulesTxn,
@@ -1171,19 +1189,11 @@ fn quote_face_alternative_cast_cost(
     if !optional_costs::payable_in_full(txn, viewer, source, alternative, true)? {
         return Ok(None);
     }
-    let lock = txn.cost_lock_inputs(source, viewer, proposal.cast_from, 0, &[], None)?;
-    let cost = txn.construct_spell_cost(
-        source,
-        proposal.cast_from,
-        None,
-        costs::SpellCostChoices {
-            optional: &[key],
-            permission: proposal.play_permission,
-            ..Default::default()
-        },
-        None,
-        &lock,
-    )?;
+    let declared = cast::Declaration {
+        options: Some(vec![ChosenOption::printed(key)]),
+        ..Default::default()
+    };
+    let cost = price_proposal(txn, viewer, source, &proposal, &declared)?;
     Ok(Some((key, cost)))
 }
 fn quote_face_down_cast_cost(
@@ -1200,13 +1210,12 @@ fn quote_face_down_cast_cost(
         .get_mut(&object.card)
         .ok_or("missing face-down quote card")?
         .face_down = FaceDown::cast(txn, object.card, true)?;
-    fork.casting_cost(
-        proposal.original_object,
+    price_proposal(
+        &fork,
         viewer,
-        proposal.cast_from,
-        None,
-        &PlayCost::Printed,
-        proposal.play_permission,
+        proposal.original_object,
+        &proposal,
+        &Default::default(),
     )
 }
 fn can_propose_priority_spell(
@@ -1358,20 +1367,21 @@ fn begin_spell_announcement(
     txn.check_stack_capacity(1)?;
     // CR 702.37c, 708.4: a face-down spell's cost is priced from its
     // face-down characteristics once it is on the stack.
+    let price = |txn: &RulesTxn, source| {
+        let permission = play_permission.as_ref();
+        let announced = Default::default();
+        costs::price_cast(
+            txn, source, player, cast_from, permission, &play_cost, &announced,
+        )
+    };
     let printed_cost = if face_down {
         None
     } else {
-        Some(txn.casting_cost(
-            ObjectId {
-                face,
-                ..original_object
-            },
-            player,
-            cast_from,
-            None,
-            &play_cost,
-            play_permission.clone(),
-        )?)
+        let source = ObjectId {
+            face,
+            ..original_object
+        };
+        Some(price(txn, source)?)
     };
     let id = StackId(txn.state.rules.next_stack_id);
     txn.rules_mut().next_stack_id = txn
@@ -1412,16 +1422,9 @@ fn begin_spell_announcement(
             },
         )?
         .successor;
-    let total_cost = match printed_cost {
+    let (base, total) = match printed_cost {
         Some(cost) => cost,
-        None => txn.casting_cost(
-            source,
-            player,
-            cast_from,
-            None,
-            &play_cost,
-            play_permission.clone(),
-        )?,
+        None => price(txn, source)?,
     };
     // CR 400.2, 708.4: a face-down departure could have been any hand
     // card, so it consumed one copy of every known identity; a reversal
@@ -1432,48 +1435,11 @@ fn begin_spell_announcement(
     let source_facts = txn.object_before(source)?;
     spend_next_spell_rules(txn, id, player, cast_from, &source_facts);
     let mut entry = StackInstance {
-        target_update: None,
-        target_triggers: vec![],
-        mode_mask: None,
-        mode_condition: None,
-        alternative_condition: None,
-        hybrid_colors: vec![],
-        cost_lock: None,
-        selected_additional_costs: None,
-        x: None,
-        divided: vec![],
-        counter_removal: None,
-        death_controller: None,
-        chosen_payment: vec![],
-        bound: None,
-        paid_costs: None,
-        convoked_by: vec![],
+        payment: cast::Payment::owed(total),
+        cast: Some(cast::CastFacts::new(cast_from, play_permission, base)),
         effect_source_handles,
         source_facts: Some(source_facts),
-        entity_targets: vec![],
-        announced_entity_targets: vec![],
-        stack_targets: vec![],
-        announced_stack_targets: vec![],
-        kind: StackKind::Spell,
-        source_key: None,
-        source_transforms: 0,
-        player_targets: vec![],
-        target_players: vec![],
-        id,
-        source: Some(source),
-        controller: player,
-        copy_of: None,
-        targets: vec![],
-        announced_targets: vec![vec![]; 4],
-        paid: None,
-        mana_uncounterable: false,
-        mana_entry_counters: Vec::new(),
-        play_cost,
-        cast_children: vec![],
-        departure: StackDeparture::Unchanged,
-        total_cost,
-        cast_from,
-        play_permission,
+        ..StackInstance::ability(id, player, Some(source), StackKind::Spell)
     };
     entry.departure = txn.printed_departure(&entry);
     if entry.departure == StackDeparture::Unchanged
@@ -1538,14 +1504,12 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
                 mtg_contracts::ModalCountCondition::ChosenOption { .. }
             )
         });
-    let modes_pending = definition.modal_spell.is_some() && stack.mode_mask.is_none();
+    let modes_pending = definition.modal_spell.is_some() && stack.declaration.modes.is_none();
     if modes_pending && !optional_first {
         return Ok(Frame::ChooseModes { cast });
     }
     definition.spell.as_ref().ok_or("missing spell")?;
-    if !txn.optional_cost_declarations(stack)?.is_empty()
-        && stack.selected_additional_costs.is_none()
-    {
+    if !txn.optional_cost_declarations(stack)?.is_empty() && stack.declaration.options.is_none() {
         // A private restriction on an optional term must not disclose
         // hand eligibility through the presence of a question.
         let public = txn.publicly_offered_optional_costs(stack)?;
@@ -1555,25 +1519,21 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
                 if txn.required_alternative_cost(stack)? == Some(*key)
                     && txn.offered_optional_costs(stack)? == public =>
             {
-                let selected = vec![*key];
+                let selected = vec![ChosenOption::printed(*key)];
                 txn.validate_additional_cost_selection(stack.controller, &selected)?;
                 selected
             }
             _ => return Ok(Frame::AdditionalCosts { cast }),
         };
-        txn.rules_mut()
-            .stack
-            .last_mut()
-            .ok_or("missing spell")?
-            .selected_additional_costs = Some(selected);
+        optional_costs::declare_options(txn, selected)?;
         return txn.spell_announcement_frame(cast);
     }
     if modes_pending {
         return Ok(Frame::ChooseModes { cast });
     }
     // CR 601.2b: X is announced before the hybrid symbols' payments.
-    if definition.cost_announces_x() && stack.x.is_none() {
-        if !replaces_mana_cost(txn, stack) || !definition.announces_x() {
+    if definition.cost_announces_x() && stack.declaration.x.is_none() {
+        if stack.pays_mana_cost(txn) || !definition.announces_x() {
             return Ok(Frame::AnnounceX { cast });
         }
         // CR 107.3b: paying neither the mana cost nor an alternative
@@ -1582,10 +1542,11 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
             .stack
             .last_mut()
             .ok_or("missing announced spell")?
+            .declaration
             .x = Some(Quantity::zero());
         return txn.spell_announcement_frame(cast);
     }
-    if !txn.entry_hybrid_symbols(stack)?.is_empty() && stack.hybrid_colors.is_empty() {
+    if !txn.entry_hybrid_symbols(stack)?.is_empty() && stack.declaration.hybrid.is_empty() {
         return Ok(Frame::HybridCost { cast });
     }
     let program = txn.program_for(stack)?;
@@ -2007,7 +1968,7 @@ fn play_permission_limit(txn: &RulesTxn, permission: &PlayPermissionId) -> Optio
     static_permissions(txn, permission).find_map(|grant| grant.use_limit)
 }
 fn consume_play_permission(txn: &mut RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    let Some(permission) = entry.play_permission.clone() else {
+    let Some(permission) = entry.permission().cloned() else {
         return Ok(());
     };
     let Some(limit) = txn.play_permission_limit(&permission) else {
@@ -2109,7 +2070,9 @@ fn valid_play_scope(
         })
 }
 fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    let (Some(source), Some(id)) = (entry.source, entry.play_permission.clone()) else {
+    let (Some(source), Some(from), Some(id)) =
+        (entry.source, entry.cast_zone(), entry.permission().cloned())
+    else {
         return Ok(false);
     };
     let (Ok(current), Some(incarnation)) = (txn.current(source), source.incarnation.checked_sub(1))
@@ -2121,13 +2084,13 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             incarnation,
             ..source
         },
-        zone: entry.cast_from,
+        zone: from,
         ..current.clone()
     };
     if !entry.kind.is_spell()
         || txn.is_spell_copy(entry)
         || (prior.face_down.is_some()
-            && (!matches!(entry.cast_from, Zone::Library { .. })
+            && (!matches!(from, Zone::Library { .. })
                 || !matches!(id, PlayPermissionId::Static { .. })
                 || txn.state.rules.commanders.history(source.card).is_some()))
     {
@@ -2151,7 +2114,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     };
     let permission = match &id {
         PlayPermissionId::Prepare => {
-            return Ok(entry.cast_from == Zone::Exile
+            return Ok(from == Zone::Exile
                 && source.face == CardFace::Front
                 && incarnation == 0
                 && txn
@@ -2390,25 +2353,14 @@ fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Stri
         && entry.source_id()?.face == CardFace::Back
         && txn.physical_definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
 }
-/// CR 118.9, 107.3b: whether this cast pays another cost in place of the
-/// printed mana cost, by its resolving effect or by its permission. Then no
-/// X or hybrid symbol of the mana cost is announced or paid.
-pub(super) fn replaces_mana_cost(txn: &RulesTxn, entry: &StackInstance) -> bool {
-    !entry.play_cost.is_printed()
-        || (entry.play_permission.as_ref())
-            .and_then(|id| txn.permission_cost(id))
-            .is_some_and(|cost| matches!(cost.alternative, Some(PermissionMana::Cost(_))))
-}
-fn graveyard_spell(txn: &RulesTxn, entry: &StackInstance) -> bool {
-    matches!(entry.cast_from, Zone::Graveyard { .. })
-        && entry.kind.is_spell()
-        && !txn.is_spell_copy(entry)
+fn graveyard_spell(entry: &StackInstance) -> bool {
+    matches!(entry.cast_zone(), Some(Zone::Graveyard { .. }))
 }
 
 /// CR 702.34a: a grant can supply flashback even on a spell with no
 /// printed flashback. A different permission supersedes the printed route.
 pub(super) fn cast_with_flashback(txn: &RulesTxn, entry: &StackInstance) -> bool {
-    graveyard_spell(txn, entry)
+    graveyard_spell(entry)
         && match opened_graveyard(txn, entry) {
             Some(option) => option.keyword == Some(CastKeyword::Flashback),
             None => exiling_permission(txn, entry),
@@ -2417,21 +2369,20 @@ pub(super) fn cast_with_flashback(txn: &RulesTxn, entry: &StackInstance) -> bool
 
 /// CR 601.3b: the spell's own option it was cast from its graveyard with.
 fn opened_graveyard<'d>(txn: &'d RulesTxn, entry: &StackInstance) -> Option<&'d CastOption> {
-    let definition = entry
-        .uses_printed_graveyard_route()
+    let definition = (graveyard_spell(entry) && entry.permission().is_none())
         .then(|| txn.stack_definition(entry).ok())??;
     Some(definition.opening(CastZone::Graveyard)?.1)
 }
 
 /// CR 702.34a: the permission it was cast under exiles it as it leaves.
 fn exiling_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
-    (entry.play_permission.as_ref())
+    (entry.permission())
         .and_then(|id| txn.permission_cost(id))
         .is_some_and(|cost| cost.exile_on_leave)
 }
 
 fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
-    if !graveyard_spell(txn, entry) {
+    if !graveyard_spell(entry) {
         return StackDeparture::Unchanged;
     }
     if exiling_permission(txn, entry)
@@ -2621,7 +2572,7 @@ fn reverse_cast(
         events.push(Beat::Depart(
             stack.id,
             Exit::Withdrawn,
-            cast.origin.is_spell().then_some(stack.cast_from),
+            stack.cast_zone(),
             None,
         ));
     }
@@ -2638,7 +2589,7 @@ fn reverse_cast(
         .map(|e| e.id)
         .collect();
     set_spell_rules_spent_by(txn, &spent, None);
-    if cast.origin.is_spell() {
+    if let Some(from) = stack.cast_zone() {
         let owner = txn.state.rules.cards[&cast.original_object.card].owner;
         // CR 734.1: the card returns as it was. A hand, library or command
         // zone row holds only its identity: face up and unrevealed.
@@ -2651,7 +2602,7 @@ fn reverse_cast(
                 .get_mut(&cast.original_object.card)
                 .ok_or("missing reversal object")?;
             o.id = cast.original_object;
-            o.zone = stack.cast_from;
+            o.zone = from;
             o.face_down = None;
             o.controller = owner;
             o.default_controller = owner;
@@ -2660,7 +2611,7 @@ fn reverse_cast(
         // CR 734.1: the card returns to its place in the pile it left.
         if let Some(slot) = cast.pile_slot {
             let rules = txn.rules_mut();
-            if stack.cast_from == (Zone::Graveyard { owner }) {
+            if from == (Zone::Graveyard { owner }) {
                 let pile = &mut rules.graveyards[usize::from(owner.0)];
                 if slot > pile.len() {
                     return Err("invalid cast reversal graveyard slot".into());
@@ -2668,7 +2619,7 @@ fn reverse_cast(
                 pile.insert(slot, cast.original_object);
             } else {
                 let pile = rules.libraries.entry(owner).or_default();
-                if stack.cast_from != (Zone::Library { owner }) || slot > pile.len() {
+                if from != (Zone::Library { owner }) || slot > pile.len() {
                     return Err("invalid cast reversal library slot".into());
                 }
                 pile.insert(slot, cast.original_object.card);
@@ -2676,7 +2627,7 @@ fn reverse_cast(
         }
         // The card returns publicly to the hand it was announced from.
         if cast.revealed_hand_consumed {
-            if !matches!(stack.cast_from, Zone::Hand { owner: p } if p == owner) {
+            if !matches!(from, Zone::Hand { owner: p } if p == owner) {
                 return Err("known hand reversal outside its owner's hand".into());
             }
             txn.restore_known_hand_copy(cast.original_object.card);

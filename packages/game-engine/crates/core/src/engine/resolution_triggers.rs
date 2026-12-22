@@ -263,7 +263,7 @@ impl CreatorProgram {
                 let program = txn.program_for(entry)?;
                 let alternate = alternative_program(txn.stack_definition(entry)?);
                 Ok(Self::Spell {
-                    mode: entry.mode_mask,
+                    mode: entry.declaration.modes,
                     alternate: alternate.is_some_and(|other| std::ptr::eq(program, other)),
                 })
             }
@@ -2036,7 +2036,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 || entry.controller != row.controller
                 || CreatorProgram::of(txn, entry)? != row.creator_program
                 // CR 707.10: a copy was never cast or activated, so paid nothing.
-                || (entry.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
+                || (entry.payment.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
                 || !rules.resumes(creator))
         {
             return Err("resolution trigger creator invocation invariant".into());

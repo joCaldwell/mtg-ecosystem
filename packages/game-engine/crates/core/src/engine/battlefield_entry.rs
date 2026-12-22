@@ -619,7 +619,7 @@ fn apply_entry_replacements(
         }
         // CR 106.6a, 614.12: each rider of the mana spent to cast it is
         // read now with the entrant as Source, once per unit.
-        for row in &spell.mana_entry_counters {
+        for row in spell.cast.iter().flat_map(|cast| &cast.mana_entry_counters) {
             let mut count = match &row.amount {
                 Amount::History { query } => txn.read_history(
                     query,
@@ -802,7 +802,7 @@ fn own_entry_statics(
                     .resolving_spell
                     .map(|id| txn.entry(id))
                     .transpose()?
-                    .and_then(|spell| spell.x.clone())
+                    .and_then(|spell| spell.declaration.x.clone())
                     .unwrap_or_default();
                 (kind, count)
             }

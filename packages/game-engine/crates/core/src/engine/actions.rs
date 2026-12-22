@@ -427,7 +427,7 @@ fn bound_target_count(_txn: &RulesTxn, entry: &StackInstance) -> usize {
 }
 fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
     let top = txn.top()?;
-    if top.mode_mask.is_none()
+    if top.declaration.modes.is_none()
         && let Some(modal) = txn.modal_declaration(top)?
     {
         let source = txn.targeting_characteristics(top)?;
@@ -436,7 +436,7 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
             top.controller,
             &source,
             Some(top.source_id()?),
-            top.selected_additional_costs.as_deref().unwrap_or_default(),
+            top.declaration.options.as_deref().unwrap_or_default(),
             // CR 603.3d: a modal trigger's mode targets read its event too.
             Some(top),
         );

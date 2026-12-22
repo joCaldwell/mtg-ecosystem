@@ -52,8 +52,8 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
     let entry = txn.top()?;
     Ok(cast.stack_id == entry.id
         && cast.resume.is_none()
-        && entry.paid.is_none()
-        && !entry.hybrid_colors.is_empty()
+        && entry.payment.paid.is_none()
+        && !entry.declaration.hybrid.is_empty()
         && txn.bound_target_count(entry) == 0
         && txn.cancellable()?)
 }
@@ -69,10 +69,10 @@ fn back_to_hybrid(txn: &mut RulesTxn) -> Result<(), String> {
         .clone();
     let entry = txn.rules_mut().stack.last_mut().ok_or("missing entry")?;
     // Both kinds lock after their announcement (CR 601.2f, 602.2b).
-    entry.hybrid_colors.clear();
-    entry.cost_lock = None;
+    entry.declaration.hybrid.clear();
+    entry.payment.lock = None;
     if entry.kind.is_spell() {
-        entry.total_cost = zero_mana_cost();
+        entry.payment.total = zero_mana_cost();
     }
     txn.continue_announcement(cast)?;
     Ok(txn.stabilize()?)

@@ -198,8 +198,8 @@ fn alternative_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
         .all;
     CastBound::new(
         txn,
-        (player, entry.source_id().ok()?, entry.cast_from),
-        entry.play_permission.as_ref(),
+        (player, entry.source_id().ok()?, entry.cast_zone()?),
+        entry.permission(),
         (def, false),
         payments::spell_tap_keywords(txn, entry).ok()?,
         mana,
@@ -298,7 +298,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
         .for_use(|| txn.announced_mana_use(entry))
         .all;
     let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
-    let spend = txn.permission_spend(entry.play_permission.as_ref());
+    let spend = txn.permission_spend(entry.permission());
     let mut unpayable = vec![];
     let mut open = vec![];
     for (i, candidate) in d.candidates.iter().enumerate() {

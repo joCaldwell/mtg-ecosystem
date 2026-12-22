@@ -1,0 +1,269 @@
+//! CR 601.2, 602.2b, 707.10: what an invocation on the stack announced, what
+//! it owes and paid, and the facts only a cast has. The announcement steps
+//! and settlement are the only writers.
+use super::*;
+use mtg_contracts::kir::PermissionMana;
+
+/// CR 601.2b, 702.33c-d: an option announced for a spell, and how often.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChosenOption {
+    pub option: OptionRef,
+    #[serde(default = "once", skip_serializing_if = "is_once")]
+    pub times: u32,
+}
+
+fn once() -> u32 {
+    1
+}
+
+fn is_once(times: &u32) -> bool {
+    *times == 1
+}
+
+/// The option a chosen row or a base price names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionRef {
+    /// One the cast face prints.
+    Printed(CastOptionKey),
+}
+
+impl OptionRef {
+    /// The option itself, of the spell whose `definition` this is.
+    pub(super) fn resolve<'d>(&'d self, definition: &'d Definition) -> Option<&'d CastOption> {
+        match self {
+            Self::Printed(key) => definition.cast_option(*key),
+        }
+    }
+
+    pub(super) fn is(&self, key: CastOptionKey) -> bool {
+        *self == Self::Printed(key)
+    }
+
+    /// Whether it is one of the options a card's own condition names.
+    pub(super) fn is_any(&self, keys: &[CastOptionKey]) -> bool {
+        match self {
+            Self::Printed(key) => keys.contains(key),
+        }
+    }
+}
+
+impl ChosenOption {
+    /// One row for each option of `announced`, in the order first named.
+    pub(super) fn rows(announced: impl IntoIterator<Item = CastOptionKey>) -> Vec<Self> {
+        let mut rows: Vec<Self> = vec![];
+        for key in announced {
+            match rows.iter_mut().find(|row| row.option.is(key)) {
+                Some(row) => row.times += 1,
+                None => rows.push(Self::printed(key)),
+            }
+        }
+        rows
+    }
+
+    pub(super) fn printed(key: CastOptionKey) -> Self {
+        Self {
+            option: OptionRef::Printed(key),
+            times: 1,
+        }
+    }
+}
+
+/// CR 601.2b-d, 707.10: what the controller announced and what they paid
+/// with. A copy of the spell or ability keeps all of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Declaration {
+    /// Private program key. Repeat declarations use an ordinal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modes: Option<u8>,
+    /// The options announced; none until the question is answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<ChosenOption>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<Quantity>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<HybridPayment>,
+    /// CR 601.2d, 608.2d: the announced share of each bound target, in
+    /// slot order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub divided: Vec<Quantity>,
+    /// CR 601.2c: a per-player pick's player for each `targets` member, in
+    /// turn order from the controller; empty for every other program.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub target_players: Vec<PlayerId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) counter_removal: Option<CounterRemoval>,
+    /// CR 601.2h: the chosen objects the cost was paid with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) paid: Vec<chosen_cost::PaidObject>,
+    /// CR 702.51c: the creatures that convoked this spell, in payment order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) convoked_by: Vec<PaidPermanent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) bound: Option<Box<publish::StackBound>>,
+}
+
+/// CR 601.2b/h, 602.2b: the activation binds its count before targets and
+/// retains the positive payment's actual source before-fact at settlement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CounterRemoval {
+    pub count: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid: Option<ObjectBefore>,
+}
+
+impl Declaration {
+    /// The options announced so far.
+    pub fn chosen(&self) -> &[ChosenOption] {
+        self.options.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn chose(&self, key: CastOptionKey) -> bool {
+        self.chosen().iter().any(|row| row.option.is(key))
+    }
+
+    /// CR 107.4e-f: the hybrid payments, once they are announced.
+    pub(super) fn hybrid_choice(&self) -> Option<&[HybridPayment]> {
+        (!self.hybrid.is_empty()).then_some(self.hybrid.as_slice())
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// CR 601.2f-h, 602.2b: what an invocation owes and what paid it. A copy is
+/// never paid for (CR 707.10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Payment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<costs::CostLock>,
+    pub total: ManaCost,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) receipt: Option<Box<StackPaymentReceipt>>,
+}
+
+impl Payment {
+    /// `total` announced and not yet locked or paid.
+    pub(super) fn owed(total: ManaCost) -> Self {
+        Self {
+            lock: None,
+            total,
+            paid: None,
+            receipt: None,
+        }
+    }
+
+    /// An ability that costs nothing, as it is created.
+    pub(super) fn nothing_owed() -> Self {
+        Self {
+            paid: Some(zero_mana_cost()),
+            ..Self::owed(zero_mana_cost())
+        }
+    }
+}
+
+/// CR 601.2a-b: what only a cast has. A copy was not cast (CR 707.10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CastFacts {
+    pub from: Zone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) permission: Option<casting::PlayPermissionId>,
+    #[serde(default, skip_serializing_if = "BasePrice::is_printed")]
+    pub base: BasePrice,
+    /// CR 601.2b: the printed condition of its alternative cost, read once
+    /// as the cast began; later reads use this record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) option_condition: Option<ConditionEvidence>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mana_uncounterable: bool,
+    /// CR 106.6, 106.6a: the entry-counter riders of the mana that paid
+    /// for this cast spell, read as its permanent enters (CR 614.12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mana_entry_counters: Vec<ManaEntryCounters>,
+}
+
+/// CR 118.9a, 601.2b: the one price a cast pays before additional costs,
+/// increases and reductions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BasePrice {
+    #[default]
+    Printed,
+    /// An option that stands in place of the mana cost, of the card's `face`.
+    Option { face: CardFace, option: OptionRef },
+    /// CR 118.9: the price its permission states.
+    Permission,
+    /// CR 608.2g: the price the effect casting it states.
+    Effect(PlayCost),
+    /// CR 702.37a, c.
+    FaceDown,
+}
+
+impl BasePrice {
+    fn is_printed(&self) -> bool {
+        *self == Self::Printed
+    }
+
+    /// CR 107.3b, 118.9: whether it is the mana cost or repeats it, with its
+    /// X and hybrid symbols.
+    fn is_mana_cost(&self, txn: &RulesTxn, permission: Option<&casting::PlayPermissionId>) -> bool {
+        match self {
+            Self::Printed => true,
+            Self::Permission => permission
+                .and_then(|id| txn.permission_cost(id))
+                .is_some_and(|cost| matches!(cost.alternative, Some(PermissionMana::OwnManaCost))),
+            Self::Option { .. } | Self::Effect(_) | Self::FaceDown => false,
+        }
+    }
+}
+
+impl CastFacts {
+    pub(super) fn new(
+        from: Zone,
+        permission: Option<casting::PlayPermissionId>,
+        base: BasePrice,
+    ) -> Self {
+        Self {
+            from,
+            permission,
+            base,
+            option_condition: None,
+            mana_uncounterable: false,
+            mana_entry_counters: vec![],
+        }
+    }
+}
+
+impl StackInstance {
+    pub(super) fn declares_nothing(declaration: &Declaration) -> bool {
+        declaration.is_default()
+    }
+
+    pub(super) fn cast_facts(&self) -> Result<&CastFacts, String> {
+        (self.cast.as_ref()).ok_or_else(|| "this invocation was not cast".into())
+    }
+
+    /// CR 107.3b: whether the spell's own mana cost is what it pays. A copy
+    /// repeats the choices made for its original (CR 707.10).
+    pub(super) fn pays_mana_cost(&self, txn: &RulesTxn) -> bool {
+        (self.cast.as_ref())
+            .is_none_or(|cast| cast.base.is_mana_cost(txn, cast.permission.as_ref()))
+    }
+
+    /// CR 601.2a: the zone this spell was cast from.
+    pub fn cast_zone(&self) -> Option<Zone> {
+        self.cast.as_ref().map(|cast| cast.from)
+    }
+
+    pub(super) fn permission(&self) -> Option<&casting::PlayPermissionId> {
+        self.cast.as_ref()?.permission.as_ref()
+    }
+}

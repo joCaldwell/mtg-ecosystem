@@ -135,18 +135,13 @@ fn paid_permanent_completion<'txn>(
     txn: &'txn RulesTxn,
     spell: &StackInstance,
 ) -> Result<Option<&'txn mtg_contracts::PermanentCompletion>, String> {
-    if spell.paid.is_none() && !txn.is_spell_copy(spell) {
+    if spell.payment.paid.is_none() && !txn.is_spell_copy(spell) {
         return Ok(None);
     }
     Ok(txn
         .stack_definition(spell)?
         .alternative()
-        .filter(|(key, _)| {
-            spell
-                .selected_additional_costs
-                .as_ref()
-                .is_some_and(|paid| paid.contains(key))
-        })
+        .filter(|(key, _)| spell.declaration.chose(*key))
         .and_then(|(_, option)| option.completion.as_ref()))
 }
 fn complete_spell_resolution(
