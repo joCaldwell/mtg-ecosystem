@@ -6,7 +6,7 @@ import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
 import { href } from "../../app/routes.ts";
 import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../ui/index.ts";
 import { admissionMessage, OpenGame, openGame } from "../play/index.ts";
-import { faceDownSaid, fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
+import { commanderless, faceDownSaid, fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
 import { ByOwner } from "./ByOwner.tsx";
 import { FixAllList } from "./FixAll.tsx";
@@ -277,7 +277,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
           <span className={styles.words}><b>{name}</b><span>{what}</span></span>
           <Button size="sm" aria-label={`Undo: ${name}, ${what.toLowerCase()}`} disabled={launching} onClick={() => setHeld(undo)}>Undo</Button>
         </li>}
-      </ByOwner></Group>}
+      </ByOwner>{commanderless(view, choices) && <p className={styles.note}>Without your commander, cards that use its colors, such as Command Tower, make no mana.</p>}</Group>}
       {down.length > 0 && <Group title="Turned face down"><ByOwner all={down}>
         {({ id, name, now, fixes }) => <li key={id} className={styles.seat}>
           <span className={styles.words}><b>{name}</b></span>

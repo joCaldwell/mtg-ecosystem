@@ -155,6 +155,23 @@ test("durable outcomes disable only commands; transport failure does not invent 
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }
 });
+test("a new game its server is not ready for opens by itself; a server that keeps refusing its seat is not called a lost connection", async () => {
+  const r = rig(), waiting = r.status("paused");
+  Object.assign(waiting.game, { pause: "native_unavailable", absent_since: 1 });
+  try {
+    r.reads[0]!.resolve(waiting); r.grants[0]!.reject(new r.ApiError(503)); await flush();
+    const shell = elements(r.render()).find(node => node.type === "LiveTableShell");
+    assert.equal(shell?.props.status, "Waiting for the game server");
+    r.nextPoll(); r.reads[1]!.resolve(r.status("active")); await flush();
+    for (let ask = 1; ask < 12; ask++) {
+      r.grants[ask]!.reject(new r.ApiError(503)); await flush();
+      assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), false);
+      r.nextPoll(); r.reads[ask + 1]!.resolve(r.status("active")); await flush();
+    }
+    r.grants[12]!.reject(new r.ApiError(503)); await flush();
+    assert.match(text(r.render()), /game server isn’t answering/);
+  } finally { r.stop(); }
+});
 test("switching the rules off opens the playtest only once the game has ended; a game from decks has no such way", async () => {
   const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
   const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
