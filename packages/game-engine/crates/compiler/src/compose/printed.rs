@@ -274,7 +274,12 @@ fn printed(text: &str, statics: bool) -> Counts {
         // "if A or if B" is one disjunctive condition (CR 602.5b).
         condition: (words("if") + static_conditions
             // CR 702.138c: "escapes with" means "if this permanent escaped".
-            + phrases(&["escapes", "with"]))
+            + phrases(&["escapes", "with"])
+            // CR 509.1c: "all creatures able to block it do so" is an "if
+            // able" requirement; "attacks or blocks ... if able" is two.
+            + phrases(&["able", "to", "block"])
+            + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
+            + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
         .saturating_sub(would)
         .saturating_sub(phrases(&["or", "if"])),
         would,
@@ -376,6 +381,13 @@ impl Carriers {
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::BeginOnBattlefield(_)) = node {
                 clauses.push((format!("{path}/static"), PrintedClause::Condition));
                 clauses.push((format!("{path}/static"), PrintedClause::May));
+            }
+            // CR 508.1c, 509.1b: "can't attack unless at least two other
+            // creatures attack" prints the rule itself as its "unless".
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CombatRule(x)) = node
+                && let ast::CombatRule::DeclaredWith(_) = &*x.rule
+            {
+                clauses.push((format!("{path}/rule/minimum"), PrintedClause::Unless));
             }
             // CR 603.2d: "If [event] causes a triggered ability ... to
             // trigger" prints its cause as the static's "if".

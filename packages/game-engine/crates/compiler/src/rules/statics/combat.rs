@@ -421,12 +421,20 @@ fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> Sta
 }
 
 /// CR 509.1b, 613.11: a declaration rule reads the affected creatures at
-/// the declaration, after every layer.
+/// the declaration, after every layer. "Other" is not the source.
 fn declaration_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
-    match what {
-        ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
-            Ok(Scope::matching(declaration_set(&Static, what)?))
-        }
-        other => scope(other, false),
+    let mut set = what.clone();
+    let filter = match &mut set {
+        ast::ObjectRef::Each(x) => &mut x.filter,
+        ast::ObjectRef::All(x) => &mut x.filter,
+        _ => return scope(what, false),
+    };
+    let other = filter.other.take_if(|other| *other).is_some();
+    let mut affected = declaration_set(&Static, &set)?;
+    if other {
+        affected.0.push(Atom::IsNot {
+            object: kir::Ref::Source,
+        });
     }
+    Ok(Scope::matching(affected))
 }
