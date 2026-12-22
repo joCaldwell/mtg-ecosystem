@@ -908,6 +908,45 @@
       ],
       "type": "object"
     },
+    "BoardAnswer": {
+      "description": "A running board match as a board (`BOARD_ROUTE`), or why not now.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "export": {
+              "$ref": "#/$defs/BoardExport"
+            },
+            "state": {
+              "const": "ready",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "export"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/NotNow"
+            },
+            "state": {
+              "const": "not_now",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BoardCard": {
       "additionalProperties": false,
       "description": "A card outside the battlefield, owned by the seat that lists it.",
@@ -955,6 +994,58 @@
         "handle",
         "oracle_id",
         "counters",
+        "unexplained"
+      ],
+      "type": "object"
+    },
+    "BoardCardOutbound": {
+      "additionalProperties": false,
+      "description": "A card outside the battlefield, owned by the seat that lists it.",
+      "properties": {
+        "counters": {
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ExactQuantity"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "exiled": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardExile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handle": {
+          "$ref": "#/$defs/BoardHandle"
+        },
+        "oracle_id": {
+          "type": "string"
+        },
+        "unexplained": {
+          "items": {
+            "$ref": "#/$defs/UnexplainedFact"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "handle",
+        "oracle_id",
+        "counters",
+        "exiled",
         "unexplained"
       ],
       "type": "object"
@@ -1034,6 +1125,45 @@
       ],
       "type": "object"
     },
+    "BoardComponentOutbound": {
+      "additionalProperties": false,
+      "description": "A card or token a permanent's topmost one covers.",
+      "properties": {
+        "back_face": {
+          "type": "boolean"
+        },
+        "face_down": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardFaceDown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handle": {
+          "$ref": "#/$defs/BoardHandle"
+        },
+        "kind": {
+          "$ref": "#/$defs/BoardPermanentKindOutbound"
+        },
+        "owner": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "handle",
+        "kind",
+        "owner",
+        "back_face",
+        "face_down"
+      ],
+      "type": "object"
+    },
     "BoardCopyOf": {
       "oneOf": [
         {
@@ -1070,6 +1200,67 @@
           "type": "object"
         }
       ]
+    },
+    "BoardCopyOfOutbound": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card": {
+              "additionalProperties": false,
+              "properties": {
+                "oracle_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "oracle_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "card"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "token": {
+              "$ref": "#/$defs/BoardTokenOutbound"
+            }
+          },
+          "required": [
+            "token"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BoardDrop": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/BoardSubject"
+        },
+        "kind": {
+          "$ref": "#/$defs/DropKind"
+        },
+        "source": {
+          "description": "The Oracle ID of the card that caused it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "source",
+        "kind"
+      ],
+      "type": "object"
     },
     "BoardExile": {
       "oneOf": [
@@ -1128,6 +1319,26 @@
           "type": "object"
         }
       ]
+    },
+    "BoardExport": {
+      "additionalProperties": false,
+      "description": "A running game as a board to start from, and all that board can't hold.",
+      "properties": {
+        "board": {
+          "$ref": "#/$defs/BoardStartOutbound"
+        },
+        "dropped": {
+          "items": {
+            "$ref": "#/$defs/BoardDrop"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "board",
+        "dropped"
+      ],
+      "type": "object"
     },
     "BoardFaceDown": {
       "enum": [
@@ -1414,6 +1625,251 @@
         }
       ]
     },
+    "BoardPermanentKindOutbound": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card": {
+              "additionalProperties": false,
+              "properties": {
+                "oracle_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "oracle_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "card"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "token": {
+              "$ref": "#/$defs/BoardTokenOutbound"
+            }
+          },
+          "required": [
+            "token"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "copy": {
+              "additionalProperties": false,
+              "properties": {
+                "card": {
+                  "description": "The copying card's own Oracle ID; `None` for a token.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "of": {
+                  "$ref": "#/$defs/BoardCopyOfOutbound"
+                }
+              },
+              "required": [
+                "of",
+                "card"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "copy"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BoardPermanentOutbound": {
+      "additionalProperties": false,
+      "properties": {
+        "attached_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardHost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "back_face": {
+          "type": "boolean"
+        },
+        "class_level": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "controller": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "counters": {
+          "description": "Every counter on it, loyalty included.",
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ExactQuantity"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "damage": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "entered_this_turn": {
+          "description": "Under anyone's control.",
+          "type": "boolean"
+        },
+        "exiled_with": {
+          "description": "CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it\nexiled none. `None`: the sender does not know, or it exiles none.",
+          "items": {
+            "$ref": "#/$defs/BoardHandle"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "face_down": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoardFaceDown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goaded_by": {
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "handle": {
+          "$ref": "#/$defs/BoardHandle"
+        },
+        "kind": {
+          "$ref": "#/$defs/BoardPermanentKindOutbound"
+        },
+        "merged": {
+          "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
+          "items": {
+            "$ref": "#/$defs/BoardComponentOutbound"
+          },
+          "type": "array"
+        },
+        "monstrous": {
+          "description": "`None`: the sender does not know.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nothing_chosen": {
+          "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",
+          "type": "boolean"
+        },
+        "owner": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phased_out": {
+          "description": "CR 702.26g: what is attached to it phases out with it, marked or not.",
+          "type": "boolean"
+        },
+        "prepared": {
+          "type": "boolean"
+        },
+        "ready": {
+          "description": "CR 302.6: held by this controller since that player's own last turn\nbegan.",
+          "type": "boolean"
+        },
+        "remembered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntrySelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 614.12a: what was chosen as it entered, from the answers a\n[`ChoiceAsk`] lists."
+        },
+        "ring_bearer": {
+          "type": "boolean"
+        },
+        "tapped": {
+          "type": "boolean"
+        },
+        "unexplained": {
+          "items": {
+            "$ref": "#/$defs/UnexplainedFact"
+          },
+          "type": "array"
+        },
+        "unlocked": {
+          "items": {
+            "$ref": "#/$defs/SplitHalf"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "handle",
+        "kind",
+        "owner",
+        "controller",
+        "entered_this_turn",
+        "ready",
+        "tapped",
+        "damage",
+        "counters",
+        "attached_to",
+        "class_level",
+        "unlocked",
+        "prepared",
+        "monstrous",
+        "goaded_by",
+        "back_face",
+        "face_down",
+        "phased_out",
+        "ring_bearer",
+        "unexplained"
+      ],
+      "type": "object"
+    },
     "BoardPlayer": {
       "additionalProperties": false,
       "properties": {
@@ -1459,6 +1915,120 @@
           "description": "Top first.",
           "items": {
             "$ref": "#/$defs/BoardCard"
+          },
+          "type": "array"
+        },
+        "life": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "mana": {
+          "additionalProperties": false,
+          "properties": {
+            "B": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "C": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "G": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "R": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "U": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "W": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "type": "object"
+        },
+        "poison": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "ring_temptations": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "starting_life": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "CR 103.4."
+        },
+        "unexplained": {
+          "items": {
+            "$ref": "#/$defs/UnexplainedFact"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "life",
+        "starting_life",
+        "poison",
+        "energy",
+        "mana",
+        "citys_blessing",
+        "ring_temptations",
+        "commanders",
+        "hand",
+        "library",
+        "graveyard",
+        "exile",
+        "command",
+        "unexplained"
+      ],
+      "type": "object"
+    },
+    "BoardPlayerOutbound": {
+      "additionalProperties": false,
+      "properties": {
+        "citys_blessing": {
+          "type": "boolean"
+        },
+        "command": {
+          "items": {
+            "$ref": "#/$defs/BoardCardOutbound"
+          },
+          "type": "array"
+        },
+        "commanders": {
+          "description": "At most two; a seat may have none.",
+          "items": {
+            "$ref": "#/$defs/BoardCommander"
+          },
+          "type": "array"
+        },
+        "energy": {
+          "$ref": "#/$defs/ExactQuantity"
+        },
+        "exile": {
+          "items": {
+            "$ref": "#/$defs/BoardCardOutbound"
+          },
+          "type": "array"
+        },
+        "graveyard": {
+          "description": "Oldest first.",
+          "items": {
+            "$ref": "#/$defs/BoardCardOutbound"
+          },
+          "type": "array"
+        },
+        "hand": {
+          "items": {
+            "$ref": "#/$defs/BoardCardOutbound"
+          },
+          "type": "array"
+        },
+        "library": {
+          "description": "Top first.",
+          "items": {
+            "$ref": "#/$defs/BoardCardOutbound"
           },
           "type": "array"
         },
@@ -1814,6 +2384,27 @@
         }
       ]
     },
+    "BoardSeatOutbound": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "playing": {
+              "$ref": "#/$defs/BoardPlayerOutbound"
+            }
+          },
+          "required": [
+            "playing"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "unused",
+          "description": "Starts as a player who has left the game (CR 800.4a).",
+          "type": "string"
+        }
+      ]
+    },
     "BoardStart": {
       "additionalProperties": false,
       "properties": {
@@ -1876,6 +2467,76 @@
         "turn",
         "step",
         "lands_played",
+        "battlefield",
+        "unexplained"
+      ],
+      "type": "object"
+    },
+    "BoardStartOutbound": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "battlefield": {
+          "description": "Oldest first (CR 613.7).",
+          "items": {
+            "$ref": "#/$defs/BoardPermanentOutbound"
+          },
+          "type": "array"
+        },
+        "lands_played": {
+          "description": "By the active player, this turn.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "monarch": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seats": {
+          "items": {
+            "$ref": "#/$defs/BoardSeatOutbound"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "step": {
+          "$ref": "#/$defs/TurnStep"
+        },
+        "turn": {
+          "description": "One or more, from any count: rules only compare turn numbers.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unexplained": {
+          "description": "Facts of the whole board; a player's or a card's are on its own row.",
+          "items": {
+            "$ref": "#/$defs/UnexplainedFact"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "seats",
+        "active",
+        "turn",
+        "step",
+        "lands_played",
+        "monarch",
         "battlefield",
         "unexplained"
       ],
@@ -2002,6 +2663,98 @@
         "types",
         "subtypes",
         "colors",
+        "makers"
+      ],
+      "type": "object"
+    },
+    "BoardTokenOutbound": {
+      "additionalProperties": false,
+      "description": "A token's own facts, never who made it.",
+      "properties": {
+        "colors": {
+          "items": {
+            "$ref": "#/$defs/Color"
+          },
+          "type": "array"
+        },
+        "keywords": {
+          "description": "`None`: not listed apart from `text`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "legendary": {
+          "type": "boolean"
+        },
+        "makers": {
+          "description": "Oracle IDs of cards known to make it, this board's first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`None`: printed as * or X and not set."
+        },
+        "snow": {
+          "type": "boolean"
+        },
+        "subtypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "`None`: it has rules text the sender can't give.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toughness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "types": {
+          "items": {
+            "$ref": "#/$defs/CardKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "legendary",
+        "snow",
+        "types",
+        "subtypes",
+        "colors",
+        "power",
+        "toughness",
+        "keywords",
+        "text",
         "makers"
       ],
       "type": "object"
@@ -4018,6 +4771,67 @@
       ],
       "type": "object"
     },
+    "DropKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "delayed_trigger",
+            "play_permission",
+            "linked_exile",
+            "face_down_exile",
+            "face_down_kind",
+            "emblem",
+            "added_phase"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "temporary_effect",
+          "description": "Ends at a stated time.",
+          "type": "string"
+        },
+        {
+          "const": "lasting_effect",
+          "description": "Lasts \"as long as\" something holds, or has no end and no card here\nthat keeps it.",
+          "type": "string"
+        },
+        {
+          "const": "remembered_choice",
+          "description": "A choice no board can give, such as a player.",
+          "type": "string"
+        },
+        {
+          "const": "remembered_payment",
+          "description": "What was paid for it, or its X.",
+          "type": "string"
+        },
+        {
+          "const": "copied_values",
+          "description": "It is not quite what it copies, or stops being a copy.",
+          "type": "string"
+        },
+        {
+          "const": "mana_rule",
+          "description": "Mana with a limit on its use, or that a step's end doesn't empty.",
+          "type": "string"
+        },
+        {
+          "const": "ability_order",
+          "description": "CR 613.7: its keywords or granted abilities depend on when a keyword\ncounter was put on it, or when a card that grants them from a\ngraveyard went there.",
+          "type": "string"
+        },
+        {
+          "const": "phase_in",
+          "description": "CR 702.26: it phases in at another time than a game started from the\nboard gives it, or never.",
+          "type": "string"
+        },
+        {
+          "const": "used_this_turn",
+          "description": "An ability of it that works once a turn was used this turn.",
+          "type": "string"
+        }
+      ]
+    },
     "EffectMark": {
       "additionalProperties": false,
       "properties": {
@@ -5200,6 +6014,29 @@
         "options"
       ],
       "type": "object"
+    },
+    "NotNow": {
+      "description": "Why a game can't be turned into a board now.",
+      "oneOf": [
+        {
+          "enum": [
+            "not_main_phase",
+            "stack_not_empty",
+            "game_over"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "deciding",
+          "description": "Something is waiting to be decided or to happen, not just a player to\nact.",
+          "type": "string"
+        },
+        {
+          "const": "active_player_left",
+          "description": "CR 800.4j: the turn goes on without its player.",
+          "type": "string"
+        }
+      ]
     },
     "ObjectDesignations": {
       "additionalProperties": false,

@@ -12,7 +12,7 @@ const NO_TOKENS: Readonly<Record<string, KnownToken>> = {};
  * worth sending: on this board, then playable now, then the rest. Null until read. */
 export function useBoardTokens(view: PlaytestView, printings: ReadonlyMap<string, readonly TokenPrinting[]>) {
   const playable = usePlayable();
-  const key = tokenIds(view.session.frame).join(",");
+  const key = tokenIds(view.session).join(",");
   const [read, setRead] = useState<{ key: string; tokens: Readonly<Record<string, KnownToken>> }>({ key: "", tokens: NO_TOKENS });
   const [failed, setFailed] = useState<string | null>(null), [tries, setTries] = useState(0);
   useEffect(() => {

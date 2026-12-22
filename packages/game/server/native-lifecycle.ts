@@ -3,11 +3,11 @@ import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
-import { parseSeatBootstrap, type BoardStart } from "@multiverse/game-server-sdk";
+import { parseSeatBootstrap, type BoardAnswer, type BoardStart } from "@multiverse/game-server-sdk";
 import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
-import { nativeStatus } from "./native-status.ts";
+import { nativeStatus, operatorCapability } from "./native-status.ts";
 import { catalogEnvironment, createNativeAdmission } from "./native-admission.ts";
 import { createNativeCatalogService, type NativeCatalogService } from "./native-catalog-service.ts";
 import { privateDirectory, readPrivate, writePrivate, type NativeFileObserver } from "./native-private.ts";
@@ -267,6 +267,14 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
       return nativeStatus(game, signal, { identity: options.identity, state: running.get(game.id),
         operator: observe => readNativeBootstrap(game.identity, options.identity, () => running.get(game.id), () => root(game), observe, "operator"),
         readStatus: observe => readPrivate(join(root(game), "status.json"), 65_536, observe), diagnostic });
+    },
+    async board(game, signal) {
+      const state = running.get(game.id);
+      if (!state?.origin || state.stopping || !state.live) throw unavailable();
+      const capability = operatorCapability(readNativeBootstrap(game.identity, options.identity, () => state, () => root(game), undefined, "operator"), game.id);
+      const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
+      return { started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
     },
     async stop(game, reason, signal) {
       let cause: NativeDiagnosticCause = "private_file";
