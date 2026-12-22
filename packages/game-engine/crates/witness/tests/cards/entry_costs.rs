@@ -34,6 +34,13 @@ fn linked_entry_payments_copies_and_reanimation() {
             "zone 9=B; zone 10=B; zone 11=G0",
         ),
         (
+            "CR 603.3d: unkicked marshal's anthem has no target to choose, and its trigger still resolves",
+            &[MARSHALS_ANTHEM],
+            "0H Marshal's Anthem; 0B Plains*4; 0G Grizzly Bears",
+            "cast 0; add_cost -; pay 1..=4; pass 4; req; chk reason=0:Priority; chk stack=1; recover; settle_stack",
+            "zone 0=B; zone 5=G0",
+        ),
+        (
             "jin-gitaxias copying kicked skyclave relic creates tapped token copies for both",
             &[RELIC, JIN],
             "any; 0H Skyclave Relic; 0B Jin-Gitaxias, Progress Tyrant; 0B Island*6; libs Island*20",

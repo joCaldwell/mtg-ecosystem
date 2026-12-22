@@ -81,7 +81,7 @@ fn listed_characteristics(listing: &mtg_contracts::kir::FaceDownListing) -> Char
     }
 }
 
-pub(super) fn entry_origin(
+fn entry_origin(
     txn: &RulesTxn,
     entry: &mtg_contracts::kir::FaceDownEntry,
 ) -> Result<FaceDown, String> {
@@ -99,6 +99,42 @@ pub(super) fn entry_origin(
         .and_then(|i| u32::try_from(i).ok())
         .map(FaceDown::Listed)
         .ok_or_else(|| "face-down entry has no compiled listing".into())
+}
+
+/// CR 701.40a, 708.3: `cards` enter together face down under `controller`,
+/// with the effect's characteristics from before they enter. No front face
+/// is read (CR 701.40g), so none of them is asked an entry question or kept
+/// out, whichever zone it leaves.
+pub(super) fn commit_entry(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    controller: PlayerId,
+    entry: &mtg_contracts::kir::FaceDownEntry,
+    cards: &[ObjectId],
+) -> Result<CommittedBatch, String> {
+    let origin = entry_origin(txn, entry)?;
+    let entries: Vec<_> = cards
+        .iter()
+        .map(|object| {
+            let owner = txn.state.rules.cards[&object.card].owner;
+            (
+                *object,
+                events::EntryOverride {
+                    controller: Some(controller).filter(|player| owner != *player),
+                    face_down: Some(origin),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let occurrences = cards
+        .iter()
+        .map(|object| ProposedEvent::Move {
+            object: *object,
+            destination: Zone::Battlefield,
+        })
+        .collect();
+    txn.commit_entry_batch(cause, EventGroup::Simultaneous { occurrences }, &entries)
 }
 
 pub(super) const WARD_LABEL: &str = "Ward {2}";
