@@ -793,8 +793,8 @@ test("a game's board goes back into the playtest: one just begun there and back 
   const before = structuredClone(view);
   const start = (session: typeof view.session) => JSON.parse(JSON.stringify(boardStart(session, { treasure } as never, choices), (key, value) => key === "unexplained" ? [] : value));
   let n = 0;
-  const started = start(view.session), keep = (board: object, dropped: object[] = [], round = f.turn) => keepBoard({ session: view.session, started, kept: { board, dropped } as never, round, cards: {},
-    printings: { maker0: [treasure as never] }, decks: { 9: "Dealt" }, newId: () => `new${++n}` });
+  const started = start(view.session), keep = (board: object, dropped: object[] = [], round = f.turn, session = view.session) => keepBoard({ session, started, kept: { board, dropped } as never, round, cards: {},
+    printings: { maker0: [treasure as never] }, decks: { 9: "Dealt" }, game: "game", newId: () => `new${++n}` });
   const same = keep(started);
   assert.deepEqual(start({ ...view.session, frame: { ...f, ...same.action.frame } as never }), started);
   assert.deepEqual([same.action.frame.zones.hand, same.rows.map((row) => row.reason)], [["spare"], ["The playtest won't remember how it was turned face down."]], "a card left out of the game stays where it was");
@@ -814,6 +814,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   assert.partialDeepStrictEqual(frame, { turn: 8, objects: { bot: { controller: 0, control: [0], covered: ["odd"] }, copy: { token: false } } });
   assert.deepEqual(frame.zones.battlefield.map((id) => frame.objects[id]!).filter((o) => o.token).map((o) => o.oracle_id), ["treasure", "treasure", made[0]!.oracle_id, made[0]!.oracle_id], "the catalog's token, or one made from the facts");
   assert.deepEqual([made.length, frame.opponents.map((o) => o.defeated_turn), frame.zones.library.length], [1, [null, 4, 8], 2], "a player who left is out, and the added lands are gone");
+  assert.deepEqual(keep(played, [], 8, { ...view.session, cards: { ...view.session.cards, ...Object.fromEntries(made.map((card) => [card.oracle_id, card])) }, frame: { ...f, ...frame } as never }).action, { type: "board", frame, made: [] }, "keeping it again changes nothing");
   assert.deepEqual(view, before);
 });
 

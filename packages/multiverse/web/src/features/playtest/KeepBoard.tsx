@@ -32,12 +32,15 @@ async function plan(gameId: string, deckId: number, round: number | null): Promi
   ]);
   const printings: Record<string, TokenPrinting[]> = Object.assign({}, ...made.map(({ creators }) => creators));
   const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export, round, cards: Object.fromEntries(cards), printings,
-    decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), newId: () => crypto.randomUUID() });
+    decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), game: gameId, newId: () => crypto.randomUUID() });
   return { board, playtest, ...kept };
 }
-/** Whether the playtest already has this board: a save whose answer was lost. */
-const landed = ({ session: { frame, log } }: PlaytestView, sent: BoardAction | null) => !!sent && log.some((entry) => entry.kind === "board" && entry.step === frame.step) &&
-  (["battlefield", "hand", "library", "graveyard", "exile", "command"] as const).every((zone) => frame.zones[zone].join() === sent.frame.zones[zone].join());
+/** A value as text, whatever order its fields came in. */
+const plain = (value: unknown) => JSON.stringify(value, (_, x: unknown) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
+/** Whether the playtest already holds this board: kept before, though its
+ * answer was lost or the game never ended. */
+const landed = ({ session: { frame } }: PlaytestView, kept: BoardAction["frame"]) =>
+  (Object.keys({ lands_played: 0, effects: 0, ...kept }) as (keyof typeof kept)[]).every((key) => plain(frame[key]) === plain(kept[key]));
 
 /** "Switch rules off, keep this board": what the playtest can't hold, then the
  * playtest takes the board, and only then the game ends. */
@@ -48,7 +51,7 @@ export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
   end: () => Promise<void>; onDone: () => void; onClose: () => void;
 }) {
   const [shown, setShown] = useState<Plan | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false), sent = useRef<BoardAction | null>(null), mounted = useRef(true);
+  const [saved, setSaved] = useState(false), mounted = useRef(true);
   useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Reads the board as it is now; null when it can't be kept, which it says. */
   async function load(): Promise<Plan | null> {
@@ -74,10 +77,7 @@ export function KeepBoard({ gameId, deckId, round, end, onDone, onClose }: {
         // What the player agreed to is what is kept.
         if (JSON.stringify(now.board) !== JSON.stringify(shown?.board)) return setProblem("The game moved on. Check the list again.");
         const { session } = now.playtest;
-        if (!landed(now.playtest, sent.current)) {
-          sent.current = now.action;
-          await api.playtestAction(deckId, session.id, session.version, now.action);
-        }
+        if (!landed(now.playtest, now.action.frame)) await api.playtestAction(deckId, session.id, session.version, now.action);
         has = true;
         if (mounted.current) setSaved(true);
       }

@@ -58,6 +58,8 @@ export interface KeptGame {
   printings: Readonly<Record<string, readonly TokenPrinting[]>>;
   /** Names of the decks dealt to seats, by deck id. */
   decks: Readonly<Record<number, string>>;
+  /** The game's id: what it made keeps its name when the board is kept twice. */
+  game: string;
   newId: () => string;
 }
 
@@ -99,7 +101,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => [...a].sort().jo
 const sameToken = (a: Token, b: OutToken) => a.name === b.name && a.legendary === b.legendary && a.snow === b.snow &&
   sameSet(a.types, b.types) && sameSet(a.subtypes, b.subtypes) && sameSet(a.colors, b.colors);
 
-export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, newId }: KeptGame): { action: BoardAction; rows: LostRow[] } {
+export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[] } {
   const f = session.frame;
   const { seats: outSeats, active, battlefield, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
   nothingLeft(restOfBoard);
@@ -117,12 +119,12 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     ...started.seats.flatMap((seat) => typeof seat === "object" ? PLAY_ZONES.flatMap((zone) => seat.playing[zone].map((card) => card.handle)) : [])]);
   const sentAsCard = new Set(started.battlefield.flatMap(parts).flatMap((p) => "card" in p.kind ? [p.handle] : []));
   const commanders = new Map(playersOf(board).flatMap(({ player }) => player.commanders.map((c) => [c.card, c] as const)));
-  /** A handle the game began with is the playtest's own object; any other is a new one. */
-  const ids = new Map<string, string>();
-  const idOf = (handle: string) => {
-    if (!ids.has(handle)) ids.set(handle, inGame.has(handle) && f.objects[handle] ? handle : newId());
-    return ids.get(handle)!;
-  };
+  /** A handle the game began with is the playtest's own object; any other is
+   * one the game made or a deck dealt. An id is a handle too, of 64 bytes. */
+  const prefix = `${game.slice(0, 16)}:`;
+  const idOf = (handle: string) => inGame.has(handle) && !dealtDeck(handle) ? handle : prefix + handle;
+  /** Whether the playtest's object was in the game, or came from keeping it before. */
+  const played = (id: string) => inGame.has(id) || id.startsWith(prefix);
   const added = (handle: string) => handle.startsWith(ADDED_WASTES);
   const wasOf = (handle: string): TableObject | undefined => f.objects[idOf(handle)];
   /** A copy sent as the card it copies; a dealt commander is that card for good. */
@@ -206,7 +208,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     if ("copy" in kind && kind.copy.card) {
       const of = tokenOf(kind)?.name ?? cards[cardIds(kind)[1]!]?.name ?? "another card";
       if (cardIds(kind)[1] !== kind.copy.card) lose({ card: handle }, `It was a copy of ${of}. The playtest shows the card itself.`);
-      return { oracle_id: kind.copy.card, token: false };
+      return { oracle_id: kind.copy.card, token: printedCopy(handle) };
     }
     const token = tokenOf(kind), was = wasOf(handle);
     if (!token) return { oracle_id: cardIds(kind)[0]!, token: true };
@@ -241,9 +243,9 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
 
   // ---------- the battlefield ----------
   // Cards left out of the game stay where the playtest has them, unless it is another game by now.
-  const sameTable = Object.keys(f.objects).some((id) => inGame.has(id));
+  const sameTable = Object.keys(f.objects).some(played);
   const gone = new Set(seats.flatMap((seat, at) => seat !== null && !playingAt(board, at) ? [seat] : []));
-  const stays = (id: string) => sameTable && !inGame.has(id) && !gone.has(f.objects[id]!.owner);
+  const stays = (id: string) => sameTable && !played(id) && !gone.has(f.objects[id]!.owner);
   const tops = (Object.keys(f.zones) as Zone[]).filter((zone) => zone !== "stack").flatMap((zone) => f.zones[zone].filter(stays).map((id) => ({ id, zone })));
   const oldest = f.zones.battlefield.filter(stays).sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0));
 
@@ -251,8 +253,8 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const onField = new Set([...oldest, ...inPlay.map((p) => idOf(p.handle))]);
   const bearers = new Map<number, string>();
   for (const [n, p] of inPlay.entries()) {
-    const { handle, kind: _kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, class_level, prepared, monstrous,
-      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, merged, unexplained: _none, ...rest } = p;
+    const { handle, kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, class_level, prepared, monstrous,
+      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, exiled_with, merged, unexplained: _none, ...rest } = p;
     nothingLeft(rest);
     const at = { card: handle }, id = idOf(handle), owner = seatOf(outOwner), controller = seatOf(outController), was = f.objects[id];
     const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at);
@@ -261,6 +263,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
       nothingLeft(rest);
       return { part, card: cardOf(part), down: faceDown(part) };
     });
+    for (const card of exiled_with ?? []) lose({ card }, DROPPED.linked_exile, cardIds(kind)[0] ?? null);
     const answer = nothing_chosen ? "nothing" as const : remembered?.chosen === "player" ? lose(at, DROPPED.remembered_choice) : remembered;
     const locked = [{ card, down }, ...under].some((part) => !part.down && cards[part.card.oracle_id] && hasType(cards[part.card.oracle_id]!, "Room")) ? (["left", "right"] as const).filter((half) => !unlocked.includes(half)) : [];
     const goaded = [...new Set(goaded_by.map(seatOf))].sort((a, b) => a - b);
@@ -319,7 +322,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     return {
       life: amount(life, on), counters: some({ poison, energy }), monarch: monarch === at, initiative: false, top_revealed: false,
       ...(Object.keys(floating).length ? { mana: floating } : {}), ...(citys_blessing ? { citys_blessing } : {}), ...(temptations ? { temptations } : {}), ...(bearer ? { ring_bearer: bearer } : {}),
-      commander_damage: { ...Object.fromEntries(Object.entries(was?.commander_damage ?? {}).filter(([id]) => sameTable && !inGame.has(id) && tops.some((top) => top.id === id))), ...Object.fromEntries(damage) },
+      commander_damage: { ...Object.fromEntries(Object.entries(was?.commander_damage ?? {}).filter(([id]) => sameTable && !played(id) && tops.some((top) => top.id === id))), ...Object.fromEntries(damage) },
     };
   }
   const states = new Map(playersOf(board).filter(({ at }) => seats[at] !== null).map(({ at, player }) => [seatOf(at), playerOf(at, player)] as const));
@@ -346,7 +349,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
     const list = listOf(zone, obj.owner);
     list.splice(Math.min(list.length, f.zones[zone].filter((other) => f.objects[other]!.owner === obj.owner).indexOf(id)), 0, id);
   }
-  const effects = f.effects?.filter((e) => sameTable && e.cards.length && !e.seats.length && e.cards.every((id) => present.has(id) && !inGame.has(id)))
+  const effects = f.effects?.filter((e) => sameTable && e.cards.length && !e.seats.length && e.cards.every((id) => present.has(id) && !played(id)))
     .map((e) => e.source?.id && !present.has(e.source.id) ? { ...e, source: { ...e.source, id: null } } : e);
   const zone = (name: Zone) => Array.from({ length: opponents.length + 1 }, (_, seat) => listOf(name, seat)).flat();
 
