@@ -1229,6 +1229,16 @@
           "description": "Under anyone's control.",
           "type": "boolean"
         },
+        "exiled_with": {
+          "description": "CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it\nexiled none. `None`: the sender does not know, or it exiles none.",
+          "items": {
+            "$ref": "#/$defs/BoardHandle"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "face_down": {
           "anyOf": [
             {
@@ -1545,7 +1555,6 @@
             "out_of_turn_range",
             "face_down_kind_unknown",
             "remembers_paid_cost",
-            "remembers_exiled_card",
             "remembers_x",
             "remembers_named_card",
             "remembers_effect",
@@ -1665,6 +1674,34 @@
           },
           "required": [
             "remembers_choice"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is\nevery card it could name, or `None` when no answer can load.",
+          "properties": {
+            "remembers_exiled_card": {
+              "additionalProperties": false,
+              "properties": {
+                "ask": {
+                  "items": {
+                    "$ref": "#/$defs/BoardHandle"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "ask"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "remembers_exiled_card"
           ],
           "type": "object"
         },
@@ -4961,7 +4998,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The priority candidates this player provably can't pay for, by index:\ncasts, activations, and the special actions that cost mana (unlock a\ndoor, turn face up, foretell, suspend).",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its alternative cost.",
           "properties": {
             "candidates": {
               "items": {
@@ -6878,6 +6915,25 @@
           "type": "object"
         }
       ]
+    },
+    "PredefinedToken": {
+      "description": "CR 111.10: the table key of a predefined token. KIR carries only the\n[`TokenRecipe`]; this identity is derived from a whole recipe that equals\na row ([`PredefinedToken::of`]).",
+      "enum": [
+        "treasure",
+        "gold",
+        "food",
+        "clue",
+        "blood",
+        "walker",
+        "shard",
+        "powerstone",
+        "junk",
+        "lander",
+        "mutagen",
+        "vibranium",
+        "heartwood"
+      ],
+      "type": "string"
     },
     "PresentationDescriptor": {
       "additionalProperties": false,
@@ -9633,33 +9689,24 @@
     },
     "UnexplainedFact": {
       "description": "Something the sender's table shows that has no field here.",
-      "oneOf": [
-        {
-          "enum": [
-            "power_toughness_set",
-            "note",
-            "keyword_given",
-            "top_card_revealed",
-            "on_stack",
-            "attacking",
-            "blocking",
-            "opening_hand",
-            "emblem",
-            "companion",
-            "initiative",
-            "dungeon",
-            "day_night",
-            "experience",
-            "rad"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "merged_cards",
-          "description": "CR 731.2: cards under the one listed.",
-          "type": "string"
-        }
-      ]
+      "enum": [
+        "power_toughness_set",
+        "note",
+        "keyword_given",
+        "top_card_revealed",
+        "on_stack",
+        "attacking",
+        "blocking",
+        "opening_hand",
+        "emblem",
+        "companion",
+        "initiative",
+        "dungeon",
+        "day_night",
+        "experience",
+        "rad"
+      ],
+      "type": "string"
     },
     "Verdict": {
       "description": "`pass`: the host answers it (`why`), or held back because the decision\nwas open when the stops arrived or mana is `floating` in the seat's pool.",
@@ -11366,17 +11413,6 @@
         "lost"
       ],
       "type": "object"
-    },
-    "VisibleManaTemplate": {
-      "description": "CR 111.10: predefined token templates that print a mana ability.",
-      "enum": [
-        "treasure",
-        "gold",
-        "powerstone",
-        "vibranium",
-        "heartwood"
-      ],
-      "type": "string"
     },
     "VisibleMoveReason": {
       "description": "CR 122.1h finality, 702.84a leave-to-exile, 903.9b commander; any other\neffect names its source only when this viewer can see it.",
@@ -13553,19 +13589,19 @@
           "description": "CR 111.3, 605.4a, 613.1f: a face-up battlefield token without a\ncopied card identity has active recipe text with no static abilities,\ntriggers on tapping for mana, or mana abilities that read power or\ntoughness. Keywords and grants are separate. Absence gives no proof.",
           "type": "boolean"
         },
-        "mana_template": {
+        "name": {
+          "type": "string"
+        },
+        "predefined": {
           "anyOf": [
             {
-              "$ref": "#/$defs/VisibleManaTemplate"
+              "$ref": "#/$defs/PredefinedToken"
             },
             {
               "type": "null"
             }
           ],
-          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana abilities,\ncosts and output. Omitted means unproved. Read the object row\nfor usability and the token identity for display."
-        },
-        "name": {
-          "type": "string"
+          "description": "CR 111.10, 707.2: the token's copiable values match this whole\npredefined recipe, including its active printed mana and activated\nabilities, with their costs. Omitted means unproved, or a recipe with\nneither. Read the object row for usability and the token identity\nfor display."
         }
       },
       "required": [

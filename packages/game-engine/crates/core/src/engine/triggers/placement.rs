@@ -116,6 +116,18 @@ impl RulesTxn {
         begin_trigger_placement(self, resume, cleanup, changed)
     }
 
+    /// CR 603.3d: the trigger on top of the stack asks for its modes, then
+    /// its targets. A count announced as zero has nothing to ask: the trigger
+    /// is placed with no targets.
+    #[inline]
+    pub(in crate::engine) fn begin_trigger_targets(
+        &mut self,
+        placement: TriggerPlacement,
+        stack_id: StackId,
+    ) -> Result<(), String> {
+        begin_trigger_targets(self, placement, stack_id)
+    }
+
     #[inline]
     pub(super) fn group_ids(&self, placement: &TriggerPlacement) -> Vec<TriggerId> {
         group_ids(self, placement)
@@ -638,6 +650,21 @@ fn begin_trigger_placement(
     Ok(true)
 }
 
+fn begin_trigger_targets(
+    txn: &mut RulesTxn,
+    placement: TriggerPlacement,
+    stack_id: StackId,
+) -> Result<(), String> {
+    if !txn.unbound_modes(txn.top()?)? && stack_costs::announces_zero_targets(txn)? {
+        return txn.place_entity_trigger(placement, stack_id);
+    }
+    txn.rules_mut().frame = Frame::TriggerTargets {
+        placement,
+        stack_id,
+    };
+    Ok(())
+}
+
 fn group_ids(txn: &RulesTxn, placement: &TriggerPlacement) -> Vec<TriggerId> {
     let Some(player) = placement.remaining.first() else {
         return vec![];
@@ -823,10 +850,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 }
                 txn.rules_mut().passes.clear();
                 if targeted {
-                    txn.rules_mut().frame = Frame::TriggerTargets {
-                        placement,
-                        stack_id,
-                    };
+                    txn.begin_trigger_targets(placement, stack_id)?;
                 } else {
                     txn.record_event(Event::TriggerPlaced {
                         trigger_id: id,

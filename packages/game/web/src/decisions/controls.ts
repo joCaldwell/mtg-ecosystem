@@ -143,8 +143,8 @@ export function xCost(source: DecisionSource | null | undefined, manaCost: strin
 }
 
 /** What a pending trigger saw, from the event objects core permits its
- * chooser (CR 603.3b): "saw Forest enter". Player and amount reads are not
- * said; an object the table cannot name is "a card". */
+ * chooser (CR 603.3b): "saw Forest enter". An object the table cannot name is
+ * "a card"; players are `toldApart`'s, and amounts are not said. */
 export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null): string | null {
   const said = (label?.event_reads ?? []).flatMap((read) => {
     if (read.kind === 'object') {
@@ -155,6 +155,15 @@ export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: s
     return [];
   });
   return said.length ? [...new Set(said)].join(', ') : null;
+}
+/** The players that tell a pending trigger from a twin of it, as core labels
+ * them: "Defending player: Seat 2". */
+function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLabel[], nameOf: (handle: string) => string | null): string {
+  const players = (of: CandidateLabel) => (of.event_reads ?? []).flatMap((read) => (read.kind === 'player' ? [read] : []));
+  if (!label?.source) return '';
+  const twins = all.filter((other) => other !== label && other.text === label.text && other.source?.text === label.source?.text);
+  return players(label).filter((read) => twins.some((twin) => !players(twin).some((p) => p.role === read.role && p.player === read.player)))
+    .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
 function unreachable(value: never): never {
@@ -195,7 +204,8 @@ export function candidateOption(
   const lender = grant?.grant === 'borrowed' ? nameOf(grant.member) : grantor;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   const saw = [bearer && bearer !== name ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' ');
-  const detail = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
+  const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
+  const detail = [toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
   return {
     id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms, detail,
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),

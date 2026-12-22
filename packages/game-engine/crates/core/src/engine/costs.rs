@@ -376,6 +376,17 @@ impl RulesTxn {
         hybrid_quote(self, entry, hybrid)
     }
 
+    /// CR 118.9, 601.2b, 601.2f: the total `entry` would lock with just
+    /// this alternative cost announced, before its targets.
+    #[inline]
+    pub(in crate::engine) fn alternative_cost_quote(
+        &self,
+        entry: &StackInstance,
+        cost: &OptionalCostDeclaration,
+    ) -> Result<ManaCost, String> {
+        alternative_cost_quote(self, entry, cost)
+    }
+
     #[inline]
     pub(super) fn lock_spell_cost(&mut self) -> Result<(), String> {
         lock_spell_cost(self)
@@ -809,6 +820,15 @@ fn hybrid_quote(
     let reducible =
         txn.cost_reduced_by_targets(entry.source_id()?, entry.controller, entry.cast_from)?;
     Ok((spell_lock_at(txn, &quoted, 0)?.1, reducible))
+}
+fn alternative_cost_quote(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    cost: &OptionalCostDeclaration,
+) -> Result<ManaCost, String> {
+    let mut quoted = entry.clone();
+    quoted.selected_additional_costs = Some(vec![cost.identity.clone()]);
+    Ok(spell_lock_at(txn, &quoted, 0)?.1)
 }
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;

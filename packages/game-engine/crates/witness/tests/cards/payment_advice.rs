@@ -56,30 +56,43 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
     sources.iter().any(|s| s.candidate == i).then_some(i)
 }
 
-/// CR 605.3a: activates one planned source, then pays its own mana cost as
-/// automatic payments do: by the fixed rule, from all the mana floating.
+/// CR 107.4e, 605.3a: activates one planned source, announces its hybrid
+/// symbols as planned, then pays its own mana cost as automatic payments do:
+/// by the fixed rule, from all the mana floating.
 fn activate(g: &mut Game, view: &Observation, step: &ActivationAdvice) -> Observation {
     let d = view.decision.as_ref().unwrap();
-    let mut pay = PayAnswer::Activate {
-        source: source_index(d, &step.source).unwrap(),
-        option: Some(step.option),
-        output: step.output,
+    let mut next = Answer::Pay {
+        pay: PayAnswer::Activate {
+            source: source_index(d, &step.source).unwrap(),
+            option: Some(step.option),
+            output: step.output,
+        },
     };
     let mut view = view.clone();
     loop {
-        answer(g, &view, Answer::Pay { pay });
+        answer(g, &view, next);
         view = read(g, 0);
         let Some(d) = &view.decision else { return view };
+        if let Reason::ManaCostChoices = d.reason {
+            let planned = mtg_contracts::HybridOutcome::of(step.hybrid.clone());
+            let pick = d.candidates.iter().position(|c| {
+                matches!(c, Candidate::CostOutcome { cost, life } if planned.announces(cost, life))
+            });
+            let picks = vec![vec![pick.expect("planned hybrid announcement") as u32]];
+            next = Answer::Pick { picks };
+            continue;
+        }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
             return view;
         };
-        pay = match &d.reason {
+        let pay = match &d.reason {
             Reason::Mana { source: Some(_) } => Finish {
                 undo_on_failure: true,
             },
             Reason::SpendMana { source: Some(_) } => pool.spend(cost).expect("source paid"),
             _ => return view,
         };
+        next = Answer::Pay { pay };
     }
 }
 
@@ -329,6 +342,39 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "",
         ),
+        (
+            &[
+                record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f"),
+                record!("dc974eb4-72b9-4213-887b-8ee684b93420"),
+            ][..],
+            "any; 0H Coiling Oracle; 0B Island; 0B Flooded Grove",
+            "cast 0",
+            "",
+        ),
+        (
+            &[
+                record!(witness_only "9aace0d3-89e6-4254-b96f-ee3a878f2f91"),
+                record!("c749f23c-40c0-4159-b84c-a70cbb062c14"),
+            ][..],
+            "any; 0B Conqueror's Flail; 0B Grand Abolisher; 0H Grizzly Bears; 0B Forest*4",
+            "use 0 t=1 pay=3,4; chk attach 0=1; cast 2", // CR 101.2, 500.1
+            "",
+        ),
+        (
+            &[record!("7a5dae5f-29ab-4996-b236-c754de8769bc")][..],
+            "any; 0H Ainok Survivalist; 0B Mountain*3",
+            "cast_down 0", // CR 702.37c: {3}, not the hidden card's cost.
+            "",
+        ),
+        (
+            &[
+                record!("37d5c720-d090-44bc-91df-0a7bab79a03e"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0B The Underworld Cookbook; 0H Grizzly Bears; 0B Island*2; 0B Lotus Petal",
+            "act 0; pickc 1; settle; act T0", // CR 111.10b
+            "chk tap 2=y; chk tap 3=y; chk zone 4=B; chk tok 0=0",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -374,6 +420,12 @@ fn payment_advice_pays_what_it_names() {
     );
     exec(&mut g, "cast 0; req");
     assert_no_advice(&g, PlayerId(0));
+    // CR 611.3a: haste while you control a Mountain reads the board.
+    let anger = &[record!("eaabd151-2160-4bff-82c0-3fa88659be98")];
+    let board = "any; 0G Anger; 0H Llanowar Elves; 0H Grizzly Bears; 0B Forest; 0B Mountain";
+    let mut g = setup(anger, board);
+    exec(&mut g, "play 1 pay=3; cast 2; req");
+    assert_no_advice(&g, PlayerId(0));
 }
 
 /// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
@@ -410,7 +462,8 @@ fn mana_hints_for_filter_lands_and_ward() {
     }
 }
 
-/// CR 106.6, 116.2: priority marks just the casts and special actions whose
+/// CR 106.6, 116.2: priority marks just the casts, activations and
+/// special actions, and a cast's cost choice just the alternative, whose
 /// payment can't then be made. Haven's coloured mana is only for the Dragon.
 #[test]
 fn mana_hints_match_the_payment_that_follows() {
@@ -435,6 +488,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
+        record!("29062094-594d-4557-9496-11a15d7e3bb0"),
     ];
     let stolen = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; libs Island*6; 0B Mountain";
     let haven = "0B Haven of the Spirit Dragon; 0B Mountain";
@@ -459,6 +513,20 @@ fn mana_hints_match_the_payment_that_follows() {
         ),
         ("0H Glassworks", "", "cast_back 0", true),
         ("0H Cyclonic Rift; 0B Island*2", "", "cast 0", true),
+        (
+            "0H Cyclonic Rift; 0B Island*2; 1B Sol Ring",
+            "cast 0",
+            "add_cost overload",
+            true,
+        ),
+        (
+            "0H Cyclonic Rift; 0B Island*7; 1B Sol Ring",
+            "cast 0",
+            "add_cost overload",
+            false,
+        ),
+        ("0B Time Bomb", "", "act 0", true),
+        ("0B Time Bomb; 0B Plains", "", "act 0", false),
         (
             "0H Mulldrifter; 0B Island*3",
             "",
@@ -504,13 +572,22 @@ fn mana_hints_match_the_payment_that_follows() {
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
         let card = g.handle_for(d.player, g.obj(0)).unwrap();
-        let mut offers = (0u32..).zip(&d.candidates).filter(|(_, c)| {
-            matches!(c, Candidate::Action {
-                action: Action::Cast { card: o }
+        let mut offers = (0u32..).zip(&d.candidates).filter(|(_, c)| match c {
+            Candidate::AdditionalCost { .. } => true,
+            Candidate::Action {
+                action:
+                    Action::Cast { card: o }
                     | Action::CastBackFace { card: o }
                     | Action::TurnFaceUp { object: o, .. }
-                    | Action::UnlockDoor { permanent: o, half: DoorHalf::Right }
-            } if *o == card)
+                    | Action::UnlockDoor {
+                        permanent: o,
+                        half: DoorHalf::Right,
+                    },
+            } => *o == card,
+            Candidate::Action {
+                action: Action::ActivateAbility { object, .. },
+            } => *object == card && take.starts_with("act"),
+            _ => false,
         });
         let marked = offers.all(|(i, _)| {
             matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })

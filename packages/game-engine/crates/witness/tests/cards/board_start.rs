@@ -2,7 +2,7 @@
 //! CR 111.3-111.4, 302.6, 508.1a, 613.7, 702.30a, 704.3, 903.8.
 use BoardRefusalCode::*;
 use mtg_core::testkit::*;
-use mtg_witness::{catalog, check, exec, record};
+use mtg_witness::{catalog, check, exec, record, reject_forged, setup};
 
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
@@ -14,6 +14,11 @@ const MIND_CONTROL: &str = record!("5912546a-acc2-448c-b042-64bdac5ec129");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
 const TECTONIC_HAZARD: &str = record!("9097243a-39fa-4e18-8316-c0e57699c783");
 const DARK_IMPOSTOR: &str = record!(witness_only "96e25887-e556-423a-8a69-0cd148216f6a");
+const VAMPIRE_HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
+const OBLIVION_RING: &str = record!("bd9b9772-f5f9-4c6b-913e-7193bea5d0a7");
+const BANISHING_LIGHT: &str = record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb");
+const HOSTAGE_TAKER: &str = record!("c5c2d209-e3ef-4b0d-85f5-e7402dcf09eb");
+const ISOCHRON_SCEPTER: &str = record!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
 const SPIKED_CORRIDOR: &str = record!("e49b902f-a556-4dab-8928-93caf0a3f609");
 const FLESH_CARVER: &str = record!("8fcaaf1c-c99b-4f28-bf95-7115a11e803d");
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
@@ -41,7 +46,10 @@ const OB_NIXILIS: &str = record!("65481ae1-54b2-44d2-91e1-20cd486386da");
 /// A builder's cards as a host sends them, each handle the card's own index:
 /// ready permanents, 40 life, turn 6 of seat 2.
 fn sent(built: Board) -> BoardStart {
-    let config = built.config;
+    sent_as(&built.config)
+}
+
+fn sent_as(config: &ScenarioConfig) -> BoardStart {
     let handle = |id: CardId| BoardHandle(id.0.to_string());
     let seat = |owner: PlayerId| {
         let list = |zone: Zone| {
@@ -107,6 +115,7 @@ fn sent(built: Board) -> BoardStart {
         ring_bearer: false,
         remembered: None,
         nothing_chosen: false,
+        exiled_with: None,
         merged: vec![],
         unexplained: vec![],
     });
@@ -227,6 +236,21 @@ fn ids(game: &Game, cards: &Catalog, seat: u8, name: &str) -> Vec<u32> {
     let mut ids: Vec<_> = owned.iter().map(|c| c.id.0).collect();
     ids.sort_unstable();
     ids
+}
+
+/// Run `script` with each `[name]` for the id of the only card called that.
+#[track_caller]
+fn run(game: &mut Game, cards: &Catalog, script: &str) {
+    let mut parts = script.split(['[', ']']);
+    let mut script = parts.next().unwrap().to_owned();
+    while let (Some(name), Some(after)) = (parts.next(), parts.next()) {
+        let owned = (0..4).flat_map(|seat| ids(game, cards, seat, name));
+        let [id] = owned.collect::<Vec<_>>()[..] else {
+            panic!("not one {name}");
+        };
+        script += &format!("{id}{after}");
+    }
+    exec(game, &script);
 }
 
 #[test]
@@ -558,7 +582,7 @@ fn unused_seats_are_skipped_until_the_one_opponent_loses() {
 
 #[test]
 fn every_fault_is_listed_then_what_the_first_check_would_do() {
-    let cards = catalog(&[DARK_IMPOSTOR, SPIKED_CORRIDOR]);
+    let cards = catalog(&[SPIKED_CORRIDOR]);
     let sound = sent(
         Board::from_catalog(cards.clone(), "board")
             .battlefield(0, "Grizzly Bears")
@@ -583,13 +607,7 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let name: String = "generic".into();
     board.battlefield[0].counters = vec![(name.clone(), 1.into())];
     board.battlefield[0].prepared = true;
-    board.battlefield[2].kind = BoardPermanentKind::Card {
-        oracle_id: oracle_id(&cards, "Dark Impostor").into(),
-    };
     board.battlefield[3].prepared = true;
-    // CR 731.2: never loaded as its top card alone.
-    let merged = UnexplainedFact::MergedCards;
-    board.battlefield[3].unexplained.push(merged);
     assert_eq!(
         refused(&cards, &board),
         [
@@ -598,8 +616,6 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
             (BoardSubject::Player(PlayerId(1)), Unexplained { fact }),
             (card("0"), CounterUnknown { name }),
             (card("0"), StatusNotAllowed),
-            (card("2"), RemembersExiledCard),
-            (card("3"), Unexplained { fact: merged }),
             (card("3"), StatusNotAllowed),
             (card("token 0"), TokenNotLoaded),
             (card("token 1"), TokenSizeUnknown),
@@ -1049,17 +1065,9 @@ fn what_outlasts_its_host_or_its_player_exports() {
     board.battlefield[2].goaded_by = vec![PlayerId(3)];
     player(&mut board, 2).mana = [(Color::U, 2.into()), (Color::B, 3.into())].into();
     let mut g = start(&cards, &board);
-    let names = [
-        "Swiftfoot Boots",
-        "Grizzly Bears",
-        "Reality Ripple",
-        "Murder",
-    ];
-    let [boots, bears, ripple, murder] = names.map(|name| id(&g, &cards, 2, name));
-    let script = format!(
-        "cast {ripple}; t {boots}; finish; settle_stack; cast {murder}; t {bears}; finish; settle_stack; concede 3; req"
-    );
-    exec(&mut g, &script);
+    let script = "cast [Reality Ripple]; t [Swiftfoot Boots]; finish; settle_stack; \
+         cast [Murder]; t [Grizzly Bears]; finish; settle_stack; concede 3; req";
+    run(&mut g, &cards, script);
     let out = exported(&g);
     let goad = dropped(card("2"), None, DropKind::TemporaryEffect);
     assert_eq!(out.dropped, [goad]);
@@ -1184,16 +1192,116 @@ fn a_younger_grant_from_a_graveyard_is_named() {
     board.battlefield[1].attached_to = host("0");
     player(&mut board, 2).mana = [(Color::B, 3.into())].into();
     let mut g = start(&cards, &board);
-    let [bears, anger, murder] =
-        ["Grizzly Bears", "Anger", "Murder"].map(|name| id(&g, &cards, 2, name));
-    exec(
-        &mut g,
-        &format!("cast {murder}; t {anger}; finish; settle_stack; chk has_kw {bears}=Haste"),
-    );
+    let script = "cast [Murder]; t [Anger]; finish; settle_stack; chk has_kw [Grizzly Bears]=Haste";
+    run(&mut g, &cards, script);
     let out = exported(&g);
     assert_eq!(
         out.dropped,
         [dropped(card("0"), None, DropKind::AbilityOrder)]
     );
-    check(&start(&cards, &out.board), &format!("no_kw {bears}=Haste"));
+    let mut loaded = start(&cards, &out.board);
+    run(&mut loaded, &cards, "chk no_kw [Grizzly Bears]=Haste");
+}
+
+/// The cards a permanent exiled, by their handles.
+fn exiled(handles: &[&str]) -> Option<Vec<BoardHandle>> {
+    let handles = handles.iter().map(|handle| BoardHandle((*handle).into()));
+    Some(handles.collect())
+}
+
+/// CR 607.2a, 607.3, 610.3: each card comes back to its owner, whoever's
+/// ability exiled it, and one no permanent names stays.
+#[test]
+fn exiled_cards_return_when_what_exiled_them_leaves() {
+    let raws = [OBLIVION_RING, BANISHING_LIGHT, NATURALIZE];
+    let cards = catalog(&raws);
+    let built = "unstarted; 2B Oblivion Ring; 2B Banishing Light; 0E Grizzly Bears; 1E Colossal Dreadmaw; 3E Sol Ring; 0E Isamaru, Hound of Konda; 2H Naturalize; libs Island*2";
+    let mut board = sent_as(setup(&raws, built).config());
+    player(&mut board, 2).mana = [(Color::G, 2.into())].into();
+    board.battlefield[0].exiled_with = exiled(&["2", "3"]);
+    for (by_light, leaves, [ring, light]) in [
+        (&["4"][..], "Oblivion Ring", ["B", "E"]),
+        (&["4"], "Banishing Light", ["E", "B"]),
+        (&[], "Banishing Light", ["E", "E"]),
+    ] {
+        board.battlefield[1].exiled_with = exiled(by_light);
+        let mut g = loaded_as_sent(&cards, &board);
+        let script = format!(
+            "chk stack=0; restore; cast [Naturalize]; t [{leaves}]; finish; settle_stack; recover; chk zone [Isamaru, Hound of Konda]=E; \
+             chk zone [Grizzly Bears]={ring}; chk zone [Colossal Dreadmaw]={ring}; chk ctrl [Colossal Dreadmaw]=1; chk zone [Sol Ring]={light}; chk ctrl [Sol Ring]=3"
+        );
+        run(&mut g, &cards, &script);
+    }
+}
+
+#[test]
+fn a_card_exiled_in_a_game_exports_with_what_exiled_it() {
+    let raws = [OBLIVION_RING, NATURALIZE];
+    let cards = catalog(&raws);
+    let built = "0B Grizzly Bears; 2H Oblivion Ring; 2H Naturalize; libs Island*2; unstarted";
+    let mut board = sent_as(setup(&raws, built).config());
+    player(&mut board, 2).mana = [(Color::W, 3.into()), (Color::G, 2.into())].into();
+    let mut g = start(&cards, &board);
+    let script = "cast [Oblivion Ring]; finish; choice; pickc [Grizzly Bears]; settle_stack; chk zone [Grizzly Bears]=E";
+    run(&mut g, &cards, script);
+    let out = exported(&g);
+    assert_eq!(out.dropped, []);
+    let script = "cast [Naturalize]; t [Oblivion Ring]; finish; settle_stack; chk zone [Grizzly Bears]=B; chk ctrl [Grizzly Bears]=0";
+    run(&mut loaded_as_sent(&cards, &out.board), &cards, script);
+    // Only a board's own answer stands for the move that exiled a card.
+    let unmoved = |state: &mut serde_json::Value| {
+        let link = state["linked_exile"][0].as_object_mut().unwrap();
+        link.remove("movement").unwrap();
+    };
+    reject_forged(&g, unmoved, "linked exile");
+}
+
+/// CR 607.2a, 702.140e: the pile has the abilities of the card under its top.
+#[test]
+fn a_mutated_permanent_uses_what_a_card_under_it_exiled() {
+    let raws = [HERON, DARK_IMPOSTOR, VAMPIRE_HOUNDS];
+    let cards = catalog(&raws);
+    let built = "any; unstarted; 2B Dreamtail Heron; 2B Dark Impostor; 0E Vampire Hounds; 2H Grizzly Bears; libs Island*2";
+    let mut board = sent_as(setup(&raws, built).config());
+    cover(&mut board, 0);
+    board.battlefield[0].exiled_with = exiled(&["2"]);
+    let script =
+        "act_grant [Dark Impostor]; pickc [Grizzly Bears]; settle; chk pt [Dark Impostor]=5/6";
+    run(&mut loaded_as_sent(&cards, &board), &cards, script);
+}
+
+#[test]
+fn what_a_permanent_exiled_is_asked_for() {
+    let raws = [
+        OBLIVION_RING,
+        HOSTAGE_TAKER,
+        ISOCHRON_SCEPTER,
+        BORROWER,
+        DEMON_BOLT,
+    ];
+    let cards = catalog(&raws);
+    let built = "unstarted; 2B Oblivion Ring*2; 2B Hostage Taker; 2B Isochron Scepter; 2B Sol Ring; \
+                 0E Grizzly Bears; 2E Brazen Borrower; 2E Demon Bolt; 3E Lightning Bolt; libs Island*1";
+    let mut board = sent_as(setup(&raws, built).config());
+    player(&mut board, 0).exile[0].exiled = None;
+    let exile = &mut player(&mut board, 2).exile;
+    exile[0].exiled = Some(BoardExile::OnAdventure { by: None });
+    exile[1].exiled = Some(BoardExile::Foretold { this_turn: false });
+    let asks = |at, ask| (card(at), RemembersExiledCard { ask });
+    let any = || exiled(&["5", "8"]);
+    board.battlefield[1].exiled_with = exiled(&["8"]);
+    board.battlefield[3].exiled_with = exiled(&["5"]);
+    board.battlefield[4].exiled_with = exiled(&[]);
+    let expected = [
+        asks("0", any()),
+        (card("2"), RemembersEffect),
+        asks("2", None),
+        asks("3", exiled(&["8"])),
+        (card("4"), BadValue),
+    ];
+    assert_eq!(refused(&cards, &board), expected);
+    board.battlefield[0].exiled_with = exiled(&["8"]);
+    board.battlefield.truncate(2);
+    let both = [asks("0", any()), asks("1", any())];
+    assert_eq!(refused(&cards, &board), both);
 }

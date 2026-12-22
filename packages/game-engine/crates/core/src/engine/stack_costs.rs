@@ -508,8 +508,27 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
             .get(&source.card)
             .is_some_and(|c| c.owner == player)
 }
-/// CR 601.2c, 602.2b: casts and activations use the selected program's routes.
-pub(super) fn target_frame(program: &SpellProgram, cast: Casting) -> Result<Frame, String> {
+/// CR 601.2c, 602.2b: casts and activations use the selected program's
+/// routes. A count announced as zero has nothing to ask: the empty choice is
+/// made here, and the frame is the one after it.
+pub(super) fn target_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
+    let frame = target_route_frame(txn.program()?, cast.clone())?;
+    if !announces_zero_targets(txn)? {
+        return Ok(frame);
+    }
+    txn.rules_mut().frame = frame;
+    txn.after_targets(cast)?;
+    Ok(txn.state.rules.frame.clone())
+}
+/// CR 601.2c, 603.3d: the top entry's target count is variable and is zero as
+/// announced. A modal entry's modes are bound first.
+pub(super) fn announces_zero_targets(txn: &RulesTxn) -> Result<bool, String> {
+    let entry = txn.top()?;
+    let program = txn.program_for(entry)?;
+    Ok(program.variable_target_count().is_some()
+        && txn.announced_target_bounds(entry, program, u32::MAX)?.1 == 0)
+}
+fn target_route_frame(program: &SpellProgram, cast: Casting) -> Result<Frame, String> {
     if program.uses_mixed_entity_targets() {
         return Ok(Frame::EntityTargets { cast });
     }
@@ -755,7 +774,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
         Frame::AnnounceCounterRemoval { cast }
     } else if !txn.program_for(entry)?.targets.is_empty() {
-        stack_costs::target_frame(txn.program_for(entry)?, cast)?
+        stack_costs::target_frame(txn, cast)?
     } else {
         return txn.continue_activation_after_targets(cast);
     };

@@ -42,6 +42,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::operands::one_filter as one;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
@@ -573,6 +574,7 @@ pub(super) fn pattern(
     // as the object event the alternatives share.
     let alternative = |event: &ast::Trigger| -> Result<Option<(Kind, Pred)>, Failure> {
         let mut status = None;
+        let mut owner = None;
         let (kind, what) = match event {
             T::Enters(enters)
                 if only(event, &["what", "from", "tapped", "untapped"])
@@ -620,21 +622,26 @@ pub(super) fn pattern(
                 (Kind::LeavesTo(zone), &put.what)
             }
             T::PutIntoGraveyard(put) if only(event, &["what", "from", "to"]) => {
-                let to_any_graveyard = matches!(
-                    &*put.to,
-                    ast::ZoneRef {
-                        zone: ast::Zone::Graveyard,
-                        position: None,
-                        depth: None,
-                        owner: Some(owner),
-                    } if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any)
-                );
+                let ast::ZoneRef {
+                    zone: ast::Zone::Graveyard,
+                    position: None,
+                    depth: None,
+                    owner: Some(whose),
+                } = &*put.to
+                else {
+                    return Ok(None);
+                };
                 if !matches!(
                     *put.from,
                     ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
-                ) || !to_any_graveyard
-                {
+                ) {
                     return Ok(None);
+                }
+                if !matches!(**whose, GraveyardOwner::Any) {
+                    let Some(atom) = graveyard_owner(whose) else {
+                        return Ok(None);
+                    };
+                    owner = Some(atom);
                 }
                 (Kind::Dies, &put.what)
             }
@@ -642,6 +649,7 @@ pub(super) fn pattern(
         };
         let mut object = subject(card, what)?;
         object.0.extend(status);
+        object.0.extend(owner);
         Ok(Some((kind, object)))
     };
     let single = |event: &ast::Trigger| -> Result<Option<EventPattern>, Failure> {
@@ -992,15 +1000,10 @@ pub(super) fn pattern(
                 }
                 let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom", "grouping"]);
                 let mut object = moved_card(&put.what, unread)?;
-                // CR 400.3: the graveyard belongs to the card's owner,
-                // even if another player controlled the permanent.
-                use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+                // "Your graveyard" is a zone the move itself names.
                 let mut destination = put.to.as_ref().clone();
-                if matches!(destination.owner.as_deref(), Some(Owner::AnOpponent)) {
-                    destination.owner = None;
-                    object.0.push(Atom::OwnedBy {
-                        player: PlayerExpr::opponents(Context::Triggered),
-                    });
+                if matches!(destination.owner.as_deref(), Some(GraveyardOwner::AnOpponent)) {
+                    object.0.extend(destination.owner.take().as_deref().and_then(graveyard_owner));
                 }
                 let Some(to) = rules::cast_origin(&destination).filter(|to| to.is_graveyard()) else {
                     return moves_reject("to");
@@ -1182,7 +1185,15 @@ pub(super) fn pattern(
                 }),
                 _ => None,
             };
-            tiers(attached, Err(unbound()), &none)
+            tiers(attached, Err(unbound()), &|| {
+                if status != kir::ObjectStatus::FaceUp || !only(trigger, &["what"]) {
+                    return Ok(None);
+                }
+                Ok(Some(EventPattern::BecomesStatus {
+                    object: subject(card, &change.what)?,
+                    status,
+                }))
+            })
         }
         // CR 603.2c: account for and lower each printed branch using the same
         // event rules as a standalone trigger.
@@ -1715,6 +1726,17 @@ fn activate_reject<T>(detail: &str) -> Result<T, Failure> {
     ))
 }
 
+/// CR 400.3: "your graveyard" or "an opponent's graveyard" is the card's
+/// owner's, whoever controlled the permanent.
+fn graveyard_owner(whose: &GraveyardOwner) -> Option<Atom> {
+    let player = match whose {
+        GraveyardOwner::Your => PlayerExpr::you(Context::Triggered),
+        GraveyardOwner::AnOpponent => PlayerExpr::opponents(Context::Triggered),
+        _ => return None,
+    };
+    Some(Atom::OwnedBy { player })
+}
+
 fn moves_reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported(
         "compose.block",
@@ -1983,7 +2005,8 @@ pub(super) fn intervening(
     let source = |what: &ast::ObjectRef| condition::names_own_source(what, roles);
     // CR 603.4, 603.10a, 608.2h: present tense can read the battlefield
     // source, including an event pronoun proved to name that source in every
-    // alternative. Past tense can read the accounted object's departure facts.
+    // alternative, or the permanent the event binds. Past tense can read the
+    // accounted object's departure facts.
     let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
         if previous {
             return event_role(what)
@@ -1991,7 +2014,10 @@ pub(super) fn intervening(
                 .ok_or_else(|| reject("is_filter:event_object"));
         }
         if !source(what) {
-            return Err(reject("is_filter"));
+            return event_role(what)
+                .filter(|&role| pattern.supplies_battlefield_object(role))
+                .map(|role| kir::Ref::EventObject { role })
+                .ok_or_else(|| reject("is_filter"));
         }
         if pattern.functioning_zone() != Some(mtg_contracts::FunctioningZone::Battlefield) {
             return Err(reject("source_zone"));

@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; modes?: string[] } = {}) {
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers', options: { looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; modes?: string[]; many?: number } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -54,8 +54,8 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       shape:{...pick,slots:[{...pick.slots[0]!,allowed:[...Array(options.looked ?? 1).keys()],min:0,max:options.looked ?? 1}]}}
     // Brainstorm: two of three hand cards back on top, first on top.
     : mode === 'put-back' ? {...base,reason:{reason:'order_library_top'},candidates:hand.slice(1,4).map(object=>({candidate:'object' as const,object:object.handle})),shape:{shape:'order',items:[0,1,2],min:2,max:2}}
-    // One trigger, then three alike, to order.
-    : mode === 'triggers' ? {...base,reason:{reason:'order_triggers'},candidates:[0,1,2,3].map(i=>({candidate:'trigger' as const,trigger:`t${i}`})),shape:{shape:'order',items:[0,1,2,3],min:4,max:4}}
+    // One trigger, then three alike (or `many` less one), to order.
+    : mode === 'triggers' ? {...base,reason:{reason:'order_triggers'},...(items => ({candidates:items.map(i=>({candidate:'trigger' as const,trigger:`t${i}`})),shape:{shape:'order',items,min:items.length,max:items.length}}))([...Array(options.many ?? 4).keys()])}
     // Fact or Fiction: five revealed cards into two piles.
     : options.piles ? {...base,reason:{reason:'separate_piles'},candidates:hand.slice(1,6).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4],min:0,max:5}]}}
     // Impulse: one of three looked-at cards.
@@ -789,6 +789,16 @@ test('alike triggers order as one pile until it is split', async ({ page }) => {
   await expect(cards).toHaveCount(4);
   await page.getByRole('button', { name: 'Stack', exact: true }).click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [0, 3, 2, 1] }]);
+});
+
+test('more triggers than read as cards are a list that the arrow keys reorder', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const proof = await host(page, 'triggers', { many: 10 }), rows = page.locator('[data-stage-card] [data-face]');
+  await page.getByRole('button', { name: 'Split Warden ×9' }).click();
+  await rows.first().focus();
+  await page.keyboard.press('ArrowDown');
+  await page.getByRole('button', { name: 'Stack', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'order', order: [9, 8, 7, 6, 5, 4, 3, 2, 0, 1] }]);
 });
 
 for (const [what, mode, options] of [['six cards to scry', 'scry', { looked: 6 }], ['five cards to split', 'inspected', { piles: true }]] as const)

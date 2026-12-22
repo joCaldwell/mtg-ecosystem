@@ -327,42 +327,6 @@ impl From<ViewFaceLayout> for mtg_contracts::FaceLayout {
     }
 }
 
-/// CR 111.10: predefined token templates that print a mana ability.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum VisibleManaTemplate {
-    Treasure,
-    Gold,
-    Powerstone,
-    Vibranium,
-    Heartwood,
-}
-
-impl VisibleManaTemplate {
-    pub fn from_predefined(token: mtg_contracts::PredefinedToken) -> Option<Self> {
-        use mtg_contracts::PredefinedToken as P;
-        match token {
-            P::Treasure => Some(Self::Treasure),
-            P::Gold => Some(Self::Gold),
-            P::Powerstone => Some(Self::Powerstone),
-            P::Vibranium => Some(Self::Vibranium),
-            P::Heartwood => Some(Self::Heartwood),
-            _ => None,
-        }
-    }
-
-    pub fn to_predefined(self) -> mtg_contracts::PredefinedToken {
-        use mtg_contracts::PredefinedToken as P;
-        match self {
-            Self::Treasure => P::Treasure,
-            Self::Gold => P::Gold,
-            Self::Powerstone => P::Powerstone,
-            Self::Vibranium => P::Vibranium,
-            Self::Heartwood => P::Heartwood,
-        }
-    }
-}
-
 /// Flat kind of a granted ability for display and planning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1127,6 +1091,7 @@ pub fn event_object_role_display(
         R::CombatCounterpart => "Fought or blocked",
         R::Chosen => "Chosen",
         R::ZoneChangeSuccessor => "Became",
+        R::TurnedFaceUp => "Turned face up",
     };
     let saw = match role {
         R::Entered => Some("saw {} enter"),
@@ -1138,6 +1103,7 @@ pub fn event_object_role_display(
         R::Sacrificed => Some("saw {} sacrificed"),
         R::LeftBattlefield => Some("saw {} leave the battlefield"),
         R::ManaProducer => Some("saw {} tapped for mana"),
+        R::TurnedFaceUp => Some("saw {} turned face up"),
         R::AbilitySource | R::CombatCounterpart | R::Chosen | R::ZoneChangeSuccessor => None,
     };
     (key, label.into(), saw.map(str::to_owned))

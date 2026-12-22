@@ -204,9 +204,11 @@ impl VerbDesc for Modify {
                             if walk.env.context != Context::Spell
                                 && walk.env.source_zone == FunctioningZone::Battlefield => {}
                         Ref::Target { slot } if walk.permanent_target(*slot)? => {}
-                        Ref::EventObject {
-                            role: EventObjectRole::Entered,
-                        } => {}
+                        Ref::EventObject { role }
+                            if walk.scan
+                                || walk.env.event.is_some_and(|event| {
+                                    event.supplies_battlefield_object(*role)
+                                }) => {}
                         Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
                         _ => return unaudited("attachment needs a single battlefield object"),
                     }
@@ -621,6 +623,7 @@ impl Walk<'_, '_> {
                 | EventObjectRole::CombatCounterpart
                 | EventObjectRole::AbilitySource
                 | EventObjectRole::Damaged
+                | EventObjectRole::TurnedFaceUp
         ) && self
             .env
             .event
@@ -808,8 +811,8 @@ impl Walk<'_, '_> {
     /// installs on its captured recipients. Layer 4 adds artifact, or
     /// animates (creature, optionally artifact, with fixed creature
     /// subtypes) or grants every creature type. An animation sets both base
-    /// stats, except an activated source that becomes an artifact creature
-    /// with its printed stats (CR 208.3).
+    /// stats, except an ability's own source that becomes an artifact
+    /// creature with its printed stats (CR 208.3, 301.7b).
     fn audit_characteristic_set(
         &self,
         what: &SetExpr,
@@ -828,14 +831,15 @@ impl Walk<'_, '_> {
             }
             return self.audit_continuous_objects(what);
         }
-        let activated_source = self.env.context == Context::Activated && *what == SetExpr::source();
+        let ability_source = matches!(self.env.context, Context::Activated | Context::Triggered)
+            && *what == SetExpr::source();
         let creature_target = match what {
             SetExpr::One {
                 object: Ref::Target { slot },
             } => self.creature_target(*slot)?,
             _ => false,
         };
-        self.characteristic_values(changes, until, creature_target, activated_source)?;
+        self.characteristic_values(changes, until, creature_target, ability_source)?;
         if self.spell_target(what)? {
             // CR 611.2c, 400.7a: a colour set on a spell lasts while it is on
             // the stack and carries to the permanent it becomes; a later
@@ -908,7 +912,7 @@ impl Walk<'_, '_> {
         changes: &[Change],
         until: &Until,
         creature_target: bool,
-        activated_source: bool,
+        ability_source: bool,
     ) -> Result<(), KirError> {
         let mut animation = None;
         let mut subtypes = None;
@@ -1011,7 +1015,7 @@ impl Walk<'_, '_> {
         // to an announced creature ("becomes a blue Frog").
         let both_stats = matches!(base, Some((Some(_), Some(_))));
         let crew =
-            activated_source && animation == Some(true) && subtypes.is_none() && base.is_none();
+            ability_source && animation == Some(true) && subtypes.is_none() && base.is_none();
         if (subtypes.is_some() && animation.is_none() && !creature_target)
             || (animation.is_some() && !both_stats && !crew)
             // One effect's grants and its ability loss apply together in

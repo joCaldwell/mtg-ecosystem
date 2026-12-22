@@ -423,12 +423,30 @@ pub(super) fn ordinal_cast_if(cast_if: &Cond, affects: &Scope, caster: &PlayerEx
         && query.static_read()
 }
 
+/// CR 402.3: the public number of cards in all players' hands together.
+fn all_hands(set: &SetExpr) -> bool {
+    matches!(set, SetExpr::Matching { zone: ZoneExpr::Hand { of: PlayerExpr::EachPlayer }, filter }
+        if filter.0.is_empty())
+}
+
 /// CR 601.2f: a cost change's count is read once, as the total cost is
 /// determined, outside the layer system; besides the static counts it may
-/// read the greatest or total power or toughness of public battlefield
-/// permanents by their current characteristics.
+/// read a history read once, the cards in all hands, the greatest or total
+/// power or toughness of public battlefield permanents by their current
+/// characteristics, and the total mana value (CR 202.3) of public
+/// permanents or graveyard cards.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
+        Amount::History { query } => query.command_zone_casts() || query.read_once(),
+        Amount::Count { set } => condition_set(set) || all_hands(set),
+        Amount::Total {
+            set:
+                set @ SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. },
+                    ..
+                },
+            stat: Stat::ManaValue,
+        } => condition_set(set),
         Amount::Distinct {
             set:
                 SetExpr::Matching {

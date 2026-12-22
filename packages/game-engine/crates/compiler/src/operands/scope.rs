@@ -36,6 +36,8 @@ pub(crate) struct EventRoles {
     objects: u16,
     battlefield_objects: u16,
     source_objects: u16,
+    /// CR 400.3: every permanent the event sees die is a card you own.
+    your_dead: bool,
     amount: Option<kir::EventAmountRole>,
 }
 
@@ -68,6 +70,14 @@ impl EventRoles {
             objects,
             battlefield_objects,
             source_objects,
+            your_dead: pattern.alternatives().all(|leaf| {
+                leaf.object_role_predicate(kir::EventObjectRole::Died)
+                    .is_some_and(|object| {
+                        object.0.contains(&kir::Atom::OwnedBy {
+                            player: PlayerExpr::you(Context::Triggered),
+                        })
+                    })
+            }),
             amount: pattern
                 .supplies_amount(kir::EventAmountRole::Occurrence)
                 .then_some(kir::EventAmountRole::Occurrence),
@@ -88,6 +98,10 @@ impl EventRoles {
 
     pub(crate) fn source_object(self, role: kir::EventObjectRole) -> bool {
         self.source_objects & (1 << role as u16) != 0
+    }
+
+    pub(crate) fn your_dead(self) -> bool {
+        self.your_dead
     }
 
     pub(crate) fn has_source_object(self) -> bool {

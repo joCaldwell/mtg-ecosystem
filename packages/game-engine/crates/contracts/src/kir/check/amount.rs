@@ -57,7 +57,7 @@ pub(super) fn public_event_object(role: EventObjectRole) -> bool {
     match role {
         Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
         | Attacked | CombatCounterpart | Chosen | Sacrificed | LeftBattlefield
-        | ZoneChangeSuccessor => true,
+        | ZoneChangeSuccessor | TurnedFaceUp => true,
     }
 }
 
@@ -108,10 +108,10 @@ impl Walk<'_, '_> {
                 }
             }
             // CR 702.140d: only an ability of the merged permanent counts it.
+            Amount::Mutations {} if self.scan => self.reference(&Ref::Source).map(drop),
             Amount::Mutations {} => {
-                if self.scan
-                    || (self.env.context != Context::Spell
-                        && self.env.source_zone == FunctioningZone::Battlefield)
+                if self.env.context != Context::Spell
+                    && self.env.source_zone == FunctioningZone::Battlefield
                 {
                     Ok(())
                 } else {

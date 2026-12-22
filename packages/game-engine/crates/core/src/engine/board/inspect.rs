@@ -5,7 +5,7 @@ use super::BoardRefusalCode as Code;
 use super::BoardSubject as At;
 use super::*;
 use mtg_contracts::RememberedFact;
-use mtg_contracts::kir::{ObjectDesignation, Verb};
+use mtg_contracts::kir::{ObjectDesignation, SetExpr, StaticEffect, StaticRule, Verb};
 use std::borrow::Cow;
 
 /// Turn numbers stay exact in every client's number type.
@@ -300,6 +300,7 @@ fn permanent_facts(
     // What the permanent may have is judged by all of its cards.
     if shown.len() == parts.len() {
         status_facts(out, at, permanent, &shown, &shown[first]);
+        exiled_facts(out, at, board, permanent, &shown, lookup);
     }
 }
 
@@ -376,13 +377,7 @@ impl Shown<'_> {
     }
 
     fn does(&self, wanted: &dyn Fn(&Verb) -> bool) -> bool {
-        let programs = self.lasting.iter().flat_map(|face| face.face_programs());
-        programs.into_iter().any(|program| {
-            program
-                .instructions
-                .iter()
-                .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| wanted(verb)))
-        })
+        self.lasting.iter().any(|face| face_does(face, wanted))
     }
 
     fn has_monstrosity(&self) -> bool {
@@ -404,6 +399,136 @@ impl Shown<'_> {
                     &|verb| matches!(verb, Verb::SetClassLevel { level: to } if *to == level),
                 ))
     }
+}
+
+fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
+    face.face_programs().into_iter().any(|program| {
+        program
+            .instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| wanted(verb)))
+    })
+}
+
+/// How the text of all a permanent's cards remembers the cards it exiled.
+#[derive(Default)]
+pub(super) struct ExileMemory {
+    until_it_leaves: bool,
+    linked_ability: bool,
+    copies: bool,
+    face_down: bool,
+}
+
+impl ExileMemory {
+    /// Adds what one of its [`lasting_faces`] does.
+    pub(super) fn read(&mut self, face: &Definition) {
+        let facts = face.remembered_facts();
+        self.until_it_leaves |= facts.contains(&RememberedFact::ExiledUntilItLeaves);
+        self.linked_ability |= facts.contains(&RememberedFact::LinkedExile);
+        self.copies |= face_does(face, &|verb| {
+            matches!(
+                verb,
+                Verb::CopyCard {
+                    what: SetExpr::LinkedExile { .. },
+                    ..
+                }
+            )
+        });
+        self.face_down |= face.static_abilities.iter().any(|ability| {
+            matches!(
+                ability.effect,
+                StaticEffect::Rule {
+                    rule: StaticRule::LinkedExileLook,
+                    ..
+                }
+            )
+        });
+    }
+
+    fn any(&self) -> bool {
+        self.until_it_leaves || self.linked_ability
+    }
+
+    /// Whether a linked ability exiled its cards (CR 607.2a), not an effect
+    /// that lasts until it leaves (CR 610.3). `None`: neither, or both, and a
+    /// board can't tell which card is whose.
+    pub(super) fn kind(&self) -> Option<bool> {
+        (self.until_it_leaves != self.linked_ability).then_some(self.linked_ability)
+    }
+
+    /// Whether the permanent could name `card`, in exile with `status`. A card
+    /// there needn't look like what was exiled, so what the ability can exile
+    /// says nothing.
+    pub(super) fn names(&self, status: Option<BoardExile>, card: Option<&Definition>) -> bool {
+        // CR 304.4, 307.4: the copy of any other card would be a permanent.
+        let castable_copy = card.is_some_and(|card| {
+            matches!(
+                card.characteristics.kind,
+                CardKind::Instant | CardKind::Sorcery
+            )
+        });
+        matches!(status, None | Some(BoardExile::FaceUp))
+            && !self.face_down
+            && (!self.copies || castable_copy)
+    }
+}
+
+/// The [`ExileMemory`] of a permanent nothing refused.
+pub(super) fn exile_memory(permanent: &BoardPermanent, lookup: &Lookup<'_>) -> ExileMemory {
+    let mut memory = ExileMemory::default();
+    let out = &mut Refusals::default();
+    for part in permanent.parts() {
+        if let Some(card) = part_definition(out, &At::Board, &part, lookup) {
+            for face in part_facts(out, &part, &card).lasting {
+                memory.read(face);
+            }
+        }
+    }
+    memory
+}
+
+/// CR 607.2a, 607.3, 610.3: the cards `permanent` exiled, by the text of all
+/// its cards.
+fn exiled_facts(
+    out: &mut Refusals,
+    at: &At,
+    board: &BoardStart,
+    permanent: &BoardPermanent,
+    shown: &[Shown<'_>],
+    lookup: &Lookup<'_>,
+) {
+    let faces = || shown.iter().flat_map(|card| &card.lasting);
+    let mut memory = ExileMemory::default();
+    faces().for_each(|face| memory.read(face));
+    if !memory.any() {
+        return out.unless(permanent.exiled_with.is_none(), at, Code::BadValue);
+    }
+    let exiled = board.players().flat_map(|(_, player)| &player.exile);
+    let could_name: Vec<_> = exiled
+        .filter(|card| memory.names(card.exiled, lookup(&card.oracle_id).ok()))
+        .map(|card| card.handle.clone())
+        .collect();
+    let named_once = |card: &BoardHandle| {
+        let lists = board
+            .battlefield
+            .iter()
+            .filter_map(|p| p.exiled_with.as_ref());
+        lists.flatten().filter(|named| *named == card).count() == 1
+    };
+    let answered = (permanent.exiled_with.as_ref()).is_some_and(|cards| {
+        (cards.iter()).all(|card| could_name.contains(card) && named_once(card))
+    });
+    let refused_anyway = faces()
+        .flat_map(|face| face.remembered_facts())
+        .any(|fact| {
+            !matches!(
+                fact,
+                RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile
+            )
+        });
+    let one_kind = memory.kind().is_some();
+    let ask = (one_kind && !refused_anyway).then_some(could_name);
+    out.unless(one_kind && answered, at, Code::RemembersExiledCard { ask });
 }
 
 /// The facts of one card or token of a permanent, by which `card` it is.
@@ -435,7 +560,7 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     // turning up is no entry, so its card remembers nothing.
     let down = part.face_down.is_some();
     let face = match down {
-        true => face_down::face_down_definition(),
+        true => crate::query::face_down_definition(),
         false => back.unwrap_or(card),
     };
     // CR 304.4, 307.4.
@@ -449,15 +574,14 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     );
     let lasting = lasting_faces(card, face, down);
     for fact in lasting.iter().flat_map(|face| face.remembered_facts()) {
-        out.add(
-            at,
-            match fact {
-                RememberedFact::ExiledCard => Code::RemembersExiledCard,
-                RememberedFact::PaidCost => Code::RemembersPaidCost,
-                RememberedFact::X => Code::RemembersX,
-                RememberedFact::Effect => Code::RemembersEffect,
-            },
-        );
+        let code = match fact {
+            // By `exiled_facts`, for the whole permanent.
+            RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile => continue,
+            RememberedFact::PaidCost => Code::RemembersPaidCost,
+            RememberedFact::X => Code::RemembersX,
+            RememberedFact::Effect => Code::RemembersEffect,
+        };
+        out.add(at, code);
     }
     Shown {
         face,

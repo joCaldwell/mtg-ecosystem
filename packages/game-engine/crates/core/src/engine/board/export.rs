@@ -239,7 +239,7 @@ impl Export<'_> {
             self.effect(effect)?;
         }
         self.delayed_triggers()?;
-        self.linked_exile()?;
+        self.linked_exile(&battlefield)?;
         for emblem in emblems {
             // CR 701.54c: `ring_temptations` stands for The Ring.
             if let (Some(face), Some(at)) = (emblem.source.face(), self.player_row(emblem.owner)) {
@@ -368,29 +368,12 @@ impl Export<'_> {
         let object = rules.objects.get(&card).ok_or("listed card is missing")?;
         let identity = rules.cards.get(&card).ok_or("card has no identity")?;
         let handle = self.handles.get(&card).ok_or("card has no handle")?.clone();
-        let turn = rules.turn.number;
-        let exiled = (object.zone == Zone::Exile).then(|| match &object.exile_permission {
-            Some(ExilePermission {
-                player,
-                designation: ExileDesignation::Foretold,
-                after_turn,
-                action: _,
-            }) if *player == identity.owner => BoardExile::Foretold {
-                this_turn: *after_turn == Some(turn),
-            },
-            _ if object.exiled_face_down.is_some() => BoardExile::FaceDown,
-            Some(ExilePermission {
-                player,
-                designation: ExileDesignation::Adventure,
-                ..
-            }) if self.txn.is_live(*player) => BoardExile::OnAdventure { by: Some(*player) },
-            _ => BoardExile::FaceUp,
-        });
+        let exiled = exile_status(self.txn, object, identity.owner);
         if exiled == Some(BoardExile::FaceDown) {
             let mut links = self.txn.exile_links();
-            let link = links.find(|(_, exiled)| *exiled == object.id);
+            let link = links.find(|(_, exiled, _)| *exiled == object.id);
             let source = match link {
-                Some((source, _)) => self.oracle_id(source.card)?,
+                Some((source, ..)) => self.oracle_id(source.card)?,
                 None => None,
             };
             self.drop_fact(At::Card(handle.clone()), source, DropKind::FaceDownExile);
@@ -470,6 +453,7 @@ impl Export<'_> {
         let face_down = object.component_face_down();
         let mut inexact = self.inexact_values(object, copy)?;
         let mut chosen = None;
+        let mut memory = inspect::ExileMemory::default();
         let mut parts = vec![];
         for &part in object.components() {
             let first = part == *id;
@@ -493,7 +477,7 @@ impl Export<'_> {
             let face_down = face_down.filter(|_| first);
             let down = face_down.is_some();
             let shown = match down {
-                true => face_down::face_down_definition(),
+                true => crate::query::face_down_definition(),
                 false => values.current()?,
             };
             let back_face = !down && values.key().is_ok_and(|key| key.face() == CardFace::Back);
@@ -504,10 +488,9 @@ impl Export<'_> {
             let paid = |fact: &RememberedFact| {
                 matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
             };
-            if inspect::lasting_faces(values.definition, shown, down)
-                .iter()
-                .any(|face| face.remembered_facts().iter().any(paid))
-            {
+            let lasting = inspect::lasting_faces(values.definition, shown, down);
+            lasting.iter().for_each(|face| memory.read(face));
+            if (lasting.iter()).any(|face| face.remembered_facts().iter().any(paid)) {
                 let at = At::Card(handle.clone());
                 self.drop_fact(at, part_id, DropKind::RememberedPayment);
             }
@@ -556,6 +539,13 @@ impl Export<'_> {
                 _ => return Err("an attachment's host is not present".into()),
             },
         };
+        let is_copy = |part: &BoardComponent| matches!(part.kind, BoardPermanentKind::Copy { .. });
+        let exiled_with = match memory.kind() {
+            Some(linked_ability) if !parts.iter().any(is_copy) => {
+                Some(self.exiled_with(*id, &memory, linked_ability)?)
+            }
+            _ => None,
+        };
         let merged = parts.split_off(1);
         let BoardComponent {
             handle,
@@ -590,9 +580,36 @@ impl Export<'_> {
             ring_bearer: *ring_bearer,
             remembered,
             nothing_chosen: chosen.is_some() && entry_selection.is_none(),
+            exiled_with,
             merged,
             unexplained: vec![],
         })
+    }
+
+    /// CR 607.2a, 610.3: the cards a board can say `source` exiled.
+    fn exiled_with(
+        &self,
+        source: ObjectId,
+        memory: &inspect::ExileMemory,
+        linked_ability: bool,
+    ) -> Result<Vec<BoardHandle>, String> {
+        let txn = self.txn;
+        let mut named = vec![];
+        for (by, exiled, linked) in txn.exile_links() {
+            let its_own = by.card == source.card && by.incarnation == source.incarnation;
+            if !its_own || linked != linked_ability {
+                continue;
+            }
+            let card = txn.state.rules.cards.get(&exiled.card);
+            let owner = card.ok_or("exiled card has no identity")?.owner;
+            let status = exile_status(txn, txn.current(exiled)?, owner);
+            if memory.names(status, Some(txn.physical_definition(exiled.card)?))
+                && let Some(At::Card(handle)) = self.row(exiled)
+            {
+                named.push(handle);
+            }
+        }
+        Ok(named)
     }
 
     /// CR 723.3a, 723.3c: whether `source`'s mark still keeps a copy in
@@ -883,16 +900,43 @@ impl Export<'_> {
         Ok(())
     }
 
-    fn linked_exile(&mut self) -> Result<(), String> {
+    /// The links no permanent's `exiled_with` gives.
+    fn linked_exile(&mut self, battlefield: &[BoardPermanent]) -> Result<(), String> {
         let txn = self.txn;
-        for (source, exiled) in txn.exile_links() {
-            if let Some(at) = self.row(exiled) {
+        let named = battlefield.iter().filter_map(|p| p.exiled_with.as_ref());
+        let named: BTreeSet<_> = named.flatten().collect();
+        for (source, exiled, _) in txn.exile_links() {
+            if let Some(at) = self.row(exiled)
+                && !matches!(&at, At::Card(card) if named.contains(card))
+            {
                 let source = self.oracle_id(source.card)?;
                 self.drop_fact(at, source, DropKind::LinkedExile);
             }
         }
         Ok(())
     }
+}
+
+/// How a card of `owner` is in exile, if it is.
+fn exile_status(txn: &RulesTxn, object: &Object, owner: PlayerId) -> Option<BoardExile> {
+    let turn = txn.state.rules.turn.number;
+    (object.zone == Zone::Exile).then(|| match &object.exile_permission {
+        Some(ExilePermission {
+            player,
+            designation: ExileDesignation::Foretold,
+            after_turn,
+            action: _,
+        }) if *player == owner => BoardExile::Foretold {
+            this_turn: *after_turn == Some(turn),
+        },
+        _ if object.exiled_face_down.is_some() => BoardExile::FaceDown,
+        Some(ExilePermission {
+            player,
+            designation: ExileDesignation::Adventure,
+            ..
+        }) if txn.is_live(*player) => BoardExile::OnAdventure { by: Some(*player) },
+        _ => BoardExile::FaceUp,
+    })
 }
 
 /// CR 702.26a, 702.26g, 702.26n: whose untap step a phased-out permanent phases
