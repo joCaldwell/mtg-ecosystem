@@ -165,7 +165,8 @@ pub enum CombatSays {
         wanted: bool,
     },
     /// CR 508.1h-j, 509.1d-f: its controller pays this once for each
-    /// affected creature that does so. The multiplier is read at lock.
+    /// affected creature that does so. A static ability's multiplier is read
+    /// as the cost is locked in, an instruction's as it resolves (CR 608.2h).
     Price {
         mana: crate::ManaCost,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -302,6 +303,17 @@ impl<P, O> CombatRule<P, O> {
         }
     }
 
+    /// What the price the rule names is multiplied by.
+    pub fn multiplier(&self) -> Option<&Amount> {
+        match self {
+            Self::Declare {
+                says: CombatSays::Price { multiplier, .. },
+                ..
+            } => multiplier.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The act the rule forbids outright, whoever else takes part in it.
     pub fn banned(&self) -> Option<CombatAct> {
         match self {
@@ -333,12 +345,14 @@ impl<P, O> CombatRule<P, O> {
 impl CombatRule {
     /// The combinations play reads, for printed rules and resolving effects
     /// alike. `player` and `object` say whether the reader binds a player or
-    /// a permanent, and `linked` whether it binds a filter's operands.
+    /// a permanent, `linked` whether it binds a filter's operands, and
+    /// `amount` whether it reads what a price is multiplied by.
     pub(in crate::kir) fn valid(
         &self,
         player: impl Fn(&PlayerExpr) -> bool,
         object: impl Fn(&Ref) -> bool,
         linked: impl Fn(&Pred) -> bool,
+        amount: impl Fn(&Amount) -> bool,
     ) -> bool {
         use CombatAct::{Attack, BeBlocked, Block};
         use CombatOther::{Any, Creature, Creatures, Defender};
@@ -410,18 +424,17 @@ impl CombatRule {
                     hybrid_mana,
                     multiplier,
                 } => {
-                    matches!((act, other), (Attack, Defender { .. }) | (Block, Any))
-                        && price_valid(mana, hybrid_mana, multiplier.as_ref())
+                    matches!((act, other), (Attack, Any | Defender { .. }) | (Block, Any))
+                        && price_valid(mana, hybrid_mana)
+                        && multiplier
+                            .as_ref()
+                            .is_none_or(|by| hybrid_mana.is_empty() && amount(by))
                 }
             }
     }
 }
 
-fn price_valid(
-    mana: &crate::ManaCost,
-    hybrid_mana: &[crate::ColorHybridSymbol],
-    multiplier: Option<&Amount>,
-) -> bool {
+fn price_valid(mana: &crate::ManaCost, hybrid_mana: &[crate::ColorHybridSymbol]) -> bool {
     !mana.generic.is_negative()
         && (mana.generic > Quantity::zero() || !mana.colored.is_empty() || !hybrid_mana.is_empty())
         && !mana.colored.contains(&crate::Color::C)
@@ -429,9 +442,6 @@ fn price_valid(
         && hybrid_mana
             .iter()
             .all(crate::ColorHybridSymbol::is_phyrexian)
-        && (hybrid_mana.is_empty() || multiplier.is_none())
-        && multiplier
-            .is_none_or(|m| cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative))
 }
 
 impl Scope {
@@ -526,6 +536,7 @@ pub(super) fn validate_combat_rule(
                         |player| *player.all_but().0 == PlayerExpr::static_controller(),
                         |_| false,
                         |filter| choice_predicate_linked(filter, definition),
+                        |by| cost_amount(by) && !by.as_fixed().is_some_and(Quantity::is_negative),
                     ) && (!rule.together() || affects.whole_declaration())
                 })
         }

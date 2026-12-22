@@ -236,6 +236,7 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                             |_| false,
                             |_| false,
                             |f| !super::super::check::names_object(f),
+                            |_| false,
                         )
                     })
             }

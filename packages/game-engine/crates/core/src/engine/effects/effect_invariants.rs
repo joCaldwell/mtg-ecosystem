@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    self, ChoiceDomain, ColorsValue, DamageEvent, PlayerExpr, ReplacedEvent, Replacement,
-    ReplacementUses, Stat, ValueDomain,
+    self, ChoiceDomain, ColorsValue, CombatSays, DamageEvent, PlayerExpr, ReplacedEvent,
+    Replacement, ReplacementUses, Stat, ValueDomain,
 };
 
 impl RulesTxn {
@@ -1024,6 +1024,29 @@ fn created_by_sibling(
                 (Some((later, a)), Some((earlier, b))) if a == b && *earlier == step && earlier < later))
 }
 
+/// CR 107.3a, 608.2h: `rule` with the {X} it prices at fixed as `saved` has it.
+fn fixed_price(mut rule: LiveRule, saved: &LiveRule) -> LiveRule {
+    if let (
+        CombatRule::Declare {
+            says: CombatSays::Price {
+                mana, multiplier, ..
+            },
+            ..
+        },
+        CombatRule::Declare {
+            says: CombatSays::Price { mana: paid, .. },
+            ..
+        },
+    ) = (&mut rule, saved)
+        && multiplier.is_some()
+        && paid.generic > Quantity::zero()
+    {
+        *multiplier = None;
+        mana.generic = paid.generic.clone();
+    }
+    rule
+}
+
 /// Whether `saved` are the printed combat rules with each player and
 /// permanent they name bound: "you" to the effect's controller, any other to
 /// one the match has. A rule whose player or permanent was gone is not saved
@@ -1063,13 +1086,13 @@ fn combat_rules_bound(
                     known.then_some(*object).ok_or(())
                 },
             );
-            bound.as_ref() == Ok(*saved)
+            bound.is_ok_and(|bound| fixed_price(bound, saved) == **saved)
         });
         let names_another =
             printed.object().is_some() || printed.players().any(|who| !who.all_but().0.is_you());
         if bound {
             saved.next();
-        } else if !names_another {
+        } else if !names_another && printed.multiplier().is_none() {
             return false;
         }
     }

@@ -3,7 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use crate::engine::combat::BoundPlayer;
-use mtg_contracts::kir::{CombatRule, CombatScope as Scope, PlayerExpr, SetExpr, Until};
+use mtg_contracts::kir::{
+    CombatRule, CombatSays, CombatScope as Scope, PlayerExpr, SetExpr, Until,
+};
 
 impl RulesTxn {
     /// The stored effects one resolving `SetCombatRules` creates: none,
@@ -60,7 +62,25 @@ fn combat_rule_kinds(
             |object| rule_object(txn, frame, object).map_err(Some)?.ok_or(None),
         );
         match bound {
-            Ok(rule) => live.push(rule),
+            Ok(mut rule) => {
+                if let CombatRule::Declare {
+                    says:
+                        CombatSays::Price {
+                            mana, multiplier, ..
+                        },
+                    ..
+                } = &mut rule
+                    && let Some(by) = multiplier.take()
+                {
+                    // CR 107.3a, 608.2h: the announced X is fixed now, and a
+                    // price of {0} is no price.
+                    *mana = mana.times(&txn.kernel_amount(frame, &by)?)?;
+                    if mana.generic == Quantity::zero() && mana.colored.is_empty() {
+                        continue;
+                    }
+                }
+                live.push(rule);
+            }
             Err(None) => {}
             Err(Some(error)) => return Err(error),
         }

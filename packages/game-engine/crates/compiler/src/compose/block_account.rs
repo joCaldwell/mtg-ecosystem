@@ -279,11 +279,10 @@ fn face_account(
         // the block's step map.
         // CR 508.1h, 509.1d: so is a declaration cost its lowerer
         // reads whole.
-        let omit = crate::resolution::closed_subtree(typed);
         let mut paths = AbilityPaths::new(typed);
         let attached_attack = attached_player::whole_operands(typed);
         let mut whole = attached_attack.clone();
-        whole.extend(omit.map(str::to_owned));
+        whole.extend(crate::resolution::closed_subtrees(typed));
         whole.extend(crate::rules::cast_keyword_operands(typed));
         whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {

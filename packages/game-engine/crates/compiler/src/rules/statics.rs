@@ -30,7 +30,7 @@ pub(super) use cda::cda_value;
 pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
 use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
-pub(crate) use combat::{declaration_cost, source_blocker_power};
+pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
 use costs::{cost_amount, own_targets, spell_cost};

@@ -356,7 +356,7 @@ impl Carriers {
             _ => {}
         });
         // CR 508.1h, 509.1d: the declaration cost reads the payer clause whole.
-        if let Some(rule) = resolution::closed_declaration_cost(ability) {
+        for rule in resolution::closed_declaration_costs(ability) {
             clauses.push((format!("{rule}/who"), PrintedClause::Unless));
         }
         // CR 602.5, 605.1a: "can't be activated unless they're mana

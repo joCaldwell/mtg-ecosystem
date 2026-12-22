@@ -1,10 +1,14 @@
 //! Combat rules, block restrictions, declaration limits and costs (CR 508, 509).
 use super::*;
-use kir::{CombatAct, CombatOther, CombatRule, CombatSays, DamageAssignment};
+use kir::{CombatAct, CombatRule, DamageAssignment};
 
 /// CR 109.5: a static ability names no player but its controller, and no
 /// other creature.
-struct Static;
+#[derive(Default)]
+struct Static {
+    /// The sentence belongs to an instruction, whose X is announced.
+    resolving: bool,
+}
 
 impl Named for Static {
     fn gap(&self, detail: &str) -> Failure {
@@ -31,6 +35,25 @@ impl Named for Static {
 
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
         Err(self.gap(&format!("creature:{}", variant(what))))
+    }
+
+    fn x(&mut self) -> Option<Amount> {
+        self.resolving.then(Amount::announced_x)
+    }
+
+    fn cost(&self, value: &ast::Amount, own: bool) -> Result<Amount, Failure> {
+        match value {
+            _ if self.resolving => Err(self.gap("declaration-cost:amount")),
+            // CR 122.1: "each +1/+1 counter on it", said of the source.
+            ast::Amount::CounterCount(count) if own => {
+                crate::operands::lower_counter_amount(count, |on| match on {
+                    ast::ObjectRef::It(_) => Ok(kir::Ref::Source),
+                    on if names_itself(on) => Ok(kir::Ref::Source),
+                    _ => Err(self.gap("declaration-cost:counters")),
+                })
+            }
+            value => cost_amount(value),
+        }
     }
 }
 
@@ -188,11 +211,6 @@ pub(super) fn combat_rule(
                 guard()?,
             ))
         }
-        C::DeclarationCost(x) => Ok(rule(
-            FunctioningZone::Battlefield,
-            declaration_cost(what, x)?,
-            guard()?,
-        )),
         C::BlockerFilter(x)
             if bounded
                 && x.mode == Exclude
@@ -218,11 +236,11 @@ pub(super) fn combat_rule(
                 && x.mode == Exclude
                 && let Some((filter, condition @ Some(_))) = power_bound(what) =>
         {
-            let affects = Scope::matching(declaration_set(&Static, &x.attackers)?);
+            let affects = Scope::matching(declaration_set(&Static::default(), &x.attackers)?);
             Ok(only_blocked_by(affects, filter, condition))
         }
         value => {
-            let (on, rules) = declared(&mut Static, what, value)?;
+            let (on, rules) = declared(&mut Static::default(), what, value)?;
             Ok(combat(declaration_scope(on)?, rules, guard()?))
         }
     }
@@ -242,111 +260,19 @@ pub(super) fn declaration_limit(
 ) -> Result<StaticRule, Failure> {
     let who = player(&x.who).map_err(|_| gap("player-combat-rule:who"))?;
     Ok(StaticRule::Combat {
-        rules: vec![declared_by_players(&mut Static, &x.rule)?],
+        rules: vec![declared_by_players(&mut Static::default(), &x.rule)?],
         affects: Scope::matching(creatures_of(who)),
     })
 }
 
-/// CR 508.1h, 509.1d: the player declaring the affected creatures pays
-/// once per creature. The payer and any explicit count read the same
-/// declaration. A printed X needs its own binding (CR 107.3).
-pub(crate) fn declaration_cost(
+/// Whether the static or, with `resolving`, the instruction lowerer reads
+/// this declaration cost whole: its payer, count and amount together.
+pub(crate) fn whole_declaration_cost(
     what: &ast::ObjectRef,
     x: &ast::CombatRuleDeclarationCost,
-) -> Result<StaticRule, Failure> {
-    use ast::CombatRuleDeclarationCostAction as Action;
-    let ast::CombatRuleDeclarationCost {
-        condition: None,
-        condition_kind: None,
-        action,
-        who,
-        costs,
-        scope,
-        multiplier,
-        defenders,
-        attackers: None,
-        bindings,
-    } = x
-    else {
-        return Err(gap("combat-rule:declaration-cost:shape"));
-    };
-    let (act, other) = match (action, defenders.as_deref()) {
-        (Action::Attack, Some(destinations)) => (
-            CombatAct::Attack,
-            declaration_defenders(&mut Static, destinations, false)?,
-        ),
-        (Action::Block, None) => (CombatAct::Block, CombatOther::Any),
-        _ => return Err(gap("combat-rule:declaration-cost:shape")),
-    };
-    let their = matches!(&**who, ast::PlayerRef::Controller(c)
-        if matches!(&*c.of, ast::ObjectRef::Them(_)));
-    if !their {
-        return Err(gap("combat-rule:declaration-cost:payer"));
-    }
-    // "for each creature they control that's attacking you": the count of
-    // the affected creatures attacking the same defenders.
-    let per_creature = match (scope, multiplier.as_deref()) {
-        (ast::CombatRuleDeclarationCostScope::EachAffectedCreature, None) => true,
-        (ast::CombatRuleDeclarationCostScope::Declaration, Some(ast::Amount::Count(count))) => {
-            let filter = &count.of;
-            let (CombatAct::Attack, Some(attacking)) = (act, filter.attacking.as_deref()) else {
-                return Err(gap("combat-rule:declaration-cost:scope"));
-            };
-            filter.types.as_deref() == Some(&["creature".to_owned()])
-                && matches!(
-                    filter.controlled_by.as_deref(),
-                    Some(ast::PlayerRef::They(_))
-                )
-                && declaration_defenders(&mut Static, attacking, true)? == other
-                && present_fields(filter).len() == 3
-                && declaration_scope(what)? == Scope::every_creature()
-        }
-        _ => false,
-    };
-    if !per_creature {
-        return Err(gap("combat-rule:declaration-cost:scope"));
-    }
-    let [ast::Cost::Mana(cost)] = costs.as_slice() else {
-        return Err(gap("combat-rule:declaration-cost:cost"));
-    };
-    if cost.multiplier.is_some()
-        || cost.symbols.is_empty()
-        || cost.symbols.iter().any(|s| s.contains(['{', '}']))
-    {
-        return Err(gap("combat-rule:declaration-cost:cost"));
-    }
-    let symbols_gap = || gap("combat-rule:declaration-cost:symbols");
-    let (mana, hybrid_mana, multiplier) = match (cost.symbols.as_slice(), bindings.as_deref()) {
-        ([x], Some([binding])) if x == "X" => (
-            ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            },
-            vec![],
-            Some(cost_amount(&binding.value)?),
-        ),
-        (symbols, None) => {
-            let parsed =
-                crate::ingest::activation_mana(symbols, "static").map_err(|_| symbols_gap())?;
-            if parsed.x != 0 || !parsed.hybrid.iter().all(|s| s.is_phyrexian()) {
-                return Err(symbols_gap());
-            }
-            (parsed.base, parsed.hybrid, None)
-        }
-        _ => return Err(symbols_gap()),
-    };
-    Ok(StaticRule::Combat {
-        affects: declaration_scope(what)?,
-        rules: vec![CombatRule::Declare {
-            act,
-            other,
-            says: CombatSays::Price {
-                mana,
-                hybrid_mana,
-                multiplier,
-            },
-        }],
-    })
+    resolving: bool,
+) -> bool {
+    declaration_cost(&mut Static { resolving }, what, x).is_ok()
 }
 
 fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> StaticAbility {
@@ -367,7 +293,7 @@ fn declaration_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
         _ => return scope(what, false),
     };
     let other = filter.other.take_if(|other| *other).is_some();
-    let mut affected = declaration_set(&Static, &set)?;
+    let mut affected = declaration_set(&Static::default(), &set)?;
     if other {
         affected.0.push(Atom::IsNot {
             object: kir::Ref::Source,

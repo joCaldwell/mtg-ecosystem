@@ -206,6 +206,36 @@ fn combat_rule_text(
             "can block with only {} per player{each_combat}",
             creatures(*most)
         ),
+        (
+            _,
+            _,
+            CombatSays::Price {
+                mana,
+                hybrid_mana,
+                multiplier: None,
+            },
+        ) => {
+            // The ban this price lifts, then the price.
+            let ban = match act {
+                CombatAct::Block => CombatRule::cant(act),
+                _ => CombatRule::Declare {
+                    act,
+                    other: other.clone(),
+                    says: CombatSays::Cant,
+                },
+            };
+            let cant = combat_rules_text(txn, &[ban], plural, (viewer, controller), once)?;
+            let price = decision_context::mana_symbols(mana);
+            if price.is_empty() || !hybrid_mana.is_empty() {
+                return None;
+            }
+            let (payer, each) = if plural {
+                ("their", " for each of them")
+            } else {
+                ("its", "")
+            };
+            format!("{cant} unless {payer} controller pays {price}{each}")
+        }
         (CombatAct::Block, CombatOther::Any, CombatSays::More { creatures }) => match creatures {
             None => "can block any number of creatures".into(),
             Some(1) => "can block an additional creature each combat".into(),

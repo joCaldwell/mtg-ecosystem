@@ -245,15 +245,19 @@ fn priced<T>(
     read: impl FnOnce(&RulesTxn, &[LiveRules]) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
     let summary = txn.static_summary();
-    if !summary.unresolved && !summary.combat_rules {
-        return Ok(None);
-    }
     // A tap can turn on a condition or reveal a suppressed ability.
     let prices = Asked::Price.wanted();
-    if !txn
-        .indexed_battlefield_statics(None)
-        .any(|(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if prices(rule)))
-    {
+    let printed = || {
+        (summary.unresolved || summary.combat_rules)
+            && txn.indexed_battlefield_statics(None).any(
+                |(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if prices(rule)),
+            )
+    };
+    let set = |effect: &ResolvedEffect| {
+        matches!(&effect.kind, ResolvedEffectKind::Combat { rules, .. }
+            if rules.iter().any(|rule| Asked::Price.wants(rule)))
+    };
+    if !txn.state.rules.effects.iter().any(set) && !printed() {
         return Ok(None);
     }
     let mut projected;

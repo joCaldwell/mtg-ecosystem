@@ -78,7 +78,7 @@ pub(crate) enum Asked {
 }
 
 impl Asked {
-    fn wants<P, O>(self, rule: &CombatRule<P, O>) -> bool {
+    pub(crate) fn wants<P, O>(self, rule: &CombatRule<P, O>) -> bool {
         match rule {
             CombatRule::Assign { .. } => self == Self::Damage,
             CombatRule::Declare {

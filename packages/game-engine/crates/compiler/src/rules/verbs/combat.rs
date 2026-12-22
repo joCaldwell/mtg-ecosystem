@@ -57,6 +57,14 @@ impl Named for StepCx<'_> {
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         permanent(self, what)
     }
+
+    fn x(&mut self) -> Option<kir::Amount> {
+        Some(self.bound_x().unwrap_or_else(kir::Amount::announced_x))
+    }
+
+    fn cost(&self, _: &ast::Amount, _: bool) -> Result<kir::Amount, Failure> {
+        Err(self.gap("declaration-cost:amount"))
+    }
 }
 
 pub(super) fn lower(

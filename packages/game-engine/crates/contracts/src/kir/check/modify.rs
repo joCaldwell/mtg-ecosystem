@@ -66,6 +66,10 @@ impl VerbDesc for Modify {
                     .iter()
                     .flat_map(CombatRule::players)
                     .try_for_each(|player| walk.player(player.all_but().0))?;
+                rules
+                    .iter()
+                    .filter_map(CombatRule::multiplier)
+                    .try_for_each(|by| walk.amount(by))?;
                 for object in rules.iter().filter_map(CombatRule::object) {
                     walk.expect(object, &[RefKind::Object], "other creature")?;
                 }
@@ -1312,7 +1316,8 @@ impl Walk<'_, '_> {
         }
         // CR 109.5, 608.2h: one player or everyone but them, read as the
         // instruction is performed. A resolved effect has no source, so no
-        // filter or price reads one.
+        // filter reads one, and a price is multiplied only by the X fixed as
+        // the instruction is performed.
         let bound = |player: &PlayerExpr| !player.all_but().0.is_group();
         let mut named = vec![];
         for object in rules.iter().filter_map(CombatRule::object) {
@@ -1329,15 +1334,12 @@ impl Walk<'_, '_> {
         };
         let named = |object: &Ref| named.contains(&object) && own != Some(object);
         let valid = |rule: &CombatRule| {
-            rule.valid(bound, named, |filter| !names_object(filter))
-                && !matches!(
-                    rule,
-                    CombatRule::Declare {
-                        says: CombatSays::Price { .. },
-                        ..
-                    }
-                )
-                && (!rule.together() || affects.whole_declaration())
+            rule.valid(
+                bound,
+                named,
+                |filter| !names_object(filter),
+                Amount::is_announced_x,
+            ) && (!rule.together() || affects.whole_declaration())
         };
         if !rules.is_empty()
             && rules.iter().all(valid)

@@ -15,6 +15,11 @@ pub(crate) trait Named {
     fn you(&self) -> PlayerExpr;
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
+    /// CR 107.3a: the X announced for the sentence's own spell or ability.
+    fn x(&mut self) -> Option<Amount>;
+    /// What a declaration cost is multiplied by; `own` says the sentence is
+    /// about the source, so "it" is the source.
+    fn cost(&self, value: &ast::Amount, own: bool) -> Result<Amount, Failure>;
 }
 
 /// CR 508.1c, 509.1b: what a creature that "can't ..." is forbidden, when
@@ -214,9 +219,168 @@ pub(crate) fn declared<'a>(
             other: attack_defenders(named, &x.defenders)?,
             says: CombatSays::Cant,
         },
+        C::DeclarationCost(x) => return Ok((what, declaration_cost(named, what, x)?)),
         other => return Err(named.gap(&variant(other))),
     };
     Ok((what, vec![said]))
+}
+
+/// CR 201.5: the text names the object it is on.
+pub(super) fn names_itself(what: &ast::ObjectRef) -> bool {
+    matches!(
+        what,
+        ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
+    )
+}
+
+/// CR 508.1h, 509.1d: the player declaring the affected creatures pays
+/// once per creature. The payer and any explicit count read the same
+/// declaration. A printed X is the announced one or has its own binding
+/// (CR 107.3).
+pub(crate) fn declaration_cost(
+    named: &mut impl Named,
+    what: &ast::ObjectRef,
+    x: &ast::CombatRuleDeclarationCost,
+) -> Result<Vec<CombatRule>, Failure> {
+    use ast::CombatRuleDeclarationCostAction as Action;
+    use ast::CombatRuleDeclarationCostScope as Per;
+    let ast::CombatRuleDeclarationCost {
+        condition: None,
+        condition_kind: None,
+        action,
+        who,
+        costs,
+        scope,
+        multiplier,
+        defenders,
+        attackers: None,
+        bindings,
+    } = x
+    else {
+        return Err(named.gap("declaration-cost:shape"));
+    };
+    let acts: &[CombatAct] = match action {
+        Action::Attack => &[CombatAct::Attack],
+        Action::Block => &[CombatAct::Block],
+        Action::AttackOrBlock => &[CombatAct::Attack, CombatAct::Block],
+    };
+    let other = match defenders.as_deref() {
+        None => CombatOther::Any,
+        Some(defenders) if acts == [CombatAct::Attack] => {
+            declaration_defenders(named, defenders, false)?
+        }
+        Some(_) => return Err(named.gap("declaration-cost:shape")),
+    };
+    // Read from the node: the account that certifies this rule asks before
+    // the sentence's references are resolved.
+    let own = names_itself(what);
+    let class = matches!(what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_));
+    // CR 508.1h, 509.1d: a creature is declared by its controller.
+    let payer = match &**who {
+        ast::PlayerRef::You(_) => own,
+        ast::PlayerRef::Controller(of) => match &*of.of {
+            ast::ObjectRef::Them(_) => class,
+            ast::ObjectRef::It(_) => !class,
+            _ => false,
+        },
+        _ => false,
+    };
+    if !payer {
+        return Err(named.gap("declaration-cost:payer"));
+    }
+    let each = match (scope, multiplier.as_deref()) {
+        (Per::EachAffectedCreature, each) => each,
+        // "for each creature they control that's attacking you": the count
+        // of the affected creatures in that same declaration.
+        (Per::Declaration, Some(ast::Amount::Count(count)))
+            if declaration_set(named, what)? == Pred::creature()
+                && counts_declared(named, &count.of, acts, &other)? =>
+        {
+            None
+        }
+        _ => return Err(named.gap("declaration-cost:scope")),
+    };
+    let [ast::Cost::Mana(cost)] = costs.as_slice() else {
+        return Err(named.gap("declaration-cost:cost"));
+    };
+    if cost.multiplier.is_some()
+        || cost.symbols.is_empty()
+        || cost.symbols.iter().any(|s| s.contains(['{', '}']))
+    {
+        return Err(named.gap("declaration-cost:cost"));
+    }
+    let x = match (cost.symbols.as_slice(), bindings.as_deref()) {
+        ([x], Some([binding])) if x == "X" => Some(named.cost(&binding.value, own)?),
+        ([x], None) if x == "X" => Some(
+            named
+                .x()
+                .ok_or_else(|| named.gap("declaration-cost:symbols"))?,
+        ),
+        (_, None) => None,
+        _ => return Err(named.gap("declaration-cost:symbols")),
+    };
+    let (mana, hybrid_mana, multiplier) = match (x, each) {
+        (Some(_), Some(_)) => return Err(named.gap("declaration-cost:scope")),
+        (Some(x), None) => {
+            let one = ManaCost {
+                generic: 1.into(),
+                colored: vec![],
+            };
+            (one, vec![], Some(x))
+        }
+        (None, each) => {
+            let parsed = crate::ingest::activation_mana(&cost.symbols, "static")
+                .ok()
+                .filter(|parsed| parsed.x == 0 && parsed.hybrid.iter().all(|s| s.is_phyrexian()))
+                .ok_or_else(|| named.gap("declaration-cost:symbols"))?;
+            let each = each.map(|each| named.cost(each, own)).transpose()?;
+            (parsed.base, parsed.hybrid, each)
+        }
+    };
+    let price = |act: &CombatAct| CombatRule::Declare {
+        act: *act,
+        other: other.clone(),
+        says: CombatSays::Price {
+            mana: mana.clone(),
+            hybrid_mana: hybrid_mana.clone(),
+            multiplier: multiplier.clone(),
+        },
+    };
+    Ok(acts.iter().map(price).collect())
+}
+
+/// "each creature they control that's attacking you", "each blocking
+/// creature they control".
+fn counts_declared(
+    named: &mut impl Named,
+    filter: &ast::ObjectFilter,
+    acts: &[CombatAct],
+    other: &CombatOther,
+) -> Result<bool, Failure> {
+    let theirs = filter.types.as_deref() == Some(&["creature".to_owned()])
+        && matches!(
+            filter.controlled_by.as_deref(),
+            Some(ast::PlayerRef::They(_))
+        )
+        && present_fields(filter).len() == 3;
+    if !theirs {
+        return Ok(false);
+    }
+    Ok(
+        match (acts, filter.attacking.as_deref(), filter.status.as_deref()) {
+            ([CombatAct::Attack], Some(defenders), None) => {
+                declaration_defenders(named, defenders, true)? == *other
+            }
+            ([act], None, Some([status])) => {
+                let declared = match act {
+                    CombatAct::Attack => "attacking",
+                    _ => "blocking",
+                };
+                *other == CombatOther::Any && status == declared
+            }
+            _ => false,
+        },
+    )
 }
 
 /// CR 508.1c-d, 509.1b: what a sentence about players says of each one's
