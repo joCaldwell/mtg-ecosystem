@@ -128,8 +128,8 @@ impl RulesTxn {
         evaluated_players(self, task, player)
     }
 
-    /// CR 608.2i, 800.4i: how many players who have left the game a counted
-    /// group still includes, because its test reads only the turn's history.
+    /// CR 800.4i: how many players who have left the game a counted group still
+    /// includes, because its test is something that happened to them this turn.
     #[inline]
     pub(in crate::engine::kir::control) fn departed_members(
         &self,
@@ -852,9 +852,10 @@ fn departed_members(txn: &RulesTxn, task: &Task, players: &PlayerExpr) -> Result
     } = players
         && let Cond::Compare {
             left: Amount::History { .. },
-            right: Amount::Fixed { .. },
-            ..
+            cmp: mtg_contracts::kir::Cmp::AtLeast,
+            right: Amount::Fixed { value },
         } = condition.as_ref()
+        && *value > Quantity::default()
         && (group.is_opponents_of_you() || **group == PlayerExpr::EachPlayer)
     {
         let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
