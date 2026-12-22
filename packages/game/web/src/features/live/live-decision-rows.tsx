@@ -2,7 +2,7 @@ import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type 
 import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
+import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
 import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, lockedSlot, offerNote, offeredPass, openingTableDraft, promptTableOptions, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, targetSlots, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -115,8 +115,9 @@ export interface Row {
   readonly layout?: string;
 }
 
-function payLine({ cost, tap_cost, life, pool }: PayShape): string {
-  return `${costText(tap_cost ?? cost)}${life && life !== '0' ? ` · ${life} life` : ''}; pool ${poolText(pool)}`;
+function payLine(shape: PayShape): string {
+  const { cost, any_mana, life, pool } = shape;
+  return `${[costText(any_mana?.owed ?? cost), anyManaText(shape), life && life !== '0' && `${life} life`].filter(Boolean).join(' · ')}; pool ${poolText(pool)}`;
 }
 
 export interface DecisionRowInput {

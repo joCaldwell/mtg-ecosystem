@@ -718,3 +718,33 @@ fn mana_hints_match_the_payment_that_follows() {
         assert_recoverable((&g).into());
     }
 }
+
+/// CR 609.4b, 106.1b: while mana is made and while it is spent, the payment
+/// names the symbols owed and whether mana of any color or any type pays them.
+#[test]
+fn both_payment_steps_say_which_mana_may_pay() {
+    let cards = [
+        record!("6807167a-e290-4259-940e-3cbbfa75d0a1"),
+        record!("287aae84-b098-456e-b9cb-8eac51c36360"),
+    ];
+    let strategy = "step=Untap; 1L Grizzly Bears; 0B Stolen Strategy; 0B Mountain*2";
+    let gaze = "1L Grizzly Bears; 0H Lidless Gaze; 0B Mountain*5; 0B Swamp";
+    for (board, steps, spend) in [
+        (strategy, "to Main; cast 0", "any_color"),
+        (gaze, "play 1 pay=4..=7; cast 0", "any_type"),
+    ] {
+        let mut g = setup(&cards, &format!("any; {board}; libs Island*6"));
+        exec(&mut g, &format!("{steps}; mana 2; mana 3"));
+        let any = serde_json::json!({"owed": {"generic": "1", "colored": ["G"]}, "spend": spend});
+        let made = read(&mut g, 0);
+        let undo_on_failure = false;
+        let pay = Finish { undo_on_failure };
+        answer(&mut g, &made, Answer::Pay { pay });
+        for (view, step) in [(made, "produce"), (read(&mut g, 0), "spend")] {
+            let shape = serde_json::to_value(view.decision.unwrap().shape).unwrap();
+            let said = (&shape["step"]["step"], &shape["any_mana"]);
+            assert_eq!(said, (&step.into(), &any));
+        }
+        assert_recoverable((&g).into());
+    }
+}

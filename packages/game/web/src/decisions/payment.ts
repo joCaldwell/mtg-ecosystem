@@ -76,7 +76,7 @@ export function costWithTaps(cost: ManaCost, tapped: Produce['tapped'], printed:
     ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [{ color: pay.symbol.color, at: null }] : [])];
   return { colored: colored.sort((a, b) => order(a.color) - order(b.color)), generic: BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length) };
 }
-/** CR 609.4b: with `tap_cost`, core counts the symbols any mana pays as generic
+/** CR 609.4b: with `any_mana`, core counts the symbols any mana pays as generic
  * in `cost`, and reports the mana paid the same way. Told on `owed`'s symbols
  * instead: each unit fills one, its own color's first, then the generic, then
  * any other. A symbol still in `cost.colored` ({C}, under any color) keeps
@@ -91,6 +91,10 @@ export function onOwedSymbols(cost: ManaCost, owed: ManaCost, progress: PaymentP
   // A covered projection counts proposed taps, which name no unit here.
   const colored = own.map(paid => progress.covered || (paid ?? spend()));
   return { ...progress, colored, generic, remaining: { generic: String(progress.covered ? 0n : room), colored: owed.colored.filter((_, i) => !colored[i]) } };
+}
+/** CR 609.4b, 118.14, 106.1b: which mana pays the owed symbols, when not only their own. */
+export function anyManaText({ any_mana }: PayShape): string | null {
+  return any_mana ? `Any ${any_mana.spend === 'any_type' ? 'type' : 'color'} can pay` : null;
 }
 /** "{4}{G}{U}", core's exact generic amount included. */
 export function costText(cost: ManaCost): string {
