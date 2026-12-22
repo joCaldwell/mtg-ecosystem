@@ -159,7 +159,7 @@ fn no_opponent_is_told_a_merged_permanents_library_order() {
     ] {
         let told = ["0,1", "1,0"].map(|order| {
             let board =
-                format!("any; 0H Dreamtail Heron; {cards}; 0B Island*4; 0B Swamp*3; libs Forest*3");
+                format!("any; 0H Dreamtail Heron; {cards}; 0B Island*5; 0B Swamp*2; libs Forest*3");
             let mut g = setup(&[HERON, card], &board);
             exec(
                 &mut g,
