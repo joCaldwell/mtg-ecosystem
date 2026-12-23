@@ -105,8 +105,8 @@ fn each_required_cost_and_each_branch_is_paid() {
             "all permanents are those casualty left, less what a leaving player owned",
             &[SPITE, ANHELO],
             "any; 0H Kaervek's Spite; 0H Forest; 0B Anhelo, the Painter; 0B Grizzly Bears; 2>0B Grizzly Bears; 0B Swamp*3",
-            "cast 0; add_cost 0; t p1; pay 5..=7; pickc 3; chk reason=0:OrderCosts; concede 2; req; recover; pick 0; pass 3; pick -; settle",
-            "life 1=30; zone 1=G0; zone 2=G0; zone 3=G0; zone 5=G0",
+            "cast 0; add_cost 0; t p1; pay 5..=7; pickc 3; chk reason=0:OrderCosts; concede 2; req; recover; pick 0; settle",
+            "life 1=35; zone 1=G0; zone 2=G0; zone 3=G0; zone 5=G0",
         ),
     ]);
 }

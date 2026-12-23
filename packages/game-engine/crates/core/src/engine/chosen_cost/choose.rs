@@ -1,7 +1,7 @@
 //! Interactive chosen-object and counter-cost selection frames, offers, and stepping.
 use super::{
     ChoosingTerm, activation_label, add_settled, choosing, chosen_term, counter_term_choices,
-    counter_term_recipient, picks_payable, rivals, total_power_choices,
+    counter_term_recipient, picks_payable, rivals, take_all, total_power_choices,
 };
 use crate::engine::activation_payment::PaymentBinding;
 use crate::engine::{
@@ -59,7 +59,8 @@ pub(in crate::engine) fn pay_chosen_costs(
     let terms = choosing(txn, entry)?;
     add_settled(&mut cast.picks, &terms);
     if cast.picks.len() == terms.len() {
-        let selected = std::mem::take(&mut cast.picks);
+        let mut selected = std::mem::take(&mut cast.picks);
+        take_all(txn, entry, &mut selected)?;
         return txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter });
     }
     let asked: Vec<_> = (terms.into_iter().take(cast.picks.len()))

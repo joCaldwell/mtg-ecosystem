@@ -338,6 +338,12 @@ impl BoundPayment {
         }
         for &index in order {
             let term = &self.terms[index as usize];
+            // CR 118.3: "all" of nothing is paid without an event.
+            if term.selected.is_empty()
+                && (term.term.chosen_object()).is_some_and(|cost| cost.takes_all())
+            {
+                continue;
+            }
             children.push(term.group(txn)?);
             proof.push(Some(term.clone()));
         }

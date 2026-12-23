@@ -701,6 +701,16 @@ fn payment_advice_pays_what_it_names() {
             "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
         ),
         (
+            // CR 601.2g-h: what makes the mana is then sacrificed with the rest.
+            &[
+                record!("7d69be1e-701a-4bcb-a83e-38b4174f7828"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0H Kaervek's Spite; 0H Forest; 0B Swamp*2; 0B Lotus Petal",
+            "cast 0; t p1",
+            "chk reason=0:OrderCosts; pick 0; settle; chk hand 0=0; chk zone 2=G0; chk zone 4=G0",
+        ),
+        (
             // CR 611.2b: the stolen Sol Ring goes home once the Thief is sacrificed.
             &ring[..],
             "any; 0H Master Thief; 0H Rampaging Ceratops; 0B Lotus Ring; 0B Lotus Petal*7; 1B Sol Ring",

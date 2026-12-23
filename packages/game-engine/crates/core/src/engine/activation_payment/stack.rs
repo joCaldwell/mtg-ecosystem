@@ -478,7 +478,7 @@ fn undrawn(
             && cost.random
             && picked.len() < cost.locked_count()? as usize
         {
-            let pool = chosen_cost::random_pool(txn, entry, &terms, &binding.selected, index)?;
+            let pool = chosen_cost::left_for(txn, entry, &terms, &binding.selected, index)?;
             let count = Quantity::from(i64::from(cost.locked_count()?));
             return Ok(Some((index, pool, count)));
         }
@@ -542,8 +542,11 @@ fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> 
     else {
         return Ok(());
     };
+    // CR 601.2h, 800.4a: "all" is what is there now.
+    let mut binding = selection.binding.clone();
+    chosen_cost::take_all(txn, txn.top()?, &mut binding.selected)?;
     let orders = txn
-        .stack_payment(cast, &selection.binding)
+        .stack_payment(cast, &binding)
         .ok()
         .flatten()
         .map_or_else(Vec::new, |payment| payment.orders(txn));
@@ -558,7 +561,9 @@ fn revalidate_payment_order_departure(txn: &mut RulesTxn) -> Result<(), String> 
         return txn.reverse_cast(cast, "departure made costs unpayable", undo);
     }
     let mut selection = selection.clone();
-    if refresh_order(&orders, &mut selection.order) {
+    let retaken = binding != selection.binding;
+    selection.binding = binding;
+    if refresh_order(&orders, &mut selection.order) || retaken {
         let rules = txn.rules_mut();
         rules.pending = None;
         rules.frame = Frame::Payment {
