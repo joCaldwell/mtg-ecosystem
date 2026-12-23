@@ -263,10 +263,16 @@ export function useLiveBar({
   const turnWord = view.turn.extra ? 'extra turn' : 'turn', nthCombat = inCombat && combats > 1 ? `${nth(combats)} combat` : null;
   const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? `Seat ${view.turn_owner + 1}`, "'s "];
   const ownerLabel = view.setup ? { name: '', turn: 'Opening hands', title: 'Opening hands' }
-    : { name: whose, turn: own + (nthCombat ?? turnWord), title: whose + own + turnWord + (nthCombat ? `, ${nthCombat}` : '') };
+    : { name: whose, turn: own + (nthCombat ?? turnWord), title: whose + own + turnWord + (nthCombat ? `, ${nthCombat}` : '')
+      // The bar has no Untap step to strike through.
+      + (view.turn.without?.includes('untap') ? ', untap skipped' : '') };
   // Core lists the coming turns only when they don't just go around the table.
-  const coming = (view.turn.coming ?? []).map((t) => ({ name: t.player === view.viewer ? 'You' : seatName(t.player), extra: t.extra }));
-  const next = coming[0] ? { name: coming[0].name, title: `Coming turns: ${coming.map((t) => (t.extra ? `${t.name} (extra)` : t.name)).join(', ')}` } : null;
+  const coming = (view.turn.coming ?? []).map((t) => ({ ...t, name: t.player === view.viewer ? 'You' : seatName(t.player) }));
+  // The seat after this one needs no word: only an extra turn, or a seat passed over, does.
+  const live = view.live_turn_order, following = live.find((player) => player > view.turn_owner) ?? live[0];
+  const next = coming[0] && (coming[0].extra || coming[0].player !== following) ? {
+    name: coming[0].name, title: `Coming turns: ${coming.map((t) => (t.extra ? `${t.name} (extra)` : t.name)).join(', ')}`,
+  } : null;
   const toCome = new Set(later.map((p) => p.phase));
   // The Combat step names the combat that is on, else the next to come, else the last.
   const combatNumber = !inCombat && toCome.has('combat') ? combats + 1 : combats;

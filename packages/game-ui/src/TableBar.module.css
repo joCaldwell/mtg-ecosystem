@@ -140,7 +140,7 @@
 }
 .substeps .step { height: calc(var(--game-step-height) - 4px); padding-inline: 7px; }
 .step[data-passed] { color: var(--game-muted); }
-.step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .3); }
+.step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .55); }
 .step:hover:not([aria-current]) { background: rgb(255 255 255 / .05); color: var(--game-soft); }
 .step[aria-current], .stepNow {
   background: var(--game-step-tile);
