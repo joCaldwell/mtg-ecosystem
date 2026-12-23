@@ -3,8 +3,9 @@
 //! CR 106.6, 601.2g-h, 605.3a, 609.4b.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
-    CostPart, ManaFrom, ManaPool, ObjectHandle, PayAnswer, RestrictedSpend, Staging,
-    VisibleRestrictedMana, shape::spend_answer,
+    Answer, Candidate, CostPart, Decision, ManaFrom, ManaPool, ObjectHandle, PayAnswer,
+    RestrictedSpend, Staging, Viewer, VisibleRestrictedMana, pay_staged::NamedColor,
+    shape::spend_answer,
 };
 use mtg_contracts::mana_spend::{Kept, PAYMENT_ORDER, spend_keeping};
 use mtg_contracts::{Color, ManaCost, Quantity};
@@ -34,8 +35,8 @@ pub(crate) struct Lot {
     /// This payment may spend it (CR 106.6).
     pub spendable: bool,
     pub color: Color,
-    /// The seat is asked for its color as it is made (CR 605.4a); `color` is
-    /// {C}, as it is counted only for generic mana.
+    /// The seat is asked for its color as it is made (CR 605.4a), and any it
+    /// may name pays as well as `color`.
     pub asked: bool,
     pub amount: Quantity,
     pub pick: Option<For>,
@@ -349,6 +350,8 @@ pub struct ManaRun {
     activated: usize,
     /// How the preview's run paid each source's own cost.
     owns: OwnCosts,
+    /// The answers to the color questions that need no asking.
+    named: Vec<NamedColor>,
 }
 
 /// How a run pays its sources' own costs.
@@ -369,6 +372,7 @@ impl ManaRun {
             reserve,
             planned,
             owns: staging.own_costs(),
+            named: staging.named_colors(),
             ..Self::unpicked(None)
         }
     }
@@ -383,6 +387,7 @@ impl ManaRun {
             waiting: vec![],
             activated: 0,
             owns: OwnCosts::default(),
+            named: vec![],
         }
     }
 
@@ -390,6 +395,21 @@ impl ManaRun {
     pub fn activated(&mut self, source: &ObjectHandle) {
         self.waiting.push(source.clone());
         self.activated += 1;
+    }
+
+    /// CR 605.4a: the answer when `by` asks for a color as the source just
+    /// activated is tapped; none when that is for the seat.
+    pub fn name(&mut self, by: Option<&ObjectHandle>, asked: &Decision<Viewer>) -> Option<Answer> {
+        let source = self.waiting.last()?;
+        let (at, pick) = self.named.iter().enumerate().find_map(|(at, named)| {
+            let color = Candidate::Color { color: named.color };
+            let pick = asked.index(&color)?;
+            (named.source == *source && Some(&named.by) == by).then_some((at, pick))
+        })?;
+        self.named.remove(at);
+        Some(Answer::Pick {
+            picks: vec![vec![pick]],
+        })
     }
 
     /// A decision is open for the payment itself, or for `source`'s own

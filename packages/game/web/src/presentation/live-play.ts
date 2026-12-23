@@ -444,6 +444,7 @@ function buildEffects({ view, byHandle, printed, images, name }: {
   const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
+    twoFaced: (handle) => { const object = byHandle.get(handle); return object?.faces && object.token?.name || null; },
     zone: (handle) => byHandle.get(handle)?.zone.zone ?? null,
     hidden: (handle) => { const object = byHandle.get(handle); return !object || object.face_down === true || !object.oracle_id; },
     qualities: (handle) => {

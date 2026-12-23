@@ -18,7 +18,7 @@
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `refuse <pairs>`, `dmg_dist <c>=<N>,...`,
 //!             `settle`, `settle_stack`, `settle_order`, `next_turn`, `concede <s>`, `restore`, `recover`,
-//!             `chk <expectation>`
+//!             `leaves` (try each player leaving now: play goes on and can be saved), `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
 //!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
@@ -1055,6 +1055,16 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "concede" => {
             g.concede(PlayerId(parse_u8(rest))).unwrap();
+        }
+        "leaves" => {
+            for player in g.live_players() {
+                let mut left = g.fork();
+                left.concede(player).unwrap();
+                if let Advance::Fault(reason) = left.advance(Budget::unlimited()) {
+                    panic!("{player:?} leaves: {reason}");
+                }
+                assert_restorable(&left);
+            }
         }
         "restore" => assert_restorable(g),
         "recover" => g.checked_recoverable(),

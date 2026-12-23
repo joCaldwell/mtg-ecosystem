@@ -1816,7 +1816,9 @@ impl Strategy<'_> {
         })
     }
     pub(super) fn definition_ready(&self, v: &PermittedView, d: &Definition) -> bool {
-        d.spell.as_ref().is_none_or(|p| self.program_ready(v, d, p))
+        // The worth of a whole hand or board given up isn't weighed here.
+        !d.required_objects().any(ChosenObjectCost::takes_all)
+            && d.spell.as_ref().is_none_or(|p| self.program_ready(v, d, p))
     }
 
     fn reactive_ready(&self, v: &PermittedView, d: &Definition, p: &SpellProgram) -> bool {

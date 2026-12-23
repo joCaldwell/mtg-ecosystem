@@ -92,13 +92,14 @@ fn source_index(d: &Decision<Viewer>, src: &ObjectHandle) -> Option<u32> {
 }
 
 /// CR 107.4e, 605.3a: activates one planned source, announces its hybrid
-/// symbols as planned, then pays its own mana cost as automatic payments do.
+/// symbols as planned, names its colors, then pays its own mana cost as
+/// automatic payments do. Whether a color was left to the seat comes last.
 fn activate(
     g: &mut Game,
     view: &Observation,
     step: &PlannedMana,
     run: &mut mtg_core::ManaRun,
-) -> Observation {
+) -> (Observation, bool) {
     run.activated(&step.source);
     let d = view.decision.as_ref().unwrap();
     let mut next = Answer::Pay {
@@ -109,10 +110,13 @@ fn activate(
         },
     };
     let mut view = view.clone();
+    let mut asked = false;
     loop {
         answer(g, &view, next);
         view = read(g, 0);
-        let Some(d) = &view.decision else { return view };
+        let Some(d) = &view.decision else {
+            return (view, asked);
+        };
         if let Reason::ManaCostChoices = d.reason {
             let planned = mtg_contracts::HybridOutcome::of(step.hybrid.clone());
             let pick = d.candidates.iter().position(|c| {
@@ -122,14 +126,16 @@ fn activate(
             next = Answer::Pick { picks };
             continue;
         }
-        if let Reason::ManaColor { .. } = d.reason {
-            next = Answer::Pick {
+        if let Reason::ManaColor { source, .. } = &d.reason {
+            let named = run.name(source.as_ref(), d);
+            asked |= named.is_none();
+            next = named.unwrap_or_else(|| Answer::Pick {
                 picks: vec![vec![0]],
-            };
+            });
             continue;
         }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
-            return view;
+            return (view, asked);
         };
         let pay = match &d.reason {
             Reason::Mana { source: Some(_) } => Finish {
@@ -141,7 +147,7 @@ fn activate(
                 run.reached(source.as_ref());
                 run.spend(source.as_ref(), cost, pool).expect("source paid")
             }
-            _ => return view,
+            _ => return (view, asked),
         };
         next = Answer::Pay { pay };
     }
@@ -171,7 +177,7 @@ fn payment_advice_plans_spells_abilities_and_resolution_payments() {
     let plan: Vec<_> = activations.into_iter().map(Into::into).collect();
     let mut run = mana_run(&g, &view, &plan, &taps);
     for step in &plan {
-        view = activate(&mut g, &view, step, &mut run);
+        (view, _) = activate(&mut g, &view, step, &mut run);
     }
     for expect_finish in [true, false] {
         let Some(PaymentAdvice::Answer {
@@ -701,6 +707,16 @@ fn payment_advice_pays_what_it_names() {
             "chk reason=0:ChosenObjectCost; chk tap 1=n; pickc 1",
         ),
         (
+            // CR 601.2g-h: what makes the mana is then sacrificed with the rest.
+            &[
+                record!("7d69be1e-701a-4bcb-a83e-38b4174f7828"),
+                record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+            ][..],
+            "any; 0H Kaervek's Spite; 0H Forest; 0B Swamp*2; 0B Lotus Petal",
+            "cast 0; t p1",
+            "chk reason=0:OrderCosts; pick 0; req; chk hand 0=0; chk zone 2=G0; chk zone 4=G0",
+        ),
+        (
             // CR 611.2b: the stolen Sol Ring goes home once the Thief is sacrificed.
             &ring[..],
             "any; 0H Master Thief; 0H Rampaging Ceratops; 0B Lotus Ring; 0B Lotus Petal*7; 1B Sol Ring",
@@ -819,7 +835,7 @@ fn payment_advice_pays_what_it_names() {
                         view = read(&mut g, 0);
                     }
                     for step in &plan {
-                        view = activate(&mut g, &view, step, &mut run);
+                        (view, _) = activate(&mut g, &view, step, &mut run);
                     }
                 }
                 PaymentAdvice::Answer { answer: next, .. } => {
@@ -873,25 +889,131 @@ fn payment_advice_pays_what_it_names() {
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
     }
-    // CR 107.4b: the land that asks and one more make {2}{G}, but no {C}.
-    for (spell, fill) in [("Cultivate", Some(2)), ("Matter Reshaper", None)] {
-        let board = "0B Forest*2; 0B Mountain; libs Forest*6";
-        let mut g = setup(
-            &asked,
-            &format!("any; 0H Fertile Ground; 0H {spell}; {board}"),
-        );
-        exec(&mut g, grow);
-        let view = read(&mut g, 0);
+    // CR 107.4b, 605.4a: the lands tapped where a tap asks for a color, and
+    // whether the seat is asked.
+    let mut enchanted = asked.to_vec();
+    enchanted.extend([flare, record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2")]);
+    let flared = [
+        flare,
+        record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a"),
+        asked[2],
+        record!("00ef1c55-dea1-4564-bd57-66de86cba4df"),
+        record!(witness_only "0cd28580-d718-4d0b-96e3-a836c2911c27"),
+    ];
+    for (cards, board, steps, tapped) in [
+        // Any color pays the generic mana that the Mountain leaves.
+        (
+            &enchanted[..],
+            "0H Mana Flare; 0B Forest*2; 0B Mountain",
+            grow,
+            Some((&[2, 4][..], false)),
+        ),
+        // Only red pays.
+        (
+            &enchanted[..],
+            "0H Mana Flare; 0B Forest*2",
+            grow,
+            Some((&[2, 3], false)),
+        ),
+        // The spell counts the colors spent, so each is the seat's to name.
+        (
+            &enchanted[..],
+            "0H Painful Truths; 0B Forest*2; 0B Swamp",
+            grow,
+            Some((&[2, 4], true)),
+        ),
+        // One mana stays, in the color the seat names.
+        (
+            &enchanted[..],
+            "0H Llanowar Elves; 0B Forest; 0B Island",
+            grow,
+            Some((&[2], true)),
+        ),
+        // No color is {C}.
+        (
+            &enchanted[..],
+            "0H Matter Reshaper; 0B Forest*2; 0B Mountain",
+            grow,
+            None,
+        ),
+        // Mana Flare gives {G} or {U} for the Chamber's {G}{U}.
+        (
+            &flared[..],
+            "0H Cultivate; 0B Simic Growth Chamber; 0B Forest; 1B Mana Flare",
+            "cast 0",
+            Some((&[1], false)),
+        ),
+        // Both lands could give the third {G}, but only one the second {W}.
+        (
+            &flared[..],
+            "0H Titanic Ultimatum; 0B Selesnya Sanctuary; 0B Simic Growth Chamber; 0B Mountain; 1B Mana Flare",
+            "cast 0",
+            Some((&[1, 2, 3], false)),
+        ),
+    ] {
+        let aura = if steps == grow {
+            "0H Fertile Ground; "
+        } else {
+            ""
+        };
+        let mut g = setup(cards, &format!("any; {aura}{board}; libs Forest*6"));
+        exec(&mut g, steps);
+        let mut view = read(&mut g, 0);
         let plan = advice(&g, &view).map(|advice| match advice {
             PaymentAdvice::Plan { activations, .. } => activations,
-            PaymentAdvice::Answer { .. } => panic!("{spell}"),
+            PaymentAdvice::Answer { .. } => panic!("{board}"),
         });
-        let plan = plan.map(|plan| plan.into_iter().map(Into::into).collect::<Vec<_>>());
-        let fills = plan.map(|plan| staged(&g, &view, &[], &plan, &[]).fill);
-        let asks = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
-        assert!(fills.iter().flatten().any(|s| s.source == asks) == fill.is_some());
-        assert_eq!(fills.map(|fill| fill.len()), fill, "{spell}");
+        let plan: Option<Vec<PlannedMana>> =
+            plan.map(|plan| plan.into_iter().map(Into::into).collect());
+        assert_eq!(plan.is_some(), tapped.is_some(), "{board}");
+        let (Some(plan), Some((lands, asks))) = (plan, tapped) else {
+            continue;
+        };
+        let mut lands: Vec<_> = (lands.iter())
+            .map(|n| g.handle_for(PlayerId(0), g.obj(*n)).unwrap())
+            .collect();
+        let mut sources: Vec<_> = plan.iter().map(|step| step.source.clone()).collect();
+        lands.sort();
+        sources.sort();
+        assert_eq!(sources, lands, "{board}");
+        assert_eq!(staged(&g, &view, &[], &plan, &[]).fill.len(), lands.len());
+        let (mut run, mut asked) = (mana_run(&g, &view, &plan, &[]), false);
+        for step in &plan {
+            let seat;
+            (view, seat) = activate(&mut g, &view, step, &mut run);
+            asked |= seat;
+        }
+        assert_eq!(asked, asks, "{board}");
+        assert!(
+            matches!(advice(&g, &view), Some(PaymentAdvice::Answer { .. })),
+            "{board}"
+        );
     }
+    // Picked by hand for generic mana, the land that asks makes the red too.
+    let board = "any; 0H Fertile Ground; 0H Mana Flare; 0B Forest*2; libs Forest*6";
+    let mut g = setup(&enchanted, board);
+    exec(&mut g, grow);
+    let view = read(&mut g, 0);
+    let mut pick = step(g.handle_for(PlayerId(0), g.obj(2)).unwrap(), 0, Some(0));
+    pick.pays = Some(mtg_core::CostPart::Generic);
+    let made = surely_made(&g.prepared.catalog, &view);
+    let (d, picks) = (view.decision.as_ref().unwrap(), [pick]);
+    let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
+    let Some(PaymentAdvice::Plan { activations, .. }) =
+        advice_around(&g.prepared.catalog, &view, &staging)
+    else {
+        panic!("expected plan")
+    };
+    let rest: Vec<_> = activations.into_iter().map(Into::into).collect();
+    assert_eq!(rest.len(), 1);
+    assert!(
+        staging
+            .judge(&rest, &[])
+            .unwrap()
+            .projected
+            .unwrap()
+            .covered
+    );
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
     let mut g = setup(&chosen_tap, board);
@@ -1453,7 +1575,7 @@ fn the_picked_restricted_mana_pays() {
     assert!(matches!(&paid.left[..], [left] if left.from == ziggurat));
     let mut run = mtg_core::ManaRun::new(&staging);
     for step in &plan {
-        view = activate(&mut g, &view, step, &mut run);
+        (view, _) = activate(&mut g, &view, step, &mut run);
     }
     let undo_on_failure = true;
     let pay = Finish { undo_on_failure };

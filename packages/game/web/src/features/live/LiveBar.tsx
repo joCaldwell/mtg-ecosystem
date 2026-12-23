@@ -23,7 +23,7 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
  * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. `report` is there for a game that can be reported, over or not. */
 export interface LiveBack {
-  readonly recap?: () => void;
+  readonly recap?: (winner: number | undefined) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
   readonly label: string;
   readonly href?: string | undefined;
@@ -483,12 +483,18 @@ function StopTrack({ own, stops, onChange, options }: {
         };
       }) });
     }
+    items.push({ kind: 'text', id: 'others-combat', label: 'Others’ combat stops need an attack',
+      ...(stops.attacked ? { sub: 'Blocks and damage stop only if you’re attacked' } : {}) });
   } else {
-    for (const side of SIDES) items.push({
-      kind: 'switch', id: side, stays: true, checked: stops[side].includes(key),
-      label: <span className={styles.sideLabel}>{stopDots(side)}{side === 'own' ? 'Your turns' : 'Other players’ turns'}</span>,
-      onToggle: () => onChange(toggleStop(stops, side, key)),
-    });
+    for (const side of SIDES) {
+      const condition = stopConditionOf(side, key, stops);
+      items.push({
+        kind: 'switch', id: side, stays: true, checked: stops[side].includes(key),
+        label: <span className={styles.sideLabel}>{stopDots(side)}{side === 'own' ? 'Your turns' : 'Other players’ turns'}</span>,
+        ...(condition ? { sub: CONDITION_LABELS[condition] } : {}),
+        onToggle: () => onChange(toggleStop(stops, side, key)),
+      });
+    }
   }
   if (!COMBAT_STEPS.some(s => stops.own.includes(s)) && (grid || COMBAT_STEPS.some(s => s === key))) {
     items.push({ kind: 'text', id: 'no-attacks', label: 'No attacks on your turn', sub: 'Set a stop to declare attackers' });

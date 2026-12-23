@@ -146,10 +146,21 @@ fn required_term(term: &SpellCostTerm) -> bool {
     term.life().is_some_and(|life| match life {
         CostQuantity::Fixed(n) => *n > Quantity::zero(),
         CostQuantity::X => true,
-        CostQuantity::AnyNumber | CostQuantity::UpTo(_) => false,
+        CostQuantity::AnyNumber | CostQuantity::UpTo(_) | CostQuantity::All => false,
     }) || term
         .chosen_object()
         .is_some_and(|cost| !cost.picked_count() && cohort(cost))
+}
+
+/// CR 601.2h: a term of every cast that takes all of something, beside none
+/// that could change what there is to take.
+fn takes_all_of(term: &SpellCostTerm, beside: &[SpellCostTerm]) -> bool {
+    term.chosen_object().is_some_and(|cost| {
+        cost.valid_taking_all()
+            && !(beside.iter().filter(|other| !std::ptr::eq(*other, term)))
+                .filter_map(CostTerm::chosen_object)
+                .any(|other| other.random || cost.all_disturbed_by(other.action))
+    })
 }
 
 /// CR 601.2b, 601.2f-h: an additional cost of every cast: mana, or up to two
@@ -173,7 +184,8 @@ fn required_extra(option: &CastOption) -> bool {
             .filter(|term| term.announces_x())
             .count()
             <= 1
-        && option.terms.iter().all(required_term)
+        && (option.terms.iter())
+            .all(|term| required_term(term) || takes_all_of(term, &option.terms))
 }
 
 /// CR 118.8, 601.2b: one branch of a required choice: only mana, or one

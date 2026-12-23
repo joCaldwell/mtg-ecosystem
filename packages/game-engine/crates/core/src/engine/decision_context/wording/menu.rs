@@ -4,10 +4,12 @@
 use super::{PROMPT_LIMIT, choices, colour, counter_name, keyword_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule,
-    CombatSays, EventChange, Fixed, Lasting, Node, PlayAction, PlayerCounterKind, PlayerExpr,
-    PlayerResult, Ref, SearchSpec, SelectionZone, SetExpr, TokenPart, TokenSpec, TurnPart, Verb,
-    ZoneExpr,
+    Amount, Atom, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct, CombatObstacle,
+    CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed, InspectSource,
+    InspectVisibility, InstallableRule, KeywordAction, Lasting, LibraryPartitionDestination, Node,
+    ObjectDesignation, PlayAction, PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult,
+    Ref, ReplacedEvent, SearchSpec, SelectionZone, SetExpr, SpellCostChange, SpellRuleGift,
+    TokenPart, TokenSpec, TurnPart, ValueDomain, Verb, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -288,8 +290,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::AddPhases { .. } => "Add phases".into(),
         Verb::EndTurn {} => "End the turn".into(),
         Verb::SetDayNight { to } => match to {
-            mtg_contracts::kir::DayNight::Day => "Make it day".into(),
-            mtg_contracts::kir::DayNight::Night => "Make it night".into(),
+            DayNight::Day => "Make it day".into(),
+            DayNight::Night => "Make it night".into(),
         },
         Verb::AddTurns { player, count } => match (player.is_you(), count) {
             (true, 1) => "Take an extra turn".into(),
@@ -360,9 +362,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         .into(),
         Verb::Discard { player, .. } => player_action(player, targets, "Discard", "discards")?,
-        Verb::Sacrifice { player, .. } => {
-            player_action(player, targets, "Sacrifice", "sacrifices")?
-        }
+        Verb::Sacrifice { player, .. } => player_action(player, targets, "Sacrifice", "sacrifices")
+            .unwrap_or_else(|| "Make a player sacrifice".into()),
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
         Verb::Search { player, search } => {
@@ -453,26 +454,205 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                                 }),
                             ..
                         },
+                    says,
+                } => match says {
+                    CombatSays::Cant => "Can't attack you",
+                    CombatSays::Must { .. } => "Must attack you",
+                    _ => return None,
+                },
+                CombatRule::Declare {
+                    act: CombatAct::Attack,
+                    other: CombatOther::Any,
+                    says:
+                        CombatSays::Despite {
+                            obstacle: CombatObstacle::Defender,
+                        },
+                } => "Attack despite defender",
+                CombatRule::Declare {
+                    act: CombatAct::Block,
+                    other: CombatOther::Any,
+                    says: CombatSays::More { .. },
+                } => "Block more creatures",
+                CombatRule::Declare {
+                    act: CombatAct::Block,
+                    other:
+                        CombatOther::Creature {
+                            object: Ref::Source,
+                        },
+                    says,
+                } => match says {
+                    CombatSays::Cant => "Can't block this",
+                    CombatSays::Must { .. } => "Must block this",
+                    _ => return None,
+                },
+                CombatRule::Declare {
+                    act: CombatAct::BeBlocked,
+                    other: CombatOther::Creatures { .. },
                     says: CombatSays::Cant,
-                } => "Can't attack you",
+                } => "Can't be blocked by some creatures",
                 _ => return None,
             },
         }
         .into(),
         Verb::InstallReplacement { replacement, .. } => match replacement.change {
             EventChange::Prevent { .. } => "Prevent damage",
+            EventChange::Redirect { .. } => "Redirect damage",
+            EventChange::Nothing
+                if matches!(
+                    replacement.event,
+                    ReplacedEvent::Destroy {
+                        regeneration: true,
+                        ..
+                    }
+                ) =>
+            {
+                "Regenerate"
+            }
             _ => return None,
         }
         .into(),
-        Verb::ChangeFace { .. } => "Change face".into(),
+        Verb::ChangeFace { what } => objects("Transform", what),
         Verb::SetClassLevel { level } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
+        Verb::PartitionLibraryTop {
+            player,
+            amount,
+            destination,
+        } if player.is_you() => {
+            let action = match destination {
+                LibraryPartitionDestination::Bottom => "Scry",
+                LibraryPartitionDestination::Graveyard => "Surveil",
+            };
+            match amount.as_fixed() {
+                Some(n) => format!("{action} {n}"),
+                None => action.into(),
+            }
+        }
+        Verb::SetDesignation {
+            designation: PlayerDesignation::Monarch,
+            holder,
+        } if holder.is_you() => "Become the monarch".into(),
+        Verb::DesignateObjects { on, designation } => match (designation, on) {
+            (ObjectDesignation::Goaded, _) => objects("Goad", on),
+            (
+                ObjectDesignation::Prepared,
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+            ) => "Become prepared".into(),
+            (ObjectDesignation::Prepared, _) => objects("Prepare", on),
+            _ => return None,
+        },
+        Verb::InstallRule { rule, .. } => match rule {
+            InstallableRule::UntapSkip {
+                affects,
+                next: true,
+            } => named("Skip the next untap of", affects)
+                .unwrap_or_else(|| "Skip the next untap".into()),
+            InstallableRule::SpellRule(rule) if rule.caster.is_you() => match &rule.gives {
+                SpellRuleGift::AsThoughFlash => "Cast as though with flash",
+                SpellRuleGift::CantBeCountered => "Next spell can't be countered",
+                SpellRuleGift::Cost {
+                    change: SpellCostChange::Reduce { .. },
+                    ..
+                } => "Reduce spell costs",
+                _ => return None,
+            }
+            .into(),
+            _ => return None,
+        },
         // No short words are true of these yet.
         Verb::SetDesignation { .. }
         | Verb::GameResult { .. }
-        | Verb::DesignateObjects { .. }
-        | Verb::InstallRule { .. }
         | Verb::PartitionLibraryTop { .. } => return None,
+    })
+}
+
+/// The menu words for a first step that is no single instruction: what it
+/// shows, chooses or decides first, else what it leads to. A condition or an
+/// offer to pay has no short words that are true whichever way it goes.
+pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) -> Option<String> {
+    let inner = |node: &Node, limit| {
+        let step = offers::first_step(node);
+        match step.verb() {
+            Some(verb) => verb_words(verb, targets, limit),
+            None => compound_words(step, targets, limit),
+        }
+    };
+    Some(match node {
+        // CR 732.1: whichever it is, it becomes the other.
+        Node::If {
+            then,
+            otherwise: Some(otherwise),
+            ..
+        } if [then, otherwise]
+            .iter()
+            .all(|node| matches!(node.verb(), Some(Verb::SetDayNight { .. }))) =>
+        {
+            "Change day or night".into()
+        }
+        Node::Choose { domain, body, .. } => match domain {
+            ChoiceDomain::Value { kind } => match kind {
+                ValueDomain::Coin { .. } => "Flip a coin".into(),
+                ValueDomain::Die { .. } => "Roll a die".into(),
+                ValueDomain::CreatureType => "Choose a creature type".into(),
+                ValueDomain::BasicLandType => "Choose a basic land type".into(),
+                _ => inner(body, limit)?,
+            },
+            ChoiceDomain::Instructions { options } if options.len() == 2 => {
+                let [one, other] = [0, 1].map(|index| option_words(options, targets, index));
+                format!("{} or {}", one?, offers::uncapitalized(&other?))
+            }
+            ChoiceDomain::Objects { .. } => inner(body, limit)?,
+            _ => return None,
+        },
+        Node::Inspect {
+            viewer,
+            source,
+            visibility,
+            ..
+        } => {
+            let action = match visibility {
+                InspectVisibility::Public => "Reveal",
+                InspectVisibility::Private if viewer.is_you() => "Look at",
+                _ => return None,
+            };
+            match source {
+                InspectSource::Hand { .. } => format!("{action} a hand"),
+                InspectSource::LibraryTop {
+                    count, until: None, ..
+                } => match count {
+                    Amount::Var {
+                        of: Ref::AnnouncedX,
+                    } => format!("{action} the top X cards"),
+                    _ => match count.as_fixed().and_then(Quantity::to_u32) {
+                        Some(1) => format!("{action} the top card"),
+                        Some(n) => format!("{action} the top {n} cards"),
+                        None => format!("{action} top cards"),
+                    },
+                },
+                InspectSource::LibraryTop { .. } => format!("{action} cards from library"),
+                InspectSource::Objects { .. } => return None,
+            }
+        }
+        Node::UnlessPays { payer, node, .. } => {
+            let unless = if payer.is_you() {
+                " unless you pay"
+            } else {
+                " unless they pay"
+            };
+            inner(node, limit.saturating_sub(unless.len()))? + unless
+        }
+        Node::Perform { action, body, .. } => match action {
+            KeywordAction::Connive => "Connive".into(),
+            KeywordAction::Explore => "Explore".into(),
+            KeywordAction::Tempt => "The Ring tempts you".into(),
+            KeywordAction::ManifestDread => "Manifest dread".into(),
+            KeywordAction::Surveil | KeywordAction::Exert => inner(body, limit)?,
+        },
+        Node::Optional { chooser, node, .. } if chooser.is_you() => inner(node, limit)?,
+        Node::BindObjects { body, .. } | Node::ForEach { body, .. } => inner(body, limit)?,
+        _ => return None,
     })
 }
 

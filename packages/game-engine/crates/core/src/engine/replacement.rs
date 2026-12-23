@@ -1646,7 +1646,7 @@ fn suspend_for_replacement_order(
     txn: &mut RulesTxn,
     request: OrderRequest,
 ) -> Result<(), RuleError> {
-    if txn.departs_next().is_some() {
+    if txn.departs_next()?.is_some() {
         return Err("replacement order during a departure".into());
     }
     let mut order = match &txn.state.rules.frame {

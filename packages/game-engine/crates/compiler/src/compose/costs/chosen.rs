@@ -9,6 +9,9 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         ast::Cost::Sacrifice(_) => unsupported("cost", "unsupported complete sacrifice filter"),
         _ => unsupported("compose.cost", "unsupported complete chosen-object cost"),
     };
+    if let Some(cost) = takes_all(cost)? {
+        return Ok(cost);
+    }
     let (mut action, what) = match cost {
         ast::Cost::Discard(discard) => match &*discard.what {
             ast::CostDiscardWhat::ObjectRef(what) => (Discard, &**what),
@@ -101,6 +104,40 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         count,
         another,
     })
+}
+
+/// CR 118.3, 601.2h, 701.9a, 701.21a: "Discard your hand" and "sacrifice all
+/// [quality] you control": every such card or permanent, chosen by nobody.
+fn takes_all(cost: &ast::Cost) -> Result<Option<ChosenObjectCost>, Failure> {
+    let (action, filter) = match cost {
+        ast::Cost::Discard(discard)
+            if discard.random.is_none() && matches!(*discard.what, ast::CostDiscardWhat::Hand) =>
+        {
+            (Discard, Pred::default())
+        }
+        ast::Cost::Sacrifice(sacrifice) => {
+            let ast::ObjectRef::All(all) = &*sacrifice.what else {
+                return Ok(None);
+            };
+            let mut filter = (*all.filter).clone();
+            if filter.control.take() != Some(ast::ObjectFilterControl::You) {
+                return Ok(None);
+            }
+            (
+                Sacrifice,
+                crate::operands::lower_cost_permanent_filter(&filter)?,
+            )
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(ChosenObjectCost {
+        random: false,
+        minimum_power: None,
+        action,
+        filter,
+        count: CostQuantity::All,
+        another: false,
+    }))
 }
 
 /// CR 602.2b, 701.26a: "Tap any number of other untapped creatures you

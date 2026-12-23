@@ -501,9 +501,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuAt={menuAt} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={ended && back?.recap ?
+      <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={ended && beat.resultReady && back?.recap ?
         <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>}
-          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={back.recap}>View recap</TableAction></>} /> : band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
+          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} /> : band} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} turn={view.turn.number}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
         stage={stage.buildStage(stackDecision.stage)}

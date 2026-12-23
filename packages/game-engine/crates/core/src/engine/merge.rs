@@ -127,7 +127,7 @@ fn is_rowless(txn: &RulesTxn, id: ObjectId) -> bool {
 }
 
 /// The spell `frame` resolves and the creature it merges with; none once
-/// that creature has left (CR 608.2b).
+/// either has left (CR 608.2b, 800.4a).
 pub(super) fn merging(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -143,11 +143,10 @@ pub(super) fn merging(
     let [host] = entry.targets[..] else {
         return Err("a merging spell has one target".into());
     };
-    let spell = txn.current(entry.source_id()?)?.id;
-    Ok(txn
-        .current(host)
-        .is_ok_and(Object::present_on_battlefield)
-        .then_some((spell, host)))
+    let spell = entry.source_id()?;
+    Ok((txn.current(spell).is_ok()
+        && (txn.current(host)).is_ok_and(Object::present_on_battlefield))
+    .then_some((spell, host)))
 }
 
 /// CR 702.140c: its controller chooses where the spell merges.

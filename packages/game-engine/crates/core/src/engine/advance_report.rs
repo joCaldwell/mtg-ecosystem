@@ -115,7 +115,7 @@ impl StepInputCapture {
         Self {
             decision,
             concessions,
-            cause: if game.departs_next().is_some() {
+            cause: if matches!(game.departs_next(), Ok(Some(_))) {
                 InputProcessingCause::DepartureStep
             } else {
                 InputProcessingCause::RulesStep
