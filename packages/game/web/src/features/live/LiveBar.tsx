@@ -171,8 +171,9 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
-  /** Whose turn it is, as the bar says it, such as "Your turn". */
-  readonly owner: string;
+  /** Whose turn it is, as the bar says it, such as "Seat 3" and "'s extra turn":
+   * a long name shortens, the words after it never do. */
+  readonly owner: { readonly name: string; readonly turn: string };
   /** Who takes the next turn, when the turns don't just go around the table;
    * `title` lists every coming turn. */
   readonly next?: { readonly name: string; readonly title: string } | null | undefined;
@@ -370,8 +371,9 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
           </TableBarChip>}
           {chip}
         </span>
-        <TableBarLabel><span className={styles.turn} title={owner}>
-          <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span><small>{owner}</small>
+        <TableBarLabel><span className={styles.turn} title={owner.name + owner.turn}>
+          <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span>
+          <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
         </span></TableBarLabel>
       </>}
       center={<TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />}
