@@ -134,6 +134,40 @@ fn player_side(who: &ast::PlayerRef) -> Side {
 }
 
 impl Walker<'_> {
+    /// CR 603.2, 608.2c: the event's object besides the attached permanent
+    /// it is about, when `path` prints "the other creature" of the two.
+    pub(super) fn host_opponent(&self, path: &str) -> Option<EventObjectRole> {
+        let Some(ast::ObjectRef::That(that)) = self.paths.object(path) else {
+            return None;
+        };
+        if that.filter.other != Some(true)
+            || that.plural.is_some()
+            || self.kind != "triggered"
+            || !path.starts_with("/effects/")
+        {
+            return None;
+        }
+        let hosted = |at: &str| matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_)));
+        let subjects = match self.paths.trigger("/trigger")? {
+            ast::Trigger::AnyOf(any) => (0..any.events.len())
+                .map(|at| format!("/trigger/events/{at}/what"))
+                .collect(),
+            _ => vec!["/trigger/what".to_owned()],
+        };
+        if !subjects.iter().all(|at| hosted(at)) {
+            return None;
+        }
+        let mut roles: Vec<_> = (self.event_objects.iter())
+            .filter(|(at, _)| !hosted(at))
+            .map(|(_, role)| *role)
+            .collect();
+        roles.dedup();
+        match roles.as_slice() {
+            [role] => Some(*role),
+            _ => None,
+        }
+    }
+
     /// The object the "other" printed in `parent` (at `path`) excludes.
     pub(super) fn excluded(&self, parent: &str, path: &str) -> Proof<ResolvedRef> {
         if let Some(ast::ObjectRef::AnyTarget(_)) = self.paths.object(parent) {

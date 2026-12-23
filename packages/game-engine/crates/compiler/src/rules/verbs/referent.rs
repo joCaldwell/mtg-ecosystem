@@ -367,7 +367,10 @@ pub(super) fn inspected(object: &ast::ObjectRef) -> Option<SetExpr> {
 pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr)> {
     if !matches!(
         object,
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+        ast::ObjectRef::It(_)
+            | ast::ObjectRef::That(_)
+            | ast::ObjectRef::Them(_)
+            | ast::ObjectRef::Related(_)
     ) {
         return None;
     }

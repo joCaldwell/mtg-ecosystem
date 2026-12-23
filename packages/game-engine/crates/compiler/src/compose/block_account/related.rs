@@ -124,11 +124,18 @@ impl Walker<'_> {
                 && related.number == ast::ObjectRefCopyResultNumber::Plural
                 && !described(&related.filter) =>
             {
-                let reveal = self.library_reveal(path)?;
-                self.refer(
-                    path.to_owned(),
-                    step_result(reveal, StepResultRole::Objects),
-                );
+                // Or those the one reveal picked from among looked-at cards.
+                let picked = match self.reveals(path).as_slice() {
+                    [(at, _)] => Some(format!("{at}/what")).filter(|what| {
+                        (self.refined.iter()).any(|pool| self.picks(pool).contains(&what.as_str()))
+                    }),
+                    _ => None,
+                };
+                let revealed = match picked {
+                    Some(what) => step_result(what, StepResultRole::Selection),
+                    None => step_result(self.library_reveal(path)?, StepResultRole::Objects),
+                };
+                self.refer(path.to_owned(), revealed);
             }
             // CR 406.2, 608.2c: "the cards exiled this way", "the milled
             // card" and "the card returned this way" are the objects of the

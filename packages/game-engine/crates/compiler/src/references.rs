@@ -392,7 +392,16 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
 
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
-    lookup(Node::Object(node))
+    let resolved = lookup(Node::Object(node))?;
+    // "The other creature" of an event is the one its "other" leaves.
+    if let ast::ObjectRef::That(that) = node
+        && that.filter.other == Some(true)
+        && matches!(&resolved.entry, RefEntry::Ref(row)
+            if matches!(row.r#ref.as_ref(), ResolvedRef::EventObject(_)))
+    {
+        other(&that.filter);
+    }
+    Some(resolved)
 }
 
 /// CR 608.2c: the earlier step whose result the account names by this node.

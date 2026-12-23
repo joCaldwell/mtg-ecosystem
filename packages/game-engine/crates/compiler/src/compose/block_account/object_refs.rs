@@ -188,6 +188,11 @@ impl Walker<'_> {
             ) if let Some((choice, role)) = object_choice::choice_read(self.paths, path) => {
                 self.refer(path.to_owned(), step_result(choice, role));
             }
+            // CR 603.2: "whenever enchanted creature blocks a creature, ...
+            // the other creature".
+            Reference::Object(ObjectRef::That(_)) if let Some(role) = self.host_opponent(path) => {
+                self.refer(path.to_owned(), event_object(role));
+            }
             Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_))
             | Reference::EntryObject => {
                 let (it, one, description) = match reference {

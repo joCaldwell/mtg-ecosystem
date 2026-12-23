@@ -211,12 +211,49 @@ fn revealed_group(
     let ast::ObjectRef::All(all) = what else {
         return Ok(None);
     };
-    let Some(pool) = prefix_pool(what, false)? else {
+    // "All [X] cards from among them" names the pool in its filter.
+    let named = all.filter.from_among.as_deref().unwrap_or(what);
+    let Some(pool) = prefix_pool(named, false)? else {
         return Ok(None);
     };
     let mut filter = (*all.filter).clone();
-    filter.relation = None;
+    if filter.from_among.take().is_none() {
+        filter.relation = None;
+    }
     Ok(Some((pool, picked_filter(cx, &filter)?)))
+}
+
+/// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
+/// them": the filter of each slot, which a different card fills or none
+/// does. `None` for any other object.
+fn slots(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<(u32, Vec<kir::Pred>)>, Failure> {
+    let ast::ObjectRef::CardExtractionGroup(group) = what else {
+        return Ok(None);
+    };
+    let Some(ast::ObjectRefCardExtractionGroupSource::Pool(source)) = group.source.as_deref()
+    else {
+        return Ok(None);
+    };
+    let Some(pool) = prefix_pool(&source.pool, false)? else {
+        return Ok(None);
+    };
+    if group.combine != ast::ObjectRefCardExtractionGroupCombine::AnyNonempty {
+        return Err(reject("selection"));
+    }
+    let slots = (group.members.iter())
+        .map(|slot| match slot {
+            ast::CardExtractionSlot {
+                filter,
+                count,
+                up_to: None,
+                group_constraints: None,
+            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
+                picked_filter(cx, filter)
+            }
+            _ => Err(reject("selection")),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some((pool, slots)))
 }
 
 /// The pick among `pool` whose cards go `to` a destination, or, with none,
@@ -289,6 +326,27 @@ fn lower_at(
                 reads_only(s, &["what", "to", "order", "tapped", "controller"])?;
                 let to = destination(cx, movement)?;
                 let left = except(pool, &crate::references::prefix_picks())?;
+                // A card that may stay behind is not one of the rest, so
+                // they are chosen, every one of them.
+                if !leaves_library(&to)
+                    && let Some(all) = crate::references::prefix_count(pool)
+                {
+                    let chosen = cx.vars.bind().hold();
+                    let every = Selection {
+                        pool,
+                        filter,
+                        minimum: all,
+                        maximum: all,
+                        except: left,
+                    };
+                    return Ok(Some(vec![
+                        choose(cx, chosen, every, Some(&to)),
+                        cx.act(Verb::Move {
+                            what: revealed(chosen),
+                            to,
+                        }),
+                    ]));
+                }
                 crate::references::picked_from_prefix(pick(pool, None, Some(&to)));
                 return Ok(Some(vec![cx.act(Verb::Move {
                     what: SetExpr::Revealed {
@@ -298,6 +356,33 @@ fn lower_at(
                     },
                     to,
                 })]));
+            }
+            if movement.optional.is_some()
+                && let Some((pool, slots)) = slots(cx, &movement.what)?
+            {
+                reads_only(s, &["what", "to", "optional"])?;
+                let to = destination(cx, movement)?;
+                // Each pick leaves out only the one before it.
+                if !leaves_library(&to) {
+                    return Err(reject("selection"));
+                }
+                let mut instructions = vec![];
+                for filter in slots {
+                    let chosen = cx.vars.bind().hold();
+                    let selection = Selection {
+                        pool,
+                        filter,
+                        minimum: 0,
+                        maximum: 1,
+                        except: except(pool, &crate::references::prefix_picks())?,
+                    };
+                    instructions.push(choose(cx, chosen, selection, Some(&to)));
+                    instructions.push(cx.act(Verb::Move {
+                        what: revealed(chosen),
+                        to: to.clone(),
+                    }));
+                }
+                return Ok(Some(instructions));
             }
             let Some(selection) =
                 selection(cx, &movement.what, movement.optional.is_some(), false)?
@@ -322,6 +407,16 @@ fn lower_at(
         // CR 406.3: "exile one of them" exiles the chosen cards face up
         // unless it says face down.
         ast::Effect::Exile(exile) => {
+            if let Some((what, owner)) = rest(&exile.what)? {
+                reads_only(s, &["what"])?;
+                if !owner.is_you() {
+                    return Err(reject("library_owner"));
+                }
+                return Ok(Some(vec![cx.act(Verb::Move {
+                    what,
+                    to: Destination::exile(),
+                })]));
+            }
             let face_down = exile.face_down.is_some();
             let Some(selection) = selection(cx, &exile.what, exile.optional.is_some(), face_down)?
             else {

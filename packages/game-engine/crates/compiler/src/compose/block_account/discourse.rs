@@ -1053,6 +1053,15 @@ impl Walker<'_> {
             {
                 return Ok(false);
             }
+            // CR 608.2c, 701.20a: "reveal up to two creature cards from
+            // among them and put them into your hand": those just revealed.
+            if !pool(anaphor)
+                && let Some(before) = path.strip_suffix("/what").and_then(previous_step)
+                && matches!(self.paths.effect(&before), Some(ast::Effect::Reveal(_)))
+                && (self.picks(at).iter()).any(|pick| pick.strip_suffix("/what") == Some(&before))
+            {
+                return Ok(false);
+            }
             // CR 608.2c-d: a later pick is drawn from the same cards.
             if picks_again(anaphor) && self.library_pool(at) {
                 return Ok(true);
@@ -1082,7 +1091,7 @@ impl Walker<'_> {
 
     /// CR 608.2c-d: the objects picked so far from the instruction at
     /// `pool`, read from the references that name it as their pool.
-    fn picks(&self, pool: &str) -> Vec<&str> {
+    pub(super) fn picks(&self, pool: &str) -> Vec<&str> {
         self.out
             .iter()
             .filter_map(|entry| match entry {
@@ -1092,6 +1101,7 @@ impl Walker<'_> {
                 {
                     let path = entry_path(entry);
                     path.strip_suffix("/filter/fromAmong")
+                        .or_else(|| path.strip_suffix("/source/pool"))
                         .or_else(|| path.strip_suffix("/pool"))
                         .or_else(|| {
                             matches!(self.paths.object(path), Some(ast::ObjectRef::All(_)))
@@ -2141,6 +2151,13 @@ impl Walker<'_> {
     }
 
     fn proved_other(&mut self, parent: &str, path: &str) -> Proof<()> {
+        if let Some(object) = parent.strip_suffix("/filter")
+            && self.host_opponent(object).is_some()
+        {
+            let host = ResolvedRef::AttachedTo(Box::new(ResolvedRefAttachedTo {}));
+            self.refer(path.to_owned(), host);
+            return Ok(());
+        }
         if parent.ends_with("/forEach")
             && matches!(
                 self.paths.trigger("/trigger"),

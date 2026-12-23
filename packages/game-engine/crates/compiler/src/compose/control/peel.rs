@@ -532,6 +532,10 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
     let pool = match what.as_ref() {
         ast::ObjectRef::Filter(selected) => selected.filter.from_among.as_deref(),
         ast::ObjectRef::FromPool(selected) => Some(selected.pool.as_ref()),
+        ast::ObjectRef::CardExtractionGroup(group) => match group.source.as_deref() {
+            Some(ast::ObjectRefCardExtractionGroupSource::Pool(source)) => Some(&*source.pool),
+            _ => None,
+        },
         _ => None,
     };
     pool.and_then(crate::references::objects_step)

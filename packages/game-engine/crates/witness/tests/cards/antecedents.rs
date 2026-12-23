@@ -111,6 +111,14 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             "life 1=38; dmg 4=1",
         ),
         (
+            // CR 603.7c: the blocker, even after the enchanted creature died.
+            "venom destroys the other creature at end of combat",
+            &[record!("ee55ca31-73f3-4e9d-8373-0a44009a25bd")],
+            "any; 0H Venom; 0B Forest*3; 0B Grizzly Bears; 1B Colossal Dreadmaw; libs Island*8",
+            "cast 0; t 4; pay 1..=3; settle; atk 4->1; blk 5->4; to_main 0",
+            "zone 4=G0; zone 5=G1",
+        ),
+        (
             "\"otherwise, it\" is the enchanted creature while it isn't white",
             &[
                 record!("1521f26b-9972-4e95-9e14-3ccbb078a1c8"),
