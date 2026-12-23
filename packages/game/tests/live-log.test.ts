@@ -5,7 +5,7 @@ import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { decisionBudget, enqueue, heldSeat, overdue, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
@@ -217,6 +217,16 @@ test('a departure the host publishes reads its outcome in its controller\'s colo
   assert.deepEqual([resolved.details!.at(-1)!.parts.find((p) => typeof p === 'object' && 'word' in p && p.word === 'countered'), resolved.lights], [{ word: 'countered', seat: 1 }, { cards: ['b2'], seats: [] }]);
 });
 
+test('a cancelled cast leaves no line of what it sacrificed for mana and got back, and one of the life it keeps paying (CR 734.1)', () => {
+  const relic = card('r', 'relic', field), held = [card('h', 'bolt', hand()), relic], cast = { stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }, zap = card('s', 'bolt', stack);
+  const paid = { players: [seat(0, { life: '39' }), seat(1)] }, events: Event[][] = [[], [{ kind: 'pushed', handle: 'k', controller: 0, spell: 's' }],
+    [by('cost'), { kind: 'moved', from: field, to: yard(), previous: 'r', successor: 'x', sacrificed: true } as Event, { kind: 'life_changed', player: 0, previous: '40', current: '39' }],
+    [ended('k', { outcome: { result: 'withdrawn' }, destination: hand() })]];
+  const all = steps(view({ objects: held }), view({ ...cast, objects: [zap, relic] }), view({ ...cast, ...paid, objects: [zap, card('x', 'relic', yard())] }), view({ ...paid, objects: held })).map((step, i) => ({ ...step, events: events[i]! }));
+  assert.deepEqual([3, 4].map((n) => lines(observeLog(null, 'match', all.slice(0, n))).length), [2, 1]);
+  assert.deepEqual(lines(observeLog(null, 'match', all)), ['You: Lost 1 life (39)']);
+});
+
 test('an activation completing between views is named once unless withdrawn', () => {
   const push = { kind: 'pushed', handle: 'k', controller: 1, ability: { handle: 'k', oracle_id: 'relic',
     ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } } as const;
@@ -267,6 +277,7 @@ test('stack beats play events in order: a counter after its counterspell, tagged
     [['k3', 'resolved', ['k2', 'k3'], [0, 1], [{ kind: 'appear', id: 't1', creator: 0 }]], ['k2', 'countered', ['countered'], [], []]]);
   const passes = stepBeats('8', { ...before, view: view({ passed: [0] }) }, { ...before, view: view({ passed: [0, 1] }) }, []);
   assert.deepEqual(passes.map((b) => [b.passes, b.fills]), [[true, [1]]]);
+  assert.deepEqual(stepBeats('9', after, { ...after, view: view({ passed: [0] }) }, []), []);
 });
 test('a seat chip reads its hand size and life from before each beat until that beat lands', () => {
   const on = (id: string) => ({ id, seat: seatHandle(1), onStack: {} }) as unknown as PlayCard;
@@ -275,10 +286,17 @@ test('a seat chip reads its hand size and life from before each beat until that 
   const beats = stepBeats('7', at, { view: view({ players: sized(7) }), stack: [] }, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] }, { kind: 'drawn', player: 1, count: '2' },
     { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: hand(1) }, { kind: 'resolving', handle: 'k2', passed: [0, 1] },
     { kind: 'moved', from: hand(1), to: yard(1), successor: 'g1' }, { kind: 'life_changed', player: 1, previous: '40', current: '37' },
+    { kind: 'counters_changed', counter: '+1/+1', holder: { entity: 'object', object: 'b1' }, previous: '1', current: '0' },
+    { kind: 'moved', from: field, to: yard(1), previous: 'b1', successor: 'g2' },
+    { kind: 'token_created', creator: 1, object: 't1' },
+    { kind: 'moved', from: field, to: yard(1), previous: 't1' },
     { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard(1) }]);
   const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
+  // A new decision on another spell or the game ending must not lose
+  // the death or life change, or repeat the draw that already landed.
+  assert.deepEqual(remainingLandings(beats, true), [{ kind: 'left', id: 'b1', to: yard(1) }, { kind: 'life', player: 1, delta: -3 }]);
   // A later step with no beat (a cast from that hidden hand) lands once the beats queued before it have.
   const cast = enqueue(beats, view({ players: sized(7) }), view({ players: sized(6) }), []);
   const held = (landed: boolean, queue = cast) => heldSeat({ ...chip, counters: [handBadge('6')] }, owedBy(queue, landed)).counters[0]!.value;
@@ -505,6 +523,9 @@ test('triggers about different players or creatures read apart, each naming what
   const died = { ...attacked('t5', 'b2'), event_reads: [{ kind: 'object' as const, label: 'Became', object: 'b2', role: 'zone_change_successor' }] };
   const trigger = { ...died, triggered: { ...died.triggered!, source: { announced: 'b1', current: null } } };
   assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field, 0, { copied_oracle_id: 'alpha', names: ['Alpha'] })] }), view({ objects: [card('b2', 'bear', yard())], stack: [trigger] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered']);
+  // CR 400.7: a creature and the card it became are one thing that died.
+  const both = { ...attacked('t6', 'b1'), event_reads: ['died', 'zone_change_successor'].map((role, i) => ({ kind: 'object' as const, label: 'Died', object: `b${i + 1}`, role })) };
+  assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b2', 'bear', yard())], stack: [both] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Died: [Bear]']);
 });
 
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {

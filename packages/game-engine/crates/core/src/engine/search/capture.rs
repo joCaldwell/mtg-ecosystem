@@ -348,6 +348,7 @@ fn capture_unit(
         data: Arc::new(data),
         id,
         sampler_identity,
+        room: txn.state.rules.room,
     }))
 }
 

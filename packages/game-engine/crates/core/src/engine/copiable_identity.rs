@@ -544,6 +544,23 @@ impl<'d> CopiableValues<'d, '_> {
         Ok(root.room.is_some().then_some((root, lock)))
     }
 
+    /// CR 709.5, 702.140e: the whole card of the Room whose doors a permanent
+    /// of these values has: itself, or a merged permanent's own wherever it
+    /// lies. [`Self::room`] asks only what is on top.
+    pub(super) fn doors<'t: 'd>(
+        &self,
+        txn: &'t RulesTxn,
+    ) -> Result<Option<&'d Definition>, String> {
+        let root = match self.merged {
+            Some(merged) => match merged.room() {
+                Some(key) => definition(txn, key.card)?,
+                None => return Ok(None),
+            },
+            None => self.definition,
+        };
+        Ok(root.room.is_some().then_some(root))
+    }
+
     /// CR 201.2, 707.2: the names these values give a permanent, whatever its
     /// own card's layout.
     fn names<'t: 'd>(&self, txn: &'t RulesTxn) -> Result<Vec<&'d str>, String> {
@@ -1174,6 +1191,38 @@ fn own_gained(txn: &RulesTxn, mut card: CardId) -> &[AbilityKey] {
     &[]
 }
 
+/// CR 707.2, 707.3, 731.2a: whether a permanent's copiable values are those
+/// of a merged permanent, its own or, through any copies, another's.
+pub(in crate::engine) fn has_merged_values(
+    txn: &RulesTxn,
+    object: &Object,
+) -> Result<bool, String> {
+    let values = txn.copiable_values(CopiableView::Live(object.id))?;
+    if values.merged.is_some() {
+        return Ok(true);
+    }
+    // CR 708.2: like [`own_gained`], never past a face-down original.
+    let mut next = values.card;
+    while let Some(card) = next
+        && let Some(token) = txn.state.rules.tokens.get(&card)
+        && let tokens::TokenTemplate::TokenCopy {
+            original,
+            original_face_down: None,
+            original_copy,
+            ..
+        } = &token.spec
+    {
+        next = match original_copy {
+            None => Some(original.card),
+            Some(CopiedValues::Card { key, .. }) => Some(key.card),
+            Some(CopiedValues::FaceDown { .. }) => None,
+            Some(CopiedValues::Merged { .. }) => return Ok(true),
+        }
+        .filter(|original| *original < card);
+    }
+    Ok(false)
+}
+
 fn values_key(txn: &RulesTxn, object: ObjectId) -> Result<ValuesKey, String> {
     txn.copiable_values(CopiableView::Live(object))?.key()
 }
@@ -1456,8 +1505,7 @@ fn copiable_values<'txn: 'c, 'c>(
         ));
     }
     if let Some(values @ CopiedValues::Merged { .. }) = copy {
-        // CR 709.5b-d: merged values keep no whole Room to read, so apart from
-        // a permanent with doors of its own both are locked.
+        // CR 709.5b-d: a fact that kept no lock state reads both doors locked.
         let lock = Some(lock.unwrap_or(rooms::LockState::Locked));
         let merged = merged::definition(txn, ValuesKey::own(txn, card, face, lock)?, lock, values)?;
         return Ok(CopiableValues {

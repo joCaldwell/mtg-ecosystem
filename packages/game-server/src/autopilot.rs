@@ -135,6 +135,11 @@ impl Autopilot {
             return None;
         }
         if let Some(paying) = &mut self.pay {
+            // CR 605.4a: a tap may ask for a color. The seat picks it, then
+            // the run goes on.
+            if matches!(decision.reason, Reason::ManaColor { .. }) {
+                return None;
+            }
             match pay(paying, observation, decision) {
                 Some(answer) => return Some((answer, None)),
                 None => self.pay = None,
@@ -289,7 +294,7 @@ fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
     }
 }
 /// What names this entry, only as the seat's own view shows it.
-fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
+pub(crate) fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
     let row = |handle: &ObjectHandle| view.objects.iter().find(|o| o.handle == *handle);
     let mut named = PilotNamed::default();
     let object = if let Some(spell) = &entry.spell {

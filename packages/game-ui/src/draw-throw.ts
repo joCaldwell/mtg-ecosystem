@@ -1,6 +1,14 @@
 import type { ThrowScene, Pose } from './table-throw.ts';
 import { add, cross, dot, mul, spin, turn, unit, type Vec } from './throw-solids.ts';
 
+const finishes = {
+  Ivory: null, Obsidian: [225, 13, 21, '#ffe194'], Amber: [29, 94, 47, '#281000'],
+  Frost: [195, 77, 76, '#10304a'], Jade: [161, 68, 34, '#fff0ba'], Amethyst: [260, 56, 46, '#fff4ec'],
+  Bloodstone: [354, 74, 33, '#ffead0'], Celestial: [225, 63, 31, '#ffe185'],
+} as const;
+export type DieFinish = keyof typeof finishes;
+export const dieFinishes = Object.keys(finishes) as DieFinish[];
+
 type Pen = CanvasRenderingContext2D;
 type Body = ThrowScene['bodies'][number];
 const camera: Vec = [-0.09, 0.18, 1];
@@ -109,7 +117,7 @@ function drawShadow(ctx: Pen, body: Body, pose: Pose) {
   return gap;
 }
 
-function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number) {
+function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number, finish: DieFinish) {
   const { shape, labels, coin } = body;
   const sides = shape.faces.length;
   const rotate = (v: Vec) => turn(pose.rotation, v);
@@ -138,11 +146,22 @@ function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number) {
     if (dot(camera, n) <= 0) continue;
     const points = face.points.map(rotate);
     const center = rotate(face.center);
-    const shade = Math.round(46 + 33 * dot(light, n) + 14 * n[2]);
-    const ivory = ctx.createLinearGradient(-0.4, -1, 0.4, 1);
-    ivory.addColorStop(0, `hsl(44 40% ${shade + 6}%)`);
-    ivory.addColorStop(1, `hsl(39 24% ${shade - 7}%)`);
-    ctx.fillStyle = ctx.strokeStyle = ivory;
+    const palette = sides === 2 ? null : finishes[finish];
+    const gradient = ctx.createLinearGradient(-0.4, -1, 0.4, 1);
+    if (palette) {
+      const [hue, saturation, lightness] = palette;
+      const facing = Math.max(0, dot(light, n));
+      const tint = (offset: number) => `hsl(${hue} ${saturation}% ${lightness * (.38 + .67 * facing) + offset * facing}%)`;
+      gradient.addColorStop(0, tint(12));
+      gradient.addColorStop(.39, tint(2));
+      gradient.addColorStop(.65, tint(-5));
+      gradient.addColorStop(1, tint(12));
+    } else {
+      const shade = Math.round(46 + 33 * dot(light, n) + 14 * n[2]);
+      gradient.addColorStop(0, `hsl(44 40% ${shade + 6}%)`);
+      gradient.addColorStop(1, `hsl(39 24% ${shade - 7}%)`);
+    }
+    ctx.fillStyle = ctx.strokeStyle = gradient;
     ctx.lineWidth = sides === 6 ? 0.085 : 0.038;
     polygon(ctx, points);
     ctx.lineWidth = 0.016;
@@ -160,7 +179,7 @@ function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number) {
     ctx.save();
     ctx.clip();
     ctx.transform(...project(across), ...project(down), ...project(center));
-    ctx.fillStyle = n[2] > 0.95 ? '#161410' : '#3d3329';
+    ctx.fillStyle = palette?.[3] ?? (n[2] > 0.95 ? '#161410' : '#3d3329');
     const label = labels[i]!;
     if (sides === 2) mint(ctx, label, coin);
     else if (sides === 6) pips(ctx, Number(label));
@@ -188,7 +207,7 @@ function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number) {
 
 /** `view` places the scene's centre at a canvas point, `unit` pixels to a
  * scene unit; by default the scene fills the canvas. */
-export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number, exit: number, view?: { x: number; y: number; unit: number }) {
+export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number, exit: number, view?: { x: number; y: number; unit: number }, finish: DieFinish = 'Ivory') {
   const { width, height } = ctx.canvas;
   const scale = view?.unit ?? Math.min(width / (scene.width + 1), height / (scene.height + 1.5));
   const top = view ? view.y / scale : height / (2 * scale);
@@ -210,5 +229,5 @@ export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number, exit: numb
     return { body, pose, gap: drawShadow(ctx, body, pose) };
   });
   bodies.sort((a, b) => a.pose.position[2] - b.pose.position[2]);
-  for (const { body, pose, gap } of bodies) drawBody(ctx, body, pose, gap);
+  for (const { body, pose, gap } of bodies) drawBody(ctx, body, pose, gap, finish);
 }

@@ -6,11 +6,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
+import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
-import { exportAccount, accountScopes } from "../../deck-builder/src/accounts.ts";
+import { exportAccount, accountScopes, deleteAccount } from "../../deck-builder/src/accounts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinatorOptions> = {}) {
@@ -19,15 +20,16 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
   const matches = new Set<string>(), ensured: GameRecord[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
-  let clock = 500;
+  let clock = 500, answers = 40;
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(decks) { await admitHook?.(); return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board() { throw new Error("no board"); },
+    async lastAnswer() { return ++answers; },
     async ensure(game) { ensured.push(game); matches.add(game.id); await ensureHook?.(); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -68,6 +70,25 @@ test("capture preserves Oracle roles/quantities only, excludes maybes, freezes d
     const grant = await f.coordinator.humanSeat(OWNER, result.game!.id);
     assert.equal(grant.bootstrap_file, "human-seat-only");
     assert.equal(JSON.stringify(await f.coordinator.list(OWNER)).includes("human-seat-only"), false);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
+test("a reported game's data outlives its owner's delete and goes with the account; a foreign or two-person game is refused", async () => {
+  const f = fixture(), second = { ...OWNER, user_id: 2 }, report = "report_request_0001";
+  try {
+    f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'second','Second'); UPDATE decks SET user_id=2");
+    const { id } = (await f.coordinator.launch(second, f.seats(), key)).game!;
+    // Opening fixes the answer; a second Send after a lost reply is the same report.
+    assert.deepEqual(await f.coordinator.report(second, id, report), { sent: false });
+    for (const note of ["It stuck", "It stuck here"]) assert.deepEqual(await f.coordinator.report(second, id, report, note), { sent: true });
+    assert.deepEqual(f.db.prepare("SELECT game_id,answer,note FROM game_reports").all().map(r => ({ ...r })), [{ game_id: id, answer: 41, note: "It stuck here" }]);
+    await assert.rejects(f.coordinator.report(OWNER, id, "report_request_0002", ""), { status: 404 });
+    await f.coordinator.endGame(second, id); await f.coordinator.tick();
+    f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.opponents',json('[\"person\"]'))").run();
+    await assert.rejects(f.coordinator.report(second, id, "report_request_0002", ""), { status: 409 });
+    await f.coordinator.removeGame(second, id); await f.coordinator.tick();
+    assert.deepEqual([(await f.coordinator.list(second)).length, f.stops.includes("owner_deleted")], [0, false]);
+    deleteAccount(f.db, second, "second"); await f.coordinator.tick();
+    assert.equal(f.stops.filter(reason => reason === "owner_deleted").length, 1);
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("request retries and concurrent retries deduplicate; changed input conflicts", async () => {
@@ -207,6 +228,18 @@ test("native typed completion persists and stops consumers; human clock expiry i
     const game = (await g.coordinator.launch(OWNER, g.seats(), key)).game!;
     assert.equal(game.state, "paused"); assert.equal(game.pause, "identity_mismatch");
   } finally { await g.coordinator.close(); g.db.close(); }
+});
+test("a game at a limit stays active with no think time counted, and every list says it stands still until it goes on", async () => {
+  const f = fixture();
+  try {
+    const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    for (const [limit_stop, words] of [["paused", "Paused"], ["stopped", "Stopped"], [null, "In progress"]] as const) {
+      f.setStatus({ limit_stop }); f.advance(150); await f.coordinator.tick();
+      const game = await f.coordinator.get(OWNER, id);
+      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(game)], ["active", null, limit_stop, words]);
+    }
+    assert.deepEqual(f.stops, []);
+  } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("a reachable host's failed supervision is ridden out, then pauses as absence that the next good sweep resumes", async () => {
   const f = fixture();

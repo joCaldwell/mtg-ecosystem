@@ -24,6 +24,7 @@ import * as playtest from "../src/playtest/service.ts";
 import * as tokens from "../src/tokens.ts";
 import { getSetting, setSetting } from "../src/db.ts";
 import { testDb } from "./helpers.ts";
+import { saveTableLook, uiPreferences } from "../src/preferences.ts";
 import { OWNER, agent } from "./actors.ts";
 
 const notFound = (error: any) => error.status === 404;
@@ -239,6 +240,18 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
       assert.throws(() => documents.setProfile(db2, ag, "agent direct"), PermissionError);
       assert.equal(memory.getBudgets(db2, ag).global, 1000 + ui.user_id);
       setSetting(db2, ui, "private", String(ui.user_id)); assert.equal(getSetting(db2, ag, "private"), String(ui.user_id));
+      const appearance = { mat: "Navy", intensity: 60, dice: "Jade", sleeve: "Canopy" };
+      assert.equal(uiPreferences(db2, ui).table_look, null);
+      assert.throws(() => saveTableLook(db2, ag, appearance), PermissionError);
+      saveTableLook(db2, ui, appearance);
+      assert.deepEqual(uiPreferences(db2, ui).table_look, appearance);
+      const deck_id = own[0].id;
+      assert.throws(() => saveTableLook(db2, ui, { deck_id: other[0].id, ...appearance }), notFound);
+      assert.throws(() => saveTableLook(db2, ui, { deck_id, intensity: 25 }), { status: 400 });
+      saveTableLook(db2, ui, { deck_id, dice: "Frost" });
+      saveTableLook(db2, ui, { deck_id: own[1].id, ...appearance });
+      saveTableLook(db2, ui, { deck_id: own[1].id });
+      assert.deepEqual(uiPreferences(db2, ui).deck_looks, { [deck_id]: { dice: "Frost" } });
       assert.equal(focus.getFocus(db2, ag)!.deck_id, own[0].id);
       assert.equal(stats.playerStats(db2, ag).deck_count, 1);
       for (const q of [{}, { query: "private" }, { scope: "global" as const }, { cardId: "id-forest" }]) {

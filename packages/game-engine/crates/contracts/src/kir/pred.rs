@@ -378,12 +378,7 @@ impl Pred {
             words.push(match atom {
                 Atom::Legendary => "legendary".into(),
                 Atom::Basic => "basic".into(),
-                Atom::Subtype { subtype } if words.is_empty() => match subtype.as_str() {
-                    "Elf" => "Elves".into(),
-                    "Dwarf" => "Dwarves".into(),
-                    "Plains" | "Fish" | "Sheep" => subtype.clone(),
-                    _ => format!("{subtype}s"),
-                },
+                Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
                 Atom::Subtype { subtype } => subtype.clone(),
                 Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
                 Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),

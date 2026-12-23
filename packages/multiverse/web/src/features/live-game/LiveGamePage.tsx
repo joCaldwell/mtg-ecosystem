@@ -1,3 +1,4 @@
+import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { useEffect, useMemo } from "react";
 import { LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
@@ -32,11 +33,11 @@ function useHostedGameHost() {
 export function LiveGamePage({ gameId }: { gameId: string }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
-  return <GameLiveGamePage key={userId} host={host} gameId={gameId} />;
+  return <GameLiveGamePage key={userId} host={host} gameId={gameId} TableAppearance={TableAppearance} />;
 }
 
 export function LiveGameStarting({ launch }: { launch: Parameters<typeof GameLiveGameStarting>[0]["launch"] }) {
   const { userId, host } = useHostedGameHost();
-  return <GameLiveGameStarting key={`${userId ?? ""}:${launch.id}`} launch={launch} host={host}
-    onBack={cancelStartingLaunch} onConflict={finishStartingLaunchOnConflict} />;
+  return <TableAppearance><GameLiveGameStarting key={`${userId ?? ""}:${launch.id}`} launch={launch} host={host}
+    onBack={cancelStartingLaunch} onConflict={finishStartingLaunchOnConflict} /></TableAppearance>;
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
+import { PlayArrowText, PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayTableModel } from '@multiverse/game-ui';
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
@@ -198,7 +198,7 @@ export function useDecisionRow({
   const [found, setFound] = useState({ key: '', text: '' });
   const words = explanation && { name: explanation.name, prompt: asked && !stage.galleryOpen ? askedPrompt(asked, explanation) : explanation.prompt,
     about: explanation.detail ?? explanation.instruction?.text ?? explanation.source?.text ?? null };
-  const answers = answersSoFar(view, chipNames);
+  const said = answersSoFar(view, chipNames), answers = said && <PlayArrowText text={said} />;
 
   /** Keep or mulligan (CR 103.5), as the playtester's opening row. */
   function openingRow(reason: { mulligans_taken: number; bottom_if_mulligan: number }, choice: TablePick): Row | null {
@@ -479,7 +479,10 @@ export function useDecisionRow({
         return at < 0 || (i > 0 && slotAt(sorted[i - 1]!) === at) ? row : { ...row, heading: headingAt(at) };
       });
     };
-    const printedRows = !focused?.length && (asked.reason.reason === 'choose_modes'
+    // CR 614.12c: anchor words, each with the printed line it turns on.
+    const lineOf = (option: TableOption) => asked.candidates[option.index]?.candidate === 'instruction' ? explanation.candidates?.[option.index]?.source?.text : undefined;
+    const anchors = pick.options.some(lineOf);
+    const printedRows = !focused?.length && (anchors || asked.reason.reason === 'choose_modes'
       || (asked.reason.reason === 'additional_costs' && !pick.single));
     const choices = printedRows ? <>
       {explanation.detail && <span className={styles.choiceNote}><PlayManaText text={explanation.detail} /></span>}
@@ -488,12 +491,12 @@ export function useDecisionRow({
         const said = explanation.candidates?.[option.index];
         const held = state.picks[option.slot]?.filter((index) => index === option.index).length ?? 0;
         const cost = said?.mana ? <PlayManaText text={costText(said.mana)} /> : null;
-        const text = said?.text ?? option.label;
+        const text = lineOf(option) ?? said?.text ?? option.label;
         return <TableChoiceRow key={option.index} label={text} cost={cost} disabled={!current}
           {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
             : slot && takenSlot(asked, slot) ? { locked: true }
-            : { pressed: held > 0, onToggle: () => take([option]),
+            : { pressed: held > 0, onToggle: () => take([option], anchors),
               ...(!held && !pick.single && !admitsTablePick(asked, state.picks, option) ? { disabled: true } : {}) })}>
           <PlayManaText text={text} />
         </TableChoiceRow>;
@@ -533,11 +536,11 @@ export function useDecisionRow({
       ...(confirmLabel ? [{ id: 'confirm', label: confirmLabel, disabled: !current || !complete || (!!explanation.empty && empty), onSelect: () => send(state.picks) }] : []),
     ];
     if (barPass && !options.length && !stepNote && !refusal) return null;
-    const progress = ballots ?? (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
+    const progress = ballots ? <PlayArrowText text={ballots} /> : (back ? null : stepProgress(explanation.progress, pick.single || !most ? null : tableProgress(asked, state.picks)));
     const primary = back ? null : passOption ? 'pass' : confirmLabel ? 'confirm' : !pick.options.length ? 'none' : null;
     return { ...words, progress,
       note: offerNote(asked, explanation, !!stage.galleryShown), ...(untargetable ? { alert: 'No legal target' } : unpayable ? { alert: "Can't pay any cost" } : {}),
-      ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : 'Costs' } : {}),
+      ...(choices ? { content: choices, trayed: true, trayLabel: asked.reason.reason === 'choose_modes' ? explanation.slots?.[0]?.name ?? 'Modes' : anchors ? 'Choices' : 'Costs' } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
       ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
   })();

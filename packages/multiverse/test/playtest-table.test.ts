@@ -949,7 +949,7 @@ test("a game's board goes back into the playtest: one just begun there and back 
   bot.library.push({ handle: "dealt:1:9:1:0", oracle_id: "land", counters: [], exiled: null, unexplained: [] });
   played.seats[3] = "unused";
   const lost = (card: string, kind: string, source: string | null = "aura") => ({ at: { card }, kind, source });
-  assert.deepEqual([keep(played, [], null).moment, keep({ ...started, step: "precombat_main" }, [], null).moment], ["your turn, second main phase", `your turn ${f.turn}, first main phase`], "a player who left hides how many turns there were");
+  assert.deepEqual([keep(played, [], null).moment, keep({ ...started, step: "precombat_main", active: 1, turn: started.turn + 1 }, [], null).moment], [{ turn: "your turn", phase: "second main phase" }, { turn: `Seat 2's turn ${f.turn}`, phase: "first main phase" }], "a player who left hides how many turns there were");
   const { action: { frame, made }, rows } = keep(played, [lost("bot", "temporary_effect"), lost("bot", "temporary_effect"), lost("e2", "delayed_trigger"), lost("e3", "delayed_trigger"), lost("deck", "play_permission")], 8);
   assert.deepEqual(rows.map((row) => `${row.count} ${row.title}: ${row.reason} ${row.source}`), ["1 Test Creature: An effect that would end later is lost. It stays under your control. Test Aura",
     "2 Golem: Something due to happen later won't. Test Aura", "1 A card in Opponent 1's library: Permission to play it is lost. null"], "alike rows are one, each card counted once, and a card you can't see stays unnamed");
@@ -1056,6 +1056,14 @@ test("a remembered choice is picked from the engine's own answers, one card at a
   }
 });
 
+test("a permanent whose text can leave an effect running loads once the player says none is, for this turn only", () => {
+  const view = table([object("thief", "creature")], { battlefield: ["thief"] }), f = view.session.frame;
+  const row = fixRow(view, NO_CHOICES, { at: { card: "thief" }, code: "remembers_effect" }), no = row.fixes[0]!.choose!(NO_CHOICES);
+  const sent = (choices = no, turn = f.turn) => boardStart({ ...view.session, frame: { ...f, turn } }, {}, choices).battlefield[0]!.no_effect_running ?? false;
+  assert.deepEqual([row.fixes.map((x) => x.label), fixAll(view, [row]).rows], [["No", "Leave it out of this game"], 0], "only the player knows");
+  assert.deepEqual([sent(NO_CHOICES), sent(), sent(no, f.turn + 1), sent(settled(view, no)[0]!.undo(no)), sent(recalled(f, toRemember(f, no, undefined), {}))], [false, true, false, false, false], "it can be undone and isn't saved");
+});
+
 test("the cards a permanent exiled are ticked from the engine's list, sent only while they fit, and come back with the board", () => {
   const view = table([object("ring", "land"), object("light", "land"), object("x", "creature"), object("y", "creature"), object("z", "walker"), object("down", "creature", { face_down: true })],
     { battlefield: ["ring", "light"], exile: ["x", "y", "z"] }), f = view.session.frame, field = f.zones.battlefield;
@@ -1064,7 +1072,7 @@ test("the cards a permanent exiled are ticked from the engine's list, sent only 
   const first = row("ring", ["x", "y", "z"]), choices = first.pick!.choose(["x", "z"]).choose!(NO_CHOICES);
   const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.exiled_with ?? null);
   assert.deepEqual([first.pick!.cards.map((x) => x.name), labels([]), labels(null)], [["Test Creature (1)", "Test Creature (2)", "Test Walker"], ["Nothing", leave], [leave]]);
-  assert.equal(fixRows(view, NO_CHOICES, ["remembers_effect", { remembers_exiled_card: { ask: null } }].map((code) => ({ at: { card: "ring" }, code }) as never)).length, 1, "one row where leaving it out is all there is");
+  assert.equal(fixRows(view, NO_CHOICES, ["remembers_x", { remembers_exiled_card: { ask: null } }].map((code) => ({ at: { card: "ring" }, code }) as never)).length, 1, "one row where leaving it out is all there is");
   assert.deepEqual([sent(), row("light", ["x", "y", "z"], choices).pick!.cards.map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[["x", "z"], null], ["y"], [null, null]]);
   assert.deepEqual(sent(first.fixes[0]!.choose!(choices)), [[], null]);
   f.zones.exile.push("down");

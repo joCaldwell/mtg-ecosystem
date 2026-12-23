@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
-import type { SeatResume, Decision } from '@multiverse/game-server-sdk';
+import type { LimitStop, SeatResume, Decision } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
 import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
+import { combatForecast, type CombatForecast } from '../web/src/presentation/combat-forecast.ts';
 import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
+import { goingOnWords, limitWords } from '../web/src/presentation/limit-stop.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource } from '../web/src/presentation/live-printings.ts';
 import { stackAliases } from '../web/src/presentation/live-stack.ts';
@@ -23,6 +25,21 @@ test('a basic land moves straight from hand into its matching stack before confi
   const lands = table.battlefield.flat().find(lane => lane.id === 'lands')!.cards;
   const played = table.hand.cards.find(card => card.id === land.handle)!;
   assert.deepEqual(groupCards([...lands, played]).map(group => group.ids), [['older', land.handle]]);
+});
+
+test('a combat forecast says each outcome in core\'s own numbers, before and after blocks', () => {
+  const says = (result: Partial<NonNullable<CombatForecast['result']>>) => [false, true].map((blocks) =>
+    combatForecast({ player: 1, blocks, result: { damage: '0', life: '40', poison_added: '0', poison: '0', ...result } }, new Map([['c1', 'Emmara']]))!)
+    .map(({ lead, total, note }) => `${lead ? `${lead} ` : ''}${total} / ${note}`);
+  assert.deepEqual([
+    says({ damage: '6', life: '33' }), says({ poison_added: '3', poison: '7' }), says({ damage: '12', life: '28', poison_added: '3', poison: '9' }),
+    says({ damage: '11', life: '-2', loses: 'life' }), says({ poison_added: '3', poison: '10', loses: 'poison' }),
+    says({ damage: '8', commanders: [{ designation: 'c1', damage: '22' }], loses: 'commander_damage' }), says({ damage: '8', loses: 'commander_damage' }),
+  ], [
+    ['→ 33 / 6 if unblocked', '→ 33 / 6 damage'], ['Poison 7 / 3 if unblocked', 'Poison 7 / 3 poison'], ['→ 28 / 12 if unblocked · Poison 9', '→ 28 / 12 damage · Poison 9'],
+    ['Lethal / 11 if unblocked', 'Lethal / 11 damage'], ['Lethal / Poison 10 if unblocked', 'Lethal / Poison 10'],
+    ['Lethal / Emmara 22 if unblocked', 'Lethal / Emmara 22'], ['Lethal / 8 if unblocked', 'Lethal / 8 damage'],
+  ]);
 });
 
 test('a permanent another seat owns carries its owner and says so; one its controller owns carries none', () => {
@@ -242,7 +259,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
       mode_targets: [[{ list: 'player_targets', index: 0 }], [], [{ list: 'targets', index: 0 }]], bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: { exile: { from: 'graveyard' } } } },
     // A sacrificed Blood token's ability keeps the token's name (CR 111.4) and creator.
     { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'b1', bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: 'discard' }, ability: { handle: 'b1', oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator, ability: { ability: 'printed', index: 0 }, source: { announced: 'gone-2', current: null } } },
-    { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', event_reads: [{ kind: 'stack', stack: 'b1' }], triggered: { handle: 'curse', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
+    { spell: null, controller: 1, cast_complete: true, targets: [], handle: 'curse', event_reads: [{ kind: 'stack', stack: 'b1' }, { kind: 'object', label: 'Died', object: 'gone-3', role: 'died' }, { kind: 'object', label: 'Died', object: cmd.handle, role: 'zone_change_successor' }], triggered: { handle: 'curse', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
   ];
   const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
   v.stack[0]!.permission_oracle_id = grantor.oracle_id;
@@ -286,6 +303,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   seen.combat = [{ attacker: 'b1', defender: 0, blocked: false, blockers: [] }, { attacker: 'b2', defender: 0, planeswalker: 'jace', blocked: false, blockers: [] }];
   const attackers = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
+  // A blocked attacker says so on its card.
+  seen.combat[0] = { ...seen.combat[0]!, blocked: true, blockers: ['jace'] };
+  const marked = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => lane.cards));
+  assert.equal(marked.find(c => c.id === 'b1')!.marks?.find(b => b.key === 'blocked')?.label, 'Blocked by Jace Token');
   // Only an object named by its source says what it is.
   assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger']);
   // A pass the host logged names the same token once its ability has left, and a borrowed ability's own source, by the face it showed.
@@ -301,7 +322,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(departedSource({ oracle_id: '', emblem: 'Lose 2 life.' }, printedCards(metadata), route, [{ owner: 0, creator: grantor.oracle_id, abilities: ['Lose 2 life.'] }])?.name, `${face.name} emblem`);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
   // A trigger names the ability its event saw (ward's, CR 702.21a), a Curse's whom it enchants.
-  assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Ability: Blood Token', 'Enchanted player: You']);
+  assert.deepEqual(stTable.stack!.cards[4]!.onStack!.lines, ['Ability: Blood Token', 'Died: Back Name', 'Enchanted player: You']);
   const cmdCard = stTable.player.zones[0]!.cards.find(c => c.id === cmd.handle)!;
   assert.ok(cmdCard.facts?.includes('Attached to You'));
   assert.ok(cmdCard.facts?.includes("Can't block") && cmdCard.facts.includes('Chosen color: Red'));
@@ -396,4 +417,18 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(spModel.stack?.cards[0]?.face.name, 'Left // Right: trigger');
   // Every visible object off the stack is named for decision options.
   assert.equal(spModel.objects.size, sp.state.observation.view.objects.filter(o => o.zone.zone !== 'stack').length);
+});
+test('the bar at a limit names its cause only when told it, the room Go on makes, and the most a game holds', () => {
+  const go_on = { to: 1024, next: 1024, player: 0 };
+  assert.deepEqual(([
+    [{ limit: 'tokens', number: 512, go_on }, 'Krenko'], [{ limit: 'tokens', number: 512, go_on }, null], [{ limit: 'tokens', number: 2048 }, null],
+    [{ limit: 'things_at_once', number: 2048, go_on }, 'Krenko'], [{ limit: 'damage', number: 8192 }, 'Krenko'], [{ limit: 'view' }, null], [{ limit: 'other' }, null],
+  ] as [LimitStop, string | null][]).map(([stop, card]) => { const { label, prompt } = limitWords(stop, card); return `${label}: ${prompt}`; }), [
+    'Game paused: Krenko would bring the table past 512 tokens and copies.', 'Game paused: This would pass 512 tokens and copies.',
+    'Game stopped: This would pass 2,048 tokens and copies, the most a game can hold.', 'Game paused: Krenko would make more than 2,048 things happen at once.',
+    'Game stopped: Krenko would deal damage more than 8,192 times at once, the most a game can hold.',
+    'Game stopped: The table has grown too big to send to your screen.', 'Game stopped: This is more than a game can hold.',
+  ]);
+  assert.partialDeepStrictEqual(goingOnWords('things_at_once', { ...go_on, next: 4096 }),
+    { prompt: 'Making room for 4,096 things at once.', note: 'This may take several seconds. You can look round the table.' }, 'the time goes by the room, not by the limit’s own number');
 });

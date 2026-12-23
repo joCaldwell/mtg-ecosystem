@@ -440,6 +440,9 @@ state_layout! {
         retained_auxiliary_charge: usize,
         revision: u64,
         rule_steps: u64,
+        /// How many live tokens this game may have, one of `capacities::ROOMS`.
+        /// Only a player raises it (`Game::raise_room`).
+        room: u32,
         players: Shared<Vec<Player>>,
         objects: ObjectTable,
         active: Option<PlayerId>,

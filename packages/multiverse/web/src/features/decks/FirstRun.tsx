@@ -21,7 +21,7 @@ export function FirstRun({ onCreate }: { onCreate: () => void }) {
       art={session.backdrop ? <DeckArt cards={[session.backdrop]} variant="strip" /> : undefined}
       action={<>
         <Button variant="primary" onClick={onCreate} aria-haspopup="dialog">New deck</Button>
-        <Button variant="ghost" disabled={busy} onClick={() => void sample()}>{busy ? "Creating sample…" : "Try the sample deck"}</Button>
+        {(session.user || session.mode === "local") && <Button variant="ghost" disabled={busy} onClick={() => void sample()}>{busy ? "Creating sample…" : "Try the sample deck"}</Button>}
       </>} />
     {error && <ErrorLine action={{ label: "Try again", onAction: () => void sample() }}>{error}</ErrorLine>}
   </>;

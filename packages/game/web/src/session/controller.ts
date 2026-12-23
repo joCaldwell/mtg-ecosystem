@@ -1,5 +1,5 @@
 import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
-import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
+import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, RejectionReason, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type ConcedeIntent, type DecisionIntent } from './command.ts';
@@ -63,6 +63,7 @@ interface Run {
   release: (() => void) | null;
   commands: CommandLifecycle | null;
   transport?: ReadTransport;
+  effects?: CommandEffects;
   commandsBinding?: import('./contracts.ts').JournalBinding;
   finishing: boolean;
   incarnation: number;
@@ -131,6 +132,19 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     const intent: ConcedeIntent = { kind: 'concede', source: 'human', revision };
     await this.#run?.commands?.submitIntent(intent);
   };
+  /** Lets the game go on past the limit it stands at. It skips the journal:
+   * the move that met the limit may still hold it, and `to` makes a repeat
+   * harmless. Null once the host took it, else the reason, null if none came. */
+  goOn = async (to: number): Promise<{ readonly refused: RejectionReason | null } | null> => {
+    const run = this.#run, read = this.#snapshot.read;
+    if (!run?.effects || !this.#current(run) || !read) return { refused: null };
+    const { codec, transport, protocolVersion, newId } = run.effects;
+    try {
+      const { exactBody } = codec.prepare({ protocol_version: protocolVersion, command_id: newId(), expected_revision: read.next, command: { kind: 'go_on', to } });
+      const result = await transport.submitExact(exactBody, run.cancel.signal);
+      return result.status === 'accepted' ? null : { refused: result.reason };
+    } catch { return { refused: null }; }
+  };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
   /** The host says this game will not run again: an outage is no longer waited out. */
@@ -186,6 +200,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             transport.onOpening?.(read, metadata);
             this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), metadata, metadataMissing: metadata === null });
             if (commands && !run.commands) {
+              run.effects = commands;
               run.commandsBinding = journalBinding(binding, commands.protocol);
               run.commands = new CommandLifecycle({ effects: commands, binding: run.commandsBinding, signal,
                 active: () => this.#current(run), context: this.commandContext,

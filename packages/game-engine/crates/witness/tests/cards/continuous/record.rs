@@ -141,6 +141,22 @@ fn quoted_abilities_last_as_long_as_their_grant() {
     ]);
 }
 
+/// CR 120.1, 205.4b: a source's captured facts keep a supertype an effect gave it.
+#[test]
+fn a_land_made_snow_deals_damage() {
+    let mut g = setup(
+        &[
+            r7!(witness_only "6b3cc59a-7ea5-4eb5-9bf9-5a9c07f80e2b"),
+            r7!("2013df0b-9e8c-4dbf-87b2-0dec983266fa"),
+        ],
+        "0B Mutavault; 0H Glittering Frost; 0B Forest*6; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "play 1 t=0 pay=2..=5 prio; settle; use 0 pay=6; settle; atk 0->1; to PostcombatMain; chk life 1=38; recover",
+    );
+}
+
 #[test]
 fn a_card_defines_its_own_colors_and_an_entry_choice_names_a_type() {
     const DARKEST_HOUR: &str = r7!("5667376e-e59c-4b17-b096-5d92cdfe3db1");

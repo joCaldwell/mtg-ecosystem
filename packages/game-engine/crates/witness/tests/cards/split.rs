@@ -88,6 +88,20 @@ fn rooms() {
             "play 1 pay=3,4,5 prio; choice; pickc 0; settle; chk zone 2=B; unlock_left 1; pay 6,7,8; to_choice; t 2; settle; chk zone 2=G1; to End; settle",
             "life 1=20; zone 1=B",
         ),
+        (
+            "a Room merged under a creature unlocks its door for the door's own cost",
+            &cards,
+            "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H Insatiable Hemophage; 0H Clone; 1B Yoked Ox; 0B Swamp*3; 0B Island*4; 0B Mountain*3",
+            "cast 3; add_cost mutate; t 2; pay 6..=8; choice; inst 0; settle_order; unlock_left 2; pay 13..=15; to_choice; t 5; settle",
+            "zone 5=G1",
+        ),
+        (
+            "a copy of a merged Room unlocks a door that was locked",
+            &cards,
+            "any; 0B Opalescence; 0B Glorious Anthem; 0B Glassworks; 0H Insatiable Hemophage; 0H Clone; 1B Yoked Ox; 0B Swamp*3; 0B Island*4; 0B Mountain*3",
+            "cast 3; add_cost mutate; t 2; pay 6..=8; choice; inst 1; settle_order; play 4 pay=9..=12 prio; choice; pickc 2; settle_order; unlock_left 4; pay 13..=15; restore; to_choice; t 5; settle",
+            "zone 5=G1",
+        ),
     ]);
 
     // CR 707.2, 709.5, 731.2a: copied or merged over, a Room loses its doors' names.

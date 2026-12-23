@@ -60,7 +60,7 @@ export function useLivePayment({
   view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
   pick, browse, cardAt, advise, pilot, autopilot, respond, onTake,
 }: LivePaymentInput) {
-  const { exchange, hostStops, hostKey, hostSent, topEntry } = autopilot;
+  const { exchange, settleStops, hostSent, waiting, topEntry } = autopilot;
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
   const production = explanation?.production;
   // Attack and block costs anchor to their declaration (COR-120), so they auto-pay too.
@@ -285,13 +285,14 @@ export function useLivePayment({
     if (!pilot || revision === null || !ready) return;
     setNote(null);
     setRun(next);
-    hostSent.current = hostKey;
-    void exchange({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan], taps: next.taps, ...(next.reserve && { reserve: next.reserve }) }) } }).then(
+    const stops = settleStops();
+    hostSent.current = JSON.stringify(stops);
+    void exchange({ stops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan], taps: next.taps, ...(next.reserve && { reserve: next.reserve }) }) } }).then(
       (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, pressed ? 'Payment stopped' : 'Pay by hand'); });
   };
   const attempted = useRef('');
   useEffect(() => {
-    if (equivalent && !run && ready && asked && attempted.current !== identity) {
+    if (equivalent && !run && ready && !waiting && asked && attempted.current !== identity) {
       attempted.current = identity;
       runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }

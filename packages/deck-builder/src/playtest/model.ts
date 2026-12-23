@@ -648,7 +648,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   }),
   /** An opponent plays one of your decks, or, with null, goes back to the
    * board alone. */
-  z.object({ type: z.literal("seat-deck"), seat: opponentSeat, deck_id: z.number().int().min(1).nullable() }),
+  z.object({ type: z.literal("seat-deck"), seat: opponentSeat, deck_id: z.number().int().nullable() }),
   /** Deals the saved deck afresh in the chosen opening mode, as one
    * undo step: undo returns to the game it replaced. It writes no log entry,
    * so clients that predate it still read the log; the frame's `game` marks
@@ -2459,7 +2459,7 @@ export const frameSchema = z.object({
     initiative: z.boolean(),
     commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),
     defeated_turn: z.number().int().min(0).nullable(),
-    deck: z.object({ id: z.number().int().min(1), name: z.string().max(200) }).nullable(),
+    deck: z.object({ id: z.number().int(), name: z.string().max(200) }).nullable(),
     opening: openingObject.nullable(),
     top_revealed: z.boolean(),
   })).max(MAX_OPPONENTS),

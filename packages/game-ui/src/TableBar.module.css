@@ -140,7 +140,7 @@
 }
 .substeps .step { height: calc(var(--game-step-height) - 4px); padding-inline: 7px; }
 .step[data-passed] { color: var(--game-muted); }
-.step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .3); }
+.step[data-skipped]:not([aria-current]) { text-decoration: line-through rgb(255 255 255 / .55); }
 .step:hover:not([aria-current]) { background: rgb(255 255 255 / .05); color: var(--game-soft); }
 .step[aria-current], .stepNow {
   background: var(--game-step-tile);
@@ -394,6 +394,8 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 .detail + .keys { margin-inline-start: 0; }
 .detail[data-tone="link"] { color: var(--game-accent); }
 .menuItem[data-tall] { height: auto; min-height: 30px; padding-block: 5px; }
+/* Pressed again and again, it keeps the room of its longest second line, so no row moves. */
+.menuItem[data-stays] { min-height: 50px; min-width: 19.5rem; }
 .lines { display: grid; gap: 2px; min-width: 0; }
 .sub { color: var(--game-muted); font-size: var(--game-text-small); }
 /* A small square image before a row's label, such as a trigger's source. */

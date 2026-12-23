@@ -1526,6 +1526,7 @@ fn candidate_label(
         }
         Candidate::CardType { kind } => kind.clone(),
         Candidate::Instruction { index } => wording::anchor_word(&txn.state.rules.frame, *index)
+            .inspect(|_| source = wording::anchor_source(txn, viewer, *index))
             .or_else(|| wording::arranged_card(txn, viewer, *index))
             .or_else(|| {
                 let cards = txn.instruction_option_objects(*index)?;

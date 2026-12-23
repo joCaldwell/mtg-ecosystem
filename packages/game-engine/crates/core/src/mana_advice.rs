@@ -13,8 +13,8 @@ use mtg_contracts::{
     ManaReplacementCondition, ObjectCost, Quantity, StaticEffect, basic_land_color,
 };
 use mtg_view::{
-    CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId,
-    TapPick, VisibleEffectKind, VisibleObject, Zone,
+    CreaturePayer, GrantedAbilityId, ManaAbilityIdentity, ManaText, ObjectHandle, PermittedView,
+    PlayerId, TapPick, VisibleEffectKind, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -117,6 +117,8 @@ struct Source<'a> {
     hybrid: Vec<mtg_contracts::HybridPayment>,
     /// Pays life or performs a rider (damage, life gain): used last.
     harm: bool,
+    /// It asks for a color or spends energy: used after its equals in `harm`.
+    last: bool,
 }
 /// What one planned activation does to the unrestricted pool.
 struct Flow {
@@ -700,6 +702,7 @@ impl Planner<'_> {
                         !ready(index, source),
                         (
                             source.harm,
+                            source.last,
                             (source.creature.filter(|_| self.by_class))
                                 .map(|creature| creature == CreaturePayer::Other),
                         ),
@@ -1415,7 +1418,7 @@ fn possible_ability_loss<'a>(
         }
     }
     let mut unknown_scanned_controllers = [false; 4];
-    // A token whose recipe is proved removes nothing, and its unknown
+    // A permanent whose text is proved removes nothing, and its unknown
     // source must not bring in the match's other cards.
     for holder in board().filter(|object| !no_mana_text(object)) {
         let rows = object_rows(catalog, holder);
@@ -1424,7 +1427,7 @@ fn possible_ability_loss<'a>(
             &[][..]
         } else if let Some(root) = catalog
             .definition_by_oracle_id(holder.values_oracle_id())
-            .filter(|_| holder.merged.is_empty())
+            .filter(|_| holder.merged.is_empty() && holder.mana_text.is_none())
         {
             std::slice::from_ref(root)
         } else {
@@ -1516,15 +1519,14 @@ fn possible_ability_loss<'a>(
     loss
 }
 
-/// CR 111.3, 708.2: whether an object's printed rows can't affect production,
-/// except by moving power ([`mtg_view::TokenManaText`]). Its grants still can,
-/// whatever a token's recipe says.
+/// CR 111.3, 708.2, 731.2a: whether an object's printed rows can't affect
+/// production, except by moving power ([`ManaText`]). Its grants still can.
 fn no_mana_text(object: &VisibleObject) -> bool {
     object.face_down
-        || object
-            .token
-            .as_ref()
-            .is_some_and(|token| token.mana_text.is_some())
+        || matches!(
+            object.mana_text,
+            Some(ManaText::Quiet | ManaText::PowerOnly)
+        )
 }
 
 /// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
@@ -1566,6 +1568,11 @@ fn object_rows<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<Objec
             return Some(ObjectRows::Template(token.printed_abilities()));
         }
         object.copied_oracle_id.as_ref()?;
+    }
+    // CR 707.2, 731.2a: a copy of a merged permanent names its top card
+    // alone. A proof doesn't tell the rest of its text.
+    if object.mana_text.is_some() {
+        return None;
     }
     let root = catalog.definition_by_oracle_id(object.values_oracle_id())?;
     let Some(back) = root.back_face.as_deref() else {
@@ -2086,6 +2093,7 @@ fn plan_quote(
                         cost,
                         hybrid,
                         harm: !ability.riders.is_empty() || ability.costs.life().is_some(),
+                        last: false,
                     });
                 }
             }
@@ -2122,6 +2130,7 @@ fn plan_quote(
                     cost: None,
                     hybrid: vec![],
                     harm: false,
+                    last: false,
                 });
             }
         }

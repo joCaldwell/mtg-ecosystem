@@ -4,7 +4,7 @@ use super::*;
 use crate::engine::effects::display::format_restricted_mana;
 use crate::engine::payments::ManaUse;
 use crate::engine::triggers::{mana_origin, witness::tap_damage};
-use mtg_contracts::kir::{DamageHit, DamageTo};
+use mtg_contracts::kir::{DamageHit, DamageTo, PlayerCounterKind};
 use mtg_contracts::mana_spend::{ManaUnitRule, RestrictedMana};
 use mtg_view::{ManaEffect, ManaOption};
 
@@ -168,7 +168,7 @@ fn mana_option(
         Some(_) => effects.push(ManaEffect::Sacrifice { source: false }),
         None => {}
     }
-    // A cost beyond tapping, mana, hybrid mana, life, sacrifice and a fixed
+    // A cost beyond tapping, mana, hybrid mana, life, energy, sacrifice and a fixed
     // number of the source's counters is a further choice or resource. Each
     // term `moves_no_counter` refuses is named or `Other`, which keeps
     // `tap_stable`'s counter arm sound for Auto.
@@ -176,10 +176,13 @@ fn mana_option(
     if costs.0.iter().any(removes_fixed) {
         effects.push(ManaEffect::RemoveCounters);
     }
+    if let Some(amount) = costs.energy().cloned() {
+        effects.push(ManaEffect::Energy { amount });
+    }
     if costs.0.iter().any(|term| match term {
         CostTerm::RemoveSourceCounters { .. } => !removes_fixed(term),
-        CostTerm::RemovePlayerCounters { .. }
-        | CostTerm::PlaceCounters { .. }
+        CostTerm::RemovePlayerCounters { counter, .. } => *counter != PlayerCounterKind::Energy,
+        CostTerm::PlaceCounters { .. }
         | CostTerm::RemoveChosenCounters { .. }
         | CostTerm::Loyalty { .. } => true,
         CostTerm::Object {

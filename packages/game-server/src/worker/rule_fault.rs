@@ -4,7 +4,7 @@
 //! by running the same advance again.
 use super::{
     Action, CandidateState, HostState, PauseReason, QUANTUM, Worker, WorkerPhase, debit,
-    publications,
+    limit_stop, publications,
 };
 use crate::protocol::ExecutionStatus;
 use mtg_core::{Advance, AdvanceReport, Budget, Game, RuleFault};
@@ -82,12 +82,16 @@ pub(super) fn replay_advance(
     Ok(candidate.advance_with_report(Budget::new(budget)))
 }
 
-/// Pauses `host` on the fault `candidate` stopped at.
+/// Pauses `host` on the fault `candidate` stopped at: a typed one is a limit.
 fn pause(host: &mut HostState, candidate: &Game, reason: String) {
+    let diagnostic = RuleFaultDiagnostic::of(candidate, reason);
+    if diagnostic.fault.is_some() {
+        return limit_stop::pause(host, candidate, diagnostic);
+    }
     host.phase = WorkerPhase::Paused {
         reason: PauseReason::RuleFault,
     };
-    host.rule_fault = Some(RuleFaultDiagnostic::of(candidate, reason));
+    host.rule_fault = Some(diagnostic);
 }
 
 /// Replays a fault-pause record: the advance from `game` must fault again
@@ -153,14 +157,15 @@ impl Worker {
     }
 }
 
-/// Refuses every clock control on a rule fault pause: Resume would rerun the
-/// faulting advance, and an operator pause would replace it.
+/// Refuses every clock control on a rule fault or limit pause: Resume would
+/// rerun the faulting advance, and an operator pause would replace it.
 pub(super) fn refuse_control(host: &HostState) -> Result<(), String> {
-    if host.phase
-        == (WorkerPhase::Paused {
-            reason: PauseReason::RuleFault,
-        })
-    {
+    if matches!(
+        host.phase,
+        WorkerPhase::Paused {
+            reason: PauseReason::RuleFault | PauseReason::LimitStop,
+        }
+    ) {
         return Err(REFUSED.into());
     }
     Ok(())

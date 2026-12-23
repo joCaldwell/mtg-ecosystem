@@ -924,6 +924,7 @@ fn sync_visible_object_in_place(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
@@ -947,6 +948,7 @@ fn sync_visible_object_in_place(
     target.phased_out = *phased_out;
     target.entered_this_turn = *entered_this_turn;
     target.mana_ability_used = *mana_ability_used;
+    target.mana_text = *mana_text;
     target.attached_player = *attached_player;
     target.loyalty_used_this_turn = *loyalty_used_this_turn;
     target.attack_ready = *attack_ready;
@@ -1909,7 +1911,7 @@ impl StoredPermittedView {
         }
         put(writer, &mut meta_len, b"]")?;
         // VisibleTurn fields in exact lexical order: coming, extra, lands_played, number, round,
-        // schedule, step.
+        // schedule, skips, step, without.
         let VisibleTurn {
             number,
             round,
@@ -1918,6 +1920,8 @@ impl StoredPermittedView {
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
             coming,
+            skips,
+            without,
         } = &**turn;
         put(writer, &mut meta_len, b",\"turn\":{")?;
         if !coming.is_empty() {
@@ -1958,8 +1962,17 @@ impl StoredPermittedView {
                 put(writer, &mut meta_len, b"}")?;
             }
         }
-        put(writer, &mut meta_len, b"]},\"step\":")?;
+        put(writer, &mut meta_len, b"]}")?;
+        if !skips.is_empty() {
+            put(writer, &mut meta_len, b",\"skips\":")?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, skips)?;
+        }
+        put(writer, &mut meta_len, b",\"step\":")?;
         put(writer, &mut meta_len, step_json(*step))?;
+        if !without.is_empty() {
+            put(writer, &mut meta_len, b",\"without\":")?;
+            put_canonical(writer, &mut meta_len, &mut all_safe, without)?;
+        }
         put(writer, &mut meta_len, b"},\"turn_owner\":")?;
         put_u64(writer, &mut meta_len, u64::from(turn_owner.0))?;
         put(writer, &mut meta_len, b",\"viewer\":")?;
@@ -2149,6 +2162,8 @@ impl StoredPermittedView {
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
             coming,
+            skips,
+            without,
         } = &**turn;
         len = len
             .saturating_add(u64_len(u64::from(*lands_played)))
@@ -2161,6 +2176,16 @@ impl StoredPermittedView {
         }
         if *extra {
             len = len.saturating_add(13); // `"extra":true,`
+        }
+        if !skips.is_empty() {
+            len = len
+                .saturating_add(9) // `,"skips":`
+                .saturating_add(payload_charge(skips));
+        }
+        if !without.is_empty() {
+            len = len
+                .saturating_add(11) // `,"without":`
+                .saturating_add(payload_charge(without));
         }
         for entries in [begun, to_come] {
             for (i, entry) in entries.iter().enumerate() {
@@ -3240,26 +3265,33 @@ fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(),
 }
 
 fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
+    let VisibleTurn {
+        number,
+        round,
+        step,
+        lands_played,
+        schedule: mtg_view::PhaseSchedule { begun, to_come },
+        extra,
+        coming,
+        skips,
+        without,
+    } = turn;
     out.write_all(b"{").map_err(|e| e.to_string())?;
-    if !turn.coming.is_empty() {
+    if !coming.is_empty() {
         out.write_all(b"\"coming\":").map_err(|e| e.to_string())?;
-        write_canonical_field(out, &turn.coming)?;
+        write_canonical_field(out, coming)?;
         out.write_all(b",").map_err(|e| e.to_string())?;
     }
-    if turn.extra {
+    if *extra {
         out.write_all(b"\"extra\":true,")
             .map_err(|e| e.to_string())?;
     }
     write!(
         out,
-        "\"lands_played\":{},\"number\":{},\"round\":{},\"schedule\":",
-        turn.lands_played, turn.number, turn.round
+        "\"lands_played\":{lands_played},\"number\":{number},\"round\":{round},\"schedule\":"
     )
     .map_err(|e| e.to_string())?;
-    for (key, entries) in [
-        ("{\"begun\":[", &turn.schedule.begun),
-        ("],\"to_come\":[", &turn.schedule.to_come),
-    ] {
+    for (key, entries) in [("{\"begun\":[", begun), ("],\"to_come\":[", to_come)] {
         out.write_all(key.as_bytes()).map_err(|e| e.to_string())?;
         for (i, tp) in entries.iter().enumerate() {
             if i != 0 {
@@ -3270,8 +3302,17 @@ fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
             out.write_all(b"}").map_err(|e| e.to_string())?;
         }
     }
-    out.write_all(b"]},\"step\":").map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut *out, &turn.step).map_err(|e| e.to_string())?;
+    out.write_all(b"]}").map_err(|e| e.to_string())?;
+    if !skips.is_empty() {
+        out.write_all(b",\"skips\":").map_err(|e| e.to_string())?;
+        write_canonical_field(out, skips)?;
+    }
+    out.write_all(b",\"step\":").map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut *out, step).map_err(|e| e.to_string())?;
+    if !without.is_empty() {
+        out.write_all(b",\"without\":").map_err(|e| e.to_string())?;
+        write_canonical_field(out, without)?;
+    }
     out.write_all(b"}").map_err(|e| e.to_string())
 }
 
@@ -3306,6 +3347,7 @@ impl PublicViewCache {
             let cached = slot.as_mut().expect("checked above");
             stored.sync_public_view(&cached.stored, &mut cached.observation.view);
             cached.stored = stored.clone();
+            cached.observation.combat_forecast.clear();
             cached.observation.decision = decision;
             cached.observation.decision_context = decision_context;
             cached.observation.observation_version = observation_version;
@@ -3314,6 +3356,7 @@ impl PublicViewCache {
         let inserted = slot.insert(CachedSeatObservation {
             stored: stored.clone(),
             observation: Observation {
+                combat_forecast: vec![],
                 observation_version,
                 decision_context,
                 view: stored.to_public(),
@@ -3331,6 +3374,7 @@ impl PublicViewCache {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommittedObservation {
     pub(in crate::engine) view: StoredPermittedView,
+    pub combat_forecast: Vec<CombatForecast>,
     pub decision: Option<Decision<Viewer>>,
     pub decision_context: Option<DecisionContext>,
     pub observation_version: u32,
@@ -3340,6 +3384,7 @@ impl CommittedObservation {
     pub fn from_observation(observation: Observation) -> Self {
         Self {
             view: StoredPermittedView::from(observation.view),
+            combat_forecast: observation.combat_forecast,
             decision: observation.decision,
             decision_context: observation.decision_context,
             observation_version: observation.observation_version,
@@ -3368,6 +3413,7 @@ impl CommittedObservation {
 
     pub fn to_observation(&self) -> Observation {
         Observation {
+            combat_forecast: self.combat_forecast.clone(),
             observation_version: self.observation_version,
             decision_context: self.decision_context.clone(),
             view: self.view.to_public(),
@@ -3377,8 +3423,16 @@ impl CommittedObservation {
 
     /// Streams exact canonical lexical-key JSON for `Observation`.
     pub fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
+        writer.write_all(b"{").map_err(|e| e.to_string())?;
+        if !self.combat_forecast.is_empty() {
+            writer
+                .write_all(br#""combat_forecast":"#)
+                .map_err(|e| e.to_string())?;
+            write_canonical_field(writer, &self.combat_forecast)?;
+            writer.write_all(b",").map_err(|e| e.to_string())?;
+        }
         writer
-            .write_all(br#"{"decision":"#)
+            .write_all(br#""decision":"#)
             .map_err(|e| e.to_string())?;
         match &self.decision {
             Some(decision) => write_canonical_field(writer, decision)?,
@@ -3405,7 +3459,15 @@ impl CommittedObservation {
     /// reusing per-row and metadata cached safety flags.
     pub fn write_canonical_checked(&self, buf: &mut Vec<u8>) -> Result<bool, String> {
         let mut all_safe = true;
-        buf.extend_from_slice(br#"{"decision":"#);
+        buf.push(b'{');
+        if !self.combat_forecast.is_empty() {
+            buf.extend_from_slice(br#""combat_forecast":"#);
+            let start = buf.len();
+            write_canonical_field(buf, &self.combat_forecast)?;
+            all_safe &= json_integers_js_safe(&buf[start..]);
+            buf.push(b',');
+        }
+        buf.extend_from_slice(br#""decision":"#);
         match &self.decision {
             Some(decision) => {
                 let start = buf.len();
@@ -3453,16 +3515,29 @@ impl CommittedObservation {
         };
 
         // 1. Top-level Observation `set` and `remove` (excluding `view`).
+        let forecast_changed = previous.combat_forecast != self.combat_forecast;
+        let forecast_removed = forecast_changed && self.combat_forecast.is_empty();
+        let forecast_set = forecast_changed && !forecast_removed;
         let decision_changed = previous.decision != self.decision;
         let ctx_removed = previous.decision_context.is_some() && self.decision_context.is_none();
         let ctx_set =
             self.decision_context.is_some() && previous.decision_context != self.decision_context;
         let version_changed = previous.observation_version != self.observation_version;
-        if decision_changed || ctx_set || version_changed {
+        if forecast_set || decision_changed || ctx_set || version_changed {
             sep(writer, &mut wrote_section)?;
             writer.write_all(br#""set":{"#).map_err(|e| e.to_string())?;
             let mut first = true;
+            if forecast_set {
+                first = false;
+                writer
+                    .write_all(br#""combat_forecast":"#)
+                    .map_err(|e| e.to_string())?;
+                write_canonical_field(writer, &self.combat_forecast)?;
+            }
             if decision_changed {
+                if !first {
+                    writer.write_all(b",").map_err(|e| e.to_string())?;
+                }
                 first = false;
                 writer
                     .write_all(br#""decision":"#)
@@ -3495,10 +3570,16 @@ impl CommittedObservation {
             }
             writer.write_all(b"}").map_err(|e| e.to_string())?;
         }
-        if ctx_removed {
+        let removed = match (forecast_removed, ctx_removed) {
+            (true, true) => r#""remove":["combat_forecast","decision_context"]"#,
+            (true, false) => r#""remove":["combat_forecast"]"#,
+            (false, true) => r#""remove":["decision_context"]"#,
+            (false, false) => "",
+        };
+        if !removed.is_empty() {
             sep(writer, &mut wrote_section)?;
             writer
-                .write_all(br#""remove":["decision_context"]"#)
+                .write_all(removed.as_bytes())
                 .map_err(|e| e.to_string())?;
         }
 

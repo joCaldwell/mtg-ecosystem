@@ -2,6 +2,7 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
 import { seatWords, type LogPart, type VisibleObject } from './log-lines.ts';
 import { anonymousTrigger, namedApart, sourceOracle, type View } from './live-printings.ts';
+import { oncePerMove } from './live-stack.ts';
 
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
 export type Pushed = Extract<VisibleTableEvent, { kind: 'pushed' }>;
@@ -38,7 +39,7 @@ export const rowName = (row: StackIdentity, view: View) => { const objects = new
 
 /** The players core names on a trigger's stack row, as that row words them, so triggers about different players read apart.
  * With `find`, the objects it names too, but its own source, which the line starts with. */
-const reads = (entry: StackIdentity, view: View, find?: (handle: string) => VisibleObject | undefined): LogPart[] => (entry.event_reads ?? []).flatMap((read): LogPart[] => {
+const reads = (entry: StackIdentity, view: View, find?: (handle: string) => VisibleObject | undefined): LogPart[] => oncePerMove(entry.event_reads, (handle) => !!find?.(handle)).flatMap((read): LogPart[] => {
   if (read.kind === 'player') return [`\u00a0· ${read.label}: ${seatWords(view, read.player)}`];
   const source = entry.triggered?.source;
   if (read.kind !== 'object' || read.object === source?.current || read.object === source?.announced) return [];

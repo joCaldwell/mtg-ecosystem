@@ -8,7 +8,7 @@ use mtg_contracts::{
         PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
     },
 };
-use replacement::ReplacementChoice;
+use replacement::{ReplacementAnswer, ReplacementChoice};
 
 pub(super) fn zone(zone: Zone) -> &'static str {
     match zone {
@@ -681,6 +681,52 @@ pub(in crate::engine::decision_context) fn anchor_word(frame: &Frame, index: u8)
         .map(|option| option.word.clone())
 }
 
+/// CR 614.12c: the printed line an anchor word marks, read from the card the
+/// entrant enters as: its own, or the one it copies (CR 707.5). It names no
+/// object, so the option stays a word and not a card.
+pub(in crate::engine::decision_context) fn anchor_source(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    index: u8,
+) -> Option<DecisionSource> {
+    let frame = &txn.state.rules.frame;
+    let Frame::ReplacementOrder { order } = frame else {
+        return None;
+    };
+    let request = order.request.as_ref()?;
+    let ReplacementChoice::Entry {
+        spec: spec @ EntryChoiceSpec::Anchor { options },
+    } = &request.choice
+    else {
+        return None;
+    };
+    entering(txn, viewer, frame)?;
+    let holder = request.object()?;
+    let copied = (order.answers.iter().rev())
+        .filter(|answer| answer.request.object() == Some(holder))
+        .find_map(|answer| match answer.chosen {
+            ReplacementAnswer::EntryCopy { original } => original,
+            _ => None,
+        });
+    let (card, definition) = match copied {
+        Some(id) => {
+            identified_candidate_object(txn, viewer, id)?;
+            (id, txn.copiable_definition(id).ok()?)
+        }
+        None => (holder, txn.proposal_definition(holder, false).ok()?),
+    };
+    if definition.entry_choice() != Some(spec) {
+        return None;
+    }
+    let ability = *options.get(usize::from(index))?.triggered.first()?;
+    let kind = DecisionSourceKind::Triggered;
+    let source = txn.described_face_source(viewer, card, Some(definition), kind, Some(ability))?;
+    Some(DecisionSource {
+        object: None,
+        ..source
+    })
+}
+
 /// CR 731.3b: the card a merged permanent's order lists at `index`. A
 /// face-down one is unnamed but to the player who may look at it (CR 708.5).
 pub(in crate::engine::decision_context) fn arranged_card(
@@ -1000,14 +1046,6 @@ pub(in crate::engine::decision_context) fn payment_order(
     Some(labels.join(", then "))
 }
 
-/// Qualify counted costs without guessing a subtype's plural (e.g. "Elf permanents").
-fn cost_noun(filter: &Pred, fallback: &str, single: bool) -> String {
-    match filter.0.as_slice() {
-        [Atom::Subtype { subtype }] if !single => format!("{subtype} {fallback}"),
-        _ => noun(filter, fallback, single),
-    }
-}
-
 /// CR 701.21a: "Sacrifice another permanent", "Sacrifice 2 other creatures".
 /// "Another" is the caller's, or the filter's own exclusion of its source.
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
@@ -1015,7 +1053,7 @@ pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String 
         || Noun::plain("permanent"),
         |p| {
             object_noun(p, "permanent")
-                .unwrap_or_else(|| Noun::plain(&cost_noun(p, "permanent", n == 1)))
+                .unwrap_or_else(|| Noun::plain(&noun(p, "permanent", n == 1)))
         },
     );
     format!("Sacrifice {}", noun.counted(Some(n), another))
@@ -1154,7 +1192,7 @@ fn object_action(action: ChosenCostAction) -> (&'static str, &'static str) {
 
 fn object_terms(cost: &ChosenObjectCost, single: bool) -> (&'static str, &'static str, String) {
     let (verb, skip) = object_action(cost.action);
-    let item = cost_noun(
+    let item = noun(
         &cost.filter,
         if cost.action.takes_permanents() {
             "permanent"
@@ -2015,7 +2053,10 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
         }
         let mut extras = Some(extras);
         for effect in option.effects {
-            if matches!(effect, ManaEffect::RemoveCounters | ManaEffect::Other) {
+            if matches!(
+                effect,
+                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other
+            ) {
                 // Every other cost and rider, said once.
                 parts.extend(extras.take().into_iter().flatten());
                 continue;
@@ -2028,7 +2069,9 @@ pub(super) fn mana_abilities(txn: &RulesTxn, d: &Decision<Viewer>, ctx: &mut Dec
                 ManaEffect::Sacrifice { source: true } => "Sacrifice this".into(),
                 ManaEffect::Sacrifice { .. } => "Sacrifice another".into(),
                 ManaEffect::TapOther => "Tap another".into(),
-                ManaEffect::RemoveCounters | ManaEffect::Other => unreachable!("said above"),
+                ManaEffect::RemoveCounters | ManaEffect::Energy { .. } | ManaEffect::Other => {
+                    unreachable!("said above")
+                }
             });
         }
         if option.restricted {

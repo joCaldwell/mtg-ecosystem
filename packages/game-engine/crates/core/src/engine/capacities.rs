@@ -1,10 +1,14 @@
 //! Catalog-independent structural limits. See docs/game-engine-architecture.md#capacity-faults.
-pub const DAMAGE_LIMIT: usize = 2_048;
+/// The live-token limits a game can have, smallest first (`RulesTables::room`).
+/// Things in one event and damage at once may each reach `PER_ROOM` times it.
+pub const ROOMS: [u32; 3] = [512, 1_024, LAST_ROOM];
+pub const LAST_ROOM: u32 = 2_048;
+pub(super) const PER_ROOM: usize = 4;
+/// Tokens a board may start with.
+pub const BOARD_TOKENS: usize = 256;
 pub const EFFECT_LIMIT: usize = 256;
 pub const STACK_LIMIT: usize = 262_144;
-pub const TOKEN_CAPACITY: u32 = 256;
 pub const TOKEN_HISTORY_LIMIT: usize = 65_536;
-pub const EVENT_GROUP_LIMIT: usize = 1_024;
 // CR 608.2c: passes of one "repeat this process"; the checker proves an
 // uncapped repeat shrinks a library each pass, so a real game stays far below.
 pub const REPEAT_LIMIT: u32 = 1_024;

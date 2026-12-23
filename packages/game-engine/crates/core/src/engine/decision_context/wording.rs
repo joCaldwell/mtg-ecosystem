@@ -15,8 +15,8 @@ use declaration::declaration_labels;
 pub use declaration::refusal_reason;
 pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
-    activation, anchor_word, arranged_card, cast_route, cost_name, mode, offered_terms,
-    payment_order,
+    activation, anchor_source, anchor_word, arranged_card, cast_route, cost_name, mode,
+    offered_terms, payment_order,
 };
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
@@ -776,24 +776,29 @@ pub(super) fn describe(
             empty = Some("Find nothing");
             let mut full = None;
             let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
-                let detail = (n != 1
-                    && !search
-                        .filter
-                        .0
-                        .iter()
-                        .any(|a| matches!(a, Atom::Type { .. })))
-                .then(|| offers::reveal_types(&search.filter))
-                .flatten();
-                let filter = &search.filter;
-                let compound =
-                    n > 0 && !filter.0.is_empty() && offers::reveal_types(filter).is_none();
+                // CR 107.3a, 701.23a: the limit the search itself uses.
+                let measured = (txn.active_kernel_task())
+                    .and_then(|task| txn.measured_filter(task, &search.filter).ok());
+                let filter = match &measured {
+                    Some(mtg_contracts::kir::Resolved::Present(filter)) => filter,
+                    _ => &search.filter,
+                };
+                let types = offers::reveal_types(filter);
+                let compound = n > 0 && !filter.0.is_empty() && types.is_none();
+                let typed = filter.0.iter().any(|a| matches!(a, Atom::Type { .. }));
                 full = compound
                     .then(|| nouns::object_noun(filter, "card"))
                     .flatten()
                     .map(|noun| (format!("Find {}", noun.between(min, n)), noun.label()));
+                // A condition without words leaves the printed instruction.
+                let printed = (ctx.instruction.as_ref())
+                    .filter(|_| compound && full.is_none())
+                    .map(|instruction| instruction.text.clone());
                 let long = full.take_if(|(asked, _)| asked.chars().count() > PROMPT_LIMIT);
-                let detail = detail.or(long.map(|(_, label)| label));
-                ctx.detail = both(detail, caption.map(Into::into));
+                let detail = types
+                    .filter(|_| n != 1 && !typed)
+                    .or(long.map(|(_, label)| label));
+                ctx.detail = printed.or_else(|| both(detail, caption.map(Into::into)));
                 offers::noun(filter, "card", n == 1)
             } else {
                 "card".into()

@@ -84,7 +84,7 @@ pub(super) fn settle_doors(
     Ok(())
 }
 
-/// CR 709.5: whether `id`'s copiable values are a Room's.
+/// CR 709.5, 702.140e: whether `id`'s copiable values have a Room's doors.
 pub(in crate::engine) fn is_room(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     let live = txn.current(id)?;
     if live.zone == Zone::Battlefield
@@ -96,8 +96,7 @@ pub(in crate::engine) fn is_room(txn: &RulesTxn, id: ObjectId) -> Result<bool, S
     }
     Ok(txn
         .copiable_values(CopiableView::Live(id))?
-        .definition
-        .room
+        .doors(txn)?
         .is_some())
 }
 
@@ -131,21 +130,19 @@ pub(super) fn unlock_cost(
     door(txn, object, half)
 }
 
-/// CR 709.5e: a Room's door as printed: its copiable values' half, or the
-/// physical card's once the permanent is gone (a mana ability's cost can
-/// remove it mid-payment).
+/// CR 709.5e: a Room's door as printed: the half of the Room in its copiable
+/// values, whatever is merged over it, or of the physical card once the
+/// permanent is gone (a mana ability's cost can remove it mid-payment).
 pub(super) fn door(
     txn: &RulesTxn,
     object: ObjectId,
     half: SplitHalf,
 ) -> Result<&Definition, String> {
     let root = match txn.copiable_values(CopiableView::Live(object)) {
-        Ok(values) => values.definition,
-        Err(_) => txn.physical_definition(object.card)?,
-    };
-    if root.room.is_none() {
-        return Err("not a Room".into());
+        Ok(values) => values.doors(txn)?,
+        Err(_) => Some(txn.physical_definition(object.card)?).filter(|root| root.room.is_some()),
     }
+    .ok_or("not a Room")?;
     match half {
         SplitHalf::Left => Ok(root),
         SplitHalf::Right => root

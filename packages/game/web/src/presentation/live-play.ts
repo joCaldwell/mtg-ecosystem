@@ -1,5 +1,5 @@
 import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedShort, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, faceDownAbilityMarks, foretoldMark, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
@@ -22,6 +22,8 @@ export interface LiveTableModel extends PlayTableModel {
    * decision option naming a card in a pile or a library still has its name
    * and art. A spell's object finds its stack card through `stackAliases`. */
   readonly objects: ReadonlyMap<string, PlayCard>;
+  /** The name each commander's damage goes by on a seat, by designation. */
+  readonly commanders: ReadonlyMap<string, string>;
 }
 
 /** The permitted observation on the shared table, as this viewer sees it.
@@ -42,10 +44,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
   // Commander damage on a player, each commander on its own (CR 903.10a): the
   // viewer's always show on other players; any other once it has dealt some.
+  const damageBy = (c: View['commanders'][number], value: string) => commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value);
   const damage = (player: number): PlayBadge[] => view.commanders.flatMap((c) => {
     const value = c.history.combat_damage[String(player)] ?? '0';
     if (c.history.owner === player || (value === '0' && c.history.owner !== view.viewer)) return [];
-    return [commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value)];
+    return [damageBy(c, value)];
   });
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const graveyards = buildGraveyards(view, byHandle);
@@ -73,6 +76,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   // A seat that left the game, the viewer's own included, shrinks to a pill.
   const out = (player: View['players'][number]) => player.status === 'left'
     ? { out: { label: `${name(player.player)} left the game`, short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
+  const skips = (player: number) => {
+    const words = (view.turn.skips ?? []).filter((skip) => skip.player === player).map(skipWords);
+    return words.length ? { skips: words } : {};
+  };
   const seats: PlaySeat[] = ordered.map((player, i) => {
     const rows = lanes(player.player);
     return {
@@ -85,7 +92,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
       ...(player.player !== view.viewer && inZone('hand', player.player).length ? { revealed: inZone('hand', player.player).map(card) } : {}),
-      ...out(player),
+      ...skips(player.player), ...out(player),
     };
   });
   const stack = buildStack({ view, cursor: read.next, byHandle, printed, images, tones, name, card });
@@ -100,7 +107,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? playerDesignations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
-      ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
+      ...skips(view.viewer), ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
     opponents: seats.map((seat, i) => ({ ...seat, ...pool(ordered[i]!), piles: pilesOf(ordered[i]!, `${seat.id}:`, seat.id) })),
@@ -109,6 +116,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
     objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
+    commanders: new Map(view.commanders.map((c) => [c.designation, damageBy(c, '0').short])),
     stack,
     passed: (view.passed ?? []).map(seatHandle),
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
@@ -164,6 +172,18 @@ function playerDesignations(player: View['players'][number]) {
     ...(player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : []),
     ...(player.citys_blessing ? [citysBlessingBadge(true)] : []),
   ];
+}
+
+type Skip = NonNullable<View['turn']['skips']>[number];
+const SKIPPED: Record<Skip['what'], string> = { turn: 'turn', extra_turn: 'extra turn', combat: 'combat', untap: 'untap', upkeep: 'upkeep', draw: 'draw' };
+
+/** A skip still waiting for its player (CR 614.10): "Skips next 2 turns", or
+ * "Skips combat next turn" where only that turn's are skipped. */
+function skipWords({ what, times, during }: Skip): string {
+  const part = SKIPPED[what];
+  if (times.kind === 'all') return `Skips ${part} next turn`;
+  const counted = times.count === 1 ? part : `${times.count} ${part}s`;
+  return during === 'next_turn' ? `Skips first ${counted} next turn` : `Skips next ${counted}`;
 }
 
 /** Core supplies each graveyard bottom to top; validate against visible objects. */
@@ -265,6 +285,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // Another seat's card this seat controls, as core says (CR 108.3).
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
+    const blocked = attack?.blocked ? blockedBadge(attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name)) : null;
     const facts = [
       copy,
       object.designations?.monstrous ? MONSTROUS.label : null,
@@ -288,7 +309,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       c?.all_creature_types ? 'All creature types' : null,
       object.attached_to ? `Attached to ${faceOf(byHandle.get(object.attached_to), printed, images).name}` : null,
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
-      attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
+      blocked ? blocked.label : null,
       object.phased_out ? 'Phased out' : null,
       ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
@@ -317,6 +338,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(doors ? { doors } : {}),
       counters: counters(object),
       marks: [
+        ...(blocked ? [blocked] : []),
         ...(copy ? [{ key: 'copy', short: 'Copy', label: copy }] : []),
         ...faceDownAbilityMarks(object.face_down_abilities),
         ...(object.designations?.monstrous ? [MONSTROUS] : []),
@@ -393,7 +415,7 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
+      { id: `${prefix}library`, label: 'Library', sleeved: !seat, count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
         ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: newest ? card(newest) : null, ids: exiled.map((o) => o.handle), ...own },

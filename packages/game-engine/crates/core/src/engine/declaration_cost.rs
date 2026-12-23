@@ -417,6 +417,25 @@ fn lock(
         return Err("invalid combat chooser".into());
     }
     input.decision.check(&input.answer)?;
+    let declaration = chosen(txn, input)?;
+    let cost = match &declaration {
+        LockedDeclaration::Attack {
+            attacks,
+            declaration_taps,
+        } => price(
+            txn,
+            attacks
+                .iter()
+                .map(|&(a, d, pw)| (a, Some((d, pw.is_some())))),
+            declaration_taps,
+        )?,
+        LockedDeclaration::Block { blocks, .. } => block_cost(txn, blocks)?,
+    };
+    Ok((declaration, cost))
+}
+
+/// The creatures picked and what each attacks or blocks, legal or not.
+fn chosen(txn: &RulesTxn, input: &PendingInput) -> Result<LockedDeclaration, String> {
     let pairs = input.declarations()?;
     match &txn.state.rules.frame {
         Frame::Attackers => {
@@ -431,20 +450,10 @@ fn lock(
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let declaration_taps = declaration_taps(txn, attacks.iter().map(|a| a.0))?;
-            let cost = price(
-                txn,
-                attacks
-                    .iter()
-                    .map(|&(a, d, pw)| (a, Some((d, pw.is_some())))),
-                &declaration_taps,
-            )?;
-            Ok((
-                LockedDeclaration::Attack {
-                    attacks,
-                    declaration_taps,
-                },
-                cost,
-            ))
+            Ok(LockedDeclaration::Attack {
+                attacks,
+                declaration_taps,
+            })
         }
         Frame::Blockers { remaining } => {
             let blocks = pairs
@@ -454,14 +463,10 @@ fn lock(
                     _ => Err("invalid combat target"),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let cost = block_cost(txn, &blocks)?;
-            Ok((
-                LockedDeclaration::Block {
-                    blocks,
-                    remaining: remaining.clone(),
-                },
-                cost,
-            ))
+            Ok(LockedDeclaration::Block {
+                blocks,
+                remaining: remaining.clone(),
+            })
         }
         _ => Err("missing combat declaration".into()),
     }
@@ -475,16 +480,106 @@ fn quote_declaration_cost(
     if txn.combat_decision_player() != Some(viewer) {
         return Err("no declaration to quote".into());
     }
+    Ok(lock(txn, &proposed(txn, viewer, answer.clone())?)?.1)
+}
+
+fn proposed(txn: &RulesTxn, viewer: PlayerId, answer: Answer) -> Result<PendingInput, String> {
     let decision = txn.combat_request()?.ok_or("no declaration to quote")?;
-    let input = PendingInput {
+    Ok(PendingInput {
         input: AcceptedInput {
             decision_id: decision.id,
             player: viewer,
-            answer: answer.clone(),
+            answer,
         },
         decision,
+    })
+}
+
+/// The seat whose declaration waits for its costs, if any.
+pub(super) fn paying_declaration(txn: &RulesTxn) -> Option<PlayerId> {
+    open_payment(txn).map(|payment| payment.player)
+}
+
+fn open_payment(txn: &RulesTxn) -> Option<&DeclarationPayment> {
+    txn.state.rules.all_frames().find_map(|frame| match frame {
+        Frame::DeclarationPayment { payment } => Some(payment),
+        _ => None,
+    })
+}
+
+/// The defending players still to declare blockers (CR 509.1).
+pub(super) fn undeclared_blockers(txn: &RulesTxn) -> &[PlayerId] {
+    let mut frames = txn.state.rules.all_frames();
+    let found = frames.find_map(|frame| match frame {
+        Frame::Blockers { remaining } => Some(remaining),
+        Frame::DeclarationPayment { payment } => match &payment.declaration {
+            LockedDeclaration::Block { remaining, .. } => Some(remaining),
+            LockedDeclaration::Attack { .. } => None,
+        },
+        _ => None,
+    });
+    found.map_or(&[], Vec::as_slice)
+}
+
+/// Make the declaration being paid for on `copy`, without its costs. Its
+/// creatures are tapped already.
+pub(super) fn declare_open_payment(txn: &RulesTxn, copy: &mut RulesTxn) -> Result<(), String> {
+    let payment = open_payment(txn).ok_or("no declaration being paid for")?;
+    let mut declaration = payment.declaration.clone();
+    if let LockedDeclaration::Attack {
+        declaration_taps, ..
+    } = &mut declaration
+    {
+        declaration_taps.clear();
+    }
+    declare_free(copy, payment.player, declaration)
+}
+
+/// Make the declaration `picks` describe on `copy`. A draft may still break
+/// a requirement or a restriction, but names only what each creature may.
+pub(super) fn declare_draft(
+    txn: &RulesTxn,
+    copy: &mut RulesTxn,
+    viewer: PlayerId,
+    picks: &[Vec<u32>],
+) -> Result<(), String> {
+    if txn.combat_decision_player() != Some(viewer) || !txn.is_live(viewer) {
+        return Err("no declaration to draft".into());
+    }
+    let answer = Answer::Pick {
+        picks: picks.to_vec(),
     };
-    Ok(lock(txn, &input)?.1)
+    let input = proposed(txn, viewer, answer)?;
+    let Shape::Declare(problem) = &input.decision.shape else {
+        return Err("no declaration to draft".into());
+    };
+    let named = |(row, picked): (&DeclareRow, &Vec<u32>)| {
+        picked.len() <= row.most as usize
+            && picked.iter().collect::<BTreeSet<_>>().len() == picked.len()
+            && picked.iter().all(|index| row.allowed.contains(index))
+    };
+    if picks.len() != problem.rows.len() || !problem.rows.iter().zip(picks).all(named) {
+        return Err("invalid declaration draft".into());
+    }
+    declare_free(copy, viewer, chosen(txn, &input)?)
+}
+
+fn declare_free(
+    copy: &mut RulesTxn,
+    player: PlayerId,
+    declaration: LockedDeclaration,
+) -> Result<(), String> {
+    let payment = DeclarationPayment {
+        player,
+        declaration,
+        cost: DeclarationQuote::free(),
+        offers: vec![],
+        exerted: vec![],
+        stage: DeclarationPaymentStage::Spend,
+        hybrid: vec![],
+        receipts: vec![],
+    };
+    finish_declaration(copy, payment, vec![])
 }
 
 fn begin_declaration(txn: &mut RulesTxn, input: PendingInput) -> Result<(), String> {

@@ -112,6 +112,12 @@ fn activate(
             next = Answer::Pick { picks };
             continue;
         }
+        if let Reason::ManaColor { .. } = d.reason {
+            next = Answer::Pick {
+                picks: vec![vec![0]],
+            };
+            continue;
+        }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
             return view;
         };
@@ -298,6 +304,13 @@ fn payment_advice_pays_what_it_names() {
     ];
     let thief = "cast 0; mana 3.0=1; mana 4.0=1; mana 5.0=1; mana 6.0=1; finish; choice; t 10; settle; act 2; \
         t 0; mana 7.0=0; mana 8.0=0; mana 9.0=0; finish; settle; chk ctrl 10=0; to_turn 0; to_main 0; cast 1";
+    let asked = [
+        record!("cf14d4e5-5965-45ad-97f7-26facf2884b5"),
+        record!("bf71c210-8fef-4eda-a943-8c52cbae6159"),
+        record!("8b755881-a72d-4e21-a369-d2924eb4585a"),
+        record!(witness_only "38538aff-b6f9-4c30-992e-7fd78da3c44a"),
+    ];
+    let grow = "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1";
     for (cards, board, steps, after) in [
         (
             &[
@@ -548,6 +561,27 @@ fn payment_advice_pays_what_it_names() {
             "chk tap 1=n",
         ),
         (
+            // CR 605.4a: the enchanted Forest asks for a color as it is tapped.
+            &asked[..],
+            "any; 0H Fertile Ground; 0H Grizzly Bears; 0B Forest*2; libs Forest*6",
+            grow,
+            "",
+        ),
+        (
+            // CR 107.4b: whatever color it asks for pays generic.
+            &asked[..],
+            "any; 0H Fertile Ground; 0H Bonded Horncrest; 0B Forest*2; 0B Mountain; libs Forest*6",
+            grow,
+            "",
+        ),
+        (
+            // CR 107.14: one energy, so only one Hub makes {B}.
+            &[hub, record!("feb244f8-bcb1-44cf-9940-2719221a7309")][..],
+            "any; 0H Aether Hub; 0H Vampire Nighthawk; 0B Aether Hub; 0B Swamp",
+            "land 0; settle; cast 1",
+            "",
+        ),
+        (
             &[
                 rite,
                 record!(witness_only "7eadffcb-1e15-44c1-b1db-78c71b8ec1ce"),
@@ -703,6 +737,22 @@ fn payment_advice_pays_what_it_names() {
             "cast 0",
             "chk tap 1=y; chk tap 2=y; chk zone 3=B",
         ),
+        (
+            // CR 702.140e: the Adventure card's text under the Heron makes no mana.
+            &[heron, record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b")][..],
+            "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Brazen Borrower; 0B Island*4; 0B Forest*2; \
+             libs Forest*6",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1",
+            "",
+        ),
+        (
+            // Nor does a token's.
+            &[heron, record!("5b2364d7-a811-4595-a1b4-224c70555ffa")][..],
+            "any; 0H Raise the Alarm; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Plains*2; 0B Island*4; \
+             0B Forest*2; libs Forest*6",
+            "play 0 pay=3,4; cast 1; add_cost mutate; t T0; pay 5..=8; choice; inst 0; settle_order; cast 2",
+            "",
+        ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
@@ -781,6 +831,25 @@ fn payment_advice_pays_what_it_names() {
         let staged = staged(&g, &view, &hand, &advised, &taps);
         assert!(staged.projected.is_some_and(|after| after.covered));
         assert_eq!(staged.fill, [step(handle(kept), 0, Some(0))], "{other}");
+    }
+    // CR 107.4b: the land that asks and one more make {2}{G}, but no {C}.
+    for (spell, fill) in [("Cultivate", Some(2)), ("Matter Reshaper", None)] {
+        let board = "0B Forest*2; 0B Mountain; libs Forest*6";
+        let mut g = setup(
+            &asked,
+            &format!("any; 0H Fertile Ground; 0H {spell}; {board}"),
+        );
+        exec(&mut g, grow);
+        let view = read(&mut g, 0);
+        let plan = advice(&g, &view).map(|advice| match advice {
+            PaymentAdvice::Plan { activations, .. } => activations,
+            PaymentAdvice::Answer { .. } => panic!("{spell}"),
+        });
+        let plan = plan.map(|plan| plan.into_iter().map(Into::into).collect::<Vec<_>>());
+        let fills = plan.map(|plan| staged(&g, &view, &[], &plan, &[]).fill);
+        let asks = g.handle_for(PlayerId(0), g.obj(2)).unwrap();
+        assert!(fills.iter().flatten().any(|s| s.source == asks) == fill.is_some());
+        assert_eq!(fills.map(|fill| fill.len()), fill, "{spell}");
     }
     // CR 118.3, 601.2h: both Bears tapped for mana leave escalate nothing to tap.
     let board = "any; 0H Collective Effort; 0B Grizzly Bears*2; 0B Cryptolith Rite; 0B Plains*3; 1B Colossal Dreadmaw; 1B Glorious Anthem";
@@ -918,6 +987,19 @@ fn payment_advice_pays_what_it_names() {
             &[manabarbs, doubled[1]][..],
             "any; life 0=2; 0H Raise the Alarm; 0B Plains*2; 1B Manabarbs",
             "mana 1; req; cast 0; req",
+        ),
+        (
+            // CR 707.2: a Clone of the merged Vorinclex shows only the Heron
+            // on top, but taps lands for more all the same.
+            &[
+                heron,
+                record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+                record!("dbf0ad03-ab31-49d2-89b1-05b45948a61f"),
+            ][..],
+            "any; 0H Clone; 0H Grizzly Bears; 0B Island*4; 0B Forest*2; 1H Dreamtail Heron; \
+             1B Vorinclex, Voice of Hunger; 1B Island*4; libs Forest*6",
+            "to_main 1; cast 8; add_cost mutate; t 9; pay 10..=13; choice; inst 0; settle_order; to_main 0; \
+             play 0 pay=2..=5 prio; choice; pickc 9; settle_order; cast 1; req",
         ),
     ] {
         let mut g = setup(cards, board);

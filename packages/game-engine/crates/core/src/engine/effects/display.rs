@@ -420,15 +420,7 @@ pub(in crate::engine) fn noun_phrase(
         let last = subtypes.pop();
         parts.extend(subtypes);
         if let Some(n) = last {
-            let plural = match n.as_str() {
-                "Elf" => "Elves".into(),
-                "Dwarf" => "Dwarves".into(),
-                "Sheep" => "Sheep".into(),
-                "Fish" => "Fish".into(),
-                "Plains" => "Plains".into(),
-                _ => format!("{n}s"),
-            };
-            parts.push(plural);
+            parts.push(mtg_contracts::kir::subtype_plural(&n).unwrap_or(n));
         }
         let joined = parts.join(" ");
         return (!joined.is_empty()).then_some(joined);

@@ -34,11 +34,19 @@ pub(crate) struct Lot {
     /// This payment may spend it (CR 106.6).
     pub spendable: bool,
     pub color: Color,
+    /// The seat is asked for its color as it is made (CR 605.4a); `color` is
+    /// {C}, as it is counted only for generic mana.
+    pub asked: bool,
     pub amount: Quantity,
     pub pick: Option<For>,
 }
 
 impl Lot {
+    /// The color, where it is known before the mana is made.
+    pub fn known_color(&self) -> Option<Color> {
+        (!self.asked).then_some(self.color)
+    }
+
     fn same_kind(&self, key: Option<&str>, color: Color) -> bool {
         self.key.as_deref() == key && self.color == color
     }
@@ -68,6 +76,7 @@ impl Lot {
             key,
             spendable: true,
             color,
+            asked: false,
             amount: amount.clone(),
             pick: None,
         };

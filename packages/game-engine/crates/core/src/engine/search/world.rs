@@ -164,6 +164,7 @@ impl SampleBuildWork {
         game.sampled_history_origin = Some(view.turn.number);
         // Root admission proves empty in-flight state. The capture carries the
         // battlefield and turn facts that remain live after that boundary.
+        game.rules_mut().room = capture.room;
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards = Shared::default();
@@ -185,6 +186,10 @@ impl SampleBuildWork {
                 ..PhaseSchedule::printed_at(view.turn.step)
             },
             extra: view.turn.extra.then_some(ExtraTurnId(0)),
+            // A root is before its turn's only combat, so that is still to come.
+            skipped: (view.turn.without.iter().copied())
+                .filter(|what| *what != mtg_contracts::kir::TurnPart::Combat)
+                .collect(),
             ..TurnState::new(view.turn.number, view.turn.round, view.turn.step)
         });
         game.rules_mut().priority = view.viewer;
