@@ -431,6 +431,17 @@ export function tapped(lines: Lines, before: View, view: View, was: ReadonlyMap<
   }
 }
 
+/** Permanents a player chose not to untap in their untap step (CR 502.3). */
+export function stayed(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  for (const [i, e] of events.entries()) {
+    if (e.kind !== 'kept_tapped') continue;
+    const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []);
+    if (!cards.length) continue;
+    lines.at = i;
+    lines.add(e.player, ['Kept ', ...list(cards), ' tapped']);
+  }
+}
+
 /** "Shuffled the library" at core's shuffle (CR 701.24a), or one line when several
  * players shuffled for one cause ("Each player shuffled their library"), under
  * the controller of the object resolving, else the active player. */

@@ -17,6 +17,8 @@ enum Told {
     /// The shuffling player, and the batch that carries it.
     Shuffled(u8, char),
     Tap(usize, bool),
+    /// Who chose to keep how many permanents tapped.
+    Stayed(u8, usize),
     Scry(u32),
     /// The new life total, and whether an effect set it.
     Life(Quantity, bool),
@@ -64,6 +66,7 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         } => Some(Told::Placed(end, count, cards)),
         E::Shuffled { player } => Some(Told::Shuffled(player.0, under)),
         E::TapChanged { objects, tapped } => Some(Told::Tap(objects.len(), tapped)),
+        E::KeptTapped { player, objects } => Some(Told::Stayed(player.0, objects.len())),
         E::KeywordAction {
             action: TableKeywordAction::Scry { looked },
             ..
@@ -110,7 +113,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 16] = [
+    let rows: [Row; 17] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -161,6 +164,10 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Act of Treason: stolen as it resolves, returned in the cleanup step.
         (&[record!("9d08af23-9f4a-4097-9abc-3b17475ab744")], "0H Act of Treason; 0B Mountain*3; 1B Grizzly Bears; libs Forest*6".into(),
             "play 0 t=4 pay=1..=3 check; next_turn", "ctrl 4=1", vec![Told::Control(1, 0, 'r'), Told::Control(0, 1, 't')]),
+        // Rubinia Soulsinger keeps the creature it stole by staying tapped.
+        (&[record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c")], "any; 0B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6".into(),
+            "use 0 t=1 check; to_choice; recover; pickc 0; to_main 0", "tap 0=y; ctrl 1=0",
+            vec![Told::Tap(1, true), Told::Control(1, 0, 'r'), Told::Stayed(0, 1)]),
         // Lost to Legend: fourth from the top, or the bottom of a library with fewer than three cards.
         (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*5".into(), "play 0 t=1 pay=2,3 check",
             "lib_order 1=9,10,11,1,12,13", vec![Told::Nth(4)]),
