@@ -4,7 +4,7 @@ import type { Decision, DecisionContext, Observation } from '@multiverse/game-se
 import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, pickProgress, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, costCuts, hasLeft, noneLabel, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, shortCasts, stepProgress, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
 import { placeAll, placementSteps } from '../../game-ui/src/stage-steps.ts';
@@ -231,6 +231,10 @@ test('trigger order, additional costs as bar options, and attack/block combat pa
   let cDraft = chooseTablePick(costReq, emptyTableDraft(costReq), [costPick.options[1]!])!;
   cDraft = chooseTablePick(costReq, cDraft, [costPick.options[0]!])!;
   assert.deepEqual(tableAnswer(costReq, cDraft), { answer: 'pick', picks: [[1, 0]] });
+  // One core takes only along with the other says which: alone it can't be sent.
+  const tied: Decision = { ...costReq, shape: { ...costReq.shape, rules: [{ rule: 'weight_at_least', weights: ['1', '-1'], min: '0' }] } as Decision['shape'] };
+  assert.deepEqual([[[1]], [[0]], [[1, 0]]].map((draft) => tableDraftComplete(tied, draft)), [false, true, true]);
+  assert.deepEqual([tiedTo(tied, 1), tiedTo(tied, 0)], [[0], []]);
 
   // Attack & block pairings
   type Declare = Extract<Decision['shape'], { shape: 'declare' }>;

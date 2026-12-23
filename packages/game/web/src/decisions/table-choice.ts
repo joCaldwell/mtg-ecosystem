@@ -305,6 +305,9 @@ export function playOffers(request: Decision, options: readonly TableOption[], o
   })).values()];
 }
 
+/** Whether every target asked for anew may stay what it was (CR 115.7d, 707.10c). */
+export const keepsTargets = (context: Pick<DecisionContext, 'slots'> | null | undefined): boolean => !!context?.slots?.length && context.slots.every((slot) => slot.original && slot.empty);
+
 /** The button that picks nothing: core's words, or for a lone pick that may stay
  * empty its question's verb ("Tap none"), as such a pick has no confirm. */
 export function noneLabel(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'empty'>, pick: Pick<TablePick, 'single' | 'pass'>): string | null {
@@ -362,6 +365,13 @@ type WeightRule = Extract<PickShape['rules'][number], { rule: 'weight_at_least' 
  * are picked, where any other asks for a total such as power. */
 function onlyCosts(rule: WeightRule): boolean {
   return rule.weights.every((weight) => BigInt(weight) <= 0n);
+}
+
+/** The candidates of which core takes this one only along with some: a joint rule it breaks alone and they make room for (conspire with bestow alone). */
+export function tiedTo({ shape }: Decision, index: number): readonly number[] {
+  if (shape.shape !== 'pick') return [];
+  const tie = shape.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && BigInt(rule.min) <= 0n && BigInt(rule.weights[index] ?? 0) < BigInt(rule.min));
+  return tie?.weights.flatMap((weight, i) => (BigInt(weight) > 0n ? [i] : [])) ?? [];
 }
 
 /** Whether adding the option keeps within its slot's room and repeat policy

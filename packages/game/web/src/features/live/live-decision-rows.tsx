@@ -3,7 +3,7 @@ import { PlayArrowText, PlayManaSymbol, PlayManaText, PlayReplacedCost, TableCho
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, priceText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, noneLabel, noneShort, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, keepsTargets, namedSlots, noneLabel, noneShort, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, pickProgress, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableSlotOrder, takenSlot, tiedTo, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -507,8 +507,10 @@ export function useDecisionRow({
         const was = replaced(option), short = quiet.includes(option.index);
         const price = said && priceText(said);
         const cost = price || was ? <>{price && <PlayManaText text={price} />}{was && <PlayReplacedCost cost={was} />}</> : null;
-        const text = lineOf(option) ?? option.bare ?? said?.text ?? option.label;
-        return <TableChoiceRow key={option.index} label={short ? `${[text, price].filter(Boolean).join(' ')}${was ? ` instead of ${was}` : ''}: not enough mana` : text} cost={cost} short={short} disabled={!current}
+        const textOf = (o: TableOption) => lineOf(o) ?? o.bare ?? explanation.candidates?.[o.index]?.text ?? o.label, text = textOf(option);
+        // By name alone, without what they cost: "Only with Bestow".
+        const ties = tiedTo(asked, option.index).flatMap((at) => pick.options.find((o) => o.index === at) ?? []).map((o) => textOf(o).split(/ — | \{/)[0]);
+        return <TableChoiceRow key={option.index} note={ties.length ? `Only with ${ties.join(' or ')}` : undefined} label={short ? `${[text, price].filter(Boolean).join(' ')}${was ? ` instead of ${was}` : ''}: not enough mana` : text} cost={cost} short={short} disabled={!current}
           {...(slot?.repeat && !pick.single ? { count: { value: held, down: held > 0, up: admitsTablePick(asked, state.picks, option),
             onChange: (n: number) => draftStep({ picks: countTablePick(asked, state.picks, option, n) }) } }
             : slot && takenSlot(asked, slot) ? { locked: true }
@@ -564,7 +566,9 @@ export function useDecisionRow({
       // At priority the list only repeats what the piles mark, and it would lie over the viewer's lands.
       ...(asked.reason.reason === 'priority' && !focused?.length ? { shut: true } : {}),
       ...(findable && !choices ? { find: { text: needle ? found.text : '', count: matching.length, start: typed, onChange: (text: string) => setFound({ key: requestKey, text }) } } : {}),
-      ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary, busy: !current };
+      ...(stackDecision.stage?.open ? { prompt: null } : {}), options: stackDecision.view ? [stackDecision.view, ...options] : options, commits, primary,
+      // Keeping the old targets is the safe answer.
+      ...(none && empty && keepsTargets(explanation) ? { space: 'none' } : {}), busy: !current };
   })();
 
   // While a "you may" goes round, what the players before answered reads
