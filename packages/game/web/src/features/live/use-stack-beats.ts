@@ -79,6 +79,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   readonly landing: ReadonlySet<string>;
   /** To now, as Esc. */
   readonly skip: () => void;
+  readonly skipRollThrough: number;
   readonly onRollLand: (id: number) => void;
   /** Life and hand changes still to land, by seat handle: the chips show the counts from before them. */
   readonly owed: ReadonlyMap<string, Owed>;
@@ -151,7 +152,16 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     }
     previousBoard.current = { board, manualRevision };
   }, [board, manualRevision]);
-  const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ seen: s.seen, queue: [], shown: null, fresh: [] })); }).current;
+  const current = { view, speed, objects, queue: now.queue, landed: !!now.shown?.landed };
+  const latest = useRef(current);
+  latest.current = current;
+  // Skipping to the board result must settle its throw on the same paint.
+  const skipRollThrough = useRef(-1);
+  const toNow = useRef((finish: boolean) => {
+    skipRollThrough.current = latest.current.view.random_outcomes?.at(-1)?.id ?? -1;
+    fx.current!.skip(finish);
+    setState((s) => ({ seen: s.seen, queue: [], shown: null, fresh: [] }));
+  }).current;
   // Instant chosen mid-queue: to now.
   useEffect(() => { if (speed === 'instant') toNow(true); }, [speed]);
   // Objects on top while the viewer had a decision: they saw those arrive.
@@ -180,9 +190,6 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   // The phase already waiting ends now; the rest is paced to the deadline.
   useEffect(() => { if (yours && deadline.current !== null) fx.current!.hurry(); }, [yours]);
   const playing = now.queue[0]?.key;
-  const current = { view, speed, objects, queue: now.queue, landed: !!now.shown?.landed };
-  const latest = useRef(current);
-  latest.current = current;
   // The controls and the final board must describe the live view. Collapse
   // outstanding results together instead of erasing them like a manual skip.
   const catchUp = (root: HTMLElement, count = latest.current.queue.length) => {
@@ -305,6 +312,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const at = onStackIdle && first ? trail.findIndex(s => s.cursor === first.cursor) : -1;
   const playingView = at > 0 ? trail[shown?.landed ? at : at - 1]?.observation : undefined;
   return {
+    skipRollThrough: speed === 'instant' ? Infinity : skipRollThrough.current,
     playingView, owed, skip, onRollLand: id => fx.current!.tell(id), pending: pendingIds, landing,
     stack: playing && shown ? shown.stack : null,
     dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority, !!top && !seen.current.has(top)),

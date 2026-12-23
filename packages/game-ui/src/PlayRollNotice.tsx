@@ -8,6 +8,7 @@ import { focusBoardChoice } from './PlayTableZones.tsx';
 import styles from './PlayRollNotice.module.css';
 
 export interface PlayRollOutcome extends ThrowResult {
+  readonly instant?: boolean;
   readonly seat?: string;
   readonly player?: string;
   readonly source?: { readonly card: string | null; readonly name: string | null; readonly image: string | null };
@@ -103,7 +104,7 @@ export function PlayRollNotice({
   return (
     <>
       {!dice && <TableThrow
-        result={outcome}
+        result={outcome} instant={!!outcome.instant}
         onFinish={() => setFlipped(true)}
         fading={fading}
       />}

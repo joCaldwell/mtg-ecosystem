@@ -31,7 +31,7 @@ export function PlayTableNotices({ layout, rollNotice, revealNotice, turn, overl
 }) {
   return <>
     {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId} turn={turn}
-      onLand={setLandedDiceId}
+      instant={!!rollNotice?.outcome.instant} onLand={setLandedDiceId}
       onClear={(id) => { if (rollNotice?.outcome.id === id) rollNotice.onDone(id); }} />}
     {rollNotice && <PlayRollNotice key={rollNotice.outcome.id} frame={layout} outcome={rollNotice.outcome}
       anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} clear={rollNotice.clear} announce={announceRoll}
