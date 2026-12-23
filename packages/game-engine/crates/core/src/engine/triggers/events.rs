@@ -66,6 +66,9 @@ pub enum TriggerEventWitness {
         /// CR 506.5: the only creature declared as an attacker.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         alone: bool,
+        /// CR 506.6: the only one declared as attacking this player.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone_there: bool,
         /// CR 702.149a: another creature of greater power was declared too.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         outpowered: bool,
@@ -192,11 +195,17 @@ pub enum TriggerEventWitness {
     /// CR 509.3a: a declared blocker, as it was before the declaration.
     Blocked {
         blocker: Box<ObjectBefore>,
+        /// CR 509.3e: what it blocks, when the text asks something of it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attackers: Vec<ObjectBefore>,
         controller_at_match: PlayerId,
     },
     /// CR 509.3c: an attacker that became blocked, as it was before.
     BecameBlocked {
         attacker: Box<ObjectBefore>,
+        /// CR 509.3e: what blocks it, when the text asks something of it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blockers: Vec<ObjectBefore>,
         controller_at_match: PlayerId,
         /// CR 506.2, 702.130a: the player it was attacking.
         defender: PlayerId,

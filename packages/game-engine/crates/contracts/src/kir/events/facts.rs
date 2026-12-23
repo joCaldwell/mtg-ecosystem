@@ -295,9 +295,12 @@ impl EventPattern {
                     ..Facts::by("attack_declaration", Who::AttackingPlayer, player).in_combat()
                 }
             }
-            Self::AttacksAlone { attacker } => {
-                Facts::of("attacks_alone", Role::Attacked, attacker).in_combat()
-            }
+            Self::AttacksAlone { attacker, .. } => Facts {
+                players: controller
+                    .with(Who::AttackingPlayer, true)
+                    .with(Who::DefendingPlayer, true),
+                ..Facts::of("attacks_alone", Role::Attacked, attacker).in_combat()
+            },
             Self::AttacksWithGreaterPower { attacker } => {
                 Facts::of("attacks_with_greater_power", Role::Attacked, attacker).in_combat()
             }
@@ -448,8 +451,8 @@ impl EventPattern {
                 successor: *to == Some(HistoryZone::Exile),
                 ..Facts::of("leaves_battlefield", Role::LeftBattlefield, object).back()
             },
-            Self::Blocks { blocker } => Facts::of("blocks", Role::Subject, blocker).in_combat(),
-            Self::BecomesBlocked { attacker } => Facts {
+            Self::Blocks { blocker, .. } => Facts::of("blocks", Role::Subject, blocker).in_combat(),
+            Self::BecomesBlocked { attacker, .. } => Facts {
                 players: controller.with(Who::DefendingPlayer, true),
                 ..Facts::of("becomes_blocked", Role::Attacked, attacker).in_combat()
             },

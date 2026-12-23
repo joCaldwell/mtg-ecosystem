@@ -738,20 +738,16 @@ fn validate_trigger_branch(
             *per_defender,
         )?,
         TriggerEventWitness::CreatureAttacked {
-            attacker,
-            defender,
-            alone,
-            outpowered,
+            attacker, defender, ..
         } => combat::validate_creature_attacked(
             txn,
             source,
             players,
             death_controller,
             pattern,
+            witness,
             attacker,
             *defender,
-            *alone,
-            *outpowered,
         )?,
         TriggerEventWitness::AttachmentChanged {
             attachment,
@@ -957,6 +953,7 @@ fn validate_trigger_branch(
         )?,
         TriggerEventWitness::Blocked {
             blocker,
+            attackers,
             controller_at_match,
         } => combat::validate_blocked(
             txn,
@@ -964,23 +961,30 @@ fn validate_trigger_branch(
             players,
             death_controller,
             pattern,
+            witness,
             blocker,
+            attackers,
             *controller_at_match,
         )?,
         TriggerEventWitness::BecameBlocked {
             attacker,
+            blockers,
             controller_at_match,
             defender,
-        } => combat::validate_became_blocked(
-            txn,
-            source,
-            players,
-            death_controller,
-            pattern,
-            attacker,
-            *controller_at_match,
-            *defender,
-        )?,
+        } => {
+            combat::validate_blocked_defender(txn, attacker, *defender)?;
+            combat::validate_blocked(
+                txn,
+                source,
+                players,
+                death_controller,
+                pattern,
+                witness,
+                attacker,
+                blockers,
+                *controller_at_match,
+            )?
+        }
         TriggerEventWitness::PermanentDamaged {
             kind,
             recipient,

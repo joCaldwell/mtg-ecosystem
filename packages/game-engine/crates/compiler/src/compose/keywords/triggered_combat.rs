@@ -136,9 +136,11 @@ pub(super) fn lower_combat_trigger(
             EventPattern::AnyOf {
                 first: Box::new(EventPattern::Blocks {
                     blocker: Pred::source(),
+                    attackers: None,
                 }),
                 second: Box::new(EventPattern::BecomesBlocked {
                     attacker: Pred::source(),
+                    blockers: None,
                 }),
             }
         }
@@ -159,6 +161,7 @@ pub(super) fn lower_combat_trigger(
                 block,
             ));
             EventPattern::AttacksAlone {
+                defender: None,
                 attacker: Pred(vec![
                     Atom::Type {
                         kind: CardKind::Creature,
@@ -209,6 +212,7 @@ pub(super) fn lower_combat_trigger(
                 .push(kernel(counted_pump(this, times(n, beyond)), block));
             EventPattern::BecomesBlocked {
                 attacker: Pred::source(),
+                blockers: None,
             }
         }
         // CR 702.91a: "Whenever this creature attacks, each other attacking
@@ -280,6 +284,7 @@ pub(super) fn lower_combat_trigger(
             ));
             EventPattern::BecomesBlocked {
                 attacker: Pred::source(),
+                blockers: None,
             }
         }
         // CR 702.86a: "Whenever this creature attacks, defending player

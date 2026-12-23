@@ -626,6 +626,26 @@ fn collect_pass(
                             .collect::<Result<_, _>>()?;
                         cast.target_facts = facts;
                     }
+                    // CR 509.3e: so are the creatures on the other side.
+                    if let TriggerEventWitness::Blocked {
+                        attackers: others, ..
+                    }
+                    | TriggerEventWitness::BecameBlocked {
+                        blockers: others, ..
+                    } = &mut matched_witness
+                        && !matches!(
+                            pattern,
+                            EventPattern::Blocks {
+                                attackers: Some(_),
+                                ..
+                            } | EventPattern::BecomesBlocked {
+                                blockers: Some(_),
+                                ..
+                            }
+                        )
+                    {
+                        others.clear();
+                    }
                     // The discarded card is evidence only when the pattern
                     // read its characteristics.
                     if let TriggerEventWitness::Discarded { movement, card, .. } =

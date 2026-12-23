@@ -483,6 +483,8 @@ fn check_primary_object(
             pattern,
             EventPattern::Enters { .. }
                 | EventPattern::Attacks { .. }
+                | EventPattern::AttacksAlone { .. }
+                | EventPattern::AttackDeclaration { .. }
                 | EventPattern::ManaSpent { .. }
         );
         check_event_object(
@@ -497,6 +499,8 @@ fn check_primary_object(
                         | EventPattern::Sacrifices { .. }
                         | EventPattern::BecomesTapped { .. }
                         | EventPattern::Attacks { .. }
+                        | EventPattern::AttacksAlone { .. }
+                        | EventPattern::AttackDeclaration { .. }
                         | EventPattern::Blocks { .. }
                 ),
                 commander,
@@ -535,7 +539,10 @@ fn check_primary_object(
                 || (matches!(a, Atom::Designated { .. })
                     && !matches!(
                         pattern,
-                        EventPattern::Attacks { .. } | EventPattern::BlockingPair { .. }
+                        EventPattern::Attacks { .. }
+                            | EventPattern::AttacksAlone { .. }
+                            | EventPattern::AttackDeclaration { .. }
+                            | EventPattern::BlockingPair { .. }
                     ))
         }) {
             return Err(KirError::Unaudited("event status atom".into()));

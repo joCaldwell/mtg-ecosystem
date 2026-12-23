@@ -42,7 +42,7 @@ pub(in crate::engine) use matching::{
     predicate_holds, step_begins, step_pattern_holds,
 };
 use matching::{
-    attack_count, attack_declaration_holds, attack_defender_holds, copy_spell_holds,
+    attack_count, attack_declaration_holds, combatant_holds, copy_spell_holds,
     counter_pattern_holds, identity_holds, in_turn_window, mana_producer_holds,
     produced_type_holds, spent_on, tap_payment_holds, type_comparison_sets,
 };

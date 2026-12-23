@@ -9,6 +9,7 @@ mod action_limits;
 mod annihilator_mentor;
 mod attack_destinations;
 mod cast_predicates;
+mod combat_events;
 mod combat_keywords;
 mod delayed_event_objects;
 mod departed_objects;

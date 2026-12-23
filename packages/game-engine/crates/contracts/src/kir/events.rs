@@ -131,6 +131,15 @@ impl AttackDefenderTest {
     }
 }
 
+/// CR 509.3e: at least this many creatures of a kind that one creature
+/// blocks, or that it becomes blocked by.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpposingCreatures {
+    pub creature: Pred,
+    pub at_least: u32,
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
@@ -309,8 +318,13 @@ pub enum EventPattern {
         per_defender: bool,
     },
     /// CR 506.5, 508.3a: a creature is the only creature declared as an
-    /// attacker in its declaration. Matched like [`Self::Attacks`].
-    AttacksAlone { attacker: Pred },
+    /// attacker in its declaration. Matched like [`Self::Attacks`]. With a
+    /// defender, the only one attacking that player (CR 506.6).
+    AttacksAlone {
+        attacker: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<AttackDefenderTest>,
+    },
     /// CR 702.149a: a creature is declared as an attacker together with at
     /// least one other creature of greater power, both read as they were
     /// before the declaration.
@@ -488,10 +502,18 @@ pub enum EventPattern {
     },
     /// CR 509.3a: a creature is declared as a blocker, once per declaration
     /// however many attackers it blocks; matched as it was before.
-    Blocks { blocker: Pred },
+    Blocks {
+        blocker: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attackers: Option<OpposingCreatures>,
+    },
     /// CR 509.3c: an unblocked attacking creature becomes blocked by the
     /// declared blockers, matched as it was before the declaration.
-    BecomesBlocked { attacker: Pred },
+    BecomesBlocked {
+        attacker: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blockers: Option<OpposingCreatures>,
+    },
     /// CR 509.3b, 509.3d, 509.3f: a declared attacker/blocker pair.
     /// Both creatures are read as they were declared. The subject selects
     /// the side whose blocking event is being observed.
@@ -622,7 +644,9 @@ impl EventPattern {
             | Self::Attacks {
                 attacker: object, ..
             }
-            | Self::AttacksAlone { attacker: object }
+            | Self::AttacksAlone {
+                attacker: object, ..
+            }
             | Self::AttacksWithGreaterPower { attacker: object }
             | Self::AttacksUnblocked { attacker: object }
             | Self::Copy { spell: object, .. }
@@ -635,9 +659,20 @@ impl EventPattern {
             | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::Spared { object }
-            | Self::Blocks { blocker: object }
-            | Self::BecomesBlocked { attacker: object }
             | Self::IsDealtDamage { object, .. } => f(object),
+            Self::Blocks {
+                blocker: object,
+                attackers: others,
+            }
+            | Self::BecomesBlocked {
+                attacker: object,
+                blockers: others,
+            } => {
+                f(object);
+                if let Some(others) = others {
+                    f(&mut others.creature);
+                }
+            }
             Self::AttackDeclaration {
                 attackers,
                 including,
@@ -740,7 +775,7 @@ impl EventPattern {
                     || activator.as_ref().is_some_and(named)
                     || payment.as_ref().is_some_and(|p| filter(&p.source))
             }
-            Attacks { attacker, defender } => {
+            Attacks { attacker, defender } | AttacksAlone { attacker, defender } => {
                 filter(attacker) || defender.as_ref().is_some_and(destination)
             }
             AttackDeclaration {
@@ -830,7 +865,6 @@ impl EventPattern {
             | Enters { object, .. }
             | Dies { object }
             | BecomesStatus { object, .. }
-            | AttacksAlone { attacker: object }
             | AttacksWithGreaterPower { attacker: object }
             | AttacksUnblocked { attacker: object }
             | ManaSpent { spell: object }
@@ -841,9 +875,15 @@ impl EventPattern {
             | Moves { object, .. }
             | LeavesBattlefield { object, .. }
             | Spared { object }
-            | Blocks { blocker: object }
-            | BecomesBlocked { attacker: object }
             | IsDealtDamage { object, .. } => filter(object),
+            Blocks {
+                blocker: object,
+                attackers: others,
+            }
+            | BecomesBlocked {
+                attacker: object,
+                blockers: others,
+            } => filter(object) || others.as_ref().is_some_and(|o| filter(&o.creature)),
             LinkedStaticApplied { .. } | DayNightChanged { .. } => false,
         }
     }
@@ -955,9 +995,9 @@ impl EventPattern {
 
     pub fn attack_defender(&self) -> Option<&AttackDefenderTest> {
         match self {
-            Self::Attacks { defender, .. } | Self::AttackDeclaration { defender, .. } => {
-                defender.as_ref()
-            }
+            Self::Attacks { defender, .. }
+            | Self::AttacksAlone { defender, .. }
+            | Self::AttackDeclaration { defender, .. } => defender.as_ref(),
             _ => None,
         }
     }

@@ -234,8 +234,12 @@ pub(super) fn trigger_object_mentions(
         }
         // The source named as the subject stays the source.
         T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Transformed)],
-        T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
-        T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
+        T::Blocks(event) if event.blocking.is_some() && event.blocking_grouping.is_none() => {
+            &[("blocking", Role::CombatCounterpart)]
+        }
+        T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {
+            &[("by", Role::CombatCounterpart)]
+        }
         // The source named as the subject stays the source.
         T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
             &[("what", Role::Attacked)]

@@ -71,7 +71,7 @@ pub(super) use zones::leave_destination;
 ///
 /// | Trigger | Fields read |
 /// | --- | --- |
-/// | `attacks` | `what`, at most one of `whom`, `alone`, `grouping`, `alongside` |
+/// | `attacks` | `what`, `whom`, at most one of `alone`, `grouping`, `alongside` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `you-attack` | (none) |
@@ -98,7 +98,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
     let object = |what: &ast::ObjectRef| shaped(what, Shape::Event);
     match trigger {
         T::Attacks(attack) if attack.grouping.is_some() => {
-            reads(&["what", "grouping"])?;
+            reads(&["what", "grouping", "groupSize", "whom"])?;
             combat::grouped_attackers(&attack.what)?;
         }
         T::Attacks(attack) if attack.alongside.is_some() => {
@@ -108,11 +108,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             }
         }
         T::Attacks(attack) => {
-            if attack.alone == Some(true) {
-                reads(&["what", "alone"])?;
-            } else {
-                reads(&["what", "whom"])?;
-            }
+            reads(&["what", "alone", "whom"])?;
             shaped(&attack.what, Shape::Attacker)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
@@ -245,7 +241,10 @@ impl Kind {
                 without_dying: false,
                 to: Some(zone),
             },
-            Self::Blocks => EventPattern::Blocks { blocker: object },
+            Self::Blocks => EventPattern::Blocks {
+                blocker: object,
+                attackers: None,
+            },
         }
     }
 }

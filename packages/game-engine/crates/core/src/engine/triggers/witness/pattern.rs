@@ -3,8 +3,8 @@ use super::{EventReads, EventSeen, Observer};
 use crate::engine::history_query;
 use crate::engine::triggers::{
     ActualTriggerContext, EffectiveTriggerAbility, Frozen, TriggerEventWitness,
-    TriggerOccurrenceId, attack_declaration_holds, attack_defender_holds, cast_spell_holds,
-    cast_zone_holds, copy_spell_holds, counter_pattern_holds, entry_witness, grouping, holds,
+    TriggerOccurrenceId, attack_declaration_holds, cast_spell_holds, cast_zone_holds,
+    combatant_holds, copy_spell_holds, counter_pattern_holds, entry_witness, grouping, holds,
     identity_holds, mana_producer_holds, produced_type_holds, step_pattern_holds,
     tap_payment_holds,
 };
@@ -146,14 +146,22 @@ pub(super) fn pattern_holds(
                     && holds(pred, Some(&observers.frozen_event_fact(turned)), players,
                         turned.object, &identity))
         }
-        EventPattern::Attacks {
-            attacker: pred,
-            defender,
-        } => {
-            matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, defender: destination, .. }
-                if attack_defender_holds(defender.as_ref(), *destination, players)
-                && holds(pred, Some(&observers.frozen_event_fact(attacker)),
-                    players, attacker.object, &identity))
+        // CR 702.83a: "attacks alone"; CR 702.149a: with a greater-power
+        // attacker.
+        EventPattern::Attacks { .. }
+        | EventPattern::AttacksAlone { .. }
+        | EventPattern::AttacksWithGreaterPower { .. }
+        | EventPattern::Blocks { .. }
+        | EventPattern::BecomesBlocked { .. } => {
+            combatant_holds(pattern, witness, players, |facts, pred| {
+                holds(
+                    pred,
+                    Some(&observers.frozen_event_fact(facts)),
+                    players,
+                    facts.object,
+                    &identity,
+                )
+            })
         }
         EventPattern::AttackDeclaration { .. } => {
             attack_declaration_holds(pattern, witness, players, |attacker, pred| {
@@ -165,16 +173,6 @@ pub(super) fn pattern_holds(
                     &identity,
                 )
             })
-        }
-        // CR 506.5, 702.83a: "attacks alone"; CR 702.149a: with a
-        // greater-power attacker.
-        EventPattern::AttacksAlone { attacker: pred }
-        | EventPattern::AttacksWithGreaterPower { attacker: pred } => {
-            matches!(&witness, TriggerEventWitness::CreatureAttacked { attacker, alone, outpowered, .. }
-                if match pattern {
-                    EventPattern::AttacksAlone { .. } => *alone,
-                    _ => *outpowered,
-                } && holds(pred, Some(&observers.frozen_event_fact(attacker)), players, attacker.object, &identity))
         }
         EventPattern::Cast {
             targets_source,
@@ -399,10 +397,6 @@ pub(super) fn pattern_holds(
                     )
                 })
         }
-        EventPattern::Blocks { blocker: pred } => {
-            matches!(&witness, TriggerEventWitness::Blocked { blocker: facts, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
-        }
         // CR 509.3b, 509.3d, 509.3f: one pair, both creatures as
         // they were declared.
         EventPattern::BlockingPair {
@@ -438,10 +432,6 @@ pub(super) fn pattern_holds(
                         )
                     })
             })
-        }
-        EventPattern::BecomesBlocked { attacker: pred } => {
-            matches!(&witness, TriggerEventWitness::BecameBlocked { attacker: facts, .. }
-                if holds(pred, Some(&observers.frozen_event_fact(facts)), players, facts.object, &identity))
         }
         EventPattern::IsDealtDamage {
             object: pred,
