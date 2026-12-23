@@ -1295,19 +1295,26 @@ mod policy {
             max: 1,
             repeat: false,
         };
-        let shape = Shape::Pick {
+        let mut obs = super::opening_observation();
+        let d = obs.decision.as_mut().unwrap();
+        d.cancel = true;
+        d.shape = Shape::Pick {
             slots: vec![slot.clone(), slot.clone()],
             rules: vec![JointRule::Distinct { slots: vec![0, 1] }],
         };
-        assert_eq!(
-            alternatives(&shape)[0],
-            Answer::Pick {
-                picks: vec![vec![0], vec![1]]
-            }
-        );
-
-        let mut obs = super::opening_observation();
-        let d = obs.decision.as_mut().unwrap();
+        let picks = [[0, 1], [1, 0]].map(|p| p.map(|i| vec![i]).to_vec());
+        let [first, second] = picks.map(|picks| Answer::Pick { picks });
+        assert_eq!(alternatives(d), [first, second, Answer::Cancel]);
+        // A required pick with nothing to pick leaves only Cancel (CR 734.1).
+        d.shape = Shape::Pick {
+            slots: vec![Slot {
+                allowed: vec![],
+                ..slot.clone()
+            }],
+            rules: vec![],
+        };
+        assert_eq!(alternatives(d), [Answer::Cancel]);
+        d.cancel = false;
         d.reason = mtg_core::Reason::ChosenObjectCost {
             action: mtg_core::CostChoiceAction::Tap,
         };
