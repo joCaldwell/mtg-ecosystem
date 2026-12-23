@@ -426,13 +426,15 @@ export function placed(lines: Lines, events: readonly VisibleTableEvent[]): void
 }
 
 /** A card revealed and then put on top of the library its search shuffled (Personal
- * Tutor), which no event says: core now knows that library's top card, and it is the card revealed. */
+ * Tutor), which no event says: core now knows that library's top card, and it is the card revealed.
+ * One that left the library instead tells nothing of its top, which another copy may be. */
 export function topped(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'shuffled' || events.some((x, k) => k > i && ((x.kind === 'shuffled' && x.player === e.player) || (x.kind === 'library_placed' && x.owner === e.player)
       || x.kind === 'drawn' && x.player === e.player || (x.kind === 'moved' && [x.from, x.to].some((z) => z.zone === 'library' && z.owner === e.player))))) continue;
     const top = view.known_library_positions?.find((k) => k.library_owner === e.player && k.position === 1)?.oracle_id, cause = lines.causes[i];
     if (!top || !cause || !events.some((x, k) => k < i && x.kind === 'revealed' && !x.looked && x.player === e.player && x.cards.includes(top) && lines.causes[k] === cause)) continue;
+    if (events.some((x, k) => k < i && x.kind === 'moved' && x.from.zone === 'library' && x.from.owner === e.player && lines.causes[k] === cause)) continue;
     const card = { oracle_id: top };
     lines.at = i;
     lines.add(e.player, ['Put ', ...list([card]), END_WORDS.top], { did: { what: 'keyword', cards: [card], phrase: ['put ', ...list([card]), END_WORDS.top] } });

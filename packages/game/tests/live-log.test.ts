@@ -103,10 +103,12 @@ test('public ballots are visible on resume and logged once as a vote progresses'
 
 test('a card revealed, then on top of the library its search shuffled, is said to be put there', () => {
   const [was, now] = steps(view({ stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ known_library_positions: [{ library_owner: 0, position: 1, oracle_id: 'bear' }] }));
-  const log = (shown: string) => lines(observeLog(null, 'match', [was!, { ...now!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'),
-    { kind: 'revealed', player: 0, from: { zone: 'library', owner: 0 }, cards: [shown], source: null, looked: false }, { kind: 'shuffled', player: 0 }, ended('k')] }])).join('\n');
+  const log = (shown: string, ...taken: Event[]) => lines(observeLog(null, 'match', [was!, { ...now!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'),
+    { kind: 'revealed', player: 0, from: { zone: 'library', owner: 0 }, cards: [shown], source: null, looked: false }, ...taken, { kind: 'shuffled', player: 0 }, ended('k')] }])).join('\n');
   assert.match(log('bear'), /put \[?Bear\]? on top of the library/);
   assert.doesNotMatch(log('elf'), /on top/);
+  // Taken to hand, with a second copy on a top this seat sees anyway.
+  assert.doesNotMatch(log('bear', { kind: 'moved', from: { zone: 'library', owner: 0 }, to: hand() }), /on top/);
 });
 
 test('the opening replays from its tally: mulligans, keeps and the kept hand', () => {
@@ -518,6 +520,9 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   const rule = (does: string) => ({ kind: 'player_rule', handle: does, text: does, players: [0], origin: { source: { announced: 's', current: null }, oracle_id: 'bolt', controller: 0 }, duration: { duration: 'until_turn_of', player: 0 }, mark: { icon: 'shield', tone: 'good' }, player_rule: { does } });
   const [given] = steps(view({ objects: left, effects: [rule('can’t lose life'), rule('have hexproof')] as unknown as NonNullable<View['effects']> }));
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, { ...given!, cursor: last.cursor, events: last.events }])), ['You: [Zap] resolved · you can’t lose life and have hexproof until your next turn']);
+  // A rule for another player is no act of theirs: what you do next is still yours.
+  const [barred] = steps(view({ objects: left, effects: [{ ...rule('can’t cast spells'), players: [1] }] as unknown as NonNullable<View['effects']> }));
+  assert.match(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, { ...barred!, cursor: last.cursor, events: [by('resolution'), { kind: 'drawn', player: 0, count: '1' }, ...last.events] }]))[0]!, /Seat 2 can’t cast spells until .*, you drew/);
   // What it does to its target comes from them too.
   const shrink = { ...rule('shrink'), kind: 'continuous', players: [], player_rule: null, cards: ['e1'], text: '−4/−4', duration: { duration: 'end_of_turn', turn: view().turn.number } };
   const [aimed, shrunk] = steps(view({ ...zap, objects: [...zap.objects, bears[2]!], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'e1', current: 'e1', legal: true }] })] }),
@@ -832,7 +837,7 @@ test('core\'s damage reads per hit before the life it costs, a line per life cha
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [by('combat'), hit('x', 1, { entity: 'player', player: 1 }), hit('w', 1, { entity: 'player', player: 1 }), hit('v', 1, { entity: 'player', player: 1 }), hit('y', 2, { entity: 'player', player: 1 }),
     by('state_based'), { kind: 'moved', from: field, to: yard(1), previous: 'u', successor: 'g' }, by('turn'), hit('z', 3, { entity: 'object', object: 'x' }, 1, false), hit('q', 2, { entity: 'object', object: 'w' }, 1, false), hit('q', 2, { entity: 'object', object: 'y' }, 1, false), hit('q', 2, { entity: 'object', object: 'v' }, 1, false),
     { kind: 'life_changed', player: 1, previous: '40', current: '38' }, { kind: 'life_changed', player: 1, previous: '38', current: '37' }] }])), [
-    'You: Combat damage · 5 to Seat 2, 1 died', '  [Alpha] ×3 dealt 1 each to Seat 2', '  [Bravo] dealt 2 to Seat 2', "  Seat 2's [Bear] died", 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Dealt 2 damage each to [Alpha] ×2', 'Seat 2: Dealt 2 damage to [Bravo]', 'Seat 2: Lost 2 life (38)', 'Seat 2: Lost 1 life (37)',
+    "You: Combat damage · Seat 2's Bear died, 5 to Seat 2", "  Seat 2's [Bear] died", '  [Alpha] ×3 dealt 1 each to Seat 2', '  [Bravo] dealt 2 to Seat 2', 'Seat 2: [Zap] dealt 3 damage to [Alpha]', 'Seat 2: Dealt 2 damage each to [Alpha] ×2', 'Seat 2: Dealt 2 damage to [Bravo]', 'Seat 2: Lost 2 life (38)', 'Seat 2: Lost 1 life (37)',
   ]);
   for (const owner of [0, 1]) {
     const [c, d] = steps(view(), view({ objects: [card('e1', owner ? '' : 'bear', exile, owner, down)], players: [seat(0, { library_count: 80 - (owner ? 0 : 1) }), seat(1, { library_count: 80 - owner })] }));

@@ -81,8 +81,10 @@ export function outcome(caused: readonly LogEntry[], by: number, view: View): Lo
       : did?.what === 'exiled' ? group.filter((e) => !e.did!.cards!.every((c) => seen(c) && back.has(c.handle))) : group;
     if (!kept.length) continue;
     const said: Phrase[] = did?.what === 'damage' ? hitPhrases(hits, view, ' damage') : [phrase(kept, other ? null : by, view, !out.length)];
-    const actor = typeof said[0]?.[0] === 'string' ? /^(you|Seat \d+|\d+ players) /.exec(said[0][0])?.[1] : undefined;
-    if (actor) other = actor !== seatWords(view, by);
+    const [head, next] = said[0] ?? [];
+    const actor = typeof head === 'string' ? /^(you|players|Seat \d+|\d+ players)(?: |$)/.exec(head)?.[1] : head && 'word' in head ? head.word : undefined;
+    // A rule for you "and Seat 2" too is no act of yours alone.
+    if (actor) other = actor !== seatWords(view, by) || next === ' and ' || next === ', ';
     out.push(...said);
   }
   return phrases(out);

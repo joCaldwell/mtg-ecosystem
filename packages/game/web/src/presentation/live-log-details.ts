@@ -2,7 +2,7 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { effectDuration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
-import { alike, both, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import { alike, both, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 import { all, hitPhrases, led, outcome, phrases } from './live-log-digest.ts';
 
 /* One line per action: what a resolution caused nests under its "resolved"
@@ -140,7 +140,9 @@ function paid(line: LogEntry, kids: readonly LogEntry[], view: View): LogEntry {
  * a round that was all prevented (Fog) says so instead ("Prevented 7 combat damage from 3 attackers"). */
 function combatDamage(round: Under, kids: readonly LogEntry[], { cursor, before, view }: LogStepViews): LogEntry {
   const lines = kids.reduce(alike, []).reduce((all: LogEntry[], e) => (e.did?.hits || e.did?.what === 'prevented' ? [...all, e] : gathered(all, e)), []), player = before.active ?? view.active ?? lines[0]!.player;
-  const died = lines.reduce((n, { did }) => n + (did?.what === 'died' ? did.cards!.length : 0), 0), hits = lines.flatMap((e) => e.did?.hits ?? []);
+  // The dead read first, so a long fight never hides them behind "Show more".
+  const fell = (e: LogEntry) => e.did?.what === 'died' || (e.did?.what === 'graveyard' && e.did.cards!.every((c) => seen(c) && isType(c, 'planeswalker')));
+  const dead = lines.filter(fell), order = [...dead, ...lines.filter((e) => !fell(e))], hits = lines.flatMap((e) => e.did?.hits ?? []);
   const stopped = lines.filter((e) => e.did?.what === 'prevented'), held = stopped.reduce((n, e) => n + e.did!.n!, 0);
   const sources = [...new Map(stopped.map((e) => [JSON.stringify(e.did!.by!.map((p) => (typeof p === 'object' && 'object' in p ? p.object.handle : p))), e.did!.by!])).values()];
   const attackers = sources.every(([p]) => typeof p === 'object' && 'object' in p && before.combat.some((a) => a.attacker === p.object.handle));
@@ -148,9 +150,18 @@ function combatDamage(round: Under, kids: readonly LogEntry[], { cursor, before,
   const parts: LogPart[] = !all ? ['Combat damage'] : [`Prevented ${held} combat damage`, ...(sources.length === 1 && sources[0]!.length ? [' from ', ...sources[0]!] : sources.length > 1 ? [` from ${plural(sources.length, attackers ? 'attacker' : 'creature')}`] : [])];
   return {
     key: `${cursor}.${round}`, turn: lines[0]!.turn, player, parts,
-    ...(all ? {} : { digest: phrases([...hitPhrases(hits, view, '', died > 0), ...(died ? [[`${died} died`]] : []), ...(held ? [[`${held} prevented`]] : [])]) }),
-    details: lines.map((e) => (e.did?.hits || e.did?.what === 'prevented' ? { ...e, parts: e.parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+) combat damage/, '$1').replace(/^(Prevented \d+) combat damage/, '$1') : p)) } : worded(e, player, view, []))),
+    ...(all ? {} : { digest: phrases([...(['died', 'graveyard'] as const).flatMap((what) => ends(dead.filter((e) => e.did!.what === what), what, view)), ...hitPhrases(hits, view, '', dead.length > 0), ...(held ? [[`${held} prevented`]] : [])]) }),
+    details: order.map((e) => (e.did?.hits || e.did?.what === 'prevented' ? { ...e, parts: e.parts.map((p) => (typeof p === 'string' ? p.replace(/^( \d+) combat damage/, '$1').replace(/^(Prevented \d+) combat damage/, '$1') : p)) } : worded(e, player, view, []))),
   };
+}
+
+/** Who fell in a round of combat damage, by whose they were, up to three cards by name ("your Bears ×2, Seat 2's Elf died"), else how many. */
+function ends(fallen: readonly LogEntry[], what: 'died' | 'graveyard', view: View): LogPart[][] {
+  const cards = fallen.flatMap((e) => e.did!.cards!), sides = grouped(fallen, (e) => e.player), says = what === 'died' ? ' died' : ' went to the graveyard';
+  if (!cards.length) return [];
+  const kinds = sides.reduce((n, side) => n + grouped(side.flatMap((e) => e.did!.cards!), (c) => c.oracle_id ?? (seen(c) ? c.handle : null)).length, 0);
+  return [kinds > 3 ? [`${what === 'died' ? cards.length : plural(cards.length, 'planeswalker')}${says}`]
+    : [...sides.flatMap((side, i): LogPart[] => [...(i ? [', '] : []), ...whoseIs(view, side[0]!.player), ...list(side.flatMap((e) => e.did!.cards!))]), says]];
 }
 
 /** A stack object's "resolved" line over what it caused. */
@@ -237,11 +248,13 @@ function happened(text: string): string | null {
  * ("creatures you control got +3/+3 and gained trample this turn"). A new controller is core's own event. */
 function gained(made: readonly VisibleEffect[], by: number, view: View): Given[] {
   const changed = made.filter((e) => e.kind === 'continuous' && e.mark.icon !== 'link' && e.cards?.length);
-  return grouped(changed, (e) => [[...e.cards!].sort(), e.duration]).flatMap((same): Given[] => {
-    const cards = view.objects.filter((o) => same[0]!.cards!.includes(o.handle)), only = cards.length === 1 ? cards[0]! : null;
+  // Core says which of these cards don't have a keyword it gives, as when they can't have it: those are left out.
+  const got = changed.map((e) => ({ ...e, cards: e.cards!.filter((c) => !e.unmet_on?.some((u) => u.object === c)) })).filter((e) => e.cards.length && !(e.unmet && !e.unmet_on?.length));
+  return grouped(got, (e) => [[...e.cards].sort(), e.duration]).flatMap((same): Given[] => {
+    const cards = view.objects.filter((o) => same[0]!.cards.includes(o.handle)), only = cards.length === 1 ? cards[0]! : null;
     if (!cards.length) return [];
     const past = same.map((e) => happened(e.text)), lasts = same[0]!.duration.duration === 'indefinite' ? '' : ` ${effectDuration(same[0]!, effectNames(view)).inline}`;
-    const does = `${past.every((p) => p !== null) ? ` ${past.join(' and ')}` : `: ${same.map((e) => lower(e.text)).join(', ')}`}${lasts}`;
+    const does = `${past.every((p) => p !== null) ? ` ${past.join(' and ')}` : `: ${same.map((e) => (cards.some((o) => o.names?.some((n) => e.text.startsWith(n))) ? e.text : lower(e.text))).join(', ')}`}${lasts}`;
     const names: LogPart[] = only ? [...(holder(only) === by ? [] : whoseIs(view, holder(only))), { object: only }] : list(cards);
     const parts = [...names, does];
     return [only ? { parts, phrase: parts, cards } : { parts, phrase: [all(cards, view), does], cards, brief: true }];
