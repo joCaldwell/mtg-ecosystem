@@ -270,7 +270,8 @@ pub(in crate::engine) fn stack_ability_source(
 }
 
 /// The card a stack item is named by, as its row shows it; none for a rule's
-/// own ability, The Ring, a token no card names, or a face-down source.
+/// own ability, The Ring, a token no card names, or a triggered ability
+/// whose source is face down.
 pub(in crate::engine) fn stack_card(
     txn: &RulesTxn,
     instance: &StackInstance,
