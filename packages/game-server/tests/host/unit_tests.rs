@@ -2287,6 +2287,38 @@ mod worker {
         )
         .unwrap();
     }
+    /// A seat's stream as its client holds it: cursor, view, changes applied, turns begun.
+    #[derive(Default)]
+    struct Followed(u64, Option<serde_json::Value>, usize, Vec<u64>);
+    /// Applies what `seat`'s stream has gained, checking every change against its digest.
+    fn follow(w: &Worker, seat: u8, stream: &mut Followed) -> serde_json::Value {
+        loop {
+            let Followed(cursor, view, changed, turns) = &mut *stream;
+            let page = w.stream_page(seat, *cursor, 32).unwrap().decode().unwrap();
+            for entry in page.entries {
+                match entry.publication {
+                    Publication::ViewReplaced { observation, .. } => {
+                        turns.push(observation.view.turn.number);
+                        *view = Some(serde_json::to_value(observation).unwrap());
+                    }
+                    Publication::ViewChanged {
+                        changes, digest, ..
+                    } => {
+                        let view = view.as_mut().unwrap();
+                        super::views::apply(view, &changes);
+                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
+                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
+                        *changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            *cursor = page.next.get();
+            if !page.has_more {
+                return view.clone().unwrap();
+            }
+        }
+    }
     #[test]
     fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
         use mtg_server::policy::{PolicyInput, Scripted, SeatPolicy, Threaded};
@@ -2315,41 +2347,15 @@ mod worker {
         );
         // Seat 0 and automated seat 3 follow their streams: each change rebuilds
         // its digest within one turn; each turn starts full.
-        let mut s = [(0, None, 0, vec![]), (0, None, 0, vec![])];
-        let mut follow = |w: &Worker, seat: u8, i: usize| loop {
-            let (cursor, view, changed, turns) = &mut s[i];
-            let page = w.stream_page(seat, *cursor, 32).unwrap().decode().unwrap();
-            for entry in page.entries {
-                match entry.publication {
-                    Publication::ViewReplaced { observation, .. } => {
-                        turns.push(observation.view.turn.number);
-                        *view = Some(serde_json::to_value(observation).unwrap());
-                    }
-                    Publication::ViewChanged {
-                        changes, digest, ..
-                    } => {
-                        let view = view.as_mut().unwrap();
-                        super::views::apply(view, &changes);
-                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
-                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
-                        *changed += 1;
-                    }
-                    _ => {}
-                }
-            }
-            *cursor = page.next.get();
-            if !page.has_more {
-                return view.clone().unwrap();
-            }
-        };
+        let mut s = [Followed::default(), Followed::default()];
         let mut human = Scripted::default();
         let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
         for id in 0..60 {
             while matches!(status, ExecutionStatus::Running) {
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
             }
-            follow(&worker, 0, 0);
-            follow(&worker, 3, 1);
+            follow(&worker, 0, &mut s[0]);
+            follow(&worker, 3, &mut s[1]);
             // Only the human seat is ever left to act.
             assert!(matches!(status, ExecutionStatus::Waiting));
             assert_eq!(worker.host.ready, [true, false, false, false]);
@@ -2363,14 +2369,15 @@ mod worker {
             ));
             status = ExecutionStatus::Running;
         }
-        for (seat, i, got) in [(0, 0, follow(&worker, 0, 0)), (3, 1, follow(&worker, 3, 1))] {
+        for (seat, stream) in [0, 3].into_iter().zip(&mut s) {
+            let got = follow(&worker, seat, stream);
             let mtg_server::protocol::ResumeState::Available { observation } =
                 worker.resume(seat).unwrap().state
             else {
                 panic!("committed view")
             };
             assert_eq!(got, serde_json::to_value(observation).unwrap());
-            assert!(s[i].2 > 0 && s[i].3.windows(2).any(|p| p[0] < p[1]));
+            assert!(stream.2 > 0 && stream.3.windows(2).any(|p| p[0] < p[1]));
         }
         // The scripted seat plays: lands reach its battlefield.
         assert!(
@@ -2523,7 +2530,7 @@ mod worker {
     /// The seat drafting an attack reads what every seat's view says once it is declared.
     #[test]
     fn a_drafted_attack_is_forecast_for_its_seat_and_then_shown_to_all() {
-        use mtg_server::protocol::{Draft, DraftCheckRequest, ResumeState};
+        use mtg_server::protocol::{Draft, DraftCheckRequest};
         let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
         let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
         let board = Box::new(board_start(
@@ -2568,14 +2575,22 @@ mod worker {
         assert_eq!(worker.combat_draft(&draft), None);
         let (token, answer) = (offer.id, Answer::Pick { picks });
         let command = request(&worker, 0, id + 1, CommandBody::Decision { token, answer });
+        let mut streams: [Followed; 4] = Default::default();
+        let mut shown = |w: &Worker| -> Vec<Option<serde_json::Value>> {
+            let views = (0..).zip(&mut streams).map(|(seat, s)| follow(w, seat, s));
+            views.map(|v| v.get("combat_forecast").cloned()).collect()
+        };
+        assert_eq!(shown(&worker), vec![None; 4]);
         worker.submit(0, command, now(&worker)).unwrap();
         settle(&mut worker);
-        for seat in 0..3 {
-            let ResumeState::Available { observation } = worker.resume(seat).unwrap().state else {
-                panic!("seat {seat}")
-            };
-            assert_eq!(observation.combat_forecast, rows);
+        let rows = serde_json::to_value(rows).unwrap();
+        assert_eq!(shown(&worker), vec![Some(rows); 4]);
+        // The damage dealt is the damage forecast, and takes the rows out of every stream.
+        worker.set_automation(super::seats("bot,bot,bot,bot"));
+        while observe(&worker.game, 0).unwrap().view.players[1].life != 29.into() {
+            worker.step(Instant::now(), Worker::advance).unwrap();
         }
+        assert_eq!(shown(&worker), vec![None; 4]);
     }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
