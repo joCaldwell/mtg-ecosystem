@@ -426,13 +426,14 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
-    /// CR 614.10: whether `player` skips this if it would begin for them now.
+    /// CR 614.10: the first permanent, in table order, that makes `player`
+    /// skip this if it would begin for them now.
     #[inline]
     pub(in crate::engine) fn static_skip(
         &self,
         player: PlayerId,
         what: TurnPart,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<ObjectId>, String> {
         static_skip(self, player, what)
     }
 
@@ -2199,18 +2200,23 @@ fn static_land_allowance(
     Ok(false)
 }
 
-fn static_skip(txn: &RulesTxn, player: PlayerId, what: TurnPart) -> Result<bool, String> {
+fn static_skip(
+    txn: &RulesTxn,
+    player: PlayerId,
+    what: TurnPart,
+) -> Result<Option<ObjectId>, String> {
     let summary = txn.static_summary();
     if !summary.unresolved && !summary.skips {
-        return Ok(false);
+        return Ok(None);
     }
     let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
         matches!(r, StaticRule::Skip { .. })
     })?;
-    Ok(rules.into_iter().any(|(source, rule)| {
+    let mut found = rules.into_iter().filter(|(source, rule)| {
         matches!(rule, StaticRule::Skip { player: who, what: skipped }
             if *skipped == what && txn.static_player(who, source.controller, player))
-    }))
+    });
+    Ok(found.next().map(|(source, _)| source.id))
 }
 
 fn static_hand_size(txn: &RulesTxn, player: PlayerId) -> Result<Option<Quantity>, String> {

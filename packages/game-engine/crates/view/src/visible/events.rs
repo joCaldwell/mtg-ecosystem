@@ -169,6 +169,25 @@ pub enum LibraryEnd {
     Bottom,
 }
 
+/// What a [`VisibleTableEvent::ScheduleChanged`] gave its player.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VisibleScheduleChange {
+    /// CR 500.7.
+    ExtraTurns { count: u32 },
+    /// CR 500.8: in the order they come, in the current turn.
+    ExtraPhases {
+        phases: Vec<mtg_contracts::kir::PhaseKind>,
+    },
+    /// CR 614.10.
+    Skip {
+        what: mtg_contracts::kir::TurnPart,
+        times: mtg_contracts::kir::SkipTimes,
+        during: mtg_contracts::kir::SkipDuring,
+    },
+}
+
 /// Cosmetic events local to one viewer's delta, in rules order.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -176,9 +195,9 @@ pub enum LibraryEnd {
 pub enum VisibleTableEvent {
     /// The cause of the results after it, until the next `batch` or the end of
     /// this delivery's events; the same cause may repeat. `pushed`,
-    /// `resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,
-    /// `pile_chosen`, `turn_began` and `skipped` stand on their own: a `batch` says nothing
-    /// about them and they do not end it. Sent only before a result this seat
+    /// `resolving`, `optional_answered`, `schedule_changed`, `departed`, `revealed`,
+    /// `piles_separated`, `pile_chosen`, `turn_began` and `skipped` stand on their own: a
+    /// `batch` says nothing about them and they do not end it. Sent only before a result this seat
     /// sees, or when a continuous effect begins.
     Batch {
         cause: VisibleBatchCause,
@@ -195,10 +214,22 @@ pub enum VisibleTableEvent {
         extra: bool,
     },
     /// CR 614.10: `player` skipped this turn or step. It comes before the turn
-    /// or step the game went on to.
+    /// or step the game went on to. `source` is the permanent that made them,
+    /// named as in `damage_dealt`; an effect that had resolved has none.
     Skipped {
         player: PlayerId,
         what: mtg_contracts::kir::TurnPart,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectHandle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oracle_id: Option<String>,
+    },
+    /// CR 500.7, 500.8, 614.10: a resolving effect gave `player` extra turns
+    /// or phases, or something to skip. Whether an extra turn is itself
+    /// skipped is decided only as it would begin (CR 614.10).
+    ScheduleChanged {
+        player: PlayerId,
+        change: VisibleScheduleChange,
     },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.

@@ -8071,6 +8071,27 @@
       ],
       "type": "string"
     },
+    "PhaseKind": {
+      "description": "A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.",
+      "oneOf": [
+        {
+          "enum": [
+            "combat"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "beginning",
+          "description": "CR 501.1: an added one has its untap, upkeep and draw steps.",
+          "type": "string"
+        },
+        {
+          "const": "main",
+          "description": "CR 505.1a: either main phase; an added one is a postcombat main phase.",
+          "type": "string"
+        }
+      ]
+    },
     "PhaseSchedule": {
       "additionalProperties": false,
       "description": "CR 500.1, 500.8: the phases of the current turn that have begun, the\ncurrent one last, and all those still to come, the next first. An added\nphase goes to the front of `to_come`; an empty one ends the turn.",
@@ -14426,6 +14447,79 @@
       ],
       "type": "object"
     },
+    "VisibleScheduleChange": {
+      "description": "What a [`VisibleTableEvent::ScheduleChanged`] gave its player.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "CR 500.7.",
+          "properties": {
+            "count": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "extra_turns",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 500.8: in the order they come, in the current turn.",
+          "properties": {
+            "kind": {
+              "const": "extra_phases",
+              "type": "string"
+            },
+            "phases": {
+              "items": {
+                "$ref": "#/$defs/PhaseKind"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "phases"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.10.",
+          "properties": {
+            "during": {
+              "$ref": "#/$defs/SkipDuring"
+            },
+            "kind": {
+              "const": "skip",
+              "type": "string"
+            },
+            "times": {
+              "$ref": "#/$defs/SkipTimes"
+            },
+            "what": {
+              "$ref": "#/$defs/TurnPart"
+            }
+          },
+          "required": [
+            "kind",
+            "what",
+            "times",
+            "during"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "VisibleSetup": {
       "additionalProperties": false,
       "properties": {
@@ -14855,7 +14949,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,\n`pile_chosen`, `turn_began` and `skipped` stand on their own: a `batch` says nothing\nabout them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
+          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `schedule_changed`, `departed`, `revealed`,\n`piles_separated`, `pile_chosen`, `turn_began` and `skipped` stand on their own: a\n`batch` says nothing about them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
           "properties": {
             "cause": {
               "$ref": "#/$defs/VisibleBatchCause"
@@ -14912,17 +15006,29 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 614.10: `player` skipped this turn or step. It comes before the turn\nor step the game went on to.",
+          "description": "CR 614.10: `player` skipped this turn or step. It comes before the turn\nor step the game went on to. `source` is the permanent that made them,\nnamed as in `damage_dealt`; an effect that had resolved has none.",
           "properties": {
             "kind": {
               "const": "skipped",
               "type": "string"
+            },
+            "oracle_id": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "player": {
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
               "type": "integer"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "what": {
               "$ref": "#/$defs/TurnPart"
@@ -14932,6 +15038,31 @@
             "kind",
             "player",
             "what"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 500.7, 500.8, 614.10: a resolving effect gave `player` extra turns\nor phases, or something to skip. Whether an extra turn is itself\nskipped is decided only as it would begin (CR 614.10).",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/VisibleScheduleChange"
+            },
+            "kind": {
+              "const": "schedule_changed",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "change"
           ],
           "type": "object"
         },

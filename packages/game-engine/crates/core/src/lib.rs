@@ -79,11 +79,12 @@ pub use engine::{
     VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect, VisibleEffectSource,
     VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts,
     VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer,
-    VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry, VisibleStackOutcome,
-    VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken, VisibleTriggerAbility,
-    VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
-    distinct_payment_choices, granted_triggered, inspect_dynamic_deck, json_integers_js_safe,
-    match_profile, playable_oracle_ids, policy_digest, validate_pod,
+    VisibleScheduleChange, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry,
+    VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken,
+    VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction,
+    ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
+    inspect_dynamic_deck, json_integers_js_safe, match_profile, playable_oracle_ids, policy_digest,
+    validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd,

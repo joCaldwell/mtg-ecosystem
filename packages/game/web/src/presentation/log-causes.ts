@@ -9,8 +9,9 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 export type Under = `${'r' | 'c'}:${string}` | `${'d' | 'a'}:${number}`;
 
 /** Events that stand on their own: a marker says nothing of them, and they don't end it.
- * An answer is its resolution's own, so it parts nothing that resolution did. */
-const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'optional_answered', 'departed', 'revealed', 'piles_separated', 'pile_chosen']);
+ * What `OWN` holds is its resolution's own, so it parts nothing that resolution did. */
+const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'optional_answered', 'schedule_changed', 'departed', 'revealed', 'piles_separated', 'pile_chosen']);
+const OWN = new Set<VisibleTableEvent['kind'] | undefined>(['optional_answered', 'schedule_changed']);
 
 /** The object still resolving as an update ends; `latest`: nothing has followed its own last result. */
 export interface Resolving { readonly handle: string; readonly latest: boolean }
@@ -45,7 +46,7 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
     // Its resolution began before the log did.
     else if (e.kind === 'optional_answered') resolving ??= e.source ?? null;
     const around: Under | null = resolving === null ? null : `r:${resolving}`;
-    if (e.kind === 'optional_answered' ? last !== around : e.kind !== 'departed' || last !== `r:${e.handle}`) last = null;
+    if (OWN.has(e.kind) ? last !== around : e.kind !== 'departed' || last !== `r:${e.handle}`) last = null;
     if (e.kind === 'departed' && e.handle === resolving) resolving = null;
     return around;
   });
@@ -54,7 +55,7 @@ export function causesOf(events: readonly VisibleTableEvent[], open: Resolving |
 /** `Resolving.latest` once these events have passed. */
 export function latest(events: readonly VisibleTableEvent[], causes: readonly (Under | null)[], open: Resolving): boolean {
   let at = events.length - 1;
-  while (events[at]?.kind === 'batch' || events[at]?.kind === 'resolving' || events[at]?.kind === 'optional_answered') {
+  while (events[at]?.kind === 'batch' || events[at]?.kind === 'resolving' || OWN.has(events[at]?.kind)) {
     const e = events[at--]!;
     if (e.kind === 'batch' && e.cause.kind === 'resolution') return e.cause.stack === open.handle;
   }

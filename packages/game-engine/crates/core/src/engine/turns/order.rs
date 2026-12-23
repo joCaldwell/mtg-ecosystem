@@ -89,19 +89,8 @@ pub type NewSkip = (TurnPart, SkipTimes, SkipDuring);
 struct Taken {
     player: PlayerId,
     extra: Option<ExtraTurnId>,
-    skipped: bool,
-}
-
-impl Taken {
-    fn part(&self) -> SkippedPart {
-        SkippedPart {
-            player: self.player,
-            what: match self.extra {
-                Some(_) => TurnPart::ExtraTurn,
-                None => TurnPart::Turn,
-            },
-        }
-    }
+    /// The turn itself, when it is skipped.
+    skipped: Option<SkippedPart>,
 }
 
 /// Which turns follow the current one.
@@ -191,14 +180,24 @@ impl TurnOrder {
         }
         true
     }
-    /// Whether an effect or a static ability skips this step or phase.
+    /// This step or phase, if an effect or a static ability skips it.
     fn skips_part(
         &mut self,
         txn: &RulesTxn,
         player: PlayerId,
         what: TurnPart,
-    ) -> Result<bool, String> {
-        Ok(self.use_skip(player, what) || txn.static_skip(player, what)?)
+    ) -> Result<Option<SkippedPart>, String> {
+        let part = |source| SkippedPart {
+            player,
+            what,
+            source,
+        };
+        Ok(if self.use_skip(player, what) {
+            Some(part(None))
+        } else {
+            let source = txn.static_skip(player, what)?;
+            source.map(|id| part(Some(id)))
+        })
     }
     /// The next turn. The normal order goes seat by seat, players who left
     /// included.
@@ -210,8 +209,22 @@ impl TurnOrder {
             let turn = self.waiting.remove(0);
             (turn.player, Some(turn.id))
         };
-        let skipped = self.use_skip(player, TurnPart::Turn)
-            || extra.is_some() && txn.static_skip(player, TurnPart::ExtraTurn)?;
+        let part = |source| SkippedPart {
+            player,
+            what: match extra {
+                Some(_) => TurnPart::ExtraTurn,
+                None => TurnPart::Turn,
+            },
+            source,
+        };
+        let skipped = if self.use_skip(player, TurnPart::Turn) {
+            Some(part(None))
+        } else if extra.is_some() {
+            let source = txn.static_skip(player, TurnPart::ExtraTurn)?;
+            source.map(|id| part(Some(id)))
+        } else {
+            None
+        };
         Ok(Taken {
             player,
             extra,
@@ -268,6 +281,10 @@ impl TurnOrder {
 pub struct SkippedPart {
     pub player: PlayerId,
     pub what: TurnPart,
+    /// The permanent whose static ability skipped it; `None` for an effect
+    /// that had resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ObjectId>,
 }
 
 /// The game moved on by one step.
@@ -350,9 +367,9 @@ fn go_past(
     skipped: &mut Vec<SkippedPart>,
 ) -> Result<bool, String> {
     while let Some(what) = part(next.step)
-        && order.skips_part(txn, player, what)?
+        && let Some(part) = order.skips_part(txn, player, what)?
     {
-        skipped.push(SkippedPart { player, what });
+        skipped.push(part);
         if what == TurnPart::Combat {
             next.schedule.begun.pop();
             next.step = TurnStep::EndCombat;
@@ -408,9 +425,9 @@ pub(super) fn advance(txn: &RulesTxn) -> Result<TurnAdvance, String> {
         round += u64::from(turn.extra.is_none() && turn.player == txn.prepared.first_player());
         // CR 614.10a, 800.4k: a skipped turn never would have begun, so
         // nothing that lasts until it ends.
-        if turn.skipped {
+        if let Some(part) = turn.skipped {
             if txn.is_live(turn.player) {
-                skipped.push(turn.part());
+                skipped.push(part);
             }
             continue;
         }
@@ -456,7 +473,7 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
     // Whether this part, the next to come, is skipped as the game stands.
     let mut skips = |what: TurnPart| -> Result<bool, String> {
         let skips = match rules.active {
-            Some(player) => order.skips_part(txn, player, what)?,
+            Some(player) => order.skips_part(txn, player, what)?.is_some(),
             None => false,
         };
         (if skips { &mut missed } else { &mut comes }).push(what);
@@ -498,7 +515,7 @@ pub(in crate::engine) fn visible_turn(txn: &RulesTxn) -> Result<VisibleTurn, Str
         while seats < 4 {
             let turn = order.take(txn)?;
             seats += usize::from(turn.extra.is_none());
-            if !turn.skipped && txn.is_live(turn.player) {
+            if turn.skipped.is_none() && txn.is_live(turn.player) {
                 coming.push(ComingTurn {
                     player: turn.player,
                     extra: turn.extra.is_some(),

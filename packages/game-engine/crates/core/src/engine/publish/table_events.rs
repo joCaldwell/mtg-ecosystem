@@ -47,8 +47,8 @@ pub(in crate::engine) enum Beat {
     /// CR 500.1: a turn's owner, number and round, and whether it is an extra
     /// turn.
     TurnBegan(PlayerId, u64, u64, bool),
-    /// CR 614.10: the player went past this turn or step.
-    Skipped(PlayerId, mtg_contracts::kir::TurnPart),
+    Skipped(turns::SkippedPart),
+    Schedule(PlayerId, VisibleScheduleChange),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
@@ -763,7 +763,25 @@ impl Beat {
                 round,
                 extra,
             },
-            Self::Skipped(player, what) => Event::Skipped { player, what },
+            Self::Skipped(turns::SkippedPart {
+                player,
+                what,
+                source,
+            }) => {
+                let named = source
+                    .and_then(|id| facts::source_names(before, after, seat, id, Zone::Battlefield));
+                let (source, oracle_id) = named.unzip();
+                Event::Skipped {
+                    player,
+                    what,
+                    source,
+                    oracle_id: oracle_id.flatten(),
+                }
+            }
+            Self::Schedule(player, ref change) => Event::ScheduleChanged {
+                player,
+                change: change.clone(),
+            },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;

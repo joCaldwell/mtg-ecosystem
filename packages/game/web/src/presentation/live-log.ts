@@ -139,7 +139,7 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   counted(lines, was, now, events);
   damaged(lines, view, was, now, events);
   phased(lines, was, now, events);
-  scheduled(lines, events);
+  scheduled(lines, was, now, events);
   copied(lines, was, now, events);
   turned(lines, was, now, events);
   designated(lines, was, now, events);

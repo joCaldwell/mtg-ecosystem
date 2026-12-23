@@ -7,7 +7,7 @@ import { cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, obje
 import { livePool } from './live-mana.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
-import { lossWords, lower } from './log-lines.ts';
+import { lossWords, lower, skipWords } from './log-lines.ts';
 
 const ENTERED = 'Entered this turn';
 
@@ -85,7 +85,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const skips = (player: number) => {
     // Whole turns lead: a narrow seat folds the last tags.
     const words = (view.turn.skips ?? []).filter((skip) => skip.player === player)
-      .sort((a, b) => skipRank(a) - skipRank(b)).map(skipWords);
+      .sort((a, b) => skipRank(a) - skipRank(b)).map((skip) => `Skips ${skipWords(skip)}`);
     return words.length ? { skips: words } : {};
   };
   const seats: PlaySeat[] = ordered.map((player, i) => {
@@ -183,18 +183,7 @@ function playerDesignations(player: View['players'][number]) {
 }
 
 type Skip = NonNullable<View['turn']['skips']>[number];
-const SKIPPED: Record<Skip['what'], string> = { turn: 'turn', extra_turn: 'extra turn', combat: 'combat', untap: 'untap', upkeep: 'upkeep', draw: 'draw' };
-
 const skipRank = ({ what }: Skip) => (what === 'turn' ? 0 : what === 'extra_turn' ? 1 : 2);
-
-/** A skip still waiting for its player (CR 614.10): "Skips next 2 turns", or
- * "Skips combat next turn" where only that turn's are skipped. */
-function skipWords({ what, times, during }: Skip): string {
-  const part = SKIPPED[what];
-  if (times.kind === 'all') return `Skips ${part} next turn`;
-  const counted = times.count === 1 ? part : `${times.count} ${part}s`;
-  return during === 'next_turn' ? `Skips first ${counted} next turn` : `Skips next ${counted}`;
-}
 
 /** Core supplies each graveyard bottom to top; validate against visible objects. */
 function buildGraveyards(view: View, byHandle: ReadonlyMap<string, VisibleObject>): Map<number, VisibleObject[]> {
