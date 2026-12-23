@@ -730,31 +730,29 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     }
     Ok(())
 }
-/// CR 800.4a: a replacement asked about while a cost is paid is asked no more
-/// once the payer or something that paid left. The payment beneath then ends or
-/// asks again as its own.
-fn drop_departed_question(txn: &mut RulesTxn, lost_stack: &[StackId]) -> Result<(), String> {
+/// CR 800.4a: takes a replacement question off the payment that asks it, which
+/// has its input back as it was before the question.
+fn part_payment_question(txn: &mut RulesTxn) -> Result<Option<replacement::PendingOrder>, String> {
     let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
-        return Ok(());
+        return Ok(None);
     };
-    let resume = txn.saved_frame(order.resume)?;
-    let payer_left = match resume {
-        Frame::ManaAbility { activation } => !txn.is_live(activation.player),
-        Frame::ManaSourceChoice { player, .. } => !txn.is_live(*player),
-        Frame::SpecialAction { payment } => !txn.is_live(payment.player),
-        Frame::DeclarationPayment { payment } => !txn.is_live(payment.player),
-        frame => match frame.announcement() {
-            Some(cast) => lost_stack.contains(&cast.stack_id),
-            None => return Ok(()),
-        },
-    };
-    if payer_left || order.objects().any(|object| txn.current(object).is_err()) {
-        let resume = resume.clone();
-        let rules = txn.rules_mut();
-        rules.pending = None;
-        rules.frame = resume;
+    let below = txn.saved_frame(order.resume)?;
+    let pays = matches!(
+        below,
+        Frame::ManaAbility { .. }
+            | Frame::ManaSourceChoice { .. }
+            | Frame::SpecialAction { .. }
+            | Frame::DeclarationPayment { .. }
+    ) || below.announcement().is_some();
+    if !pays {
+        return Ok(None);
     }
-    Ok(())
+    let (order, below) = ((**order).clone(), below.clone());
+    let rules = txn.rules_mut();
+    rules.frame = below;
+    rules.pending = order.input().cloned();
+    txn.retire_returned_frames()?;
+    Ok(Some(order))
 }
 /// CR 800.4a: brings the installed work to what remains without `player`.
 /// Once every live player has passed, `resolves` starts the next resolution;
@@ -770,7 +768,25 @@ fn revalidate_departed_work(
         revalidate_departed_work(txn, player, lost_stack, false)?;
         txn.rejoin_interrupting_event(above)?;
     }
-    drop_departed_question(txn, lost_stack)?;
+    // A payment that a departure changed ends or asks again as its own. One it
+    // left alone keeps its question and the answers that still hold.
+    if let Some(mut order) = part_payment_question(txn)? {
+        let before = (
+            txn.state.rules.frame.clone(),
+            txn.state.rules.pending.clone(),
+        );
+        revalidate_departed_work(txn, player, lost_stack, resolves)?;
+        let rules = &txn.state.rules;
+        if (&rules.frame, &rules.pending) == (&before.0, &before.1) {
+            txn.rules_mut().pending = None;
+            order.resume = txn.save_frame(before.0);
+            txn.rules_mut().frame = Frame::ReplacementOrder {
+                order: Box::new(order),
+            };
+            txn.revalidate_replacement_departure()?;
+        }
+        return Ok(());
+    }
     txn.revalidate_pending_batch()?;
     txn.revalidate_mana_departure()?;
     // CR 608.2g/m: discard an unfinished announcement whose source left.

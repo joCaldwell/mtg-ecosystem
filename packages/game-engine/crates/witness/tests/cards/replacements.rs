@@ -77,6 +77,8 @@ fn printed_life_and_draw_replacements() {
 /// instead of a move, a draw or a gain of life, and when it may be declined.
 #[test]
 fn replacements_that_do_something_else_instead() {
+    const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
+    const SPITE: &str = record!("7d69be1e-701a-4bcb-a83e-38b4174f7828");
     const KALITAS: &str = record!("e1cfd1cb-44a5-429f-a5c1-e6d29bad1c71");
     const LEYLINE: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
     const COLOSSUS: &str = record!("1b09d0cf-403c-4a15-aeee-602a1bdaf0c1");
@@ -152,7 +154,7 @@ fn replacements_that_do_something_else_instead() {
             "a cost whose permanent leaves with its owner takes the activation back",
             &[NECROMANCER, KALITAS, REST],
             "any; 1>0B Apprentice Necromancer; 0B Swamp; 0G Grizzly Bears; 2B Kalitas, Traitor of Ghet; 2B Rest in Peace; libs Island*4",
-            "act 0; t 2; mana 1; pay -; pick 0; req; chk reason=0:Replacement; concede 1; req; recover; settle",
+            "act 0; t 2; mana 1; pay -; req; chk reason=0:Replacement; concede 1; req; recover; settle",
             "stack=0; tap 1=n; zone 2=G0; tok 2=0",
         ),
         (
@@ -161,6 +163,27 @@ fn replacements_that_do_something_else_instead() {
             "any; 0H Fling; 2>0B Grizzly Bears; 0B Wand of the Worldsoul; 0B Mountain; 0B Grizzly Bears; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace; libs Island*4",
             "act 2; settle; cast 0; t p1; reserve 1; mana 3; finish; pickc 4; req; chk reason=0:Replacement; concede 2; recover; reserve 4; finish; pickc 4; pick 0; settle",
             "zone 0=E; zone 4=E; life 1=38",
+        ),
+        (
+            "a question in a payment stays, with the answers given, when a player it doesn't concern leaves",
+            &[SPITE, KALITAS, REST],
+            "any; 0H Kaervek's Spite; 0B Swamp*3; 0B Grizzly Bears*2; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace",
+            "cast 0; t p1; pay 1..=3; pick 0; req; pick 0; req; chk reason=0:Replacement; leaves; concede 3; recover; pick 0; settle",
+            "zone 4=E; zone 5=E; life 1=35",
+        ),
+        (
+            "a permanent sacrificed with others leaves with its owner while another asks, and the cost is paid without it",
+            &[SPITE, KALITAS, REST],
+            "any; 0H Kaervek's Spite; 0B Swamp*3; 0B Grizzly Bears; 2>0B Grizzly Bears; 0H Forest; 1B Kalitas, Traitor of Ghet; 1B Rest in Peace",
+            "cast 0; t p1; pay 1..=3; pick 0; req; chk reason=0:Replacement; leaves; concede 2; recover; pick 0; settle",
+            "zone 4=E; zone 6=E; life 1=35",
+        ),
+        (
+            "an order that no answer lets the player finish isn't offered",
+            &[FOUNTAIN, REST, COLOSSUS],
+            "any; 0H Blood Fountain; 0H Darksteel Colossus; 0B Swamp*2; 1B Rest in Peace; libs Island*4",
+            "cast 0; pay 2; settle; act T0; pay 3; pickc 1; chk offer_count=3; pick 2; req; chk reason=0:Replacement; recover; pick 0; settle",
+            "zone T0=gone; hand 0=1; stack=0",
         ),
         (
             "a permanent returned during a payment still enters when the payer leaves",
