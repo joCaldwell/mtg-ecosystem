@@ -1,5 +1,8 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
-import { useEffect, useMemo } from "react";
+import { api, type GameRound } from "../../api/client.ts";
+import { Recap } from "../play/index.ts";
+import { useToast } from "../../ui/index.ts";
+import { useEffect, useMemo, useState } from "react";
 import { LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
 import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost } from "../../app/game-host.ts";
@@ -33,7 +36,34 @@ function useHostedGameHost() {
 export function LiveGamePage({ gameId }: { gameId: string }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
-  return <GameLiveGamePage key={userId} host={host} gameId={gameId} TableAppearance={TableAppearance} />;
+  const { toast } = useToast();
+  const [board, setBoard] = useState<boolean | null>(null);
+  const flush = useMemo(() => {
+    const pending: GameRound[] = [];
+    let writing = Promise.resolve();
+    // Keep the head of the queue until acknowledged. Cursor ordering on
+    // the server makes retries safe even when only the reply was lost.
+    return (rounds: GameRound[] = []) => {
+      writing = writing.then(async () => {
+        pending.push(...rounds);
+        while (pending.length) {
+          const batch = pending.slice(0, 32);
+          try { await api.recordRounds(gameId, batch); }
+          catch {
+            if (!rounds.length) toast("Some rounds couldn’t be saved.", { tone: "error" });
+            return;
+          }
+          pending.splice(0, batch.length);
+        }
+      });
+      return writing;
+    };
+  }, [gameId, userId, toast]);
+  const recapHost = useMemo(() => ({ ...host, onRecap: setBoard, recordRounds: flush }), [host, flush]);
+  return <>
+    <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} TableAppearance={TableAppearance} />
+    {board !== null && <Recap gameId={gameId} onClose={() => setBoard(null)} finalBoard={board} beforeLoad={flush} />}
+  </>;
 }
 
 export function LiveGameStarting({ launch }: { launch: Parameters<typeof GameLiveGameStarting>[0]["launch"] }) {

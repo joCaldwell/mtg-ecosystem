@@ -97,6 +97,20 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
   if (coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
+  const recorded = useRef<string | null>(null);
+  useEffect(() => {
+    if (!way?.record || !log?.rounds || log.scope !== coinScope) return;
+    // Flush closed rounds together, including the last only once its view
+    // has reached the log. A resume may bring several in a single paint.
+    const end = outcome && log.cursor === snapshot.trail.at(-1)?.cursor ? log.rounds.length : log.rounds.length - 1;
+    const head = log.rounds[end - 1];
+    if (!head || recorded.current === head.cursor) return;
+    const start = log.rounds.findIndex(r => r.cursor === recorded.current) + 1;
+    const batch = log.rounds.slice(start, end);
+    if (end === log.rounds.length) batch[batch.length - 1] = { ...head, final: true };
+    way.record(batch);
+    recorded.current = head.cursor;
+  }, [log, coinScope, outcome, snapshot.trail, way?.record]);
   const latestLog = useRef(log);
   // Set once shown: a kept log that cannot be drawn is not kept again.
   useEffect(() => { latestLog.current = account && log?.scope === coinScope ? log : null; });

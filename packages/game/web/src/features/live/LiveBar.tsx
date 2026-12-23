@@ -23,6 +23,8 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
  * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. `report` is there for a game that can be reported, over or not. */
 export interface LiveBack {
+  readonly recap?: () => void;
+  readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;
