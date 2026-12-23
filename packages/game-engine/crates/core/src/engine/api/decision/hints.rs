@@ -151,6 +151,33 @@ fn life_short(txn: &RulesTxn, player: PlayerId, life: &Quantity) -> Option<bool>
     Some(!chosen_cost::life_in_reach(txn, player, life, true).ok()?)
 }
 
+/// CR 107.4e-f, 601.2b: whether the total as `declare` announces it provably
+/// can't be paid with any of these hybrid `outcomes`; none when a later choice
+/// could still lower it.
+fn outcomes_short(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    purse: &Purse,
+    outcomes: &[mtg_contracts::HybridOutcome],
+    declare: impl Fn(&mut Declaration),
+) -> Option<bool> {
+    for outcome in outcomes {
+        if life_short(txn, entry.controller, &outcome.life)? {
+            continue;
+        }
+        let (total, reducible) = txn
+            .quote_declared(entry, |declared| {
+                declare(declared);
+                declared.hybrid.clone_from(&outcome.payments);
+            })
+            .ok()?;
+        if reducible || !purse.short(&total)? {
+            return (!reducible).then_some(false);
+        }
+    }
+    Some(true)
+}
+
 /// CR 107.3a, 601.2f: the greatest X the mana could pay for, where X is in
 /// the cost and no later choice lowers the total.
 fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
@@ -170,21 +197,9 @@ fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     let hybrid = txn.entry_hybrid_symbols(entry).ok()?;
     let outcomes = mtg_contracts::hybrid_outcomes(&hybrid).ok()?;
     let highest = greatest(u32::try_from(min.to_usize()?).ok()?, |x| {
-        for outcome in &outcomes {
-            if life_short(txn, entry.controller, &outcome.life)? {
-                continue;
-            }
-            let (total, reducible) = txn
-                .quote_declared(entry, |declared| {
-                    declared.x = Some(i64::from(x).into());
-                    declared.hybrid.clone_from(&outcome.payments);
-                })
-                .ok()?;
-            if reducible || !purse.short(&total)? {
-                return (!reducible).then_some(false);
-            }
-        }
-        Some(true)
+        outcomes_short(txn, entry, &purse, &outcomes, |declared| {
+            declared.x = Some(i64::from(x).into());
+        })
     })?;
     Some(ManaHint::HighestX {
         x: i64::from(highest).into(),
@@ -249,7 +264,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             return cost_outcomes(txn, d, cast);
         }
         (Reason::AdditionalCosts, Frame::AdditionalCosts { .. }) => {
-            return options_short(txn);
+            return options_short(txn, d);
         }
         (Reason::AnnounceX, Frame::AnnounceX { .. }) => return highest_x(txn, d),
         (Reason::OptionalEffect, Frame::ResolutionPayment { payment, .. }) => {
@@ -303,17 +318,31 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             cast_short(txn, player, &ceiling, action)?.then_some(i as u32)
         })
         .collect();
-    (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
+    (!candidates.is_empty()).then_some(ManaHint::ShortCasts {
+        candidates,
+        none_short: false,
+    })
 }
 
-/// CR 601.2b, 601.2f, 118.9: marks each option whose total, with nothing else
-/// announced, provably can't be paid: every alternative, and the extras when
-/// no alternative could stand in for the mana cost beside them.
-fn options_short(txn: &RulesTxn) -> Option<ManaHint> {
+/// CR 601.2b, 601.2f, 118.9: the options, and choosing none of them, that
+/// provably can't be paid.
+fn options_short(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     let entry = txn.top().ok()?;
     let purse = Purse::announced(txn, entry)?;
+    let candidates = short_options(txn, entry, &purse).unwrap_or_default();
+    let none_short = no_option_short(txn, d, entry, &purse).unwrap_or(false);
+    (none_short || !candidates.is_empty()).then_some(ManaHint::ShortCasts {
+        candidates,
+        none_short,
+    })
+}
+
+/// Each option whose total, with nothing else announced, provably can't be
+/// paid: every alternative, and the extras when no alternative could stand in
+/// for the mana cost beside them.
+fn short_options(txn: &RulesTxn, entry: &StackInstance, purse: &Purse) -> Option<Vec<u32>> {
     let alternatives = txn.offers_alternative(entry).ok()?;
-    let mut candidates = vec![];
+    let mut short = vec![];
     for (i, (key, option)) in (0..).zip(txn.offered_optional_costs(entry).ok()?) {
         if !option.alternative() && alternatives || option.mana.is_none() {
             continue;
@@ -324,10 +353,35 @@ fn options_short(txn: &RulesTxn) -> Option<ManaHint> {
             })
             .ok()?;
         if !reducible && purse.short(&total)? {
-            candidates.push(i);
+            short.push(i);
         }
     }
-    (!candidates.is_empty()).then_some(ManaHint::ShortCasts { candidates })
+    Some(short)
+}
+
+/// Whether choosing no option is legal and its total provably can't be paid.
+/// CR 107.3a, 202.3e: none while an X is open, since a greater mana value can
+/// cost less.
+fn no_option_short(
+    txn: &RulesTxn,
+    d: &Decision<Rules>,
+    entry: &StackInstance,
+    purse: &Purse,
+) -> Option<bool> {
+    let Shape::Pick { slots, .. } = &d.shape else {
+        return None;
+    };
+    let picks = vec![vec![]; slots.len()];
+    d.shape.check(&Answer::Pick { picks }).ok()?;
+    let definition = txn.stack_definition(entry).ok()?;
+    if definition.required_costs_announce_x() || costs::entry_symbols(txn, entry).ok()?.x > 0 {
+        return None;
+    }
+    let hybrid = txn.entry_hybrid_symbols(entry).ok()?;
+    let outcomes = mtg_contracts::hybrid_outcomes(&hybrid).ok()?;
+    outcomes_short(txn, entry, purse, &outcomes, |declared| {
+        declared.options = Some(vec![]);
+    })
 }
 
 /// CR 601.2b, 601.2f, 118.9: whether every way to pay for this offered cast

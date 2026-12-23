@@ -203,6 +203,7 @@ mod autopilot {
             let opened = observation.decision.as_mut().unwrap();
             opened.mana_hint = (case["short_cast"] == true).then(|| ManaHint::ShortCasts {
                 candidates: vec![2],
+                none_short: false,
             });
             opened.candidates.truncate(2);
             if opened.mana_hint.is_some() {

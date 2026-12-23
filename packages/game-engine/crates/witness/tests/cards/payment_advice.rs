@@ -1189,7 +1189,8 @@ fn payment_advice_pays_what_it_names() {
 }
 
 /// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own
-/// payment. An offer to pay is marked only when no way to accept it can be paid.
+/// payment. An offer to pay is marked only when no way to accept it can be paid,
+/// and a spell's own price beside another one only when it can't be paid.
 #[test]
 fn mana_hints_for_filter_lands_ward_and_x() {
     use mtg_core::ManaHint;
@@ -1215,7 +1216,16 @@ fn mana_hints_for_filter_lands_ward_and_x() {
     let highest = |x: i64| Some(ManaHint::HighestX { x: x.into() });
     let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
     let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
+    let daze = &[record!("70486bee-6ee7-41ea-b834-8caf4699302b")][..];
+    let island = "any; 0H Daze; 0H Grizzly Bears; 0B Forest*2; 0B Island";
+    let second = format!("{island}; 0B Island");
+    let own_price = ManaHint::ShortCasts {
+        candidates: vec![],
+        none_short: true,
+    };
     for (cards, board, steps, hint) in [
+        (daze, island, "cast 1; pay 2,3; cast 0", Some(own_price)),
+        (daze, &second, "cast 1; pay 2,3; cast 0", None),
         (filter, alone, "cast 0", short()),
         (filter, &funded, "cast 0", None),
         (
@@ -1439,7 +1449,7 @@ fn mana_hints_match_the_payment_that_follows() {
             _ => false,
         });
         let marked = offers.all(|(i, _)| {
-            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+            matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                 if candidates.contains(&i))
         });
         assert_eq!(marked, short, "{board}");
@@ -1514,7 +1524,7 @@ fn mana_hints_count_triggers_and_sources_that_stay() {
                     matches!(c, Candidate::Action { action: Action::Cast { card } } if *card == hand)
                 });
                 let offer = offer.expect("a cast offer") as u32;
-                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates })
+                matches!(&d.mana_hint, Some(ManaHint::ShortCasts { candidates, .. })
                     if candidates.contains(&offer))
             });
             assert_eq!(marked, *short, "{board}: {steps}");
