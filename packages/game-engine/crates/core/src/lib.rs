@@ -106,6 +106,7 @@ pub use engine::{
     VisiblePlayerRule, VisibleRestrictedMana, VisibleUnmet, card_type_name_label,
     counter_kind_label, event_object_role_display, keyword_wire,
 };
+pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};
 pub use engine::{CounterChange, CounterCost, CounterHolder};
 pub use mtg_view::BorrowedPosition;
 pub use mtg_view::{

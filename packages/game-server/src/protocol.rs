@@ -1,5 +1,5 @@
 //! Rust DTOs are the wire authority; core projections are embedded directly.
-use mtg_core::{Answer, DecisionToken, Observation, Staging};
+use mtg_core::{Answer, DecisionToken, Observation, Reason, Staging};
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -313,11 +313,27 @@ pub struct DraftCheckResponse {
     /// CR 508.1c-d, 509.1b-c: why an attack or block draft is refused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// `Observation.combat_forecast` as if this attack or block were declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub forecast: Vec<mtg_core::CombatForecast>,
+}
+
+/// An attack or block being picked, for the worker to forecast.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombatDraft {
+    pub seat: u8,
+    pub expected_revision: Counter,
+    pub token: DecisionToken,
+    pub picks: Vec<Vec<u32>>,
 }
 
 impl DraftCheckRequest {
+    /// The verdict without its forecast, and the draft to forecast.
     #[doc(hidden)]
-    pub fn check(self, resume: SeatResume) -> Option<DraftCheckResponse> {
+    pub fn check(self, resume: SeatResume) -> Option<(DraftCheckResponse, Option<CombatDraft>)> {
+        let seat = resume.viewer.0;
         let revision = self.expected_revision;
         let token = self.token;
         let observation = current_observation(resume, &revision, &token)?;
@@ -326,7 +342,16 @@ impl DraftCheckRequest {
             Draft::Pick { picks } => Answer::Pick { picks },
             Draft::Distribute { amounts } => Answer::Distribute { amounts },
         };
-        Some(DraftCheckResponse {
+        let combat = match (&decision.reason, &answer) {
+            (Reason::Attackers | Reason::Blockers, Answer::Pick { picks }) => Some(CombatDraft {
+                seat,
+                expected_revision: revision.clone(),
+                token: token.clone(),
+                picks: picks.clone(),
+            }),
+            _ => None,
+        };
+        let verdict = DraftCheckResponse {
             protocol_version: PROTOCOL_VERSION,
             revision,
             token,
@@ -334,7 +359,9 @@ impl DraftCheckRequest {
             gates_met: decision.shape.gates_met(&answer),
             reason: (observation.decision_context.as_ref())
                 .and_then(|context| mtg_core::refusal_reason(context, &decision.shape, &answer)),
-        })
+            forecast: vec![],
+        };
+        Some((verdict, combat))
     }
 }
 

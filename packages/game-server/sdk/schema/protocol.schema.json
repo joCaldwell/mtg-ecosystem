@@ -4025,6 +4025,95 @@
       ],
       "type": "object"
     },
+    "CombatForecast": {
+      "additionalProperties": false,
+      "description": "CR 510: what the combat damage still to come does to an attacked player if\nnothing else happens first. Triggered abilities and spells still to\nresolve, declaration costs and other ways to divide damage are left out.",
+      "properties": {
+        "blocks": {
+          "description": "This player's blocks are declared, or the draft has one. False: the\nnumbers hold if nothing blocks.",
+          "type": "boolean"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CombatForecastResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while the damage is being dealt, or when it depends on a choice."
+        }
+      },
+      "required": [
+        "player",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "CombatForecastResult": {
+      "additionalProperties": false,
+      "properties": {
+        "commanders": {
+          "description": "The commanders that add damage here, the highest total first.",
+          "items": {
+            "$ref": "#/$defs/CommanderDamageForecast"
+          },
+          "type": "array"
+        },
+        "damage": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "Without damage dealt as poison counters."
+        },
+        "life": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "The total afterwards."
+        },
+        "loses": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForecastLoss"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first reason this player loses (CR 704.5)."
+        },
+        "poison": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "The total afterwards."
+        },
+        "poison_added": {
+          "$ref": "#/$defs/ExactQuantity"
+        }
+      },
+      "required": [
+        "damage",
+        "life",
+        "poison_added",
+        "poison"
+      ],
+      "type": "object"
+    },
     "CombatLethal": {
       "additionalProperties": false,
       "description": "A positive player allocation requires lethal damage on this blocker\nfrom the combined assignments of all attacking creatures.",
@@ -4260,6 +4349,28 @@
           "type": "object"
         }
       ]
+    },
+    "CommanderDamageForecast": {
+      "additionalProperties": false,
+      "properties": {
+        "damage": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "CR 903.10a: the total afterwards."
+        },
+        "designation": {
+          "description": "As in `PermittedView.commanders`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "designation",
+        "damage"
+      ],
+      "type": "object"
     },
     "CommanderHistory": {
       "additionalProperties": false,
@@ -5112,6 +5223,13 @@
         "admissible": {
           "type": "boolean"
         },
+        "forecast": {
+          "description": "`Observation.combat_forecast` as if this attack or block were declared.",
+          "items": {
+            "$ref": "#/$defs/CombatForecast"
+          },
+          "type": "array"
+        },
         "gates_met": {
           "items": {
             "type": "boolean"
@@ -5503,6 +5621,14 @@
         "heads"
       ],
       "type": "object"
+    },
+    "ForecastLoss": {
+      "enum": [
+        "life",
+        "poison",
+        "commander_damage"
+      ],
+      "type": "string"
     },
     "FundedSource": {
       "additionalProperties": false,
@@ -6635,6 +6761,13 @@
     "Observation": {
       "additionalProperties": false,
       "properties": {
+        "combat_forecast": {
+          "description": "CR 510: what the attack under way would do to each player attacked.\nThe host fills it; the engine leaves it empty.",
+          "items": {
+            "$ref": "#/$defs/CombatForecast"
+          },
+          "type": "array"
+        },
         "decision": {
           "anyOf": [
             {
@@ -11593,6 +11726,13 @@
         "set": {
           "additionalProperties": false,
           "properties": {
+            "combat_forecast": {
+              "description": "CR 510: what the attack under way would do to each player attacked.\nThe host fills it; the engine leaves it empty.",
+              "items": {
+                "$ref": "#/$defs/CombatForecast"
+              },
+              "type": "array"
+            },
             "decision": {
               "anyOf": [
                 {

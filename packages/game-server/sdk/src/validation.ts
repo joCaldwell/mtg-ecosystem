@@ -41,6 +41,7 @@ export function draftCheckRequest(value: unknown): DraftCheckRequest {
   return value;
 }
 export function draftCheckResponse(value: unknown): DraftCheckResponse {
+  exactNumbers(value);
   if (!draft_checkValidator(value)) throw new ProtocolError('Invalid draft check response');
   return value;
 }

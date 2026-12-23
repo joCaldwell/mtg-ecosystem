@@ -148,12 +148,18 @@ impl CommanderLedger {
             .collect()
     }
     pub fn has_lethal_commander_damage(&self, player: PlayerId) -> bool {
+        self.lethal_to(player).next().is_some()
+    }
+    /// CR 903.10a: the commanders that dealt `player` 21 or more combat damage.
+    pub(super) fn lethal_to(&self, player: PlayerId) -> impl Iterator<Item = CardId> {
         let threshold = Quantity::from(21);
-        self.records.values().any(|h| {
-            h.combat_damage
-                .get(&player)
-                .is_some_and(|n| *n >= threshold)
-        })
+        (self.records.iter())
+            .filter(move |(_, h)| {
+                h.combat_damage
+                    .get(&player)
+                    .is_some_and(|n| *n >= threshold)
+            })
+            .map(|(card, _)| *card)
     }
 }
 
