@@ -1537,6 +1537,24 @@ impl Node {
         }
     }
 
+    /// CR 118.12, 608.2d: one player's "you may put a card from your hand"
+    /// or graveyard somewhere: done if a card was picked. A hand never
+    /// shows whether it held such a card (CR 402.3), so the answer is only
+    /// "did" or "didn't".
+    pub fn decided_search(&self) -> Option<&PlayerExpr> {
+        match self.unnamed() {
+            Self::Do(Verb::Search { player, search })
+                if search.optional
+                    && !search.from.is_library()
+                    && !player.is_group()
+                    && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
+            {
+                Some(player)
+            }
+            _ => None,
+        }
+    }
+
     /// CR 608.2d, 609.3: a single public selection of exactly or up to
     /// a fixed number of battlefield objects, before capping to availability.
     pub fn fixed_battlefield_choice(&self) -> Option<(&SetExpr, &Quantity, &Quantity)> {

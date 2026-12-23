@@ -462,7 +462,12 @@ fn governs(
                 .is_some_and(|rest| rest.starts_with('/'))
         })
     };
-    if reflexive_reader(sentence) || crate::references::names_result(sentence, made) {
+    // "The rest" are left of the group a sentence inside looked at.
+    let rest = || {
+        !prefix_inspections(&effects[first..index]).is_empty()
+            && crate::references::names_remainder(sentence)
+    };
+    if reflexive_reader(sentence) || crate::references::names_result(sentence, made) || rest() {
         Ok(true)
     } else if sentence.after_conditional.is_none() || effects[first].condition_position.is_some() {
         Ok(false)

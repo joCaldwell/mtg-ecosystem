@@ -37,10 +37,7 @@ impl Site<'_> {
             || !matches!(
                 &count,
                 kir::Amount::Count {
-                    set: SetExpr::Matching {
-                        zone: kir::ZoneExpr::Battlefield,
-                        ..
-                    }
+                    set: SetExpr::Matching { .. }
                 }
             )
         {
@@ -67,6 +64,98 @@ impl Site<'_> {
             hybrid_mana: vec![],
             contains_x: false,
         }))
+    }
+
+    /// CR 118.12a: "[B] unless [player] [does A]" is "[player] may [do A].
+    /// If they don't, [B]". `A` when it is no single payment: several
+    /// permanents or cards, a random discard, or a permanent returned
+    /// whoever controls it. It is done whole or not at all (CR 118.3).
+    pub(super) fn condition_action(
+        &self,
+        condition: &ast::ConditionPays,
+        payer: &PlayerExpr,
+    ) -> Result<Option<Node>, Failure> {
+        let ([cost], None, PlayerExpr::Is { .. }) =
+            (condition.cost.as_slice(), &condition.multiplier, payer)
+        else {
+            return Ok(None);
+        };
+        if let ast::Cost::Discard(discard) = cost {
+            let ast::CostDiscardWhat::ObjectRef(what) = &*discard.what else {
+                return Ok(None);
+            };
+            let Some((filter, count)) = crate::compose::costs::chosen_quantity(what) else {
+                return Ok(None);
+            };
+            let random = discard.random == Some(true);
+            let mtg_contracts::CostQuantity::Fixed(count) = count else {
+                return Ok(None);
+            };
+            if !random && count == Quantity::from(1) {
+                return Ok(None);
+            }
+            if filter.cls != Some(ast::ObjectFilterCls::Card) || present_fields(filter) != ["cls"] {
+                return Ok(None);
+            }
+            return Ok(Some(Node::Do(Verb::Discard {
+                player: payer.clone(),
+                amount: Some(kir::Amount::Fixed { value: count }),
+                random,
+                what: None,
+            })));
+        }
+        let anyones = matches!(cost, ast::Cost::Return(back)
+            if matches!(&*back.what, ast::ObjectRef::Filter(what) if what.filter.control.is_none()));
+        let mut cost = cost.clone();
+        if let (true, ast::Cost::Return(back)) = (anyones, &mut cost)
+            && let ast::ObjectRef::Filter(what) = &mut *back.what
+        {
+            what.filter.control = Some(ast::ObjectFilterControl::You);
+        }
+        let Ok(cost) = crate::compose::costs::chosen::lower(&cost) else {
+            return Ok(None);
+        };
+        let Some(count) = cost.fixed_count().filter(|n| anyones || *n > 1) else {
+            return Ok(None);
+        };
+        if cost.another {
+            return Ok(None);
+        }
+        let count = kir::Amount::fixed(i64::from(count));
+        Ok(match cost.action {
+            mtg_contracts::ChosenCostAction::Sacrifice => Some(Node::Do(Verb::Sacrifice {
+                player: payer.clone(),
+                count: Some(count),
+                what: SetExpr::battlefield(cost.filter),
+            })),
+            mtg_contracts::ChosenCostAction::ReturnToHand => {
+                let mut filter = cost.filter;
+                if !anyones {
+                    filter.0.push(kir::Atom::ControlledBy {
+                        player: payer.clone(),
+                    });
+                }
+                let picked = self.vars.bind();
+                Some(Node::Choose {
+                    chooser: kir::ChoiceBy::Decision {
+                        player: payer.clone(),
+                    },
+                    var: picked.id(),
+                    domain: kir::ChoiceDomain::Objects {
+                        set: SetExpr::battlefield(filter),
+                        minimum: count.clone(),
+                        maximum: count,
+                    },
+                    body: Box::new(Node::Do(Verb::Move {
+                        what: SetExpr::Pool {
+                            pool: Ref::BoundVar { id: picked.id() },
+                        },
+                        to: kir::Destination::OwnerHand,
+                    })),
+                })
+            }
+            _ => None,
+        })
     }
 
     /// The payer the condition names; the cost's implicit payer, when the

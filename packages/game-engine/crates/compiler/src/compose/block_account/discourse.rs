@@ -888,6 +888,11 @@ impl Walker<'_> {
         {
             return Ok(false);
         }
+        // CR 608.2c: under "if you don't put the card [there]", the card is
+        // still the one the earlier instruction named, not one it moved.
+        if matches!(named, Named::Produced { .. }) && self.undone(at, path) {
+            return Ok(false);
+        }
         // CR 608.2c: an instruction's objects exist only for the
         // instructions after it, not its own sentence's definitions.
         if matches!(named, Named::Produced { .. }) && !after(at, path) {
@@ -1923,6 +1928,7 @@ impl Walker<'_> {
         // are fixed as it is performed.
         let reaches = |at: &&String| {
             in_scope(at, path)
+                && !self.undone(at, path)
                 && after(at, path)
                 && path != at.as_str()
                 && !path.starts_with(&format!("{at}/"))
@@ -1957,6 +1963,20 @@ impl Walker<'_> {
             return Err(no("ref:moved"));
         }
         Ok(())
+    }
+
+    /// Whether `path`'s sentence is performed only if the sentence before
+    /// it, which holds the move at `at`, did not put its card anywhere ("If
+    /// you don't put the card onto the battlefield, ...").
+    fn undone(&self, at: &str, path: &str) -> bool {
+        let own = sentence_of(path);
+        super::antecedents::prior_sentence(&own).is_some_and(|prior| within(&prior, at))
+            && matches!(
+                self.paths.sentence(&own).and_then(|sentence| sentence.condition.as_deref()),
+                Some(ast::Condition::Not(not)) if matches!(&*not.of,
+                    ast::Condition::PutActionHistory(put)
+                        if put.scope == ast::AmountVariantLifeChangeScope::Contextual)
+            )
     }
 
     /// Whether the move at `moved` may have moved what `entry` names.

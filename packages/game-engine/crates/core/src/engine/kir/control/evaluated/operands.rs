@@ -2000,11 +2000,12 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             let Resolved::Present(players) = txn.evaluated_players(task, player)? else {
                 return Ok(false);
             };
+            // CR 608.2d: too few permanents make a counted sacrifice impossible.
+            let needed = amount.unwrap_or_else(|| Quantity::from(1));
             let mut any = false;
             for player in players {
-                any |= !txn
-                    .kernel_sacrifice_candidates(task, &operands, player)?
-                    .is_empty();
+                let held = txn.kernel_sacrifice_candidates(task, &operands, player)?;
+                any |= Quantity::from(held.len() as i64) >= needed;
             }
             any
         }

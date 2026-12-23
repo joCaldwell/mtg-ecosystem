@@ -1771,7 +1771,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                                 ..
                             },
                     },
-                ) => !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)),
+                ) => !player.is_group() && count.as_fixed().is_some_and(|n| *n > Quantity::zero()),
                 (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
                     *what == Ref::Source && change == FaceChange::OtherPrintedFace
                 }
@@ -1810,6 +1810,9 @@ pub fn attempt_feasible(node: &Node) -> bool {
     optional_feasible(node)
         && !node.any_along(Edges::BODIES, &mut |node| match node {
             Node::Do(Verb::Mill { amount, .. }) => !whole(amount),
+            Node::Choose { .. } => (node.fixed_battlefield_choice())
+                .is_some_and(|(_, minimum, _)| *minimum > Quantity::from(1)),
+            Node::Do(Verb::Sacrifice { count, .. }) => !count.as_ref().is_some_and(whole),
             Node::Do(Verb::Discard { amount, .. }) => !amount.as_ref().is_some_and(whole),
             Node::Do(Verb::RemoveCounters { amount, .. }) => *amount != Some(Quantity::from(1)),
             Node::Do(Verb::TransferCounters { .. }) | Node::Seq(_) | Node::UnlessPays { .. } => {
@@ -1828,6 +1831,7 @@ pub fn records_decision(node: &Node) -> bool {
         // "Draw up to N" records a count, not a decision (CR 107.1c).
         Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
         Node::Choose { .. } => node.decided_choice().is_some(),
+        Node::Do(_) => node.decided_search().is_some(),
         Node::Attempt { .. } | Node::IfPays { .. } | Node::UnlessPays { .. } => true,
         _ => false,
     }

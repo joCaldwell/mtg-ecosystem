@@ -160,6 +160,17 @@ pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
                 otherwise: None,
                 ..
             } => node,
+            // CR 701.20a: "reveal it and put it into your hand" is one
+            // action, the reveal only showing what the other moves.
+            Node::Seq(members) => {
+                let (last, shown) = members.split_last()?;
+                if !shown.iter().all(only_shows) {
+                    return None;
+                }
+                below.push(shown.len() as u32);
+                node = last;
+                continue;
+            }
             _ => return None,
         };
         below.push(0);
@@ -171,6 +182,12 @@ pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
         repeats,
         loops,
     })
+}
+
+/// Whether `node` only reveals cards.
+fn only_shows(node: &Node) -> bool {
+    matches!(node, Node::Inspect { visibility: InspectVisibility::Public, body, .. }
+        if matches!(&**body, Node::Seq(members) if members.is_empty()))
 }
 
 /// What is known where a step stands: which earlier entries, and which

@@ -831,6 +831,13 @@ fn settle_found_cards(
     found: &[ObjectId],
     answers: &EntryAnswers,
 ) -> Result<(), String> {
+    if txn.node_at(task)?.0.decided_search().is_some() {
+        let decision = match found {
+            [] => StepDecision::Declined,
+            _ => StepDecision::Accepted,
+        };
+        txn.record_decision(task, decision)?;
+    }
     let destination = &search.to;
     let battlefield = RulesTxn::search_enters(destination);
     let tapped = matches!(

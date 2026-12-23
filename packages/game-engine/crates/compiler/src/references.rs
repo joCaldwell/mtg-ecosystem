@@ -399,6 +399,14 @@ pub(crate) fn names_result(sentence: &ast::Sentence, of: impl Fn(&str) -> bool) 
     )
 }
 
+/// CR 608.2c: whether `sentence` names "the rest" of an earlier group.
+pub(crate) fn names_remainder(sentence: &ast::Sentence) -> bool {
+    names(
+        sentence,
+        |named| matches!(named, ResolvedRef::StepResult(result) if result.role == crate::resolution::vocabulary::StepResultRole::Remainder),
+    )
+}
+
 /// CR 601.2c: whether `sentence` names a target that `earlier` announces.
 pub(crate) fn names_target_of(sentence: &ast::Sentence, earlier: &[ast::Sentence]) -> bool {
     let mut announced = std::collections::HashSet::new();
@@ -1193,18 +1201,32 @@ pub(crate) fn prefix_picks() -> Vec<PrefixPick> {
     })
 }
 
+/// Run `lower` over a prefix of the block again. It makes its own picks,
+/// and leaves those of the block's first lowering as they were.
+pub(crate) fn lowered_again<T>(lower: impl FnOnce() -> T) -> T {
+    let swap = |picks: Vec<PrefixPick>| {
+        BLOCK.with(|block| match block.borrow_mut().as_mut() {
+            Some(table) => std::mem::replace(&mut table.prefix_choices, picks),
+            None => vec![],
+        })
+    };
+    let first = swap(vec![]);
+    let again = lower();
+    swap(first);
+    again
+}
+
 /// CR 608.2c: when the account resolved `what` to "the rest" of a
 /// selection, the block's picks among library-prefix cards so far. `None`
 /// for any other operand.
 pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<PrefixPick>> {
-    use crate::resolution::vocabulary::StepResultRole;
     let RefEntry::Ref(entry) = object(what)?.entry else {
         return None;
     };
     let ResolvedRef::StepResult(result) = *entry.r#ref else {
         return None;
     };
-    (result.role == StepResultRole::Remainder).then(prefix_picks)
+    (result.role == crate::resolution::vocabulary::StepResultRole::Remainder).then(prefix_picks)
 }
 
 /// CR 608.2c: the step path the account resolved `what` to, when `what`

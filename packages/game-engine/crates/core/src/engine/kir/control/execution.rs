@@ -1981,13 +1981,13 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         // CR 608.2d: probe the same action with all candidates. No
         // selection is committed before the optional is accepted.
         Node::Choose { var, body, .. }
-            if let Some((set, _, _)) = node.fixed_battlefield_choice() =>
+            if let Some((set, minimum, _)) = node.fixed_battlefield_choice() =>
         {
+            let pool = txn.control_objects(task, set)?;
+            let enough = Quantity::from(pool.len() as i64) >= *minimum;
             let mut child = task.child(0);
-            child
-                .bindings
-                .insert(*var, Binding::Objects(txn.control_objects(task, set)?));
-            txn.performable(&child, body)?
+            child.bindings.insert(*var, Binding::Objects(pool));
+            enough && txn.performable(&child, body)?
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.34a: zero permanents and players is a legal choice.

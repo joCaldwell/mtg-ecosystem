@@ -26,7 +26,7 @@ impl<'a> Siblings<'a> {
     }
 
     /// The entry of the instruction at `index`.
-    fn past(&self, index: usize) -> kir::Past {
+    pub(super) fn past(&self, index: usize) -> kir::Past {
         let mut named = self.named.borrow_mut();
         let given = named.iter().find(|(at, _)| *at == index);
         let id = self.nodes[index]
@@ -459,17 +459,18 @@ impl Site<'_> {
         }
         // CR 400.2, 402.3: whether a pick of hidden cards was impossible is
         // the chooser's to know.
-        if outcome == ast::PlayerFilterPrecedingAction::Unable
-            && let Some((_, from)) = decided.decided_choice()
-            && !matches!(
-                from,
-                SetExpr::Past { .. }
-                    | SetExpr::Matching {
-                        zone: kir::ZoneExpr::Battlefield | kir::ZoneExpr::Graveyard { .. },
-                        ..
-                    }
-            )
-        {
+        let hidden = decided.decided_search().is_some()
+            || decided.decided_choice().is_some_and(|(_, from)| {
+                !matches!(
+                    from,
+                    SetExpr::Past { .. }
+                        | SetExpr::Matching {
+                            zone: kir::ZoneExpr::Battlefield | kir::ZoneExpr::Graveyard { .. },
+                            ..
+                        }
+                )
+            });
+        if outcome == ast::PlayerFilterPrecedingAction::Unable && hidden {
             return reject("decision:hidden_choice");
         }
         let of = siblings.past(index);
@@ -792,6 +793,7 @@ fn decider_of(decided: &Node) -> Option<&PlayerExpr> {
     match decided {
         Node::Optional { chooser: actor, .. } | Node::Attempt { actor, .. } => Some(actor),
         Node::Choose { .. } => Some(decided.decided_choice()?.0),
+        Node::Do(_) => decided.decided_search(),
         Node::IfPays { payer, .. } | Node::UnlessPays { payer, .. } => Some(payer),
         _ => None,
     }

@@ -236,8 +236,9 @@ impl Walk<'_, '_> {
         let left = producer.is_some_and(StepProducer::left_battlefield);
         // How many there were needs no characteristic.
         let to_hand = matches!(reached, Some(ZoneExpr::Hand { .. }));
+        let counted = to_hand || reached == Some(&ZoneExpr::Battlefield) && filter.is_empty();
         if !self.scan
-            && !to_hand
+            && !counted
             && (reached.is_some() || !filter.is_empty())
             && !producer.is_some_and(StepProducer::shows_objects)
         {
@@ -267,13 +268,14 @@ impl Walk<'_, '_> {
             // after a step that reaches exile, as an acting read asks. A
             // member a replacement put elsewhere is not one (CR 614.6).
             Some(ZoneExpr::Exile) if self.scan || to == Some(ZoneExpr::Exile) => {}
-            // CR 400.2: everyone saw which objects were returned to a hand,
-            // so how many went to yours is known.
+            // CR 400.7: how many of a step's objects entered.
+            Some(ZoneExpr::Battlefield)
+                if self.scan || counted && to == Some(ZoneExpr::Battlefield) => {}
+            // CR 400.2: everyone saw how many objects went to a hand.
             Some(ZoneExpr::Hand { of })
                 if self.scan
                     || of.is_you()
                         && verb == Some(EvaluatedVerb::Move)
-                        && producer.is_some_and(StepProducer::known_before)
                         && filter.0.iter().all(|atom| *atom == Atom::NotToken) =>
             {
                 self.player(of)?;

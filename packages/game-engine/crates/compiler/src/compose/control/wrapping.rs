@@ -310,6 +310,24 @@ impl Site<'_> {
             // CR 118.12a: the named player's refusal applies the body.
             Kind::UnlessPays { path, condition } => {
                 let payer = self.payer(path, &condition.who, &node, targets)?;
+                if let Some(action) = self.condition_action(condition, &payer)? {
+                    let mut steps = vec![optional(payer, Box::new(action))?];
+                    let asked = Siblings::new(&steps, self.vars);
+                    let done = Cond::Past {
+                        of: asked.past(0),
+                        is: kir::StepDecision::Accepted,
+                    };
+                    let named = asked.named();
+                    give(&mut steps, named);
+                    steps.push(Node::If {
+                        condition: Cond::Not {
+                            condition: Box::new(done),
+                        },
+                        then: node,
+                        otherwise: None,
+                    });
+                    return Ok(Node::Seq(steps));
+                }
                 let payment = self.condition_payment(
                     condition,
                     path.strip_suffix("/condition")

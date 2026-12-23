@@ -496,7 +496,8 @@ fn wrap(
         } else if sentence == peeled.sentences.len() && step == 0 {
             total
         } else {
-            let prefix = count(&prefix(&peeled.sentences, sentence, step))?;
+            let prefix = prefix(&peeled.sentences, sentence, step);
+            let prefix = crate::references::lowered_again(|| count(&prefix))?;
             if prefix.len() > total
                 || names::nodes(&prefix)
                     .zip(names::nodes(&block))
