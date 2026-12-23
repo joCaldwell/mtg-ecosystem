@@ -89,6 +89,8 @@ fn scratch(txn: &RulesTxn) -> RulesTxn {
     copy.replacement_answers = None;
     let rules = copy.rules_mut();
     rules.pending = None;
+    // The old frame may name a parent in the list cleared here.
+    rules.frame = Frame::Priority;
     rules.frames.clear();
     rules.interrupted.clear();
     rules.replacement_bodies.clear();

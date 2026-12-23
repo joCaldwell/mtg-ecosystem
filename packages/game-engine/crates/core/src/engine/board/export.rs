@@ -472,6 +472,7 @@ impl Export<'_> {
         let mut inexact = self.inexact_values(object, copy)?;
         let mut chosen = None;
         let mut memory = inspect::ExileMemory::default();
+        let mut keeps_effect = false;
         let mut parts = vec![];
         for &part in object.components() {
             let first = part == *id;
@@ -512,7 +513,10 @@ impl Export<'_> {
                 None => inspect::lasting_faces(values.definition, shown, down),
             };
             lasting.iter().for_each(|face| memory.read(face));
-            if (lasting.iter()).any(|face| face.remembered_facts().iter().any(paid)) {
+            let facts = lasting.iter().flat_map(|face| face.remembered_facts());
+            let facts: BTreeSet<_> = facts.collect();
+            keeps_effect |= facts.contains(&RememberedFact::Effect);
+            if facts.iter().any(paid) {
                 let at = At::Card(handle.clone());
                 self.drop_fact(at, part_id, DropKind::RememberedPayment);
             }
@@ -598,6 +602,8 @@ impl Export<'_> {
             ring_bearer: *ring_bearer,
             remembered,
             nothing_chosen: chosen.is_some() && entry_selection.is_none(),
+            // One that is running is dropped by its own kind.
+            no_effect_running: keeps_effect,
             exiled_with,
             merged,
             unexplained: vec![],

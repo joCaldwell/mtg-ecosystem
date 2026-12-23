@@ -71,8 +71,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   /** Notes for the row above the hand, such as a choice being saved or
    * sent, or the connection; none when there is nothing to say. */
   readonly status?: ReactNode;
-  /** The bar of a game held at a limit (LimitPause). */
-  readonly limit?: ReactNode;
+  /** The bar of a game held at a limit (LimitPause); its Go on waits for `flushStops`. */
+  readonly limit?: ((flushStops: () => Promise<unknown> | null) => ReactNode) | null;
   /** The command lifecycle, so an automatic pass is sent once per decision
    * and a refused one hands the decision back to the player. */
   readonly command: CommandSnapshot;
@@ -427,7 +427,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
 
   const band = useLiveDecisionBand({
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
-    current, catching, identity, requestKey, command, status, limit, over, inFlight, answeredFor, pressed,
+    current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,

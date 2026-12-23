@@ -1527,6 +1527,10 @@
             "null"
           ]
         },
+        "no_effect_running": {
+          "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
+          "type": "boolean"
+        },
         "nothing_chosen": {
           "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",
           "type": "boolean"
@@ -1832,6 +1836,10 @@
             "boolean",
             "null"
           ]
+        },
+        "no_effect_running": {
+          "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
+          "type": "boolean"
         },
         "nothing_chosen": {
           "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",

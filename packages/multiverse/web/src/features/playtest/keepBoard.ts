@@ -258,7 +258,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const bearers = new Map<number, string>();
   for (const [n, p] of inPlay.entries()) {
     const { handle, kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, class_level, prepared, monstrous,
-      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, exiled_with, merged, unexplained: _none, ...rest } = p;
+      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, no_effect_running: _quiet, exiled_with, merged, unexplained: _none, ...rest } = p;
     nothingLeft(rest);
     const at = { card: handle }, id = idOf(handle), owner = seatOf(outOwner), controller = seatOf(outController), was = f.objects[id];
     const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at);

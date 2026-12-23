@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
+  PlayArrowText, TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
@@ -387,8 +387,8 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
         {next && <TableBarChip className={styles.next} title={next.title}><span className={styles.clip}>Next: {next.name}</span></TableBarChip>}
         <span ref={notesRef} className={styles.notes}>
           {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={bare ? undefined : notice.media} title={notice.title ?? notice.text} className={styles.notice}>
-            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span data-notice-words="">{said}</span></span>
-              : <span className={`${styles.clip} ${oneLine ? styles.oneLine : ''}`} data-notice-words="">{said}</span>}
+            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span data-notice-words=""><PlayArrowText text={said} /></span></span>
+              : <span className={`${styles.clip} ${oneLine ? styles.oneLine : ''}`} data-notice-words=""><PlayArrowText text={said} /></span>}
           </TableBarChip>}
           {chip}
         </span>
@@ -515,14 +515,13 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [popover], dialog')) return;
       e.preventDefault();
-      // From the trigger, as a keyboard open: focus enters the menu.
-      menu.anchor?.focus({ preventScroll: true });
+      // A keyboard open: focus enters the menu, and returns to where it was.
       menu.enter.current = 'first';
       setOpen(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [offered, menu.enter, menu.anchor, setOpen]);
+  }, [offered, menu.enter, setOpen]);
   const group = (name: PassOffer['group']) => primary.offers.filter((o) => o.group === name).map((o): TableMenuItem => ({
     kind: 'action', id: o.id, label: o.label, keys: [o.key], media: o.media, onSelect: o.onSelect,
   }));

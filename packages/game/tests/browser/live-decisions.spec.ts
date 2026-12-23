@@ -9,8 +9,8 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string> } = {}) {
-  let read = structuredClone(opening.resume) as SeatResume;
+async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produce' | 'board' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'scry' | 'put-back' | 'inspected' | 'type' | 'divide' | 'split' | 'keep' | 'aim' | 'replace' | 'players' | 'triggers' | 'sacrifice', options: { forecast?: object[]; drafted?: Record<string, object[]>; unmet?: boolean; looked?: number; step?: string; aimed?: boolean; late?: boolean; floating?: boolean; equivalent?: boolean; refuse?: boolean; unchecked?: boolean; held?: boolean; announce?: boolean; handover?: boolean; anyColor?: boolean; doubled?: boolean; watching?: boolean; umbras?: boolean; hit?: boolean; piles?: boolean; leaves?: boolean; declared?: boolean; asks?: boolean; tappers?: 'G' | 'GW'; short?: boolean | 'unplanned'; creatures?: boolean; full?: boolean; modes?: string[]; many?: number; nothing?: boolean; pairs?: boolean; reserve?: Record<string, string>; stop?: SeatResume['stop'] } = {}) {
+  let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
   const token = 'synthetic-current-decision';
@@ -268,7 +268,7 @@ async function host(page: Page, mode: 'opening' | 'discard' | 'payment' | 'produ
       });
       if (read.state.status !== 'available') throw Error('fixture');
       // A concession: the view moves (with `leaves` the seat is out) while the host still reports it pending.
-      if (command.command.kind === 'concede') { commands.push(command.command); await commit(); await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return; }
+      if (command.command.kind === 'concede' || command.command.kind === 'go_on') { commands.push(command.command); await commit(); await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return; }
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (options.refuse) { await route.fulfill({ json: { status: 'rejected', reason: 'invalid_response', command_id: command.command_id } }); return; }
@@ -744,6 +744,21 @@ test('Space as the first input after opening the table passes priority, once', a
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
 });
+test('Escape from a clicked menu leaves Space to Pass; from a menu opened by key it returns to its button', async ({ page }) => {
+  const proof = await host(page, 'priority'), menu = page.getByRole('menu');
+  const buttons = [page.getByRole('button', { name: 'Settings', exact: true }), page.getByRole('button', { name: /^Seat 2: actions/ })];
+  for (const pointer of [false, true]) for (const button of buttons) {
+    if (pointer) await button.click();
+    else { await button.focus(); for (const key of ['Shift+Tab', 'Tab', 'Enter']) await page.keyboard.press(key); }
+    // Pointing at an item puts focus in the menu.
+    if (pointer) await menu.locator('button:enabled').first().hover(); else await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    if (pointer) await expect(button).not.toBeFocused(); else await expect(button).toBeFocused();
+  }
+  await page.keyboard.press('Space');
+  await expect.poll(() => proof.commands.length).toBe(1);
+});
 test('Space on the next priority while the last pass is unanswered is sent when the answer comes', async ({ page }) => {
   const proof = await host(page, 'priority', { late: true });
   await page.getByRole('region', { name: 'Live table', exact: true }).focus();
@@ -779,6 +794,14 @@ test('presses through "no stop" never take a held stop from the host, and the la
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.sentStops.at(-1)!.others).not.toContain('precombat_main');
   expect(proof.sentStops.at(-1)!.after).toBe(0);
+});
+test('at a limit an added stop goes to the host at once, and one taken away before Go on', async ({ page }) => {
+  const proof = await host(page, 'priority', { stop: { limit: 'tokens', number: 512, go_on: { to: 1024, next: 1024, player: 0 } } });
+  await ownSteps(page).getByRole('button', { name: /^Main 1: stops on your turn\./ }).click();
+  await expect.poll(() => proof.sentStops.at(-1)?.others).toContain('precombat_main');
+  await page.getByRole('button', { name: 'Go on', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ kind: 'go_on', to: 1024 }]);
+  expect(proof.sentStops.at(-1)).toMatchObject({ own: expect.not.arrayContaining(['precombat_main']), after: 0 });
 });
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');

@@ -6,6 +6,7 @@ import { FIT } from './play-fit.ts';
 import { attachmentTree, encodeHandles } from './play-groups.ts';
 import { amountIsZero, type PlayAttack, type PlayAttackCount, spokenMana, type PlayBadge, type PlayCard, type PlayCovered, type PlayDoor, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
+import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
 import { PlayColorIndicator, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayAmount } from './PlayAmount.tsx';
@@ -132,8 +133,8 @@ function Named({ name, letters }: { name: string; letters: number }) {
  * name where it fits, else the planeswalker symbol (the title has its name). */
 function Aim({ attack }: { attack: PlayAttack }) {
   const short = attack.short, name = /^→ (\D.*)$/u.exec(short)?.[1];
-  if (!name) return <>{short}</>;
-  return <>→<Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
+  if (!name) return <PlayArrowText text={short} />;
+  return <><PlayArrow /><Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
     style={{ '--game-mark-letters': short.length } as CSSProperties}>{'\u00a0'}<PlayIcon name="walker" /></span>}</>;
 }
 
@@ -369,7 +370,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const aim = attacks && attacks.length > 1
     ? <span className={styles.attack} data-aim="" data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
       {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-        {a.short.replace(/\s+/g, '')} ×{count}
+        <PlayArrowText text={a.short.replace(/\s+/g, '')} /> ×{count}
       </span>)}
     </span>
     : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim attack={attack} /></span></span>
