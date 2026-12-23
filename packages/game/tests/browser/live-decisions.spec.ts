@@ -553,7 +553,12 @@ test('a source that asks for a creature mid-payment gives its mana to the symbol
   await page.keyboard.press('Space');
   await page.getByRole('button', { name: /^Choosable: Tap, / }).click();
   // Core still offers the source that asked: it is not used twice.
-  await expect(page.getByText('Payment paused')).toBeAttached();
+  await expect(paid).toBeAttached();
+  // Nothing is paused once the cost is covered; with a pick taken back, something is owed again.
+  await expect(page.getByText('Payment paused')).toBeHidden();
+  await card(3).click();
+  await expect(page.getByText('Payment paused')).toBeVisible();
+  await card(3).click();
   await expect(paid).toBeAttached();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.payments.slice(1)).toMatchObject([{ plan: [{ source: proof.names[0], pays: 'generic' }], reserve: [{ color: 'G', amount: '1', pays: { use: 'part', part: { color: 'G' } } }] }]);
