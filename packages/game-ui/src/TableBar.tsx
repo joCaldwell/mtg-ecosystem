@@ -162,6 +162,7 @@ export interface TableStepMenu {
   readonly ref: ButtonRef;
   readonly 'aria-haspopup': 'menu';
   readonly 'aria-expanded': boolean;
+  readonly onFocus?: ComponentPropsWithoutRef<'button'>['onFocus'];
   readonly onClick: (e: MouseEvent<HTMLButtonElement>) => void;
   readonly onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
 }

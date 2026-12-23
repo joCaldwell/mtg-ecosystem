@@ -486,6 +486,8 @@ function StopTrack({ own, stops, onChange, options }: {
     }
     return {
       ...trigger, ref: undefined, 'aria-expanded': open && source === key,
+      // After a pointer open, Tab can reach the next step before the menu.
+      onFocus(e) { if (open && anchor !== e.currentTarget) onClose(); },
       onClick(e) { select(e.currentTarget); trigger.onClick(e); },
       onKeyDown(e) {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;

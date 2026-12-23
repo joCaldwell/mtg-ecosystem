@@ -831,7 +831,8 @@ test('at a limit an added stop goes to the host at once, and one taken away befo
 test('Combat exposes individual stops before combat and keeps both sides in sync with the full picker', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await host(page, 'priority');
-  await ownSteps(page).getByRole('button', { name: /^Combat:/ }).click();
+  await ownSteps(page).getByRole('button', { name: /^Draw:/ }).click();
+  await ownSteps(page).getByRole('button', { name: /^Combat:/ }).press('Enter');
   const combat = page.getByRole('menu', { name: 'Combat stops' });
   await combat.getByRole('menuitemcheckbox', { name: 'Your turn: Beginning of combat' }).click();
   await combat.getByRole('menuitemcheckbox', { name: "Others' turns: Beginning of combat" }).click();
