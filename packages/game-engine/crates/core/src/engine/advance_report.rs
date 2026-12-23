@@ -44,7 +44,7 @@ pub struct AcceptedInputCounts {
 pub struct AdvanceReport {
     pub advance: Advance,
     /// In committed-step order. Within one step, the removed decision precedes
-    /// the processed concession. No fact is retained between advance calls.
+    /// each processed concession. No fact is retained between advance calls.
     pub processed: Vec<InputProcessingFact>,
 }
 impl RulesTxn {
@@ -79,7 +79,7 @@ impl Game {
 
 pub(super) struct StepInputCapture {
     decision: Option<CoreInputIdentity>,
-    concession: Option<CoreInputIdentity>,
+    concessions: Vec<(PlayerId, CoreInputIdentity)>,
     cause: InputProcessingCause,
 }
 impl StepInputCapture {
@@ -95,27 +95,27 @@ impl StepInputCapture {
                 player: pending.player,
             })
         });
-        // The core step first removes this queued front and applies departure.
+        // A departure step applies the queued front. A step that makes a queued
+        // player lose or ends the game settles their concession too.
         // Every player can concede at most once; original journal order is
         // retained even when several concessions share a decision/boundary.
-        let front = game.state.rules.pending_concessions.first().copied();
-        let concession = front.and_then(|player| {
-            Some(CoreInputIdentity::Concession {
-                concession_ordinal: u64::try_from(
-                    game.state
-                        .audit
-                        .external_inputs
-                        .iter()
-                        .position(|input| input.player == player)?,
-                )
-                .ok()?,
-                player,
+        let queued = game.state.rules.pending_concessions.iter();
+        let concessions = queued
+            .filter_map(|&player| {
+                let mut inputs = game.state.audit.external_inputs.iter();
+                let index = inputs.position(|input| input.player == player)?;
+                let concession_ordinal = u64::try_from(index).ok()?;
+                let identity = CoreInputIdentity::Concession {
+                    concession_ordinal,
+                    player,
+                };
+                Some((player, identity))
             })
-        });
+            .collect();
         Self {
             decision,
-            concession,
-            cause: if front.is_some() {
+            concessions,
+            cause: if game.departs_next().is_some() {
                 InputProcessingCause::DepartureStep
             } else {
                 InputProcessingCause::RulesStep
@@ -136,12 +136,14 @@ impl StepInputCapture {
                 boundary: game.state.rules.rule_steps,
             });
         }
-        if let Some(identity) = self.concession {
-            out.push(InputProcessingFact {
-                identity,
-                cause: self.cause,
-                boundary: game.state.rules.rule_steps,
-            });
+        for (player, identity) in self.concessions {
+            if !game.state.rules.pending_concessions.contains(&player) {
+                out.push(InputProcessingFact {
+                    identity,
+                    cause: InputProcessingCause::DepartureStep,
+                    boundary: game.state.rules.rule_steps,
+                });
+            }
         }
     }
 }
