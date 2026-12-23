@@ -68,6 +68,7 @@ test("capture preserves Oracle roles/quantities only, excludes maybes, freezes d
     assert.ok(accountScopes(f.db).some(s => s.table === "game_launches"));
     assert.equal(JSON.stringify(exportAccount(f.db, OWNER)).includes("human-seat-only"), false);
     const grant = await f.coordinator.humanSeat(OWNER, result.game!.id);
+    assert.equal(grant.deck_id, f.id);
     assert.equal(grant.bootstrap_file, "human-seat-only");
     assert.equal(JSON.stringify(await f.coordinator.list(OWNER)).includes("human-seat-only"), false);
   } finally { await f.coordinator.close(); f.db.close(); }

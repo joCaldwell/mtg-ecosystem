@@ -24,6 +24,7 @@ import * as playtest from "../src/playtest/service.ts";
 import * as tokens from "../src/tokens.ts";
 import { getSetting, setSetting } from "../src/db.ts";
 import { testDb } from "./helpers.ts";
+import { changeSleeves } from "../src/sleeves.ts";
 import { saveTableLook, uiPreferences } from "../src/preferences.ts";
 import { OWNER, agent } from "./actors.ts";
 
@@ -252,6 +253,21 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
       saveTableLook(db2, ui, { deck_id: own[1].id, ...appearance });
       saveTableLook(db2, ui, { deck_id: own[1].id });
       assert.deepEqual(uiPreferences(db2, ui).deck_looks, { [deck_id]: { dice: "Frost" } });
+      const ink = { fill: "Solid", colors: ["#121212"], angle: 0 };
+      const arrow = { kind: "Arrow", paint: ink, stroke: 12, x: 200, y: 280, rotation: 0, size: 80,
+        mirror: false, locked: false, hidden: false, opacity: 100 };
+      const design = { id: randomUUID(), name: "Ink", background: ink, layers: [arrow] };
+      assert.throws(() => changeSleeves(db2, ui, { ...design, layers: [{ ...arrow, stroke: 0 }] }), { status: 400 });
+      const sleeve = { design_id: design.id };
+      assert.throws(() => changeSleeves(db2, ag, design), PermissionError);
+      assert.deepEqual(uiPreferences(db2, ui).sleeve_designs, []);
+      changeSleeves(db2, ui, design);
+      assert.throws(() => saveTableLook(db2, other[0].ui, { ...appearance, sleeve }), { status: 400 });
+      saveTableLook(db2, ui, { deck_id, sleeve });
+      assert.throws(() => changeSleeves(db2, ui, { ...design, name: "Overwrite" }), { status: 409 });
+      assert.throws(() => changeSleeves(db2, ui, { remove: design.id }), { status: 409 });
+      changeSleeves(db2, ui, { ...design, id: randomUUID(), name: "Copy" });
+      assert.deepEqual(uiPreferences(db2, ui).deck_looks[deck_id], { sleeve });
       assert.equal(focus.getFocus(db2, ag)!.deck_id, own[0].id);
       assert.equal(stats.playerStats(db2, ag).deck_count, 1);
       for (const q of [{}, { query: "private" }, { scope: "global" as const }, { cardId: "id-forest" }]) {

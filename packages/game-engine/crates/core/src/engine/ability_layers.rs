@@ -92,29 +92,73 @@ fn grant_effect(txn: &RulesTxn, effect: EffectKey) -> Result<&ResolvedEffect, St
         .ok_or_else(|| "missing granting effect".into())
 }
 
+/// CR 113.7a, 113.10a: what granted an ability, as one game shows it: a
+/// static's grantor, or a resolved effect and its installer's handles.
+#[derive(Clone)]
+pub(in crate::engine) enum GrantedBy {
+    Object(ObjectBefore),
+    Effect {
+        effect: EffectKey,
+        installers: Vec<publish::StoredObjectHandle>,
+    },
+}
+
+impl GrantedBy {
+    /// What granted `grant` in `game`. A trigger reads the game it matched
+    /// in: a look-back trigger's effect can end with its event (CR 603.10a,
+    /// 611.2b).
+    pub(in crate::engine) fn read(game: &RulesTxn, grant: GrantKey) -> Result<Self, String> {
+        Ok(match grant {
+            GrantKey::Static { grantor, .. } => Self::Object(game.object_before(grantor)?),
+            GrantKey::Effect { effect, .. } => Self::Effect {
+                effect,
+                installers: grant_effect(game, effect)?.origin.source_handles.clone(),
+            },
+            // CR 113.7a: an activation of one names the card it is printed on
+            // (`copiable_identity::activated_origin`).
+            GrantKey::Borrowed { .. } => {
+                return Err("borrowed ability recorded by its grant".into());
+            }
+        })
+    }
+
+    /// Whether this is what granted `grant`.
+    pub(in crate::engine) fn grants(&self, grant: GrantKey) -> bool {
+        match (self, grant) {
+            (Self::Object(facts), GrantKey::Static { grantor, .. }) => facts.object == grantor,
+            (Self::Effect { effect, .. }, GrantKey::Effect { effect: named, .. }) => {
+                *effect == named
+            }
+            _ => false,
+        }
+    }
+
+    /// The record a stack item keeps, with each viewer's handle in the live
+    /// game for the grantor or the effect, which may have ended.
+    pub(in crate::engine) fn record(
+        self,
+        txn: &mut RulesTxn,
+    ) -> Result<actions::GrantorFacts, String> {
+        Ok(match self {
+            Self::Object(facts) => actions::GrantorFacts::Object {
+                handles: txn.capture_trigger_source_handles(facts.object)?,
+                facts,
+            },
+            Self::Effect { effect, installers } => actions::GrantorFacts::Effect {
+                handles: txn.capture_effect_handles(effect)?,
+                installers,
+            },
+        })
+    }
+}
+
 /// CR 113.7a, 113.10a: what granted the live grant `grant`, as a stack item
-/// records it: a static's grantor's facts and handles, or each viewer's
-/// handle for the granting effect (it records no grantor, CR 113.7a).
+/// records it.
 pub(in crate::engine) fn capture_grant(
     txn: &mut RulesTxn,
     grant: GrantKey,
 ) -> Result<actions::GrantorFacts, String> {
-    Ok(match grant {
-        GrantKey::Static { grantor, .. } => actions::GrantorFacts::Object {
-            facts: txn.object_before(grantor)?,
-            handles: txn.capture_trigger_source_handles(grantor)?,
-        },
-        GrantKey::Effect { effect, .. } => {
-            let installers = grant_effect(txn, effect)?.origin.source_handles.clone();
-            actions::GrantorFacts::Effect {
-                handles: txn.capture_effect_handles(effect)?,
-                installers,
-            }
-        }
-        // CR 113.7a: an activation of one names the card it is printed on
-        // (`copiable_identity::activated_origin`).
-        GrantKey::Borrowed { .. } => return Err("borrowed ability recorded by its grant".into()),
-    })
+    GrantedBy::read(txn, grant)?.record(txn)
 }
 
 /// CR 113.7a, 113.10a: whether a saved grant and its record agree: exactly

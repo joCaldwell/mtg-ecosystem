@@ -191,6 +191,11 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// Absent when unchanged or in another zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_changes: Option<VisibleKeywordChanges>,
+    /// CR 613.1f, 305.7, 707.2: this face-up battlefield permanent has none of
+    /// the abilities of its copiable text now. What it has instead is in
+    /// `keywords`, `protection_qualities` and `granted_abilities`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub printed_abilities_lost: bool,
     /// CR 113.10a, 613.1f: abilities battlefield statics and resolved
     /// effects grant this permanent now, in timestamp order; public like
     /// its keywords. Each names its grant and carries the granted ability.
@@ -334,6 +339,7 @@ impl<H, E> VisibleObject<H, E> {
             face_down_abilities: self.face_down_abilities,
             protection_qualities: self.protection_qualities,
             keyword_changes: self.keyword_changes,
+            printed_abilities_lost: self.printed_abilities_lost,
             granted_abilities: self
                 .granted_abilities
                 .into_iter()
@@ -387,6 +393,7 @@ impl<H, E> VisibleObject<H, E> {
             face_down_abilities: self.face_down_abilities.clone(),
             protection_qualities: self.protection_qualities.clone(),
             keyword_changes: self.keyword_changes.clone(),
+            printed_abilities_lost: self.printed_abilities_lost,
             granted_abilities: self
                 .granted_abilities
                 .iter()

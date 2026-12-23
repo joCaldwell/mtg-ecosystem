@@ -713,6 +713,8 @@ fn apply_occurrence_leaf(
                     }
                     // The batch boundary admits it only from an instruction.
                     PlayerLossReason::Effect => false,
+                    // CR 104.3a: a concession departs at once, with no loss event.
+                    PlayerLossReason::Conceded => true,
                 }
             {
                 return Err("invalid state-based player loss".into());

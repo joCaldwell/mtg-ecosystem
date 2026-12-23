@@ -119,6 +119,11 @@ export interface HumanSeatResult {
   bootstrap_file: string;
   opening?: GameOpeningReads;
 }
+/** The product supplies the owner's deck alongside the seat so a reload
+ * can use its appearance before the separate status read returns. */
+export interface HostedHumanSeat extends HumanSeatResult {
+  deck_id: number;
+}
 export interface GameLaunchResult<Admission = GameAdmission> {
   admission: Admission;
   game?: GameRecord;

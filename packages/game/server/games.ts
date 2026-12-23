@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { BoardAdmission, GameAdmission, GameBoard, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { BoardAdmission, GameAdmission, GameBoard, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HostedHumanSeat, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
 import { openGame, REPORT_NOTE_MAX, reportable } from "../shared/open-game.ts";
 import { limitStop } from "./native-status.ts";
 import { precon, precons } from "./precons.ts";
@@ -1058,7 +1058,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (closed || !readable(current) || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { status: response.status, body: response.body };
     },
-    async humanSeat(actor: Actor, id: string): Promise<HumanSeatResult> {
+    async humanSeat(actor: Actor, id: string): Promise<HostedHumanSeat> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
       if (closed || !native?.lifecycle_qualified || !browserQualified(game, native) || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
@@ -1072,7 +1072,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // binding. Recheck ownership after I/O before releasing any capability.
       const current = await sql(() => read(actor, id));
       if (current.state !== "active" || adapterFor(current) !== native) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
-      return { bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
+      return { deck_id: current.deck.deck_id, bootstrap_file: delivered.bootstrap_file, ...(validOpeningReads(delivered.opening) ? { opening: delivered.opening } : {}) };
     },
     /** The owner's board game as a board, or why not now: stopped by a rules
      * error or at a limit, the last one before it. Changes nothing. */

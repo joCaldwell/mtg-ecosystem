@@ -192,10 +192,10 @@ test('a trigger passed in the update that crosses a turn files under the new one
   const log = observeLog(null, 'match', [a!, { ...b!, events: [...passed('old'), { kind: 'turn_began', player: 1, number: 4, round: 1 }, ...passed('new'), by('turn'), { kind: 'drawn', player: 1, count: '1' }] }]);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 3, 4, 4, 4]);
 });
-test('an extra turn and a skipped turn or draw are told', () => {
-  const [a, b] = steps(view({ step: 'end' }), view({ turn: 4 }));
-  const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'skipped', player: 1, what: 'extra_turn' }, { kind: 'turn_began', player: 0, number: 4, round: 1, extra: true }, { kind: 'skipped', player: 0, what: 'draw' }] }]);
-  assert.deepEqual(lines(log), ['Seat 2: Skipped an extra turn', 'You: Started an extra turn', 'You: Skipped the draw step']);
+test('an extra turn and a skipped turn or draw are told, with the permanent that skipped it', () => {
+  const objects = [card('p', 'relic', field)], [a, b] = steps(view({ step: 'end', objects }), view({ turn: 4, objects }));
+  const log = observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'skipped', player: 1, what: 'extra_turn', source: 'p', oracle_id: 'relic' }, { kind: 'turn_began', player: 0, number: 4, round: 1, extra: true }, { kind: 'skipped', player: 0, what: 'draw' }] }]);
+  assert.deepEqual(lines(log), ['Seat 2: Skipped an extra turn because of [Relic]', 'You: Started an extra turn', 'You: Skipped the draw step']);
   assert.deepEqual(log.entries.map((e) => e.turn), [3, 4, 4]);
 });
 test('a departure the host publishes reads its outcome in its controller\'s colour and lights what it leaves', () => {
@@ -389,6 +389,12 @@ test('a resolution opens to what it caused, its owner named, across a pause; one
   const [d, e, f] = steps(view(zap), view(zap), view({ objects: left, players: [seat(0, { graveyard: ['g'] } as Partial<Player>), seat(1)] }));
   const last = { ...f!, events: [by('resolution'), ended('k', { successor: 'g' })] };
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, last])), ['You: [Zap] resolved · no visible change']);
+  // Extra turns and skips change no view either (CR 500.7, 614.10); core's own events tell them.
+  const schedule = (player: number, change: Extract<Event, { kind: 'schedule_changed' }>['change']): Event => ({ kind: 'schedule_changed', player, change });
+  const told = (...changes: Event[]) => lines(observeLog(null, 'match', [d!, { ...e!, events: [begun] }, { ...last, events: [...changes, ...last.events] }]));
+  assert.deepEqual(told(schedule(0, { kind: 'extra_turns', count: 1 })), ['You: [Zap] resolved · got an extra turn', '  Got an extra turn']);
+  const draw = { kind: 'skip', what: 'draw', times: { kind: 'next', count: 1 }, during: 'any' } as const;
+  assert.equal(told(schedule(1, { kind: 'extra_turns', count: 2 }), schedule(0, draw), schedule(1, draw))[0], 'You: [Zap] resolved · Seat 2 got 2 extra turns, 2 players must skip next draw');
   assert.deepEqual(lines(observeLog(null, 'match', [d!, { cursor: e!.cursor, observation: e!.observation }, last])), ['You: [Zap] resolved']);
   // What it gives players, and for how long, comes from the effects it made.
   const rule = (does: string) => ({ kind: 'player_rule', handle: does, text: does, players: [0], origin: { source: { announced: 's', current: null }, oracle_id: 'bolt', controller: 0 }, duration: { duration: 'until_turn_of', player: 0 }, mark: { icon: 'shield', tone: 'good' }, player_rule: { does } });
@@ -531,6 +537,9 @@ test('triggers about different players or creatures read apart, each naming what
   // CR 400.7: a creature and the card it became are one thing that died.
   const both = { ...attacked('t6', 'b1'), event_reads: ['died', 'zone_change_successor'].map((role, i) => ({ kind: 'object' as const, label: 'Died', object: `b${i + 1}`, role })) };
   assert.deepEqual(lines(read(view({ objects: [card('b1', 'bear', field)] }), view({ objects: [card('b2', 'bear', yard())], stack: [both] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Died: [Bear]']);
+  // CR 608.2h, 708.9: one that left between views, or that was face down in the last one, goes by what it was.
+  const was = (object: string, more: object) => ({ ...attacked(object, object), event_reads: [{ kind: 'object' as const, label: 'Attacked', object, role: 'attacked', gone: true as const, was: { name: 'Bear', ...more } }] });
+  assert.deepEqual(lines(read(view({ objects: [card('down', '', field, 0, { face_down: true })] }), view({ stack: [was('down', { oracle_id: 'bear' }), was('never', { power: '6', toughness: '6' })] }))).filter((line) => line.includes('triggered')), ['You: [Alpha] triggered\u00a0· Attacked: [Bear]', 'You: [Alpha] triggered\u00a0· Attacked: Bear (6/6)']);
 });
 
 test('a reconnect, a repeated page or a resume at a newer cursor never repeats a line; another match starts over', () => {
@@ -712,9 +721,13 @@ test('a card that stops showing in another player\'s hand logs nothing', () => {
 });
 test('a player leaving reads after the life it cost, with the permanents removed and no line per card (CR 800.4a)', () => {
   const objects = [card('l1', 'land', field, 1), card('l2', 'land', field, 1)];
-  const [a, b] = steps(view({ objects, players: [seat(0), seat(1, { life: '3' })] }), view({ players: [seat(0), seat(1, { life: '-2', status: 'left' })] }));
+  const [a, b] = steps(view({ objects, players: [seat(0), seat(1, { life: '3' })] }), view({ players: [seat(0), seat(1, { life: '-2', status: 'left', lost: 'life' })] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'life_changed', player: 1, previous: '3', current: '-2' },
-    { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Left the game\u00a0· 2 permanents removed']);
+    { kind: 'player_left', player: 1, objects: ['l1', 'l2'], permanents: 2 }] }])), ['Seat 2: Lost 5 life (-2)', 'Seat 2: Lost at -2 life\u00a0· 2 permanents removed']);
+  // CR 903.10a: each commander's damage counts apart, and the most is the one named.
+  const dealt = (oracle_id: string, n: string) => ({ designation: oracle_id, oracle_id, next_tax: '0', history: { owner: 0, casts: {}, combat_damage: { 1: n } } });
+  const out = (biggest: string) => lines(read(view(), view({ players: [seat(0), seat(1, { status: 'left', lost: 'commander_damage' })], commanders: [dealt('alpha', '9'), dealt(biggest, '28')] as unknown as View['commanders'] })));
+  assert.deepEqual([out('bravo'), out('unprinted')], [['Seat 2: Lost to 28 commander damage from [Bravo]'], ['Seat 2: Lost to 28 commander damage']]);
 });
 test('a player leaving reveals their face-down cards by name, once (CR 708.9)', () => {
   const earlier = { owner: 2, oracle_id: 'elf' }, shown = { owner: 1, oracle_id: 'bear' }, gone = [seat(0), seat(1, { status: 'left' }), seat(2, { status: 'left' })];

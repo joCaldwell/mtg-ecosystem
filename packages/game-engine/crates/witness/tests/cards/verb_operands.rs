@@ -80,6 +80,13 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
             "zone 4=E; life 1=41",
         ),
         (
+            "a blocker that lost hexproof deals its damage",
+            &[LIGHTHOUSE, SILHANA],
+            "any; 0B Arcane Lighthouse; 0B Plains; 0B Grizzly Bears; 1B Silhana Ledgewalker; libs Forest*4",
+            "use 0.0 pay=1; chk no_kw 3=hexproof; atk 2->1; blk 3->2; to PostcombatMain",
+            "dmg 2=1; zone 3=G1; life 1=40",
+        ),
+        (
             "Exterminatus removes indestructible only from the opponent's Relic before destroying",
             &[EXTERMINATUS, DARKSTEEL_RELIC],
             "any; 0H Exterminatus; 0B Darksteel Relic; 1B Darksteel Relic; 0B Plains*6; 0B Swamp",

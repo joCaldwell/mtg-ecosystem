@@ -16,7 +16,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn complete_evaluated(
+    pub(super) fn complete_evaluated(
         &mut self,
         task: &Task,
         result: Option<StepResult>,
@@ -235,6 +235,16 @@ impl RulesTxn {
         phases: &[mtg_contracts::kir::PhaseKind],
     ) -> Result<(), String> {
         nested_add_phases(self, task, phases)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_set_day_night(
+        &mut self,
+        task: Task,
+        to: mtg_contracts::kir::DayNight,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_set_day_night(self, task, to, block)
     }
 
     #[inline]
@@ -1550,6 +1560,18 @@ fn nested_add_phases(
     phases: &[mtg_contracts::kir::PhaseKind],
 ) -> Result<(), String> {
     txn.add_phases(phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 732.1: "if it's night, it becomes day".
+fn nested_set_day_night(
+    txn: &mut RulesTxn,
+    task: Task,
+    to: mtg_contracts::kir::DayNight,
+    block: u32,
+) -> Result<(), String> {
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    day_night::set(txn, to, cause)?;
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 

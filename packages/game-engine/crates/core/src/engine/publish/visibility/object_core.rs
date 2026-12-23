@@ -20,6 +20,7 @@ pub(super) struct ObjectCore {
     pub(super) keywords: Vec<String>,
     pub(super) protection_qualities: Vec<String>,
     pub(super) keyword_changes: Option<mtg_view::VisibleKeywordChanges>,
+    pub(super) printed_abilities_lost: bool,
     pub(super) granted: Vec<(ability_layers::GrantKey, GrantedRow)>,
     pub(super) statics: Vec<mtg_view::VisibleStatic>,
     pub(super) restrictions: Vec<mtg_view::VisibleCreatureRestriction>,
@@ -328,8 +329,9 @@ fn object_core(
     // CR 702.26b, 708.2, 613.1f: the same active printed text feeds
     // static rows and the predefined-token proof for every viewer.
     let face_up = object.present_on_battlefield() && object.face_down.is_none();
-    let printed_active =
-        face_up && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
+    let printed_abilities_lost =
+        face_up && txn.printed_abilities_lost_with_sources(object.id, static_sources)?;
+    let printed_active = face_up && !printed_abilities_lost;
     // CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
     // what a copy effect it has now reads, or a token or spell copy's saved
     // card.
@@ -468,6 +470,7 @@ fn object_core(
         keywords,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
         restrictions: if object.present_on_battlefield() {
             let current = txn.creature_restrictions(object.id, static_sources)?;
             [

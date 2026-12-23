@@ -231,8 +231,10 @@ impl SampleBuildWork {
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
             // that could retain a reference to an already departed player.
-            p.last_known =
-                (row.status == PlayerStatus::Left).then(|| PlayerLastKnown::without_cards(p));
+            p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
+                lost: row.lost,
+                ..PlayerLastKnown::without_cards(p)
+            });
         }
         for row in &view.commanders {
             let owner = row.history.owner;

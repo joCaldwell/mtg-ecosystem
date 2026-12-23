@@ -187,26 +187,38 @@ fn repeated_modes() {
     }
 }
 
-/// CR 601.2b-c: the bot reads the targets of the announced modes or cost.
+/// CR 601.2b-c, 603.3d: the bot reads the targets of the announced modes or
+/// cost and of the face that is up, and answers a "when you do" trigger.
 #[test]
 fn the_bot_targets_for_the_announced_program() {
     let cards = [
         record!("2da232d8-580f-4116-b977-2c59cd21b5a4"),
         record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3"),
+        record!("82b6a283-9897-4ce1-8de3-e7579cc9b75b"),
+        record!(witness_only "bfa60dd1-fcc8-4126-ab7a-4695c74f5bce"),
+        record!("6ca2a89e-7032-4864-b4e9-66f3178f90ab"),
     ];
-    let board = "any; 0H Hull Breach; 0H Dreamtail Heron; 0B Forest; 0B Mountain; 0B Island*4; 0B Grizzly Bears; 1B Sol Ring; libs Island*4";
+    let board = "any; 0H Hull Breach; 0H Dreamtail Heron; 0B Forest; 0B Mountain; 0B Island*4; 0B Grizzly Bears; 1B Sol Ring; 0H Ruthless Lawbringer; 0H Murder; 0B Bereaved Survivor; 0G Essence Warden; 0B Swamp*2; 0B Plains; libs Island*4";
     for (cast, rest) in [
         ("cast 0", "pay 2,3; settle; chk zone 9=G1"),
         (
             "cast 1; add_cost mutate",
             "pay 4..=7; choice; inst 0; settle_order; chk pt 8=3/4",
         ),
+        (
+            "play 10 pay=14..=16 prio; to_choice; pickc 12",
+            "settle; chk zone 9=G1",
+        ),
+        (
+            "play 11 t=8 pay=14..=16; settle; atk 12->1; to_choice",
+            "to_choice; pick 0; settle; chk zone 8=B",
+        ),
     ] {
         let mut g = setup(&cards, board);
         let catalog = g.prepared.catalog.clone();
         let mut bot = Strategy::new(&catalog, Policy::Develop, [0; 4]);
         exec(&mut g, cast);
-        while !matches!(g.req().reason, Reason::Mana { .. }) {
+        while !matches!(g.req().reason, Reason::Mana { .. } | Reason::Priority) {
             let d = g.req();
             let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
             g.reply(&d, answer);

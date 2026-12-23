@@ -369,13 +369,37 @@ pub(super) fn entered_face<'a>(
 }
 
 /// What one card or token of a permanent shows, and what its text keeps.
-struct Shown<'a> {
-    face: &'a Definition,
-    entered: &'a Definition,
-    lasting: Vec<&'a Definition>,
+pub(super) struct Shown<'a> {
+    pub(super) face: &'a Definition,
+    pub(super) entered: &'a Definition,
+    pub(super) lasting: Vec<&'a Definition>,
 }
 
-impl Shown<'_> {
+impl<'a> Shown<'a> {
+    /// `card` showing `face`: `copying`, if it is a card that is a copy, with
+    /// its back face up, or face down.
+    pub(super) fn of(
+        card: &'a Definition,
+        face: &'a Definition,
+        copying: bool,
+        back: bool,
+        down: bool,
+    ) -> Self {
+        // CR 707.8: a card that is a copy has only the face it copied.
+        let (entered, lasting) = match copying {
+            true => (face, vec![face]),
+            false => (
+                entered_face(card, face, back, down),
+                lasting_faces(card, face, down),
+            ),
+        };
+        Self {
+            face,
+            entered,
+            lasting,
+        }
+    }
+
     fn subtype(&self, name: &str) -> bool {
         self.face.characteristics.has_subtype(name)
     }
@@ -402,6 +426,27 @@ impl Shown<'_> {
                 || self.does(
                     &|verb| matches!(verb, Verb::SetClassLevel { level: to } if *to == level),
                 ))
+    }
+}
+
+/// Which statuses a permanent can have.
+pub(super) struct Allowed {
+    pub(super) class_level: bool,
+    pub(super) unlocked: bool,
+    pub(super) prepared: bool,
+    pub(super) monstrous: bool,
+}
+
+/// The statuses that what each of a permanent's cards shows allows. What
+/// another's text gave it stays when a card merges over that one (CR 702.140e,
+/// 723.3c). `level` is the one it has, and none is always allowed.
+pub(super) fn allowed(shown: &[Shown<'_>], level: Option<u8>) -> Allowed {
+    let one = |allows: &dyn Fn(&Shown<'_>) -> bool| shown.iter().any(allows);
+    Allowed {
+        class_level: level.is_none_or(|level| one(&|card| card.has_level(level))),
+        unlocked: one(&|card| card.face.room.is_some()),
+        prepared: one(&|card| card.face.layout == FaceLayout::Preparation),
+        monstrous: one(&|card| card.has_monstrosity()),
     }
 }
 
@@ -578,15 +623,13 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
         at,
         Code::ZoneNotAllowed,
     );
-    // CR 707.8: a card that is a copy has only the face it copied.
-    let (entered, lasting) = match part.kind.copying() {
-        Some(_) => (face, vec![face]),
-        None => (
-            entered_face(card, face, back.is_some(), down),
-            lasting_faces(card, face, down),
-        ),
-    };
-    for fact in lasting.iter().flat_map(|face| face.remembered_facts()) {
+    let copying = part.kind.copying().is_some();
+    let shown = Shown::of(card, face, copying, back.is_some(), down);
+    for fact in shown
+        .lasting
+        .iter()
+        .flat_map(|face| face.remembered_facts())
+    {
         let code = match fact {
             // By `exiled_facts` and `status_facts`, for the whole permanent.
             RememberedFact::ExiledUntilItLeaves
@@ -597,16 +640,11 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
         };
         out.add(at, code);
     }
-    Shown {
-        face,
-        entered,
-        lasting,
-    }
+    shown
 }
 
 /// The status `permanent` has, by what each of its cards shows, topmost
-/// first; only the `first` one entered. What another's text gave it stays
-/// when a card merges over that one (CR 702.140e, 723.3c).
+/// first; only the `first` one entered.
 fn status_facts(
     out: &mut Refusals,
     at: &At,
@@ -614,20 +652,19 @@ fn status_facts(
     shown: &[Shown<'_>],
     first: &Shown<'_>,
 ) {
-    let one = |allows: &dyn Fn(&Shown<'_>) -> bool| shown.iter().any(allows);
-    let monstrosity = shown.iter().any(Shown::has_monstrosity);
+    let allowed = allowed(shown, permanent.class_level);
     let attaches = shown[0].subtype("Aura") || shown[0].subtype("Equipment");
     out.unless(
         (permanent.attached_to.is_none() || attaches)
-            && (permanent.class_level).is_none_or(|level| one(&|card| card.has_level(level)))
-            && (permanent.unlocked.is_empty() || one(&|card| card.face.room.is_some()))
-            && (!permanent.prepared || one(&|card| card.face.layout == FaceLayout::Preparation))
-            && (monstrosity || permanent.monstrous != Some(true)),
+            && allowed.class_level
+            && (permanent.unlocked.is_empty() || allowed.unlocked)
+            && (!permanent.prepared || allowed.prepared)
+            && (permanent.monstrous != Some(true) || allowed.monstrous),
         at,
         Code::StatusNotAllowed,
     );
     out.unless(
-        permanent.monstrous.is_some() || !monstrosity,
+        permanent.monstrous.is_some() || !allowed.monstrous,
         at,
         Code::StatusUnknown,
     );

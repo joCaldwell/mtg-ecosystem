@@ -11,7 +11,7 @@ export type BeatLanding =
   | { readonly kind: 'appear'; readonly id: string; readonly creator?: number; readonly previous?: string }
   | { readonly kind: 'counter'; readonly object: string | null; readonly player: number | null; readonly delta: number; readonly counter: Counter }
   | { readonly kind: 'drawn'; readonly player: number; readonly count: number }
-  | { readonly kind: 'hand'; readonly player: number; readonly delta: number }
+  | { readonly kind: 'hand'; readonly player: number; readonly delta: number; readonly id?: string }
   | { readonly kind: 'life'; readonly player: number; readonly delta: number }
   | { readonly kind: 'left'; readonly id: string; readonly to: Zone };
 
@@ -20,6 +20,7 @@ export type BeatLanding =
  * field is a published event or view, in the published order. */
 export interface StackBeat {
   readonly key: string;
+  readonly cursor: string;
   /** The stack while it plays, bottom first. */
   readonly stack: readonly PlayCard[];
   /** The object on top as it starts: the one the seats passed on. */
@@ -69,7 +70,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   const start = (handle: string | null, fills: readonly number[]): Draft => {
     close();
     const seat = handle ? controller(handle) : undefined;
-    return open = { key: `${key}:${beats.length}`, handle, stack: [...cur], top: cur.at(-1)?.id ?? null, arrives: false, after: [...cur], settled: [], passed, fills, holder,
+    return open = { cursor: key, key: `${key}:${beats.length}`, handle, stack: [...cur], top: cur.at(-1)?.id ?? null, arrives: false, after: [...cur], settled: [], passed, fills, holder,
       departing: null, lands: [], own: seat === seatHandle(viewer), passes: false };
   };
   const depart = (e: Extract<VisibleTableEvent, { kind: 'departed' }>) => {
@@ -107,7 +108,8 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
         if (e.to.zone === 'battlefield' && e.successor) land({ kind: 'appear', id: e.successor, ...(e.previous ? { previous: e.previous } : {}) });
         else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to });
         if (e.from.zone === 'hand') land({ kind: 'hand', player: e.from.owner, delta: -1 });
-        if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1 });
+        if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1,
+          ...(e.to.owner === viewer && e.successor ? { id: e.successor } : {}) });
         break;
       case 'prepare_copy_created': break; // CR 723.3c: created in exile.
       case 'token_created': land({ kind: 'appear', id: e.object, creator: e.creator }); break;
@@ -123,7 +125,7 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   const now = after.view.passed ?? [];
   if (before.stack.length && !events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
     const was = before.view.passed ?? [];
-    beats.push({ key: `${key}:passes`, stack: before.stack, top: before.stack.at(-1)?.id ?? null, arrives: false, after: after.stack, settled: after.stack, passed: was, fills: now.filter((p) => !was.includes(p)),
+    beats.push({ cursor: key, key: `${key}:passes`, stack: before.stack, top: before.stack.at(-1)?.id ?? null, arrives: false, after: after.stack, settled: after.stack, passed: was, fills: now.filter((p) => !was.includes(p)),
       holder: before.view.priority, departing: null, lands: [], own: false, passes: true });
   }
   return beats;

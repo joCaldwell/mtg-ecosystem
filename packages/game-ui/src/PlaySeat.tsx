@@ -67,7 +67,7 @@ export function usePlainSeats(band: RefObject<HTMLElement | null>, layoutKey: st
  * independently of which board shows. While it is not shown, the host's candidates on it are counted on
  * the chip. `self` is the viewer's own chip: counters and designations step
  * and toggle in place. */
-export function PlaySeatView({ seat, width, cells, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
+export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, plain = false, lit = false, self = false, attached = [], shown: showing = false, onShow, readOnly = false, handle = self ? undefined : seat.id }: {
   seat: PlaySeat;
   /** The viewer's own chip. */
   self?: boolean;
@@ -78,6 +78,9 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
   handle?: string | undefined;
   /** This seat's board is the one shown at full size. */
   shown?: boolean;
+  /** The battlefield is on a mat, but its piles are not on the rail. */
+  visible?: boolean;
+  onDragSeat?: ((id: string | null) => void) | undefined;
   onShow?: (() => void) | undefined;
   /** The viewer may not act for this seat: its cards and totals only show. */
   readOnly?: boolean;
@@ -186,7 +189,7 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
   // The host's offer, such as this player as a target; the viewer's own act.
   const candidate = host.candidate?.(seat.id) ?? null;
   // Candidates on a board, or in piles, the field does not show: the chip shows it.
-  const choices = onShow && !showing ? candidateCount(seat.cards, host) + pileCandidates(seat.piles, host) : 0;
+  const choices = onShow && !showing ? (visible ? 0 : candidateCount(seat.cards, host)) + pileCandidates(seat.piles, host) : 0;
   // A narrow seat gives its life steps' room to its name and choices. The
   // total still edits on click. The name may still be cut short: its title
   // holds it whole.
@@ -315,6 +318,11 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
         {onShow && !candidate ? <button ref={nameRef as RefObject<HTMLButtonElement>} type="button" className={styles.name} data-play-name="" aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
           title={[whole, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
+          draggable={!!onDragSeat} onDragStart={e => {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('application/x-play-seat', seat.id);
+            onDragSeat?.(seat.id);
+          }} onDragEnd={() => onDragSeat?.(null)}
           onClick={onShow}>{named}</button>
           : <span ref={nameRef} className={styles.name} data-play-name="" title={whole}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}

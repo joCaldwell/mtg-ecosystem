@@ -13,7 +13,7 @@
 .row { justify-content: space-between; flex-wrap: wrap; }
 .settings small { display: block; color: var(--muted); font-size: var(--text-xs); }
 .settings h3 { font-size: var(--text-md); }
-.categories { gap: var(--s-1); }
+.categories { gap: var(--s-1); flex-wrap: wrap; }
 .slider { font-size: var(--text-xs); color: var(--muted); }
 .slider input { accent-color: var(--brand); cursor: pointer; }
 .slider output { width: 4ch; text-align: end; }

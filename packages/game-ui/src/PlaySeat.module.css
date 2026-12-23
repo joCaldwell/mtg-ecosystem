@@ -161,6 +161,7 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
    for buttons, so showing a board moves nothing (the chip still takes clicks). */
 .seat button.name { min-block-size: 0; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
 .commander { margin-inline-start: .35em; color: var(--game-muted); font-weight: 500; }
+.seat button.name[draggable="true"] { cursor: grab; }
 button.name:hover, button.name:focus-visible { color: var(--game-text); text-decoration: underline; text-underline-offset: 3px; }
 /* The player taking the turn: an amber dot in the gap before the name
    (the life box's .75rem end margin), so it costs no name room and no

@@ -3,7 +3,7 @@
 // button opens the token search under that seat, yours or an opponent's; it
 // finds catalog tokens by name and by Scryfall syntax, Enter creates the
 // highlighted token for that seat and Escape returns focus to the button.
-// Without opponents the Game menu opens it for you, and Escape returns focus
+// Without opponents Table actions opens it for you, and Escape returns focus
 // to the table, as every command of that menu does.
 // CHECKS_SHOTS=<dir> saves screenshots at 1440×900 and 1280×800.
 import assert from 'node:assert/strict';
@@ -141,7 +141,7 @@ try {
     assert.ok(second.includes((await tokens()).find((t) => t.owner === 0).name), 'Enter creates the highlighted result');
     await shot('5-created');
 
-    // No opponents, so no seat buttons: the Game menu opens the search for
+    // No opponents, so no seat buttons: Table actions opens the search for
     // you; Escape returns focus to the table, so its keys work at once.
     view = await api('GET');
     await act({ type: 'opponents', count: 0 });
@@ -149,9 +149,10 @@ try {
     await page.waitForSelector('[aria-label="Playtest table"]');
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await page.locator('[data-play-add]').count(), 0, 'a table without opponents has no seat buttons');
-    const game = page.getByRole('button', { name: 'Game', exact: true });
+    const settings = page.getByRole('button', { name: 'Settings', exact: true });
     const fromMenu = async () => {
-      await game.click();
+      await settings.click();
+      await page.getByRole('menuitem', { name: 'Table actions' }).click();
       await page.getByText('Create token…', { exact: true }).click();
       await search.waitFor();
     };
@@ -170,7 +171,7 @@ try {
     await page.keyboard.press('Enter');
     await soloCreate;
     const mine = (await tokens()).filter((t) => t.owner === 0);
-    assert.equal(mine.length, before + 1, 'the Game menu creates your token');
+    assert.equal(mine.length, before + 1, 'Create token adds a token for you');
     assert.equal(mine.at(-1).name, 'Treasure');
 
     assert.deepEqual(errors, [], 'no page errors');

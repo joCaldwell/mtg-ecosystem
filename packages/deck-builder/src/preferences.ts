@@ -1,3 +1,4 @@
+import { paint, sleeveLibrary } from "./sleeves.ts";
 import { z } from "zod";
 import { creditedArt, type CardArt } from "./art.ts";
 import { deckLayout } from "./folders.ts";
@@ -28,7 +29,7 @@ export function uiPreferences(db: Database, actor: Actor) {
   const memories = !!db.prepare("SELECT 1 FROM memories WHERE user_id=? AND status='active' AND author_label<>? LIMIT 1").get(actor.user_id, SAMPLE_AGENT_LABEL);
   // A live token or OAuth consent: the agent pages and tabs are relevant from then on.
   const connected = actor.via === "ui" && agentConnections(db, actor).length > 0;
-  return { ...tableLooks(db, actor), deck_layout: deckLayout(db, actor), has_agent: connected, has_agent_activity: written, has_memories: memories, sidebar_collapsed: getSetting(db, actor, "sidebar_collapsed") === "true" };
+  return { ...tableLooks(db, actor), sleeve_designs: sleeveLibrary(db, actor), deck_layout: deckLayout(db, actor), has_agent: connected, has_agent_activity: written, has_memories: memories, sidebar_collapsed: getSetting(db, actor, "sidebar_collapsed") === "true" };
 }
 
 /** Desktop navigation only (§11); absent keys default to expanded. */
@@ -42,7 +43,8 @@ const tableChoices = z.object({
   mat: z.union([z.enum(["Classic", "Charcoal", "Navy", "Wine", "Plum", "Walnut"]), z.string().uuid()]),
   intensity: z.number().int().min(0).max(100),
   dice: z.enum(["Ivory", "Obsidian", "Amber", "Frost", "Jade", "Amethyst", "Bloodstone", "Celestial"]),
-  sleeve: z.union([z.enum(["Multiverse", "Daybreak", "Eclipse", "Canopy", "Obsidian", "Aether", "Wildfire", "Plain"]), z.string().uuid()]),
+  sleeve: z.union([z.enum(["Multiverse", "Daybreak", "Eclipse", "Canopy", "Obsidian", "Aether", "Wildfire", "Plain"]), z.string().uuid(),
+    z.object({ paint }).strict(), z.object({ design_id: z.string().uuid() }).strict()]),
 });
 
 function tableArt(db: Database, id: string) {
@@ -62,7 +64,7 @@ function resolveChoices(db: Database, choices: Choices) {
   return {
     ...choices,
     ...(choices.mat && { mat: resolve(choices.mat, "Classic") }),
-    ...(choices.sleeve && { sleeve: resolve(choices.sleeve, "Multiverse") }),
+    ...(choices.sleeve && { sleeve: typeof choices.sleeve === "string" ? resolve(choices.sleeve, "Multiverse") : choices.sleeve }),
   };
 }
 
@@ -88,8 +90,11 @@ export function saveTableLook(db: Database, actor: Actor, body: Record<string, u
   const input = parsed.data;
   return withTransaction(db, () => {
     if ("deck_id" in input) requireDeckOwner(db, actor, input.deck_id);
+    const sleeve = input.sleeve;
+    if (typeof sleeve === "object" && "design_id" in sleeve && !sleeveLibrary(db, actor).some(d => d.id === sleeve.design_id))
+      throw new ServiceError("Choose a saved sleeve design");
     for (const choice of [input.mat, input.sleeve]) {
-      if (choice?.includes("-") && !tableArt(db, choice)) throw new ServiceError("Choose a card with credited art");
+      if (typeof choice === "string" && choice.includes("-") && !tableArt(db, choice)) throw new ServiceError("Choose a card with credited art");
     }
     if ("deck_id" in input) {
       const { deck_id, ...choices } = input;

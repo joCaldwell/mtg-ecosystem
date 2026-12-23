@@ -48,7 +48,7 @@ impl RulesTxn {
         ),
         controller: PlayerView,
         source_facts: Option<ObjectBefore>,
-        grantor: Option<ObjectBefore>,
+        granted_by: Option<ability_layers::GrantedBy>,
         death_controller: Option<PlayerId>,
         match_condition: Option<ConditionEvidence>,
         arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding, u32),
@@ -58,7 +58,7 @@ impl RulesTxn {
             ability,
             controller,
             source_facts,
-            grantor,
+            granted_by,
             death_controller,
             match_condition,
             arg5,
@@ -257,8 +257,11 @@ fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, Tr
             // meaning of an index (CR 400.7, 603.3b).
             for read in &mut label.event_reads {
                 match read {
-                    TriggerEventRead::Object { gone, .. }
-                    | TriggerEventRead::Stack { gone, .. } => *gone = false,
+                    TriggerEventRead::Object { gone, was, .. } => {
+                        *gone = false;
+                        *was = None;
+                    }
+                    TriggerEventRead::Stack { gone, .. } => *gone = false,
                     TriggerEventRead::Player { .. } | TriggerEventRead::Amount { .. } => {}
                 }
             }
@@ -403,7 +406,7 @@ fn enqueue_trigger(
         enchanted_player,
     }: PlayerView,
     source_facts: Option<ObjectBefore>,
-    grantor: Option<ObjectBefore>,
+    granted_by: Option<ability_layers::GrantedBy>,
     death_controller: Option<PlayerId>,
     match_condition: Option<ConditionEvidence>,
     (occurrence, witness, binding, repeat): (
@@ -413,11 +416,11 @@ fn enqueue_trigger(
         u32,
     ),
 ) -> Result<TriggerId, String> {
-    // CR 113.7a, 113.10a: exactly a static's granted trigger records its
-    // grantor; an effect's records none.
-    if ability.granted().and_then(|grant| grant.grantor().copied())
-        != grantor.as_ref().map(|facts| facts.object)
-    {
+    // CR 113.7a, 113.10a: exactly a granted trigger records what granted it.
+    if !match (ability.granted(), &granted_by) {
+        (Some(grant), Some(granted_by)) => granted_by.grants(grant),
+        (grant, granted_by) => grant.is_none() && granted_by.is_none(),
+    } {
         return Err("granted trigger grantor mismatch".into());
     }
     // CR 603.3a: a triggered ability is controlled by whoever controlled its
@@ -463,16 +466,9 @@ fn enqueue_trigger(
         .map(|source| txn.capture_trigger_source_handles(source))
         .transpose()?
         .unwrap_or_default();
-    let grantor = match (ability.granted(), grantor) {
-        (Some(grant @ ability_layers::GrantKey::Effect { .. }), _) => {
-            Some(Box::new(ability_layers::capture_grant(txn, grant)?))
-        }
-        (_, Some(facts)) => Some(Box::new(actions::GrantorFacts::Object {
-            handles: txn.capture_trigger_source_handles(facts.object)?,
-            facts,
-        })),
-        (_, None) => None,
-    };
+    let grantor = granted_by
+        .map(|granted_by| granted_by.record(txn).map(Box::new))
+        .transpose()?;
     if let TriggerEventWitness::SpellCast { cast } = &witness
         && let Some(announcement) = &cast.announcement
     {

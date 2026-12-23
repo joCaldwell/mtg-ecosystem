@@ -310,6 +310,9 @@ test('an offer, a choice of player or a trigger\'s target shows what it does unl
   assert.equal(offerNote(exert, { prompt: 'Exert any of your attackers?', detail: tax }), tax);
   const seats = { ...offer([]), candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision, text = 'Choose an opponent. You and that player each draw a card.';
   assert.deepEqual(['Choose an opponent', 'Choose a target'].map((prompt) => offerNote(seats, { prompt, instruction: { source_block: 0, text } })), ['You and that player each draw a card.', null]);
+  // Akroan Horse: a trigger that asks for a player in other words says what for.
+  const horse = 'When this creature enters, an opponent gains control of it.';
+  assert.equal(offerNote(seats, { prompt: 'Choose an opponent', instruction: { source_block: 1, text: horse }, source: { kind: 'triggered', oracle_id: 'o', text: horse } }), horse);
   const aim = { ...seats, reason: { reason: 'targets', specs: [] } } as unknown as Decision, line = 'When you do, target creature can\'t block this turn.';
   assert.deepEqual((['triggered', 'spell'] as const).map((kind) => offerNote(aim, { prompt: 'Choose a target', source: { kind, oracle_id: 'o', text: line } })), [line, null]);
   assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);

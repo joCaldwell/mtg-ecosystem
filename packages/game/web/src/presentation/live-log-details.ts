@@ -2,7 +2,7 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { effectDuration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
-import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import { alike, both, cardPart, changeWords, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 
 /* One line per action: what a resolution caused nests under its "resolved"
  * line, what a cost took under its "Cast" line and one round of combat damage
@@ -301,7 +301,7 @@ const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'ac
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
   for (const e of caused) {
-    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'mana' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.phrase?.join('') ?? e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
+    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'mana' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.phrase?.join('') ?? e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'scheduled' ? `scheduled ${changeWords(e.did.change!, 1)}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
     groups.set(key, [...groups.get(key) ?? [], e]);
   }
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
@@ -392,6 +392,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
       if (each.length === 1) return [cardPart(each[0]!.card), ` ${got(each[0]!.n, '')}`];
       return [`${plural(each.length, noun(cards, 'permanent'))} ${same ? got(each[0]!.n, ' each') : got(Math.abs(n), '')}`];
     }
+    case 'scheduled': return acted((x, each) => [changeWords(did.change!, x, each)], changeWords(did.change!));
     case 'prevented': return [`${n} damage prevented`];
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': case 'mana': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;

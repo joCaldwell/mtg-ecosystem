@@ -132,6 +132,8 @@ fn transforming_dfcs_activation_trigger_delayed_face_and_timestamp() {
     exec(&mut g, "use 0 pay=5,6,7,8,9,10,11; recover");
     assert!(g.current(g.obj(0)).unwrap().face() == CardFace::Back && ts(&g, 0) > ts(&g, 2));
     check(&g, "has_kw 1=haste; has_kw 1=trample");
+    exec(&mut g, "atk 1->1; to PostcombatMain");
+    check(&g, "life 1=39");
 }
 
 #[test]

@@ -119,8 +119,7 @@ use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
     Fixed, HandSizeChange, Lasting, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
-    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until,
-    Verb, ZoneExpr,
+    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::{Holder, UntapStepSet};
 

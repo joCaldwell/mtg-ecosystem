@@ -36,9 +36,10 @@ export interface EffectNames {
 }
 
 /** The ongoing effects, as display rows. What one source gives the same
- * players for the same time is one row. */
+ * players for the same time is one row. A change made to certain cards is over
+ * once none of them is left: a card that comes back is a new object (CR 400.7). */
 export function liveEffects(effects: readonly VisibleEffect[], names: EffectNames): PlayEffect[] {
-  return byPlayerRule(effects).map(([effect, ...more]) => liveEffect(effect, names, more));
+  return byPlayerRule(effects.filter((e) => e.kind !== 'continuous' || !!e.cards?.length)).map(([effect, ...more]) => liveEffect(effect, names, more));
 }
 
 /** The effects in order, those one row says together as one group. */
@@ -109,7 +110,8 @@ function groupedPlayerText(rules: readonly VisibleEffect[], names: EffectNames):
   const first = rules[0]!;
   const does = list([...new Set(rules.map((e) => e.player_rule!.does))]);
   if (first.player_rule!.every) return `Players ${does}`;
-  return `${list((first.players ?? []).map((player) => names.player(player)))} ${does}`;
+  const who = (first.players ?? []).map((player, at) => (at > 0 && player === names.viewer ? 'you' : names.player(player)));
+  return `${list(who)} ${does}`;
 }
 
 /** The mark its effects share; a mix is a neutral change mark. */

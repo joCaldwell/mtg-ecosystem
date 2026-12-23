@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
+import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -191,7 +191,7 @@ const accountApi = {
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
-  humanGameSeat: (id: string, signal?: AbortSignal) => request<HumanSeatResult>("POST", `/api/games/${id}/seat`, {}, signal),
+  humanGameSeat: (id: string, signal?: AbortSignal) => request<HostedHumanSeat>("POST", `/api/games/${id}/seat`, {}, signal),
   /** The board of a game begun from a playtest, as it stands, and what it leaves out; the game goes on. */
   gameBoard: (id: string) => request<{ board: GameBoard }>("GET", `/api/games/${id}/board`),
   /** Why that board can't be read at this moment, or null. */
@@ -420,7 +420,8 @@ const accountApi = {
   clearFocusOnExit: (report: FocusReport) => navigator.sendBeacon("/api/focus", new Blob([JSON.stringify({ deck_id: null, ...report })], { type: "application/json" })),
   agentConnections: () => request<AgentConnection[]>("GET", "/api/agents"),
   getPreferences: () => request<ReturnType<typeof uiPreferences>>("GET", "/api/preferences"),
-  saveTableLook: (look: { deck_id?: number; mat?: string; intensity?: number; dice?: string; sleeve?: string }) => request<ReturnType<typeof uiPreferences>["table_look"]>("PUT", "/api/preferences/table", look),
+  saveTableLook: (look: { deck_id?: number; mat?: string; intensity?: number; dice?: string; sleeve?: string | SleeveChoice }) => request<ReturnType<typeof uiPreferences>["table_look"]>("PUT", "/api/preferences/table", look),
+  changeSleeves: (item: SleeveDesign | { remove: string }) => request<{ ok: boolean }>("POST", "/api/preferences/sleeves", item),
   saveDeckLayout: (layout: DeckLayout) => request<DeckLayout>("PUT", "/api/preferences/folders", layout),
   getSettings: () => request<Settings>("GET", "/api/settings"),
   updateSettings: (patch: { sidebar_collapsed?: boolean; price_source?: PriceSource; budgets?: { global?: number; deck?: number } }) =>
@@ -461,6 +462,8 @@ const accountApi = {
     return request<CardData[]>("GET", `/api/search?${params}`, undefined, signal);
   },
 };
+export type SleeveDesign = ReturnType<typeof uiPreferences>["sleeve_designs"][number];
+export type SleeveChoice = { design_id: string } | { paint: SleeveDesign["background"] };
 export type DeckLayout = ReturnType<typeof uiPreferences>["deck_layout"];
 
 export type AccountApi = typeof accountApi;

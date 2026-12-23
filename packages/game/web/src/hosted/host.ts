@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HumanSeatResult, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameRecord, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
 export type { GameOpening };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
 export interface StashedLaunch {
@@ -37,7 +37,7 @@ export interface GameBrowserHost {
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
-    humanGameSeat(id: string, signal: AbortSignal): Promise<HumanSeatResult>;
+    humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameRecord }>;
     /** The owner removes an ended game, its host's copy included. */

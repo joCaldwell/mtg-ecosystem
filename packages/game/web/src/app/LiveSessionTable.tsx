@@ -18,7 +18,7 @@ import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
 import { keepHand, keepLog, keepPasses, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
-import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
+import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadMats, saveMats, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { ZONE_NAMES } from '../presentation/live-log-drafts.ts';
 import { liveLogPanel, oracleCard } from '../presentation/live-log-panel.ts';
@@ -154,6 +154,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [effectMarks, setEffectMarks] = useState(() => loadEffectMarks(account));
   const [manaWarning, setManaWarning] = useState(() => loadManaWarning(account));
   const [moveSound, setMoveSound] = useState(() => loadMoveSound(account));
+  const [mats, setMats] = useState(() => loadMats(account));
   const [rows, setRows] = useState(() => loadRows(account));
   const [cardMarks, setCardMarks] = useState(() => loadCardMarks(account));
   const [textCards, setTextCards] = useState(() => loadTextCards(account));
@@ -189,7 +190,31 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
-  const playback = useCombatPlayback(snapshot.trail, speed, !interactive || !!gone || !observation || snapshot.connection !== 'ready');
+  const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
+  const warmAttack = useMemo(() => {
+    const loads = new WeakMap<TrailStep, Promise<void>>();
+    return (step: TrailStep) => {
+      const cached = loads.get(step);
+      if (cached) return cached;
+      const { view } = step.observation;
+      const urls = new Set<string>();
+      if (!textCards) for (const { attacker, defender } of view.combat) {
+        if (defender !== view.viewer) continue;
+        const src = faceOf(view.objects.find(o => o.handle === attacker), prints, images).image;
+        if (src) urls.add(src);
+      }
+      const ready = Promise.allSettled([...urls].map(src => {
+        const image = new Image();
+        image.fetchPriority = 'high';
+        image.referrerPolicy = 'no-referrer';
+        image.src = src;
+        return image.decode();
+      })).then(() => {});
+      loads.set(step, ready);
+      return ready;
+    };
+  }, [prints, images, textCards]);
+  const playback = useCombatPlayback(snapshot.trail, speed, !interactive || !!gone || !observation || snapshot.connection !== 'ready', warmAttack);
   const frame = playback.step;
   const displayed = frame?.observation ?? observation;
   const model = useMemo(() => {
@@ -199,27 +224,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       snapshot.metadata, images, tokens);
   }, [snapshot.read, frame, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
-  const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
-  // Load only the visible faces that will enter the viewer's attackers row.
-  // The existing text fallback still handles an unavailable image.
-  useEffect(() => {
-    if (textCards || !playback.frames?.length) return;
-    const urls = new Set<string>();
-    for (const { step, kind } of playback.frames) {
-      if (kind !== 'attack' || step === frame) continue;
-      const { view } = step.observation;
-      for (const { attacker, defender } of view.combat) {
-        if (defender !== view.viewer) continue;
-        const src = faceOf(view.objects.find(o => o.handle === attacker), prints, images).image;
-        if (src) urls.add(src);
-      }
-    }
-    for (const src of urls) {
-      const image = new Image();
-      image.referrerPolicy = 'no-referrer';
-      image.src = src;
-    }
-  }, [playback.frames, frame, prints, images, textCards]);
   const emblems = view?.emblems;
   const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.
@@ -255,7 +259,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
   const waiting: ReturnType<typeof waitingMessage> = stopped ? { title: stopped, busy: false } : waitingMessage(snapshot);
   // The row above the hand says what needs saying: a connection that is not
-  // ready, the rules outcome and the choice status. The rest sits in ⋯.
+  // ready, the rules outcome and the choice status. The rest sits under Connection.
   const notes = [
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
@@ -283,16 +287,22 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         moveSound={moveSound} onMoveSoundChange={(on) => { setMoveSound(on); saveMoveSound(account, on); }}
         effectsAuto={effectsAuto} onEffectsAutoChange={(on) => { setEffectsAuto(on); saveEffectsPanel(account, on); }}
         effectMarks={effectMarks} onEffectMarksChange={(on) => { setEffectMarks(on); saveEffectMarks(account, on); }} log={logPanel}
+        mats={mats} onMatsChange={(count) => { setMats(count); saveMats(account, count); }}
         rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
-        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
+        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={over} ended={ended} winner={winner}
         beats={beats} departed={departed}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
-        menu={session.getSnapshot().connection === 'idle' ? [] : [
-          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const, { kind: 'separator', id: 'concede-rule' } as const] : []),
-          { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop },
+        menu={[
+          { kind: 'disclosure', id: 'connection', label: 'Connection', items: [
+            { kind: 'text', id: 'status', label: menuNote },
+            ...(session.getSnapshot().connection === 'idle' ? [] : [
+              { kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop } as const,
+            ]),
+          ] },
+          ...(concedable ? [{ kind: 'action', id: 'concede', label: 'Concede…', onSelect: () => setConceding({ from: null, refused: null }) } as const] : []),
         ]} />
         {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
           onConcede={() => { const at = session.concedeAt();

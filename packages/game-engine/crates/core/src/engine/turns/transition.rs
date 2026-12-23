@@ -51,7 +51,7 @@ pub(in crate::engine) fn apply(
     let skip = |txn: &mut RulesTxn, parts: Vec<&order::SkippedPart>| {
         if let Some(events) = &mut txn.table_events {
             for part in parts {
-                events.push(publish::table_events::Beat::Skipped(part.player, part.what));
+                events.push(publish::table_events::Beat::Skipped(part.clone()));
             }
         }
     };

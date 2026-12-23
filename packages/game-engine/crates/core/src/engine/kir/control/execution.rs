@@ -1775,9 +1775,8 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.nested_add_phases(task, &phases)?;
         }
         Node::Do(Verb::SetDayNight { to }) => {
-            let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-            day_night::set(txn, *to, cause)?;
-            txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])?;
+            let to = *to;
+            txn.nested_set_day_night(task, to, block)?;
         }
         Node::Do(Verb::AddTurns { player, count }) => {
             let (player, count) = (player.clone(), *count);

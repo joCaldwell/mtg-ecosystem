@@ -930,24 +930,25 @@ fn collect_pass(
                             .ok_or("missing public event object binding")?;
                         row.handles = txn.capture_trigger_source_handles(row.facts.object)?;
                     }
-                    // CR 113.7a: the grantor as the observers read it.
-                    let grantor = ability
+                    // CR 113.7a: what granted it, as the observers read it.
+                    let granted_by = ability
                         .granted()
-                        .and_then(|grant| grant.grantor().copied())
-                        .map(|grantor| observers.object_before(grantor))
+                        .map(|grant| ability_layers::GrantedBy::read(observers, grant))
                         .transpose()?;
                     let rows = std::iter::repeat_n(
                         (
                             source_facts,
-                            grantor,
+                            granted_by,
                             match_condition,
                             matched_witness,
                             binding,
                         ),
                         copies as usize,
                     );
-                    for (index, (source_facts, grantor, match_condition, mut witness, binding)) in
-                        (0..copies).zip(rows)
+                    for (
+                        index,
+                        (source_facts, granted_by, match_condition, mut witness, binding),
+                    ) in (0..copies).zip(rows)
                     {
                         if let TriggerEventWitness::CounterChanged {
                             ordinal: Some(ordinal),
@@ -960,7 +961,7 @@ fn collect_pass(
                             (ability, held.key),
                             players,
                             source_facts,
-                            grantor,
+                            granted_by,
                             death_controller,
                             match_condition,
                             (event.clone(), witness, binding, index % times),
