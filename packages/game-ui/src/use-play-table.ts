@@ -203,15 +203,20 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
     table.focus({ preventScroll: true });
   }, [model]);
 
+  const checked = useRef(model);
   useLayoutEffect(() => {
-    const t = target.current;
+    const t = target.current, changed = checked.current !== model;
+    checked.current = model;
     const holds = t && (t.element.dataset.playId ?? t.element.closest<HTMLElement>('[data-open] [data-stage-card]')?.dataset.stageCard);
-    if (t && (!t.element.isConnected || holds !== t.id)) {
+    // A card's name (the log's) holds no card: only a changed table ends it.
+    if (t && (!t.element.isConnected || (holds !== t.id && (holds !== undefined || changed)))) {
       target.current = waiting.current = null;
+      if (timer.current) clearTimeout(timer.current);
       hoverChange.current?.(null);
+      setLit(null);
       setShown(null);
     }
-  }, [model]);
+  });
 
   // What comes or goes under a still pointer leaves another card its focus and preview.
   const yields = useCallback((element: HTMLElement) => {

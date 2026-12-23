@@ -269,6 +269,30 @@ pub(in crate::engine) fn stack_ability_source(
     })
 }
 
+/// The card a stack item is named by, as its row shows it; none for a rule's
+/// own ability, The Ring, a token no card names, or a triggered ability
+/// whose source is face down.
+pub(in crate::engine) fn stack_card(
+    txn: &RulesTxn,
+    instance: &StackInstance,
+) -> Result<Option<String>, String> {
+    let emblem = match instance.kind {
+        StackKind::Triggered { ability, .. } => ability.emblem_origin(txn),
+        _ => None,
+    };
+    let card = match (emblem, instance.source) {
+        (Some((emblem, _)), _) => match emblem.source.face() {
+            Some(face) => txn.key_oracle_id(face)?,
+            None => None,
+        },
+        (None, Some(source)) if instance.kind.is_spell() => {
+            Some(txn.kept_ability_oracle_id(source, instance.source_facts.as_ref())?)
+        }
+        _ => stack_ability_source(txn, instance)?.oracle_id,
+    };
+    Ok(card.filter(|card| !card.is_empty()))
+}
+
 /// CR 708.2: whether `source` is face down, now or as `kept` last saw it.
 fn source_face_down(txn: &RulesTxn, source: ObjectId, kept: Option<&ObjectBefore>) -> bool {
     txn.is_face_down(source) || kept.is_some_and(|facts| facts.face_down.is_some())

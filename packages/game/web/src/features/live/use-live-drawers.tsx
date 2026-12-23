@@ -11,6 +11,7 @@ export interface LiveDrawersInput {
   readonly shown: PlayTableModel;
   readonly log: LiveLogPanel;
   readonly effectsAuto: boolean;
+  readonly toggleLayout: (() => void) | undefined;
   readonly focus: string | null;
   readonly setFocus: (seat: string | null) => void;
   /** A local step was made since the shown board opened. */
@@ -24,10 +25,10 @@ export interface LiveDrawersInput {
 }
 
 /** Log and Effects side drawers, hover highlights, and table-wide keyboard
- * shortcuts (`0–5` board focus, `S` stack focus, `Shift` alternate face, `?`
+ * shortcuts (`V` layout, `0–5` board focus, `S` stack focus, `Shift` alternate face, `?`
  * hotkeys, `Esc`/`Ctrl+Z` local step back). */
 export function useLiveDrawers({
-  scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere,
+  scope, model, shown, log, effectsAuto, focus, setFocus, pickedHere, toggleLayout,
   current, paymentRunning, hasChoices, produce, undo, stepBack,
 }: LiveDrawersInput) {
   const effects = model.effects ?? [];
@@ -71,6 +72,19 @@ export function useLiveDrawers({
     return () => window.removeEventListener('keydown', key);
   });
 
+  useEffect(() => {
+    if (!toggleLayout) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'v' || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="textbox"], [role="menu"], [role="dialog"], dialog')) return;
+      if (document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing]), [data-play-overlay], [data-stage="open"], [data-dragging]:not([data-drag-settling])')) return;
+      e.preventDefault();
+      toggleLayout();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleLayout]);
+
   // Digit keys show a board, as in the playtester: 0 yours, then each chip's hint.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -82,7 +96,7 @@ export function useLiveDrawers({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [model.opponents]);
+  }, [model.opponents, setFocus]);
 
   // S focuses the open stack, else opens it from its button, focus following.
   useEffect(() => {

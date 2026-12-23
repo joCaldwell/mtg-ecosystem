@@ -155,6 +155,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         player,
         status: p.status,
         lost: p.last_known.as_ref().and_then(|last| last.lost),
+        lost_to_oracle_id: (p.last_known.as_ref()).and_then(|last| last.lost_to_oracle_id.clone()),
         life: p.life.clone(),
         mana: p.mana.clone(),
         restricted_mana: p
@@ -396,6 +397,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         protection_qualities: _,
         keyword_changes: _,
         printed_abilities_lost: _,
+        basic_land_types_set: _,
         statics: _,
         gained_abilities: _,
         copy_exceptions: _,

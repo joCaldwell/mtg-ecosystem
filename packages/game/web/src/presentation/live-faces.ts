@@ -14,6 +14,26 @@ export function lostKeywordMark(keyword: string): PlayBadge {
 /** One struck mark for a permanent with none of its printed abilities (CR 613.1f). */
 export const LOST_ABILITIES: PlayBadge = { key: 'lost:abilities', short: 'Abilities', label: 'Lost all printed abilities', struck: true };
 
+/** Each basic land type, with the mana it makes (CR 305.6). */
+const LAND_TYPES = [['Plains', 'W'], ['Island', 'U'], ['Swamp', 'B'], ['Mountain', 'R'], ['Forest', 'G']] as const;
+
+/** A land whose basic land types are not those of `line`, the type line its
+ * face shows. `replaced` where core says an effect set them, which takes its
+ * printed types and abilities (CR 305.7); an added type takes neither.
+ * Up to two types are named beside their symbols. */
+export function landTypeMark(object: VisibleObject, line: string | null | undefined): { replaced: boolean; mark: PlayBadge } | null {
+  const c = object.characteristics;
+  if (!c || !line || object.zone.zone !== 'battlefield' || object.face_down || !cardTypes(c).includes('land')) return null;
+  const shown = line.split(' — ')[1]?.split(' ') ?? [];
+  const printed = LAND_TYPES.filter(([name]) => shown.includes(name)), now = LAND_TYPES.filter(([name]) => c.subtypes.includes(name));
+  const replaced = !!object.basic_land_types_set, added = now.filter((type) => !printed.includes(type));
+  const said = replaced && (added.length || now.length < printed.length) ? now : added;
+  if (!said.length) return null;
+  const short = `${replaced ? '' : '+ '}${said.map(([, mana]) => `{${mana}}`).join('')}`;
+  const list = said.map(([name]) => `${name === 'Island' ? 'an' : 'a'} ${name}`).join(', ').replace(/, (?=[^,]*$)/, ' and ');
+  return { replaced, mark: { key: `land:${short}`, short, ...(said.length < 3 ? { named: said.map(([name]) => name).join(', ') } : {}), label: `${replaced ? 'Now' : 'Also'} ${list}` } };
+}
+
 /** Keyword abilities as rules text: "Flying, first strike". */
 export const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
 

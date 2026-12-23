@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { decodeHandles, departStack, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import type { TrailStep } from '../../session/read-state.ts';
-import { beatLength, beatPhases, decisionBudget, enqueue, overdue, owedBy, remainingLandings, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
+import { beatLength, beatPhases, decisionBudget, enqueue, overdue, owedBy, remainingLandings, ROLL_MS, stackDots, stepBeats, toLand, withArrivals, type BeatLanding, type BeatSpeed, type Owed, type StackBeat } from '../../presentation/live-beats.ts';
 import { seatHandle, type View } from '../../presentation/live-printings.ts';
 import styles from './StackBeats.module.css';
 
@@ -30,6 +30,7 @@ interface Shown { readonly stack: readonly PlayCard[]; readonly passed: readonly
  * `dropped`: that view cut the queue short (a gap, a resume or Instant). */
 interface State { readonly seen: string | null; readonly queue: readonly StackBeat[]; readonly shown: Shown | null; readonly fresh: readonly StackBeat[]; readonly combatThrough?: number; readonly dropped?: true }
 
+const NONE: ReadonlySet<string> = new Set();
 const untagged = (stack: readonly PlayCard[]): readonly PlayCard[] => stack.map((card) => {
   if (!card.onStack?.outcome) return card;
   const { outcome: _, ...info } = card.onStack;
@@ -45,8 +46,11 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
+export function useStackBeats({ scope, board, manualRevision, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
+  readonly board: string | null;
+  /** Only explicit layout or seat changes retire old departure copies. */
+  readonly manualRevision: number;
   readonly trail: readonly TrailStep[];
   /** The stack zone each committed view shows. */
   readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
@@ -71,6 +75,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   readonly hurried: boolean;
   /** The objects whose beats are still to play or playing. */
   readonly pending: ReadonlySet<string>;
+  /** Cards on their way to where the view has them, such as a graveyard. */
+  readonly landing: ReadonlySet<string>;
   /** To now, as Esc. */
   readonly skip: () => void;
   /** Life and hand changes still to land, by seat handle: the chips show the counts from before them. */
@@ -80,14 +86,19 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   const [state, setState] = useState<State>({ seen: last, queue: [], shown: null, fresh: [] });
   const fx = useRef<Effects | null>(null);
   fx.current ??= new Effects();
+  // When the table has told the last coin or die.
+  const told = useRef(0);
   let now = state;
   if (last !== state.seen) {
-    const from = trail.findIndex((step) => step.cursor === state.seen);
-    // A gap (a resume read) has no events: the table snaps to it, and so
-    // does Instant.
-    const snap = from < 0 || speed === 'instant';
+    // Past what was dropped (`live-playback.ts`), only what follows the
+    // trail's first step plays. A gap (a resume read) leaves nothing to:
+    // the table snaps to it, and so does Instant.
+    const found = trail.findIndex((step) => step.cursor === state.seen), from = Math.max(0, found), lost = found < 0;
+    const snap = speed === 'instant' || (lost && trail.length < 2);
+    const kept = lost ? [] : state.queue;
+    if (lost && !snap && state.queue.length) fx.current.skip();
     // A step can resize a hand with no beat of its own (a cast from a hidden hand).
-    let all: StackBeat[] = [...state.queue];
+    let all: StackBeat[] = [...kept];
     // Only forecasts from the last displayed view were on screen. A page
     // can contain combat and several later spells affecting the same seat.
     const forecast = new Set(trail[from]?.observation.combat_forecast?.filter(row => row.result).map(row => row.player));
@@ -110,13 +121,14 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
       }
       all = enqueue(all, was.view, is.view, beats);
     });
-    const queued = all.slice(0, state.queue.length), beats = all.slice(state.queue.length);
-    const onScreen = state.queue.at(-1)?.settled ?? (from < 0 ? null : stackAt(trail[from]!)) ?? [];
+    const queued = all.slice(0, kept.length), beats = all.slice(kept.length);
+    const onScreen = kept.at(-1)?.settled ?? (trail[from] ? stackAt(trail[from]) : null) ?? [];
     const arriving = withArrivals(onScreen, beats);
+    if (arriving.some((beat) => beat.rolled)) told.current = performance.now() + ROLL_MS;
     // What leaves the board is gone once this view commits: keep a copy now.
     if (arriving.length && scope.current) fx.current.capture(scope.current, arriving);
     now = snap ? { seen: last, queue: [], shown: null, fresh: [], ...(state.queue.length ? { dropped: true as const } : {}) }
-      : { seen: last, queue: [...queued, ...arriving], shown: state.shown ?? (arriving[0] ? opening(arriving[0]) : null), fresh: arriving, combatThrough };
+      : { seen: last, queue: [...queued, ...arriving], shown: (kept.length ? state.shown : null) ?? (arriving[0] ? opening(arriving[0]) : null), fresh: arriving, combatThrough };
     setState(now);
   }
   // New objects wait hidden for their landing, from the first paint.
@@ -125,6 +137,13 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     if (now.dropped) fx.current!.skip();
     else if (scope.current && now.fresh.length) fx.current!.hide(scope.current, now.fresh, view.viewer);
   }, [now.seen]);
+  const previousBoard = useRef({ board, manualRevision });
+  useLayoutEffect(() => {
+    if (board !== previousBoard.current.board && scope.current) {
+      fx.current!.moveBoard(scope.current, now.queue.slice(now.shown?.landed ? 1 : 0), manualRevision !== previousBoard.current.manualRevision);
+    }
+    previousBoard.current = { board, manualRevision };
+  }, [board, manualRevision]);
   const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ seen: s.seen, queue: [], shown: null, fresh: [] })); }).current;
   // Instant chosen mid-queue: to now.
   useEffect(() => { if (speed === 'instant') toNow(true); }, [speed]);
@@ -138,17 +157,32 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   if (yours !== asked.current) {
     asked.current = yours;
     deadline.current = yours && pending
-      ? Math.min(until ?? Infinity, performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion())) : null;
+      ? performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion()) : null;
+    // A result to come is worth the wait.
+    if (deadline.current !== null && now.queue.some((beat) => beat.rolled)) deadline.current = Math.max(deadline.current, told.current + 310);
   }
   if (!pending) deadline.current = null;
-  else if (onStackIdle && until !== undefined) deadline.current = Math.min(deadline.current ?? Infinity, until);
+  else if (onStackIdle && until !== undefined) deadline.current = until;
   useLayoutEffect(() => { if (!pending) onStackIdle?.(); }, [pending, onStackIdle]);
+  // Skipped while its beats still play: they go to now too.
+  const held = useRef({ last, stack: !!onStackIdle });
+  useLayoutEffect(() => {
+    if (held.current.stack && !onStackIdle && held.current.last === last && pending) toNow(true);
+    held.current = { last, stack: !!onStackIdle };
+  }, [last, onStackIdle]);
   // The phase already waiting ends now; the rest is paced to the deadline.
   useEffect(() => { if (yours && deadline.current !== null) fx.current!.hurry(); }, [yours]);
   const playing = now.queue[0]?.key;
   const current = { view, speed, objects, queue: now.queue, landed: !!now.shown?.landed };
   const latest = useRef(current);
   latest.current = current;
+  const [flying, setFlying] = useState(NONE);
+  // A pile takes its card once the flight there ends, also when the beat ends first.
+  const launch = (cards: ReadonlySet<string>, ms: number) => {
+    if (!cards.size) return;
+    setFlying((was) => new Set([...was, ...cards]));
+    setTimeout(() => setFlying((was) => new Set([...was].filter((id) => !cards.has(id)))), ms);
+  };
   // The controls and the final board must describe the live view. Collapse
   // outstanding results together instead of erasing them like a manual skip.
   const catchUp = (root: HTMLElement, count = latest.current.queue.length) => {
@@ -158,6 +192,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     const reduced = reducedMotion();
     const tagged = through.findLast(({ departing }, i) => (i > 0 || !landed)
       && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
+    launch(toLand(through), 310);
     if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed, reduced).tag);
     fx.current!.land(root, lands, view.viewer, objects, 310, reduced, true);
     if (!rest.length) return toNow(false);
@@ -239,9 +274,11 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
         // Gone with the commit; a row still listed shows again.
         requestAnimationFrame(() => requestAnimationFrame(() => fading.cancel()));
       }
+      if (beat.rolled && !reduced) await wait(Math.min(told.current, (deadline.current ?? Infinity) - phases.land) - performance.now());
       const land = duration(phases.land);
       if (latest.current.queue[0]?.key !== beat.key) return;
       latest.current.landed = true;
+      launch(toLand([beat]), Math.max(land, 280));
       run.land(root, beat.lands, latest.current.view.viewer, latest.current.objects, Math.max(land, 280), reduced);
       show({ stack: beat.settled, landed: true });
       await wait(land);
@@ -255,6 +292,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   useEffect(() => () => fx.current?.skip(), []);
   const shown = now.shown;
   const owed = useMemo(() => owedBy(now.queue, !!shown?.landed), [now.queue, shown?.landed]);
+  const landing = useMemo(() => now.queue.length ? new Set([...flying, ...toLand(now.queue)]) : flying, [now.queue, flying]);
   const pendingIds = useMemo(() => new Set(now.queue.flatMap((beat) => beat.top === null ? [] : [beat.top])), [now.queue]);
   // The viewer's filled dot on an object they never saw is the host's pass:
   // while a beat plays, the object its dots are for.
@@ -264,7 +302,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   const at = onStackIdle && first ? trail.findIndex(s => s.cursor === first.cursor) : -1;
   const playingView = at > 0 ? trail[shown?.landed ? at : at - 1]?.observation : undefined;
   return {
-    playingView, owed, skip, pending: pendingIds,
+    playingView, owed, skip, pending: pendingIds, landing,
     stack: playing && shown ? shown.stack : null,
     dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority, !!top && !seen.current.has(top)),
     hurried: !!playing && deadline.current !== null,
@@ -324,7 +362,19 @@ class Effects {
     this.hand = new Set([...root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]')].map((card) => card.dataset.playId!));
   }
 
-  hide(scope: HTMLElement, queue: readonly StackBeat[], viewer: number) {
+  /** Automatic focus can change on the very commit that takes a card
+   * away. Keep its departure, rebinding arrivals without restarting a beat. */
+  moveBoard(scope: HTMLElement, queue: readonly StackBeat[], manual: boolean) {
+    if (manual) {
+      for (const node of scope.querySelectorAll(`[data-beat-layer] > .${styles.ghost}`)) node.remove();
+      this.captured.clear();
+    }
+    for (const node of scope.querySelectorAll(`[data-beat-layer] > .${styles.ring}`)) node.remove();
+    for (const [key, held] of this.hidden) if (!held.elements[0]?.isConnected) this.show(key);
+    this.hide(scope, queue, null);
+  }
+
+  hide(scope: HTMLElement, queue: readonly StackBeat[], viewer: number | null) {
     const root = scope.querySelector<HTMLElement>('[data-play-table]');
     if (!root) return;
     const hold = (key: string, element: HTMLElement | null) => {
@@ -340,6 +390,7 @@ class Effects {
     };
     const arrivals = new Set(queue.flatMap(b => b.lands.flatMap(l => l.kind === 'appear' ? [l.id] : [])));
     for (const beat of queue) for (const landing of beat.lands) {
+      if (viewer === null && landing.kind !== 'appear') continue;
       if (landing.kind === 'left') {
         // The committed board no longer has this card. Keep its copy in
         // place from this paint until its own resolution takes it away.

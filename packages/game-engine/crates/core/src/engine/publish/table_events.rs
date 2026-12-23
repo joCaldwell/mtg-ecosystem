@@ -70,6 +70,8 @@ pub(in crate::engine) enum Beat {
     Shuffled(PlayerId),
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
+    /// CR 502.3: what the active player chose not to untap.
+    KeptTapped(PlayerId, Vec<ObjectId>),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
     Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
@@ -747,6 +749,25 @@ fn visible_cause(
     }
 }
 
+/// CR 400.2: permanents by the handles this seat has now or had, in handle
+/// order; a face-down one stays unnamed and one without a handle drops.
+fn permanents(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    ids: &[ObjectId],
+) -> Option<Vec<ObjectHandle>> {
+    let mut objects: Vec<_> = ids
+        .iter()
+        .filter_map(|&id| {
+            let new = after.object_handle_id(seat, id);
+            new.or_else(|_| before.object_handle_id(seat, id)).ok()
+        })
+        .collect();
+    objects.sort();
+    (!objects.is_empty()).then(|| objects.into_iter().map(ObjectHandle::from).collect())
+}
+
 impl Beat {
     fn visible(&self, before: &RulesTxn, after: &RulesTxn, seat: PlayerId) -> Option<Event> {
         let old = |id| before.handle_for(seat, id).ok();
@@ -870,25 +891,14 @@ impl Beat {
                 cards: names[seat.0 as usize].clone(),
             },
             Self::Shuffled(player) => Event::Shuffled { player },
-            // CR 400.2: on the battlefield by the handle this seat has now or
-            // had; a face-down one stays unnamed and one without a handle drops.
-            Self::Tap(ref ids, tapped) => {
-                let mut objects: Vec<_> = ids
-                    .iter()
-                    .filter_map(|&id| {
-                        let new = after.object_handle_id(seat, id);
-                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
-                    })
-                    .collect();
-                if objects.is_empty() {
-                    return None;
-                }
-                objects.sort();
-                Event::TapChanged {
-                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
-                    tapped,
-                }
-            }
+            Self::Tap(ref ids, tapped) => Event::TapChanged {
+                objects: permanents(before, after, seat, ids)?,
+                tapped,
+            },
+            Self::KeptTapped(player, ref ids) => Event::KeptTapped {
+                player,
+                objects: permanents(before, after, seat, ids)?,
+            },
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,

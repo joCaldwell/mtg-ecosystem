@@ -13754,6 +13754,10 @@
         "attack_ready": {
           "type": "boolean"
         },
+        "basic_land_types_set": {
+          "description": "CR 305.7: an effect sets this face-up land's basic land types now, so\nthose it has replace its printed ones. Absent while types are only added.",
+          "type": "boolean"
+        },
         "characteristics": {
           "anyOf": [
             {
@@ -14336,6 +14340,13 @@
             }
           ],
           "description": "CR 104.3: why this player lost. Absent while they are in the game, and\nfor a seat no one played."
+        },
+        "lost_to_oracle_id": {
+          "description": "CR 104.3e: the card whose effect made this player lose, where one names it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "mana": {
           "additionalProperties": false,
@@ -14953,7 +14964,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `schedule_changed`, `departed`, `revealed`,\n`piles_separated`, `pile_chosen`, `turn_began` and `skipped` stand on their own: a\n`batch` says nothing about them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
+          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `schedule_changed`, `departed`, `revealed`,\n`piles_separated`, `pile_chosen`, `kept_tapped`, `turn_began` and `skipped` stand on their own: a\n`batch` says nothing about them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
           "properties": {
             "cause": {
               "$ref": "#/$defs/VisibleBatchCause"
@@ -15389,6 +15400,34 @@
             "kind",
             "objects",
             "tapped"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 502.3: permanents `player` chose not to untap in their untap step,\nin this seat's handle order. What a limit leaves tapped sends none.",
+          "properties": {
+            "kind": {
+              "const": "kept_tapped",
+              "type": "string"
+            },
+            "objects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "objects"
           ],
           "type": "object"
         },

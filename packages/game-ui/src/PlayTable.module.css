@@ -750,3 +750,78 @@
 .opening:has(> .openingPrompt > [data-open]) > .hand [data-play-slot]:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > [data-play-card] {
   filter: drop-shadow(0 1px 0 #ffdfab) drop-shadow(0 7px 6px rgb(252 149 54 / .32));
 }
+
+/* The raised name tabs sit on the seam, outside the measured rows. */
+.panorama {
+  grid-area: field;
+  display: grid;
+  grid-template-rows: minmax(0, 46fr) minmax(0, 54fr);
+  gap: 1rem .75rem;
+  padding-block: calc(.875rem + var(--game-notice-room, 0px)) .25rem;
+  min-block-size: 0;
+}
+.mat {
+  position: relative;
+  isolation: isolate;
+  padding: .875rem .5rem .375rem;
+  min-inline-size: 0;
+  border-radius: 1rem;
+  box-shadow: 0 2px 0 #080908, 0 4px 2px #0009, 0 6px 12px #0007;
+}
+.mat[data-home] { grid-column: 1 / -1; }
+.mat[data-over] { outline: 2px solid var(--game-accent); }
+.mat > .felt {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  border-radius: inherit;
+  --game-binding: 0px;
+  box-shadow: inset 0 0 1rem #0008;
+}
+.mat > .felt::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: .8125rem;
+  border: 1px dashed rgb(245 236 211 / .27);
+  box-shadow: 0 0 0 1px #0006;
+}
+.matArea {
+  block-size: 100%;
+  --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
+}
+.layout .matArea .field { block-size: 100%; padding: 0; overflow: auto; scrollbar-width: thin; }
+.mat:not([data-home]) .field { flex-direction: column-reverse; }
+/* Keep a very crowded row together and scroll it after its last overlap. */
+.mat .row { justify-content: safe center; }
+.mat .lane { flex: none; flex-wrap: nowrap; max-inline-size: none; align-items: center; }
+.mat .lane:only-child { flex-grow: 1; }
+.matLabel, .matChoice { display: flex; align-items: center; gap: .375rem; min-inline-size: 0; }
+.matLabel {
+  position: absolute;
+  z-index: 6;
+  inset: 0 auto auto .875rem;
+  transform: translateY(-50%);
+  max-inline-size: calc(100% - 1.75rem);
+  border: 0;
+  border-radius: .375rem;
+  padding: .1875rem .5rem;
+  background: #101110f5;
+  color: var(--game-text);
+  font-size: .875rem; line-height: 1.125rem; font-weight: 550;
+  box-shadow: 0 2px 4px #0009;
+  cursor: pointer;
+}
+.matLabel:hover, .matLabel[aria-expanded='true'] { background: var(--game-raised); }
+.matLabel > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matLabel > svg { width: .8125rem; height: .8125rem; color: var(--game-muted); }
+.matLabel::before, .matChoice::before {
+  content: '';
+  flex: none;
+  inline-size: .4375rem;
+  block-size: .4375rem;
+  border-radius: 50%;
+  background: var(--game-seat);
+}
+.matChoice { flex: 1; overflow-wrap: anywhere; }
+.matChoice small { color: var(--game-muted); margin-inline-start: auto; }

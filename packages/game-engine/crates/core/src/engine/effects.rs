@@ -117,9 +117,10 @@ pub struct VisiblePtDelta {
 }
 use crate::engine::layers::types::Layer4;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, EventChange,
-    Fixed, HandSizeChange, Lasting, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred, Ref,
-    ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, Until, Verb, ZoneExpr,
+    Allowance, Amount, Atom, Change, ChangeOp, Cmp, CombatRule, CombatScope, Cond, DamageEvent,
+    EventChange, Fixed, HandSizeChange, Lasting, Layer, Node, PlayAction, PlayZone, PlayerExpr,
+    Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, Until, Verb,
+    ZoneExpr,
 };
 pub(in crate::engine) use statics::{Holder, UntapStepSet};
 
@@ -298,6 +299,44 @@ impl ResolvedEffect {
         }
     }
 }
+/// CR 608.2h, 611.2c: the captured objects `event` can happen to, when it
+/// names them and can happen to nothing else.
+fn happens_to(event: &ReplacedEvent, bound: &replacement::Bindings) -> Option<Vec<ObjectId>> {
+    let of = match event {
+        ReplacedEvent::Move { object, .. } | ReplacedEvent::Destroy { object, .. } => {
+            object.named()?.0
+        }
+        ReplacedEvent::Damage(DamageEvent {
+            to: Some(to),
+            involving: None,
+            ..
+        }) => {
+            let (of, _) = to.permanents.as_ref()?.named()?;
+            match &to.players {
+                None => of,
+                Some(PlayerExpr::Is { who }) if who == of => of,
+                Some(_) => return None,
+            }
+        }
+        ReplacedEvent::Damage(_)
+        | ReplacedEvent::DrawCard { .. }
+        | ReplacedEvent::GainLife { .. }
+        | ReplacedEvent::LoseLife { .. }
+        | ReplacedEvent::Mill { .. }
+        | ReplacedEvent::PutCounters { .. }
+        | ReplacedEvent::ProduceMana
+        | ReplacedEvent::CreateTokens { .. } => return None,
+    };
+    match bound.get(of)? {
+        replacement::Bound::One {
+            entity: TargetEntity::Object { object },
+        } => Some(vec![*object]),
+        replacement::Bound::One {
+            entity: TargetEntity::Player { .. },
+        } => None,
+        replacement::Bound::Objects { objects } => Some(objects.clone()),
+    }
+}
 impl ResolvedEffectKind {
     /// CR 614.6, 615.5: what the effect does besides changing its event.
     pub(super) fn body(&self) -> Option<&mtg_contracts::kir::Node> {
@@ -341,6 +380,38 @@ impl ResolvedEffectKind {
             | Self::MaximumHandSize { .. }
             | Self::SpellRule { .. }
             | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
+        }
+    }
+    /// CR 400.7, 611.2c: the only objects this effect can act on, so it does
+    /// nothing once all have left; `None` if it isn't limited to certain
+    /// objects. Unlike [`Self::bound_objects`] it leaves out damage sources
+    /// and redirection recipients: damage from a source that has left still
+    /// matters (CR 609.7a, 608.2h).
+    pub(super) fn only_objects(&self) -> Option<std::borrow::Cow<'_, [ObjectId]>> {
+        match self {
+            Self::Continuous { targets, .. } => Some(targets.into()),
+            Self::PlayPermission { objects, .. } => (!objects.is_empty()).then(|| objects.into()),
+            Self::Replacement {
+                replacement, bound, ..
+            } => happens_to(&replacement.event, bound).map(Into::into),
+            Self::CantBeReplaced { event, bound } => happens_to(event, bound).map(Into::into),
+            Self::ActivationProhibition { target, .. }
+            | Self::UntapSkip { target, .. }
+            | Self::Copy { target, .. }
+            | Self::Combat {
+                affects: CombatScope::Target { target },
+                ..
+            } => Some(std::slice::from_ref(target).into()),
+            Self::Combat {
+                affects: CombatScope::Matching { .. },
+                ..
+            }
+            | Self::AdditionalLandPlays { .. }
+            | Self::PlayerRestriction { .. }
+            | Self::PlayerKeywords { .. }
+            | Self::MaximumHandSize { .. }
+            | Self::SpellRule { .. }
+            | Self::DamageCantBePrevented { .. } => None,
         }
     }
     /// The objects an effect-creation event's footprint records (`batch.rs`

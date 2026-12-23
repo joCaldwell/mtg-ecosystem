@@ -77,9 +77,3 @@ Printed verifier (with `MTG_PRINTED_VERIFIER_ROWS` pointing at the pinned archiv
 ```sh
 sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen_printed_verifier -- --ignored --nocapture
 ```
-
-### Frozen-input compile
-
-```sh
-sh scripts/compile-oracle.sh --inputs FROZEN_MANIFEST --out NEW_DIR
-```

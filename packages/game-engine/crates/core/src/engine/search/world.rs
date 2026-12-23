@@ -232,6 +232,7 @@ impl SampleBuildWork {
             // that could retain a reference to an already departed player.
             p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
                 lost: row.lost,
+                lost_to_oracle_id: row.lost_to_oracle_id.clone(),
                 ..PlayerLastKnown::without_cards(p)
             });
         }

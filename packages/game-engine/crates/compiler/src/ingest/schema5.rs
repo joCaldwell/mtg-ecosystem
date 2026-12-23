@@ -114,6 +114,10 @@ impl<'a> CurrentEvidence<'a> {
         self.0.record(raw, line_bytes, line)
     }
 
+    pub(super) fn admit(&mut self, checked: CheckedRow) -> Result<VerifiedRow, String> {
+        self.0.admit(checked)
+    }
+
     pub(crate) fn finish(self) -> Result<(), String> {
         self.0.finish()
     }
@@ -139,8 +143,21 @@ impl<'a> Schema5Evidence<'a> {
         line_bytes: usize,
         line: usize,
     ) -> Result<VerifiedRow, String> {
-        self.verify_record(raw, line_bytes)
-            .map_err(|err| format!("archive line {line}: {}", failure(err)))
+        self.admit(verify(raw, line_bytes, line)?)
+    }
+
+    /// Add the next row in archive order to the archive's ordered evidence.
+    fn admit(&mut self, checked: CheckedRow) -> Result<VerifiedRow, String> {
+        let CheckedRow {
+            row,
+            claims,
+            line_bytes,
+            line,
+        } = checked;
+        self.admit_row(&row, line_bytes)
+            .map_err(|err| located(line, err))?;
+        self.claims.append(claims);
+        Ok(row)
     }
 
     pub(crate) fn finish(self) -> Result<(), String> {
@@ -261,15 +278,41 @@ impl VerifiedRow {
     }
 }
 
+/// A row that passed every check that needs no other row. Only
+/// [`Schema5Evidence::admit`] makes it part of the archive's evidence.
+pub(super) struct CheckedRow {
+    pub(super) row: VerifiedRow,
+    claims: printed::NameClaims,
+    line_bytes: usize,
+    line: usize,
+}
+
+fn located(line: usize, error: Failure) -> String {
+    format!("archive line {line}: {}", failure(error))
+}
+
+/// Check one row by itself, in any order and on any thread.
+pub(super) fn verify(raw: &str, line_bytes: usize, line: usize) -> Result<CheckedRow, String> {
+    let mut claims = printed::NameClaims::default();
+    let row = if line_bytes != raw.len() + 1 || !raw.starts_with('{') || !raw.ends_with('}') {
+        Err(invalid(
+            "record",
+            "schema-5 archive requires an exact JSON object followed by LF",
+        ))
+    } else {
+        verify_schema5_row(raw, &mut claims)
+    }
+    .map_err(|err| located(line, err))?;
+    Ok(CheckedRow {
+        row,
+        claims,
+        line_bytes,
+        line,
+    })
+}
+
 impl Schema5Evidence<'_> {
-    fn verify_record(&mut self, raw: &str, line_bytes: usize) -> Result<VerifiedRow, Failure> {
-        if line_bytes != raw.len() + 1 || !raw.starts_with('{') || !raw.ends_with('}') {
-            return Err(invalid(
-                "record",
-                "schema-5 archive requires an exact JSON object followed by LF",
-            ));
-        }
-        let row = verify_schema5_row(raw, &mut self.claims)?;
+    fn admit_row(&mut self, row: &VerifiedRow, line_bytes: usize) -> Result<(), Failure> {
         if row.origin.source_index != self.input_records
             || self.input_records >= self.pins.input_records
         {
@@ -292,8 +335,7 @@ impl Schema5Evidence<'_> {
         );
         self.names
             .add_source(&row.source)
-            .map_err(|e| invalid("source", e))?;
-        Ok(row)
+            .map_err(|e| invalid("source", e))
     }
 }
 

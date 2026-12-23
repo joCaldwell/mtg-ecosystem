@@ -216,14 +216,6 @@ export function stopState(stops: Pick<PriorityStops, 'own' | 'others'>, ...steps
   const own = steps.some((s) => stops.own.includes(s)), others = steps.some((s) => stops.others.includes(s));
   return own ? others ? 'both' : 'own' : others ? 'others' : 'none';
 }
-export const NEXT_STOP: Readonly<Record<StopState, StopState>> = { none: 'own', own: 'others', others: 'both', both: 'none' };
-/** One press on a step: no stop, your turn, others' turns, both, no stop. */
-export function cycleStop(stops: PriorityStops, step: StopStep): PriorityStops {
-  const next = NEXT_STOP[stopState(stops, step)];
-  const list = (side: 'own' | 'others') => STOP_STEPS.filter((s) => s === step ? next === side || next === 'both' : stops[side].includes(s));
-  return { ...stops, own: list('own'), others: list('others') };
-}
-
 /** A yield the safety valve paused, as its notice names it (autopilot.rs
  * `StopWhy::Valve.paused`). */
 export function pausedLabel(until: NonNullable<PassStops['yields']>[number]['until']): string {

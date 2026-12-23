@@ -268,6 +268,19 @@ function laneGaps(rows: FitInput['rows'], width: number, card: number): Pick<Fit
   return { gaps: rows.map((row, r) => row.map(() => Math.floor(each[r]!.gap))), wraps: each.map(({ wrap }) => wrap) };
 }
 
+/** Fit a single measured mat. Compact mats overlap before wrapping,
+ * like focused rows, but can shrink further in a short or narrow window. */
+export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting']) {
+  const rows = joinRows(lanes, setting === 3 ? 3 : 2);
+  const limit = Math.floor((rowShare(height, rows.length) - FIT.laneBlock) / RATIO);
+  const least = 32;
+  let card = Math.max(least, limit);
+  while (card > least && (rowsHeight(rows, card) > height || card > FIT.min && rows.some(row => across(row, card) > width))) card--;
+  let gaps = laneGaps(rows, width, card);
+  while (card > least && gaps.wraps.some(Boolean)) gaps = laneGaps(rows, width, --card);
+  return { card, rows: rows.length, ...gaps };
+}
+
 interface SeatFrame { rows: number[][]; widths: number[]; cells: boolean }
 
 /** Seats fill the band in rows, as its flex wrap breaks them: the live

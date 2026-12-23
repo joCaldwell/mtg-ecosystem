@@ -18,7 +18,7 @@ Kind: Architecture.
 - True black surfaces; text tiers meet ≥4.5:1 contrast.
 - Semantic palette: green (`--add`) = add, red (`--cut`) = cut, amber (`--warn`) = warn. Agents have no colour.
 - Gold (`--brand`, `--brand-deep`) marks the primary action per group, active tabs, active deck toolbar labels, deck title wash, mana curve and card-type bars. Use role tokens. Editable fields use muted gold (`--field-focus-line`) on focus. Selection, button focus and active filters stay ivory (`--sel`, `--on`). Blue is for mana only.
-- Use borderless fills for inline panels (`--surface`), dialogs and floating panels (`--overlay`), fields, buttons, filters and neutral chips. Floating panels use shadows. Preserve warning and dashed edges. Dropdowns share the field fill (`--field-bg`) and button radius. Active filters stay ivory. Keep transparent borders for forced colours and visible focus outlines.
+- Use borderless fills for inline panels (`--surface`), dialogs and floating panels (`--overlay`), fields, buttons, filters and neutral chips. Floating panels use shadows. Thin horizontal rules can separate sections within a surface. Preserve warning and dashed edges. Dropdowns share the field fill (`--field-bg`) and button radius. Active filters stay ivory. Keep transparent borders for forced colours and visible focus outlines.
 - Type: the system sans everywhere, numbers in tabular figures. One serif, `--font-heading` (self-hosted EB Garamond 600), sets headings: a deck's name, the Home hero, a profile's name; pointing the token at `--font-sans` removes it. Scale `--text-sm` to `--text-3xl` (13, 14, 15, 18, 24, 36).
 - No template chrome: section heads are sentence case at 15–18px with any count beside them; no uppercase eyebrows, no middle dots in meta lines (commas), no zero counts, no boxes inside boxes.
 - Motion: dialogs fade and rise (`--enter`); art settles in; the primary never animates; reduced motion removes all of it.
@@ -40,22 +40,6 @@ Kind: Architecture.
 - No coloured outlines on buttons; label chips may keep a tint without one. Meaning goes in `Button tone` (the leading icon, or a primary's fill). Accept/reject: rows with room use tone + icon on secondary buttons; one decision in a dialog or banner is a ghost Reject then a green primary Accept; tight rows, panels and phone use round `IconButton`s.
 - Everything on card art, credits included, is lineless frosted glass (`--glass*`; contrast and fallbacks in tokens.css): grouped as a `Toolbar` (gold primary, ghost text actions, a separator, labelled icons), alone as `Button variant="glass"`.
 - `Dialog` has two layouts. With `art`, the stored commander or card crop stands beside the form (a band on narrow screens), only on dialogs about one deck or card that already has credited art (Share, Fork, Rename, Lifecycle); every other dialog is plain. `ConfirmDialog` asks a question, states one line of consequence and offers a ghost "Keep …" before a solid red action. A toast is a pill with the deck or card's round art, else a neutral mark.
-
-<!-- inventory:start -->
-
-| Exports | Role |
-| --- | --- |
-| `Button`, `ButtonLink`, `IconButton`, `Toolbar`, `ToolbarSeparator`, `Icon`, `Chevron`, `Kbd` | Actions |
-| `Chip`, `Badge`, `Pill`, `Dot`, `Byline` | Tags; a name with an agent mark |
-| `Tabs`, `Segmented`, `Menu`, `ContextMenu` | Menus |
-| `TextField`, `TextArea`, `Select`, `Checkbox`, `MultiSelect`, `Field`, `Stepper` | Inputs |
-| `Meter`, `Box`, `Eyebrow`, `Section`, `Stack`, `Row`, `Spacer`, `Text` | Layout |
-| `Banner`, `ErrorLine`, `ErrorPanel`, `EmptyState`, `Loading` | Feedback |
-| `Dialog`, `ConfirmDialog`, `Explainer`, `Popover`, `placeNear`, `ToastProvider`, `useToast` | Overlays |
-| `DiffView`, `Table`, `ClickableRow`, `CounterControl`, `KeyValue`, `ResizeHandle` | Data |
-| `Page`, `PageHeader`, `SplitPane` | Frames |
-| `useHotkeys`, `pressesFocusedControl`, `useLocalStorage`, `tokenPx`, `useNearView` | Hooks |
-<!-- inventory:end -->
 
 ## Art
 

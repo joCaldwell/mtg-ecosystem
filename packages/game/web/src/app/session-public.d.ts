@@ -31,8 +31,7 @@ export interface GameSessionProps {
   readonly tokenPrintings?: string;
   /** The product account, keying browser-local preferences such as phase stops. */
   readonly account?: string;
-  /** The way out of the game: a link at the start of the table's bar, and
-   * `go` for its ⋯ menu. */
+  /** The way out of the game at the start of the table bar. */
   readonly back?: GameWayBack | undefined;
 }
 /** Real session through the host-selected authenticated game endpoint. Requires

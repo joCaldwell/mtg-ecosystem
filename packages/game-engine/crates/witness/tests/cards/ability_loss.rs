@@ -49,6 +49,26 @@ fn a_permanent_without_its_printed_abilities_says_so() {
     }
 }
 
+/// CR 305.7: every seat is told that a land's basic land types were set, not only added to.
+#[test]
+fn a_land_whose_basic_land_types_were_set_says_so() {
+    const TOXICRENE: &str = record!("fbfe98f0-110b-4d4b-9240-2767b08acf68");
+    const URBORG: &str = record!("db6174d7-211d-4817-b8e4-8384594c83f9");
+    let mut g = setup(
+        &[COMMAND_TOWER, TOXICRENE, URBORG, BLOOD_MOON],
+        "any; 0B Command Tower; 1B Toxicrene; 1B Urborg, Tomb of Yawgmoth; 0H Blood Moon; 0B Mountain*3",
+    );
+    let moon = "cast 3; mana 4; col R; mana 5; col R; mana 6; col R; finish; settle";
+    for (script, set) in [("chk subtypes 0=Swamp", false), (moon, true)] {
+        exec(&mut g, script);
+        for seat in [0, 1] {
+            let mut objects = g.observe_seat(seat).view.objects;
+            objects.retain(|o| COMMAND_TOWER.contains(&o.oracle_id) && o.printed_abilities_lost);
+            assert_eq!(objects[0].basic_land_types_set, set, "seat {seat}");
+        }
+    }
+}
+
 /// CR 108.4a, 113.6b, 302.6, 605.3a: live grants from an owner's graveyard.
 #[test]
 fn graveyard_grants() {

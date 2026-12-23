@@ -42,12 +42,22 @@ test('a combat forecast says each outcome in core\'s own numbers, before and aft
   ]);
 });
 
-test('a permanent another seat owns carries its owner and says so; one its controller owns carries none', () => {
+test('a permanent says when another seat owns it and when its basic land types changed', () => {
   const changed = structuredClone(resume), objects = changed.state.status === 'available' ? changed.state.observation.view.objects : assert.fail();
   const land = objects.find(o => o.zone.zone === 'hand' && o.characteristics?.kind === 'land')!;
   objects.push({ ...land, handle: 'stolen', zone: { zone: 'battlefield' }, owner: 1 }, { ...land, handle: 'mine', zone: { zone: 'battlefield' } });
   const cards = livePlayModel(changed, metadata)!.battlefield.flat().flatMap(lane => lane.cards), card = (id: string) => cards.find(c => c.id === id)!;
   assert.deepEqual([card('stolen').owner, card('stolen').facts, card('mine').owner], [{ seat: 'seat:1', tone: 1 }, ['Owned by Seat 2'], undefined]);
+  // CR 305.7: a land whose basic land types were set says so, in place of its lost abilities; an added type stands beside what it has or lost.
+  const nonbasic = structuredClone(metadata);
+  Object.assign(nonbasic.cards.find(c => c.oracle_id === land.oracle_id)!.faces[0]!, { type_line: 'Land' });
+  const typed = (subtypes: string[], told: Partial<typeof land> = {}, cards = metadata) => {
+    objects[objects.length - 1] = { ...land, handle: 'mine', zone: { zone: 'battlefield' }, characteristics: { ...land.characteristics!, subtypes }, ...told };
+    return livePlayModel(changed, cards)!.battlefield.flat().flatMap(lane => lane.cards).find(c => c.id === 'mine')!.marks!.map(m => m.label);
+  };
+  const lost = { printed_abilities_lost: true }, set = { ...lost, basic_land_types_set: true }, abilities = 'Lost all printed abilities';
+  assert.deepEqual([typed(['Mountain'], set), typed(['Plains'], set), typed(['Plains', 'Swamp']), typed(['Plains'])], [['Now a Mountain'], [abilities], ['Also a Swamp'], []]);
+  assert.deepEqual([typed(['Swamp'], set, nonbasic), typed(['Swamp'], lost, nonbasic)], [['Now a Swamp'], ['Also a Swamp', abilities]]);
 });
 
 test('live table preserves exact totals, private hand image rules, and own-origin image routing', () => {

@@ -5,7 +5,8 @@ import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, toLand, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { advance, live, next, pace, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
@@ -296,11 +297,46 @@ test('a seat chip reads its hand size and life from before each beat until that 
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
   // A new decision on another spell or the game ending must not lose
   // the death or life change, or repeat the draw that already landed.
-  assert.deepEqual(remainingLandings(beats, true), [{ kind: 'left', id: 'b1', to: yard(1) }, { kind: 'life', player: 1, delta: -3 }]);
+  assert.deepEqual(remainingLandings(beats, true), [{ kind: 'left', id: 'b1', to: yard(1), as: 'g2' }, { kind: 'life', player: 1, delta: -3 }]);
+  // The pile the dead creature goes to holds it back until then.
+  assert.ok(toLand(beats).has('g2') && !toLand([]).has('g2'));
   // A later step with no beat (a cast from that hidden hand) lands once the beats queued before it have.
   const cast = enqueue(beats, view({ players: sized(7) }), view({ players: sized(6) }), []);
   const held = (landed: boolean, queue = cast) => heldSeat({ ...chip, counters: [handBadge('6')] }, owedBy(queue, landed)).counters[0]!.value;
   assert.deepEqual([held(false), held(true), held(true, cast.slice(1))], ['5', '8', '6']);
+});
+/** A game of bot turns: each step's view, with core's events. */
+const story = (...told: (readonly [View, ...Event[]])[]) => steps(...told.map(([v]) => v)).map((step, i) => ({ ...step, events: told[i]!.slice(1) as Event[] }));
+const attack = (defender: number, number = 1) => Array.from({ length: number }, (_, i) => ({ attacker: `a${i}`, defender })) as unknown as View['combat'];
+const attacks = { kind: 'attackers_declared' } as unknown as Event;
+/** What the table shows from here to the latest view: each step and its time. */
+const shows = (from: Playback) => {
+  const seen: { kind: string; ms: number; cursor: string; view: View }[] = [];
+  for (let at = from; at.moments.length; at = next(at, { now: at.since + seen.at(-1)!.ms, speed: 'normal' })) {
+    const { kind, step, kept, ms } = at.moments[0]!;
+    seen.push({ kind, ms: kept ? ms : at.until - at.since, cursor: step.cursor, view: step.observation.view });
+  }
+  return seen;
+};
+test('the bots\' turns show once and in order, down to the attack that puts you out, still at the table until it is over', () => {
+  const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3);
+  const trail = story([view()], [view(theirs)], [view(theirs), ended()], [view({ ...theirs, step: 'declare_attackers', combat }), attacks],
+    [view({ ...theirs, step: 'combat_damage', players: [seat(0, { life: '-4', status: 'left' }), seat(1)] })], [view({ ...theirs, turn: 6 }), ended()]);
+  const shown = shows(advance(live(trail[0]), trail, { now: 0, speed: 'normal' }));
+  assert.deepEqual(shown.map(({ kind, cursor }) => [kind, trail.findIndex((step) => step.cursor === cursor)]), [['stack', 2], ['art', 2], ['attack', 3], ['damage', 4]]);
+  assert.deepEqual(shown.at(-1)!.view.players[0], seat(0, { life: '-4' }));
+  assert.equal(shown[2]!.ms, 1300);
+  // Once the latest view is on the table, nothing before it shows again.
+  assert.deepEqual(shows(advance(live(trail[4]), trail, { now: 0, speed: 'normal' })), []);
+});
+test('more bot turns than fit are shortened, the oldest spells first, and never the attack on you', () => {
+  const turn = (n: number, defender: number) => { const at = { turn: n, turn_owner: 1, active: 1 };
+    return [[view(at), ended()], [view(at), ended()], [view({ ...at, step: 'declare_attackers', combat: attack(defender) }), attacks]] as [View, ...Event[]][]; };
+  const trail = story([view()], ...turn(4, 2), ...turn(5, 2), ...turn(6, 0));
+  const { moments } = advance(live(trail[0]), trail, { now: 0, speed: 'normal' }), times = pace(moments, 3000);
+  const of = (kind: string) => times.filter((_, i) => moments[i]!.kind === kind);
+  assert.equal(Math.round(moments.reduce((sum, m, i) => sum + (m.kept ? 0 : times[i]!), 0)), 3000);
+  assert.deepEqual([of('attack').at(-1), of('stack').toSorted((a, b) => a - b)], [1000, of('stack')]);
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;
@@ -565,9 +601,9 @@ test('a resolution says the library end core proves, the cards put there it name
   const k = spell('', 0, { handle: 'k', spell: null, ability: { handle: 'k', oracle_id: 'relic', ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } });
   const [a, b] = steps(view({ stack: [k], objects: [card('r', 'relic', field), card('b', 'bear', field, 1)] }), view({ objects: [card('r', 'relic', field, 0, { tapped: true })] }));
   const events = [by('resolution'), { kind: 'moved', from: field, to: { zone: 'library', owner: 1 }, previous: 'b', position: 'bottom' },
-    { kind: 'library_placed', owner: 0, end: 'top', count: 2, cards: ['bolt'] }, { kind: 'tap_changed', objects: ['r'], tapped: true }, ended('k', { destination: null })] as Event[];
+    { kind: 'library_placed', owner: 0, end: 'top', count: 2, cards: ['bolt'] }, { kind: 'tap_changed', objects: ['r'], tapped: true }, ended('k', { destination: null }), { kind: 'kept_tapped', player: 0, objects: ['r'] }] as Event[];
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events }])), ['You: [Relic] ability resolved · put Bear into the library, put Zap and 1 more on top of the library',
-    "  Seat 2's [Bear] was put on the bottom of the library", '  Put [Zap] and 1 more on top of the library', '  Tapped [Relic]']);
+    "  Seat 2's [Bear] was put on the bottom of the library", '  Put [Zap] and 1 more on top of the library', '  Tapped [Relic]', 'You: Kept [Relic] tapped']);
   // CR 401.7: at neither end, cards that went in together share a depth, in no order: one line, its summary saying it too.
   const [c, d] = steps(view({ stack: [k], objects: [card('b', 'bear', field, 1), card('e', 'elf', field, 1)] }), view());
   const deep = [by('resolution'), ...['b', 'e'].map((previous) => ({ kind: 'moved', from: field, to: { zone: 'library', owner: 1 }, previous, depth: 4 })), ended('k', { destination: null })] as Event[];
@@ -728,6 +764,7 @@ test('a player leaving reads after the life it cost, with the permanents removed
   const dealt = (oracle_id: string, n: string) => ({ designation: oracle_id, oracle_id, next_tax: '0', history: { owner: 0, casts: {}, combat_damage: { 1: n } } });
   const out = (biggest: string) => lines(read(view(), view({ players: [seat(0), seat(1, { status: 'left', lost: 'commander_damage' })], commanders: [dealt('alpha', '9'), dealt(biggest, '28')] as unknown as View['commanders'] })));
   assert.deepEqual([out('bravo'), out('unprinted')], [['Seat 2: Lost to 28 commander damage from [Bravo]'], ['Seat 2: Lost to 28 commander damage']]);
+  assert.deepEqual(lines(read(view(), view({ players: [seat(0), seat(1, { status: 'left', lost: 'effect', lost_to_oracle_id: 'bravo' })] }))), ['Seat 2: Lost to an effect from [Bravo]']);
 });
 test('a player leaving reveals their face-down cards by name, once (CR 708.9)', () => {
   const earlier = { owner: 2, oracle_id: 'elf' }, shown = { owner: 1, oracle_id: 'bear' }, gone = [seat(0), seat(1, { status: 'left' }), seat(2, { status: 'left' })];
