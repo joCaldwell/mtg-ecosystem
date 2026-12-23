@@ -886,6 +886,13 @@ test('a spell half paid as its player leaves was never cast; what one cause tapp
   const paying = view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k', cast_complete: false })] });
   const [open, left] = steps(paying, view({ players: [seat(0, { status: 'left', lost: 'conceded' }), seat(1)] }));
   assert.deepEqual(lines(observeLog(null, 'match', [open!, { ...left!, events: [ended('k', { outcome: { result: 'removed' }, destination: null })] }])), ['You: Conceded']);
+  // Paid with the last of its player's life, it was.
+  const [last, dead] = steps(paying, view({ players: [seat(0, { status: 'left', lost: 'life', life: '0' }), seat(1)] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [last!, { ...dead!, events: [ended('k', { outcome: { result: 'removed' }, destination: null })] }])).slice(0, 2), ['You: Cast [Zap]', 'You: [Zap] left the stack']);
+  // Another player's card goes to exile instead.
+  const theirs = view({ objects: [card('s', 'bolt', stack, 1)], stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }), exile = { zone: 'exile' as const, owner: 1 };
+  const [mid, out] = steps(theirs, view({ players: [seat(0, { status: 'left', lost: 'conceded' }), seat(1)], objects: [card('x', 'bolt', exile, 1)] }));
+  assert.deepEqual(lines(observeLog(null, 'match', [mid!, { ...out!, events: [{ kind: 'moved', from: { zone: 'stack' }, to: exile, previous: 's', successor: 'x' }, ended('k', { outcome: { result: 'removed' }, destination: exile, successor: 'x' })] as Event[] }])), ['You: Conceded']);
   const k = spell('', 0, { handle: 'k', spell: null, ability: { handle: 'k', oracle_id: 'relic', ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } });
   const objects = [card('r', 'relic', field), ...['bear', 'elf', 'alpha'].map((name) => card(name, name, field, 1))];
   const [a, b] = steps(view({ stack: [k], objects }), view({ objects }));

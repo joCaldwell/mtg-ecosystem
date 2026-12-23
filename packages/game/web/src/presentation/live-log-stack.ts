@@ -61,9 +61,10 @@ const reads = (entry: StackIdentity, view: View, find?: (handle: string) => Visi
 
 function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, find: (handle: string) => VisibleObject | undefined, turn?: number): void {
   const trigger = entry.triggered?.ability, about = reads(entry, view, trigger && !entry.copy ? find : undefined);
-  if (entry.handle && name) lines.called.set(entry.handle, name);
-  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', name ?? 'an ability', ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
-  else if (trigger?.origin === 'emblem') { const [maker, kind] = emblemOf(trigger.label, view); lines.add(entry.controller, [maker, `${kind} triggered — ${trigger.label}`, ...about], {}, turn); }
+  const emblem = trigger?.origin === 'emblem' ? emblemOf(trigger.label, view) : null, called = emblem?.[0] ?? name;
+  if (entry.handle && called) lines.called.set(entry.handle, called);
+  if (entry.copy || entry.ability) lines.add(entry.controller, [entry.copy ? 'Copied ' : 'Activated ', called ?? 'an ability', ...(emblem?.[1] ? [emblem[1]] : []), ...paidX(entry), ...about], {}, turn).pushes = entry.handle ?? undefined;
+  else if (trigger && emblem) lines.add(entry.controller, [emblem[0], `${emblem[1]} triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger?.origin === 'rule') lines.add(entry.controller, [`Triggered — ${trigger.label}`, ...about], {}, turn);
   else if (trigger) lines.add(entry.controller, [name ?? 'An ability', ' triggered', ...about], {}, turn);
 }
@@ -84,8 +85,9 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
     const push = pushes.get(e.handle);
     const entry = previous ?? push?.entry;
     if (!entry) continue;
-    // One whose player left before its costs were paid was never cast or activated (CR 601.2i, 800.4a).
-    if (previous && !previous.cast_complete && e.outcome.result === 'removed' && !e.destination) { if (entry.spell) named.add(entry.spell); continue; }
+    // Only a concession interrupts paying (CR 104.3a, 704.3): what it cut short was never cast or activated (CR 601.2i, 800.4a).
+    const quit = (player: number | undefined) => view.players.some((p) => p.player === player && p.lost === 'conceded');
+    if (previous && !previous.cast_complete && e.outcome.result === 'removed' && (quit(entry.controller) || quit(was.get(entry.spell ?? '')?.owner))) { if (entry.spell) named.add(entry.spell); continue; }
     const became = entry.spell && !previous ? ended(events, e.successor, now) : undefined;
     const name = became ? { object: became } : nameOf(entry);
     // A copy made and gone between views was never seen.
@@ -109,7 +111,7 @@ export function departures(lines: Lines, view: View, prior: PreviousStack, event
     const lights = [e.successor, ...(previous?.targets ?? []).map((t) => t.current)].flatMap((h) => (h && now.has(h) ? [h] : []));
     // A card's ability or copy reads as one, as its Resolve button names it, so it is not read as the card itself resolving.
     const rule = entry.triggered?.ability, emblem = rule?.origin === 'emblem' ? emblemOf(rule.label, view) : null;
-    const kind = emblem ? `${emblem[1]} trigger` : name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
+    const kind = emblem ? `${emblem[1]} trigger${entry.copy ? ' copy' : ''}` : name && typeof name !== 'string' ? `${entry.ability ? ' ability' : entry.triggered ? ' trigger' : ''}${entry.copy ? ' copy' : ''}` : '';
     const what = e.outcome.result === 'countered' ? { did: { what: 'countered' as const, cards: name && typeof name !== 'string' && 'object' in name ? [name.object] : [] } } : {};
     lines.add(entry.controller, [emblem?.[0] ?? name ?? 'An ability', `${kind} `, word, ...by, ...to, ...reads(entry, view)], { ...(lights.length ? { lights } : {}), ...what }).departs = e.handle;
   }
