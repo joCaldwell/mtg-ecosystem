@@ -123,6 +123,8 @@ export interface PlayCard {
   readonly committed?: boolean;
   /** Shown as a card back on the table; `face` is what every player sees. */
   readonly faceDown?: boolean;
+  /** When a back is shown, this card belongs to the viewer's deck. */
+  readonly sleeved?: boolean;
   /** Treated as though it does not exist (CR 702.26b): drawn as a ghost. */
   readonly phasedOut?: boolean;
   /** A face-down card's real face, when this viewer may see it. Only the
@@ -157,6 +159,8 @@ export interface PlayCard {
 export interface PlayCovered {
   readonly face: PlayFace;
   readonly faceDown?: boolean;
+  /** When a back is shown, this card belongs to the viewer's deck. */
+  readonly sleeved?: boolean;
   readonly hiddenFace?: PlayFace | null;
   /** What the host says of it, such as "Commander". */
   readonly tag?: string;

@@ -2,7 +2,7 @@ import type { Change, GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-bui
 import type { AccountApi, DeckState, DeckSummary, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
 import { ApiError, localError, request } from "./transport.ts";
 import {
-  createGuestDeck, deleteGuestDeck, guestLayout, guestLooks, listGuestDecks, readGuestDeck, saveGuestDeck, saveGuestLook,
+  changeGuestSleeves, createGuestDeck, deleteGuestDeck, guestLayout, guestLooks, listGuestDecks, readGuestDeck, saveGuestDeck, saveGuestLook,
   snapshot, type GuestDeck, type GuestDeckContents, type SavedLook,
 } from "./guest-library.ts";
 
@@ -61,7 +61,7 @@ async function find(id: number) {
 /** A local deck's whole ID, for what is saved beside it. */
 export const guestDeckId = async (id: number) => (await find(id)).id;
 export async function guestTableLooks() {
-  const looks = await guestLooks();
+  const { looks, sleeveDesigns } = await guestLooks();
   const deckLooks: Record<number, SavedLook> = {};
   for (const [id, look] of looks) {
     // Only public catalog images belong in a signed-out session.
@@ -69,10 +69,10 @@ export async function guestTableLooks() {
       delete look.mat;
       delete look.intensity;
     }
-    if (typeof look.sleeve === "object" && !look.sleeve?.image_art_crop?.startsWith("/api/card-images/public/")) delete look.sleeve;
+    if (typeof look.sleeve === "object" && "oracle_id" in look.sleeve && !look.sleeve?.image_art_crop?.startsWith("/api/card-images/public/")) delete look.sleeve;
     if (id) deckLooks[key({ id })] = look;
   }
-  return { tableLook: looks.get("") ?? null, deckLooks };
+  return { tableLook: looks.get("") ?? null, deckLooks, sleeveDesigns };
 }
 
 export async function saveGuestTableLook(look: SavedLook, deckId?: number) {
@@ -199,7 +199,7 @@ export async function importGuest(id: number | null, name: string, category: Gue
   });
 }
 
-type Methods = "listDecks" | "createDeck" | "getDeck" | "renameDeck" | "setDeckCategory" | "deleteDeck" | "saveDeckLayout"
+type Methods = "changeSleeves" | "listDecks" | "createDeck" | "getDeck" | "renameDeck" | "setDeckCategory" | "deleteDeck" | "saveDeckLayout"
   | "addCard" | "updateCard" | "removeCard" | "cardHistory" | "updateBrief" | "createSlot" | "updateSlot" | "deleteSlot"
   | "createTag" | "renameTag" | "deleteTag" | "exportDeck" | "previewImport" | "importList" | "search";
 export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
@@ -211,6 +211,16 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
         ...d.info, id: key(d), name: d.name, category: d.category, revision: d.revision, edit_version: d.revision,
         parent_id: null, parent_name: null, visibility: "private", slug: null, pending_items: 0, pending_document_edits: 0,
       })).sort((a, b) => b.edited_at.localeCompare(a.edited_at));
+    },
+    async changeSleeves(item) {
+      try {
+        const error = await changeGuestSleeves(item);
+        if (error) throw new ApiError(409, error);
+        tellGuestTabs("preferences");
+        return { ok: true };
+      } catch (error) {
+        throw localError(error, "This browser couldn’t save your designs. Check site storage and try again.");
+      }
     },
     async saveDeckLayout(layout) {
       const saved = await guestLayout(layout);

@@ -1,6 +1,6 @@
 import { FolderProvider } from "./Folders.tsx";
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
-import { api, errorWords } from "../api/client.ts";
+import { api, errorWords, type SleeveDesign } from "../api/client.ts";
 import { followGuestTabs, guestTableLooks, saveGuestTableLook } from "../api/guest-client.ts";
 import type { SavedLook } from "../api/guest-library.ts";
 import { applyLocalChanges } from "../api/live.tsx";
@@ -11,7 +11,7 @@ async function saveAccountTableLook(look: SavedLook, deckId?: number) {
   const { mat, sleeve } = look;
   await api.saveTableLook({ ...look, deck_id: deckId,
     mat: typeof mat === "string" ? mat : mat?.oracle_id,
-    sleeve: typeof sleeve === "string" ? sleeve : sleeve?.oracle_id });
+    sleeve: typeof sleeve === "object" && "oracle_id" in sleeve ? sleeve.oracle_id : sleeve });
 }
 
 const defaults = {
@@ -20,6 +20,7 @@ const defaults = {
   setSidebarCollapsed: (_collapsed: boolean) => {},
   // A successful read with no customization returns null. Until then, don't edit defaults.
   tableLook: undefined as Awaited<ReturnType<typeof api.getPreferences>>["table_look"] | undefined,
+  sleeveDesigns: [] as SleeveDesign[],
   deckLooks: {} as Awaited<ReturnType<typeof api.getPreferences>>["deck_looks"],
   preferencesError: null as string | null,
   reloadPreferences: () => {},
@@ -55,6 +56,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     } finally { setSidebarBusy(false); }
   }
   return <Context.Provider value={{
+    sleeveDesigns: settings.data?.sleeve_designs ?? [],
     saveTableLook: saveAccountTableLook, tableLook: settings.data?.table_look, deckLooks: settings.data?.deck_looks ?? {},
     preferencesError: settings.error, reloadPreferences: settings.reload,
     sidebarCollapsed: sidebarSaved ?? settings.data?.sidebar_collapsed ?? false, sidebarBusy, setSidebarCollapsed,
