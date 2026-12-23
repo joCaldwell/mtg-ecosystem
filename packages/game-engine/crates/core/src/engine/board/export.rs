@@ -547,6 +547,19 @@ impl Export<'_> {
                 }),
             });
         }
+        // A copy's row can say only what its named card allows.
+        let is_copy = |part: &BoardComponent| matches!(part.kind, BoardPermanentKind::Copy { .. });
+        let copies = face_down.is_none() && parts.iter().any(is_copy);
+        let allowed = inspect::allowed(&shown, *class_level);
+        let prepared = *prepared && (phased_out.is_some() || self.has_prepare_copy(*id));
+        let withheld = |has: bool, allowed: bool| has && copies && !allowed;
+        let no_level = withheld(class_level.is_some(), allowed.class_level);
+        let no_doors = withheld(!unlocked.is_empty(), allowed.unlocked);
+        let not_prepared = withheld(prepared, allowed.prepared);
+        let not_monstrous = withheld(*monstrous, allowed.monstrous);
+        if no_level || no_doors || not_prepared || not_monstrous {
+            inexact = inexact.or(Some(None));
+        }
         if let Some(source) = inexact {
             let source = source.or_else(|| own_id.clone());
             self.drop_fact(at.clone(), source, DropKind::CopiedValues);
@@ -577,11 +590,6 @@ impl Export<'_> {
         let exiled_with = (memory.kind())
             .map(|linked_ability| self.exiled_with(*id, &memory, linked_ability))
             .transpose()?;
-        // A copy's row has only what its named card can: a status of the text
-        // it lost is lost with it, by `CopiedValues`.
-        let is_copy = |part: &BoardComponent| matches!(part.kind, BoardPermanentKind::Copy { .. });
-        let copies = face_down.is_none() && parts.iter().any(is_copy);
-        let allowed = inspect::allowed(&shown, *class_level);
         let merged = parts.split_off(1);
         let BoardComponent {
             handle,
@@ -601,15 +609,13 @@ impl Export<'_> {
             damage: marked_damage.clone(),
             counters: counters(object),
             attached_to,
-            class_level: class_level.filter(|_| !copies || allowed.class_level),
+            class_level: class_level.filter(|_| !no_level),
             unlocked: (unlocked.iter())
-                .filter(|_| !copies || allowed.unlocked)
+                .filter(|_| !no_doors)
                 .map(|&half| half.into())
                 .collect(),
-            prepared: *prepared
-                && (!copies || allowed.prepared)
-                && (phased_out.is_some() || self.has_prepare_copy(*id)),
-            monstrous: Some(*monstrous && (!copies || allowed.monstrous)),
+            prepared: prepared && !not_prepared,
+            monstrous: Some(*monstrous && !not_monstrous),
             goaded_by: goaders
                 .iter()
                 .copied()

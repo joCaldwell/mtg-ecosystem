@@ -38,6 +38,7 @@ const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const CHARLATAN: &str = record!("a9b08567-398a-46ba-b0e8-ade65fec83c6");
 const LION: &str = record!("e3c8cdf7-a26a-45eb-9498-99b618cfba99");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const FIRESINGER: &str = record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51");
@@ -948,15 +949,20 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
 
     // CR 701.37b, 702.140e: a copy of a pile exports as one of its top card,
     // with none of the facts only a card under that one can have.
-    let places =
-        "2B Dreamtail Heron*2; 2B Fleecemane Lion; 2B Dark Impostor; 2H Clone*2; libs Island*2";
-    let (cards, mut board) = on_board(&[HERON, LION, DARK_IMPOSTOR, CLONE], places);
+    let places = "2B Dreamtail Heron*2; 2B Shameless Charlatan; 2B Grizzly Bears; 2B Fleecemane Lion; 2B Dark Impostor; 2H Clone*2; libs Island*2";
+    let (cards, mut board) = on_board(&[HERON, CHARLATAN, LION, DARK_IMPOSTOR, CLONE], places);
     cover(&mut board, 1);
     cover(&mut board, 0);
     board.battlefield[1].exiled_with = exiled(&[]);
-    player(&mut board, 2).mana = [Color::U, Color::G, Color::W]
+    let caster = player(&mut board, 2);
+    caster.mana = [Color::U, Color::G, Color::W]
         .map(|c| (c, 20.into()))
         .into();
+    caster.commanders = vec![BoardCommander {
+        card: caster.hand[0].handle.clone(),
+        casts: 0.into(),
+        damage: Default::default(),
+    }];
     let mut g = start(&cards, &board);
     let [a, b] = ids(&g, &cards, 2, "Clone")[..] else {
         panic!("not two Clones");
@@ -968,10 +974,16 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     run(&mut g, &cards, &script);
     let out = exported(&g);
     let source = Some(oracle_id(&cards, "Clone"));
-    let lost = [2, 3].map(|row| {
+    let lost = [4, 5].map(|row| {
         let at = BoardSubject::Card(out.board.battlefield[row].handle.clone());
         dropped(at, source, DropKind::CopiedValues)
     });
+    assert_eq!(out.dropped, lost);
+    loaded_as_sent(&cards, &out.board);
+    // CR 701.37b: it stays monstrous as an exact copy of what can't be.
+    let script = format!("act_grant {a}; t [Grizzly Bears]; finish; settle_stack; chk pt {a}=3/3");
+    run(&mut g, &cards, &script);
+    let out = exported(&g);
     assert_eq!(out.dropped, lost);
     loaded_as_sent(&cards, &out.board);
 }
