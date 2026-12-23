@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { PlayCard } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionRequest } from '../../decisions/controls.ts';
 import type { AutopilotAsk, AutopilotResult, PassStops, Pilot, PilotStatus } from '../../decisions/payment.ts';
-import { addYield, autoPassStep, dropRule, hostPassStops, hostYield, putRule, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPassStep, dropRule, eitherStops, hostPassStops, hostYield, putRule, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { emptyTableDraft, offeredPass, tableAnswer, type TableDraft } from '../../decisions/table-choice.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
 import { passLabel } from '../../presentation/your-move.ts';
@@ -13,7 +13,7 @@ import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
 import { canonical, nothingToChoose, sourceName, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
-/** How long presses on the stops pause before the host gets them. */
+/** How long presses on the stops pause before the host lets go of one taken away. */
 const STOPS_PAUSE_MS = 700;
 
 export interface LiveAutopilotInput {
@@ -61,9 +61,10 @@ export function useLiveAutopilot({
   useEffect(() => { onHeldChange?.({ yields, fullTurn }); }, [yields, fullTurn, onHeldChange]);
   const full = ctrl || fullTurn === view.turn.number;
   // A press on a step can pass through "no stop" on its way to the state the
-  // player wants, and the host would pass by it. So the host gets changed
-  // stops only once the presses pause, or before the player's next command
-  // (`flushStops`), and every exchange until then carries the settled ones.
+  // player wants, and the host would pass by it. So a stop added goes to the
+  // host at once, and one taken away only when the presses pause or before the
+  // player's next command (`flushStops`): until then the host stops wherever
+  // the settled stops or the shown ones do.
   const stopsText = JSON.stringify(stops);
   const [settled, setSettled] = useState(stops);
   const waiting = !!pilot && JSON.stringify(settled) !== stopsText;
@@ -72,7 +73,7 @@ export function useLiveAutopilot({
     const timer = setTimeout(() => setSettled(stops), STOPS_PAUSE_MS);
     return () => clearTimeout(timer);
   }, [stopsText, waiting]);
-  const hostStops = hostPassStops(settled, yields, ruleList, full, rules.mutes);
+  const hostStops = hostPassStops(waiting ? eitherStops(settled, stops) : settled, yields, ruleList, full, rules.mutes);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
   const hostSent = useRef('');
   const latched = useRef(new Set<string>());
@@ -148,7 +149,10 @@ export function useLiveAutopilot({
    * nothing after it by old ones. The command goes once this resolves; null
    * with nothing to wait for. */
   const flushStops = (): Promise<unknown> | null => {
-    if (waiting && !unchecked && !paying.current) pushStops(settleStops());
+    if (waiting && !unchecked && !paying.current) {
+      const exact = settleStops();
+      if (hostSent.current !== JSON.stringify(exact)) pushStops(exact);
+    }
     return stopsOut.current;
   };
   const stackIds = view.stack.map((e) => e.handle ?? e.spell ?? null);

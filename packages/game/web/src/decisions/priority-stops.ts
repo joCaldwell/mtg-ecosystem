@@ -203,6 +203,13 @@ export function toggleStop(stops: PriorityStops, side: 'own' | 'others', step: S
   return { ...stops, [side]: next };
 }
 
+/** Stops wherever `a` or `b` does: each step of either, under the rule that stops more. */
+export function eitherStops(a: PriorityStops, b: PriorityStops): PriorityStops {
+  const list = (side: 'own' | 'others') => STOP_STEPS.filter((s) => a[side].includes(s) || b[side].includes(s));
+  return { own: list('own'), others: list('others'), stack: a.stack === 'always' ? a.stack : b.stack,
+    attacked: a.attacked && b.attacked, idle: a.idle && b.idle };
+}
+
 /** Whose turns a step stops on; for several steps, those of any of them. */
 export type StopState = 'none' | 'own' | 'others' | 'both';
 export function stopState(stops: Pick<PriorityStops, 'own' | 'others'>, ...steps: readonly StopStep[]): StopState {

@@ -754,27 +754,30 @@ test('Space on the next priority while the last pass is unanswered is sent when 
   await expect.poll(() => proof.commands.length).toBe(2);
 });
 
-test('presses through "no stop" on the current step send only the last state, or go out before a pass', async ({ page }) => {
+test('presses through "no stop" never take a held stop from the host, and the last state goes out after them or before a pass', async ({ page }) => {
   const proof = await host(page, 'priority');
   const main = ownSteps(page).getByRole('button', { name: /^Main 1:/ });
   await expect.poll(() => proof.sentStops.length).toBe(1);
   // Others' turns, both, no stop, your turn, others' turns: quicker than the pause.
   await main.evaluate(async (step: HTMLElement) => { for (let i = 0; i < 5; i++) { step.click(); await new Promise(requestAnimationFrame); } });
   await expect(main).toHaveAccessibleName(/stops on others' turns/);
-  await expect.poll(() => proof.sentStops.length).toBe(2);
-  expect(proof.sentStops[1]!.own).not.toContain('precombat_main');
-  expect(proof.sentStops[1]!.others).toContain('precombat_main');
+  await expect.poll(() => proof.sentStops.at(-1)!.own).not.toContain('precombat_main');
+  expect(proof.sentStops.at(-1)!.others).toContain('precombat_main');
+  // Until then the host kept the stop held, and had the added one from the first press.
+  for (const sent of proof.sentStops.slice(0, -1)) expect(sent.own).toContain('precombat_main');
+  expect(proof.sentStops[1]).toMatchObject({ own: expect.arrayContaining(['precombat_main']), others: expect.arrayContaining(['precombat_main']) });
   // The standalone table has no product account: stops are per account, so this page keeps them in memory only.
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('multiverse.game.')))).toEqual([]);
   await page.waitForTimeout(300);
   expect(proof.passed.length + proof.commands.length, 'stops govern later steps only').toBe(0);
-  // Pass sends the stops still waiting first.
+  // Pass sends the stop still to be taken away first: both, then no stop.
+  await main.click();
   await main.click();
   await expect(main).not.toBeFocused();
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands.length).toBe(1);
-  expect(proof.sentStops).toHaveLength(3);
-  expect(proof.sentStops[2]).toMatchObject({ own: expect.arrayContaining(['precombat_main']), after: 0 });
+  expect(proof.sentStops.at(-1)!.others).not.toContain('precombat_main');
+  expect(proof.sentStops.at(-1)!.after).toBe(0);
 });
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
