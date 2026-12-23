@@ -1,0 +1,375 @@
+//! Interactive chosen-object and counter-cost selection frames, offers, and stepping.
+use super::{
+    ChoosingTerm, activation_label, add_settled, choosing, chosen_term, counter_term_choices,
+    counter_term_recipient, picks_payable, rivals, total_power_choices,
+};
+use crate::engine::activation_payment::PaymentBinding;
+use crate::engine::{
+    Candidate, Casting, ChosenCostAction, ChosenObjectCost, CostChoiceAction, CostTerm, Decision,
+    Frame, JointRule, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape, Slot, SlotRole,
+    StackInstance, optional_costs,
+};
+use ChosenCostAction::Sacrifice;
+use mtg_contracts::kir::CounterKind;
+use std::collections::BTreeSet;
+
+impl RulesTxn {
+    #[inline]
+    pub(in crate::engine) fn chosen_cost_frame(cast: Casting) -> Frame {
+        chosen_cost_frame(cast)
+    }
+
+    /// CR 601.2h: the term whose objects are being picked now.
+    #[inline]
+    pub(in crate::engine) fn asked_term(&self) -> Result<CostTerm, String> {
+        asked_term(self)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn chosen_cost_request(
+        &self,
+        counter_source: Option<ObjectId>,
+    ) -> Result<Option<Decision<Rules>>, String> {
+        chosen_cost_request(self, counter_source)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn chosen_cost_step(
+        &mut self,
+        cast: Casting,
+        counter_source: Option<ObjectId>,
+    ) -> Result<(), String> {
+        chosen_cost_step(self, cast, counter_source)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn revalidate_chosen_cost_departure(&mut self) -> Result<(), String> {
+        revalidate_chosen_cost_departure(self)
+    }
+}
+
+/// CR 601.2h: ask which objects pay the next cost, or pay all of them once
+/// each has its own.
+pub(in crate::engine) fn pay_chosen_costs(
+    txn: &mut RulesTxn,
+    mut cast: Casting,
+    counter: Option<CounterKind>,
+) -> Result<(), String> {
+    let entry = txn.top()?;
+    let terms = choosing(txn, entry)?;
+    add_settled(&mut cast.picks, &terms);
+    if cast.picks.len() == terms.len() {
+        let selected = std::mem::take(&mut cast.picks);
+        return txn.payment_step_with_objects(cast, &PaymentBinding { selected, counter });
+    }
+    let asked: Vec<_> = (terms.into_iter().take(cast.picks.len()))
+        .map(|(term, _)| term)
+        .collect();
+    if !picks_payable(txn, entry, &asked, &cast.picks, None)? {
+        return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
+    }
+    txn.rules_mut().frame = RulesTxn::chosen_cost_frame(cast);
+    Ok(())
+}
+
+/// The question that asks for the objects of a cost.
+pub(in crate::engine) fn pick_reason(action: ChosenCostAction) -> Reason<Rules> {
+    match action {
+        Sacrifice => Reason::SacrificeCost,
+        action => Reason::ChosenObjectCost {
+            action: action.into(),
+        },
+    }
+}
+
+fn asked_term(txn: &RulesTxn) -> Result<CostTerm, String> {
+    if let Frame::AdditionalCosts { .. } = &txn.state.rules.frame {
+        let slot = optional_costs::open_pick(txn, txn.top()?)?.ok_or("no open pick")?;
+        return Ok(chosen_term(slot.cost.clone()));
+    }
+    let Frame::ChosenObjectCost { cast, .. } = &txn.state.rules.frame else {
+        return Err("no chosen-object cost is being paid".into());
+    };
+    (txn.choosing_terms(txn.top()?)?.into_iter())
+        .nth(cast.picks.len())
+        .ok_or_else(|| "missing chosen-object cost".into())
+}
+
+fn chosen_cost_frame(cast: Casting) -> Frame {
+    Frame::ChosenObjectCost {
+        cast,
+        counter_source: None,
+    }
+}
+
+/// CR 601.2h, 122.1: after selecting the permanent, only distinct kinds
+/// require another decision. Rebuild this same offer for a saved counter source.
+fn counter_cost_request(
+    txn: &RulesTxn,
+    player: PlayerId,
+    term: &CostTerm,
+    counter_source: Option<ObjectId>,
+) -> Result<Option<Decision<Rules>>, String> {
+    if let Some(object) = counter_source
+        && matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. })
+        && counter_term_recipient(txn, player, object, term, None)
+    {
+        let candidates: Vec<_> = txn
+            .current(object)?
+            .counter_kinds()
+            .map(|counter| Candidate::CounterKind { counter })
+            .collect();
+        return Ok((candidates.len() > 1).then(|| {
+            txn.pick(
+                player,
+                Reason::ChooseValue {
+                    kind: mtg_view::ChooseValueKind::CounterKind,
+                },
+                candidates,
+                1,
+                1,
+            )
+        }));
+    }
+    if counter_source.is_some() {
+        return Ok(None);
+    }
+    let eligible = counter_term_choices(txn, player, term);
+    let action = match term {
+        CostTerm::RemoveChosenCounters {
+            counter, amount, ..
+        } => CostChoiceAction::RemoveCounters {
+            counter: counter.clone(),
+            amount: amount.clone(),
+        },
+        _ => {
+            let (_, counter, amount) =
+                term.chosen_counter_placement().ok_or("counter cost term")?;
+            CostChoiceAction::PlaceCounters {
+                counter: counter.clone(),
+                amount: amount.clone(),
+            }
+        }
+    };
+    Ok((!eligible.is_empty())
+        .then(|| txn.pick_objects(player, Reason::ChosenObjectCost { action }, eligible, 1)))
+}
+
+/// CR 601.2h: whether different objects can cover every group, each with the
+/// objects it takes and how many it needs. By Hall's theorem, that is when no
+/// set of groups needs more than its objects.
+pub(in crate::engine) fn coverable(groups: &[(Vec<ObjectId>, usize)]) -> bool {
+    debug_assert!(groups.len() < u8::BITS as usize);
+    (1_u32..1 << groups.len()).all(|set| {
+        let mut needs = 0;
+        let mut takes = BTreeSet::<&ObjectId>::new();
+        for (index, (eligible, count)) in groups.iter().enumerate() {
+            if set & (1 << index) != 0 {
+                needs += count;
+                takes.extend(eligible);
+            }
+        }
+        takes.len() >= needs
+    })
+}
+
+/// CR 601.2h: the objects that may be picked for the choosing term `terms`
+/// has at `picks.len()`, after `picks` were made for the ones before it: each
+/// can be part of an answer that leaves the later costs payable.
+fn open_choices(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    terms: &[ChoosingTerm],
+    picks: &[Vec<ObjectId>],
+) -> Result<Vec<ObjectId>, String> {
+    let cost = (terms
+        .get(picks.len())
+        .and_then(|(term, _)| term.chosen_object()))
+    .ok_or("missing chosen-object cost")?;
+    let reserved = txn.chosen_tap_reservation(entry);
+    let source = entry.source_id()?;
+    let eligible = |cost: &ChosenObjectCost| {
+        let mut eligible =
+            txn.eligible_cost_objects(entry.controller, source, cost, reserved, true)?;
+        for ((term, _), picked) in terms.iter().zip(picks) {
+            if term
+                .chosen_object()
+                .is_some_and(|prior| rivals(prior, cost))
+            {
+                eligible.retain(|id| !picked.contains(id));
+            }
+        }
+        Ok::<_, String>(eligible)
+    };
+    let mut choices = eligible(cost)?;
+    let mut later = vec![];
+    for (index, (term, settled)) in terms.iter().enumerate() {
+        let Some(rival) = term.chosen_object().filter(|later| rivals(cost, later)) else {
+            continue;
+        };
+        match settled {
+            _ if index < picks.len() && !rival.random || index == picks.len() => {}
+            Some(picked) if !picked.is_empty() => later.push((picked.clone(), picked.len())),
+            _ => later.push((eligible(rival)?, rival.least_count())),
+        }
+    }
+    if !later.is_empty() {
+        let own = choices.clone();
+        choices.retain(|id| {
+            let without =
+                |group: &[ObjectId]| group.iter().copied().filter(|other| other != id).collect();
+            let mut groups = vec![(without(&own), cost.least_count().saturating_sub(1))];
+            groups.extend(later.iter().map(|(group, count)| (without(group), *count)));
+            coverable(&groups)
+        });
+    }
+    Ok(choices)
+}
+
+fn chosen_cost_request(
+    txn: &RulesTxn,
+    counter_source: Option<ObjectId>,
+) -> Result<Option<Decision<Rules>>, String> {
+    let Frame::ChosenObjectCost { cast, .. } = &txn.state.rules.frame else {
+        return Err("no chosen-object cost is being paid".into());
+    };
+    let entry = txn.top()?;
+    let player = entry.controller;
+    let terms = choosing(txn, entry)?;
+    let (term, _) = terms
+        .get(cast.picks.len())
+        .ok_or("missing chosen-object cost")?;
+    let Some(cost) = term.chosen_object() else {
+        return counter_cost_request(txn, player, term, counter_source);
+    };
+    let eligible = open_choices(txn, entry, &terms, &cast.picks)?;
+    let reason = pick_reason(cost.action);
+    if let Some(minimum) = cost.minimum_power {
+        let choices = total_power_choices(txn, &eligible, minimum, activation_label(txn)?)?;
+        if choices.is_empty() {
+            return Ok(None);
+        }
+        let max = u32::try_from(choices.len()).map_err(|_| "too many choices")?;
+        let (candidates, weights) = choices
+            .into_iter()
+            .map(|(object, weight)| (Candidate::Object { object }, weight))
+            .unzip();
+        return Ok(Some(txn.decision(
+            player,
+            reason,
+            candidates,
+            Shape::Pick {
+                slots: vec![Slot {
+                    role: SlotRole::Choice,
+                    subject: None,
+                    allowed: (0..max).collect(),
+                    min: 1,
+                    max,
+                    repeat: false,
+                }],
+                rules: vec![JointRule::WeightAtLeast {
+                    weights,
+                    min: Quantity::from(i64::from(minimum)),
+                }],
+            },
+        )));
+    }
+    let count = cost.locked_count()? as usize;
+    Ok((eligible.len() >= count).then(|| txn.pick_objects(player, reason, eligible, count)))
+}
+
+fn chosen_cost_step(
+    txn: &mut RulesTxn,
+    mut cast: Casting,
+    counter_source: Option<ObjectId>,
+) -> Result<(), String> {
+    // With no possible offer the engine advances without an answer.
+    let Some(pending) = txn.rules_mut().pending.take() else {
+        return reverse_unpayable_choice(txn, cast, "chosen-object cost no longer payable");
+    };
+    let terms = txn.choosing_terms(txn.top()?)?;
+    let term = terms
+        .get(cast.picks.len())
+        .ok_or("missing chosen-object cost")?;
+    let mut counter = None;
+    if term.chosen_object().is_some() {
+        let mut selected = pending.objects()?;
+        selected.sort_unstable();
+        cast.picks.push(selected);
+    } else {
+        let object = match (pending.one()?, term) {
+            (
+                Candidate::Object { object },
+                CostTerm::RemoveChosenCounters { counter: None, .. },
+            ) => {
+                let kinds: Vec<_> = txn.current(*object)?.counter_kinds().collect();
+                match kinds.as_slice() {
+                    [] => {
+                        return reverse_unpayable_choice(
+                            txn,
+                            cast,
+                            "counter cost no longer payable",
+                        );
+                    }
+                    [only] => counter = Some(only.clone()),
+                    _ => {
+                        txn.rules_mut().frame = Frame::ChosenObjectCost {
+                            cast,
+                            counter_source: Some(*object),
+                        };
+                        return Ok(());
+                    }
+                }
+                *object
+            }
+            (Candidate::Object { object }, _) => *object,
+            (Candidate::CounterKind { counter: kind }, _) => {
+                counter = Some(kind.clone());
+                counter_source.ok_or("missing counter source")?
+            }
+            _ => return Err("unexpected counter cost selection".into()),
+        };
+        cast.picks.push(vec![object]);
+    }
+    pay_chosen_costs(txn, cast, counter)
+}
+
+pub(in crate::engine) fn reverse_unpayable_choice(
+    txn: &mut RulesTxn,
+    cast: Casting,
+    reason: &str,
+) -> Result<(), String> {
+    let undo = cast.undo_mana;
+    let resumes = cast.resume.is_some();
+    txn.reverse_cast(cast, reason, undo)?;
+    if !resumes {
+        txn.stabilize()?;
+    }
+    Ok(())
+}
+
+fn revalidate_chosen_cost_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::ChosenObjectCost {
+        cast,
+        counter_source,
+    } = &txn.state.rules.frame
+    else {
+        return Ok(());
+    };
+    let entry = txn.top()?;
+    // CR 800.4a: an object already picked may have left with its owner.
+    let terms = txn.choosing_terms(entry)?;
+    let mut settled = vec![];
+    add_settled(&mut settled, &choosing(txn, entry)?);
+    let picked = picks_payable(txn, entry, &terms[..cast.picks.len()], &cast.picks, None)?;
+    if !picked || counter_source.is_some() && txn.chosen_cost_request(*counter_source)?.is_none() {
+        let mut cast = cast.clone();
+        if !picked {
+            cast.picks = settled;
+        }
+        let rules = txn.rules_mut();
+        rules.frame = RulesTxn::chosen_cost_frame(cast);
+        rules.pending = None;
+    }
+    Ok(())
+}
