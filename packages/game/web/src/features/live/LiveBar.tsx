@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  PlayArrowText, TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
+  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
   TableMenu, TableSettingsMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
@@ -8,7 +8,6 @@ import {
   type PriorityStops, type PriorityYield, type StopState, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
 import type { View } from '../../presentation/live-printings.ts';
-import { passParts } from '../../presentation/your-move.ts';
 import { ReportForm, type LiveReport } from './ReportForm.tsx';
 import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
@@ -45,13 +44,9 @@ export interface PassOffer {
   readonly onSelect: () => void;
 }
 
-/** What the bar's middle offers now: Pass (Space), named for what it
- * answers, with its offers; a yield in force with its Cancel; or what the
- * table waits on. `cue` marks a move that just became the viewer's. */
+/** Pass (Space) and its options, a yield with Cancel, or what the table awaits. */
 export type LivePrimary =
-  | { readonly kind: 'pass'; /** The decision it answers: a new one starts closed. */ readonly id: string; readonly label: string;
-    /** Another object of that name is on the stack, such as the spell whose trigger this is: the label keeps its kind. */
-    readonly twin?: boolean;
+  | { readonly kind: 'pass'; /** The decision it answers: a new one starts closed. */ readonly id: string;
     readonly onPass: () => void; readonly disabled: boolean; readonly offers: readonly PassOffer[] }
   | { readonly kind: 'yield'; readonly held: PriorityYield; readonly onCancel: () => void }
   | { readonly kind: 'status'; readonly text: ReactNode; readonly title?: string | undefined;
@@ -60,17 +55,10 @@ export type LivePrimary =
     /** The viewer's own decision, answered in the row above the hand. */
     readonly move?: string | undefined };
 
-/** The ↷ chip's word when the passed object's name does not fit. */
-const PASSED_SHORT = 'Passed';
-
 /** What the client passed for the viewer: the ↷ chip and its list. */
 export interface LivePassed {
-  /** Passes under the running yield, or null with none. */
-  readonly running: number | null;
-  /** Every pass the host made for the viewer this turn: the chip flashes as it grows. */
+  /** Every pass the host made for the viewer this turn. */
   readonly total: number;
-  /** The last thing passed this turn, for the chip without a yield. */
-  readonly last: { readonly name: string; readonly media?: ReactNode; readonly times: number; readonly title: string } | null;
   readonly entries: readonly {
     readonly id: string; readonly name: string; readonly sub: string; readonly media?: ReactNode;
     readonly action?: { readonly label: string; readonly run: () => void } | undefined;
@@ -183,9 +171,9 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
 /** The live table's one top bar, built like the playtester's: the way back;
  * the turn with its steps, whose dots mark the stops on your turn and on
  * others', and Combat ▾ with combat's steps; the
- * primary command with what was passed; then the stack, Log, Effects, Settings.
+ * primary command with its stack context; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, warning, stack, full, onCancelFull,
   back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
@@ -216,15 +204,11 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   readonly rules: StopsRules;
   readonly primary: LivePrimary;
   readonly passed?: LivePassed | null | undefined;
-  /** Why the table stopped although something would have passed, such as
-   * "Targets your Isamaru", or "→ Isamaru" under a `head` such as
-   * "End-of-turn pass paused"; `title` is its whole text when shortened.
-   * `shorter` are fewer words for the same, longest first: the bar shows the
-   * longest that fits whole, never cut, and the last when none does. Those
-   * also in `oneLine` never wrap, and when even the last of them does not
-   * fit, the image goes before a word is cut. */
-  readonly notice?: { readonly head?: string | undefined; readonly text: string; readonly shorter?: readonly string[] | undefined; readonly oneLine?: readonly string[] | undefined;
-    readonly title?: string | undefined; readonly media?: ReactNode; readonly quiet?: boolean } | null | undefined;
+  readonly stack: { readonly name: string; readonly kind: string } | null;
+  readonly warning: { readonly text: string; readonly paused: string | undefined } | null;
+  /** The named step stop, with shorter versions for a narrow lead. */
+  readonly notice?: { readonly text: string; readonly shorter?: readonly string[] | undefined; readonly oneLine?: readonly string[] | undefined;
+    readonly media?: ReactNode } | null | undefined;
   /** Full control: every priority stops. */
   readonly full?: boolean | undefined;
   /** Ends Full control this turn: the chip is then its button. */
@@ -286,33 +270,17 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
     return () => { open = false; setRefused(undefined); };
   }, [asksKeep]);
   const passedMenu = useTableMenu();
-  // The chip flashes once each time the host passes again for the viewer.
-  const [flash, setFlash] = useState(0);
-  const total = useRef(passed?.total ?? 0);
-  useEffect(() => {
-    const now = passed?.total ?? 0;
-    if (now > total.current) setFlash((n) => n + 1);
-    total.current = now;
-  }, [passed?.total]);
   const preset = presetName(stops);
-  const lastPassed = passed?.last ? `${passed.last.name}${passed.last.times > 1 ? ` ×${passed.last.times}` : ''}` : '';
-  const passedName = String(passed?.running ?? lastPassed);
-  // The ↷ chip's words, as they fit beside the notice: the name, else a
-  // short word, else only its mark and image, never a cut word; the name
-  // stays in its title and label.
   const notesRef = useRef<HTMLSpanElement>(null);
-  const [form, setForm] = useState<'name' | 'short' | 'bare'>('name');
-  const need = useRef({ name: '', width: 0, short: 0 });
   // The notice's wording that fits (an index into its words, longest
   // first), and the notes' width each longer one was cut at: it is tried
   // again only once the notes are wider than that.
-  // The passed chip coming or going tries the longest again.
+  // A change in the number of digits can change the space left for the stop.
   const wordings = notice ? [notice.text, ...notice.shorter ?? []] : [];
   // The last wording again, without the image.
   const unpictured = !!notice?.oneLine && !!notice.media;
   if (unpictured) wordings.push(wordings.at(-1)!);
-  const chipShown = !!passed && (passed.running !== null || !!passed.last);
-  const wordingKey = [chipShown, ...wordings].join('\u0000');
+  const wordingKey = [passed?.total.toString().length, ...wordings].join('\u0000');
   const [wording, setWording] = useState({ key: wordingKey, at: 0 });
   const cutAt = useRef<number[]>([]);
   if (wording.key !== wordingKey) { setWording({ key: wordingKey, at: 0 }); cutAt.current = []; }
@@ -333,33 +301,17 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
         if (!cut && wording.at > 0 && notes.clientWidth > (cutAt.current[wording.at - 1] ?? Infinity) + 1)
           return setWording({ key: wordingKey, at: wording.at - 1 });
       }
-      const chip = notes.querySelector<HTMLElement>(`.${styles.passedChip}`), label = chip?.querySelector<HTMLElement>('[data-passed-name]');
-      if (!chip || !label) return;
-      const notice = notes.querySelector<HTMLElement>(`.${styles.notice}`);
-      // The whole chip's width is measured while its name shows, and with
-      // the short word in its place (a probe); a new name shows again to be measured.
-      if (label.dataset.form === 'name') {
-        const base = chip.offsetWidth - label.clientWidth, probe = label.cloneNode() as HTMLElement;
-        probe.textContent = PASSED_SHORT;
-        chip.append(probe);
-        need.current = { name: label.textContent ?? '', width: base + label.scrollWidth, short: base + probe.scrollWidth };
-        probe.remove();
-      } else if (need.current.name !== passedName) return setForm('name');
-      const room = notes.clientWidth - (notice ? notice.offsetWidth + 6 : 0) + 0.5;
-      setForm(need.current.width <= room ? 'name' : need.current.short <= room ? 'short' : 'bare');
     };
     fit();
     const watch = new ResizeObserver(fit);
     watch.observe(notes);
     return () => watch.disconnect();
-  }, [wordingKey, wording, passed?.running, lastPassed, form]);
-  const chip = passed && (passed.running !== null || passed.last) ? <>
-    <TableBarChip {...passedMenu.trigger}
-      aria-label={`Passed for you: ${passedName}`} title={passed.running !== null ? 'Passed for you' : form !== 'name' ? `${lastPassed}: ${passed.last!.title}` : passed.last!.title}
-      media={passed.running === null ? passed.last!.media : undefined} className={styles.passedChip}>
-      {flash > 0 && <span key={flash} className={styles.flash} aria-hidden="true" />}
-      <span aria-hidden="true">↷</span>
-      <span className={styles.clip} data-passed-name="" data-form={form}>{form === 'short' ? PASSED_SHORT : passedName}</span>
+  }, [wordingKey, wording]);
+  const object = stack && (stack.kind ? `${stack.name} ${stack.kind}` : stack.name);
+  const description = [warning?.text, warning?.paused, object].filter(Boolean).join('. ');
+  const chip = passed && <>
+    <TableBarChip {...passedMenu.trigger} aria-label={`Passed for you: ${passed.total}`} title="Passed for you this turn" className={styles.passedChip}>
+      <span aria-hidden="true">↷</span>{passed.total}
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
       { kind: 'heading', id: 'passed', label: 'Passed for you this turn' },
@@ -367,7 +319,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
         ? { kind: 'action', id: e.id, label: e.name, sub: e.sub, media: e.media, detail: e.action.label, detailTone: 'link', onSelect: e.action.run }
         : { kind: 'text', id: e.id, label: e.name, sub: e.sub, media: e.media }),
     ] : [{ kind: 'text', id: 'none', label: 'Nothing this turn' }]} />
-  </> : null;
+  </>;
   return <>
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
       start={<>{back && <LiveBackControl back={back} />}
@@ -380,9 +332,8 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
         {next && <TableBarChip className={styles.next} title={next.title}><span className={styles.clip}>Next: {next.name}</span></TableBarChip>}
         <span ref={notesRef} className={styles.notes}>
-          {notice && <TableBarChip tone={notice.quiet ? undefined : 'warn'} media={bare ? undefined : notice.media} title={notice.title ?? notice.text} className={styles.notice}>
-            {notice.head ? <span className={styles.noticeLines}><small>{notice.head}</small><span data-notice-words=""><PlayArrowText text={said} /></span></span>
-              : <span className={`${styles.clip} ${oneLine ? styles.oneLine : ''}`} data-notice-words=""><PlayArrowText text={said} /></span>}
+          {notice && <TableBarChip media={bare ? undefined : notice.media} title={notice.text} className={styles.notice}>
+            <span className={`${styles.clip} ${oneLine ? styles.oneLine : ''}`} data-notice-words="">{said}</span>
           </TableBarChip>}
           {chip}
         </span>
@@ -395,9 +346,17 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
         options={{ at, combat, combatLabel, firstStrike, toCome, without }} />}
       trail={<>
         <TableBarRule />
-        {/* The primary command from the track's edge; its notes sit on the lead's side. */}
         <div className={styles.act}>
-          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} /></span>
+          <span className={styles.primary}><Primary primary={primary} full={!!full} playtest={back?.playtest} description={description} /></span>
+          {(warning || stack) && <span className={styles.context} title={description}>
+            {warning && <span className={styles.warning} role="status">
+              <strong>{warning.text}</strong>
+              {warning.paused && <span>
+                <span>{warning.paused}</span><span>Pass paused</span>
+              </span>}
+            </span>}
+            {stack && <span className={styles.stack}><span>{stack.name}</span>{stack.kind && <> {stack.kind}</>}</span>}
+          </span>}
         </div>
       </>}
       end={<>
@@ -543,13 +502,13 @@ export function LiveBackControl({ back }: { readonly back: LiveBack }) {
   return back.href !== undefined ? <TableBarBack label={back.label} href={back.href} /> : <TableBarBack label={back.label} onClick={back.go} />;
 }
 
-function Primary({ primary, full, playtest }: { primary: LivePrimary; full: boolean; playtest: LiveBack['playtest'] }) {
+function Primary({ primary, full, playtest, description }: { description: string; primary: LivePrimary; full: boolean; playtest: LiveBack['playtest'] }) {
   if (primary.kind === 'status') return <Status key={primary.move ?? 'wait'} primary={primary} playtest={playtest} />;
   if (primary.kind === 'yield') return <TableBarStatus tone="good"
     action={<button type="button" onClick={primary.onCancel} aria-label={`Cancel: ${yieldLabel(primary.held)}`}>Cancel</button>}>
     {yieldLabel(primary.held)}
   </TableBarStatus>;
-  return <PassPrimary key={primary.id} primary={primary} full={full} />;
+  return <PassPrimary key={primary.id} primary={primary} full={full} description={description} />;
 }
 
 /** True for a moment after mount: a move that just became the viewer's. */
@@ -572,13 +531,11 @@ function Status({ primary, playtest }: { primary: Extract<LivePrimary, { kind: '
 /** Pass and its menu. Its own component, so the menu's open state ends
  * whenever Pass gives way to a status or a yield, and each decision cues
  * once. Y opens the menu from anywhere on the page but a text field. */
-function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 'pass' }>; full: boolean }) {
+function PassPrimary({ primary, full, description }: { description: string; primary: Extract<LivePrimary, { kind: 'pass' }>; full: boolean }) {
   const offers = useTableMenu();
   const { open, setOpen, menu } = offers;
   const cue = useCue(true);
   const offered = primary.offers.length > 0 && !primary.disabled;
-  const label = passParts(primary.label);
-  const verb = label.name.startsWith('Resolve ') ? 'Resolve ' : '';
   useEffect(() => { if (open && !offered) setOpen(false); }, [open, offered, setOpen]);
   useEffect(() => {
     if (!offered) return;
@@ -605,8 +562,8 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
   ];
   return <>
     <TableBarPrimary keys={['Space']} aria-keyshortcuts="Space" disabled={primary.disabled} onClick={primary.onPass} cue={cue}
-      title={primary.label} aria-label={primary.label} tone={full ? 'warn' : undefined}>
-      {verb && <TableBarPrimaryMinor fit={3}>{verb}</TableBarPrimaryMinor>}{label.name.slice(verb.length)}{label.title && <TableBarPrimaryMinor>{label.title}</TableBarPrimaryMinor>}{primary.twin ? label.kind : label.kind && <TableBarPrimaryMinor fit={2}>{label.kind}</TableBarPrimaryMinor>}
+      title="Pass priority" aria-label="Pass" aria-description={description || undefined} tone={full ? 'warn' : undefined}>
+      Pass
     </TableBarPrimary>
     {/* Kept, disabled, with nothing to offer, as the command's one end. */}
     {offered ? <TableBarPrimaryMore label="Pass until" aria-keyshortcuts="Y" tone={full ? 'warn' : undefined} {...offers.trigger} />
