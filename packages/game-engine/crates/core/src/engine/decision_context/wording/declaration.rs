@@ -1,7 +1,88 @@
-//! CR 508.1c-d, 509.1b-c: the words for what a declaration must and can't be.
-use super::*;
-use combat::{Asked, BoundPlayer, RuleSource};
-use mtg_view::{Closing, Requirement, Unmet};
+//! Combat prompts, attacker/blocker requirements, and declaration refusal reasons (CR 508.1c-d, 509.1b-c).
+
+use super::Prompt;
+use crate::engine::decision_context::{object_candidate_text, player_name};
+use crate::engine::{
+    Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, ObjectId,
+    PlayerId, Reason, RulesTxn, Shape, SlotLabel, Viewer,
+    combat::{Asked, BoundPlayer, RuleSource},
+};
+use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
+use mtg_view::{Closing, Declare, DeclareRow, Requirement, Unmet};
+use std::borrow::Cow;
+
+pub(super) fn describe_combat(
+    txn: &RulesTxn,
+    d: &Decision<Viewer>,
+    ctx: &mut DecisionContext,
+    object: Option<ObjectId>,
+    mut name: Option<String>,
+) -> Prompt {
+    use Reason::*;
+    let viewer = d.player;
+    let mut commit = None;
+    let mut empty = None;
+    let mut verb = None;
+    let (heading, prompt) = match &d.reason {
+        OptionalAttackCosts => {
+            verb = Some("Exert");
+            commit = Some("Attack");
+            empty = Some("Attack without exerting");
+            ctx.detail =
+                Some("An exerted creature won't untap during your next untap step.".into());
+            ("Attack", "Exert any of your attackers?".into())
+        }
+        Attackers => {
+            commit = Some("Attack");
+            empty = Some("No attacks");
+            ("Attacks", "Choose creatures to attack with".into())
+        }
+        Blockers => {
+            commit = Some("Block");
+            empty = Some("No blocks");
+            ("Blocks", "Choose creatures to block with".into())
+        }
+        AttackDestination => {
+            verb = Some("Attack");
+            (
+                "Entering attacker",
+                if object.is_some() {
+                    "Choose what it attacks"
+                } else {
+                    "Choose what the token attacks"
+                }
+                .into(),
+            )
+        }
+        CombatDamage { source, .. } => {
+            commit = Some("Assign");
+            let prompt = match &d.shape {
+                Shape::Distribute { total, gates, .. } => {
+                    name = Some(object_candidate_text(txn, viewer, source, false));
+                    let kind = if gates.is_empty() {
+                        "combat"
+                    } else {
+                        "trample"
+                    };
+                    format!("Assign {total} {kind} damage")
+                }
+                _ => "Assign combat damage by source".into(),
+            };
+            ("Combat", prompt)
+        }
+        _ => unreachable!("non-combat reason routed to declaration::describe_combat"),
+    };
+    Prompt {
+        heading,
+        prompt,
+        name,
+        commit: commit.map(Cow::Borrowed),
+        empty,
+        verb,
+        direction: None,
+        place: None,
+    }
+}
 
 /// One label for each creature that could be declared.
 pub(super) fn declaration_labels(
