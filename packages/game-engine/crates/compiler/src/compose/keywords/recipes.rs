@@ -202,6 +202,11 @@ const fn creature(parts: &'static [&'static [&'static str]], build: Build) -> Ro
 
 fn row(name: K) -> Option<Row> {
     Some(match name {
+        K::Toxic => Row {
+            parts: NUMBER,
+            holder: KeywordHolder::Creature,
+            ..NAME
+        },
         _ if name.facts().whole || name.deck_construction() && name != K::PartnerWith => NAME,
         K::PartnerWith => any(&[&["pairedWith"]], partner_with),
 
@@ -403,8 +408,16 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
             ability.keyword = Some(name);
         }
     }
+    // Any other number is read by the abilities it stands for.
+    let amount = match name.facts().adds_up {
+        true => Some(Quantity::from(i64::from(instance.n()?))),
+        false => None,
+    };
     Ok(Recipe {
-        keywords: vec![name.into()],
+        keywords: vec![Keyword {
+            amount,
+            ..name.into()
+        }],
         qualities: vec![],
         pieces,
     })

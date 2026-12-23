@@ -277,8 +277,8 @@ impl TokenRecipe {
     /// and triggered abilities as printed ones (`kir::check` tokens).
     /// - Types: a creature, alone or also an artifact or an enchantment, or
     ///   a lone artifact or enchantment; only a creature has P/T (CR 208.1).
-    /// - A noncreature type's rules subtypes the engine runs (no Aura or
-    ///   Equipment); distinct, alphabetic subtypes, at least one unless named.
+    /// - A noncreature type's rules subtypes the engine runs (no Aura);
+    ///   distinct, alphabetic subtypes, at least one unless named.
     /// - Distinct real colors (CR 105.1); distinct keywords that work on the
     ///   battlefield; statics as `statics_reviewed` admits.
     /// - A back face with fixed characteristics and no ability.
@@ -293,8 +293,10 @@ impl TokenRecipe {
             _ => false,
         };
         let keywords = &self.abilities.keywords;
+        // CR 208.3, 301.7a: a Vehicle has a power and toughness too.
+        let sized = creature || self.subtypes.iter().any(|s| s == "Vehicle");
         if !types_ok
-            || creature != (self.power.is_some() && self.toughness.is_some())
+            || sized != (self.power.is_some() && self.toughness.is_some())
             || self.power.is_some() != self.toughness.is_some()
             || [&self.power, &self.toughness]
                 .into_iter()
@@ -316,12 +318,14 @@ impl TokenRecipe {
             })
             || ((!creature || !self.additional_types.is_empty())
                 && self.subtypes.iter().any(|s| {
-                    unsupported_rules_subtype(s) || matches!(s.as_str(), "Aura" | "Equipment")
+                    unsupported_rules_subtype(s)
+                        || s == "Aura"
+                        || s == "Equipment" && self.subtypes != ["Equipment"]
                 }))
             || !keywords
                 .iter()
                 .all(|k| k.name.facts().given || k.name.is_color_protection())
-            || repeated_keyword(keywords)
+            || !keywords_fit(keywords)
             || self.colors.contains(&Color::C)
             || self.colors.iter().collect::<BTreeSet<_>>().len() != self.colors.len()
             || (self.subtypes.is_empty() && self.name.is_none())

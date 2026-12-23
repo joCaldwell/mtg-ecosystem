@@ -29,7 +29,7 @@ pub(super) fn check_printed_keywords(d: &Definition) -> Result<(), String> {
     if let Some(k) = d.keywords.iter().find(|k| !works_on(d, k.name.facts())) {
         return cell("keyword", format!("{}:{}", k.name.name(), name(&c.kind)));
     }
-    if repeated_keyword(&d.keywords) {
+    if !keywords_fit(&d.keywords) {
         return cell("keyword", "duplicate");
     }
     Ok(())

@@ -156,7 +156,7 @@ pub(super) fn vehicles(filter: &Pred) -> bool {
 pub(super) fn given_keywords(keywords: &[Keyword]) -> bool {
     !keywords.is_empty()
         && keywords.iter().all(|k| k.name.facts().given)
-        && !crate::repeated_keyword(keywords)
+        && crate::keywords_fit(keywords)
 }
 
 fn distinct<T: PartialEq>(items: &[T]) -> bool {
@@ -309,7 +309,7 @@ impl Change {
                 }
                 GrantedAbility::Triggered(a) => {
                     at(&[H::Source, H::Attached, H::Set, H::Captured])
-                        && granted_triggered_supported(to.condition, a)
+                        && granted_triggered_supported(a)
                 }
                 // CR 613.7a: a layer-6 effect of the holder's own.
                 GrantedAbility::Keywords(held) => {

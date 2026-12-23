@@ -80,7 +80,7 @@ impl PermissionRider {
                         }
                         Change::GrantAbility {
                             ability: GrantedAbility::Triggered(ability),
-                        } => granted_triggered_supported(None, ability),
+                        } => granted_triggered_supported(ability),
                         _ => false,
                     })
             }

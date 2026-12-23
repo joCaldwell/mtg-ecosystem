@@ -1,7 +1,7 @@
 //! Damage settlement, life loss/gain results, and damage-driven counter placements.
 use std::collections::{BTreeMap, BTreeSet};
 
-use mtg_contracts::{KeywordAbility, kir::CounterKind};
+use mtg_contracts::{Keyword, KeywordAbility, kir::CounterKind};
 
 use crate::engine::counter_placement::SettledCounterPlacement;
 use crate::engine::{
@@ -120,6 +120,7 @@ fn write_damage(
 
         // CR 120.3a–f: choose the life/mark/counter result for each hit.
         // Loyalty, lifelink, deathtouch and commander damage read the full hit.
+        let toxic = Keyword::total(&appearance.keywords, KeywordAbility::Toxic);
         let places_counters = match d.recipient {
             DamageRecipient::Player { player } => {
                 if tx.kind == DamageKind::Combat {
@@ -136,14 +137,22 @@ fn write_damage(
                 total.creature && (wither || infect)
             }
         };
-        if places_counters {
+        // CR 120.3g, 702.164c: combat damage to a player also gives poison
+        // counters equal to the source's total toxic value, once.
+        let to_player = matches!(d.recipient, DamageRecipient::Player { .. });
+        let poisons = tx.kind == DamageKind::Combat && to_player && toxic > Quantity::zero();
+        for (placed, by_toxic) in [(places_counters, false), (poisons, true)] {
+            if !placed {
+                continue;
+            }
             let group = counter_groups
-                .entry((d.recipient, d.source.object))
+                .entry((d.recipient, d.source.object, by_toxic))
                 .or_insert_with(|| CounterGroup {
                     chooser,
                     witness: DamagePlacement {
                         hits: vec![],
                         placer: appearance.controller,
+                        toxic: by_toxic,
                     },
                     amount: Quantity::zero(),
                 });
@@ -151,8 +160,13 @@ fn write_damage(
                 return Err("inconsistent damage-time source controller".into());
             }
             group.witness.hits.push(d.id);
-            group.amount.add(&d.amount);
-        } else {
+            if by_toxic {
+                group.amount = toxic.clone();
+            } else {
+                group.amount.add(&d.amount);
+            }
+        }
+        if !places_counters {
             total.ordinary.add(&d.amount);
         }
         if has_lifelink && txn.is_live(appearance.controller) {
@@ -189,7 +203,7 @@ fn apply_damage_settlement(
     tx: &DamageGroup,
     totals: BTreeMap<DamageRecipient, DamageTotals>,
     commanders: BTreeMap<(CardId, PlayerId), Quantity>,
-    counter_groups: BTreeMap<(DamageRecipient, ObjectId), CounterGroup>,
+    counter_groups: BTreeMap<(DamageRecipient, ObjectId, bool), CounterGroup>,
     gains: BTreeMap<(ObjectId, PlayerId), Quantity>,
     deathtouch: BTreeSet<ObjectId>,
     hits: Vec<ActualDamage>,
@@ -308,17 +322,19 @@ fn apply_damage_settlement(
 fn settle_damage_placements(
     txn: &mut RulesTxn,
     prior: &RulesTxn,
-    groups: BTreeMap<(DamageRecipient, ObjectId), CounterGroup>,
+    groups: BTreeMap<(DamageRecipient, ObjectId, bool), CounterGroup>,
     rank: &BTreeMap<PlayerId, usize>,
 ) -> Result<Vec<DamagePlacement>, String> {
     // CR 616.1: ask affected controllers in APNAP order. For one chooser,
     // visit individual sources in order, even across different holders.
     let mut groups: Vec<_> = groups.into_iter().collect();
-    groups.sort_by_key(|((recipient, source), group)| (rank[&group.chooser], *source, *recipient));
+    groups.sort_by_key(|((recipient, source, toxic), group)| {
+        (rank[&group.chooser], *source, *recipient, *toxic)
+    });
 
     let mut permanents = BTreeMap::<ObjectId, Vec<_>>::new();
     let mut placements = Vec::with_capacity(groups.len());
-    for ((recipient, source), group) in groups {
+    for ((recipient, source, _), group) in groups {
         match recipient {
             DamageRecipient::Permanent { object } => {
                 let counter = CounterAmount {

@@ -701,6 +701,12 @@ impl Pred {
         self.creature_filter(false)
     }
 
+    /// CR 109.2: "Zombies you control" means creatures, as a keyword that
+    /// says "this creature" reads its holder.
+    pub fn names_creatures(&self) -> bool {
+        self.creature_filter(true)
+    }
+
     /// CR 109.2, 308.2: a modifier may name a creature type alone
     /// ("other Goblins") in each alternative of its scope.
     pub(super) fn creature_filter(&self, allow_subtypes: bool) -> bool {

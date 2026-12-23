@@ -62,7 +62,7 @@ pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
 };
 use scope::{AbsentRead, bound_player, event_supplies};
-pub use target::target_filter_keyword;
+
 use target::{BoundReads, battlefield_target_atom, target_bound};
 pub(super) use target::{TargetSite, audit_target_predicate};
 #[doc(hidden)]

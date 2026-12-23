@@ -149,15 +149,14 @@ pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
 /// CR 113.10a, 603.1-603.4: a granted trigger functions on the battlefield
 /// and its source is the holder. A static condition gates the grant in
 /// layer 6 (CR 611.3a, 613.1f), so the trigger exists only while it holds
-/// as the event occurs (CR 603.2). A look-back event under a condition is
-/// refused: it would need the condition read before the event (CR 603.10a).
+/// as the event occurs (CR 603.2), or just before a look-back event
+/// (CR 603.10a).
 /// A limit on its action (its rows are keyed by printed index), modes, a
 /// chapter, an event that reads an attachment and a trigger its
 /// program creates in a shape [`granted_creator_refused`] names
 /// (CR 603.7, 603.12) are not granted.
-pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
-    condition.is_none_or(|_| !a.condition.event().is_some_and(EventPattern::looks_back))
-        && held_trigger_supported(a, crate::FunctioningZone::Battlefield)
+pub fn granted_triggered_supported(a: &crate::TriggeredAbility) -> bool {
+    held_trigger_supported(a, crate::FunctioningZone::Battlefield)
 }
 
 /// CR 114.4: an emblem's triggered ability functions in the command zone

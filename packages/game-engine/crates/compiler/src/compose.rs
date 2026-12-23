@@ -66,7 +66,7 @@ use quoted::{
     QuotedSite, ResolvingQuotes, granted_keyword, quoted_abilities, quoted_ability, quoted_path,
     replaced_draw,
 };
-pub(crate) use quoted::{resolving_quoted, token_labels};
+pub(crate) use quoted::{TokenText, resolving_quoted, token_labels};
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.

@@ -169,6 +169,8 @@ keywords! {
     Decayed "decayed" KeywordFacts { capability: Some(DecayedV1), ..made() };
     /// CR 702.62b: "suspended" reads the name in exile.
     Suspend "suspend" KeywordFacts { capability: Some(SuspendV1), ..card() };
+    /// CR 702.164a-c, 120.3g: combat damage reads the total number.
+    Toxic "toxic" KeywordFacts { adds_up: true, ..whole(Creature, PlayerCountersV1) };
 
     Afflict "afflict" made();
     Afterlife "afterlife" made();
@@ -344,14 +346,33 @@ impl Keyword {
     pub fn joins<'a>(&self, held: impl IntoIterator<Item = &'a Self>) -> bool {
         self.name.facts().adds_up || !held.into_iter().any(|k| k == self)
     }
+
+    /// The numbers of every instance of `name`, added (CR 702.164b).
+    pub fn total(held: &[Self], name: KeywordAbility) -> Quantity {
+        let mut total = Quantity::zero();
+        for amount in held.iter().filter(|k| k.name == name) {
+            total.add(amount.amount.as_ref().unwrap_or(&Quantity::zero()));
+        }
+        total
+    }
+
+    /// It has a number exactly if a rule reads one, and no quality.
+    fn complete(&self) -> bool {
+        self.quality.is_none()
+            && match &self.amount {
+                Some(amount) => self.name.facts().adds_up && *amount > Quantity::zero(),
+                None => !self.name.facts().adds_up,
+            }
+    }
 }
 
-/// A name that is a whole ability stands once; instances of any other
-/// keyword each count (CR 702.108b), and those of some are added.
-pub(crate) fn repeated_keyword(keywords: &[Keyword]) -> bool {
-    keywords.iter().enumerate().any(|(i, k)| {
+/// Whether one object can have these: each is complete, and a name that is a
+/// whole ability stands once. Instances of any other keyword each count
+/// (CR 702.108b), and the numbers of some are added.
+pub(crate) fn keywords_fit(keywords: &[Keyword]) -> bool {
+    keywords.iter().enumerate().all(|(i, k)| {
         let facts = k.name.facts();
-        facts.whole && !facts.adds_up && keywords[..i].contains(k)
+        k.complete() && (!facts.whole || facts.adds_up || !keywords[..i].contains(k))
     })
 }
 

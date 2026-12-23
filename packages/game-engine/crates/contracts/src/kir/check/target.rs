@@ -132,32 +132,6 @@ pub(in crate::kir) fn audit_target_predicate(
     })
 }
 
-/// The evergreen keywords a battlefield target filter may test.
-const TARGET_FILTER_KEYWORDS: [KeywordAbility; 17] = [
-    KeywordAbility::Defender,
-    KeywordAbility::Flying,
-    KeywordAbility::Reach,
-    KeywordAbility::Vigilance,
-    KeywordAbility::Haste,
-    KeywordAbility::Lifelink,
-    KeywordAbility::Deathtouch,
-    KeywordAbility::Indestructible,
-    KeywordAbility::Trample,
-    KeywordAbility::FirstStrike,
-    KeywordAbility::DoubleStrike,
-    KeywordAbility::Menace,
-    KeywordAbility::Plainswalk,
-    KeywordAbility::Islandwalk,
-    KeywordAbility::Swampwalk,
-    KeywordAbility::Mountainwalk,
-    KeywordAbility::Forestwalk,
-];
-
-/// Whether a live permanent target may test this keyword.
-pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
-    TARGET_FILTER_KEYWORDS.contains(&keyword)
-}
-
 /// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
 /// keyword terms, evaluated on the permanent's current derived facts at
 /// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
@@ -193,12 +167,9 @@ pub(super) fn battlefield_target_atom(
         | Atom::Token
         | Atom::NotToken
         // CR 700.9: counters and attachments, read as the permanent is now.
-        | Atom::Modified => Ok(()),
-        Atom::Keyword { keyword } | Atom::NotKeyword { keyword }
-            if target_filter_keyword(*keyword) =>
-        {
-            Ok(())
-        }
+        | Atom::Modified
+        | Atom::Keyword { .. }
+        | Atom::NotKeyword { .. } => Ok(()),
         atom if TargetSite::default().compares(atom) => Ok(()),
         // CR 601.2c: another object's stat (a target, a step's result or
         // an event's object) is not read when targets are chosen.

@@ -61,9 +61,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// The labels of a token recipe whose quoted abilities are `grants`.
-pub(crate) fn token_labels(grants: &[ast::GainedAbility]) -> Option<SourceLabels> {
-    TOKEN_QUOTES.with(|quotes| clauses::token_labels(quotes.borrow().as_ref()?, grants))
+/// The printed text of one keyword or quote of a token.
+pub(crate) enum TokenText<'a> {
+    Keyword(&'a ast::KeywordInstance),
+    Quote(&'a ast::Ability),
+}
+
+/// The labels of a token recipe made of `parts`, each with the numbers of
+/// mana, activated, triggered and static abilities it gave.
+pub(crate) fn token_labels(parts: &[(TokenText<'_>, [usize; 4])]) -> Option<SourceLabels> {
+    TOKEN_QUOTES.with(|quotes| clauses::token_labels(quotes.borrow().as_ref(), parts))
 }
 
 /// The block's resolving quoted grants while it lowers; dropped with it.

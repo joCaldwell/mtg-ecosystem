@@ -82,7 +82,7 @@ pub use controller_library::matches_fixed_amount;
 pub use definition::Definition;
 pub(crate) use instruction::is_grant_step;
 pub use instruction::{Instruction, StaticAbility, StepAbility, grant_step_abilities, step_grants};
-pub(crate) use keywords::repeated_keyword;
+pub(crate) use keywords::keywords_fit;
 pub use keywords::{Keyword, KeywordAbility, KeywordFacts, KeywordHolder, KeywordList};
 pub use kir::StaticEffect;
 pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};

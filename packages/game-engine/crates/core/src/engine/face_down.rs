@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 // CR 701.58a, 702.168b: the ward is copiable (CR 708.2).
 static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
+    keywords: vec![KeywordAbility::Ward.into()],
     triggered: vec![mtg_contracts::TriggeredAbility::ward(
         mtg_contracts::kir::ResolutionCost::mana(ManaCost {
             generic: 2.into(),

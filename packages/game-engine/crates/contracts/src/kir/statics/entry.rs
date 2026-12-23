@@ -254,7 +254,7 @@ pub(super) fn validate_entry(
                         GrantedAbility::Keywords(_) => return invalid("enter-as-copy:static"),
                         GrantedAbility::Activated(a)
                             if granted_activated_supported(&Scope::Source, a) => {}
-                        GrantedAbility::Triggered(a) if granted_triggered_supported(None, a) => {}
+                        GrantedAbility::Triggered(a) if granted_triggered_supported(a) => {}
                         _ => return invalid("enter-as-copy:ability"),
                     },
                     change if change.valid_change() => {}

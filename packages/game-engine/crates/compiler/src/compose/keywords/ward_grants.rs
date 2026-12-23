@@ -31,8 +31,9 @@ pub(super) fn ward(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 /// (CR 113.10): the printed card's own kinds, or what a static's scope
 /// says of every recipient. A recipient on the battlefield is a permanent,
 /// so "this permanent" holds of it (CR 110.1); "this creature" holds only
-/// when the scope also names creatures alone. A scope over spells or cards
-/// off the battlefield names no permanent.
+/// when the scope also names creatures or creature types alone, and of a
+/// Vehicle (CR 301.7). A scope over spells or cards off the battlefield
+/// names no permanent.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Holder {
     pub creature: bool,
@@ -42,7 +43,8 @@ pub(crate) struct Holder {
 impl Holder {
     pub(in crate::compose) fn of(card: &Card<'_>) -> Self {
         Self {
-            creature: card.has_type(CardKind::Creature),
+            creature: card.has_type(CardKind::Creature)
+                || card.subtypes.iter().any(|s| s == "Vehicle"),
             permanent: !matches!(card.kind, CardKind::Instant | CardKind::Sorcery),
         }
     }
@@ -54,7 +56,7 @@ impl Holder {
             kir::Scope::Matching { zone, .. } => {
                 let permanent = zone.is_battlefield();
                 Self {
-                    creature: permanent && scope.filter().is_some_and(|f| f.only_creatures()),
+                    creature: permanent && scope.filter().is_some_and(|f| f.names_creatures()),
                     permanent,
                 }
             }
