@@ -13,43 +13,6 @@ impl RulesTxn {
     pub(crate) fn validate_state(&self) -> Result<(), RuleError> {
         validate_state(self)
     }
-
-    /// Whether the incarnation `id` can have entered its zone with the face
-    /// its id records. The object, transformed-object and ability-source
-    /// checks all read this one answer; what only a live object can show
-    /// (its zone, face-down exile, a permanent's kind) stays with them.
-    /// - Every card and token can enter front face up.
-    /// - CR 709.3, 712.8b, 716.3: a split card's chosen half, a modal
-    ///   double-faced card's back face and an Adventure are chosen as the
-    ///   card is cast or played.
-    /// - CR 702.102a: a split card with fuse cast fused (stack only).
-    /// - CR 702.146b, 712.8a: a transforming card cast transformed (its
-    ///   disturb cost) is a spell, then a permanent, with its back face up.
-    /// - CR 707.8a: a token copy of a double-faced permanent with its back
-    ///   face up enters with its back face up.
-    ///
-    /// No effect on main puts a card onto the battlefield transformed
-    /// (CR 712.11a): a move keeps the moved card's face except a land
-    /// played as its back face, a modal double-faced card's choice above.
-    #[inline]
-    pub(crate) fn entered_face_admitted(&self, id: ObjectId) -> Result<bool, String> {
-        entered_face_admitted(self, id)
-    }
-}
-
-fn entered_face_admitted(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
-    if id.face == CardFace::Front {
-        return Ok(true);
-    }
-    let root = txn.physical_definition(id.card)?;
-    if id.face == CardFace::Fused {
-        return Ok(root.fused.is_some());
-    }
-    Ok(matches!(
-        root.layout,
-        FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-    ) || root.transformed_cast().is_some()
-        || txn.token_face_admitted(id))
 }
 
 fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
@@ -131,7 +94,7 @@ pub(in crate::engine) fn validate_object_row(
         return Err("invalid battlefield entry turn".into());
     }
     if !object.id.face.is_front() {
-        if !txn.entered_face_admitted(object.id)? {
+        if !faces::arrived_admitted(txn, object.id, object.zone == Zone::Battlefield)? {
             return Err("snapshot has an impossible back face for its zone".into());
         }
         let card = txn.copiable_definition(object.id)?;
@@ -150,18 +113,7 @@ pub(in crate::engine) fn validate_object_row(
             return Err("snapshot has an impossible back face for its zone".into());
         }
     }
-    if object.transforms > 0
-        && (object.zone != Zone::Battlefield
-            || object.exiled_face_down.is_some()
-            || !txn.entered_face_admitted(object.id)?
-            || !physical.supports_permanent_face_change()
-            || physical.face(object.face()).is_none_or(|face| {
-                matches!(
-                    face.characteristics.kind,
-                    CardKind::Instant | CardKind::Sorcery
-                )
-            }))
-    {
+    if !faces::turns_admitted(txn, object)? {
         return Err("snapshot has an impossible transformed object".into());
     }
     if let Some(origin) = object.face_down {
@@ -420,6 +372,9 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("snapshot blessing holder is absent".into());
     }
+    if (s.rules.previous_turn_owner).is_some_and(|p| usize::from(p.0) >= s.rules.players.len()) {
+        return Err("snapshot previous turn owner is absent".into());
+    }
     if s.rules.monarch.is_some_and(|player| {
         s.rules
             .players
@@ -443,7 +398,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         } else if definition.transforms() {
             // CR 113.7a, 400.7: the source is the incarnation that existed
             // when the ability was created, with the face it entered with.
-            !txn.entered_face_admitted(entry.source_id()?)?
+            !faces::arrived_admitted(txn, entry.source_id()?, true)?
                 || txn
                     .current(entry.source_id()?)
                     .is_ok_and(|live| live.transforms < entry.source_transforms)

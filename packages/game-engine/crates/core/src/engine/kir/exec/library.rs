@@ -6,6 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use crate::engine::battlefield_entry::EntryChoice;
+use crate::engine::faces::EnteringFace;
 use mtg_contracts::kir::{CounterKind, SearchGroup, SearchSpec, SelectionZone};
 mod search_group;
 
@@ -114,11 +115,6 @@ impl RulesTxn {
         selection_zone(from, player)
     }
 
-    #[inline]
-    pub(in crate::engine) fn may_enter_battlefield(&self, card: CardId) -> Result<bool, String> {
-        may_enter_battlefield(self, card)
-    }
-
     /// CR 303.4f: the objects a found Aura could enchant as it enters: on
     /// the battlefield already, allowed by its enchant restriction under the
     /// controller it enters under (the `foreign` one, else its owner, CR
@@ -138,8 +134,8 @@ impl RulesTxn {
     /// host that has since left with its departed owner. The host was a
     /// legal one when chosen: the answer was accepted only from
     /// `entry_hosts`, and restore replays that answer. So this reads no face
-    /// of the host, only that the Aura's own front face (the face it enters
-    /// with, CR 712.6a) enchants a permanent.
+    /// of the host, only that the face the Aura enters with enchants a
+    /// permanent.
     #[inline]
     fn departed_host_admissible(&self, aura: ObjectId) -> Result<bool, String> {
         departed_host_admissible(self, aura)
@@ -153,8 +149,9 @@ impl RulesTxn {
         found: &[ObjectId],
         hosts: &[(ObjectId, AttachmentHost)],
         foreign: Option<PlayerId>,
+        entering: EnteringFace,
     ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
-        search_entrants(self, found, hosts, foreign)
+        search_entrants(self, found, hosts, foreign, entering)
     }
 
     /// The next entry question of a battlefield search: first each found
@@ -166,6 +163,7 @@ impl RulesTxn {
     /// 701.20a). `hosts`, `paid` and `revealed` must be exactly the answers
     /// given so far, in that order; `foreign` is the controller the cards
     /// enter under when it is not their owner.
+    #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(in crate::engine) fn next_entry_question(
         &self,
@@ -175,8 +173,11 @@ impl RulesTxn {
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
         foreign: Option<PlayerId>,
+        entering: EnteringFace,
     ) -> Result<Option<EntryQuestion>, String> {
-        next_entry_question(self, player, found, hosts, paid, revealed, foreign)
+        next_entry_question(
+            self, player, found, hosts, paid, revealed, foreign, entering,
+        )
     }
 
     /// The saved answers of a battlefield search are, structurally, its own
@@ -211,7 +212,7 @@ impl RulesTxn {
         cause: BatchCause,
         payer: Option<PlayerId>,
         entering: &[(ObjectId, Option<AttachmentHost>)],
-        entry: (bool, Option<EntryAttack>),
+        entry: (bool, Option<EntryAttack>, EnteringFace),
         counters: &[(CounterKind, Quantity)],
         foreign: Option<PlayerId>,
         paid: &[(ObjectId, bool)],
@@ -417,20 +418,25 @@ fn selection_zone(from: SelectionZone, player: PlayerId) -> Zone {
         SelectionZone::Graveyard => Zone::Graveyard { owner: player },
     }
 }
-fn may_enter_battlefield(txn: &RulesTxn, card: CardId) -> Result<bool, String> {
-    let kind = txn.card_definition(card)?.characteristics.kind;
-    Ok(!matches!(kind, CardKind::Instant | CardKind::Sorcery))
-}
 fn entry_hosts(
     txn: &RulesTxn,
     aura: ObjectId,
     foreign: Option<PlayerId>,
 ) -> Result<Option<Vec<AttachmentHost>>, String> {
-    let characteristics = txn.structural_characteristics(aura)?;
+    // CR 712.11a: a card that enters with its other face is read as it.
+    let other = txn.state.rules.objects.get(&aura.card);
+    let other = other.is_some_and(|live| live.id.face != aura.face);
+    let characteristics = match other {
+        true => std::borrow::Cow::Borrowed(&txn.proposal_definition(aura, false)?.characteristics),
+        false => txn.structural_characteristics(aura)?,
+    };
     if !characteristics.has_supported_aura_subtypes() {
         return Ok(None);
     }
-    let definition = txn.copiable_definition(aura)?;
+    let definition = match other {
+        true => txn.proposal_definition(aura, false)?,
+        false => txn.copiable_definition(aura)?,
+    };
     if RulesTxn::aura_enchants_player(definition) {
         let mut hosts = vec![];
         for player in txn.live_players() {
@@ -462,6 +468,8 @@ fn entry_hosts(
 fn departed_host_admissible(txn: &RulesTxn, aura: ObjectId) -> Result<bool, String> {
     Ok(txn
         .card_definition(aura.card)?
+        .face(aura.face)
+        .ok_or("card has no selected face")?
         .spell
         .as_ref()
         .and_then(|spell| spell.targets.first())
@@ -477,13 +485,14 @@ fn search_entrants(
     found: &[ObjectId],
     hosts: &[(ObjectId, AttachmentHost)],
     foreign: Option<PlayerId>,
+    entering: EnteringFace,
 ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
     let mut entrants = vec![];
     for object in found {
-        if !txn.may_enter_battlefield(object.card)? {
+        let Some(entrant) = faces::entrant(txn, *object, entering)? else {
             continue;
-        }
-        match txn.entry_hosts(*object, foreign)? {
+        };
+        match txn.entry_hosts(entrant, foreign)? {
             None => entrants.push((*object, None)),
             // CR 303.4g: a chosen host that has since left (its
             // controller conceded) leaves the Aura in its original zone.
@@ -498,6 +507,7 @@ fn search_entrants(
     }
     Ok(entrants)
 }
+#[allow(clippy::too_many_arguments)]
 fn next_entry_question(
     txn: &RulesTxn,
     player: PlayerId,
@@ -506,13 +516,17 @@ fn next_entry_question(
     paid: &[(ObjectId, bool)],
     revealed: &[(ObjectId, Option<ObjectId>)],
     foreign: Option<PlayerId>,
+    entering: EnteringFace,
 ) -> Result<Option<EntryQuestion>, String> {
+    let entrant = |object: ObjectId| {
+        faces::entrant(txn, object, entering)?.ok_or_else(|| "entrant has no face".to_owned())
+    };
     let mut attached = hosts.iter().peekable();
     for object in found {
-        if !txn.may_enter_battlefield(object.card)? {
+        let Some(aura) = faces::entrant(txn, *object, entering)? else {
             continue;
-        }
-        let Some(legal) = txn.entry_hosts(*object, foreign)? else {
+        };
+        let Some(legal) = txn.entry_hosts(aura, foreign)? else {
             continue;
         };
         // An answered Aura stays answered, even if its host has left
@@ -523,7 +537,7 @@ fn next_entry_question(
             let chosen = match *host {
                 AttachmentHost::Player { player } => {
                     txn.state.rules.original_seating.contains(&player)
-                        && RulesTxn::aura_enchants_player(txn.copiable_definition(*object)?)
+                        && RulesTxn::aura_enchants_player(txn.proposal_definition(aura, false)?)
                 }
                 AttachmentHost::Object(id) => match txn.state.rules.objects.get(&id.card) {
                     Some(current) => current.id == id && legal.contains(host),
@@ -533,7 +547,7 @@ fn next_entry_question(
                             .cards
                             .get(&id.card)
                             .is_some_and(|card| !txn.is_live(card.owner))
-                            && txn.departed_host_admissible(*object)?
+                            && txn.departed_host_admissible(aura)?
                     }
                 },
             };
@@ -563,8 +577,8 @@ fn next_entry_question(
     }
     let mut committed = Quantity::zero();
     let mut answered = paid.iter();
-    for (object, _) in txn.search_entrants(found, hosts, foreign)? {
-        let Some(amount) = txn.entry_life_cost(object)? else {
+    for (object, _) in txn.search_entrants(found, hosts, foreign, entering)? {
+        let Some(amount) = txn.entry_life_cost(entrant(object)?)? else {
             continue;
         };
         let mut total = committed.clone();
@@ -589,8 +603,8 @@ fn next_entry_question(
         return Err("search entry payment without an entrant".into());
     }
     let mut answered = revealed.iter();
-    for (object, _) in txn.search_entrants(found, hosts, foreign)? {
-        let Some(EntryChoice::Reveal(filter)) = txn.entry_choice(object)? else {
+    for (object, _) in txn.search_entrants(found, hosts, foreign, entering)? {
+        let Some(EntryChoice::Reveal(filter)) = txn.entry_choice(entrant(object)?)? else {
             continue;
         };
         // Asked even with no matching card, so the hidden hand stays
@@ -753,7 +767,7 @@ fn commit_entry_group(
     cause: BatchCause,
     payer: Option<PlayerId>,
     entering: &[(ObjectId, Option<AttachmentHost>)],
-    (tapped, attacking): (bool, Option<EntryAttack>),
+    (tapped, attacking, face): (bool, Option<EntryAttack>, EnteringFace),
     counters: &[(CounterKind, Quantity)],
     foreign: Option<PlayerId>,
     paid: &[(ObjectId, bool)],
@@ -790,7 +804,10 @@ fn commit_entry_group(
             }
             controller = Some(owner);
         }
-        let choice = txn.entry_choice(*object)?;
+        let choice = match faces::entrant(txn, *object, face)? {
+            Some(entrant) => txn.entry_choice(entrant)?,
+            None => return Err("card can't enter with that face".into()),
+        };
         let accepted = match &choice {
             Some(EntryChoice::Life(amount)) => {
                 let pays = paid.iter().any(|(o, yes)| o == object && *yes);
@@ -831,6 +848,7 @@ fn commit_entry_group(
             || host.is_some()
             || !counters.is_empty()
             || attacking.is_some()
+            || face != EnteringFace::Front
         {
             overrides.push((
                 *object,
@@ -841,7 +859,7 @@ fn commit_entry_group(
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
                     counters,
                     attacking,
-                    face_down: None,
+                    face,
                     exiled_face_down: None,
                 },
             ));

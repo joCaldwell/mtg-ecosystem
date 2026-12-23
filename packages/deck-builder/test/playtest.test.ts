@@ -123,16 +123,17 @@ test("proliferate follows CR 701.34a: each chosen permanent and player gets one 
 
 test("a rules game's board is taken as one undo step, with the tokens it made; one that does not hold together changes nothing", () => {
   const t = table([], 1), before = structuredClone(t.view.session.frame), id = `playtest:token:${"0".repeat(36)}`;
-  const { step: _, day_night: _d, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(before);
+  const { step: _, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(before);
   const [card] = frame.zones.hand, golem = { ...frame.objects[card!]!, id: "golem", oracle_id: id, token: true, controller: 1, control: [1] };
   const made = [{ oracle_id: id, name: "Golem", type_line: "Token Artifact Creature — Golem", faces: [], made: { colors: [], keywords: [], makers: [] } }];
   frame.objects.golem = golem;
   frame.turn = 7;
+  frame.day_night = "night";
   assert.throws(() => t.act({ type: "board", frame, made }), ServiceError, "a card in no zone");
   assert.deepEqual(getPlaytest(t.db, OWNER, t.deck)!.session.frame, before);
   frame.zones.battlefield.push("golem");
   const { session } = t.act({ type: "board", frame, made });
-  assert.deepEqual([session.frame.turn, session.frame.objects.golem!.row, session.cards[id]!.name], [7, "creatures", "Golem"]);
+  assert.deepEqual([session.frame.turn, session.frame.day_night, session.frame.objects.golem!.row, session.cards[id]!.name], [7, "night", "creatures", "Golem"]);
   const [a, b] = frame.zones.hand, linked = structuredClone(frame);
   linked.zones.hand = linked.zones.hand.filter((held) => held !== a && held !== b);
   linked.zones.exile.push(a!, b!);
@@ -160,7 +161,7 @@ test("a planeswalker enters with its printed loyalty once, as does a creature tu
   enter();
   t.act({ type: "counter", ids: [id], name: "loyalty", delta: -2 });
   t.act({ type: "token", copy_id: id });
-  const { step: _, day_night: _d, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(f()), ring = frame.zones.hand.find((card) => frame.objects[card]!.oracle_id !== "id-teferi")!;
+  const { step: _, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(f()), ring = frame.zones.hand.find((card) => frame.objects[card]!.oracle_id !== "id-teferi")!;
   frame.zones.hand = frame.zones.hand.filter((card) => card !== ring);
   frame.zones.battlefield.push(ring);
   Object.assign(frame.objects[ring]!, { copied: "id-teferi", tapped: true, controller: 1, control: [1] });

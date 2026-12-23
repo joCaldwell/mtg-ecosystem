@@ -70,6 +70,7 @@ pub(crate) fn is_evaluated(step: &ast::Effect) -> bool {
             | ast::Effect::MoveZone(_)
             | ast::Effect::SetPt(_)
             | ast::Effect::CreateToken(_)
+            | ast::Effect::Incubate(_)
     )
 }
 

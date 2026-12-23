@@ -151,6 +151,7 @@ pub(in crate::compose) fn token_equipment(
                 }],
                 tapped: false,
                 attacking: None,
+                counters: vec![],
             }),
             crate::rules::attach_to_result(kir::Ref::Source, host, 0),
         ]),
@@ -332,6 +333,7 @@ fn fabricate(n: u32, block: u32) -> Result<TriggeredAbility, Failure> {
         }],
         tapped: false,
         attacking: None,
+        counters: vec![],
     });
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(kernel(

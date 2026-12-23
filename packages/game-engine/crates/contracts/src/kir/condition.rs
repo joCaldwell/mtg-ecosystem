@@ -326,6 +326,15 @@ impl Checker<'_> {
                     ),
                 "current_phase",
             ),
+            // The game always answers it; an entry and a duration read it
+            // from no printing.
+            Cond::DayNight { .. } => require(
+                !matches!(
+                    self.site,
+                    CondSite::Entry | CondSite::Duration { .. } | CondSite::SpellAnnouncement
+                ),
+                "day_night",
+            ),
             Cond::Measured {
                 measure,
                 cmp,

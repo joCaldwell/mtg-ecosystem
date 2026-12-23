@@ -261,7 +261,7 @@ pub(super) fn discard_replacement(
                         tapped: false,
                         counters,
                         attacking: None,
-                        face_down: None,
+                        face: kir::EntryFace::Front,
                     },
                     reveal: false,
                 },

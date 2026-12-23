@@ -318,6 +318,7 @@ fn lower_conditional(
             StaticEffect::EntersDesignated { .. } => {
                 return Err(gap("enters-prepared:conditional"));
             }
+            StaticEffect::DayOnEntry {} => return Err(gap("day_night:conditional")),
             // CR 604.3a(5): a conditional value is not a CDA.
             StaticEffect::DefinePowerToughness { .. } => {
                 return Err(gap("cda-pt:conditional"));
@@ -355,6 +356,9 @@ pub(crate) fn lower_static(
                     Battlefield
                 };
                 rule(zone, StaticRule::CantBeCountered { affects }, condition)
+            } else if *x.action == ast::CantAction::Transform {
+                let affects = scope(&x.what, false)?;
+                rule(Battlefield, StaticRule::CantTurnOver { affects }, condition)
             } else {
                 rule(
                     Battlefield,

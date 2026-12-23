@@ -246,6 +246,9 @@ impl Published {
             losing_players,
             cards,
             monarch,
+            day_night,
+            // Read by the untap step only.
+            previous_turn_owner: _,
             citys_blessing,
             original_seating,
             play_permission_uses,
@@ -269,6 +272,7 @@ impl Published {
             && Arc::ptr_eq(tokens, &was.tokens)
             && *emblems == was.emblems
             && *monarch == was.monarch
+            && *day_night == was.day_night
             && *citys_blessing == was.citys_blessing
             && *pending_triggers == was.pending_triggers
             && *departed_facts == was.departed_facts

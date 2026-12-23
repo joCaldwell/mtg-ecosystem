@@ -305,6 +305,8 @@ pub enum Capability {
     PlayerAttachmentsV1,
     LinkedZoneReturnV1,
     PlayerDesignationV1,
+    /// CR 702.145, 732: day and night.
+    DayNightV1,
     /// CR 701.57a, 702.85a: exile library cards one at a time until an
     /// exiled card matches.
     LibraryExileUntilV1,
@@ -369,6 +371,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::ProtectionFromRed
         | KeywordAbility::ProtectionFromGreen => Capability::FixedColorProtectionV1,
         KeywordAbility::Ascend => Capability::PlayerDesignationV1,
+        KeywordAbility::Daybound | KeywordAbility::Nightbound => Capability::DayNightV1,
         KeywordAbility::Flash => Capability::FlashV1,
         KeywordAbility::Defender => Capability::DefenderV1,
         KeywordAbility::Flying => Capability::FlyingV1,

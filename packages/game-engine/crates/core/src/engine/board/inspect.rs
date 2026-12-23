@@ -450,7 +450,7 @@ pub(super) fn allowed(shown: &[Shown<'_>], level: Option<u8>) -> Allowed {
     }
 }
 
-fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
+pub(super) fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
     let programs = face.face_programs().into_iter();
     programs
         .flat_map(|program| &program.instructions)
@@ -586,9 +586,7 @@ fn exiled_facts(
 fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> Shown<'a> {
     let at = &At::Card(part.handle.clone());
     let back = card.back_face.as_deref().filter(|_| {
-        part.back_face
-            && part.face_down.is_none()
-            && (enters_back_up(card) || card.supports_permanent_face_change())
+        part.back_face && part.face_down.is_none() && (enters_back_up(card) || card.transforms())
     });
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
     let down_allowed = match part.face_down {

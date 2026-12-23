@@ -252,6 +252,8 @@ impl Change {
                             | KeywordAbility::Indestructible
                             | KeywordAbility::Shroud => true,
                             KeywordAbility::Flash
+                            | KeywordAbility::Daybound
+                            | KeywordAbility::Nightbound
                             | KeywordAbility::ProtectionFromEverything
                             | KeywordAbility::Flanking => false,
                             _ => creatures,

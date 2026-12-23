@@ -25,6 +25,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn.round = (board.turn - 1) / 4 + 1;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
+    rules.day_night = board.day_night;
     load_tokens(txn, loaded)?;
     // An attachment names its host by the face that host entered with.
     let mut prepare_spells = vec![];

@@ -217,7 +217,7 @@ impl Walk<'_, '_> {
                         } if *set == revealed(*chosen)
                             && matches!(step.as_ref(), Node::Do(Verb::Move {
                                 what: SetExpr::One { object: Ref::BoundVar { id } },
-                                to: Destination::Battlefield { controller, tapped: false, counters, face_down: Some(FaceDownEntry { listing: None, ward: false }), attacking: None },
+                                to: Destination::Battlefield { controller, tapped: false, counters, face: EntryFace::FaceDown(FaceDownEntry { listing: None, ward: false }), attacking: None },
                             }) if id == member && *controller == player && counters.is_empty()) =>
                         {
                             Some(*member)

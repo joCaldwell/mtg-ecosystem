@@ -45,6 +45,7 @@ mod evasion;
 mod evasion_rules;
 mod extra_turns;
 mod face_down;
+mod faces;
 mod filter_terms;
 mod granted_activated;
 mod granted_cast_keywords;
@@ -196,10 +197,9 @@ fn pair_faces(
 
     let mut source: Value = serde_json::from_str(&front.provenance.source_json).unwrap();
     let back_source: Value = serde_json::from_str(&back.provenance.source_json).unwrap();
-    let printed_back = if back_source["card_faces"].is_array() {
-        back_source["card_faces"][1].clone()
-    } else {
-        back_source
+    let printed = |source: &Value, face: usize| match source["card_faces"].get(face) {
+        Some(printed) => printed.clone(),
+        None => source.clone(),
     };
     let identity: std::collections::BTreeSet<_> = front
         .characteristics
@@ -209,7 +209,7 @@ fn pair_faces(
         .copied()
         .collect();
     let identity: Vec<_> = identity.into_iter().collect();
-    source["card_faces"] = json!([source.clone(), printed_back]);
+    source["card_faces"] = json!([printed(&source, 0), printed(&back_source, 1)]);
     source["layout"] = json!(match layout {
         FaceLayout::ModalDoubleFaced => "modal_dfc",
         FaceLayout::Transforming => "transform",

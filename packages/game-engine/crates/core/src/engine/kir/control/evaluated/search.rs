@@ -8,7 +8,7 @@
 use super::*;
 use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals, SearchBounds};
 use crate::engine::replacement::ReplacementChoice;
-use mtg_contracts::kir::{SearchSpec, SelectionZone};
+use mtg_contracts::kir::{EntryFace, SearchSpec, SelectionZone};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -778,7 +778,8 @@ fn entry_cards<'a>(destination: &Destination, found: &'a [ObjectId]) -> &'a [Obj
         Destination::OneTappedRestOwnerHand => &found[..found.len().min(1)],
         // CR 701.40a, g: a face-down entry reads no front face.
         Destination::Battlefield {
-            face_down: Some(_), ..
+            face: EntryFace::FaceDown(_),
+            ..
         } => &[],
         _ => found,
     }
@@ -849,7 +850,7 @@ fn settle_found_cards(
         &[]
     };
     let face_down = match destination {
-        Destination::Battlefield { face_down, .. } => face_down.as_ref(),
+        Destination::Battlefield { face, .. } => face.face_down(),
         _ => None,
     };
     let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield && face_down.is_none() {
@@ -857,6 +858,7 @@ fn settle_found_cards(
             RulesTxn::entry_cards(destination, found),
             &answers.hosts,
             None,
+            faces::EnteringFace::Front,
         )?
     } else {
         found.iter().map(|o| (*o, None)).collect()
@@ -887,7 +889,7 @@ fn settle_found_cards(
             cause,
             Some(player),
             &entering,
-            (tapped, attacking),
+            (tapped, attacking, faces::EnteringFace::Front),
             &[],
             None,
             &answers.paid,
@@ -1009,7 +1011,7 @@ fn settle_group(
         Destination::Battlefield {
             tapped,
             attacking: None,
-            face_down: None,
+            face: EntryFace::Front,
             counters,
             ..
         } if counters.is_empty() => *tapped,
@@ -1023,7 +1025,12 @@ fn settle_group(
             .iter()
             .find(|(answered, _)| answered == owner)
             .map_or(&none, |(_, answers)| answers);
-        entering.extend(txn.search_entrants(cards, &answers.hosts, None)?);
+        entering.extend(txn.search_entrants(
+            cards,
+            &answers.hosts,
+            None,
+            faces::EnteringFace::Front,
+        )?);
         found.extend_from_slice(cards);
         paid.extend_from_slice(&answers.paid);
         revealed.extend_from_slice(&answers.revealed);
@@ -1044,7 +1051,7 @@ fn settle_group(
         cause,
         None,
         &entering,
-        (tapped, None),
+        (tapped, None, faces::EnteringFace::Front),
         &[],
         None,
         &paid,
@@ -1076,6 +1083,7 @@ fn search_entry_question(
         &answers.paid,
         &answers.revealed,
         None,
+        faces::EnteringFace::Front,
     )
 }
 #[allow(clippy::too_many_arguments)]

@@ -19,10 +19,10 @@ pub(crate) fn shell(
     // CR 712.6d, 202.3b: a transforming card's back face has no mana cost;
     // its mana value is set from the front face's once both are lowered.
     let transformed_back = card.layout == FaceLayout::Transforming && part == 1;
-    if transformed_back != source.mana_cost.is_empty() && card.layout == FaceLayout::Transforming {
+    if transformed_back && !source.mana_cost.is_empty() {
         return Err(unsupported(
             "source.mana_cost",
-            "transforming card requires a front mana cost and a back face without one",
+            "transforming card requires a back face without a mana cost",
         ));
     }
     // CR 118.6: an absent mana cost is not {0}.

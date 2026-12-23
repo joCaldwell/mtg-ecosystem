@@ -58,6 +58,9 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
     if txn.step_first_batch == Some(txn.state.rules.next_batch_id) {
         txn.grant_ascend()?;
     }
+    if day_night::follow(txn)? {
+        txn.stabilize()?;
+    }
     txn.schedule_linked_return();
     // An invocation that left the stack stays owned only while the
     // installed frame still resumes it (CR 608.2m).

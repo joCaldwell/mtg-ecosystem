@@ -10,23 +10,14 @@ pub(super) fn move_draft(
     (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
     modifiers: &battlefield_entry::EntryModifiers,
 ) -> Result<Object, String> {
-    // CR 712.6a,e, 712.8–11: use the chosen face on cast or land play,
-    // retain it on spell resolution, and otherwise use the front. CR 709.5:
-    // a Room permanent is its whole card, whichever half was cast.
-    let face = match destination {
-        Zone::Battlefield if prior.physical_definition(previous.id.card)?.room.is_some() => {
-            CardFace::Front
-        }
-        Zone::Battlefield if previous.zone == Zone::Stack => previous.id.face,
-        Zone::Battlefield | Zone::Stack => intended.map_or(CardFace::Front, |(_, face)| face),
-        _ => CardFace::Front,
-    };
+    let chosen = intended.map(|(_, face)| face);
+    let face = faces::arriving(prior, previous, destination, chosen, modifiers.face)?;
     // CR 702.37c, 708.3–4, 708.9: only a face-down cast, a face-down
     // permanent spell resolving or an explicit face-down entry enters face down.
     let face_down = match destination {
         Zone::Stack => FaceDown::cast(prior, previous.id.card, face_down_cast)?,
         Zone::Battlefield if previous.zone == Zone::Stack => previous.face_down,
-        Zone::Battlefield => modifiers.face_down,
+        Zone::Battlefield => modifiers.face.down(),
         _ => None,
     };
     // CR 400.7: both preview and commit use the same successor incarnation.

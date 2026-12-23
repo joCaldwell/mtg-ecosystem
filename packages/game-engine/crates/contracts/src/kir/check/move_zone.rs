@@ -164,6 +164,15 @@ impl Walk<'_, '_> {
     /// down. Several would arrive in an order read from their hidden faces
     /// (CR 708.5), so only one may.
     pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
+        if matches!(
+            search.to,
+            Destination::Battlefield {
+                face: EntryFace::Transformed,
+                ..
+            }
+        ) {
+            return unaudited("transformed search entry");
+        }
         let one = search.maximum.as_fixed().and_then(Quantity::to_u32) == Some(1);
         self.move_destination(&search.to, false, one && search.from == SelectionZone::Hand)
     }
@@ -180,12 +189,12 @@ impl Walk<'_, '_> {
                 tapped,
                 counters,
                 attacking,
-                face_down,
+                face,
             } => {
                 // CR 708.2a: only a successor move supplies a listing.
                 // Manifest's audited member, or a card chosen from a hand,
                 // uses the default (CR 701.40a).
-                if let Some(entry) = face_down {
+                if let Some(entry) = face.face_down() {
                     if *tapped || !counters.is_empty() || attacking.is_some() {
                         return unaudited("face-down entry modifiers");
                     }
@@ -305,7 +314,7 @@ impl Walk<'_, '_> {
         // CR 701.40a: a member with no listing must belong to the
         // manifesting player's audited prefix.
         if let Destination::Battlefield {
-            face_down: Some(FaceDownEntry { listing: None, .. }),
+            face: EntryFace::FaceDown(FaceDownEntry { listing: None, .. }),
             controller,
             ..
         } = to
@@ -586,7 +595,7 @@ impl Walk<'_, '_> {
             (
                 SetExpr::Captured {},
                 Destination::Battlefield {
-                    face_down: None,
+                    face: EntryFace::Front | EntryFace::Transformed,
                     controller,
                     tapped: false,
                     counters,
@@ -744,7 +753,7 @@ impl Walk<'_, '_> {
                 || matches!(
                     controller,
                     PlayerExpr::OwnerOf {
-                        object: Ref::Target { .. }
+                        object: Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }
                     }
                 ) =>
             {

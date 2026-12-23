@@ -18,6 +18,14 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
                 | CardKind::Planeswalker
         );
     }
+    // CR 702.145a, d, g: the two halves of one double-faced card, each
+    // written for any permanent.
+    if matches!(k, K::Daybound | K::Nightbound) {
+        return !matches!(
+            d.characteristics.kind,
+            CardKind::Instant | CardKind::Sorcery
+        );
+    }
     // CR 702.80c, 702.90e: either keyword works in any zone, including on
     // an instant or another noncreature object that can deal damage.
     if matches!(k, K::Wither | K::Infect) {

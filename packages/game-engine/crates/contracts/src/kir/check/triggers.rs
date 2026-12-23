@@ -269,7 +269,7 @@ impl Walk<'_, '_> {
                 what: SetExpr::Captured {},
                 to:
                     Destination::Battlefield {
-                        face_down: None,
+                        face: EntryFace::Front | EntryFace::Transformed,
                         controller,
                         tapped: false,
                         counters,
@@ -434,6 +434,12 @@ impl Walk<'_, '_> {
                                 object: Ref::Source,
                             },
                         ..
+                    }
+                    | Verb::ChangeFace {
+                        what:
+                            SetExpr::One {
+                                object: Ref::Source,
+                            },
                     },
                 ),
             ) => self.resolution_trigger_child(program, child, Captured::Nothing)?,

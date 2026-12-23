@@ -180,9 +180,7 @@ fn status_witness(
         return Ok(None);
     }
     let watches = |pattern: &EventPattern| matches!(pattern, EventPattern::BecomesStatus { status: expected, .. } if *expected == status);
-    // CR 708.8: any permanent can watch another turn face up; every other
-    // status is watched by its subject alone.
-    let watched = if status == kir::ObjectStatus::FaceUp {
+    let watched = if status.watched_by_others() {
         current.face_down.is_none() && observed(txn, watches)?
     } else {
         observes(txn, object, watches)?
@@ -510,11 +508,20 @@ fn collect_triggers(
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?,
-            ProposedEvent::ChangeFace {
-                object,
-                change: mtg_contracts::kir::FaceChange::RevealFront,
-            } => txn
-                .status_witness(mtg_contracts::kir::ObjectStatus::FaceUp, *object)?
+            // CR 732.1a: from neither, night didn't become day.
+            ProposedEvent::SetDayNight { to } => (before.state.rules.day_night)
+                .filter(|was| was != to)
+                .map(|_| TriggerEventWitness::DayNightChanged { to: *to })
+                .into_iter()
+                .collect(),
+            ProposedEvent::ChangeFace { object, change } => txn
+                .status_witness(
+                    match change {
+                        FaceChange::RevealFront => kir::ObjectStatus::FaceUp,
+                        FaceChange::OtherPrintedFace => kir::ObjectStatus::Transformed,
+                    },
+                    *object,
+                )?
                 .into_iter()
                 .collect(),
             // CR 702.140d: every component's ability triggers.
@@ -837,6 +844,7 @@ fn collect_triggers(
                 || matches!(
                     witness,
                     TriggerEventWitness::StepBegan { .. }
+                        | TriggerEventWitness::DayNightChanged { .. }
                         | TriggerEventWitness::CreatureAttacked { .. }
                         | TriggerEventWitness::AttackDeclared { .. }
                         | TriggerEventWitness::CardDrawn { .. }

@@ -330,7 +330,7 @@ export const frameSchema = z.object({
     tone: z.enum(["good", "bad", "neutral"]),
   })).min(1).max(1000).optional(),
 });
-export const boardSchema = frameSchema.pick({ objects: true, zones: true, life: true, player: true, opponents: true, turn: true, active: true, phase: true, lands_played: true, effects: true });
+export const boardSchema = frameSchema.pick({ objects: true, zones: true, life: true, player: true, opponents: true, turn: true, active: true, phase: true, day_night: true, lands_played: true, effects: true });
 export const sessionSchema = z.object({
   format: z.literal(1),
   id: z.string().uuid(),

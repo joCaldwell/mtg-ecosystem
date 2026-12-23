@@ -314,6 +314,7 @@ impl Facts<'_> {
             toughness: size(&token.toughness),
             abilities: PrintedAbilities::of_keywords(self.keywords.iter().copied().collect()),
             labels: None,
+            back: None,
         })
     }
 }

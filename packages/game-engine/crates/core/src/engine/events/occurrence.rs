@@ -365,12 +365,13 @@ fn apply_occurrence_leaf(
             spec,
             tapped,
             attacking,
+            counters,
         } => _txn.apply_token_creation(
             *controller,
             *source,
             *count,
             spec,
-            (*tapped, *attacking),
+            (*tapped, *attacking, counters),
             entry_state,
         )?,
         event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {
@@ -929,6 +930,10 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
+        ProposedEvent::SetDayNight { to } => {
+            _txn.rules_mut().day_night = Some(*to);
+            EventFacts::default()
+        }
         ProposedEvent::TurnTransition { advance } => turns::transition::apply(_txn, advance)?,
         ProposedEvent::Mutate {
             object,
@@ -938,7 +943,6 @@ fn apply_occurrence_leaf(
         // CR 701.27a, 708.8, 712.15: the same permanent changes face.
         // CR 613.7f-g,m: both operations refresh its keyword timestamp.
         ProposedEvent::ChangeFace { object, change } => {
-            use mtg_contracts::kir::FaceChange;
             let prior = _txn.current(*object)?;
             if !prior.present_on_battlefield() {
                 return Err("face change requires a present permanent".into());
@@ -946,24 +950,8 @@ fn apply_occurrence_leaf(
             let definition = _txn.physical_definition(object.card)?;
             let (turns, megamorph) = match change {
                 FaceChange::OtherPrintedFace => {
-                    let turns = prior
-                        .transforms
-                        .checked_add(1)
-                        .ok_or("face change count limit")?;
-                    if prior.face_down.is_some()
-                        || !definition.supports_permanent_face_change()
-                        || definition
-                            .face(state::face_after(object.face, turns))
-                            .is_none_or(|face| {
-                                matches!(
-                                    face.characteristics.kind,
-                                    CardKind::Instant | CardKind::Sorcery
-                                )
-                            })
-                    {
-                        return Err("invalid other printed face".into());
-                    }
-                    (turns, false)
+                    let turns = faces::turned(_txn, prior)?;
+                    (turns.ok_or("invalid other printed face")?, false)
                 }
                 // CR 702.37b, 701.40b: only a paid megamorph cost puts its
                 // counter; a manifested creature card can turn up for its
