@@ -158,7 +158,8 @@ export function exiledBy(f: Frame, choices: BoardChoices, id: string): string[] 
     !f.objects[card]!.face_down && !f.objects[card]!.on_adventure && !choices.adventure[card]);
 }
 /** What "No" to a running effect was said of: a card that shows the same may start
- * one later, so it holds for that turn and while the permanent stays. */
+ * one later, so it holds for that turn only. The newest permanent may leave and
+ * return with the same timestamp, and is not asked again that turn. */
 export const effectAsked = (f: Frame, id: string): string => JSON.stringify([f.turn, f.active, f.objects[id]!.timestamp ?? 0, shownBy(f, id)]);
 export const saidNoEffect = (f: Frame, { noEffect }: BoardChoices, id: string): boolean =>
   noEffect[id] !== undefined && f.zones.battlefield.includes(id) && noEffect[id] === effectAsked(f, id);
