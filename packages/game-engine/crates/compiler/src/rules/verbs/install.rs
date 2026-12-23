@@ -158,9 +158,13 @@ pub(super) fn prohibit(
     let until = match (e.duration.as_deref(), when) {
         // CR 611.2a: "[players] can't cast spells during that player's next
         // turn": one effect for each, waiting for a turn of their own.
-        (None, Some(ast::ProhibitionWindow::NextTurn(turn)))
-            if matches!(*turn.whose, ast::PlayerRef::ThatPlayer(_)) =>
-        {
+        (None, Some(ast::ProhibitionWindow::NextTurn(turn))) => {
+            let ast::GameProhibition::Variant0(ban) = &*e.prohibition else {
+                return Err(step("prohibit", "window:next-turn"));
+            };
+            if !players::names_each(cx, &ban.who, &turn.whose)? {
+                return Err(step("prohibit", "window:next-turn:player"));
+            }
             Until::DuringNextTurn
         }
         // The printed duration is the rule's window.

@@ -306,18 +306,8 @@ fn owners_regain(
     if until != Until::Indefinite {
         return Err(step("gain-control", "controller:each_player"));
     }
-    let path = crate::references::player_path(who)
-        .ok_or_else(|| operand("gain-control", "member_unplaced"))?;
-    // "They" must name the member: bind it only to read the owner.
-    {
-        let vars = cx.vars;
-        let member = vars.bind_named(&path);
-        let member = PlayerExpr::Is {
-            who: Ref::BoundVar { id: member.id() },
-        };
-        if pilot_player(cx, owned_by)? != member || pilot_player(cx, who)? != member {
-            return Err(step("gain-control", "owner_partition"));
-        }
+    if !players::names_each(cx, who, owned_by)? {
+        return Err(step("gain-control", "owner_partition"));
     }
     let filter = ast::ObjectFilter {
         owned_by: None,

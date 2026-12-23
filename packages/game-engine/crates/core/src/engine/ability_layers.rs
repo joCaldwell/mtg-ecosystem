@@ -699,7 +699,11 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
                         ..
                     } => s.land_type_setters = true,
                     Change::RemoveAllAbilities => s.ability_removers = true,
-                    Change::GrantAbility { .. } => s.grant_ability = true,
+                    Change::GrantAbility { ability } => {
+                        s.grant_ability = true;
+                        s.board_dependent_core_statics |=
+                            matches!(ability, GrantedAbility::Keywords(_));
+                    }
                     // CR 607.2a: read from the cards linked to the source.
                     Change::AbilitiesOf { .. } => {
                         s.grant_ability = true;

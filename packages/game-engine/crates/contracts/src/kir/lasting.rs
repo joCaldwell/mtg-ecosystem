@@ -1,6 +1,6 @@
 //! What a lasting effect changes and how long it lasts (CR 611, 613): one
-//! row per [`Change`] and one per [`Until`]. The checker, the engine as it
-//! creates an effect and restore all ask these rows.
+//! row per [`Change`], which the checker asks, and one per [`Until`], which
+//! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::statics::{
     borrowed_abilities_supported, entry_choice, held_trigger_supported, member_read,
@@ -377,12 +377,18 @@ impl Change {
                         _ => false,
                     })
             }
-            // CR 205.4b: apart from every card type and subtype.
-            Self::AddSupertype { supertype } => {
-                at(&[H::Source, H::Attached, H::Set, H::Captured])
-                    || at(&[H::FromEmblem]) && *supertype == Supertype::Legendary
+            // CR 205.4b: apart from every card type and subtype. Restore
+            // relies on no effect changing basic or removing legendary.
+            Self::AddSupertype { supertype } => match supertype {
+                Supertype::Legendary => {
+                    at(&[H::Source, H::Attached, H::Set, H::Captured, H::FromEmblem])
+                }
+                Supertype::Snow => at(&[H::Source, H::Attached, H::Set, H::Captured]),
+                Supertype::Basic => false,
+            },
+            Self::RemoveSupertype { supertype } => {
+                *supertype == Supertype::Snow && at(&[H::Attached, H::Set, H::Captured])
             }
-            Self::RemoveSupertype { .. } => at(&[H::Attached, H::Set, H::Captured]),
             // CR 205.1a-b, 205.3d: only a creature has creature types. The
             // resolver re-reads a scope after every other layer-4 effect
             // (CR 613.8), and an effect's own change never moves its scope.
@@ -531,11 +537,11 @@ pub enum Lasts<'a> {
 }
 
 /// Whether combat rules bind one named object, which "for as long as" can
-/// ask about, or a class of creatures.
+/// ask about, or a class of creatures, perhaps of one player.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CombatHold {
     Named,
-    Class,
+    Class { of_player: bool },
 }
 
 impl Until {
@@ -567,7 +573,9 @@ impl Until {
             // CR 611.2b: each bound names one permanent. The engine reads the
             // player whose turn it is from the class it saved.
             (Self::AsLongAs { .. }, Lasts::Combat(hold)) => *hold == CombatHold::Named,
-            (Self::DuringNextTurn, Lasts::Combat(hold)) => *hold == CombatHold::Class,
+            (Self::DuringNextTurn, Lasts::Combat(hold)) => {
+                *hold == CombatHold::Class { of_player: true }
+            }
             (_, Lasts::Combat(_)) => true,
             (Self::EndOfTurn, Lasts::Rule(rule)) => {
                 !matches!(rule, R::Activation(_) | R::UntapSkip { .. })

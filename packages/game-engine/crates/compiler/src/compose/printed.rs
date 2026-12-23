@@ -453,6 +453,17 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/rule/minimum"), PrintedClause::Unless));
             }
+            // CR 611.2a: a resolving "can't ... during that player's next
+            // turn" prints how long it lasts, not a condition.
+            if let ast::AbilityNode::Effect(ast::Effect::Prohibit(x)) = node
+                && let Some(ast::ProhibitionWindow::NextTurn(_)) =
+                    prohibition_window(&x.prohibition)
+            {
+                let window = format!("{path}/prohibition/when");
+                clauses.retain(|(at, clause)| {
+                    at != &window || !matches!(clause, PrintedClause::Condition)
+                });
+            }
             // CR 603.2d: "If [event] causes a triggered ability ... to
             // trigger" prints its cause as the static's "if".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node

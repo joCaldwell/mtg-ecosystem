@@ -27,7 +27,9 @@ impl<T, P, O> CombatScope<T, P, O> {
     pub fn hold(&self) -> CombatHold {
         match self {
             Self::Target { .. } => CombatHold::Named,
-            Self::Matching { .. } => CombatHold::Class,
+            Self::Matching { of, .. } => CombatHold::Class {
+                of_player: of.is_some(),
+            },
         }
     }
 

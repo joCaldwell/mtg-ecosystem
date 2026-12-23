@@ -104,6 +104,7 @@ fn stated_durations_and_chosen_changes() {
     const AQUITECTS_WILL: &str = record!("d02befcb-3e2c-4cfe-a913-9bb648e5bb2c");
     const VAMPIRE_HEXMAGE: &str = record!("fcb2a95b-cef0-4b29-8b2b-538f380aff2b");
     const TAUNT: &str = record!("24cf7fad-233b-49fd-b2a1-a29e3e30041c");
+    const SPHINXS_DECREE: &str = record!("7d615b37-8dc6-4142-bf9a-9815dd99025a");
     const TIME_WARP: &str = record!("dbd6a94b-62ff-4a10-9d52-bdd90b26e425");
     const BRIGHTLING: &str = record!("909ff4a8-8bdd-4478-bd43-ce5175a02d68");
     const RESILIENT_KHENRA: &str = record!("eb23f999-e7f9-4082-b322-5b00ba64b458");
@@ -135,6 +136,13 @@ fn stated_durations_and_chosen_changes() {
             "any; 0H Taunt; 1B Grizzly Bears; 2B Grizzly Bears; 0B Island; libs Forest*6",
             "play 0 t=p1 pay=3 check; concede 1; recover; to_turn 2; atk -; recover",
             "live 1=n; life 0=40",
+        ),
+        (
+            "each opponent's instants wait through that player's own next turn alone",
+            &[SPHINXS_DECREE],
+            "any; 0H Sphinx's Decree; 1H Lightning Bolt; 2H Lightning Bolt; 1B Mountain; 2B Mountain; 0B Plains*2; libs Forest*6",
+            "play 0 pay=5,6 check; pass; chk can_cast 1=y; to_turn 1; chk can_cast 1=n; pass; chk can_cast 2=y; to_turn 2; chk can_cast 2=n; pass 3",
+            "can_cast 1=y",
         ),
         (
             "Brightling's one ability offers either change",
