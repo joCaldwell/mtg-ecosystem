@@ -148,7 +148,7 @@ pub(in crate::engine) fn most_payments(
 /// CR 119.4, 601.2g-h: whether no mana ability could still let `player` pay
 /// this life.
 fn life_short(txn: &RulesTxn, player: PlayerId, life: &Quantity) -> Option<bool> {
-    Some(!txn.can_pay_life(player, life).ok()? && !chosen_cost::life_may_open(txn, player)?)
+    Some(!chosen_cost::life_in_reach(txn, player, life, true).ok()?)
 }
 
 /// CR 107.3a, 601.2f: the greatest X the mana could pay for, where X is in
@@ -340,7 +340,7 @@ fn cast_short(
 ) -> Option<bool> {
     let ways = proposals::propose(txn, player, action, proposals::Prices::All).ok()?;
     let cast = ways.0.clone();
-    if !casting::route_life_payable(txn, &cast).ok()? && !chosen_cost::life_may_open(txn, player)? {
+    if !casting::route_life_payable(txn, &cast, true).ok()? {
         return Some(true);
     }
     let source = cast.source();

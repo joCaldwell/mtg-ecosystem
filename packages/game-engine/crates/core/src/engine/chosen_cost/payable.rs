@@ -12,6 +12,8 @@ type EarlyPicks = (Vec<ObjectId>, Vec<JointRule>);
 pub(in crate::engine) struct SpellPayer {
     player: PlayerId,
     spell: ObjectId,
+    /// The cast proposed, until the spell is on the stack.
+    proposed: Option<casting::SpellAnnouncement>,
     owed: Vec<ChosenObjectCost>,
 }
 
@@ -30,7 +32,21 @@ impl SpellPayer {
         Self {
             player,
             spell,
+            proposed: None,
             owed,
+        }
+    }
+
+    /// The payer of a cast from where its card is.
+    pub(in crate::engine) fn proposed(
+        txn: &RulesTxn,
+        cast: &casting::SpellAnnouncement,
+        definition: &Definition,
+    ) -> Self {
+        let route = txn.route_terms(definition, cast.cast_from, cast.play_permission.as_ref());
+        Self {
+            proposed: Some(cast.clone()),
+            ..Self::new(cast.player, cast.original_object, definition, &route)
         }
     }
 
@@ -71,7 +87,9 @@ impl SpellPayer {
         hand: bool,
     ) -> Result<bool, String> {
         for amount in option.fixed_terms().iter().filter_map(CostTerm::life) {
-            if !txn.can_pay_life(self.player, amount)? {
+            if !life_in_reach(txn, self.player, amount, false)?
+                && !life_in_reach(txn, self.player, amount, self.asks_mana(txn, option)?)?
+            {
                 return Ok(false);
             }
         }
@@ -81,6 +99,29 @@ impl SpellPayer {
             })
         };
         Ok(option.terms.iter().all(placeable) && self.times(txn, option, hand)? != Some(0))
+    }
+
+    /// CR 118.5, 601.2g: whether a cast with `option` leaves mana to pay, and
+    /// so time for mana abilities. A resolving instruction's cast does not say
+    /// before it is on the stack.
+    fn asks_mana(&self, txn: &RulesTxn, option: &CastOption) -> Result<bool, String> {
+        if option.alternative() || option.mana.is_some() {
+            return Ok(option.mana.is_some());
+        }
+        let stack = &txn.state.rules.stack;
+        let total = if let Some(entry) =
+            (stack.iter()).find(|entry| entry.kind.is_spell() && entry.source == Some(self.spell))
+        {
+            txn.quote_declared(entry, |_| ())?.0
+        } else if let Some(cast) = &self.proposed {
+            let (source, from) = (cast.source(), cast.cast_from);
+            let (printed, none) = (&PlayCost::Printed, &cast::Declaration::default());
+            let permission = cast.play_permission.as_ref();
+            costs::price_cast(txn, source, self.player, from, permission, printed, none)?.1
+        } else {
+            return Ok(false);
+        };
+        Ok(total != zero_mana_cost())
     }
 
     /// CR 601.2b, 601.2h: how often the payer has the objects to pay

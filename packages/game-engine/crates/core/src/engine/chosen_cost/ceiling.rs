@@ -509,14 +509,30 @@ fn takes_any(
     Some(false)
 }
 
-/// CR 601.2g-h, 119.4, 119.8: whether a mana ability `player` has could let
-/// them pay life they can't pay now, by gaining some or by taking their own
-/// permanent that says they can't lose life.
-pub(in crate::engine) fn life_may_open(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
+/// CR 119.4, 601.2g-h: whether `player` can pay `amount` life, now or, in a
+/// payment that `asks_mana`, once their mana abilities have been used. Every
+/// offer, announcement and hint before the payment itself reads this.
+pub(in crate::engine) fn life_in_reach(
+    txn: &RulesTxn,
+    player: PlayerId,
+    amount: &Quantity,
+    asks_mana: bool,
+) -> Result<bool, String> {
+    Ok(txn.can_pay_life(player, amount)?
+        || asks_mana && life_ceiling(txn, player)?.is_none_or(|most| *amount <= most))
+}
+
+/// CR 119.4, 119.7-8, 601.2g-h: the most life `player` could pay after using
+/// the mana abilities they can activate, which can gain life or take their own
+/// permanent that says they can't lose any. `None` when nothing bounds it.
+pub(in crate::engine) fn life_ceiling(
+    txn: &RulesTxn,
+    player: PlayerId,
+) -> Result<Option<Quantity>, String> {
     let bans = effects::live_battlefield_rules(txn, None, |rule| {
         matches!(rule, StaticRule::PlayerRestriction(_))
-    });
-    let holders: Vec<&Object> = (bans.ok()?.into_iter())
+    })?;
+    let holders: Vec<&Object> = (bans.into_iter())
         .filter(|(source, rule)| {
             source.controller == player
                 && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
@@ -526,20 +542,41 @@ pub(in crate::engine) fn life_may_open(txn: &RulesTxn, player: PlayerId) -> Opti
         })
         .map(|(source, _)| source)
         .collect();
+    let mut banned = txn.player_restricted(player, PlayerAction::LoseLife)?;
+    let gains = !txn.player_restricted(player, PlayerAction::GainLife)?;
+    let mut most = Some(txn.state.rules.players[usize::from(player.0)].life.clone());
     for object in txn.state.rules.objects.values() {
         if !object.present_on_battlefield() || object.controller != player {
             continue;
         }
-        for (_, ability) in txn.current_mana_abilities(object.id).ok()? {
-            let gains = |rider: &Node| matches!(rider, Node::Do(Verb::GainLife { .. }));
-            if ability.riders.iter().any(gains)
-                || takes_any(txn, player, object.id, &ability.costs, &holders)?
+        for (slot, ability) in txn.current_mana_abilities(object.id)? {
+            let gained: Vec<_> = (ability.riders.iter())
+                .filter_map(|rider| match rider {
+                    Node::Do(Verb::GainLife { amount, .. }) if gains => Some(amount.as_fixed()),
+                    _ => None,
+                })
+                .collect();
+            let frees = banned
+                && takes_any(txn, player, object.id, &ability.costs, &holders).unwrap_or(true);
+            if gained.is_empty() && !frees
+                || (txn.validate_permanent_mana_costs(player, object.id, slot)).is_err()
             {
-                return Some(true);
+                continue;
+            }
+            banned &= !frees;
+            let once = ability.taps_source() || ability.costs.has_source_object_cost(Sacrifice);
+            for amount in gained {
+                most = match (most, amount) {
+                    (Some(mut most), Some(amount)) if once && !txn.life_gain_replaced()? => {
+                        most.add(amount);
+                        Some(most)
+                    }
+                    _ => None,
+                };
             }
         }
     }
-    Some(false)
+    Ok(if banned { Some(Quantity::zero()) } else { most })
 }
 
 /// CR 602.5b, 122.1: how often a payment could use an ability that neither
