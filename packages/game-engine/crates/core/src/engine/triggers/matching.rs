@@ -621,24 +621,29 @@ pub(super) fn attack_count<'a>(
     holds.then_some(matches)
 }
 
-pub(in crate::engine) fn beginning_step(step: BeginningStep) -> TurnStep {
-    match step {
+/// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
+/// main phase is the turn's second main phase, which an added main phase
+/// can be (CR 500.8).
+pub(in crate::engine) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
+    let begins = match step {
         BeginningStep::Upkeep => TurnStep::Upkeep,
         BeginningStep::Draw => TurnStep::Draw,
         BeginningStep::PrecombatMain => TurnStep::PrecombatMain,
         BeginningStep::End => TurnStep::End,
         BeginningStep::BeginningOfCombat => TurnStep::BeginningCombat,
         BeginningStep::EndOfCombat => TurnStep::EndCombat,
-        BeginningStep::PostcombatMain | BeginningStep::SecondMain => TurnStep::PostcombatMain,
-    }
-}
-
-/// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
-/// main phase is the turn's second main phase, which an added main phase
-/// can be (CR 500.8).
-pub(in crate::engine) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
-    beginning_step(step) == turn.step
-        && (step != BeginningStep::SecondMain || turn.schedule.main_phases() == 2)
+        BeginningStep::PostcombatMain => TurnStep::PostcombatMain,
+        BeginningStep::SecondMain if turn.schedule.main_phases() != 2 => return false,
+        BeginningStep::SecondMain => TurnStep::PostcombatMain,
+        BeginningStep::Main => {
+            return matches!(
+                turn.step,
+                TurnStep::PrecombatMain | TurnStep::PostcombatMain
+            );
+        }
+        BeginningStep::Cleanup => TurnStep::Cleanup,
+    };
+    begins == turn.step
 }
 
 pub(in crate::engine) fn step_pattern_holds(

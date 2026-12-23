@@ -96,10 +96,11 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// CR 608.2h: a read that measures an object of an earlier action says
-    /// which side of the action it means; any other read has none.
+    /// which side of the action it means; any other read has none. A scan
+    /// does not know what a created trigger took.
     pub(super) fn sided(&self, reference: &Ref, measured: bool) -> Result<(), KirError> {
         match reference {
-            Ref::Past { side, .. } if side.is_some() != measured => {
+            Ref::Past { side, .. } if !self.scan && side.is_some() != measured => {
                 kind("the side of an earlier action's object")
             }
             _ => Ok(()),

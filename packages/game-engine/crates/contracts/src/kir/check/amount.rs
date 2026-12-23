@@ -152,6 +152,12 @@ impl Walk<'_, '_> {
                 }
                 self.tested_set(set)
             }
+            // CR 202.3e, 603.7c, 608.2h: of a taken spell, only the mana value
+            // it had is known.
+            Amount::StatOf {
+                object,
+                stat: Stat::ManaValue,
+            } if self.took_controller(object) => Ok(()),
             // CR 400.7j, 608.2h: the one object an earlier step of the
             // sequence acted on and left in a public zone.
             Amount::StatOf {

@@ -402,7 +402,7 @@ impl Walker<'_> {
             self.out.extend(rows.into_iter().filter(|row| !header(row)));
             return Ok(());
         }
-        let walked = self.walk_with_creator(index, path, delayed, you);
+        let walked = self.walk_with_creator(index, path, you);
         match (own, walked) {
             (Some(Err(own)), Err(_)) => Err(own),
             (_, walked) => walked,
@@ -479,13 +479,7 @@ impl Walker<'_> {
     /// CR 603.7: a delayed ability may name objects from the enclosing
     /// ability. Its own targets are chosen as it goes on the stack (CR
     /// 603.3d), apart from any its creator announced.
-    fn walk_with_creator(
-        &mut self,
-        index: usize,
-        path: &str,
-        delayed: &ast::EffectCreateDelayedTrigger,
-        you: You,
-    ) -> Proof<()> {
+    fn walk_with_creator(&mut self, index: usize, path: &str, you: You) -> Proof<()> {
         let (before, slots) = (self.out.len(), self.slots.len());
         self.delayed.push(format!("{path}/"));
         self.object(index, you)?;
@@ -508,7 +502,7 @@ impl Walker<'_> {
                             self.announces(&format!("{step}/what"), target.slot, &inner)
                         })
                     }
-                    _ => self.delayed_result_owner(path, delayed, row, before),
+                    _ => self.moved_owner(&inner, row, before),
                 },
                 RefEntry::Ref(row) => match row.r#ref.as_ref() {
                     ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
@@ -554,41 +548,29 @@ impl Walker<'_> {
         })
     }
 
-    /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the
-    /// very object it moves: a step result put onto the battlefield, or
-    /// the event object returned to its owner's hand (CR 400.3, 400.7e).
-    /// Other derived reads stay unproved.
-    fn delayed_result_owner(
-        &self,
-        path: &str,
-        delayed: &ast::EffectCreateDelayedTrigger,
-        owner: &RefEntryDerived,
-        before: usize,
-    ) -> bool {
-        let [sentence] = delayed.effects.as_slice() else {
+    /// CR 110.2a, 400.3, 603.7c: a return may read the owner of the very
+    /// object it moves. Other derived reads stay unproved.
+    fn moved_owner(&self, inner: &str, owner: &RefEntryDerived, before: usize) -> bool {
+        let Some((step, field)) = owner.path.rsplit_once('/') else {
             return false;
         };
-        let step = format!("{path}/effects/0/steps/0");
-        let hand = match sentence.steps.as_slice() {
-            [ast::Effect::MoveZone(movement)]
-                if movement.to.zone == ast::Zone::Battlefield
-                    && owner.path == format!("{step}/controller") =>
-            {
-                false
+        let returns = match self.paths.effect(step) {
+            Some(ast::Effect::MoveZone(movement)) => {
+                movement.to.zone == ast::Zone::Battlefield && field == "controller"
             }
-            [ast::Effect::ReturnToHand(_)] if owner.path == format!("{step}/to") => true,
-            _ => return false,
+            Some(ast::Effect::ReturnToHand(_)) => field == "to",
+            _ => false,
         };
         let what = format!("{step}/what");
-        self.out[before..].iter().any(|object| {
-            entry_path(object) == what
-                && (owner.owns_objects_result(object)
-                    || hand
-                        && owner.scope.is_none()
-                        && owner.derived.relation == PlayerRelation::Owner
-                        && matches!(object, RefEntry::Ref(row)
-                            if row.scope.is_none() && row.r#ref == owner.derived.of
-                                && matches!(row.r#ref.as_ref(), ResolvedRef::EventObject(_))))
-        })
+        returns
+            && step.starts_with(inner)
+            && self.out[before..].iter().any(|object| {
+                entry_path(object) == what
+                    && (owner.owns_objects_result(object)
+                        || owner.scope.is_none()
+                            && owner.derived.relation == PlayerRelation::Owner
+                            && matches!(object, RefEntry::Ref(row)
+                                if row.scope.is_none() && row.r#ref == owner.derived.of))
+            })
     }
 }

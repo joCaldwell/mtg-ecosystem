@@ -389,6 +389,18 @@ fn evaluated_amount(
                 },
             characteristic,
         } => return evaluated_distinct_battlefield(txn, task, zone, filter, *characteristic),
+        Amount::StatOf {
+            object:
+                Ref::Past {
+                    of: Past::Kept { id },
+                    ..
+                },
+            stat: Stat::ManaValue,
+        } if let Some(value) =
+            (txn.taken_entry(frame, *id)?).and_then(|taken| taken.mana_value()) =>
+        {
+            value.clone()
+        }
         // CR 701.17d: when a replacement effect made one card into several,
         // the value is the sum of their answers.
         Amount::StatOf {

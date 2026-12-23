@@ -101,7 +101,9 @@ fn keyword_followup<'a>(node: &kir::Node, reminders: &'a [String]) -> Option<&'a
         BeginningStep::End => "end step",
         BeginningStep::PrecombatMain
         | BeginningStep::PostcombatMain
-        | BeginningStep::SecondMain => "main phase",
+        | BeginningStep::SecondMain
+        | BeginningStep::Main => "main phase",
+        BeginningStep::Cleanup => "cleanup step",
     };
     let [reminder] = reminders else { return None };
     let reminder = reminder.strip_prefix('(')?.strip_suffix(')')?;

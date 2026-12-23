@@ -269,7 +269,8 @@ impl Walk<'_, '_> {
     }
 
     /// CR 603.7c, 608.2h: whether `object` is the target this created
-    /// trigger took, with the controller it had.
+    /// trigger took from the stack, with the controller and mana value it
+    /// had.
     pub(super) fn took_controller(&self, object: &Ref) -> bool {
         (self.names.taken.iter())
             .any(|entry| entry.controller && *object == Ref::kept(entry.id, StepRole::Objects))

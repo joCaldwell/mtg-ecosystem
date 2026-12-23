@@ -56,6 +56,7 @@ mod zones;
 use super::*;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
 
+pub(super) use actions::beginning;
 pub(super) use combat::attack_player;
 pub(super) use damage_life::damage_to_opponent;
 pub(super) use intervening::intervening;

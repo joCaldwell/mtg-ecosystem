@@ -216,29 +216,34 @@ pub(super) fn counter_change(
     })
 }
 
+/// The step or phase a printed name begins.
+pub(in crate::compose) fn beginning(phase: ast::PhaseName) -> Option<BeginningStep> {
+    Some(match phase {
+        ast::PhaseName::Upkeep => BeginningStep::Upkeep,
+        ast::PhaseName::DrawStep => BeginningStep::Draw,
+        ast::PhaseName::EndStep => BeginningStep::End,
+        ast::PhaseName::Cleanup => BeginningStep::Cleanup,
+        // CR 507.1, 511.1: the beginning and end of combat steps.
+        ast::PhaseName::Combat => BeginningStep::BeginningOfCombat,
+        ast::PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
+        // CR 505.1a: the main phase before combat, and every main
+        // phase after it. CR 505.1b: the turn's second main phase.
+        ast::PhaseName::PrecombatMain => BeginningStep::PrecombatMain,
+        ast::PhaseName::PostcombatMain => BeginningStep::PostcombatMain,
+        ast::PhaseName::SecondMain => BeginningStep::SecondMain,
+        ast::PhaseName::Main => BeginningStep::Main,
+        _ => return None,
+    })
+}
+
 pub(super) fn phase_begins(
     card: &Card<'_>,
     trigger: &ast::Trigger,
     phase: &ast::TriggerVariant37,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    let step = match phase.phase {
-        ast::PhaseName::Upkeep => Ok(BeginningStep::Upkeep),
-        ast::PhaseName::DrawStep => Ok(BeginningStep::Draw),
-        ast::PhaseName::EndStep => Ok(BeginningStep::End),
-        // CR 507.1, 511.1: the beginning and end of combat steps.
-        ast::PhaseName::Combat => Ok(BeginningStep::BeginningOfCombat),
-        ast::PhaseName::EndOfCombat => Ok(BeginningStep::EndOfCombat),
-        // CR 505.1a: the main phase before combat, and every main
-        // phase after it. CR 505.1b: the turn's second main phase.
-        ast::PhaseName::PrecombatMain => Ok(BeginningStep::PrecombatMain),
-        ast::PhaseName::PostcombatMain => Ok(BeginningStep::PostcombatMain),
-        ast::PhaseName::SecondMain => Ok(BeginningStep::SecondMain),
-        _ => Err(unsupported(
-            "abilities.trigger.phase",
-            "unsupported beginning step",
-        )),
-    };
+    let step = beginning(phase.phase)
+        .ok_or_else(|| unsupported("abilities.trigger.phase", "unsupported beginning step"));
     let typed = step.and_then(|step| {
         use ast::TriggerVariant37Whose::TurnOwner as Whose;
         let active = match *phase.whose {

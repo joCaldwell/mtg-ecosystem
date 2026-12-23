@@ -68,19 +68,14 @@ fn created_condition<'a>(
 fn waiting(event: &EventPattern, waits: &Waits) -> Result<(), KirError> {
     if let EventPattern::StepBegins { step, active } = event {
         let everyone = *active == PlayerExpr::EachPlayer;
-        let admitted = match step {
-            // CR 505.1: the precombat main phase begins each turn once.
-            BeginningStep::Upkeep | BeginningStep::End | BeginningStep::PrecombatMain => {
-                everyone || *active == PlayerExpr::you(Context::Triggered)
-            }
-            BeginningStep::EndOfCombat => everyone,
-            _ => false,
-        };
+        let admitted = everyone
+            || *step != BeginningStep::EndOfCombat
+                && *active == PlayerExpr::you(Context::Triggered);
         // A named turn has one such step, whoever's turn it is.
         if !admitted
             || waits.times != WaitTimes::Next
-            || waits.until.is_some()
-            || waits.turn.is_some() && !everyone
+            || !matches!(waits.until, None | Some(Until::EndOfTurn))
+            || waits.turn.is_some() && !(everyone && waits.until.is_none())
         {
             return unaudited("delayed trigger step or player");
         }

@@ -1092,6 +1092,8 @@ pub fn beginning_step_label(step: mtg_contracts::BeginningStep) -> String {
         S::PrecombatMain => "precombat main phase",
         S::PostcombatMain => "postcombat main phase",
         S::SecondMain => "second main phase",
+        S::Main => "main phase",
+        S::Cleanup => "cleanup step",
     }
     .into()
 }

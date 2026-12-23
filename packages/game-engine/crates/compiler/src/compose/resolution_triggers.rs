@@ -118,10 +118,8 @@ pub(crate) fn delayed(
     watched: Option<Watched>,
 ) -> Result<Instruction, Failure> {
     let (event, waits) = if waits_for_step(&effect.trigger) {
-        if until.is_some() {
-            return Err(delayed_reject("duration"));
-        }
-        delayed_step(effect, false, cx.program.instructions.last())?
+        let (event, waits) = delayed_step(effect, false, cx.program.instructions.last())?;
+        (event, Waits { until, ..waits })
     } else {
         delayed_event(effect, until, watched)?
     };
@@ -339,12 +337,7 @@ fn delayed_step(
     }
     match trigger {
         Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
-            let begins = match phase.phase {
-                PhaseName::EndStep => BeginningStep::End,
-                PhaseName::Upkeep => BeginningStep::Upkeep,
-                PhaseName::EndOfCombat => BeginningStep::EndOfCombat,
-                _ => return Err(reject("trigger")),
-            };
+            let begins = events::beginning(phase.phase).ok_or_else(|| reject("trigger"))?;
             let active = match phase.whose.as_ref() {
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
                 TriggerVariant37Whose::TurnOwner(TurnOwner::Your) => {

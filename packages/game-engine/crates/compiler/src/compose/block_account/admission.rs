@@ -61,10 +61,12 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Trigger(ast::Trigger::Variant37(phase))
             if !matches!(
                 phase.phase,
-                ast::PhaseName::Combat
+                ast::PhaseName::Cleanup
+                    | ast::PhaseName::Combat
                     | ast::PhaseName::DrawStep
                     | ast::PhaseName::EndOfCombat
                     | ast::PhaseName::EndStep
+                    | ast::PhaseName::Main
                     | ast::PhaseName::PostcombatMain
                     | ast::PhaseName::PrecombatMain
                     | ast::PhaseName::SecondMain

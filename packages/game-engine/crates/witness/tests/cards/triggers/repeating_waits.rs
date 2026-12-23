@@ -50,3 +50,43 @@ fn created_abilities_trigger_each_time_until_they_end() {
         ),
     ]);
 }
+
+/// CR 202.3e, 511.2, 514.3a, 603.7a-b, 608.2h.
+#[test]
+fn created_abilities_wait_for_the_moment_their_text_names() {
+    run_cases(&[
+        (
+            "the next main phase is this turn's second, and the countered spell's mana value is kept",
+            &[record!("74d3277a-38e5-4732-afed-084a56148f20")],
+            "0H Mana Drain; 0B Island*2; 0H Grizzly Bears; 0B Forest*2; libs Island*8",
+            "cast 3; pay 4,5; cast 0; t s0; pay 1,2; settle; chk zone 3=G0; recover; to Main2; settle",
+            "mana 0=C:2",
+        ),
+        (
+            "the end of the combat in which it blocked",
+            &[record!("22b0de2d-47a8-4269-ba21-4bc2b4b10b40")],
+            "0B Wall of Junk; 1B Grizzly Bears; libs Island*8",
+            "to_turn 1; to Main; atk 1->0; blk 0->1; settle; chk zone 0=B; recover; to EndCombat; settle",
+            "zone 0=H0; life 0=40",
+        ),
+        (
+            "a trigger in the cleanup step is put on the stack there",
+            &[record!("f0db78c7-09b5-4981-8ca8-6dbab597c5d9")],
+            "0H Waylay; 0B Plains*3; libs Island*8",
+            "play 0 pay=1..=3; settle; to End; chk tok 0=3; to Cleanup; chk stack=1; recover; settle; \
+             chk tok 0=0; to_turn 1",
+            "tok 0=0",
+        ),
+        (
+            "an optional exile that was declined creates nothing",
+            &[
+                record!("98a89d5c-871c-4da6-a502-9fdb7bdfccff"),
+                record!("5e719329-612e-4ad5-ac95-6eb5328738ab"),
+            ],
+            "0B Hikari, Twilight Guardian; 0H Permeating Mass*2; 0B Forest*2; libs Island*8",
+            "cast 1; pay 3; to_choice; opt n; settle; to End; chk stack=0; chk triggers=0; \
+             to_turn 1; to_turn 0; to Main; cast 2; pay 4; to_choice; opt y; settle; chk zone 0=E; recover; to End; settle",
+            "zone 0=B",
+        ),
+    ]);
+}
