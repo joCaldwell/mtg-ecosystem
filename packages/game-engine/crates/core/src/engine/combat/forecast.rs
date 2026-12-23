@@ -219,7 +219,6 @@ fn deal(txn: &RulesTxn, steps: &[TurnStep]) -> Result<Outcome, String> {
     };
     let copy = &mut outcome.after;
     let mut left = STEP_LIMIT;
-    let mut dealt = false;
     for &step in steps {
         settle_state_based_actions(copy, &mut left)?;
         if step == TurnStep::FirstStrikeDamage {
@@ -230,8 +229,8 @@ fn deal(txn: &RulesTxn, steps: &[TurnStep]) -> Result<Outcome, String> {
             }
             copy.rules_mut().first_strike_participants = strikers;
         }
-        if dealt && learned_something(txn, copy) {
-            return Err("the first damage shows a hidden card".into());
+        if learned_something(txn, copy) {
+            return Err("what comes before the damage shows a hidden card".into());
         }
         copy.rules_mut().turn.step = step;
         copy.rules_mut().frame = Frame::Damage;
@@ -248,7 +247,6 @@ fn deal(txn: &RulesTxn, steps: &[TurnStep]) -> Result<Outcome, String> {
             }
         }
         outcome.losses.extend(losses(copy)?);
-        dealt = true;
     }
     // CR 704.3: what keeps a player in the game may die in the same combat.
     let spared = |p| loss_reason(copy, p).is_some() && outcome.losses.iter().all(|l| l.player != p);
@@ -256,7 +254,7 @@ fn deal(txn: &RulesTxn, steps: &[TurnStep]) -> Result<Outcome, String> {
         let later = guarded(|| {
             let mut later = scratch(copy);
             settle_state_based_actions(&mut later, &mut left)?;
-            (!learned_something(copy, &later))
+            (!learned_something(txn, &later))
                 .then(|| losses(&later))
                 .transpose()
         });

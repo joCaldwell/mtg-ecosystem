@@ -76,6 +76,11 @@ fn foretell((cards, board, attacks, block, want): Case, opening: &str) {
         assert_eq!(rows[0].blocks, d.reason == Reason::Blockers);
         if !opening.is_empty() {
             assert_eq!(told(&seats[3]), "1: 4 36 0", "CR 708.5: {board}");
+            // As while the spell that killed it still asks: its death would show it.
+            let mut dying = g.fork();
+            let card = dying.state.rules.objects.get_mut(&g.obj(0).card).unwrap();
+            card.marked_damage = 2.into();
+            assert_eq!(told(&dying.combat_forecasts()[3]), "1: ?", "CR 708.9");
         }
     }
     if rows.iter().all(|row| row.result.is_some()) {
