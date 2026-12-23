@@ -3,6 +3,7 @@ import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
 import { anonymousTrigger, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { MAX_NAMES } from './log-lines.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
 
@@ -214,6 +215,17 @@ function eventLines(entry: View['stack'][number], objectName: (handle: string) =
     .map((read) => ({ line: words(read), own: read.kind === 'object' && (read.object === source?.announced || read.object === source?.current) }));
 }
 
+/** The cards a created trigger ("Return those cards …") is about, those core would still find, each name
+ * once with a count; `own` when they are no more than its own card. */
+function aboutLines(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, named: (object: VisibleObject) => string): { line: string; own: boolean }[] {
+  const ability = entry.triggered?.ability, objects = (ability?.origin === 'followup' ? ability.about ?? [] : []).map((handle) => byHandle.get(handle));
+  if (!objects.length) return [];
+  const counts = new Map<string, number>();
+  for (const o of objects) { const name = !o ? 'a card' : o.face_down && !o.oracle_id ? 'a face-down card' : named(o); counts.set(name, (counts.get(name) ?? 0) + 1); }
+  const names = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)), rest = [...counts.values()].slice(MAX_NAMES).reduce((sum, n) => sum + n, 0);
+  return [{ line: `About: ${names.slice(0, MAX_NAMES).join(', ')}${rest ? ` and ${rest} more` : ''}`, own: objects.every((o) => !!o?.oracle_id && o.oracle_id === sourceOracle(entry.triggered)) }];
+}
+
 /** The asking trigger's name with what its event named, as its stack row says
  * it: "Stalking Vengeance · Died: Runeclaw Bear (2/2)". The topmost entry of
  * its line asks: it is being put on the stack or resolving (CR 603.3d, 608.2).
@@ -245,7 +257,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const did = paidLines(entry.paid_costs, entry.ability ? sourceFace(entry, byHandle, printed, images)?.name ?? null : null);
   const boundText = bound && !paidBound ? `${entry.copy ? 'Original ' : ''}${((line: string) => entry.copy ? line[0]!.toLowerCase() + line.slice(1) : line)(boundLine(entry.bound?.action, bound))}${amount != null ? ` · Amount: ${amount}` : ''}`
     : amount != null ? `Amount: ${amount}` : null;
-  const events = eventLines(entry, (handle) => named(byHandle.get(handle)), stackRead, name);
+  const about = aboutLines(entry, byHandle, (object) => named(object)!);
+  const events = [...eventLines(entry, (handle) => named(byHandle.get(handle)), stackRead, name), ...about];
   // Who an ability's Curse enchants, unless its event already names that player.
   const sourceHandle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const enchanted = sourceHandle ? byHandle.get(sourceHandle)?.attached_player : undefined;

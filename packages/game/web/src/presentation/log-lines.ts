@@ -70,7 +70,7 @@ export interface LogEntry {
 }
 
 /** Cards a line names before "and N more". */
-const MAX_NAMES = 5;
+export const MAX_NAMES = 5;
 
 export const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
 export const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
