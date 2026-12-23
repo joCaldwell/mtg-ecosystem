@@ -30,21 +30,29 @@ impl Instance<'_> {
     }
 
     /// Its cost, as an activated ability pays it.
-    pub(super) fn cost(&self) -> Result<ActivationCost<Amount>, Failure> {
-        match (self.keyword.cost.as_deref(), self.line) {
-            (Some(cost @ [ast::Cost::Mana(_)]), _) => {
-                costs::lower(cost).map_err(|_| self.refuse("cost"))
-            }
-            (Some(_), Some(line)) => costs::keyword_activation(self.keyword, line),
-            _ => Err(self.refuse("cost")),
+    pub(super) fn cost(&self) -> Result<costs::Paid, Failure> {
+        costs::keyword_paid(self.keyword, self.line)
+    }
+
+    /// CR 118.12a: its cost, as one payment while its ability resolves.
+    pub(super) fn payment(&self) -> Result<kir::ResolutionCost, Failure> {
+        self.cost()?;
+        let costs = self.keyword.cost.as_deref().unwrap_or_default();
+        let payment =
+            control::sentence_payment(costs, None).map_err(|_| self.refuse("resolving:cost"))?;
+        match payment.life() {
+            Some(life) if life.as_fixed().is_none() => Err(self.refuse("resolving:cost")),
+            _ => Ok(payment),
         }
     }
 
-    /// Its cost, where only mana can be paid.
-    pub(super) fn mana(&self) -> Result<ManaCost, Failure> {
-        match <[_; 1]>::try_from(self.cost()?.0) {
-            Ok([CostTerm::Mana { cost }]) => Ok(cost),
-            _ => Err(self.refuse("cost")),
+    /// CR 702.6a: "Activate only ..." after its cost.
+    pub(super) fn restriction(&self) -> Result<Option<ActivationRestriction>, Failure> {
+        let restriction = self.keyword.restriction.as_deref();
+        let no_player = |_: &str| Err(self.refuse("restriction"));
+        match activation_restrictions::lower(restriction, &no_player)? {
+            (SpellTiming::Instant, restriction) => Ok(restriction),
+            _ => Err(self.refuse("restriction")),
         }
     }
 }
@@ -156,6 +164,8 @@ struct Row {
 
 const NONE: &[&[&str]] = &[&[]];
 const COST: &[&[&str]] = &[&["cost"]];
+const FROM: &[&[&str]] = &[&["from"]];
+const FILTER: &[&[&str]] = &[&["filter"]];
 const NUMBER: &[&[&str]] = &[&["amount"]];
 const NUMBER_COST: &[&[&str]] = &[&["amount", "cost"]];
 
@@ -207,10 +217,24 @@ fn row(name: K) -> Option<Row> {
             holder: KeywordHolder::Creature,
             ..NAME
         },
+        K::HexproofFrom => Row {
+            parts: FROM,
+            holder: KeywordHolder::Permanent,
+            ..NAME
+        },
+        K::Landwalk => Row {
+            parts: FILTER,
+            holder: KeywordHolder::Creature,
+            ..NAME
+        },
+        _ if name.basic_landwalk_type().is_some() => Row {
+            parts: &[&["filter"], &[]],
+            ..NAME
+        },
         _ if name.facts().whole || name.deck_construction() && name != K::PartnerWith => NAME,
         K::PartnerWith => any(&[&["pairedWith"]], partner_with),
 
-        K::Affinity => any(&[&["filter"]], affinity),
+        K::Affinity => any(FILTER, affinity),
         K::SplitSecond => any(NONE, split_second),
         K::Undaunted => any(NONE, undaunted),
         K::Cascade | K::Demonstrate | K::Gravestorm | K::Storm => any(NONE, own_cast_trigger),
@@ -225,7 +249,10 @@ fn row(name: K) -> Option<Row> {
         K::Typecycling => any(&[&["cost", "filter"]], typecycling),
 
         K::Crew => permanent(NUMBER, crew),
-        K::Equip => permanent(&[&["cost"], &["cost", "filter"]], equip),
+        K::Equip => permanent(
+            &[&["cost"], &["cost", "filter"], &["cost", "restriction"]],
+            equip,
+        ),
         K::LevelUp | K::Outlast => permanent(COST, counter_activation),
         K::Unearth => permanent(COST, unearth),
 
@@ -317,11 +344,13 @@ fn row(name: K) -> Option<Row> {
     })
 }
 
-/// The name of one instance. CR 702.14a: a landwalk's is that of its land.
+/// The name of one instance. CR 702.14a, 702.11d: a landwalk's is that of
+/// its land if that is one basic land type, and "hexproof from" is its own.
 /// `None` for a name without a row and for protection, which is several.
 pub(crate) fn named(keyword: &ast::KeywordInstance) -> Option<K> {
     match (keyword.keyword.as_str(), keyword.filter.as_deref()) {
-        ("landwalk", Some(filter)) => basic_landwalk(filter),
+        ("landwalk", Some(filter)) => basic_landwalk(filter).or(Some(K::Landwalk)),
+        ("hexproof", _) if keyword.from.is_some() => Some(K::HexproofFrom),
         (name, _) => K::named(name).filter(|name| row(*name).is_some()),
     }
 }
@@ -338,12 +367,117 @@ fn basic_landwalk(filter: &ast::ObjectFilter) -> Option<K> {
     K::named(&format!("{}walk", subtype.to_ascii_lowercase()))
 }
 
+/// CR 702.14a: the quality of a landwalk's land.
+fn walked_land(filter: &ast::ObjectFilter) -> Option<Pred> {
+    let mut atoms = match strings(&filter.types) {
+        [land] if land == "land" => vec![],
+        [a, b] if [a.as_str(), b] == ["land", "artifact"] => vec![Atom::Type {
+            kind: CardKind::Artifact,
+        }],
+        _ => return None,
+    };
+    if (present_fields(filter).iter()).any(|field| {
+        !matches!(
+            *field,
+            "types" | "subtypes" | "supertypes" | "non_supertypes"
+        )
+    }) {
+        return None;
+    }
+    for supertype in strings(&filter.supertypes) {
+        atoms.push(match supertype.as_str() {
+            "snow" => Atom::Snow,
+            "legendary" => Atom::Legendary,
+            _ => return None,
+        });
+    }
+    match strings(&filter.non_supertypes) {
+        [] => {}
+        [basic] if basic == "basic" => atoms.push(Atom::NotBasic),
+        _ => return None,
+    }
+    match strings(&filter.subtypes) {
+        [] => {}
+        [subtype] => atoms.push(Atom::Subtype {
+            subtype: subtype.clone(),
+        }),
+        _ => return None,
+    }
+    Some(Pred(atoms)).filter(|land| !land.is_empty())
+}
+
+/// CR 702.11d,g: hexproof from each printed quality, and the printed words.
+/// A list of card types in one quality is one hexproof for each.
+fn hexproof_from(from: &[ast::ProtectionScope]) -> Result<(Vec<Pred>, String), String> {
+    if let [ast::ProtectionScope::Filter(scope)] = from
+        && let Some(kinds) = alternatives(&scope.filter)
+    {
+        let mut qualities = vec![];
+        for kind in kinds {
+            qualities.push(crate::operands::lower_card_filter(kind).map_err(|_| "filter")?);
+        }
+        let mut names = (qualities.iter())
+            .map(|q| q.quality_words().ok_or("unspellable_quality"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let last = names.pop().ok_or("empty")?;
+        let comma = if names.len() > 1 { "," } else { "" };
+        let words = format!("{}{comma} and {last}", names.join(", "));
+        return Ok((qualities, words));
+    }
+    let p = protection(from)?;
+    if p.dynamic.is_some() {
+        return Err("quality".into());
+    }
+    let colors = (p.keywords.iter()).filter_map(|k| k.fixed_protection_color());
+    let colors = colors.map(|color| Pred(vec![Atom::Color { color }]));
+    let words = p.words();
+    Ok((colors.chain(p.qualities).collect(), words))
+}
+
+/// "A, B, or C" of a filter that says nothing else.
+pub(super) fn alternatives(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
+    match present_fields(filter)[..] {
+        ["all_of"] => match filter.all_of.as_deref()? {
+            [one] => alternatives(one),
+            _ => None,
+        },
+        ["any_of"] => filter.any_of.as_deref().filter(|any| any.len() > 1),
+        _ => None,
+    }
+}
+
+/// CR 702.6a: whether its one restriction is "once each turn".
+pub(in crate::compose) fn once_each_turn(keyword: &ast::KeywordInstance) -> Option<()> {
+    matches!(
+        keyword.restriction.as_deref(),
+        Some(ast::ActivationRestriction::OnceEachTurn(_))
+    )
+    .then_some(())
+}
+
+/// The printed words of a keyword whose quality its rule reads.
+pub(in crate::compose) fn quality_phrase(keyword: &ast::KeywordInstance) -> Option<String> {
+    match named(keyword)? {
+        K::HexproofFrom => {
+            let (_, words) = hexproof_from(keyword.from.as_deref()?).ok()?;
+            Some(format!("hexproof from {words}"))
+        }
+        name @ K::Landwalk => Keyword {
+            quality: Some(walked_land(keyword.filter.as_deref()?)?),
+            ..name.into()
+        }
+        .words(),
+        name => name.basic_landwalk_type().map(|_| name.name().into()),
+    }
+}
+
 /// CR 113.10-11: a keyword named without any number, cost or quality but the
 /// land of a landwalk.
 pub(crate) fn alone(keyword: &ast::KeywordInstance) -> Option<K> {
     let name = named(keyword)?;
     let parts = parameters(keyword);
-    (parts.is_empty() || keyword.keyword == "landwalk" && parts == ["filter"]).then_some(name)
+    (parts.is_empty() || name.basic_landwalk_type().is_some() && parts == ["filter"])
+        .then_some(name)
 }
 
 /// Whether the printed block of `keyword` lowers it.
@@ -370,18 +504,9 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
     let found = named(keyword).and_then(|name| Some((name, row(name)?)));
     let Some((name, row)) = found else {
         let name = &keyword.keyword;
-        return Err(unsupported(
-            "keyword",
-            match name.as_str() {
-                "landwalk" => "keyword:landwalk:quality".into(),
-                _ => format!("keyword:{name}"),
-            },
-        ));
+        return Err(unsupported("keyword", format!("keyword:{name}")));
     };
-    let mut parts = parameters(keyword);
-    if keyword.keyword == "landwalk" {
-        parts.retain(|field| *field != "filter");
-    }
+    let parts = parameters(keyword);
     if !row.parts.contains(&parts.as_slice()) {
         let unread = (parts.iter()).find(|field| !row.parts.iter().any(|p| p.contains(field)));
         let field = unread.unwrap_or(&"missing_parameter");
@@ -413,11 +538,24 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         true => Some(Quantity::from(i64::from(instance.n()?))),
         false => None,
     };
+    let one = |quality| Keyword {
+        name,
+        amount: amount.clone(),
+        quality,
+    };
+    let quality = || instance.refuse("quality");
+    let keywords = match (name, keyword.from.as_deref(), keyword.filter.as_deref()) {
+        (K::HexproofFrom, Some(from), _) => {
+            let (qualities, _) = hexproof_from(from).map_err(|_| quality())?;
+            qualities.into_iter().map(|q| one(Some(q))).collect()
+        }
+        (K::Landwalk, _, Some(land)) => {
+            vec![one(Some(walked_land(land).ok_or_else(quality)?))]
+        }
+        _ => vec![one(None)],
+    };
     Ok(Recipe {
-        keywords: vec![Keyword {
-            amount,
-            ..name.into()
-        }],
+        keywords,
         qualities: vec![],
         pieces,
     })

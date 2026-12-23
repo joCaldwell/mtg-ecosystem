@@ -13,7 +13,10 @@ pub(in crate::compose) fn printed(
 ) -> Result<(), Failure> {
     let faces = || std::iter::once(front).chain(back);
     let mut lowered: Vec<KeywordAbility> = faces()
-        .flat_map(|face| face.keywords.iter().map(|k| k.name))
+        .flat_map(|face| &face.keywords)
+        // It doesn't list snow landwalk.
+        .filter(|k| !(k.quality.iter()).any(|quality| quality.0.contains(&Atom::Snow)))
+        .map(|k| k.name)
         .collect();
     // CR 711.2: Scryfall also lists keywords printed under a level symbol.
     if source.is_leveler() {
@@ -66,8 +69,10 @@ pub(in crate::compose) fn printed(
         if !name.facts().whole || protection(*name) {
             continue;
         }
+        // CR 702.11d, 702.14a: the list names the family beside the keyword,
+        // and a landwalk of another land by its words.
         let observed = listed.contains(name.name());
-        if observed != lowered.contains(name)
+        if observed != lowered.iter().any(|k| k.counts_as(*name))
             && !(observed
                 && given(&|change| {
                     change.grants_keywords() && change.possible_keywords().contains(name)

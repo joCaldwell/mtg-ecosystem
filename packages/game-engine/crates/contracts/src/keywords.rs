@@ -1,7 +1,10 @@
 //! CR 702: the one list of keyword names, what the rules ask of a name
 //! alone, and the record of one keyword an object has.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::{Capability, Quantity, kir::Pred};
+use crate::{
+    Capability, CardKind, Quantity,
+    kir::{Atom, Pred},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de, ser::SerializeStruct};
 
@@ -27,6 +30,8 @@ pub struct KeywordFacts {
     pub counter: bool,
     /// The numbers of several instances are added (CR 702.164b).
     pub adds_up: bool,
+    /// It has a quality its rule reads (CR 702.11d, 702.14a).
+    pub quality: bool,
     pub(crate) capability: Option<Capability>,
 }
 
@@ -38,6 +43,7 @@ const fn whole(holder: KeywordHolder, capability: Capability) -> KeywordFacts {
         given: true,
         counter: false,
         adds_up: false,
+        quality: false,
         capability: Some(capability),
     }
 }
@@ -67,6 +73,7 @@ const fn made() -> KeywordFacts {
         given: true,
         counter: false,
         adds_up: false,
+        quality: false,
         capability: None,
     }
 }
@@ -171,6 +178,11 @@ keywords! {
     Suspend "suspend" KeywordFacts { capability: Some(SuspendV1), ..card() };
     /// CR 702.164a-c, 120.3g: combat damage reads the total number.
     Toxic "toxic" KeywordFacts { adds_up: true, ..whole(Creature, PlayerCountersV1) };
+    /// CR 702.11d: opponents can't target it with what has the quality.
+    HexproofFrom "hexproof from" KeywordFacts { quality: true, ..whole(Permanent, AttachmentsV1) };
+    /// CR 702.14a: for lands that aren't one of the basic types alone. The
+    /// quality is that of the land.
+    Landwalk "landwalk" KeywordFacts { quality: true, ..whole(Creature, BasicLandwalkV1) };
 
     Afflict "afflict" made();
     Afterlife "afterlife" made();
@@ -298,6 +310,10 @@ impl KeywordAbility {
     pub fn counts_as(self, family: Self) -> bool {
         self == family
             || match family {
+                // CR 702.11d.
+                Self::Hexproof => self == Self::HexproofFrom,
+                // CR 702.14a.
+                Self::Landwalk => self.basic_landwalk_type().is_some(),
                 // CR 702.29f.
                 Self::Cycling => self == Self::Typecycling,
                 // CR 702.33c.
@@ -356,13 +372,44 @@ impl Keyword {
         total
     }
 
-    /// It has a number exactly if a rule reads one, and no quality.
+    /// It has a number or a quality exactly if a rule reads one.
     fn complete(&self) -> bool {
-        self.quality.is_none()
-            && match &self.amount {
-                Some(amount) => self.name.facts().adds_up && *amount > Quantity::zero(),
-                None => !self.name.facts().adds_up,
+        let facts = self.name.facts();
+        (match &self.amount {
+            Some(amount) => facts.adds_up && *amount > Quantity::zero(),
+            None => !facts.adds_up,
+        }) && match &self.quality {
+            Some(quality) => facts.quality && quality.fixed_quality() && self.words().is_some(),
+            None => !facts.quality,
+        }
+    }
+
+    /// The keyword as rules text prints it, or `None` for a quality without
+    /// printed words.
+    pub fn words(&self) -> Option<String> {
+        let name = self.name.name().replace('_', " ");
+        Some(match (&self.amount, &self.quality) {
+            (Some(amount), _) => format!("{name} {amount}"),
+            (None, None) => name,
+            (None, Some(quality)) if self.name == KeywordAbility::Landwalk => {
+                let mut before = String::new();
+                let mut land = "land".to_owned();
+                for atom in &quality.0 {
+                    match atom {
+                        Atom::Snow => before.push_str("snow "),
+                        Atom::Legendary => before.push_str("legendary "),
+                        Atom::NotBasic => before.push_str("nonbasic "),
+                        Atom::Type {
+                            kind: CardKind::Artifact,
+                        } => before.push_str("artifact "),
+                        Atom::Subtype { subtype } => land = subtype.to_lowercase(),
+                        _ => return None,
+                    }
+                }
+                format!("{before}{land}walk")
             }
+            (None, Some(quality)) => format!("{name} {}", quality.quality_words()?),
+        })
     }
 }
 

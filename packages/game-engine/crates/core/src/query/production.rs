@@ -358,6 +358,7 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::NotToken
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::Legendary
         | Atom::NotLegendary
         | Atom::FaceUp

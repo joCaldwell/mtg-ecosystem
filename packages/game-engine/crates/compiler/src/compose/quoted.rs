@@ -586,6 +586,7 @@ fn quoted_costs<'a>(
         line: site.line,
         original,
         path,
+        list: "costs",
         offset,
     })
 }

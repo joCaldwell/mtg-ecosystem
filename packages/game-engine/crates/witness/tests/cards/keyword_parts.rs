@@ -9,6 +9,14 @@ const TAINTED: &str = record!("95a53dd7-76dc-46f1-8833-fafd02ba49c4");
 const SINGER: &str = record!(witness_only "1c832491-6b78-49c6-baf2-63f17847f5f5");
 const UNDYING_EVIL: &str = record!(witness_only "3ceaeb1b-8b25-453d-ac09-e466cfdd9c77");
 const MABEL: &str = record!(witness_only "4b11e435-5888-4e3b-a255-db817392163f");
+const WRAITH: &str = record!(witness_only "bd7867f4-4f58-49c2-9c24-a124dfdb506d");
+const MINOTAUR: &str = record!(witness_only "3992369a-2158-4cf8-b7e5-be517b91c1f5");
+const HEADLINER: &str = record!(witness_only "a8828c17-190b-4e64-a0f2-8d14c013d692");
+const WEAVER: &str = record!(witness_only "2e7c3881-6fa6-4fd2-ae86-9e3a0fcecdbd");
+const STRIKER: &str = record!(witness_only "b4ed24b2-ba4f-492d-8b8d-44a5b21e4b33");
+const LEGIONS: &str = record!(witness_only "70b69803-1870-4441-954b-dba5b433fcb2");
+const SLAUGHTER: &str = record!(witness_only "37de575d-15d4-42a2-a3d2-3855fb6ab110");
+const SNOW_SWAMP: &str = record!(witness_only "d8239a86-7184-4005-ba1e-2dddcd756c47");
 
 const TOXIC: &str = "any; unstarted; 0B Pestilent Syphoner; 0H Necrogen Communion; 0H Aspirant's Ascent; 0H Tainted Strike; 0B Swamp*3; 0B Island; libs Forest*3";
 
@@ -49,6 +57,61 @@ fn given_amounts_and_names() {
             "any; 0H Mabel, Heir to Cragflame; 0B Grizzly Bears; 0B Mountain*3; 0B Plains*2; libs Forest*3",
             "play 0 pay=2,3,5; settle; use T0 t=1 pay=4,6; recover",
             "attach T0=1; pt 1=3/3; kw 1=haste,trample,vigilance",
+        ),
+    ]);
+}
+
+#[test]
+fn any_cost_and_any_quality() {
+    run_cases(&[
+        (
+            "CR 702.29a: cycling for life, then for hybrid mana",
+            &[WRAITH, MINOTAUR],
+            "any; 0H Street Wraith; 0H Deadshot Minotaur; 0B Forest; libs Island*9",
+            "act 0; settle; chk life 0=38; chk hand 0=2; act 1; hyb G; pay 2; settle",
+            "zone 0=G0; zone 1=G0; hand 0=2; life 0=38; tap 2=y",
+        ),
+        (
+            "CR 702.30a: echo paid by discarding",
+            &[HEADLINER],
+            "0B Rakdos Headliner; 0H Island*2; libs Island*9",
+            "atk -; to_choice; restore; pickc 1; settle",
+            "zone 0=B; zone 1=G0; zone 2=H0",
+        ),
+        (
+            "CR 702.11g: hexproof from blue stops an opponent's blue spell only",
+            &[WEAVER],
+            "any; 1B Sporeweb Weaver; 0B Grizzly Bears; 0H Unsummon; 0H Lightning Bolt; 0B Island; 0B Mountain; libs Island*9",
+            "cast 2; chk no_offer=0; t 1; pay 4; settle; play 3 t=0 pay=5; settle",
+            "zone 1=H0; dmg 0=3; life 1=41; tok 1=1",
+        ),
+        (
+            "CR 702.129a: eternalize with a discard beside the mana",
+            &[STRIKER],
+            "any; 0G Sinuous Striker; 0H Forest*2; 0B Island*5; libs Island*9",
+            "act 0.1; pay 3..=7; pickc 1; settle; restore",
+            "zone 0=E; zone 1=G0; pt T0=4/4; col T0=B",
+        ),
+        (
+            "CR 702.14c: snow swampwalk needs one land that is both",
+            &[LEGIONS, SNOW_SWAMP],
+            "any; 0B Legions of Lim-Dûl; 1B Swamp; 1B Grizzly Bears; libs Island*9",
+            "atk 0->1; blk 2->0",
+            "blocks 2=0",
+        ),
+        (
+            "CR 702.14c: and then can't be blocked",
+            &[LEGIONS, SNOW_SWAMP],
+            "any; 0B Legions of Lim-Dûl; 1B Snow-Covered Swamp; 1B Grizzly Bears; libs Island*9",
+            "atk 0->1; refuse 2->0; to Main2",
+            "life 1=38",
+        ),
+        (
+            "CR 702.27a: buyback for life",
+            &[SLAUGHTER],
+            "any; 0H Slaughter; 0B Swamp*4; 1B Grizzly Bears; libs Island*9",
+            "cast 0; add_cost buyback; t 5; pay 1..=4; settle",
+            "zone 0=H0; zone 5=G1; life 0=36",
         ),
     ]);
 }

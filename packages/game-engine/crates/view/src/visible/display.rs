@@ -914,11 +914,7 @@ pub fn keyword_name(name: KeywordAbility) -> String {
 
 /// CR 702: a keyword as rules text prints it, its number included.
 pub fn keyword_text(keyword: &Keyword) -> String {
-    let name = keyword_name(keyword.name);
-    match &keyword.amount {
-        Some(amount) => format!("{name} {amount}"),
-        None => name,
-    }
+    (keyword.words()).unwrap_or_else(|| keyword_name(keyword.name))
 }
 
 /// One keyword an object has, and the words to show for it.

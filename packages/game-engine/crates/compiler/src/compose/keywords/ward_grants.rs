@@ -5,25 +5,9 @@ use super::*;
 /// target of a spell or ability an opponent controls, counter that spell or
 /// ability unless that player pays [cost]."
 pub(super) fn ward(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    let term = |term| control::payment(term, None);
-    let payment = match (i.keyword.cost.as_deref(), i.line) {
-        (Some([ast::Cost::Mana(_)]), _) => term(CostTerm::Mana { cost: i.mana()? })?,
-        (Some(_), Some(line)) => {
-            let [one] = costs::keyword(i.keyword, line)?
-                .try_into()
-                .map_err(|_| i.refuse("cost"))?;
-            term(one)?
-        }
-        // A grant has no keyword line with recorded object spans.
-        (Some(costs @ [ast::Cost::PayLife(_)]), None) => {
-            let payment = control::sentence_payment(costs, None)?;
-            (payment.life().and_then(kir::Amount::as_fixed)).ok_or_else(|| i.refuse("cost"))?;
-            payment
-        }
-        _ => return Err(i.refuse("cost")),
-    };
     Ok(vec![Piece::Triggered(TriggeredAbility::ward(
-        payment, i.block,
+        i.payment()?,
+        i.block,
     ))])
 }
 

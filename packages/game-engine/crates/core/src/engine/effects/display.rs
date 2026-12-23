@@ -120,17 +120,6 @@ fn capital(text: &str) -> String {
     }
 }
 
-fn color_word(c: Color) -> &'static str {
-    match c {
-        Color::W => "white",
-        Color::U => "blue",
-        Color::B => "black",
-        Color::R => "red",
-        Color::G => "green",
-        Color::C => "colorless",
-    }
-}
-
 fn plural_kind(kind: CardKind) -> &'static str {
     match kind {
         CardKind::Land => "lands",
@@ -380,12 +369,13 @@ pub(in crate::engine) fn noun_phrase(
             Atom::Modified => before.push("modified".into()),
             Atom::NotLegendary => before.push("nonlegendary".into()),
             Atom::NotBasic => before.push("nonbasic".into()),
-            Atom::Color { color } => before.push(color_word(*color).into()),
+            Atom::Snow => before.push("snow".into()),
+            Atom::Color { color } => before.push(color.word().into()),
             Atom::NotColor { color } => {
                 if *color == Color::C {
                     return None;
                 }
-                before.push(format!("non{}", color_word(*color)));
+                before.push(format!("non{}", color.word()));
             }
             Atom::Token => token = true,
             Atom::NotToken => before.push("nontoken".into()),
@@ -1034,9 +1024,9 @@ pub(in crate::engine) fn option_text(
 /// The words for the colors a change sets or adds.
 fn color_words(op: ChangeOp, colors: &[Color]) -> Option<Vec<String>> {
     match colors {
-        [] | [Color::C] => (op == ChangeOp::Set).then(|| vec![color_word(Color::C).into()]),
+        [] | [Color::C] => (op == ChangeOp::Set).then(|| vec![Color::C.word().into()]),
         colors if colors.contains(&Color::C) => None,
-        colors => Some(colors.iter().map(|&c| color_word(c).into()).collect()),
+        colors => Some(colors.iter().map(|&c| c.word().into()).collect()),
     }
 }
 

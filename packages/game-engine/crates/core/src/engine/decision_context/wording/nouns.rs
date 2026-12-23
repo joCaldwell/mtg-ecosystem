@@ -367,6 +367,7 @@ impl Parts {
             Atom::NotLegendary => before("nonlegendary".into()),
             Atom::Basic => before("basic".into()),
             Atom::NotBasic => before("nonbasic".into()),
+            Atom::Snow => before("snow".into()),
             Atom::Color { color } => before(colour(color).to_lowercase()),
             Atom::NotColor { color } => before(format!("non{}", colour(color).to_lowercase())),
             Atom::NotToken => before("nontoken".into()),

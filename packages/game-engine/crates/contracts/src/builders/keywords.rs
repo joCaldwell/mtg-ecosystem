@@ -149,9 +149,8 @@ impl TriggeredAbility {
     /// CR 702.30a: "At the beginning of your upkeep, if this permanent came
     /// under your control since the beginning of your last upkeep, sacrifice
     /// it unless you pay [cost]." The keyword line `block` prints it.
-    pub fn echo(block: u32, cost: ManaCost) -> Self {
+    pub fn echo(block: u32, payment: kir::ResolutionCost) -> Self {
         let you = kir::PlayerExpr::you(Context::Triggered);
-        let payment = kir::ResolutionCost::mana(cost);
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,

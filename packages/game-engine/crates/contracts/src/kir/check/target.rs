@@ -154,6 +154,7 @@ pub(super) fn battlefield_target_atom(
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::Snow
         | Atom::ManaCostX {}
         // CR 201.2, 708.2a: names, read on the permanent's copiable values.
         | Atom::Named { .. }

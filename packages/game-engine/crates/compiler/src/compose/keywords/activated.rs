@@ -4,20 +4,20 @@ use super::*;
 /// An ability with this cost and program, with no other term of its own.
 fn activation(
     functioning_zone: FunctioningZone,
-    cost: Vec<CostTerm<ManaCost, Amount>>,
+    paid: costs::Paid,
     program: SpellProgram,
 ) -> ActivatedAbility {
     ActivatedAbility {
         keyword: None,
         name: None,
-        x_mana: 0,
+        x_mana: paid.x,
         tap_generic: false,
-        hybrid_mana: vec![],
+        hybrid_mana: paid.hybrid,
         modal: None,
         cost_changes: vec![],
         functioning_zone,
         restriction: None,
-        cost: ActivationCost(cost),
+        cost: paid.cost,
         program,
     }
 }
@@ -55,17 +55,17 @@ pub(super) fn crew(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             another: true,
         }),
     };
-    made(activation(
-        FunctioningZone::Battlefield,
-        vec![tapped],
-        program,
-    ))
+    let paid = costs::Paid {
+        cost: ActivationCost(vec![tapped]),
+        ..Default::default()
+    };
+    made(activation(FunctioningZone::Battlefield, paid, program))
 }
 
 /// CR 702.6a,c: the implicit target and timing belong to the equip
 /// activation, and its quality constrains that target alone.
 pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    let atom = match i.keyword.filter.as_deref() {
+    let quality = match i.keyword.filter.as_deref() {
         None => None,
         Some(filter) => {
             let quality = equip_quality(filter).ok_or_else(|| i.refuse("qualification"))?;
@@ -76,7 +76,7 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     program.targets.push(target(
         TargetDomain::ControlledBattlefieldPermanent,
         Some(PermanentFilter {
-            predicate: atom.map(|atom| kir::Pred(vec![atom])),
+            predicate: quality.map(|atom| kir::Pred(vec![atom])),
             ..PermanentFilter::any().with_types([CardKind::Creature])
         }),
     ));
@@ -87,40 +87,54 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             to: kir::Ref::Target { slot: 0 },
         }),
     });
-    made(activation(
-        FunctioningZone::Battlefield,
-        i.cost()?.0,
-        program,
-    ))
+    made(ActivatedAbility {
+        restriction: i.restriction()?,
+        ..activation(FunctioningZone::Battlefield, i.cost()?, program)
+    })
 }
 
 /// The words of "equip [quality]" and what they ask of the creature.
-pub(in crate::compose) fn equip_quality(filter: &ast::ObjectFilter) -> Option<(&str, kir::Atom)> {
+pub(in crate::compose) fn equip_quality(filter: &ast::ObjectFilter) -> Option<(String, kir::Atom)> {
+    // CR 702.6c: "A, B, or C".
+    if let Some(any) = recipes::alternatives(filter) {
+        let any = any.iter().map(equip_quality).collect::<Option<Vec<_>>>()?;
+        let (mut words, atoms): (Vec<_>, Vec<_>) = any.into_iter().unzip();
+        let last = words.pop()?;
+        let comma = if words.len() > 1 { "," } else { "" };
+        let alternatives = atoms.into_iter().map(|a| kir::Pred(vec![a])).collect();
+        return Some((
+            format!("{}{comma} or {last}", words.join(", ")),
+            kir::Atom::AnyOf { alternatives },
+        ));
+    }
+    let named = |words: &str, atom| Some((words.to_owned(), atom));
     match present_fields(filter)[..] {
-        ["commander"] => Some((
+        ["commander"] => named(
             "commander",
             kir::Atom::CommanderOf {
                 player: kir::PlayerExpr::EachPlayer,
             },
-        )),
+        ),
         ["types", "supertypes"]
             if strings(&filter.supertypes) == ["legendary"]
                 && strings(&filter.types) == ["creature"] =>
         {
-            Some(("legendary creature", kir::Atom::Legendary))
+            named("legendary creature", kir::Atom::Legendary)
+        }
+        ["cls", "types"] | ["types", "cls"]
+            if filter.cls == Some(ast::ObjectFilterCls::Token)
+                && strings(&filter.types) == ["creature"] =>
+        {
+            named("creature token", kir::Atom::Token)
         }
         ["subtypes"] => {
             let [subtype] = strings(&filter.subtypes) else {
                 return None;
             };
-            kir::is_creature_subtype(subtype).then(|| {
-                (
-                    subtype.as_str(),
-                    kir::Atom::Subtype {
-                        subtype: subtype.clone(),
-                    },
-                )
-            })
+            let atom = kir::Atom::Subtype {
+                subtype: subtype.clone(),
+            };
+            kir::is_creature_subtype(subtype).then(|| (subtype.clone(), atom))
         }
         _ => None,
     }
@@ -129,9 +143,9 @@ pub(in crate::compose) fn equip_quality(filter: &ast::ObjectFilter) -> Option<(&
 /// CR 702.87a, 702.107a: both place one counter at sorcery speed.
 /// Only outlast taps the source.
 pub(super) fn counter_activation(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    let mut cost = i.cost()?.0;
+    let mut paid = i.cost()?;
     let counter = if i.keyword.keyword == "outlast" {
-        cost.push(CostTerm::TapSource);
+        paid.cost.0.push(CostTerm::TapSource);
         kir::CounterKind::PlusOnePlusOne
     } else {
         kir::CounterKind::Level
@@ -147,7 +161,7 @@ pub(super) fn counter_activation(i: &Instance<'_>) -> Result<Vec<Piece>, Failure
         )),
         i.block,
     ));
-    made(activation(FunctioningZone::Battlefield, cost, program))
+    made(activation(FunctioningZone::Battlefield, paid, program))
 }
 
 /// CR 702.29a: "Cycling [cost]" means "[Cost], Discard this card: Draw a
@@ -194,8 +208,8 @@ pub(super) fn ninjutsu(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         },
         i.block,
     ));
-    let mut cost = i.cost()?.0;
-    cost.extend([
+    let mut paid = i.cost()?;
+    paid.cost.0.extend([
         CostTerm::Object {
             cost: ObjectCost::Source {
                 action: ChosenCostAction::Reveal,
@@ -220,7 +234,7 @@ pub(super) fn ninjutsu(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     ]);
     made(ActivatedAbility {
         name: Some("Ninjutsu".into()),
-        ..activation(FunctioningZone::Hand, cost, program)
+        ..activation(FunctioningZone::Hand, paid, program)
     })
 }
 
@@ -270,15 +284,15 @@ fn discard_this(
     name: &str,
     program: SpellProgram,
 ) -> Result<Vec<Piece>, Failure> {
-    let mut cost = i.cost()?.0;
-    cost.push(CostTerm::Object {
+    let mut paid = i.cost()?;
+    paid.cost.0.push(CostTerm::Object {
         cost: ObjectCost::Source {
             action: ChosenCostAction::Discard,
         },
     });
     made(ActivatedAbility {
         name: Some(name.into()),
-        ..activation(FunctioningZone::Hand, cost, program)
+        ..activation(FunctioningZone::Hand, paid, program)
     })
 }
 
@@ -362,19 +376,24 @@ pub(super) fn scavenge(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 /// "[Cost], Exile this card from your graveyard: [program]" (CR 702.97a,
 /// 702.128a, 702.141a).
 fn exile_this(i: &Instance<'_>, program: SpellProgram) -> Result<ActivatedAbility, Failure> {
-    let mut cost = i.cost()?.0;
-    cost.push(CostTerm::Object {
+    let mut paid = i.cost()?;
+    paid.cost.0.push(CostTerm::Object {
         cost: ObjectCost::Source {
             action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
         },
     });
-    Ok(activation(FunctioningZone::Graveyard, cost, program))
+    Ok(activation(FunctioningZone::Graveyard, paid, program))
 }
 
 /// CR 702.84a: "Unearth [cost]" is the graveyard ability
 /// [`ActivatedAbility::unearth`] paying its printed cost.
 pub(super) fn unearth(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    made(ActivatedAbility::unearth(i.block, i.cost()?))
+    let paid = i.cost()?;
+    made(ActivatedAbility {
+        x_mana: paid.x,
+        hybrid_mana: paid.hybrid,
+        ..ActivatedAbility::unearth(i.block, paid.cost)
+    })
 }
 
 /// CR 702.141a, 611.2a: the attack obligation expires at cleanup. Haste has no duration.

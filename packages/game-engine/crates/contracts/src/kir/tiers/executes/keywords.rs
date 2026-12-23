@@ -590,7 +590,7 @@ fn returns_one(option: &CastOption) -> bool {
 }
 
 /// CR 702.30a: an echo trigger is exactly the keyword's own ability on a
-/// permanent card, paying one fixed mana cost.
+/// permanent card.
 pub(super) fn check_echo_triggers(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
     for t in &d.triggered {
@@ -603,24 +603,17 @@ pub(super) fn check_echo_triggers(d: &Definition) -> Result<(), String> {
         ) {
             let echo = t.program.instructions.first().and_then(|i| match i {
                 Instruction::Kernel {
-                    node:
-                        kir::Node::UnlessPays {
-                            payment: kir::ResolutionCost::Mana { cost },
-                            ..
-                        },
+                    node: kir::Node::UnlessPays { payment, .. },
                     source_block,
-                } => cost.fixed_cost().map(|mana| (*source_block, mana)),
+                } => Some((*source_block, payment.clone())),
                 _ => None,
             });
             if !matches!(
                 c.kind,
                 CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
-            ) || !echo.is_some_and(|(block, mana)| {
-                !mana.generic.is_negative()
-                    && !mana.colored.contains(&Color::C)
-                    && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
-                    && *t == TriggeredAbility::echo(block, mana)
-            }) {
+            ) || !echo
+                .is_some_and(|(block, payment)| *t == TriggeredAbility::echo(block, payment))
+            {
                 return cell("keyword", "echo");
             }
         }

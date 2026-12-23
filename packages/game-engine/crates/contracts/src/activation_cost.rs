@@ -446,7 +446,7 @@ impl<A: LifeAmount> ActivationCost<A> {
                     },
                 ),
                 // CR 602.2b, 601.2h: a hand or graveyard source pays with
-                // permanents it doesn't share a zone with (CR 702.49a).
+                // objects it doesn't share a zone with (CR 702.49a).
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(cost),
                 } => (
@@ -459,7 +459,9 @@ impl<A: LifeAmount> ActivationCost<A> {
                             || cost.valid_taking_all() && battlefield
                     }) && (battlefield
                         || matches!(zone, FunctioningZone::Hand | FunctioningZone::Graveyard)
-                            && cost.action.takes_permanents()),
+                            && cost.action.takes_permanents()
+                        || zone == FunctioningZone::Graveyard
+                            && cost.action == ChosenCostAction::Discard),
                 ),
                 CostTerm::RemovePlayerCounters { counter, amount } => (
                     8,

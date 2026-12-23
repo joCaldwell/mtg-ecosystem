@@ -306,8 +306,13 @@ fn aura_may_enter(
                         target,
                         controller,
                     )?
-                    && (chosen || txn.targetable_by(target, source.controller)?)
-                    && !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
+                    && if chosen {
+                        !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
+                    } else {
+                        let aura = txn.color_layer(object)?;
+                        txn.targetable_by(target, source.controller)?
+                            && !txn.target_barred(target, source.controller, &aura)?
+                    }
             }
             AttachmentHost::Player { player } => {
                 RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
@@ -686,8 +691,8 @@ fn damage_target_legal<'a>(
                 (!planeswalker_only || txn.is_battlefield_planeswalker(object))
                     && txn.targetable_by(object, controller)?
                     && characteristics()
-                        .and_then(|source| txn.protected_from(object, &source))
-                        .is_ok_and(|protected| !protected)
+                        .and_then(|source| txn.target_barred(object, controller, &source))
+                        .is_ok_and(|barred| !barred)
             }
         })
 }

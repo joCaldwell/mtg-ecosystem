@@ -49,7 +49,7 @@ pub(in crate::compose) fn proves_complex_keyword(
             .as_deref()
             .is_some_and(|costs| costs.iter().any(|c| !matches!(c, ast::Cost::Mana(_)))) =>
         {
-            costs::keyword(keyword, line).is_ok()
+            costs::keyword_spelled(keyword, line).is_ok()
         }
         "casualty" => casualty(keyword, text).is_ok(),
         "gift" if parameters(keyword) == ["gift"] => super::gift(keyword, text).is_ok(),

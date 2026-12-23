@@ -61,6 +61,16 @@ impl RulesTxn {
         protected_from(self, target, source)
     }
 
+    #[inline]
+    pub(crate) fn target_barred(
+        &self,
+        target: ObjectId,
+        controller: PlayerId,
+        source: &Characteristics,
+    ) -> Result<bool, String> {
+        target_barred(self, target, controller, source)
+    }
+
     // CR 608.2b: when the exact ability source has left, use its LKI,
     // even if the same physical card has since returned.
     #[inline]
@@ -154,6 +164,32 @@ fn protected_from(
             .iter()
             .any(|q| q.matches_characteristics(source) == Some(true)))
 }
+/// CR 702.11b,d, 702.16b: whether protection, or hexproof from a quality of
+/// the source of a spell or ability `controller` controls, keeps it from
+/// targeting `target`.
+fn target_barred(
+    txn: &RulesTxn,
+    target: ObjectId,
+    controller: PlayerId,
+    source: &Characteristics,
+) -> Result<bool, String> {
+    if txn.protected_from(target, source)? {
+        return Ok(true);
+    }
+    let Ok(o) = txn.current(target) else {
+        return Ok(false);
+    };
+    if o.controller == controller
+        || !o.present_on_battlefield()
+        || !(txn.current_keywords(target)?).contains(&KeywordAbility::HexproofFrom)
+    {
+        return Ok(false);
+    }
+    Ok(txn.current_keyword_values(target)?.iter().any(|k| {
+        k.name == KeywordAbility::HexproofFrom
+            && (k.quality.as_ref()).is_some_and(|q| q.matches_characteristics(source) == Some(true))
+    }))
+}
 fn targeting_characteristics<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
@@ -236,7 +272,18 @@ fn landwalk_prevents_block(
         .iter()
         .filter_map(|keyword| keyword.basic_landwalk_type())
         .collect();
-    if land_types.is_empty() {
+    let mut walked = vec![];
+    if keywords.contains(&KeywordAbility::Landwalk) {
+        let Ok(values) = txn.current_keyword_values(attacker) else {
+            return false;
+        };
+        walked.extend(
+            values
+                .into_iter()
+                .filter_map(|k| k.quality.filter(|_| k.name == KeywordAbility::Landwalk)),
+        );
+    }
+    if land_types.is_empty() && walked.is_empty() {
         return false;
     }
     let Some(attack) = txn
@@ -256,8 +303,10 @@ fn landwalk_prevents_block(
             return false;
         };
         land.has_type(CardKind::Land)
-            && land_types
+            && (land_types
                 .iter()
                 .any(|land_type| land.subtypes.iter().any(|s| s == land_type.subtype()))
+                || (walked.iter())
+                    .any(|land_is| land_is.matches_characteristics(&land) == Some(true)))
     })
 }

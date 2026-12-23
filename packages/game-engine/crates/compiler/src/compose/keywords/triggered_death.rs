@@ -7,7 +7,7 @@ use super::*;
 pub(super) fn echo(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     Ok(vec![Piece::Triggered(TriggeredAbility::echo(
         i.block,
-        i.mana()?,
+        i.payment()?,
     ))])
 }
 

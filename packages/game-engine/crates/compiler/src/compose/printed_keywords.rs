@@ -8,7 +8,8 @@
 //! | --- | --- | --- |
 //! | no parameter | its name | "Flying", "Prowess", "Myriad" |
 //! | a printed number | name and number | "Bushido 1", "Crew 2" |
-//! | landwalk for one land subtype (CR 702.14a) | "[subtype]walk" | "Mountainwalk" |
+//! | landwalk for one land (CR 702.14a) | "[subtype]walk", "[quality] landwalk" | "Mountainwalk", "Nonbasic landwalk" |
+//! | hexproof from fixed qualities (CR 702.11d) | "hexproof from [quality]" | "Hexproof from blue" |
 //! | protection from fixed qualities (CR 702.16a) | "protection from [quality]" | "Protection from black and from red" |
 //! | protection from each color (CR 702.16a, 105.1) | "protection from each color" | "Flying, protection from each color" |
 //! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
@@ -23,8 +24,8 @@
 //! | fixed keyword payment (CR 702.6a, 702.21a, 702.27a, 702.33a, 702.84a) | recorded terms | "Equip—Sacrifice a creature.", "Unearth—Pay eight {E}." |
 //! | flashback for fixed life or a sacrifice, optionally with mana (CR 702.34a) | exact cost | "Flashback—Sacrifice three creatures." |
 //! | equip a supported quality (CR 702.6c) | "equip [quality] [cost]" | "Equip legendary creature {3}" |
+//! | equip once each turn (CR 702.6a) | "equip [cost]. Activate only once each turn." | "Equip {0}. Activate only once each turn." |
 //! | enchant a lowered permanent restriction (CR 702.5a), its one rendering | "enchant [quality]" | "Enchant creature you control" |
-//! | nonbasic landwalk (CR 702.14c) | "nonbasic landwalk" | "Nonbasic landwalk" |
 //!
 //! Any other cost, quality or further field is declined. Which
 //! keywords the card's rules support is the keyword lowerer's question, not
@@ -129,7 +130,7 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         keyword: name,
         cost,
         cost_modifications: None,
-        restriction: None,
+        restriction,
         amount,
         bindings: None,
         variable_constraints: None,
@@ -150,6 +151,14 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         None => None,
         Some(cost) => Some(mana_cost(cost)?),
     };
+    // CR 702.6a: "Equip [cost]. Activate only once each turn."
+    let after = match restriction.as_deref() {
+        None => "",
+        Some(ast::ActivationRestriction::OnceEachTurn(_)) if name == "equip" && mana.is_some() => {
+            ". Activate only once each turn."
+        }
+        Some(_) => return None,
+    };
     let fields = filter.as_deref().map(present_fields);
     let fields = fields.as_deref();
     let printed = match (amount.as_deref(), from, filter.as_deref(), &mana) {
@@ -164,25 +173,10 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         {
             return Some(format!("{name} {count}—{mana}"));
         }
-        // CR 702.14a: "[land type]walk" for one land subtype.
-        // CR 702.14c: "nonbasic landwalk".
-        (None, None, Some(filter), None)
-            if name == "landwalk"
-                && fields == Some(&["types", "non_supertypes"])
-                && strings(&filter.types) == ["land"]
-                && strings(&filter.non_supertypes) == ["basic"] =>
-        {
-            "nonbasic landwalk".to_owned()
-        }
-        (None, None, Some(filter), None) if name == "landwalk" => {
-            let [subtype] = strings(&filter.subtypes) else {
-                return None;
-            };
-            (fields == Some(&["types", "subtypes"])
-                && strings(&filter.types) == ["land"]
-                && !subtype.is_empty())
-            .then(|| format!("{}walk", subtype.to_lowercase()))?
-        }
+        // CR 702.14a: "[quality] landwalk" and "[land type]walk".
+        (None, None, Some(_), None) if name == "landwalk" => keywords::quality_phrase(keyword)?,
+        // CR 702.11d.
+        (None, Some(_), None, None) if name == "hexproof" => keywords::quality_phrase(keyword)?,
         // CR 702.29e: "[subtype]cycling" for one subtype, and "basic
         // landcycling".
         (None, None, Some(filter), Some(_)) if name == "typecycling" => {
@@ -233,7 +227,7 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         _ => return None,
     };
     Some(match mana {
-        Some(mana) => format!("{printed} {mana}"),
+        Some(mana) => format!("{printed} {mana}{after}"),
         None => printed,
     })
 }

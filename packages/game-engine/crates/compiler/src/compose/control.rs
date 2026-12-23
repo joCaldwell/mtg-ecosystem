@@ -114,7 +114,7 @@ use instead::{Instead, instead, names_only_the_originals, names_result_of, refer
 pub(super) use optional::{keeps_objects, optional_or};
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, with_decider};
-pub(super) use payments::{capped_payment, payment, sentence_payment, sole_payment_x};
+pub(super) use payments::{capped_payment, sentence_payment, sole_payment_x};
 use payments::{payment_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;

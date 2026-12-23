@@ -1,4 +1,4 @@
-use super::costs::{fixed_sacrifice, hybrid_symbol};
+use super::costs::hybrid_symbol;
 use super::programs::{modal_shape, program, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
@@ -10,7 +10,6 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
         && !(a.functioning_zone == FunctioningZone::Battlefield
             && a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
-            && (a.cost.mana_only().is_some() || fixed_sacrifice(&a.cost.0))
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
                 if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
@@ -96,12 +95,16 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("activated", "cost_change");
     }
-    // CR 107.3a, 107.4e-f, 602.2b: a battlefield ability's X and hybrid or
-    // Phyrexian symbols are announced before its targets and paid in its
-    // mana window; a modal ability or another zone has no announcement. An
-    // X of chosen objects is announced the same way (CR 601.2b).
+    // CR 107.3a, 107.4e-f, 602.2b: an ability's X and hybrid or Phyrexian
+    // symbols are announced before its targets and paid in its mana window; a
+    // modal ability has no announcement. An X of chosen objects is announced
+    // the same way (CR 601.2b).
     if (a.announces_x() || !a.hybrid_mana.is_empty())
-        && (a.functioning_zone != FunctioningZone::Battlefield || a.modal.is_some())
+        && (a.modal.is_some()
+            || !matches!(
+                a.functioning_zone,
+                FunctioningZone::Battlefield | FunctioningZone::Hand | FunctioningZone::Graveyard
+            ))
     {
         return cell("activated", "announced_mana");
     }
@@ -208,7 +211,9 @@ fn try_off_battlefield_activation(
     if a.cost
         .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
     {
-        if a.cost.0.len() != 2 || a.cost.mana().is_none() {
+        // CR 702.129a: "[Cost], Exile this card": mana, and perhaps cards
+        // discarded.
+        if a.cost.mana().is_none() || a.cost.0.len() != 2 + usize::from(a.cost.chosen().is_some()) {
             return Some(cell("activated", "off_battlefield_cost"));
         }
         if !restriction_supported(a, false) {
@@ -366,17 +371,4 @@ fn equip_filter(filter: &PermanentFilter) -> bool {
         && !filter.opponent
         && !filter.tapped
         && filter.power.is_none()
-        && filter
-            .predicate
-            .as_ref()
-            .is_none_or(|pred| match pred.0.as_slice() {
-                [kir::Atom::Legendary]
-                | [
-                    kir::Atom::CommanderOf {
-                        player: kir::PlayerExpr::EachPlayer,
-                    },
-                ] => true,
-                [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
-                _ => false,
-            })
 }
