@@ -151,6 +151,7 @@ const NAMED: &[&str] = &[
     "offspring",
     "replicate",
     "casualty",
+    "conspire",
     "buyback",
     "evoke",
     "echo",

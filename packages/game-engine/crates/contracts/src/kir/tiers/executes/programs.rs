@@ -204,6 +204,7 @@ pub(super) fn validate_program(
     validate_target_bindings(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
         cast_options: own,
+        given: None,
         in_combat,
         linked_type,
         aura,
@@ -306,9 +307,7 @@ pub(super) fn check_spell_programs(
 /// announce, of a card with these cast options.
 fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
     matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
-    && keys.iter().all(|CastOptionKey::Printed(index)| {
-        own.get(usize::from(*index)).is_some_and(CastOption::optional)
-    }))
+    && keys.iter().all(|key| key.of(own).is_some_and(CastOption::optional)))
 }
 
 /// CR 601.2b, 700.2a: a modal spell takes additional costs only as one

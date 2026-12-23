@@ -1872,7 +1872,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
     let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
-    ex["state"]["play_permission_uses"] = json!([[{"permission": grant, "count": 1}], [], [], []]);
+    let used = json!({"source": obj, "key": {"card": obj.card}, "ability": 0});
+    ex["state"]["cast_uses"] = json!([[{"of": used, "count": 1}], [], [], []]);
     ex["state"]["stack"][0]["cast"]["permission"] = grant;
     ex["state"]["visibility"][0]["last_view"]["stack"][0]["permission_oracle_id"] =
         json!(B.get().definitions[0].oracle_id);

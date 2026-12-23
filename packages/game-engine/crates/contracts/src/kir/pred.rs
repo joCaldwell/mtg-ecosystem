@@ -255,6 +255,19 @@ impl Atom {
         matches!(self, Self::Attacking { defender: Some(test) } if !test.filter_readable())
     }
 
+    /// CR 702.78a: "that shares a color with it", of the source.
+    pub fn shares_source_color(&self) -> bool {
+        matches!(
+            self,
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::Color,
+                set: SetExpr::One {
+                    object: Ref::Source
+                }
+            }
+        )
+    }
+
     /// CR 607.2a: comparison with any member of this source's linked exile.
     pub fn shares_linked_name(&self) -> bool {
         matches!(

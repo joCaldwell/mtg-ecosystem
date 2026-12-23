@@ -589,7 +589,14 @@ fn tap_payment_candidates(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
-    tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)
+    let mut candidates =
+        tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)?;
+    // CR 601.2h: a creature tapped for another cost can't also tap for this.
+    let taps: Vec<ObjectId> = chosen_cost::early_picks(txn, entry)
+        .filter_map(|(action, id)| (action == ChosenCostAction::Tap).then_some(id))
+        .collect();
+    candidates.retain(|(id, _)| !taps.contains(id));
+    Ok(candidates)
 }
 /// CR 609.4b: what mana still has to pay, as its permission lets mana pay it.
 fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
@@ -972,7 +979,7 @@ fn finish_paid_cast(
         &cast.spending_restricted,
     )?;
     txn.collect_cast_triggers(stack)?;
-    txn.consume_play_permission(stack)?;
+    cast_uses::spend(txn, stack)?;
     txn.rules_mut().commanders.record_cast(
         stack.source_id()?.card,
         stack.controller,

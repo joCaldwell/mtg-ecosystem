@@ -52,6 +52,7 @@ fn keyword_place(name: &str) -> Option<Place> {
         "squad" => (0, K::Squad),
         "replicate" => (0, K::Replicate),
         "casualty" => (0, K::Casualty),
+        "conspire" => (0, K::Conspire),
         "offspring" => (0, K::Offspring),
         "evoke" => (3, K::Evoke),
         "dash" => (3, K::Dash),

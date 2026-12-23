@@ -259,6 +259,9 @@ impl RulesTxn {
 #[derive(Default)]
 struct PaymentBudget {
     staged: BTreeSet<ObjectId>,
+    /// CR 601.2b: the other objects picked for the spell's costs, which may
+    /// tap but not leave.
+    kept: BTreeSet<ObjectId>,
     conflict: bool,
     needs_untapped: bool,
     eligible: Vec<ObjectId>,
@@ -277,8 +280,13 @@ impl PaymentBudget {
             && self.eligible.binary_search(&id).is_ok()
     }
 
+    /// Whether `id` pays for the spell and couldn't if it paid this too.
+    fn committed(&self, action: ChosenCostAction, id: &ObjectId) -> bool {
+        self.staged.contains(id) || action != ChosenCostAction::Tap && self.kept.contains(id)
+    }
+
     fn reserve(&mut self, action: ChosenCostAction, id: ObjectId) {
-        self.conflict |= self.staged.contains(&id);
+        self.conflict |= self.committed(action, &id);
         if self.consumes(action, id)
             && let Ok(index) = self.eligible.binary_search(&id)
         {
@@ -315,15 +323,17 @@ fn outer_payment_budget(txn: &RulesTxn, frame: &Frame) -> Result<Option<PaymentB
         if let Some(picks) = &cast.tap_payment {
             budget.staged.extend(picks.iter().map(|(id, _)| *id));
         }
+        for (action, id) in chosen_cost::early_picks(txn, entry) {
+            match action {
+                ChosenCostAction::Tap => budget.staged.insert(id),
+                _ => budget.kept.insert(id),
+            };
+        }
         if let Some((cost, eligible)) = txn.mode_payment_objects(entry)? {
             budget.needs_untapped = cost.action == ChosenCostAction::Tap;
             budget.eligible = eligible;
             budget.required = cost.least_count();
-        } else if let Some(picked) = chosen_cost::early_picks(entry) {
-            // CR 601.2b: those objects and no others pay for the spell.
-            budget.required = picked.len();
-            budget.eligible = picked;
-        } else if budget.staged.is_empty() {
+        } else if budget.staged.is_empty() && budget.kept.is_empty() {
             return Ok(None);
         }
         budget
@@ -514,7 +524,7 @@ fn mana_cost_offer(
         }
         let spare = budget.eligible.len() - budget.required;
         let needed = |id: &ObjectId| budget.consumes(cost.action, *id);
-        objects.retain(|id| !budget.staged.contains(id) && (spare > 0 || !needed(id)));
+        objects.retain(|id| !budget.committed(cost.action, id) && (spare > 0 || !needed(id)));
         let shared = objects.iter().filter(|id| needed(id)).count();
         if objects.len() - shared + shared.min(spare) < count {
             return Ok(None);

@@ -10,7 +10,7 @@ use mtg_contracts::{
     source_object, target_object, target_player,
 };
 use mtg_core::query::{self, Tri};
-use mtg_core::{ActivatedAbilityIdentity, Declaration, Proposal, VisibleTriggerAbility};
+use mtg_core::{ActivatedAbilityIdentity, Declaration, OptionRef, Proposal, VisibleTriggerAbility};
 use std::collections::BTreeSet;
 
 /// CR 613.4c: the kernel set and negative toughness of an end-of-turn set
@@ -1910,15 +1910,16 @@ impl Strategy<'_> {
             let mut payable = game.payable_branches(way).ok()?;
             payable.sort_by_key(|key| d.cast_option(*key).is_none_or(|o| o.mana.is_none()));
             branch = Some(payable.into_iter().find(|key| {
-                let declared = Declaration::announcing([*key], x.as_ref(), &[]);
+                let declared = Declaration::announcing([OptionRef::Printed(*key)], x.as_ref(), &[]);
                 game.quote(way, &declared).is_ok_and(|cost| {
                     let quote = Some((game, way, &declared));
                     self.casting_mana_plan(v, d, Some(&o.handle), cost, quote)
                         .is_some()
                 })
-            })?);
+            })?)
+            .map(OptionRef::Printed);
         }
-        let declared = Declaration::announcing(branch, x.as_ref(), &[]);
+        let declared = Declaration::announcing(branch.clone(), x.as_ref(), &[]);
         let ordinary_cost = match game {
             Some(game) => own.and_then(|way| game.quote(way, &declared).ok()),
             // CR 601.2f: use an engine quote for a graveyard cast with
@@ -1957,7 +1958,7 @@ impl Strategy<'_> {
             }
         };
         let unchanged_cost = d.characteristics.hybrid_mana.is_empty() && !has_required_cost(d);
-        let mut selected_cost = own.zip(branch).and_then(|(way, key)| way.option_id(key));
+        let mut selected_cost = own.zip(branch).and_then(|(way, key)| way.option_id(&key));
         let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
             let (choices, plan) = self.casting_mana_plan(
                 v,
@@ -1988,7 +1989,7 @@ impl Strategy<'_> {
                 let alt = game?.quote(way, &Declaration::default()).ok()?;
                 let (choices, plan) =
                     self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
-                selected_cost = way.option_id(way.instead?);
+                selected_cost = way.option_id(way.instead.as_ref()?);
                 (alt, choices, plan)
             }
         };
@@ -2001,14 +2002,17 @@ impl Strategy<'_> {
             && let Some((key, _)) = d
                 .keyed_cast_options()
                 .find(|(_, option)| option.repeats() && option.chosen_object().is_none())
-            && let Ok(with_additional) =
-                game.quote(way, &Declaration::announcing([key], x.as_ref(), &[]))
+                .map(|(key, option)| (OptionRef::Printed(key), option))
+            && let Ok(with_additional) = game.quote(
+                way,
+                &Declaration::announcing([key.clone()], x.as_ref(), &[]),
+            )
             && let Some((_, funded)) =
                 self.casting_mana_plan(v, d, Some(&o.handle), with_additional.clone(), None)
         {
             cost = with_additional;
             plan = funded;
-            selected_cost = way.option_id(key);
+            selected_cost = way.option_id(&key);
         }
         self.memory.payment.announced_cost = unchanged_cost.then_some(cost);
         self.memory.hybrid_choices = choices;

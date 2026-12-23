@@ -101,7 +101,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .take()
                 .ok_or("missing hybrid cost choice")?;
 
-            let colors = input.hybrid_colors(txn.entry_hybrid_symbols(txn.top()?)?)?;
+            let colors = input.hybrid_colors(&txn.entry_hybrid_symbols(txn.top()?)?)?;
             txn.rules_mut()
                 .stack
                 .last_mut()

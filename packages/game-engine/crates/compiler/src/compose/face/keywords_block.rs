@@ -227,11 +227,12 @@ fn lower_casting_keyword(
             });
             labels.statics.push(label);
         }
-        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty" | "buyback" => {
+        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty"
+        | "conspire" | "buyback" => {
             let (keyword, option) = keywords::optional_cost(one, line)?;
             let source = match keyword {
                 CastKeyword::Squad | CastKeyword::Offspring => !spell_kind,
-                CastKeyword::Buyback => spell_kind,
+                CastKeyword::Buyback | CastKeyword::Conspire => spell_kind,
                 _ => true,
             };
             if !source
@@ -247,7 +248,7 @@ fn lower_casting_keyword(
                 CastKeyword::Squad | CastKeyword::Offspring => {
                     Some(keywords::paid_tokens(keyword, &option, label))
                 }
-                CastKeyword::Replicate | CastKeyword::Casualty => {
+                CastKeyword::Replicate | CastKeyword::Casualty | CastKeyword::Conspire => {
                     Some(keywords::paid_copies(keyword, &option, label))
                 }
                 _ => None,

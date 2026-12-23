@@ -49,9 +49,9 @@ use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_vali
 use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, HandSizeChange, LookAudience,
-    PlayerAction, PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellRule, SpellRuleGift,
-    TapKeyword, activation_cost_change_supported, cast_spell_filter_admitted,
-    cast_trigger_admitted, program_grants_ability,
+    PlayerAction, PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellOptionGift,
+    SpellRule, SpellRuleGift, TapKeyword, activation_cost_change_supported,
+    cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
 };
 pub(crate) use spells::{cost_amount, counts_all_counter_kinds};
 

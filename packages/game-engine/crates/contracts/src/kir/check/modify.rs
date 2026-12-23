@@ -41,7 +41,16 @@ impl VerbDesc for Modify {
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
                 InstallableRule::UntapSkip { affects, .. } => walk.set(affects),
-                InstallableRule::SpellRule(rule) => walk.player(&rule.caster),
+                InstallableRule::SpellRule(rule) => {
+                    walk.player(&rule.caster)?;
+                    match &rule.gives {
+                        SpellRuleGift::Cost {
+                            multiplier: Some(by),
+                            ..
+                        } => walk.amount(by),
+                        _ => Ok(()),
+                    }
+                }
             },
             Verb::SetCombatRules { affects, rules, .. } => {
                 rules
@@ -664,6 +673,7 @@ impl Walk<'_, '_> {
             event: event.as_ref(),
             in_combat: false,
             cast_options: &[],
+            given: None,
             linked_type: false,
             aura: false,
             granted: false,

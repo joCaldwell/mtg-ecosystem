@@ -23,6 +23,7 @@ mod statics;
 mod targets;
 mod triggers;
 
+pub(in crate::kir) use costs::given_cost_admitted;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};
 pub use targets::Route;

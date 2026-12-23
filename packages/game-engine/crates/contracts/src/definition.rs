@@ -98,8 +98,7 @@ impl Definition {
     }
 
     pub fn cast_option(&self, key: CastOptionKey) -> Option<&CastOption> {
-        let CastOptionKey::Printed(index) = key;
-        self.cast_options.get(usize::from(index))
+        key.of(&self.cast_options)
     }
 
     /// CR 601.2f-h: the terms every cast of this face pays beside its mana.
@@ -470,19 +469,32 @@ impl Definition {
     /// CR 702.85a: the cast keywords this face's statics give spells, in
     /// static order (`StaticRule::SpellAbility`).
     fn spell_granted(&self) -> impl Iterator<Item = &TriggeredAbility> {
+        self.spell_gifts().filter_map(kir::SpellRuleGift::trigger)
+    }
+
+    fn spell_gifts(&self) -> impl Iterator<Item = &kir::SpellRuleGift> {
         self.static_abilities
             .iter()
             .filter_map(|s| match &s.effect {
                 kir::StaticEffect::Rule {
-                    rule:
-                        kir::StaticRule::SpellAbility(kir::SpellAbilityGrant {
-                            gives: kir::SpellRuleGift::Trigger { ability },
-                            ..
-                        }),
+                    rule: kir::StaticRule::SpellAbility(grant),
                     ..
-                } => Some(ability),
+                } => Some(&grant.gives),
                 _ => None,
             })
+    }
+
+    /// CR 607.2i, 702.56a: the option given with the trigger that runs
+    /// `program`.
+    pub(crate) fn option_given_with(&self, program: &SpellProgram) -> Option<&CastOption> {
+        self.spell_gifts().find_map(|gift| {
+            let kir::SpellRuleGift::Option(given) = gift else {
+                return None;
+            };
+            let mut own = given.trigger.iter().flat_map(TriggeredAbility::programs);
+            own.any(|own| std::ptr::eq(own, program))
+                .then_some(&*given.option)
+        })
     }
 
     pub fn validate(&self) -> Result<(), String> {

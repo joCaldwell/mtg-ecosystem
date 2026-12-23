@@ -438,6 +438,18 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     mtg_contracts::kir::SpellRuleGift::TapPayment { keyword },
                                     SpellGift::TapPayment { keyword: saved },
                                 ) => keyword == saved,
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::AsThoughFlash,
+                                    SpellGift::AsThoughFlash,
+                                ) => true,
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::Cost { change, multiplier },
+                                    SpellGift::Cost { change: saved, times },
+                                ) => {
+                                    change == saved
+                                        && multiplier.is_some() == times.is_some()
+                                        && times.as_ref().is_none_or(|n| !n.is_negative())
+                                }
                                 _ => false,
                             }
                             && txn.state.rules.original_seating.contains(caster)

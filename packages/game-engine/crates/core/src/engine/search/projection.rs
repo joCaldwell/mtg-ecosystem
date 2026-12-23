@@ -511,11 +511,8 @@ fn project_sampled_world(
     }
     for (populated, path) in [
         (
-            rules
-                .play_permission_uses
-                .iter()
-                .any(|uses| !uses.is_empty()),
-            "play_permission_uses",
+            rules.cast_uses.iter().any(|uses| !uses.is_empty()),
+            "cast_uses",
         ),
         (!rules.activation_uses.is_empty(), "activation_uses"),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),

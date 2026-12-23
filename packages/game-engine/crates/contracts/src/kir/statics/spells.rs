@@ -93,8 +93,7 @@ pub struct PlayerRestriction {
 ///
 /// (D) `spells` reads the spell's characteristics as it became cast, and
 /// its mana value with the announced X (CR 202.3e), so it admits only
-/// [`cast_spell_filter_admitted`] atoms. (D) `nth` counts the turn's
-/// casts by zone alone, so it stands only with an empty `spells`.
+/// [`cast_spell_filter_admitted`] atoms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAbilityGrant {
@@ -103,8 +102,8 @@ pub struct SpellAbilityGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<HistoryZone>,
     /// "The first spell [caster] casts [from zone] each turn": the spell is
-    /// the caster's `nth` cast this turn from `from`, counting every cast
-    /// of the turn (CR 611.3a).
+    /// the caster's `nth` cast this turn from `from` that matches `spells`,
+    /// counting every cast of the turn (CR 611.3a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nth: Option<u32>,
     pub gives: SpellRuleGift,
@@ -133,23 +132,24 @@ impl SpellAbilityGrant {
     /// CR 601.2i, 113.10: the filter is read, the zone is one a spell is
     /// cast from, and the gift is a trigger on its holder's own cast with no
     /// condition, limit or window (each would key a use row or gate by a
-    /// printed index the grant does not have), or a tap payment (CR 702.51a,
-    /// 702.126a). (D) A tap payment is read at payment and before a cast
-    /// from characteristics alone ([`Pred::matches_characteristics`]), so
-    /// its filter reads no mana value and it has no ordinal. The static and
-    /// the installed arm share it; each checks its own caster.
+    /// printed index the grant does not have), a tap payment (CR 702.51a,
+    /// 702.126a) or a cast option (CR 118.8-9). (D) The last two are read
+    /// before a cast, from characteristics alone
+    /// ([`Pred::matches_characteristics`]), and an ordinal counts casts by
+    /// them, so neither filter reads a mana value. The static and the
+    /// installed arm share it; each checks its own caster.
     pub fn grant_admitted(&self) -> bool {
+        let steady = self.spells.0.iter().all(Atom::is_characteristic);
         cast_spell_filter_admitted(&self.spells)
             && cast_zone_admitted(self.from)
-            && self
-                .nth
-                .is_none_or(|nth| (1..=4).contains(&nth) && self.spells.is_empty())
+            && self.nth.is_none_or(|nth| (1..=4).contains(&nth) && steady)
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
-                SpellRuleGift::TapPayment { .. } => {
-                    self.nth.is_none() && self.spells.0.iter().all(Atom::is_characteristic)
-                }
-                SpellRuleGift::CantBeCountered => false,
+                SpellRuleGift::TapPayment { .. } => steady,
+                SpellRuleGift::Option(given) => steady && given.admitted(),
+                SpellRuleGift::CantBeCountered
+                | SpellRuleGift::AsThoughFlash
+                | SpellRuleGift::Cost { .. } => false,
             }
     }
 }
@@ -210,7 +210,7 @@ pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
 ///
 /// (D) A `next` rule picks its spell by the characteristics it has as it
 /// moves to the stack, before X is announced, so its filter reads no mana
-/// value. (D) A rule for every spell has no filter until a card needs one.
+/// value. (D) A rule for every spell reads its filter alike.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellRule {
@@ -238,6 +238,80 @@ pub enum SpellRuleGift {
     /// on the stack, so tap payers pay its total cost as if printed. (D) An
     /// installed rule gives it only as `next` until a card needs a lasting one.
     TapPayment { keyword: TapKeyword },
+    /// CR 118.8-9, 601.2b: another way to cast the spell or another cost it
+    /// may add. (D) Only a static gives one until a card needs an installed
+    /// one.
+    Option(SpellOptionGift),
+    /// CR 601.3b: the caster may cast the spell as though it had flash. (D)
+    /// Installed rules only; a static has [`StaticRule::CastAsThoughFlash`].
+    AsThoughFlash,
+    /// CR 601.2f: the spell costs more or less. The multiplier is read once,
+    /// as the rule is installed (CR 608.2h). (D) Installed rules only; a
+    /// static has [`StaticRule::SpellCost`].
+    Cost {
+        change: SpellCostChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multiplier: Option<Amount>,
+    },
+}
+
+impl SpellRuleGift {
+    /// CR 113.7a: the trigger on the spell's own cast that comes with it.
+    pub fn trigger(&self) -> Option<&crate::TriggeredAbility> {
+        match self {
+            Self::Trigger { ability } => Some(ability),
+            Self::Option(given) => given.trigger.as_ref(),
+            Self::CantBeCountered
+            | Self::TapPayment { .. }
+            | Self::AsThoughFlash
+            | Self::Cost { .. } => None,
+        }
+    }
+}
+
+/// CR 113.10, 601.2b: a cast option a permanent gives spells ("each red
+/// spell you cast has conspire"; "you may pay {W}{U}{B}{R}{G} rather than
+/// pay the mana cost for spells you cast").
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpellOptionGift {
+    pub option: Box<crate::CastOption>,
+    /// CR 702.56a: the option's mana is the spell's own mana cost.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub own_mana: bool,
+    /// CR 702.78a, 702.153a: the keyword's trigger on the spell's own cast.
+    /// It triggers only if this gift's option was paid, so it states no
+    /// condition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<crate::TriggeredAbility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<super::super::TurnUseLimit>,
+}
+
+impl SpellOptionGift {
+    /// The grant says which spells, from where and which cast of the turn;
+    /// the option states only what is paid.
+    fn admitted(&self) -> bool {
+        let option = &self.option;
+        option.opens.is_empty()
+            && option.usable_from.is_empty()
+            && option.when.is_none()
+            && option.less.is_none()
+            && option.becomes.is_none()
+            && option.then.is_none()
+            && option.completion.is_none()
+            && self.trigger.as_ref().is_none_or(cast_trigger_admitted)
+            && self.limit.is_none_or(|limit| limit.maximum > 0)
+            && crate::kir::tiers::given_cost_admitted(option, self.own_mana)
+            && match option.role {
+                crate::CastRole::Instead => self.trigger.is_none() && !self.own_mana,
+                crate::CastRole::Extra { .. } => {
+                    option.optional() && self.trigger.is_some() && self.limit.is_none()
+                }
+                crate::CastRole::Branch => false,
+            }
+    }
 }
 
 /// CR 702.51a, 702.126a: a keyword that lets tapped permanents pay a
@@ -255,14 +329,19 @@ impl SpellRule {
     pub fn admitted(&self) -> bool {
         cast_spell_filter_admitted(&self.spells)
             && cast_zone_admitted(self.from)
-            && if self.next {
-                !reads_mana_value(&self.spells)
-            } else {
-                self.spells.is_empty()
-            }
+            && !reads_mana_value(&self.spells)
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
                 SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => self.next,
+                SpellRuleGift::Option(_) => false,
+                SpellRuleGift::AsThoughFlash => true,
+                SpellRuleGift::Cost { change, .. } => {
+                    let mana = change.mana();
+                    !change.floored()
+                        && !change.colored_only()
+                        && !mana.generic.is_negative()
+                        && !mana.colored.contains(&Color::C)
+                }
             }
     }
 }

@@ -15,7 +15,9 @@ fn reject(what: &str) -> Failure {
 
 /// `Some` when `effect` is this spell's own printed alternative cost.
 pub(super) fn lower(effect: &ast::StaticEffect) -> Option<Result<CastOption, Failure>> {
-    if let ast::StaticEffect::AlternativeCost(cost) = effect {
+    if let ast::StaticEffect::AlternativeCost(cost) = effect
+        && names_spell(&cost.spells)
+    {
         return Some(rather_than_mana_cost(cost));
     }
     own_play_permission(effect)
@@ -24,7 +26,13 @@ pub(super) fn lower(effect: &ast::StaticEffect) -> Option<Result<CastOption, Fai
 
 /// Whether [`lower`] reads `effect`.
 pub(super) fn declared(effect: &ast::StaticEffect) -> bool {
-    matches!(effect, ast::StaticEffect::AlternativeCost(_)) || own_play_permission(effect).is_some()
+    matches!(effect, ast::StaticEffect::AlternativeCost(cost) if names_spell(&cost.spells))
+        || own_play_permission(effect).is_some()
+}
+
+/// "This spell".
+fn names_spell(what: &ast::ObjectRef) -> bool {
+    matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
 }
 
 /// "You may cast this spell [for an alternative cost]."
@@ -45,8 +53,7 @@ fn own_play_permission(
     else {
         return None;
     };
-    matches!(&**what, ast::ObjectRef::This(this) if this.noun == "spell")
-        .then_some((&permission.permission, alternative))
+    names_spell(what).then_some((&permission.permission, alternative))
 }
 
 /// CR 118.9: the option in a hand or command zone cast, its terms already
@@ -110,7 +117,7 @@ fn without_mana_cost(
 fn rather_than_mana_cost(cost: &ast::StaticEffectAlternativeCost) -> Result<CastOption, Failure> {
     let ast::StaticEffectAlternativeCost {
         who,
-        spells,
+        spells: _,
         costs,
         condition,
         bindings: None,
@@ -122,9 +129,6 @@ fn rather_than_mana_cost(cost: &ast::StaticEffectAlternativeCost) -> Result<Cast
     };
     if !matches!(**who, ast::PlayerRef::You(_)) {
         return Err(reject("player"));
-    }
-    if !matches!(&**spells, ast::ObjectRef::This(this) if this.noun == "spell") {
-        return Err(reject("spells"));
     }
     let (terms, hybrid, x) = costs::announced_terms(costs).map_err(|_| reject("cost"))?;
     let terms = costs::printed_life(terms).map_err(|_| reject("cost"))?;

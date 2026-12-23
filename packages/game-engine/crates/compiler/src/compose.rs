@@ -287,6 +287,7 @@ fn control_env<'a>(
         // Definition admission decides it, as for X.
         in_combat: true,
         cast_options: &[],
+        given: None,
         linked_type: true,
         // Definition admission decides it, as for X.
         aura: true,

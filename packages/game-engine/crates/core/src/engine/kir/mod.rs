@@ -798,6 +798,10 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             } = &entry.kind
                 && entry.source == Some(cast.spell.object)
             {
+                if *options == [CastOptionKey::Given] {
+                    let origin = entry.kind.granted_origin().ok_or("no gift to count")?;
+                    return spell_gifts::times_paid(txn, cast.stack_id, &origin);
+                }
                 return history_query::cast_payments(txn, cast.stack_id, options);
             }
             // CR 601.2b-c: a spell on the stack keeps its own announcement.

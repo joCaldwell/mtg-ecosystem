@@ -4,9 +4,10 @@
 //! read it here.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use cast::OptionRef;
 use casting::{GrantRoute, PlayPermissionId, SpellAnnouncement};
 use chosen_cost::SpellPayer;
-use optional_costs::KeyedOption;
+use optional_costs::{KeyedOption, printed};
 
 /// The permission a cast action names.
 #[derive(Clone, Copy)]
@@ -79,17 +80,17 @@ impl CastAction {
 pub struct Proposal {
     pub(super) cast: SpellAnnouncement,
     /// CR 118.9: the option paid in place of the price the cast itself has.
-    pub instead: Option<CastOptionKey>,
+    pub instead: Option<OptionRef>,
     /// What the cast may announce, in the order its question lists them.
-    options: Vec<CastOptionKey>,
+    options: Vec<OptionRef>,
 }
 
 impl Proposal {
     /// The name the question of how to cast the spell gives this option.
-    pub fn option_id(&self, key: CastOptionKey) -> Option<u32> {
+    pub fn option_id(&self, key: &OptionRef) -> Option<u32> {
         (0..)
             .zip(&self.options)
-            .find_map(|(id, option)| (*option == key).then_some(id))
+            .find_map(|(id, option)| (option == key).then_some(id))
     }
 }
 
@@ -186,12 +187,13 @@ pub(super) fn options_for<'d>(
 ) -> Result<Vec<KeyedOption<'d>>, String> {
     let mut options: Vec<_> = (definition.keyed_cast_options())
         .filter(|(_, option)| option.announced_extra())
+        .map(printed)
         .collect();
     if let Some((key, option)) =
         optional_costs::alternative_cost_in_zone(txn, definition, from, permission)
         && (option.when.as_ref()).map_or(Ok(true), holds)?
     {
-        options.push((key, option));
+        options.push(printed((key, option)));
     }
     Ok(options)
 }
@@ -203,9 +205,34 @@ fn live_options<'d>(
     definition: &'d Definition,
 ) -> Result<Vec<KeyedOption<'d>>, String> {
     let permission = cast.play_permission.as_ref();
-    options_for(txn, definition, cast.cast_from, permission, |condition| {
+    let mut options = options_for(txn, definition, cast.cast_from, permission, |condition| {
         txn.evaluate_condition(&modal::announcement_context(cast.player), condition)
-    })
+    })?;
+    if spell_gifts::any_static(txn) {
+        let (source, from) = (cast.source(), cast.cast_from);
+        let object = txn.current(cast.original_object)?;
+        let reads = spell_gifts::SpellCast {
+            caster: cast.player,
+            from,
+            characteristics: casting::proposal_values(
+                txn,
+                object,
+                cast.face,
+                cast.face_down,
+                cast.player,
+                &definition.characteristics,
+            )?,
+            entry: None,
+        };
+        // CR 118.9a: beside no other alternative.
+        let instead = !cast.face_down
+            && costs::base_price(txn, source, from, permission, &PlayCost::Printed, &[])?
+                == cast::BasePrice::Printed;
+        options.extend(spell_gifts::given_options(
+            txn, &reads, definition, instead,
+        )?);
+    }
+    Ok(options)
 }
 
 fn proposals(
@@ -224,7 +251,7 @@ fn proposals(
 
 pub(super) fn ways_of(
     txn: &RulesTxn,
-    (cast, prices): (SpellAnnouncement, Vec<Option<CastOptionKey>>),
+    (cast, prices): (SpellAnnouncement, Vec<Option<OptionRef>>),
 ) -> Result<Vec<Proposal>, String> {
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
     let options: Vec<_> = (live_options(txn, &cast, definition)?.into_iter())
@@ -244,8 +271,9 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     let cast = &proposal.cast;
     let source = cast.source();
     let mut declared = std::borrow::Cow::Borrowed(declared);
-    if let Some(key) = proposal.instead {
-        (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::printed(key));
+    if let Some(option) = &proposal.instead {
+        (declared.to_mut().options.get_or_insert_default())
+            .push(ChosenOption::once(option.clone()));
     }
     if !casting::graveyard_life_payable(txn, cast)? {
         return Err("insufficient life for graveyard cast".into());
@@ -309,7 +337,7 @@ pub(super) fn propose(
     player: PlayerId,
     action: CastAction,
     prices: Prices,
-) -> Result<(SpellAnnouncement, Vec<Option<CastOptionKey>>), RuleError> {
+) -> Result<(SpellAnnouncement, Vec<Option<OptionRef>>), RuleError> {
     let proposal = propose_by(txn, player, action, prices);
     match (&proposal, action.grant) {
         (Err(RuleError::Illegal(_)), Grant::Ordinary) if !action.face_down => {
@@ -329,7 +357,7 @@ fn propose_by(
     player: PlayerId,
     action: CastAction,
     prices: Prices,
-) -> Result<(SpellAnnouncement, Vec<Option<CastOptionKey>>), RuleError> {
+) -> Result<(SpellAnnouncement, Vec<Option<OptionRef>>), RuleError> {
     if !matches!(txn.state.rules.frame, Frame::Priority) || txn.state.rules.priority != player {
         return Err(RuleError::illegal(
             "spell proposal requires its ordinary priority owner",
@@ -368,7 +396,7 @@ pub(super) fn legal_prices(
     definition: &Definition,
     values: &Characteristics,
     prices: Prices,
-) -> Result<Vec<Option<CastOptionKey>>, RuleError> {
+) -> Result<Vec<Option<OptionRef>>, RuleError> {
     let (player, spell) = (cast.player, cast.original_object);
     // CR 601.2h: a resolving instruction's cast pays no graveyard route.
     let payer = if prices == Prices::Own {
@@ -395,7 +423,7 @@ pub(super) fn legal_prices(
                 Some(program) => obstacle(program)?.is_some(),
                 None => own.is_some(),
             };
-            if option.alternative() && !blocked && payer.pays(txn, option, true)? {
+            if option.alternative() && !blocked && payer.pays(txn, &option, true)? {
                 legal.push(Some(key));
             }
         }
@@ -647,5 +675,31 @@ fn granted_cast_choices(
 pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     Ok(txn.validate_cast_permission(entry.controller).is_ok()
         // CR 611.3a: the spell's values on the stack.
-        && !txn.cast_prohibited(entry.controller, &*txn.color_layer(entry.source_id()?)?)?)
+        && !txn.cast_prohibited(entry.controller, &*txn.color_layer(entry.source_id()?)?)?
+        && gifts_stand(txn, entry)?)
+}
+
+/// CR 601.2e, 611.3a: whether the permanents that gave the spell its options
+/// still do; once the total cost is locked it no longer matters.
+fn gifts_stand(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
+    let mut given = (entry.declaration.chosen().iter())
+        .filter(|row| matches!(row.option, OptionRef::Granted(_)))
+        .peekable();
+    if entry.payment.lock.is_some() || given.peek().is_none() {
+        return Ok(true);
+    }
+    let Some(reads) = spell_gifts::SpellCast::of(txn, entry)? else {
+        return Ok(true);
+    };
+    let definition = txn.stack_definition(entry)?;
+    let now = spell_gifts::given_options(txn, &reads, definition, true)?;
+    Ok(given.all(|row| {
+        now.iter().any(|(option, cost)| {
+            // One of several equal alternatives stands for them all.
+            *option == row.option
+                || cost.alternative()
+                    && matches!(&row.option, OptionRef::Granted(given)
+                        if given.option == **cost && !given.is_limited(txn))
+        })
+    }))
 }

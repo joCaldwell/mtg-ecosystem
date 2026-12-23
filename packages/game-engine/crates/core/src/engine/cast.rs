@@ -41,6 +41,8 @@ fn is_once(times: &u32) -> bool {
 pub enum OptionRef {
     /// One the cast face prints.
     Printed(CastOptionKey),
+    /// One a permanent gave the spell (CR 113.10).
+    Granted(Box<spell_gifts::GivenOption>),
 }
 
 impl OptionRef {
@@ -48,6 +50,7 @@ impl OptionRef {
     pub(super) fn resolve<'d>(&'d self, definition: &'d Definition) -> Option<&'d CastOption> {
         match self {
             Self::Printed(key) => definition.cast_option(*key),
+            Self::Granted(given) => Some(&given.option),
         }
     }
 
@@ -59,26 +62,31 @@ impl OptionRef {
     pub(super) fn is_any(&self, keys: &[CastOptionKey]) -> bool {
         match self {
             Self::Printed(key) => keys.contains(key),
+            Self::Granted(_) => false,
         }
     }
 }
 
 impl ChosenOption {
     /// One row for each option of `announced`, in the order first named.
-    pub(super) fn rows(announced: impl IntoIterator<Item = CastOptionKey>) -> Vec<Self> {
+    pub(super) fn rows(announced: impl IntoIterator<Item = OptionRef>) -> Vec<Self> {
         let mut rows: Vec<Self> = vec![];
-        for key in announced {
-            match rows.iter_mut().find(|row| row.option.is(key)) {
+        for option in announced {
+            match rows.iter_mut().find(|row| row.option == option) {
                 Some(row) => row.times += 1,
-                None => rows.push(Self::printed(key)),
+                None => rows.push(Self::once(option)),
             }
         }
         rows
     }
 
     pub(super) fn printed(key: CastOptionKey) -> Self {
+        Self::once(OptionRef::Printed(key))
+    }
+
+    pub(super) fn once(option: OptionRef) -> Self {
         Self {
-            option: OptionRef::Printed(key),
+            option,
             times: 1,
             picked: None,
         }
@@ -142,7 +150,7 @@ impl Declaration {
     /// CR 601.2b: `options`, one entry for each payment, with an X and the
     /// symbols' payments, before anything else is announced.
     pub fn announcing(
-        options: impl IntoIterator<Item = CastOptionKey>,
+        options: impl IntoIterator<Item = OptionRef>,
         x: Option<&Quantity>,
         hybrid: &[HybridPayment],
     ) -> Self {

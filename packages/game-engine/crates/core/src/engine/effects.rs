@@ -494,7 +494,7 @@ pub enum ResolvedEffectKind {
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellGift {
     /// CR 113.7a, 113.10a: the cast trigger of the install step `step` of
@@ -506,6 +506,15 @@ pub enum SpellGift {
     /// CR 702.51a, 702.126a.
     TapPayment {
         keyword: mtg_contracts::kir::TapKeyword,
+    },
+    /// CR 601.3b.
+    AsThoughFlash,
+    /// CR 601.2f, 608.2h: the change, `times` over if the rule counted
+    /// something as it was installed.
+    Cost {
+        change: SpellCostChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        times: Option<Quantity>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

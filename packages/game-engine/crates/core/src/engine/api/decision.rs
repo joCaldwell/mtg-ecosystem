@@ -146,7 +146,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let required = txn.required_option(entry)?.and_then(|required| {
                 declarations
                     .iter()
-                    .position(|(key, _)| *key == required)
+                    .position(|(key, _)| key.is(required))
                     .map(|i| i as u32)
             });
             let branches: Vec<_> = (0..max)

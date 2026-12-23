@@ -34,6 +34,7 @@ pub enum CastKeyword {
     Retrace,
     Escape,
     Foretell,
+    Conspire,
 }
 
 impl CastKeyword {
@@ -57,6 +58,7 @@ impl CastKeyword {
             Self::Retrace => ("retrace", "Retrace"),
             Self::Escape => ("escape", "Escape"),
             Self::Foretell => ("foretell", "Foretell"),
+            Self::Conspire => ("conspire", "Conspire"),
         }
     }
 
@@ -85,6 +87,19 @@ pub enum CastOptionKey {
     /// choice, the alternatives to announce and the options that open a zone,
     /// in that order and each group in printed order, so an index is not a printed line number.
     Printed(u8),
+    /// The option the same gift gave the spell; only the trigger given with
+    /// it names it ([`kir::SpellOptionGift`]).
+    Given,
+}
+
+impl CastOptionKey {
+    /// The option this names among a face's `own`.
+    pub fn of(self, own: &[CastOption]) -> Option<&CastOption> {
+        match self {
+            Self::Printed(index) => own.get(usize::from(index)),
+            Self::Given => None,
+        }
+    }
 }
 
 /// The paid options a condition asks about.

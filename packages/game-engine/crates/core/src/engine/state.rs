@@ -546,7 +546,7 @@ state_layout! {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         citys_blessing: BTreeSet<PlayerId>,
         original_seating: Shared<Vec<PlayerId>>,
-        play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],
+        cast_uses: [Vec<cast_uses::CastUse>; 4],
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,

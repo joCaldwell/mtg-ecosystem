@@ -48,14 +48,28 @@ fn optional_cost_terms(option: &CastOption) -> bool {
     objects && option.mana.as_ref().is_none_or(some_mana)
 }
 
+/// CR 118.8-9: what a cast option another permanent gives costs. The spell's
+/// own mana cost stands for the mana `own_mana` leaves out.
+pub(in crate::kir) fn given_cost_admitted(option: &CastOption, own_mana: bool) -> bool {
+    if own_mana {
+        return option.mana.is_none() && option.terms.is_empty();
+    }
+    match option.role {
+        CastRole::Instead => {
+            option.mana.as_ref().is_some_and(fixed_mana) && option.terms.is_empty()
+        }
+        _ => optional_cost_terms(option),
+    }
+}
+
 /// CR 601.2b, 702.33a: an additional cost the caster may announce wherever
 /// the card is cast. Only buyback changes where the spell goes.
 fn optional_extra(d: &Definition, option: &CastOption) -> bool {
-    use CastKeyword::{Buyback, Casualty, Kicker, Offspring, Replicate, Squad};
+    use CastKeyword::{Buyback, Casualty, Conspire, Kicker, Offspring, Replicate, Squad};
     let then = (option.keyword == Some(Buyback)).then_some(CastDeparture::OwnerHand);
     matches!(
         option.keyword,
-        None | Some(Buyback | Casualty | Kicker | Offspring | Replicate | Squad)
+        None | Some(Buyback | Casualty | Conspire | Kicker | Offspring | Replicate | Squad)
     ) && option.opens.is_empty()
         && option.then == then
         && match option.terms.as_slice() {

@@ -29,6 +29,7 @@ pub fn check_executes_program(
 ) -> Result<(), String> {
     executes::program(p, context, zone, event, announced_x)
 }
+pub(in crate::kir) use executes::given_cost_admitted;
 pub(super) use executes::validate_resolution_targets;
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
@@ -439,6 +440,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
      -> Result<(), KirError> {
         let env = Env {
             cast_options: &d.cast_options,
+            given: granted.then(|| d.option_given_with(p)).flatten(),
             in_combat,
             linked_type,
             aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),

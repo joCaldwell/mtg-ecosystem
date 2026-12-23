@@ -36,6 +36,7 @@ use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
 pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
+pub(super) use costs::{changed, cost_change, one_generic};
 use costs::{cost_amount, own_targets, spell_cost};
 pub(crate) use entry::kicked_entry_counters;
 use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
@@ -414,7 +415,11 @@ pub(crate) fn lower_static(
         S::AdditionalTriggers(x) => additional_triggers(x, site)?,
         S::TriggerSuppression(_) => return Err(gap("trigger-suppression")),
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
-        S::PlayPermission(x) => cast_permission(&x.permission)?,
+        S::AlternativeCost(x) => return given_alternative(x),
+        S::PlayPermission(x) => match free_from_hand(&x.permission) {
+            Some(gifts) => return gifts,
+            None => cast_permission(&x.permission)?,
+        },
         S::PlayPermissionChoice(_) => return Err(gap("play-permission-choice")),
         S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
@@ -450,7 +455,6 @@ pub(crate) fn lower_static(
         S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(x) => untap_step_limit(x)?,
         S::CastSpellAbilities(x) => return cast_spell_abilities(x, site),
-        S::AlternativeCost(_) => return Err(gap("alternative-cost")),
         S::DamageAsThough(_) => return Err(gap("damage-as-though")),
         S::AlternativeActivationCost(_) => return Err(gap("alternative-activation-cost")),
         S::PaymentRestriction(_) => return Err(gap("payment-restriction")),

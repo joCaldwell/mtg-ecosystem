@@ -2355,6 +2355,25 @@ fn static_cost_changes(
             changes.push(costs::LockedChange::capture(txn, source.id, change));
         }
     }
+    // CR 601.2f, 611.2f: and the changes resolved rules make to it.
+    let cast = spell_gifts::SpellCast {
+        caster,
+        from,
+        characteristics: std::borrow::Cow::Borrowed(&characteristics),
+        entry: (txn.state.rules.stack.iter())
+            .find(|entry| entry.kind.is_spell() && entry.source == Some(proposed))
+            .map(|entry| entry.id),
+    };
+    for (effect, gives) in cast.rules(txn) {
+        if let SpellGift::Cost { change, times } = gives {
+            let mut change = change.clone();
+            if let Some(times) = times {
+                let mana = change.mana_mut();
+                *mana = mana.times(times)?;
+            }
+            changes.push(costs::LockedChange::installed(&effect.origin, change));
+        }
+    }
     Ok((changes, reduced_by_targets))
 }
 
@@ -2436,6 +2455,7 @@ fn has_flash_permission(
     face_down: bool,
     caster: PlayerId,
 ) -> Result<bool, String> {
+    let from = object.zone;
     let object = Object {
         id: ObjectId { face, ..object.id },
         controller: caster,
@@ -2465,5 +2485,12 @@ fn has_flash_permission(
             return Ok(true);
         }
     }
-    Ok(false)
+    let cast = spell_gifts::SpellCast {
+        caster,
+        from,
+        characteristics: std::borrow::Cow::Borrowed(&characteristics),
+        entry: None,
+    };
+    let flash = |(_, gives): (_, &SpellGift)| matches!(gives, SpellGift::AsThoughFlash);
+    Ok(cast.rules(txn).any(flash))
 }

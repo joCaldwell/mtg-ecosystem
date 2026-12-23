@@ -4,8 +4,9 @@
 //! offer and hint.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{HistoryZone, Pred, SpellRuleGift, StaticRule, TapKeyword};
+use mtg_contracts::kir::{SpellRuleGift, TapKeyword};
 use mtg_view::{CostPart, TapPay};
+use spell_gifts::SpellCast;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::engine) struct TapKeywords {
@@ -33,17 +34,6 @@ impl TapKeywords {
     }
 }
 
-/// A spell's cast: who casts it, from where, and the characteristics the
-/// grants read (CR 708.4: a face-down spell's are its face-down values).
-struct Cast<'a> {
-    caster: PlayerId,
-    from: Zone,
-    characteristics: &'a Characteristics,
-    /// A spell on the stack: the `next` rules it spent; before a cast, the
-    /// unspent `next` rules it would spend (CR 601.2a, 611.2f).
-    spent_by: Option<StackId>,
-}
-
 /// CR 702.51a, 702.126a, 611.2f, 611.3a: the tap keywords of a spell on the
 /// stack: printed, matching battlefield grants as it pays, and the `next`
 /// rules it spent as it became cast. A copy is never cast (CR 707.10), so
@@ -56,20 +46,11 @@ pub(in crate::engine) fn spell_tap_keywords(
         return Ok(TapKeywords::default());
     }
     let mut keywords = TapKeywords::printed(txn.stack_definition(entry)?);
-    let Some(from) = entry.cast_zone() else {
-        return Ok(keywords);
-    };
-    let characteristics = txn.derived_characteristics_with_sources(entry.source_id()?, None)?;
-    granted(
-        txn,
-        &Cast {
-            caster: entry.controller,
-            from,
-            characteristics: &characteristics,
-            spent_by: Some(entry.id),
-        },
-        &mut keywords,
-    )?;
+    if any_gift(txn)
+        && let Some(cast) = SpellCast::of(txn, entry)?
+    {
+        granted(txn, &cast, &mut keywords)?;
+    }
     Ok(keywords)
 }
 
@@ -82,58 +63,32 @@ pub(in crate::engine) fn proposed_tap_keywords(
     definition: &Definition,
 ) -> Result<TapKeywords, String> {
     let mut keywords = TapKeywords::printed(definition);
-    granted(
-        txn,
-        &Cast {
+    if any_gift(txn) {
+        let cast = SpellCast {
             caster: player,
             from: txn.current(card)?.zone,
-            characteristics: &definition.characteristics,
-            spent_by: None,
-        },
-        &mut keywords,
-    )?;
+            characteristics: std::borrow::Cow::Borrowed(&definition.characteristics),
+            entry: None,
+        };
+        granted(txn, &cast, &mut keywords)?;
+    }
     Ok(keywords)
 }
 
-fn granted(txn: &RulesTxn, cast: &Cast<'_>, keywords: &mut TapKeywords) -> Result<(), String> {
-    let from = |zone: Option<HistoryZone>| {
-        zone.is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), cast.caster))
-    };
-    let filter = |spells: &Pred| spells.matches_characteristics(cast.characteristics) == Some(true);
-    for e in &txn.state.rules.effects {
-        if let ResolvedEffectKind::SpellRule {
-            caster,
-            spells,
-            from: zone,
-            next,
-            gives: SpellGift::TapPayment { keyword },
-            spent_by,
-        } = &e.kind
-        {
-            let applies = match (*next, cast.spent_by) {
-                (true, Some(id)) => *spent_by == Some(id),
-                (true, None) => {
-                    spent_by.is_none() && *caster == cast.caster && from(*zone) && filter(spells)
-                }
-                (false, _) => *caster == cast.caster && from(*zone) && filter(spells),
-            };
-            if applies {
-                keywords.add(*keyword);
-            }
+fn any_gift(txn: &RulesTxn) -> bool {
+    let rule = |e: &ResolvedEffect| matches!(e.kind, ResolvedEffectKind::SpellRule { .. });
+    spell_gifts::any_static(txn) || txn.state.rules.effects.iter().any(rule)
+}
+
+fn granted(txn: &RulesTxn, cast: &SpellCast<'_>, keywords: &mut TapKeywords) -> Result<(), String> {
+    for (_, gives) in cast.rules(txn) {
+        if let SpellGift::TapPayment { keyword } = gives {
+            keywords.add(*keyword);
         }
     }
-    for (source, effect) in txn.battlefield_statics(None)? {
-        let Some(StaticRule::SpellAbility(grant)) =
-            txn.unpack_static_rule(source, effect, |r| matches!(r, StaticRule::SpellAbility(_)))?
-        else {
-            continue;
-        };
-        if let SpellRuleGift::TapPayment { keyword } = grant.gives
-            && grant.nth.is_none()
-            && txn.static_player(&grant.caster, source.controller, cast.caster)
-            && from(grant.from)
-            && filter(&grant.spells)
-        {
+    let tap = |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::TapPayment { .. });
+    for (_, grant) in cast.grants(txn, tap)? {
+        if let SpellRuleGift::TapPayment { keyword } = grant.gives {
             keywords.add(keyword);
         }
     }

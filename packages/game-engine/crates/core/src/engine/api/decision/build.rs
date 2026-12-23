@@ -1002,7 +1002,7 @@ fn plain_mana_source(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
 }
 fn hybrid_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let entry = txn.top()?;
-    txn.hybrid_pick(entry.controller, txn.entry_hybrid_symbols(entry)?)
+    txn.hybrid_pick(entry.controller, &txn.entry_hybrid_symbols(entry)?)
 }
 fn hybrid_pick(
     txn: &RulesTxn,

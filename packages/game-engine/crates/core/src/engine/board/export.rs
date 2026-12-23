@@ -167,7 +167,7 @@ impl Export<'_> {
             activation_uses,
             trigger_uses,
             action_uses,
-            play_permission_uses,
+            cast_uses,
             emblems,
             effects,
             monarch,
@@ -267,10 +267,7 @@ impl Export<'_> {
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
-        used.extend(play_permission_uses.iter().flatten().filter_map(|used| {
-            // The others count uses of a permission dropped by its own kind.
-            used.static_source()
-        }));
+        used.extend((cast_uses.iter().flatten()).map(|used| used.limited.source));
         for id in used {
             if let Some(at) = self.row(id) {
                 let source = self.oracle_id(id.card)?;

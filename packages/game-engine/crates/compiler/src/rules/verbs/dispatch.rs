@@ -27,6 +27,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Prohibit(_)
         | E::GrantCastKeyword(_)
         | E::ModifySpellsCast(_)
+        | E::CostModification(_)
         | E::UntapStepSuppression(_)
         | E::SetPt(_)
         | E::AdditionalLandPlays(_)
@@ -188,7 +189,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::EndEffectAction(_)
         | E::ControlPlayer(_)
         | E::LegendRuleExemption(_)
-        | E::CostModification(_)
         | E::BecomeBlocked(_)
         | E::ChooseOption(_)
         | E::ChooseDirection(_) => None,
@@ -449,6 +449,10 @@ fn dispatch_continuous_and_rules(
         E::ModifySpellsCast(e) => {
             reads_only(s, &["duration", "scope", "modifiers"])?;
             install::modify_spells_cast(cx, e)
+        }
+        E::CostModification(e) => {
+            reads_only(s, &["duration", "scope", "change", "bindings"])?;
+            install::cost_modification(cx, e)
         }
         E::UntapStepSuppression(e) => {
             reads_only(s, &["what", "step", "duration"])?;

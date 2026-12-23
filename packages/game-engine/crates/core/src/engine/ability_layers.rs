@@ -1173,6 +1173,7 @@ fn effect_granted_triggers(txn: &RulesTxn, object: ObjectId) -> Result<Vec<Grant
         return Ok(vec![]);
     };
     let caster = entry.controller;
+    let facts = txn.object_before(object)?;
     Ok(txn
         .state
         .rules
@@ -1187,17 +1188,25 @@ fn effect_granted_triggers(txn: &RulesTxn, object: ObjectId) -> Result<Vec<Grant
                 gives,
                 spent_by,
             } => {
-                let SpellGift::Trigger { step } = *gives else {
+                let &SpellGift::Trigger { step } = gives else {
                     return None;
                 };
                 let applies = if *next {
                     *spent_by == Some(entry.id)
                 } else {
                     *granted == caster
-                        && spells.is_empty()
                         && from.is_none_or(|zone| {
                             history_query::zone_matches(zone, Some(cast.from), caster)
                         })
+                        && triggers::cast_facts_hold(
+                            txn,
+                            spells,
+                            entry.id,
+                            &facts,
+                            caster.into(),
+                            true,
+                            &|_| None,
+                        )
                 };
                 applies.then_some(GrantKey::Effect {
                     effect: EffectKey::Resolved { id: e.id },
@@ -1235,55 +1244,39 @@ fn spell_granted_triggers(
         else {
             continue;
         };
-        if let SpellRuleGift::Trigger { ability } = &grant.gives
-            && txn.static_player(&grant.caster, source.controller, caster)
-            && grant
-                .from
-                .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
-            && triggers::cast_facts_hold(
-                txn,
-                &grant.spells,
-                entry.id,
-                &facts,
-                source.controller.into(),
-                txn.is_live(caster),
-                &|_| None,
-            )
-            && nth_cast(txn, grant, entry.id, caster, source.controller)?
-        {
-            grants.push((key.grant(0)?, ability));
+        let Some(ability) = grant.gives.trigger() else {
+            continue;
+        };
+        let grantor = key.grant(0)?;
+        let given = if let SpellRuleGift::Option(_) = &grant.gives {
+            // CR 702.78a, 702.78b: it comes with the cost this very gift
+            // offered, which the spell records.
+            let (face, origin) = grant_origin(txn, grantor)?;
+            (entry.declaration.chosen().iter()).any(|row| {
+                matches!(&row.option, cast::OptionRef::Granted(given)
+                    if given.is_from(origin, face))
+            })
+        } else {
+            txn.static_player(&grant.caster, source.controller, caster)
+                && grant
+                    .from
+                    .is_none_or(|zone| history_query::zone_matches(zone, Some(cast.from), caster))
+                && triggers::cast_facts_hold(
+                    txn,
+                    &grant.spells,
+                    entry.id,
+                    &facts,
+                    source.controller.into(),
+                    txn.is_live(caster),
+                    &|_| None,
+                )
+                && spell_gifts::nth_cast(txn, grant, entry.id, caster, source.controller)?
+        };
+        if given {
+            grants.push((grantor, ability));
         }
     }
     Ok(grants)
-}
-/// CR 611.3a: whether the spell is the caster's `nth` cast this turn from
-/// the grant's zone, counting every cast of the turn up to and including
-/// it, whether or not the grantor was there.
-fn nth_cast(
-    txn: &RulesTxn,
-    grant: &SpellAbilityGrant,
-    cast: StackId,
-    caster: PlayerId,
-    controller: PlayerId,
-) -> Result<bool, String> {
-    let Some(nth) = grant.nth else {
-        return Ok(true);
-    };
-    let query = HistoryQuery::casts(
-        HistoryWindow::EventPrefix,
-        HistoryPlayer::EventPlayer,
-        HistoryCast {
-            from: grant.from,
-            ..HistoryCast::default()
-        },
-    );
-    let event = HistoryId::Cast(cast);
-    let context = HistoryContext {
-        event_player: Some(caster),
-        event: Some(&event),
-        ..HistoryContext::for_controller(controller)
-    };
-    Ok(txn.read_history(&query, context)? == i64::from(nth).into())
 }
 
 fn granted_abilities<'a>(
@@ -1357,12 +1350,12 @@ pub(in crate::engine) fn spell_rule_trigger(
             mtg_contracts::kir::Verb::InstallRule {
                 rule:
                     mtg_contracts::kir::InstallableRule::SpellRule(mtg_contracts::kir::SpellRule {
-                        gives: SpellRuleGift::Trigger { ability },
+                        gives,
                         ..
                     }),
                 ..
             },
-        )) => Ok(ability),
+        )) => (gives.trigger()).ok_or_else(|| "spell rule gives no trigger".into()),
         _ => Err("missing spell rule install step".into()),
     }
 }
@@ -1418,10 +1411,7 @@ fn static_granted_triggered(
         mtg_contracts::kir::StaticEffect::Rule {
             rule: StaticRule::SpellAbility(grant),
             ..
-        } if change == 0 => match &grant.gives {
-            SpellRuleGift::Trigger { ability } => Some(ability),
-            _ => None,
-        },
+        } if change == 0 => grant.gives.trigger(),
         _ => None,
     }
 }

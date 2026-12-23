@@ -104,7 +104,7 @@ impl RulesTxn {
     pub(super) fn modal_allows_optional_cost(
         &self,
         entry: &StackInstance,
-        key: CastOptionKey,
+        key: &cast::OptionRef,
     ) -> Result<bool, String> {
         modal_allows_optional_cost(self, entry, key)
     }
@@ -113,13 +113,18 @@ impl RulesTxn {
 fn modal_allows_optional_cost(
     txn: &RulesTxn,
     entry: &StackInstance,
-    key: CastOptionKey,
+    key: &cast::OptionRef,
 ) -> Result<bool, String> {
     let Some(modal) = txn.modal_declaration(entry)? else {
         return Ok(true);
     };
     let source = txn.targeting_characteristics(entry)?;
-    let evidence = mode_condition(txn, modal, entry.controller, &[ChosenOption::printed(key)])?;
+    let evidence = mode_condition(
+        txn,
+        modal,
+        entry.controller,
+        &[ChosenOption::once(key.clone())],
+    )?;
     legal_selections(
         txn,
         modal,

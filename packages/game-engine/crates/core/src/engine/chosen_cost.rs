@@ -534,14 +534,20 @@ pub(super) fn settled_binding(
     })
 }
 
-/// Every object picked while the spell was announced, ascending.
-pub(super) fn early_picks(entry: &StackInstance) -> Option<Vec<ObjectId>> {
-    let picked = (entry.declaration.chosen().iter()).filter_map(|row| row.picked.as_ref());
-    let mut objects: Vec<_> = picked
-        .flat_map(|pick| pick.objects.iter().copied())
-        .collect();
-    objects.sort_unstable();
-    (!objects.is_empty()).then_some(objects)
+/// Every object picked while the spell was announced, and what it does.
+pub(super) fn early_picks<'t>(
+    txn: &'t RulesTxn,
+    entry: &'t StackInstance,
+) -> impl Iterator<Item = (ChosenCostAction, ObjectId)> + 't {
+    let definition = txn.stack_definition(entry).ok();
+    (entry.declaration.chosen().iter()).flat_map(move |row| {
+        let option = definition.and_then(|definition| row.option.resolve(definition));
+        let action = option
+            .and_then(CastOption::chosen_object)
+            .map(|cost| cost.action);
+        let picked = row.picked.iter().flat_map(|pick| &pick.objects);
+        (action.into_iter()).flat_map(move |action| picked.clone().map(move |id| (action, *id)))
+    })
 }
 
 /// CR 601.2h, 800.4a: whether each object picked while the spell was
@@ -634,7 +640,7 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
     let is_copy = txn.is_spell_copy(entry);
     if !is_copy && let Some(selected) = &entry.declaration.options {
         for (key, cost) in txn.optional_cost_declarations(entry)? {
-            let Some(row) = selected.iter().find(|row| row.option.is(key)) else {
+            let Some(row) = selected.iter().find(|row| row.option == key) else {
                 continue;
             };
             // CR 601.2f, 702.157a: each announced payment is owed in full.
@@ -691,6 +697,26 @@ fn eligible_cost_objects(
     if reserve_source_tap && !txn.source_tap_payable(player, source)? {
         return Ok(vec![]);
     }
+    // CR 702.78a: it shares a color with the spell being cast.
+    let colored;
+    let cost = if cost.filter.0.iter().any(Atom::shares_source_color) {
+        let colors = txn.color_layer(source)?.colors.clone();
+        if colors.is_empty() {
+            return Ok(vec![]);
+        }
+        let of = |color| Pred(vec![Atom::Color { color }]);
+        let shares = Atom::AnyOf {
+            alternatives: colors.into_iter().map(of).collect(),
+        };
+        let mut bound = cost.clone();
+        (bound.filter.0.iter_mut())
+            .filter(|atom| atom.shares_source_color())
+            .for_each(|atom| *atom = shares.clone());
+        colored = bound;
+        &colored
+    } else {
+        cost
+    };
     if cost.action == Sacrifice {
         return Ok(txn.sacrifice_cost_candidates(
             player,

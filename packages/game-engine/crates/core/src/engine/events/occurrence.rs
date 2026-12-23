@@ -979,11 +979,11 @@ fn apply_occurrence_leaf(
                 if _txn
                     .state
                     .rules
-                    .play_permission_uses
+                    .cast_uses
                     .iter()
                     .any(|uses| !uses.is_empty())
                 {
-                    _txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+                    _txn.rules_mut().cast_uses = std::array::from_fn(|_| vec![]);
                 }
                 let active = _txn.state.rules.active;
                 if active.is_some() {

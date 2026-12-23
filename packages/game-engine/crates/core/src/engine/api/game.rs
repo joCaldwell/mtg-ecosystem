@@ -314,7 +314,7 @@ impl RulesTxn {
                     monarch: None,
                     citys_blessing: BTreeSet::new(),
                     original_seating: (0..4).map(PlayerId).collect(),
-                    play_permission_uses: std::array::from_fn(|_| vec![]),
+                    cast_uses: std::array::from_fn(|_| vec![]),
                     commanders: Shared::new(CommanderLedger::new()),
                     commander_returns: BTreeSet::new(),
                     pending_concessions: vec![],

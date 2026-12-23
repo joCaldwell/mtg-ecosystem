@@ -301,13 +301,9 @@ pub enum StepAbility<'a> {
 pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbility<'_>> {
     let triggers = match verb {
         kir::Verb::InstallRule {
-            rule:
-                kir::InstallableRule::SpellRule(kir::SpellRule {
-                    gives: kir::SpellRuleGift::Trigger { ability },
-                    ..
-                }),
+            rule: kir::InstallableRule::SpellRule(kir::SpellRule { gives, .. }),
             ..
-        } => vec![StepAbility::SpellTrigger(ability)],
+        } => (gives.trigger().map(StepAbility::SpellTrigger).into_iter()).collect(),
         kir::Verb::CreateEmblem { triggered, .. } => {
             triggered.iter().map(StepAbility::EmblemTrigger).collect()
         }

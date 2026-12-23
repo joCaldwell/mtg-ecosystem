@@ -428,6 +428,10 @@ impl Parts {
                 self.tail.push(whose(player, "own")?);
                 return Some(());
             }
+            atom if atom.shares_source_color() => {
+                self.tail.push("that shares a color with the spell".into());
+                return Some(());
+            }
             // No words yet: these keep the caller's plain noun.
             Atom::History { .. }
             | Atom::ManaCostX {}

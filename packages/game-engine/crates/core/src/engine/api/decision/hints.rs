@@ -104,7 +104,7 @@ fn greatest(least: u32, short: impl Fn(u32) -> Option<bool>) -> Option<u32> {
 pub(in crate::engine) fn most_payments(
     txn: &RulesTxn,
     entry: &StackInstance,
-    key: CastOptionKey,
+    option: &cast::OptionRef,
 ) -> Option<u32> {
     if txn.offers_alternative(entry).ok()? {
         return None;
@@ -113,7 +113,7 @@ pub(in crate::engine) fn most_payments(
     let short = |times| {
         let row = ChosenOption {
             times,
-            ..ChosenOption::printed(key)
+            ..ChosenOption::once(option.clone())
         };
         let (total, reducible) = txn
             .quote_declared(entry, |declared| declared.options = Some(vec![row]))
@@ -144,7 +144,7 @@ fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     }
     let purse = Purse::announced(txn, entry)?;
     let hybrid = txn.entry_hybrid_symbols(entry).ok()?;
-    let outcomes = mtg_contracts::hybrid_outcomes(hybrid).ok()?;
+    let outcomes = mtg_contracts::hybrid_outcomes(&hybrid).ok()?;
     let highest = greatest(u32::try_from(min.to_usize()?).ok()?, |x| {
         for outcome in &outcomes {
             if !txn.can_pay_life(entry.controller, &outcome.life).ok()? {
@@ -265,7 +265,7 @@ fn options_short(txn: &RulesTxn) -> Option<ManaHint> {
         }
         let (total, reducible) = txn
             .quote_declared(entry, |declared| {
-                declared.options = Some(vec![ChosenOption::printed(key)]);
+                declared.options = Some(vec![ChosenOption::once(key.clone())]);
             })
             .ok()?;
         if !reducible && purse.short(&total)? {
@@ -335,7 +335,7 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
     let player = d.player;
     let entry = txn.top().ok()?;
     let purse = Purse::announced(txn, entry)?;
-    let outcomes = mtg_contracts::hybrid_outcomes(txn.entry_hybrid_symbols(entry).ok()?).ok()?;
+    let outcomes = mtg_contracts::hybrid_outcomes(&txn.entry_hybrid_symbols(entry).ok()?).ok()?;
     let mut unpayable = vec![];
     let mut open = vec![];
     for (i, candidate) in d.candidates.iter().enumerate() {

@@ -244,7 +244,7 @@ impl Published {
             monarch,
             citys_blessing,
             original_seating,
-            play_permission_uses,
+            cast_uses,
             commanders,
             commander_returns,
             linked_exile,
@@ -288,7 +288,7 @@ impl Published {
             && *simultaneous_losses == was.simultaneous_losses
             && *losing_players == was.losing_players
             && *original_seating == was.original_seating
-            && *play_permission_uses == was.play_permission_uses
+            && *cast_uses == was.cast_uses
             && *detached == was.detached
             && *interrupted == was.interrupted
             && *next_effect_id == was.next_effect_id

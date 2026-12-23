@@ -515,6 +515,7 @@ impl Walk<'_, '_> {
         let env = Env {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
             cast_options: self.env.cast_options,
+            given: None,
             linked_type: false,
             aura: false,
             granted: false,

@@ -45,7 +45,7 @@ fn opening(mut option: CastOption, zone: CastZone) -> CastOption {
 }
 
 /// The printed mana symbols of a keyword cost, as written.
-pub(in crate::compose) fn printed_mana(symbols: &[String]) -> String {
+pub(crate) fn printed_mana(symbols: &[String]) -> String {
     symbols.iter().map(|s| format!("{{{s}}}")).collect()
 }
 
@@ -493,7 +493,7 @@ pub(in crate::compose) fn optional_cost(
     keyword: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<(CastKeyword, CastOption), Failure> {
-    use CastKeyword::{Buyback, Casualty, Kicker, Offspring, Replicate, Squad};
+    use CastKeyword::{Buyback, Casualty, Conspire, Kicker, Offspring, Replicate, Squad};
     let (named, repeat) = match keyword.keyword.as_str() {
         "buyback" => (Buyback, false),
         "kicker" => (Kicker, false),
@@ -502,12 +502,14 @@ pub(in crate::compose) fn optional_cost(
         "replicate" => (Replicate, true),
         "offspring" => (Offspring, false),
         "casualty" => (Casualty, false),
+        "conspire" => (Conspire, false),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),
     };
-    let terms = if named == Casualty {
-        vec![casualty(keyword, &line.text)?]
-    } else {
-        costs::keyword(keyword, line)?
+    let terms = match named {
+        Casualty => vec![casualty(keyword, &line.text)?],
+        Conspire if line.text == "Conspire" => vec![conspire()],
+        Conspire => return Err(unsupported("keyword", "keyword:conspire:printed")),
+        _ => costs::keyword(keyword, line)?,
     };
     let role = CastRole::Extra {
         required: false,
@@ -518,24 +520,91 @@ pub(in crate::compose) fn optional_cost(
     Ok((named, option))
 }
 
+/// CR 113.10, 702.56a, 702.78a, 702.153a: conspire, casualty or replicate as
+/// a permanent gives it to a spell, with the keyword's own trigger. With
+/// `own_mana` "the replicate cost is equal to its mana cost". `None` for any
+/// other keyword.
+pub(crate) fn given_option(
+    keyword: &ast::KeywordInstance,
+    own_mana: bool,
+    block: u32,
+) -> Option<Result<kir::SpellOptionGift, Failure>> {
+    let (named, repeat) = match keyword.keyword.as_str() {
+        "replicate" => (CastKeyword::Replicate, true),
+        "casualty" => (CastKeyword::Casualty, false),
+        "conspire" => (CastKeyword::Conspire, false),
+        _ => return None,
+    };
+    let refuse = || unsupported("keyword", format!("keyword:{}:given", named.wire_name()));
+    let terms = || match (named, parameters(keyword).as_slice()) {
+        (CastKeyword::Conspire, []) => Ok(vec![conspire()]),
+        (CastKeyword::Casualty, ["amount"]) => {
+            Ok(vec![sacrifice_power(amount(keyword).ok_or_else(refuse)?)])
+        }
+        (CastKeyword::Replicate, []) if own_mana => Ok(vec![]),
+        (CastKeyword::Replicate, ["cost"]) => match keyword.cost.as_deref() {
+            Some([ast::Cost::Mana(mana)]) => Ok(vec![CostTerm::Mana {
+                cost: mana_cost(&printed_mana(&mana.symbols)).map_err(|_| refuse())?,
+            }]),
+            _ => Err(refuse()),
+        },
+        _ => Err(refuse()),
+    };
+    let role = CastRole::Extra {
+        required: false,
+        repeat,
+    };
+    Some(terms().map(|terms| {
+        let option = cast_option(Some(named), role, &terms);
+        kir::SpellOptionGift {
+            trigger: Some(triggered_cast::given_copies(&option, block)),
+            option: Box::new(option),
+            own_mana,
+            limit: None,
+        }
+    }))
+}
+
+/// CR 702.78a: "tap two untapped creatures you control that each share a
+/// color with it".
+fn conspire() -> CostTerm {
+    let shares_color = kir::Atom::SharesValue {
+        characteristic: kir::SharedCharacteristic::Color,
+        set: kir::SetExpr::One {
+            object: kir::Ref::Source,
+        },
+    };
+    let mut filter = Pred::creatures();
+    filter.0.push(shares_color);
+    chosen_objects(ChosenCostAction::Tap, filter, 2)
+}
+
+fn chosen_objects(action: ChosenCostAction, filter: Pred, count: u32) -> CostTerm {
+    CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action,
+            filter,
+            count: CostQuantity::fixed(count),
+            random: false,
+            minimum_power: None,
+            another: false,
+        }),
+    }
+}
+
 /// CR 702.153a: "Casualty N" sacrifices a creature with power N or greater.
 pub(super) fn casualty(keyword: &ast::KeywordInstance, text: &str) -> Result<CostTerm, Failure> {
     let power = amount(keyword)
         .filter(|n| parameters(keyword) == ["amount"] && text == format!("Casualty {n}"))
         .ok_or_else(|| unsupported("keyword", "keyword:casualty:printed"))?;
+    Ok(sacrifice_power(power))
+}
+
+fn sacrifice_power(power: u32) -> CostTerm {
     let mut filter = Pred::creatures();
     filter.0.push(kir::Atom::Power {
         cmp: kir::Cmp::AtLeast,
         value: Amount::fixed(i64::from(power)),
     });
-    Ok(CostTerm::Object {
-        cost: ObjectCost::Chosen(ChosenObjectCost {
-            action: ChosenCostAction::Sacrifice,
-            filter,
-            count: CostQuantity::fixed(1),
-            random: false,
-            minimum_power: None,
-            another: false,
-        }),
-    })
+    chosen_objects(ChosenCostAction::Sacrifice, filter, 1)
 }

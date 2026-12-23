@@ -878,12 +878,9 @@ fn validate_selections(txn: &RulesTxn, costs: &CompletionCosts) -> Result<(), St
     // CR 702.138b: a cast also records the option that opened its zone, once.
     let (opened, declared): (Vec<_>, Vec<_>) = (costs.selected.iter().cloned())
         .partition(|row| (row.option.resolve(face)).is_some_and(|option| !option.opens.is_empty()));
-    optional_costs::validate_cost_selections(
-        face.keyed_cast_options()
-            .filter(|(_, option)| option.announced()),
-        &declared,
-    )
-    .map_err(|_| invalid())?;
+    let nameable = optional_costs::nameable_options(face, &declared);
+    optional_costs::validate_cost_selections(&nameable, &declared).map_err(|_| invalid())?;
+    optional_costs::validate_gifts(txn, face, &declared)?;
     if opened.len() > 1 || opened.iter().any(|row| row.times != 1) {
         return Err(invalid());
     }

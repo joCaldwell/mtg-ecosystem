@@ -91,7 +91,10 @@ impl Walk<'_, '_> {
             Amount::Fixed { .. } => Ok(()),
             Amount::CostPayments { options } => {
                 self.reads_links = true;
+                let counts_given = *options == [CastOptionKey::Given]
+                    && (self.env.given).is_some_and(CastOption::repeats);
                 if self.scan
+                    || counts_given
                     || (!self.env.granted
                         && self.env.context != Context::Spell
                         && (self.env.source_zone == FunctioningZone::Battlefield

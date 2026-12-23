@@ -76,6 +76,9 @@ use union::union_shape;
 pub struct Env<'a> {
     /// CR 607.2i: the cast options of the same printed face.
     pub cast_options: &'a [crate::CastOption],
+    /// The option given with the granted trigger that runs the program
+    /// ([`crate::CastOptionKey::Given`]).
+    pub given: Option<&'a crate::CastOption>,
     pub context: Context,
     /// Where the source's ability functions, distinct from its stack entry (CR 113.6).
     pub source_zone: FunctioningZone,

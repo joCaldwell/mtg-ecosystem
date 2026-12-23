@@ -162,7 +162,7 @@ fn installed_rule_kinds(
                     spells: rule.spells.clone(),
                     from: rule.from,
                     next: rule.next,
-                    gives: match rule.gives {
+                    gives: match &rule.gives {
                         SpellRuleGift::Trigger { .. } => SpellGift::Trigger {
                             step: txn.grant_step(frame.stack_id, |step| {
                                 matches!(step, Verb::InstallRule {
@@ -171,7 +171,20 @@ fn installed_rule_kinds(
                             })?,
                         },
                         SpellRuleGift::CantBeCountered => SpellGift::CantBeCountered,
-                        SpellRuleGift::TapPayment { keyword } => SpellGift::TapPayment { keyword },
+                        SpellRuleGift::TapPayment { keyword } => {
+                            SpellGift::TapPayment { keyword: *keyword }
+                        }
+                        SpellRuleGift::AsThoughFlash => SpellGift::AsThoughFlash,
+                        SpellRuleGift::Cost { change, multiplier } => SpellGift::Cost {
+                            change: change.clone(),
+                            times: (multiplier.as_ref())
+                                .map(|by| txn.kernel_amount(frame, by))
+                                .transpose()?
+                                .map(|times| times.max(Quantity::zero())),
+                        },
+                        SpellRuleGift::Option(_) => {
+                            return Err("unaudited installed cast option".into());
+                        }
                     },
                     spent_by: None,
                 }),
