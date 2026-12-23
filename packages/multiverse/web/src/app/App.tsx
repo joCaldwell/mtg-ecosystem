@@ -26,7 +26,7 @@ export function App() {
       <SessionProvider open={open}>
         {route.page === "join" ? <CardProviders><JoinPage code={route.code} key={route.code} /></CardProviders>
           : route.page === "shared" || route.page === "user" || route.page === "browse" ? <Shared route={route} />
-          : <AppProviders><SignedIn route={route} /></AppProviders>}
+          : <AppProviders><SignedIn route={route.page === "deck" && route.deckId < 0 ? { page: "decks" } : route} /></AppProviders>}
       </SessionProvider>
     </Suspense></ToastProvider></ErrorBoundary>
   );

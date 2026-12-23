@@ -1,3 +1,4 @@
+import { closeGuestDeck, pendingSave } from "../../api/guest-client.ts";
 import { DeckListProvider } from "./DeckListStore.tsx";
 export { DeckListProvider, useDeckList } from "./DeckListStore.tsx";
 // One store per open deck. Server state is authoritative — every mutation
@@ -59,8 +60,8 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
   const writes = useRef(0);
   useEffect(() => {
     lifetime.current += 1;
-    return () => { lifetime.current += 1; };
-  }, []);
+    return () => { lifetime.current += 1; if (deckId < 0) closeGuestDeck(deckId); };
+  }, [deckId]);
   const live = useLive({ resources: ["deck"], deckId });
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(n => n + 1), []);
@@ -73,7 +74,7 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
     dispatch({ t: "apply", payload });
     // Reconcile equal-version metadata from concurrent commands with a fresh
     // full server composite. Never merge or fabricate command receipt fields.
-    retry();
+    if (deckId > 0) retry();
   }, [deckId, retry]);
   const shown = useRef(false);
   shown.current = data.state !== null;
@@ -84,12 +85,12 @@ function DeckSession({ deckId, children }: { deckId: number; children: ReactNode
       if (lifetime.current === generation) apply(result);
       return result;
     } catch (e: unknown) {
-      if (lifetime.current === generation)
+      if (lifetime.current === generation && !pendingSave(deckId))
         toast(stopped ? stopped(errorWords(e)) : `That change didn't save. ${errorWords(e)}`,
           { tone: "error", ...(stopped ? {} : { action: { label: "Try again", onAction: () => void run(fn) } }) });
       return null;
     }
-  }, [apply, toast]);
+  }, [apply, toast, deckId]);
 
   // Refetched whenever the server reports a change, so what an agent does in
   // another window shows up here without a reload.

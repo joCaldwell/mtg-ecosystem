@@ -242,7 +242,8 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
     {seat.acting && <span className={tag ? styles.acting : styles.hidden}>Acting</span>}</>;
   // A row of tags, the hand count first so nothing moves it, then the cards
   // attached to the player, then the rest; a compact seat's most telling ones
-  // before its counters, as fewer fit (PlaySeatTags).
+  // before its counters, as fewer fit (PlaySeatTags). The wide skips come after
+  // poison and crowns on every seat, so they fold first.
   const glyph = form === 'stack' && width! < FIT.seatWords;
   const badgeTag = (badge: PlayBadge): PlaySeatTag => ({ key: badge.key, label: `${badge.label}: ${badge.value}`, view: () => {
     const hand = badge.key === 'hand';
@@ -261,12 +262,13 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
       {d.icon && <PlayIcon name={d.icon} />}<span className={styles.hidden}>{d.label}</span>
     </span> }));
   const mana: PlaySeatTag[] = seat.pool && poolHeld(seat.pool) ? [{ key: 'pool', label: poolWords(seat.pool), view: () => <PlayManaChips pool={seat.pool} owner={seat.name} /> }] : [];
-  const others = shown.filter((badge) => !isHand(badge));
+  const others = shown.filter((badge) => !isHand(badge)), skips = seat.skips ?? [];
+  const skipTags = skips.map((words): PlaySeatTag => ({ key: `skip:${words}`, label: words, view: () => <span className={styles.counter}><span>{words}</span></span> }));
   const tags: PlaySeatTag[] = [
     ...seat.counters.filter(isHand).map(badgeTag),
     ...(attached.length ? [{ key: 'attached', label: attachedWords(attached), view: (bare: boolean) => <PlayAttachedMark name={seat.name} cards={attached} bare={bare} /> }] : []),
-    ...(form ? [...crowns, ...others.filter(isPoison).map(badgeTag), ...mana, ...others.filter((badge) => !isPoison(badge)).map(badgeTag)]
-      : [...others.map(badgeTag), ...mana, ...crowns]),
+    ...(form ? [...crowns, ...others.filter(isPoison).map(badgeTag), ...skipTags, ...mana, ...others.filter((badge) => !isPoison(badge)).map(badgeTag)]
+      : [...others.map(badgeTag), ...mana, ...crowns, ...skipTags]),
   ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
@@ -348,6 +350,7 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
       onToggle={adapter.toggleDesignation && ((key) => adapter.toggleDesignation!(key, handle))}
       onClose={() => setPanel(null)}>
       {seat.pool && poolHeld(seat.pool) && <div className={float.line}><span>Floating mana</span><PlayManaChips pool={seat.pool} owner={seat.name} /></div>}
+      {skips.map((words) => <div key={words} className={float.line}>{words}</div>)}
       {attached.length > 0 && <><hr className={float.rule} /><div className={styles.attached}>{attachedWords(attached)}</div><PlayAttachedRows cards={attached} /></>}
     </PlayCounterPanel>}
   </section>;

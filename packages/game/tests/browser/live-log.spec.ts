@@ -208,6 +208,32 @@ test('another seat\'s extra turn and its 2nd combat show their whole label', asy
   await says("Seat 3's extra turn, 2nd combat", 'Seat 3', "'s 2nd combat");
 });
 
+test('waiting skips tag their seat, a turn says what it goes without, and Next shows only out of order', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const { publish, last } = await host(page);
+  const show = (turn: Partial<View['turn']>) => {
+    const next = structuredClone(last().observation);
+    Object.assign(next.view.turn, { step: 'upkeep', skips: [], without: [], coming: [] }, turn);
+    publish(next);
+  };
+  const seat = (name: string) => page.getByRole('group', { name: `${name}: counters` }), chip = page.getByText(/^Next: /);
+  show({
+    skips: [{ player: 1, what: 'turn', times: { kind: 'next', count: 2 }, during: 'any' }, { player: 0, what: 'combat', times: { kind: 'all' }, during: 'next_turn' }],
+    without: ['untap', 'draw'], coming: [{ player: 2 }, { player: 3 }, { player: 0 }],
+  });
+  await expect(seat('Seat 2').getByText('Skips next 2 turns', { exact: true })).toBeVisible();
+  await expect(seat('You').getByText('Skips combat next turn', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Draw \(skipped this turn\): / })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Your turn, untap skipped', exact: true })).toBeVisible();
+  await expect(chip).toHaveText('Next: Seat 3');
+  // The first turn to come is the next seat's own; a later one is not.
+  show({ coming: [{ player: 1 }, { player: 3 }, { player: 0 }] });
+  await expect(page.getByRole('button', { name: /^Draw: / })).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  show({ coming: [{ player: 1, extra: true }, { player: 1 }, { player: 2 }, { player: 3 }, { player: 0 }] });
+  await expect(chip).toHaveText('Next: Seat 2');
+});
+
 test("an opponent's combat holds the hand steady and lands damage before the next spell", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   const { publish, last } = await host(page);

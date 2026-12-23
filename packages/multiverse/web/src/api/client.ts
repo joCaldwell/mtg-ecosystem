@@ -1,3 +1,5 @@
+import { guestMode } from "./guest-mode.ts";
+import { guestMethods } from "./guest-client.ts";
 import type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HumanSeatResult, Opponents, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
@@ -171,7 +173,7 @@ export type Outcome = "accept" | "reject";
 
 /** The games API names a deck's revision `expected_revision`. */
 const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? seat : { deck_id: seat.deck_id, expected_revision: seat.revision });
-export const api = {
+const accountApi = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
   gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
   launchGame: (seats: SeatChoice[], request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, ...(server_id ? { server_id } : {}) }),
@@ -296,7 +298,7 @@ export const api = {
     request<DeckComparison>("GET", `/api/decks/${deckId}/compare?${new URLSearchParams({ slug })}`),
 
   // ---------- cards in a deck ----------
-  addCard: (deckId: number, oracleId: string, opts: { slotId?: number | null; secondarySlotIds?: number[]; role?: string; maybe?: boolean } = {}) =>
+  addCard: (deckId: number, oracleId: string, opts: { slotId?: number | null; secondarySlotIds?: number[]; role?: DeckCard["role"]; maybe?: boolean } = {}) =>
     request<StateResponse>("POST", `/api/decks/${deckId}/cards`, {
       oracle_id: oracleId,
       slot_id: opts.slotId ?? null,
@@ -310,7 +312,7 @@ export const api = {
     patch: Partial<{
       slot_id: number | null;
       secondary_slot_ids: number[];
-      role: string;
+      role: DeckCard["role"];
       quantity: number;
       tag_ids: number[];
       /** true parks the card on the maybe list; false promotes it into the deck. */
@@ -388,7 +390,7 @@ export const api = {
     for (const scope of [{ deck: deckId }, { scope: "global" }]) {
       let before: { before_id: number; before_revised_at: string } | {} = {};
       for (let more = true; more; ) {
-        const page = await api.listMemories({ ...scope, ...before });
+        const page = await accountApi.listMemories({ ...scope, ...before });
         for (const m of page.memories) byId.set(m.id, m);
         const last = page.memories.at(-1);
         more = page.has_more && !!last;
@@ -460,3 +462,10 @@ export const api = {
   },
 };
 export type DeckLayout = ReturnType<typeof uiPreferences>["deck_layout"];
+
+export type AccountApi = typeof accountApi;
+const local = guestMethods(accountApi);
+export const api: AccountApi = { ...accountApi };
+for (const name of Object.keys(local) as (keyof typeof local)[]) {
+  Object.defineProperty(api, name, { get: () => guestMode ? local[name] : accountApi[name] });
+}

@@ -8,30 +8,34 @@ import sidebar from "./Sidebar.module.css";
 import styles from "./SignedOut.module.css";
 import { useWindowScroll } from "./windowScroll.ts";
 
+const GuestLibrary = lazy(() => import("./GuestLibrary.tsx").then(m => ({ default: m.GuestLibrary })));
 const SignInDialog = lazy(() => import("../features/auth/SignInDialog.tsx").then(m => ({ default: m.SignInDialog })));
 
 /** Direct links keep their destination while the visitor signs in. */
 export function SignedOut() {
   useWindowScroll();
   const query = new URLSearchParams(location.search);
-  const { page } = parseRoute(location.pathname, location.search);
+  const route = parseRoute(location.pathname, location.search);
+  const { page } = route;
+  const library = page === "decks" || (route.page === "deck" && route.deckId < 0);
   const missing = page === "missing";
-  if (!missing && (page !== "home" || query.has("sig") || query.has("error"))) {
+  if (!missing && (!library && page !== "home" || query.has("sig") || query.has("error"))) {
     return <SignInDialog key={page} page={page} />;
   }
-  return <div className={styles.shell}>
+  return <div className={styles.shell} data-library={library || undefined}>
     <aside className={`${sidebar.sidebar} ${styles.side}`} aria-label="Sidebar">
       <div className={`${sidebar.brand} ${styles.brand}`}>
         <a className={sidebar.brandName} href={href({ page: "home" })} aria-label="Multiverse home"><BrandMark /><span>Multiverse</span></a>
       </div>
       <nav className={`${sidebar.nav} ${styles.nav}`} aria-label="Sections">
-        <a href={href({ page: "home" })} className={missing ? undefined : sidebar.current} aria-current={missing ? undefined : "page"}><Icon name="home" /><span className={sidebar.label}>Home</span></a>
+        <a href={href({ page: "home" })} className={page === "home" ? sidebar.current : undefined} aria-current={page === "home" ? "page" : undefined}><Icon name="home" /><span className={sidebar.label}>Home</span></a>
+        <a href={href({ page: "decks" })} className={`${styles.browse} ${library ? sidebar.current : ""}`} aria-current={library ? "page" : undefined}><Icon name="decks" /><span className={sidebar.label}>My decks</span></a>
         <a href={href({ page: "browse" })} className={styles.browse}><Icon name="globe" /><span className={sidebar.label}>Browse</span></a>
         <button type="button" aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to play")}><Icon name="play" /><span className={sidebar.label}>Play</span></button>
       </nav>
       <div className={styles.foot}><ButtonLink href={href({ page: "login" })}>Sign in</ButtonLink></div>
     </aside>
-    <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}>{missing ? <NotFound /> : <HomeLanding />}</main>
+    <main id="main-content" tabIndex={-1} aria-label="Multiverse" className={styles.main}>{library ? <GuestLibrary id={route.page === "deck" ? route.deckId : undefined} /> : missing ? <NotFound /> : <HomeLanding />}</main>
   </div>;
 }
 

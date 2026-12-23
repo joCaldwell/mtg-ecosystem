@@ -5,7 +5,7 @@
 
 import { useState, lazy, Suspense, type LazyExoticComponent } from "react";
 import type { PublicDeckState } from "../../api/client.ts";
-import { href, requestSignIn } from "../../app/routes.ts";
+import { href } from "../../app/routes.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { useSession } from "../../app/Session.tsx";
 import { wholePrice } from "../../domain/price.ts";
@@ -28,13 +28,12 @@ type Open = "fork" | "compare" | "export" | "suggest" | null;
 export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: boolean }) {
   const { session } = useSession();
   const { toast } = useToast();
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open>(!session.user && location.hash === "#copy" ? "fork" : null);
   const { deck, power } = shared;
   // The owner's own link is a preview of what a reader without an account
   // sees (PublicDeckPage's note says so), so it offers no owner actions.
   const signedIn = !own && (session.mode === "local" || !!session.user);
-  // Local mode has no sign-in to offer.
-  const offerSignIn = !signedIn && session.mode !== "local";
+
   const phone = useIsPhone();
   const size = phone ? "touch" : "sm";
   const commanders = shared.cards.filter((c) => c.role === "commander" && !c.maybe);
@@ -73,8 +72,7 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
       </p>
       {shared.brief.thesis.trim() && <div className={styles.thesis}><RichText text={shared.brief.thesis} /></div>}
       <div className={styles.actions} role="group" aria-label="Deck actions">
-        {signedIn ? <Button size={size} variant="primary" onClick={() => setOpen("fork")}>Copy to my decks</Button>
-          : offerSignIn && <Button size={size} variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn("Sign in to copy this deck")}>Copy to my decks</Button>}
+        {!own && <Button size={size} variant="primary" aria-haspopup="dialog" onClick={() => setOpen("fork")}>Copy to my decks</Button>}
         {/* Only a fellow playgroup member the owner hasn't blocked (§19.1). */}
         {signedIn && deck.can_suggest && <Button size={size} aria-haspopup="dialog" onClick={() => setOpen("suggest")}>Suggest changes</Button>}
         {signedIn && <Button size={size} variant="ghost" onClick={() => setOpen("compare")}>Compare</Button>}

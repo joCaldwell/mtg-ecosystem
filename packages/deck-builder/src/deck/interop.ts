@@ -87,7 +87,7 @@ import { ServiceError } from "../errors.ts";
 import { type Actor, requireUi } from "../actor.ts";
 import { type CardRow, CardResolutionError, type ResolutionFailure, tryResolveCard } from "../cards.ts";
 import { type Change, applyChanges } from "./membership.ts";
-import { type Role, getDeck, shortlistCard } from "./service.ts";
+import { type Role, findDeckCard, getDeck, shortlistCard } from "./service.ts";
 import { publicDeckState } from "../state.ts";
 
 // Categories we emit for cards that aren't in a user slot. "Commander" is
@@ -734,7 +734,7 @@ function land(
       (applied.role_changed ? `, ${applied.role_changed} role change(s)` : "");
   const logId = applyChanges(db, actor, deckId, changesFor(diff), { kind, summary });
   for (const c of diff.set_aside) {
-    const existing = getDeck(db, actor, deckId).cards.find((x) => x.oracle_id === c.oracle_id);
+    const existing = findDeckCard(db, actor, deckId, c.oracle_id);
     if (!existing) shortlistCard(db, actor, deckId, c.oracle_id, `From the pasted list's ${c.category}`);
   }
   return { applied, log_id: logId, diff };
