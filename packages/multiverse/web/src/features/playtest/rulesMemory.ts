@@ -1,5 +1,5 @@
 import type { RulesChoices } from "../../api/client.ts";
-import { dealtCards, type BoardChoices, type Deal, type Frame } from "./boardStart.ts";
+import { dealtCards, NO_CHOICES, type BoardChoices, type Deal, type Frame } from "./boardStart.ts";
 
 // What the player settled in "Play on with rules", as the playtest keeps it:
 // a dealt deck by its id and the cards left out of it, so each game shuffles it anew.
@@ -18,7 +18,7 @@ export function recalled(f: Frame, rules: RulesChoices | undefined, deals: Board
       if (at >= 0) { left.splice(at, 1); all.add(card.handle); }
     }
   }
-  return { removed: all, adventure, remembered, exiledWith, modes, deals };
+  return { ...NO_CHOICES, removed: all, adventure, remembered, exiledWith, modes, deals };
 }
 
 /** The panel's choices as the playtest saves them. A deck not dealt here keeps what `was` saved. */

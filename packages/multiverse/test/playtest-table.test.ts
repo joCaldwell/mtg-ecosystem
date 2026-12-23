@@ -1056,6 +1056,16 @@ test("a remembered choice is picked from the engine's own answers, one card at a
   }
 });
 
+test("a permanent whose text can leave an effect running loads once the player says none is, for this turn only", () => {
+  const view = table([object("thief", "creature")], { battlefield: ["thief"] }), f = view.session.frame;
+  const row = fixRow(view, NO_CHOICES, { at: { card: "thief" }, code: "remembers_effect" }), no = row.fixes[0]!.choose!(NO_CHOICES);
+  const sent = (choices = no) => boardStart(view.session, {}, choices).battlefield[0]!.no_effect_running ?? false;
+  assert.deepEqual([row.fixes.map((x) => x.label), fixAll(view, [row]).rows], [["No", "Leave it out of this game"], 0], "only the player knows");
+  assert.deepEqual([sent(NO_CHOICES), sent(), sent(settled(view, no)[0]!.undo(no)), sent(recalled(f, toRemember(f, no, undefined), {}))], [false, true, false, false], "it can be undone and isn't saved");
+  f.turn += 1;
+  assert.deepEqual([sent(), settled(view, no)], [false, []]);
+});
+
 test("the cards a permanent exiled are ticked from the engine's list, sent only while they fit, and come back with the board", () => {
   const view = table([object("ring", "land"), object("light", "land"), object("x", "creature"), object("y", "creature"), object("z", "walker"), object("down", "creature", { face_down: true })],
     { battlefield: ["ring", "light"], exile: ["x", "y", "z"] }), f = view.session.frame, field = f.zones.battlefield;
@@ -1064,7 +1074,7 @@ test("the cards a permanent exiled are ticked from the engine's list, sent only 
   const first = row("ring", ["x", "y", "z"]), choices = first.pick!.choose(["x", "z"]).choose!(NO_CHOICES);
   const sent = (picked = choices) => boardStart(view.session, {}, picked).battlefield.map((x) => x.exiled_with ?? null);
   assert.deepEqual([first.pick!.cards.map((x) => x.name), labels([]), labels(null)], [["Test Creature (1)", "Test Creature (2)", "Test Walker"], ["Nothing", leave], [leave]]);
-  assert.equal(fixRows(view, NO_CHOICES, ["remembers_effect", { remembers_exiled_card: { ask: null } }].map((code) => ({ at: { card: "ring" }, code }) as never)).length, 1, "one row where leaving it out is all there is");
+  assert.equal(fixRows(view, NO_CHOICES, ["remembers_x", { remembers_exiled_card: { ask: null } }].map((code) => ({ at: { card: "ring" }, code }) as never)).length, 1, "one row where leaving it out is all there is");
   assert.deepEqual([sent(), row("light", ["x", "y", "z"], choices).pick!.cards.map((x) => x.id), sent(settled(view, choices)[0]!.undo(choices))], [[["x", "z"], null], ["y"], [null, null]]);
   assert.deepEqual(sent(first.fixes[0]!.choose!(choices)), [[], null]);
   f.zones.exile.push("down");

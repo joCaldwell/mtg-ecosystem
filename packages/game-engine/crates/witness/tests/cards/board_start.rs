@@ -49,6 +49,8 @@ const TIDAL_WAVE: &str = record!("c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e");
 const RECKLESS_IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
 const DARK_DEPTHS: &str = record!("c9b82110-7dfd-4617-9399-9510be449043");
 const OB_NIXILIS: &str = record!("65481ae1-54b2-44d2-91e1-20cd486386da");
+const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
+const MASTER_THIEF: &str = record!("a32b8502-7427-48a5-a880-14516ff2fe77");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
 /// ready permanents, 40 life, turn 6 of seat 2.
@@ -121,6 +123,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         ring_bearer: false,
         remembered: None,
         nothing_chosen: false,
+        no_effect_running: false,
         exiled_with: None,
         merged: vec![],
         unexplained: vec![],
@@ -1325,7 +1328,7 @@ fn what_a_permanent_exiled_is_asked_for() {
     let expected = [
         asks("0", any()),
         (card("2"), RemembersEffect),
-        asks("2", None),
+        asks("2", any()),
         asks("3", exiled(&["8"])),
         (card("4"), BadValue),
     ];
@@ -1334,6 +1337,38 @@ fn what_a_permanent_exiled_is_asked_for() {
     board.battlefield.truncate(2);
     let both = [asks("0", any()), asks("1", any())];
     assert_eq!(refused(&cards, &board), both);
+}
+
+/// CR 702.84a: a Zombie nobody unearthed.
+#[test]
+fn a_permanent_with_no_effect_running_plays_on() {
+    let places = "2B Dregscape Zombie; 2B Sol Ring; libs Island*1";
+    let (cards, mut board) = on_board(&[DREGSCAPE_ZOMBIE], places);
+    board.battlefield[1].no_effect_running = true;
+    let expected = [(card("0"), RemembersEffect), (card("1"), BadValue)];
+    assert_eq!(refused(&cards, &board), expected);
+    (
+        board.battlefield[0].no_effect_running,
+        board.battlefield[1].no_effect_running,
+    ) = (true, false);
+    loaded_as_sent(&cards, &board);
+}
+
+/// CR 611.2b: the board keeps who controls what the Thief took, not why.
+#[test]
+fn an_exported_thief_loads_without_its_effect() {
+    let places = "2H Master Thief; 0B Sol Ring; libs Island*2";
+    let (cards, mut board) = on_board(&[MASTER_THIEF], places);
+    player(&mut board, 2).mana = [(Color::U, 4.into())].into();
+    let mut g = start(&cards, &board);
+    let script =
+        "cast [Master Thief]; finish; to_choice; t [Sol Ring]; settle_stack; chk ctrl [Sol Ring]=2";
+    run(&mut g, &cards, script);
+    let out = exported(&g);
+    let source = Some(oracle_id(&cards, "Master Thief"));
+    let lost = dropped(card("1"), source, DropKind::LastingEffect);
+    assert_eq!(out.dropped, [lost]);
+    loaded_as_sent(&cards, &out.board);
 }
 
 /// CR 603.8, 610.3, 707.2, 723.3c: no card these tokens copy is in the game.
