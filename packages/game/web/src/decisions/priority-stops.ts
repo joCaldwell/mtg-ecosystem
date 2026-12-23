@@ -116,7 +116,7 @@ export function stopConditionOf(side: 'own' | 'others', step: StopStep, stops: P
   if (blockOn && stops.attacked) return 'me';
   return step === 'beginning_combat' || !(COMBAT_STEPS as readonly StopStep[]).includes(step) ? null : 'attacks';
 }
-export const CONDITION_LABELS: Readonly<Record<StopCondition, string>> = { attacked: 'If I attacked', attacks: 'If attacks', me: "If I'm attacked" };
+export const CONDITION_LABELS: Readonly<Record<StopCondition, string>> = { attacked: 'If I attacked', attacks: 'If anyone attacks', me: "If I'm attacked" };
 
 /** What the client does about an automatic pass for decision `token`:
  * send it once, wait while a command is in flight, or hand the decision

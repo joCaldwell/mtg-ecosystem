@@ -105,7 +105,7 @@ const stopConditions = (stops: PriorityStops, step: StopStep) => (['own', 'other
   const condition = stops[side].includes(step) ? stopConditionOf(side, step, stops) : null;
   return condition && CONDITION_LABELS[condition];
 });
-/** Where these steps stop, such as "stops on your turn and others' turns (if attacks)". */
+/** Where these steps stop, such as "stops on your turn and others' turns (if anyone attacks)". */
 function stopsOn(state: StopState, conditions: readonly (string | null)[] = []): string {
   const side = (name: string, condition: string | null | undefined) => condition ? `${name} (${condition[0]!.toLowerCase()}${condition.slice(1)})` : name;
   return state === 'none' ? 'no stop' : `stops on ${[
