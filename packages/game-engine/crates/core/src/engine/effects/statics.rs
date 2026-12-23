@@ -180,6 +180,7 @@ impl RulesTxn {
     /// object its source is attached to. `rest` is the scope's filter after
     /// the host ([`Scope::attachment`]): its type noun is no test, while any
     /// other quality is.
+    #[inline]
     pub(in crate::engine) fn attachment_matches(
         &self,
         rest: &[Atom],
@@ -187,15 +188,7 @@ impl RulesTxn {
         target: &Object,
         characteristics: &Characteristics,
     ) -> Result<bool, String> {
-        let qualities = rest.iter().filter(|a| !matches!(a, Atom::Type { .. }));
-        Ok(!enters_apart(self, source, target)
-            && self.static_predicate(
-                &Pred(qualities.cloned().collect()),
-                Holder::of(source),
-                target,
-                characteristics,
-                target.controller,
-            )?)
+        attachment_matches(self, rest, source, target, characteristics)
     }
 
     /// CR 614.12: counts read the prior zone occupancy. In particular the
@@ -614,6 +607,24 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         has_flash_permission(self, object, face, face_down, caster)
     }
+}
+
+fn attachment_matches(
+    txn: &RulesTxn,
+    rest: &[Atom],
+    source: &Object,
+    target: &Object,
+    characteristics: &Characteristics,
+) -> Result<bool, String> {
+    let qualities = rest.iter().filter(|a| !matches!(a, Atom::Type { .. }));
+    Ok(!enters_apart(txn, source, target)
+        && txn.static_predicate(
+            &Pred(qualities.cloned().collect()),
+            Holder::of(source),
+            target,
+            characteristics,
+            target.controller,
+        )?)
 }
 
 fn resolved_changes(
