@@ -45,7 +45,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         | ("during" | "owner" | "turn" | "whose", "your") => Relation::Controller,
         ("owner", "its-owner") => Relation::ZoneOwner,
         ("to" | "controller", "owner") => Relation::MovedOwner,
-        ("control", "opponent")
+        ("control" | "turn", "opponent")
         | ("owner", "an-opponent")
         | ("during" | "owner" | "whose", "each-opponent") => {
             Relation::Derived(PlayerRelation::Opponents)
@@ -58,6 +58,12 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         // A prohibition's "during [whose] turn" names its player in
         // `whose`, which this account reads.
         ("during", "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
+        // CR 500.1: a step or phase of the turn.
+        | (
+            "during",
+            "combat" | "declare-attackers" | "declare-blockers" | "end-step" | "this-step"
+            | "upkeep",
+        )
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | (
             "to",

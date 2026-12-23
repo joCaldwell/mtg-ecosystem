@@ -417,7 +417,7 @@ pub(crate) fn lower_static(
         S::PreventDamage(x) => static_prevention(&x.prevention, site)?,
         S::RedirectDamage(x) => static_redirect(&x.redirection)?,
         S::Prohibit(x) => game_prohibition(&x.prohibition)?,
-        S::CastLimit(_) => return Err(gap("cast-limit")),
+        S::CastLimit(x) => prohibitions::cast_limit(&x.limit)?,
         S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
         S::AdditionalTriggers(x) => additional_triggers(x, site)?,
         S::TriggerSuppression(_) => return Err(gap("trigger-suppression")),

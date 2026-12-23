@@ -2082,15 +2082,29 @@ fn cast_prohibited(
         return Ok(true);
     }
     for action in player_restrictions(txn, player, None)? {
-        if let PlayerAction::Cast { spells } = action
+        if let PlayerAction::Cast { spells, after } = action
             && spells
                 .matches_characteristics(spell)
                 .ok_or("unread cast prohibition filter")?
+            && (after == 0 || casts_this_turn(txn, player, spells)? >= i64::from(after).into())
         {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// CR 601.2i: how many spells `spells` matches `player` has cast this turn. A
+/// spell still being cast isn't one of them.
+fn casts_this_turn(txn: &RulesTxn, player: PlayerId, spells: Pred) -> Result<Quantity, String> {
+    use history_query::HistoryContext;
+    use mtg_contracts::kir::{HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow};
+    let filter = HistoryCast {
+        spell: spells,
+        ..HistoryCast::default()
+    };
+    let query = HistoryQuery::casts(HistoryWindow::Turn, HistoryPlayer::Controller, filter);
+    txn.read_history(&query, HistoryContext::for_controller(player))
 }
 
 /// CR 205.4e: a legendary instant or sorcery needs a legendary creature or

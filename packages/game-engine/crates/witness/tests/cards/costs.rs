@@ -17,6 +17,7 @@ mod alternative_costs;
 mod announced_activations;
 mod bestowed;
 mod cast_and_life_keywords;
+mod cast_windows;
 mod changed_programs;
 mod chosen_objects;
 mod chosen_reductions;

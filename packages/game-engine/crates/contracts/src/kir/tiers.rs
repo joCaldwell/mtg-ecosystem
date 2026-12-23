@@ -589,6 +589,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .iter()
                 .map(|a| a.restriction.as_ref().and_then(|r| r.condition.as_ref())),
         )
+        .chain((d.cast_restriction.iter()).map(|r| r.condition.as_ref()))
         .flatten();
     if conditions.into_iter().any(reads_unsampled_history) {
         tiers = tiers.meet(Tiers {

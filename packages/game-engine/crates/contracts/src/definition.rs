@@ -45,6 +45,9 @@ pub struct Definition {
     /// and only from there. That cast is exiled as it leaves the stack.
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub only_from_graveyard: bool,
+    /// CR 601.3: when this face may be cast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_restriction: Option<crate::CastRestriction>,
     /// CR 702.37a-b, 702.168a: the morph, megamorph or disguise ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,

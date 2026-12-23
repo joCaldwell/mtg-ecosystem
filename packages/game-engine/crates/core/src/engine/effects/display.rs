@@ -724,9 +724,16 @@ fn player_action_text(
     controller: PlayerId,
 ) -> Option<String> {
     match action {
-        PlayerAction::Cast { spells } => {
+        PlayerAction::Cast { spells, after } => {
             let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
-            Some(format!("can\u{2019}t cast {noun}"))
+            Some(match after {
+                0 => format!("can\u{2019}t cast {noun}"),
+                1 => {
+                    let noun = noun.replacen("spells", "spell", 1);
+                    format!("can\u{2019}t cast more than one {noun} each turn")
+                }
+                n => format!("can\u{2019}t cast more than {n} {noun} each turn"),
+            })
         }
         PlayerAction::Activate { abilities, sources } => {
             let except = match abilities {

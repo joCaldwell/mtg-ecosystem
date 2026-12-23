@@ -125,6 +125,7 @@ pub(super) fn admitted(left: &Definition, right: &Definition) -> Result<(), Fail
             || !h.protection_qualities.is_empty()
             || !h.cast_options.is_empty()
             || h.only_from_graveyard
+            || h.cast_restriction.is_some()
             || h.rebound.is_some()
             || h.delve
             || h.convoke

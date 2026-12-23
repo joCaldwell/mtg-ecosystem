@@ -695,6 +695,7 @@ fn token_definition(
         source_labels: None,
         cast_options: vec![],
         only_from_graveyard: false,
+        cast_restriction: None,
         face_down: None,
         rebound: None,
         delve: false,

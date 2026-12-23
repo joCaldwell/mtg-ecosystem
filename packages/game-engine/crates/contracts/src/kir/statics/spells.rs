@@ -28,7 +28,13 @@ pub enum PlayerAction {
     /// CR 101.2, 601.3: the player can't begin to cast a spell `spells`
     /// matches, by any permission; an empty filter is every spell. The
     /// filter reads only what [`Pred::matches_characteristics`] reads.
-    Cast { spells: Pred },
+    /// `after`: only once the player has cast that many such spells this
+    /// turn, any cast before the rule began included (CR 611.3).
+    Cast {
+        spells: Pred,
+        #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
+        after: u8,
+    },
     /// CR 602.5, 101.2: the player can't begin to activate an activated
     /// ability `abilities` covers (a mana ability is one, CR 605.1a).
     /// `sources: None` describes no source, so it covers every activated
@@ -61,7 +67,7 @@ impl PlayerAction {
     /// Whether every operand of the action is one its reader reads.
     pub fn admitted(&self) -> bool {
         match self {
-            Self::Cast { spells } => spells.characteristics_only(),
+            Self::Cast { spells, .. } => spells.characteristics_only(),
             Self::Activate { sources, .. } => {
                 sources.as_ref().is_none_or(Pred::characteristics_only)
             }

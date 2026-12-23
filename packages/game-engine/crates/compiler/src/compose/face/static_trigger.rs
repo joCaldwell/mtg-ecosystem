@@ -38,6 +38,10 @@ pub(super) fn lower_static_block(
             return Err(unsupported("static", "static:alternative-cost:second"));
         }
         definition.cast_options.push(cost);
+    } else if let Some(restriction) = cast_restriction::lower(effect) {
+        if definition.cast_restriction.replace(restriction?).is_some() {
+            return Err(unsupported("static", "static:cast-restriction:second"));
+        }
     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
         definition.opening_hand_action = Some(opening_hand::begin(action, definition)?);
     } else if let ast::StaticEffect::Reveal(reveal) = &**effect {

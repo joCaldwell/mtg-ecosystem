@@ -410,6 +410,9 @@ pub(super) fn begin_cast_values<'a>(
             "a rule says this player can't cast this spell",
         ));
     }
+    if !play_window::allows_cast(txn, player, &values, definition)? {
+        return Err(RuleError::illegal("this spell can't be cast now"));
+    }
     Ok(values)
 }
 

@@ -106,7 +106,7 @@ pub struct Env<'a> {
     /// CR 506.1, 500.2: the program runs only inside a combat phase: its
     /// trigger event or activation window says so
     /// ([`crate::kir::EventPattern::only_in_combat`],
-    /// [`crate::ActivationWindow::only_in_combat`]).
+    /// [`crate::PlayWindow::only_in_combat`]).
     pub in_combat: bool,
     /// CR 607.2d: the source's "as this enters, choose a creature type"
     /// answer is linked to this program, so a hidden-card or target filter

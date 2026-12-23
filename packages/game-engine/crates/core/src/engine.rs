@@ -129,6 +129,7 @@ mod cast_uses;
 pub mod choices;
 mod condition;
 mod permission_riders;
+mod play_window;
 mod spell_gifts;
 use condition::{CondCtx, TriggerRead, TriggerStage};
 pub use condition::{ConditionEvidence, Observed};

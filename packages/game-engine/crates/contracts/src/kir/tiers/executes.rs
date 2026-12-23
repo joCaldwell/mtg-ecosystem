@@ -94,6 +94,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     shells::check_card_kind_shell(d)?;
     let chosen_graveyard_cost = keywords::check_cast_keywords(d)?;
     keywords::check_alternative_costs(d)?;
+    if let Some(restriction) = &d.cast_restriction
+        && (d.spell.is_none() || !restriction.admitted())
+    {
+        return cell("spell", "cast_restriction");
+    }
     keywords::check_echo_triggers(d)?;
     programs::check_spell_programs(d, chosen_graveyard_cost)?;
     statics::check_face_statics(d)?;

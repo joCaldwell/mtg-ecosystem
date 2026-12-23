@@ -926,8 +926,8 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 ..HistoryCast::default()
             }
         }
-        // "A blue spell", "a red instant or sorcery spell".
-        None if what.colors.is_some()
+        // "A blue spell", "a creature spell", "a red instant or sorcery spell".
+        None if (what.colors.is_some() || what.types.is_some())
             && what.cls == Some(Spell)
             && (present_fields(what).iter()).all(|field| {
                 matches!(*field, "cls" | "colors" | "types" | "all_of" | "any_of")

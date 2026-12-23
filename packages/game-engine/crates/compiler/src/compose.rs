@@ -23,6 +23,7 @@ pub(crate) mod attached_player;
 mod block_account;
 mod branched;
 pub(crate) mod cast_options;
+mod cast_restriction;
 mod changed_text;
 mod class;
 mod clauses;

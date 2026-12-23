@@ -183,6 +183,7 @@ fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
             && !(r.once_each_turn && r.times_each_turn.is_some())
             && r.times_each_turn.is_none_or(|n| n >= 2)
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
+            && r.window.as_ref().is_none_or(crate::PlayWindow::admitted)
             && (source || r.each_turn_limit().is_none())
             && r.condition
                 .as_ref()

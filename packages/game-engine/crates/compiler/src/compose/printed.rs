@@ -471,6 +471,15 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/cause"), PrintedClause::Condition));
             }
+            // CR 601.3: "only during [a turn or its steps]" prints one
+            // "during"; "before" and "after" print none.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CastRestriction(x)) = node {
+                for (i, window) in x.windows.iter().flatten().enumerate() {
+                    if window.turn.is_some() || window.during.is_some() {
+                        clauses.push((format!("{path}/windows/{i}"), PrintedClause::Condition));
+                    }
+                }
+            }
             // CR 502.3: "doesn't untap during [its controller's] untap step"
             // prints the step the rule changes as its "during".
             if let ast::AbilityNode::StaticEffect(

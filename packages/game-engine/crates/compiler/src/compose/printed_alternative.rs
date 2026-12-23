@@ -141,7 +141,7 @@ fn without_mana_cost(
     };
     let when = condition
         .as_deref()
-        .map(|clause| announced(clause, "/permission/condition"))
+        .map(|clause| announced(clause, "/permission/condition", &reject))
         .transpose()?;
     Ok(option(&[], when))
 }
@@ -168,7 +168,7 @@ fn rather_than_mana_cost(cost: &ast::StaticEffectAlternativeCost) -> Result<Cast
     }
     let when = condition
         .as_deref()
-        .map(|clause| announced(clause, "/condition"))
+        .map(|clause| announced(clause, "/condition", &reject))
         .transpose()?;
     Ok(option(&fixed(costs)?, when))
 }
@@ -195,7 +195,11 @@ fn fixed(costs: &[ast::Cost]) -> Result<Vec<CostTerm>, Failure> {
 
 /// CR 601.2b, 903.3d: the printed condition, read for the caster as they
 /// announce the cost, over public facts only.
-fn announced(clause: &ast::Condition, path: &str) -> Result<kir::Cond, Failure> {
+pub(super) fn announced(
+    clause: &ast::Condition,
+    path: &str,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<kir::Cond, Failure> {
     let you = kir::PlayerExpr::you(kir::Context::Spell);
     let refuse = |what: &str| reject(&format!("condition:{what}"));
     let set = |filter: &ast::ObjectFilter, controller: Option<kir::PlayerExpr>| {
