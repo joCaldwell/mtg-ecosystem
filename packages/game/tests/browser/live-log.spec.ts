@@ -113,6 +113,9 @@ async function host(page: Page, late = false) {
       const entries = publications.filter((item) => BigInt(item.cursor) > BigInt(after));
       await route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } }).catch(() => {}); return;
     }
+    // Every answer is accepted and used.
+    if (path.endsWith('/commands')) { await route.fulfill({ json: { status: 'accepted', command_id: route.request().postDataJSON().command_id } }); return; }
+    if (path.includes('/commands/')) { await route.fulfill({ json: { command_id: path.split('/').at(-1), status: { status: 'consumed_by_rules' } } }); return; }
     await route.fulfill({ status: 404, json: {} });
   });
   await gotoJoin(page);
@@ -205,11 +208,11 @@ test('a name in the log keeps its card preview while the game goes on', async ({
   await expect(preview).toBeHidden();
 });
 
-test('a round of bot spells shows them in a row, then lists them beside the open question until the first answer', async ({ page }) => {
+test('a round of bot spells shows them in a row, then lists them until the viewer acts on their own turn', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  const list = page.getByRole('region', { name: 'Cast since your last choice' });
+  const list = page.getByRole('region', { name: 'Actions since your last turn' });
   // What the game's start listed goes with a click.
   await list.getByRole('button').first().click();
   await expect(list).toHaveCount(0);
@@ -218,12 +221,14 @@ test('a round of bot spells shows them in a row, then lists them beside the open
     act(({ view }) => { view.active = view.turn_owner = 1; cast(view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
     act(({ view }) => resolve(view, handle, `${handle}-done`), { kind: 'departed', handle, outcome: result === 'countered' ? { result, by: 'x' } : { result }, destination: { zone: 'battlefield' }, successor: `${handle}-done` });
   }
-  act((next) => {
+  const ask = (token: string, owner: number) => act((next) => {
     next.view.priority = 0;
-    next.decision = { player: 0, token: 'asked', reason: { reason: 'priority' }, candidates: [{ candidate: 'action', action: { action: 'pass' } }],
+    next.view.active = next.view.turn_owner = owner;
+    next.decision = { player: 0, token, reason: { reason: 'priority' }, candidates: [{ candidate: 'action', action: { action: 'pass' } }],
       shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0], min: 1, max: 1, repeat: false }], rules: [] } };
     next.decision_context = { name: 'Test', prompt: 'Choose', candidates: [{ text: 'pass', verb: 'Choose' }] } as never;
   });
+  ask('asked', 1);
   const pass = page.getByRole('button', { name: 'Pass', exact: true });
   // The same card twice is one in the row. No question while it stands.
   await expect(page.locator('[data-cast-row] [data-cast]')).toHaveCount(2);
@@ -234,10 +239,16 @@ test('a round of bot spells shows them in a row, then lists them beside the open
   await expect(list.getByRole('button', { name: 'Isamaru, Hound of Konda, ×2' })).toBeVisible();
   await list.getByRole('button', { name: 'Yargle and Multani, Countered' }).focus();
   await expect(page.locator('[data-play-popup]')).toBeVisible();
+  // A pass on a bot's turn keeps it, one on your own turn puts it away.
+  await pass.click();
+  await expect(pass).toHaveCount(0);
+  await expect(list.getByRole('button')).toHaveCount(2);
+  ask('own', 0);
+  await expect(list.getByRole('button')).toHaveCount(2);
   await pass.click();
   await expect(list).toHaveCount(0);
   // A click on bare felt skips the round, what the bots have yet to cast too: that goes straight to the list.
-  const again = (card: string, handle: string) => act((next) => { next.decision = next.decision_context = null; next.view.stack = []; cast(next.view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
+  const again = (card: string, handle: string) => act((next) => { next.decision = next.decision_context = null; next.view.stack = []; next.view.active = next.view.turn_owner = 1; cast(next.view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
   again('one-done', 'four');
   await expect(page.locator('[data-cast-row] [data-cast]')).toHaveCount(1);
   await page.getByRole('group', { name: /battlefield$/i }).first().click({ position: { x: 4, y: 4 } });
