@@ -3,6 +3,7 @@
 //! CR 110.2, 615.1a, 701.8, 701.22a: and each scry's count, prevented hit, permanent kept from
 //! destruction and control change, in its cause's batch.
 //! CR 605.1b, 608.2: so is the mana a trigger or a resolution added.
+//! CR 119.5: a life change says when an effect set the total.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -16,7 +17,11 @@ enum Told {
     /// The shuffling player, and the batch that carries it.
     Shuffled(u8, char),
     Tap(usize, bool),
+    /// Who chose to keep how many permanents tapped.
+    Stayed(u8, usize),
     Scry(u32),
+    /// The new life total, and whether an effect set it.
+    Life(Quantity, bool),
     /// The amount, and whether it was combat damage.
     Prevented(Quantity, bool),
     /// What kept it, and whether an Aura was named.
@@ -61,10 +66,12 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         } => Some(Told::Placed(end, count, cards)),
         E::Shuffled { player } => Some(Told::Shuffled(player.0, under)),
         E::TapChanged { objects, tapped } => Some(Told::Tap(objects.len(), tapped)),
+        E::KeptTapped { player, objects } => Some(Told::Stayed(player.0, objects.len())),
         E::KeywordAction {
             action: TableKeywordAction::Scry { looked },
             ..
         } => Some(Told::Scry(looked)),
+        E::LifeChanged { current, set, .. } => Some(Told::Life(current, set)),
         E::DamagePrevented { amount, combat, .. } => Some(Told::Prevented(amount, combat)),
         E::DestructionReplaced { by, .. } => Some(match by {
             VisibleDestructionBy::Regenerated => Told::Kept("regenerated", false),
@@ -106,7 +113,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 15] = [
+    let rows: [Row; 17] = [
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -143,6 +150,10 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Fog: each attacker's whole hit is prevented.
         (&[record!("27e9db49-7af7-4bef-ad4c-bf5dfb92030d")], "0H Fog; 0B Forest; 0B Grizzly Bears*2; libs Forest*6".into(),
             "play 0 pay=1 check; atk 2->1,3->1; blk -; to Main2", "life 1=40", vec![Told::Prevented(2.into(), true); 2]),
+        // Blessed Wind sets a total; Lightning Bolt's loss after it is only a loss.
+        (&[record!("93da4a35-d2d8-476c-ad03-318101c0118b")],
+            "any; life 1=33; 0H Blessed Wind; 0H Lightning Bolt; 0B Plains*9; 0B Mountain; libs Forest*4".into(),
+            "play 0 t=p1 pay=2..=10 check; play 1 t=p1 pay=11 check", "life 1=17", vec![Told::Life(20.into(), true), Told::Life(17.into(), false)]),
         // Mossbridge Troll regenerates, then is tapped by it.
         (&[record!("87aa466e-7985-40ff-bef6-dcae35fe0106")], "0B Mossbridge Troll; 0H Murder; 0B Swamp*3; libs Forest*4".into(),
             "play 1 t=0 pay=2..=4", "zone 0=B; tap 0=y", vec![Told::Kept("regenerated", false), Told::Tap(1, true)]),
@@ -153,6 +164,10 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Act of Treason: stolen as it resolves, returned in the cleanup step.
         (&[record!("9d08af23-9f4a-4097-9abc-3b17475ab744")], "0H Act of Treason; 0B Mountain*3; 1B Grizzly Bears; libs Forest*6".into(),
             "play 0 t=4 pay=1..=3 check; next_turn", "ctrl 4=1", vec![Told::Control(1, 0, 'r'), Told::Control(0, 1, 't')]),
+        // Rubinia Soulsinger keeps the creature it stole by staying tapped.
+        (&[record!("bd3eeaba-964b-49ea-bb11-5875a78b8a4c")], "any; 0B Rubinia Soulsinger; 1B Grizzly Bears; libs Forest*6".into(),
+            "use 0 t=1 check; to_choice; recover; pickc 0; to_main 0", "tap 0=y; ctrl 1=0",
+            vec![Told::Tap(1, true), Told::Control(1, 0, 'r'), Told::Stayed(0, 1)]),
         // Lost to Legend: fourth from the top, or the bottom of a library with fewer than three cards.
         (&[LOST_TO_LEGEND], "0H Lost to Legend; 1B Sol Ring; 0B Plains*2; libs Island*5".into(), "play 0 t=1 pay=2,3 check",
             "lib_order 1=9,10,11,1,12,13", vec![Told::Nth(4)]),

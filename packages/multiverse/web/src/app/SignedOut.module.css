@@ -5,10 +5,11 @@
 }
 /* Wide, the page scrolls inside main; narrow, Page grows and the window scrolls. */
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.table { display: flex; flex-direction: column; min-width: 0; height: 100dvh; }
 .foot { margin-block-start: auto; padding: var(--s-5); }
 .foot > a { inline-size: 100%; justify-content: center; }
 
-/* Narrow screens: the rail becomes one bar, the brand, Browse and Sign in. */
+/* Narrow screens: the rail becomes one bar. */
 @media (max-width: 1099px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .side { flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--sidebar-line); }
@@ -21,4 +22,15 @@
 }
 @media (max-width: 719px) {
   .foot > a { min-height: var(--tap); }
+}
+@media (min-width: 1100px) {
+  .shell[data-library] { height: 100dvh; }
+}
+@media (max-width: 599px) {
+  .side .nav .settings > svg { display: block; }
+  .settings span { display: none; }
+}
+@media (max-width: 479px) {
+  .side .brand span { display: none; }
+  .side .nav a { padding-inline: var(--s-2); }
 }

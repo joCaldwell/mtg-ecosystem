@@ -333,7 +333,7 @@ impl TokenRecipe {
             match (ability.functioning_zone, &ability.effect) {
                 (
                     FunctioningZone::Battlefield,
-                    StaticEffect::Continuous { .. } | StaticEffect::Rule { .. },
+                    StaticEffect::Continuous(_) | StaticEffect::Rule { .. },
                 ) => true,
                 (FunctioningZone::Any, StaticEffect::DefinePowerToughness { .. }) => {
                     defining += 1;

@@ -23,7 +23,7 @@ pub struct SearchContext {
 }
 
 // Only the forward map is authoritative. The reverse index preserves the old
-// lexical-first lookup even for duplicate IDs in an untrusted snapshot; replay
+// first-in-order lookup even for duplicate IDs in an untrusted snapshot; replay
 // still proves whether that snapshot is reachable. Every mutation invalidates
 // the derived index, and clones may share it while their maps remain unchanged.
 // Staged forks and per-viewer publication copies share the forward map until

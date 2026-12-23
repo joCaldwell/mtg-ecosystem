@@ -211,6 +211,35 @@ fn lower_clause(
             player: PlayerExpr::active(),
             players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
+        // CR 500.8, 505.1, 603.4: "if it's [your / the first] combat phase
+        // [of the turn]".
+        C::CurrentPhase(now) => {
+            let ast::ConditionCurrentPhase {
+                phase,
+                whose,
+                ordinal,
+            } = now.as_ref();
+            let ordinal = ordinal
+                .map(|n| u32::try_from(n).ok().and_then(std::num::NonZeroU32::new))
+                .map(|n| n.ok_or_else(|| reject("current_phase:ordinal")))
+                .transpose()?;
+            let phase = Cond::CurrentPhase {
+                phase: crate::operands::phase_kind(*phase),
+                ordinal,
+            };
+            match whose {
+                None => phase,
+                Some(who) => Cond::All {
+                    conditions: vec![
+                        phase,
+                        Cond::Among {
+                            player: PlayerExpr::active(),
+                            players: turn_player(site, &format!("{path}/whose"), who)?,
+                        },
+                    ],
+                },
+            }
+        }
         C::Not(negated) => not(lower_part(
             site,
             &format!("{path}/of"),
@@ -437,6 +466,35 @@ fn lower_clause(
                     },
                     cmp: Cmp::AtLeast,
                     right: kir::Amount::LifeOf { player: subject },
+                })),
+            }
+        }
+        // CR 119.1, 603.4: "if [no] opponent has more life than that player":
+        // some opponent of yours has more than the event's player.
+        C::LifeTotal(life)
+            if site.at == ReadAt::Source
+                && matches!(*life.who, ast::PlayerRef::AnOpponent(_))
+                && let ast::Amount::LifeTotal(total) = life.comparison.value.as_ref()
+                && matches!(*total.of, ast::PlayerRef::ThatPlayer(_)) =>
+        {
+            require(
+                site,
+                life.comparison.op == ast::ComparisonOp::Gt,
+                "comparison",
+            )?;
+            let than = event_participant(site, &total.of)?;
+            let member = site.vars.bind();
+            Cond::AnyPlayer {
+                var: member.id(),
+                players: PlayerExpr::opponents_of(site.you.clone()),
+                condition: Box::new(not(Cond::Compare {
+                    left: kir::Amount::LifeOf { player: than },
+                    cmp: Cmp::AtLeast,
+                    right: kir::Amount::LifeOf {
+                        player: PlayerExpr::Is {
+                            who: kir::Ref::BoundVar { id: member.id() },
+                        },
+                    },
                 })),
             }
         }

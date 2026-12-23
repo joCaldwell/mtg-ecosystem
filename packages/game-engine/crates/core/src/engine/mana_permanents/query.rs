@@ -266,9 +266,7 @@ fn granted_mana_with_sources<'a>(
         .into_iter()
         .filter_map(|(grant, ability)| match ability {
             ability_layers::GrantedRef::Mana(ability) => Some((grant, ability)),
-            ability_layers::GrantedRef::Activated(_) | ability_layers::GrantedRef::Triggered(_) => {
-                None
-            }
+            _ => None,
         })
         .collect())
 }

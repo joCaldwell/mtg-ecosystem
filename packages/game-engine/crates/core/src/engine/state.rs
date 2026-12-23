@@ -203,6 +203,10 @@ impl RulesState {
         &self.layers.get().intrinsic_trigger_cards
     }
     #[inline]
+    pub(in crate::engine) fn tap_damage_cache(&self) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
+        &self.layers.get().tap_damage_sources
+    }
+    #[inline]
     pub(in crate::engine) fn min_token_id(&self) -> u32 {
         *self.layers.get().min_token_id.get_or_init(|| {
             self.tables
@@ -263,7 +267,6 @@ impl RulesState {
 pub(in crate::engine) struct StaticSummary {
     pub land_type_setters: bool,
     pub ability_removers: bool,
-    pub remove_keywords: bool,
     pub layer_type: bool,
     /// CR 702.103b: a permanent is bestowed, a layer-4 effect of its own.
     pub bestowed: bool,
@@ -281,6 +284,7 @@ pub(in crate::engine) struct StaticSummary {
     pub player_keywords: bool,
     pub spell_ability: bool,
     pub additional_land_plays: bool,
+    pub skips: bool,
     pub activation_costs: bool,
     pub play_permissions: bool,
     /// The kinds of event a static replacement watches, one bit each.
@@ -303,6 +307,8 @@ struct LayerCacheData {
     state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
     intrinsic_trigger_cards: std::sync::OnceLock<Arc<[CardId]>>,
+    /// The battlefield objects with a trigger `tap_damage` may list.
+    tap_damage_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
     copies:
@@ -436,6 +442,9 @@ state_layout! {
         retained_auxiliary_charge: usize,
         revision: u64,
         rule_steps: u64,
+        /// How many live tokens this game may have, one of `capacities::ROOMS`.
+        /// Only a player raises it (`Game::raise_room`).
+        room: u32,
         players: Shared<Vec<Player>>,
         objects: ObjectTable,
         active: Option<PlayerId>,
@@ -456,6 +465,7 @@ state_layout! {
         next_event_sequence: u64,
     }
     cold_rules {
+        turn_order: TurnOrder,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

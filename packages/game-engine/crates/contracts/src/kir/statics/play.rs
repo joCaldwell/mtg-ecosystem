@@ -28,12 +28,7 @@ pub enum PermissionRider {
 impl PermissionRider {
     /// CR 611.2a: what the played card gains, for `until`.
     pub fn gains(change: Change, until: Until, source_block: u32) -> Self {
-        let what = SetExpr::Captured {};
-        let verb = Verb::Continuous {
-            what,
-            changes: vec![change],
-            until,
-        };
+        let verb = Verb::continuous(SetExpr::Captured {}, until, vec![change]);
         Self::Gains {
             program: Box::new(SpellProgram::body(Node::Do(verb), source_block)),
         }
@@ -59,11 +54,14 @@ impl PermissionRider {
                 let [
                     crate::Instruction::Kernel {
                         node:
-                            node @ Node::Do(Verb::Continuous {
-                                what: SetExpr::Captured {},
+                            node @ Node::Do(Verb::Continuous(Lasting {
+                                hold:
+                                    Fixed {
+                                        what: SetExpr::Captured {},
+                                        until: Until::EndOfTurn | Until::Indefinite,
+                                    },
                                 changes,
-                                until: Until::EndOfTurn | Until::Indefinite,
-                            }),
+                            })),
                         source_block,
                     },
                 ] = program.instructions.as_slice()

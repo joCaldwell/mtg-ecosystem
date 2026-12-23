@@ -57,9 +57,11 @@ impl RulesTxn {
 
 fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), RuleError> {
     // CR 611.2b: an "as long as" effect whose bound never held during
-    // its resolution does nothing.
-    if !txn.state.rules.pending_effects.is_empty() {
-        txn.rules_mut().pending_effects.clear();
+    // its resolution does nothing. Others wait for a later turn.
+    let unmet =
+        |e: &ResolvedEffect| matches!(e.duration.until, mtg_contracts::kir::Until::AsLongAs { .. });
+    if txn.state.rules.pending_effects.iter().any(unmet) {
+        txn.rules_mut().pending_effects.retain(|e| !unmet(e));
     }
     let stack = txn.entry(id)?;
     if !stack.kind.is_spell() {

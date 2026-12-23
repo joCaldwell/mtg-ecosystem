@@ -25,6 +25,8 @@ function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
 export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly scope: RefObject<HTMLDivElement | null>;
   readonly status?: ReactNode;
+  /** The bar of a game held at a limit, in place of any decision. */
+  readonly limit?: ReactNode;
   readonly inFlight: boolean;
   readonly pressed: RefObject<string>;
   readonly bar: LiveBarState;
@@ -40,7 +42,7 @@ export interface LiveDecisionBandInput extends DecisionRowInput {
 export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
-    status, inFlight, answeredFor, pressed, cardAt, state, respond,
+    status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
     autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold,
   } = input;
 
@@ -54,7 +56,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
   // Ctrl steps through stops.
   const spacePass = bar.primary.kind === 'pass' && !bar.primary.disabled ? bar.primary.onPass : null;
   // Browsing, Space presses the bar's Close and nothing else: never a payment or a pass.
-  const space = payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
+  const space = limit ? null : payment.choices.length || autopilot.warn ? null : stage.browsed ? rowPrimary ? press(rowPrimary, true) : null
     : state.focus !== null ? spacePass : payment.paySpace ?? (row && !row.busy && rowPrimary ? press(rowPrimary, rowPrimary.id === row.primary) : spacePass);
   useSpaceAction(scope, catching || beatHurried ? hold : space, { ctrl: true });
   // A held Space runs once its decision is current, as one press there; a
@@ -71,7 +73,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
     <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(bar.yieldPrimary.held)}`} onClick={bar.yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
   const refusalNote = refusal && !row && <TableActionNote key="refused" alert><b role="status">{refusal}</b></TableActionNote>;
   // It comes with core's answer: above the bar, where it moves none of its buttons.
-  const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't pay this</span></TableActionNote>;
+  const autoNote = payment.unplanned && !stage.browsed && <TableActionNote key="auto"><span role="status">Auto can't plan this. Tap your mana yourself</span></TableActionNote>;
   const notes = yieldNote || status || refusalNote || autoNote ? <>{yieldNote}{status}{refusalNote}{autoNote}</> : null;
   // R: the row's secondaries, Cancel when core allows it, the primary last.
   const commits = row ? [...row.commits.filter((action) => action.id !== row.primary),
@@ -94,7 +96,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput): ReactNode {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const strip = limit ? limit : !stage.browsed && payment.produce && !payment.production && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} label={payment.payLabel} clearable={payment.plan.length > 0 || !!payment.edited?.picks?.length} pool={model.player.pool}
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}

@@ -761,7 +761,8 @@ pub(super) fn negates_target(condition: &Cond, slot: u32, negated: bool) -> bool
         | Cond::Designated { .. }
         | Cond::Measured { .. }
         | Cond::Decision { .. }
-        | Cond::DeclaredAttackers { .. } => false,
+        | Cond::DeclaredAttackers { .. }
+        | Cond::CurrentPhase { .. } => false,
     }
 }
 

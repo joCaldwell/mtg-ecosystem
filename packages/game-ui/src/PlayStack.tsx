@@ -6,6 +6,7 @@ import type { PlayCard, PlayStackInfo, PlayStackTarget, PlayZone } from './play-
 import { ART_RETRY_MS, PlayCardView, PlayFaceView } from './PlayCard.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { PlayImg } from './PlayPanel.tsx';
+import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { fromUnder, grow, LANE, riseAt, RING, toBox, toSeat, toStackObject, type Box, type Route } from './play-arrows.ts';
 import styles from './PlayStack.module.css';
@@ -82,7 +83,7 @@ function stackParts(card: PlayCard): { paid: ReactNode; rest: ReactNode; arrow: 
   const copy = (groups.length > 0 || first.length > 0) && others[0] === 'Copy', lines = copy ? others.slice(1) : others;
   const paid = first.length ? <>{copy && 'Copy · '}<PlayManaText text={first.join(' · ')} /></> : null;
   const bare = copy && !paid ? (info?.modes ? 'Copy · ' : 'Copy ') : null;
-  const rest = groups.length || lines.length ? <>{bare}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}{targetText(targets)}</Fragment>)}
+  const rest = groups.length || lines.length ? <>{bare}{groups.map(({ mode, targets }, i) => <Fragment key={i}>{i > 0 && ' · '}{mode && <><PlayManaText text={mode} />{' '}</>}<PlayArrowText text={targetText(targets) ?? ''} /></Fragment>)}
     {groups.length && lines.length ? ' · ' : ''}<PlayManaText text={lines.join(' · ')} /></> : null;
   return { paid, rest, arrow: !bare && groups.length > 0 && !info?.modes };
 }
@@ -230,7 +231,7 @@ function TopFacts({ card, banner }: { card: PlayCard; banner: boolean }) {
     {targetGroups(info).map(({ mode, targets }, group) => <Fragment key={group}>
       {mode && <span className={styles.line}><PlayManaText text={mode} /></span>}
       {targets.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
-        {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
+        {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : <><PlayArrow />{' '}</>}<span className={styles.targetName}>{target.label}</span>
         {target.share && <b className={styles.share} title={`${target.share} to ${target.label}`}>{target.share}</b>}
         {target.gone && <span className={styles.hidden}> (gone)</span>}
       </span>)}
@@ -414,6 +415,9 @@ function boardBox(layout: ParentNode, id: string): DOMRect | null {
     element = slot?.querySelector<HTMLElement>('[data-play-card]') ?? slot ?? null;
   }
   const box = element?.getBoundingClientRect();
+  // A scrolled-out card must not point into a neighbouring mat.
+  const mat = element?.closest('[data-play-mat]')?.getBoundingClientRect();
+  if (box && mat && (box.right <= mat.left || box.left >= mat.right || box.bottom <= mat.top || box.top >= mat.bottom)) return null;
   return box && box.width > 0 ? box : null;
 }
 

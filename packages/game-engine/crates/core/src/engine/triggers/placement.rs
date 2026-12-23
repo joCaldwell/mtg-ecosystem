@@ -1,9 +1,8 @@
 use super::*;
 
 impl RulesTxn {
-    /// The once-each-turn key a pending intrinsic trigger would have
-    /// recorded: its source incarnation, the face up as it triggered and its
-    /// ability index. Only a limited ability ever records it.
+    /// The once-each-turn use a pending trigger would have recorded. Only a
+    /// limited ability ever records it.
     #[inline]
     pub(in crate::engine) fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
         trigger_use(trigger)
@@ -49,7 +48,7 @@ impl RulesTxn {
         ),
         controller: PlayerView,
         source_facts: Option<ObjectBefore>,
-        grantor: Option<ObjectBefore>,
+        granted_by: Option<ability_layers::GrantedBy>,
         death_controller: Option<PlayerId>,
         match_condition: Option<ConditionEvidence>,
         arg5: (TriggerOccurrenceId, TriggerEventWitness, EventBinding, u32),
@@ -59,7 +58,7 @@ impl RulesTxn {
             ability,
             controller,
             source_facts,
-            grantor,
+            granted_by,
             death_controller,
             match_condition,
             arg5,
@@ -104,6 +103,15 @@ impl RulesTxn {
     #[inline]
     pub(super) fn remove_departed_pending_triggers(&mut self) {
         remove_departed_pending_triggers(self)
+    }
+
+    /// Triggers not yet on the stack that never will be.
+    #[inline]
+    pub(in crate::engine) fn drop_pending_triggers(
+        &mut self,
+        gone: impl Fn(&PendingTrigger) -> bool,
+    ) {
+        drop_pending_triggers(self, gone)
     }
 
     #[inline]
@@ -249,8 +257,11 @@ fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, Tr
             // meaning of an index (CR 400.7, 603.3b).
             for read in &mut label.event_reads {
                 match read {
-                    TriggerEventRead::Object { gone, .. }
-                    | TriggerEventRead::Stack { gone, .. } => *gone = false,
+                    TriggerEventRead::Object { gone, was, .. } => {
+                        *gone = false;
+                        *was = None;
+                    }
+                    TriggerEventRead::Stack { gone, .. } => *gone = false,
                     TriggerEventRead::Player { .. } | TriggerEventRead::Amount { .. } => {}
                 }
             }
@@ -279,14 +290,7 @@ fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, Tr
 }
 
 fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
-    match trigger.ability {
-        EffectiveTriggerAbility::Intrinsic { index } => Some(TriggerUse {
-            source: trigger.source?,
-            key: trigger.source_key?,
-            ability: index,
-        }),
-        _ => None,
-    }
+    TriggerUse::of(trigger.source, trigger.source_key, trigger.ability)
 }
 
 fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
@@ -308,12 +312,11 @@ fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
             return Err("snapshot limited cast use invariant".into());
         }
     }
-    if txn.state.rules.trigger_uses.iter().any(|key| {
-        txn.effective_trigger(
-            Some(key.key),
-            EffectiveTriggerAbility::Intrinsic { index: key.ability },
-        )
-        .map_or(true, |ability| !ability.condition.once_each_turn())
+    if txn.state.rules.trigger_uses.iter().any(|used| {
+        TriggerUse::of(Some(used.source), used.key, used.ability) != Some(*used)
+            || txn
+                .effective_trigger(used.key, used.ability)
+                .map_or(true, |ability| !ability.condition.once_each_turn())
     }) {
         return Err("snapshot trigger use invariant".into());
     }
@@ -359,9 +362,9 @@ fn action_allowance(
                 player,
             }))
         }
-        // Use rows are keyed by printed index; a granted trigger with a
-        // limit is rejected before it is granted, and the witness refuses
-        // any other limited trigger.
+        // Action rows are keyed by printed index; a granted trigger with
+        // such a limit is rejected before it is granted, and the witness
+        // refuses any other.
         EffectiveTriggerAbility::Gained { .. }
         | EffectiveTriggerAbility::FaceDown { .. }
         | EffectiveTriggerAbility::Intrinsic { .. }
@@ -390,7 +393,7 @@ fn enqueue_trigger(
         enchanted_player,
     }: PlayerView,
     source_facts: Option<ObjectBefore>,
-    grantor: Option<ObjectBefore>,
+    granted_by: Option<ability_layers::GrantedBy>,
     death_controller: Option<PlayerId>,
     match_condition: Option<ConditionEvidence>,
     (occurrence, witness, binding, repeat): (
@@ -400,11 +403,11 @@ fn enqueue_trigger(
         u32,
     ),
 ) -> Result<TriggerId, String> {
-    // CR 113.7a, 113.10a: exactly a static's granted trigger records its
-    // grantor; an effect's records none.
-    if ability.granted().and_then(|grant| grant.grantor().copied())
-        != grantor.as_ref().map(|facts| facts.object)
-    {
+    // CR 113.7a, 113.10a: exactly a granted trigger records what granted it.
+    if !match (ability.granted(), &granted_by) {
+        (Some(grant), Some(granted_by)) => granted_by.grants(grant),
+        (grant, granted_by) => grant.is_none() && granted_by.is_none(),
+    } {
         return Err("granted trigger grantor mismatch".into());
     }
     // CR 603.3a: a triggered ability is controlled by whoever controlled its
@@ -450,16 +453,9 @@ fn enqueue_trigger(
         .map(|source| txn.capture_trigger_source_handles(source))
         .transpose()?
         .unwrap_or_default();
-    let grantor = match (ability.granted(), grantor) {
-        (Some(grant @ ability_layers::GrantKey::Effect { .. }), _) => {
-            Some(Box::new(ability_layers::capture_grant(txn, grant)?))
-        }
-        (_, Some(facts)) => Some(Box::new(actions::GrantorFacts::Object {
-            handles: txn.capture_trigger_source_handles(facts.object)?,
-            facts,
-        })),
-        (_, None) => None,
-    };
+    let grantor = granted_by
+        .map(|granted_by| granted_by.record(txn).map(Box::new))
+        .transpose()?;
     if let TriggerEventWitness::SpellCast { cast } = &witness
         && let Some(announcement) = &cast.announcement
     {
@@ -586,9 +582,13 @@ fn retire_frozen_cast(txn: &mut RulesTxn, cast: StackId) {
 
 fn remove_departed_pending_triggers(txn: &mut RulesTxn) {
     let live = txn.live_players();
+    txn.drop_pending_triggers(|trigger| !live.contains(&trigger.controller));
+}
+
+fn drop_pending_triggers(txn: &mut RulesTxn, gone: impl Fn(&PendingTrigger) -> bool) {
     let mut frozen_casts = Vec::new();
     txn.rules_mut().pending_triggers.retain(|trigger| {
-        if live.contains(&trigger.controller) {
+        if !gone(trigger) {
             return true;
         }
         frozen_casts.extend(RulesTxn::frozen_cast_id(&trigger.witness));

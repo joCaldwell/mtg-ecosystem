@@ -215,8 +215,8 @@ pub(super) fn lower_combat_trigger(
         // ability resolves (CR 608.2h, 611.2c).
         "battle cry" if creature => {
             program.instructions.push(kernel(
-                Node::Do(Verb::Continuous {
-                    what: SetExpr::battlefield(Pred(vec![
+                Node::Do(Verb::continuous(
+                    SetExpr::battlefield(Pred(vec![
                         Atom::Type {
                             kind: CardKind::Creature,
                         },
@@ -225,12 +225,12 @@ pub(super) fn lower_combat_trigger(
                             object: Ref::Source,
                         },
                     ])),
-                    changes: vec![kir::Change::PowerToughness {
+                    kir::Until::EndOfTurn,
+                    vec![kir::Change::PowerToughness {
                         power: kir::Amount::fixed(1),
                         toughness: kir::Amount::fixed(0),
                     }],
-                    until: kir::Until::EndOfTurn,
-                }),
+                )),
                 block,
             ));
             EventPattern::Attacks {

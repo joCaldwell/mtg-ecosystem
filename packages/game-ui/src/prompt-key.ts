@@ -3,7 +3,8 @@
  * with focus inside the table or the bar, on something around it (the page
  * body when a played card leaves its zone and takes focus with it), or where
  * a route change put it (a tabIndex −1 page heading or main region in the
- * table's main landmark), not on a control that answers Space itself,
+ * table's main landmark), not on a control that answers Space itself (a
+ * stage's card that a click only inspects leaves it to the prompt),
  * while no native dialog is open and nothing is held in a drag, whose drop
  * comes first. Page scrolling and host dialogs never pass priority. */
 export function takesPrimaryKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'defaultPrevented' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'target'>,
@@ -14,7 +15,7 @@ export function takesPrimaryKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'defau
   const around = scope.isConnected && typeof target.contains === 'function' && target.contains(scope);
   const routed = (target as HTMLElement).tabIndex < 0 && !!scope.closest('main')?.contains(target);
   if (!scope.contains(target) && !around && !routed) return false;
-  if (target.closest('input, textarea, select, button, a[href], [contenteditable], [role="menu"], [role="dialog"], dialog')) return false;
+  if (target.closest('input, textarea, select, button:not([data-leaves-space]), a[href], [contenteditable], [role="menu"], [role="dialog"], dialog')) return false;
   return !scope.ownerDocument?.querySelector('dialog[open]') && !scope.querySelector('[data-dragging]:not([data-drag-settling])');
 }
 

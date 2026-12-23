@@ -408,7 +408,7 @@ impl Definition {
             .chain(self.static_granted().flat_map(|ability| match ability {
                 kir::GrantedAbility::Activated(a) => a.programs().collect(),
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
-                kir::GrantedAbility::Mana(_) => vec![],
+                kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .chain(self.permission_gains())
@@ -437,7 +437,9 @@ impl Definition {
                         StepAbility::Granted(kir::GrantedAbility::Triggered(a))
                         | StepAbility::SpellTrigger(a)
                         | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
-                        StepAbility::Granted(kir::GrantedAbility::Mana(_)) => {}
+                        StepAbility::Granted(
+                            kir::GrantedAbility::Mana(_) | kir::GrantedAbility::Keywords(_),
+                        ) => {}
                     }
                 }
             }
@@ -461,7 +463,7 @@ impl Definition {
     fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
         self.static_abilities.iter().flat_map(|s| {
             let (changes, exceptions): (&[_], &[_]) = match &s.effect {
-                kir::StaticEffect::Continuous { changes, .. } => (changes, &[]),
+                kir::StaticEffect::Continuous(kir::Lasting { changes, .. }) => (changes, &[]),
                 kir::StaticEffect::EnterAsCopy { exceptions, .. } => (&[], exceptions),
                 _ => (&[], &[]),
             };
@@ -478,19 +480,30 @@ impl Definition {
         })
     }
 
-    /// CR 113.10a: the activated abilities this face grants in quotes, by
-    /// its statics and then its resolving instructions (`grant_steps`).
+    /// CR 113.10a: the abilities this face grants in quotes, by its statics
+    /// and then its resolving instructions (`grant_steps`).
+    fn granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
+        self.static_granted().chain(
+            self.grant_steps()
+                .into_iter()
+                .flat_map(|(_, verb)| step_grants(verb)),
+        )
+    }
+
+    /// The activated ones of [`Self::granted`].
     pub fn granted_activated(&self) -> impl Iterator<Item = &ActivatedAbility> {
-        self.static_granted()
-            .chain(
-                self.grant_steps()
-                    .into_iter()
-                    .flat_map(|(_, verb)| step_grants(verb)),
-            )
-            .filter_map(|ability| match ability {
-                kir::GrantedAbility::Activated(a) => Some(a),
-                _ => None,
-            })
+        self.granted().filter_map(|ability| match ability {
+            kir::GrantedAbility::Activated(a) => Some(a),
+            _ => None,
+        })
+    }
+
+    /// The mana abilities of [`Self::granted`] (CR 605.1a).
+    pub fn granted_mana(&self) -> impl Iterator<Item = &ManaAbility> {
+        self.granted().filter_map(|ability| match ability {
+            kir::GrantedAbility::Mana(a) => Some(a),
+            _ => None,
+        })
     }
 
     /// CR 113.10, 611.2a: the triggered abilities this face grants: in

@@ -70,20 +70,21 @@ pub use engine::{
     SampledWorldProjection, ScenarioConfig, ScenarioInitial, SearchCapture, SearchCaptureData,
     SearchContext, SearchRejection, SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape,
     Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo, Space, StackBefore, StackHandle,
-    StackId, StackTargetList, StackTargetRef, StepRef, TOKEN_CAPACITY, TableKeywordAction,
-    TargetEntity, TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
+    StackId, StackTargetList, StackTargetRef, StepRef, TableKeywordAction, TargetEntity,
+    TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
     TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
-    TriggerSourceRef, TurnBefore, TurnState, TurnStep, ValidatedPod, ValidatedResponse, Viewer,
-    VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound, VisibleChoosing,
-    VisibleCommander, VisibleCommanderReturnChoice, VisibleCostChange,
+    TriggerSourceRef, TurnAdvance, TurnBefore, TurnState, TurnStep, ValidatedPod,
+    ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound,
+    VisibleChoosing, VisibleCommander, VisibleCommanderReturnChoice, VisibleCostChange,
     VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect, VisibleEffectSource,
     VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts,
     VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer,
-    VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry, VisibleStackOutcome,
-    VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken, VisibleTriggerAbility,
-    VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
-    distinct_payment_choices, granted_triggered, inspect_dynamic_deck, json_integers_js_safe,
-    match_profile, playable_oracle_ids, policy_digest, validate_pod,
+    VisibleScheduleChange, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry,
+    VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken,
+    VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction,
+    ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
+    inspect_dynamic_deck, json_integers_js_safe, match_profile, playable_oracle_ids, policy_digest,
+    validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd,
@@ -107,10 +108,11 @@ pub use engine::{
     counter_kind_label, event_object_role_display, keyword_wire,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
+pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};
 pub use engine::{CounterChange, CounterCost, CounterHolder};
 pub use mtg_view::BorrowedPosition;
 pub use mtg_view::{
-    CostChoiceAction, GainedAbilityLocation, first_legal_pick, pick_feasible, pick_permits,
+    CostChoiceAction, GainedAbilityLocation, first_legal_pick, greedy, pick_feasible, pick_permits,
 };
 pub use mtg_view::{
     CostPart, FundedSource, MadeMana, ManaFrom, ManaRun, ManaUses, PaidMana, PaymentAnchor,

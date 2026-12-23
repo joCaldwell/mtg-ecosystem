@@ -449,7 +449,7 @@ pub(super) struct PlayerHistory {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) kept_mana: BTreeMap<Color, Quantity>,
     pub(super) restricted_mana: Vec<RestrictedMana>,
-    pub(super) upkeeps: u64,
+    pub(super) steps: StepCounts,
 }
 
 fn history_rejection(path: impl Into<String>) -> SearchRejection {
@@ -729,7 +729,7 @@ fn project_sampled_world(
             restricted_mana: rules.players[usize::from(row.player.0)]
                 .restricted_mana
                 .clone(),
-            upkeeps: rules.players[usize::from(row.player.0)].upkeeps,
+            steps: rules.players[usize::from(row.player.0)].steps,
         })
         .collect::<Vec<_>>()
         .try_into()

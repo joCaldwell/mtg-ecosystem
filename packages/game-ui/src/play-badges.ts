@@ -46,6 +46,12 @@ export function blockingBadge(names: readonly string[]): PlayBadge {
   return { key: 'blocking', short: 'Blk', label: `Blocking ${names.join(', ')}`, tone: 'accent' };
 }
 
+/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted. */
+export function blockedBadge(names: readonly string[], will = false): PlayBadge {
+  return { key: 'blocked', short: names.length ? `Blocked ×${names.length}` : 'Blocked', tone: 'bad', choice: true,
+    label: `${will ? 'Will be blocked' : 'Blocked'}${names.length ? ` by ${names.join(', ')}` : ''}` };
+}
+
 /** The permanent's designation, also named in its preview facts. */
 export const RING_BEARER: PlayBadge = { key: 'ring-bearer', short: 'Ring', label: 'Ring-bearer' };
 

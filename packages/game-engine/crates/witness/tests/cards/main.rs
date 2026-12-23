@@ -16,6 +16,7 @@ mod characteristic_pt;
 mod chosen_colour;
 mod coin_flips;
 mod colour_counts;
+mod combat_forecast;
 mod combat_removal;
 mod combat_requirements;
 mod committed_event_roles;
@@ -35,12 +36,14 @@ mod declared_this_turn;
 mod detain;
 mod dice_and_random_picks;
 mod doubled_pt;
+mod ended_turns;
 mod energy;
 mod entry_costs;
 mod entry_x;
 mod evaluated_moves;
 mod evasion;
 mod evasion_rules;
+mod extra_turns;
 mod face_down;
 mod filter_terms;
 mod granted_activated;
@@ -314,7 +317,7 @@ fn proliferate(
     if !objects.is_empty() {
         let d = next(g);
         let mut offered: Vec<_> = objects.iter().map(|&(id, _)| id).collect();
-        offered.sort_by_key(|&id| g.handle_for(d.player, id).unwrap().0);
+        offered.sort_by_key(|&id| g.handle_for(d.player, id).unwrap());
         assert_eq!(d.objects_offered(), offered);
         let chosen = objects
             .iter()

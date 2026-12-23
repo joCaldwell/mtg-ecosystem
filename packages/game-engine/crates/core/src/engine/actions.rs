@@ -947,6 +947,10 @@ fn resolving_entry_index_with_children(
     Ok(None)
 }
 fn invocation_lives(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    // CR 725.1b: ending the turn exiled the object that is still resolving.
+    if txn.state.rules.turn.ending {
+        return false;
+    }
     if entry.kind.is_spell() {
         let Some(source) = entry.source else {
             return false;

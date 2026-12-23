@@ -388,7 +388,7 @@ fn apply_library_shuffle(
     }
     let cold = &mut *txn.rules_mut().cold;
     let library = cold.libraries.entry(player).or_default();
-    if library.len() > capacities::OWNED_LIMIT + capacities::TOKEN_CAPACITY as usize {
+    if library.len() > capacities::OWNED_LIMIT + capacities::LAST_ROOM as usize {
         return Err("shuffle library exceeds the physical card and token bound".into());
     }
     if let Some(found) = found {

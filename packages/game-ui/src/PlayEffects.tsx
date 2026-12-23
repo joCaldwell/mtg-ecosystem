@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { groupEffects, markGroups, type PlayEffect } from './play-effect-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
@@ -61,7 +62,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
               {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
               <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
-              {effect.affects && <>{' '}<span className={styles.affects}>→ <PlayPanelWords text={effect.affects} names={names} /></span></>}
+              {effect.affects && <>{' '}<span className={styles.affects}><PlayArrow />{' '}<PlayPanelWords text={effect.affects} names={names} /></span></>}
               {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
             </button>
             {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"
@@ -90,14 +91,16 @@ function bySource(effects: readonly PlayEffect[]): readonly (readonly [PlayEffec
 }
 
 /** A card's effects, for its preview: each source's art over its effects'
- * lines, what the card lacks of them now, then the source and duration. */
+ * lines, what the card lacks of them now, then the source and duration. One
+ * it holds on something else names that. */
 export function PlayEffectLines({ effects, card, className }: { effects: readonly PlayEffect[]; card: string; className?: string | undefined }) {
+  const held = (effect: PlayEffect) => !effect.cards?.includes(card) && effect.affects || '';
   return <ul className={className ? `${styles.lines} ${className}` : styles.lines} aria-label="Effects">
     {bySource(effects).map((group) => <li key={group[0].id} className={styles.line}>
       <PlayEffectArt image={group[0].source.image} />
       <span className={styles.body}>
-        {alike(group).map(({ effect, count }) => <span key={effect.id} className={styles.text}>
-          <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
+        {alike(group, held).map(({ effect, count }) => <span key={effect.id} className={styles.text}>
+          <PlayManaText text={effect.text} />{held(effect) && <>{' '}<PlayArrow />{' '}{held(effect)}</>}{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}
         </span>)}
         {alike(group).map(({ effect }) => <Unmet key={effect.id} effect={effect} cards={[card]} />)}
       </span>

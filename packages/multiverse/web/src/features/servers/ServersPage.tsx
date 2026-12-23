@@ -19,7 +19,7 @@ function gameState(game: GameRecord): string {
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.state === "completed") return "Complete";
   if (game.state === "interrupted") return "Interrupted";
-  if (game.state === "active") return "In progress";
+  if (game.state === "active") return game.limit_stop === "stopped" ? "Stopped" : game.limit_stop === "paused" ? "Paused" : "In progress";
   if (game.state === "provisioning") return "Starting";
   if (game.pause === "owner_paused") return "Paused by you";
   if (game.pause === "rule_fault") return "Stopped · rules error";
@@ -106,7 +106,7 @@ export function ServersPage({ deckId, server }: { deckId?: number; server?: stri
         </ConfirmDialog>
         : <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={busy} sheet={phone} onClose={close}
           onConfirm={() => void act(() => api.removeGame(game.id), "Couldn't remove this game.", "Game removed").then(ok => { if (ok) close(); })}>
-          It is deleted from your games and from {server.name}.
+          It is deleted from your games and from {server.name}. If you reported a problem with it, that machine keeps a copy.
           {error && <ErrorLine>{error}</ErrorLine>}
         </ConfirmDialog>;
     })()}

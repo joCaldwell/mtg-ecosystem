@@ -6,10 +6,12 @@ import { FIT } from './play-fit.ts';
 import { attachmentTree, encodeHandles } from './play-groups.ts';
 import { amountIsZero, type PlayAttack, type PlayAttackCount, spokenMana, type PlayBadge, type PlayCard, type PlayCovered, type PlayDoor, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
+import { PlayArrow, PlayArrowText } from './PlayArrow.tsx';
 import { PlayColorIndicator, PlayManaSymbol, PlayManaText } from './PlayMana.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
+import { TableSleeve } from './TableLook.tsx';
 import styles from './PlayCard.module.css';
 
 /** How long a face shows only its blank card before falling back to text
@@ -132,8 +134,8 @@ function Named({ name, letters }: { name: string; letters: number }) {
  * name where it fits, else the planeswalker symbol (the title has its name). */
 function Aim({ attack }: { attack: PlayAttack }) {
   const short = attack.short, name = /^→ (\D.*)$/u.exec(short)?.[1];
-  if (!name) return <>{short}</>;
-  return <>→<Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
+  if (!name) return <PlayArrowText text={short} />;
+  return <><PlayArrow /><Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
     style={{ '--game-mark-letters': short.length } as CSSProperties}>{'\u00a0'}<PlayIcon name="walker" /></span>}</>;
 }
 
@@ -148,7 +150,7 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
   hover?: boolean;
   className?: string | undefined;
 }) {
-  const adjust = badge.adjustable && onAdjust;
+  const adjust = badge.adjustable && onAdjust, plain = badge.short.replace(/\{[^{}]+\}/g, ''), symbols = badge.short.match(/\{[^{}]+\}/g)?.length ?? 0;
   return <span className={`${styles.badge} ${className ?? ''}`} data-tone={badge.tone ?? 'neutral'} data-seat={badge.seat} data-choice={badge.choice ? '' : undefined}
     style={badge.seat !== undefined ? { '--game-seat': `var(--game-seat-${badge.seat})` } as CSSProperties : undefined} data-adjustable={adjust ? '' : undefined} data-struck={badge.struck || undefined}
     data-persistent={focusable || undefined} data-hover={(hover && !focusable) || undefined} data-zero={(badge.value !== undefined && amountIsZero(badge.value)) || undefined}>
@@ -156,7 +158,9 @@ export function PlayBadgeView({ badge, onAdjust, focusable = false, hover = fals
       onClick={(e) => { e.stopPropagation(); onAdjust(-1); }}><PlayIcon name="minus" /></button>}
     <span className={styles.badgeBody} title={spokenMana(badge.label)}>
       {badge.icon && <PlayIcon name={badge.icon} className={styles.badgeIcon} />}
-      {badge.short && <span className={styles.badgeShort}><PlayManaText text={badge.short} />{badge.named && <Named name={badge.named} letters={`${badge.short}${badge.named}${badge.value ?? ''}`.length} />}</span>}
+      {badge.short && <span className={styles.badgeShort} style={symbols ? { '--game-mark-symbols': symbols } as CSSProperties : undefined}><PlayManaText text={badge.short} />
+        {/* A symbol is as wide as 3.4 letters. */}
+        {badge.named && <Named name={badge.named} letters={`${plain}${badge.named}${badge.value ?? ''}`.length + symbols * 3.4} />}</span>}
       {badge.value !== undefined && <span className={styles.badgeValue}>{badge.value}</span>}
       {badge.short !== badge.label && <span className={styles.hidden}>{badge.label}</span>}
     </span>
@@ -350,10 +354,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     play.hover(null, null);
     if (cardRef.current) play.openCounters(card.id, cardRef.current);
   }
-  // A card under a card just dropped shows nothing until the pointer moves on.
+  // A card under a card just dropped, or under a still pointer while the
+  // keyboard is on another, shows nothing until the pointer moves on.
   const missed = useRef(false);
   function enter(element: HTMLElement) {
-    missed.current = dragQuiet(element);
+    missed.current = dragQuiet(element) || play.yields(element);
     if (missed.current) return;
     // One card looks active at a time: pointing at a card takes focus off
     // another card or its controls, onto the table.
@@ -369,7 +374,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const aim = attacks && attacks.length > 1
     ? <span className={styles.attack} data-aim="" data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
       {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-        {a.short.replace(/\s+/g, '')} ×{count}
+        <PlayArrowText text={a.short.replace(/\s+/g, '')} /> ×{count}
       </span>)}
     </span>
     : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim attack={attack} /></span></span>
@@ -501,7 +506,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
-      onPointerLeave={() => { missed.current = false; play.hover(null, null); }}
+      onPointerLeave={(e) => { missed.current = false; if (!play.yields(e.currentTarget)) play.hover(null, null); }}
       onFocus={(e) => play.hover(card, e.currentTarget)}
       onBlur={(e) => { if (!e.currentTarget.matches(':hover')) play.hover(null, null); }}
       onPointerDown={(e) => {
@@ -516,11 +521,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} onFail={onFail} />}
       {!body && !showText && <PlayDoors card={card} open={(half) => play.actable(card.id) ? play.adapter.door?.(card.id, half) ?? null : null}
         onOpen={(half) => play.adapter.openDoor?.(card.id, half)} />}
-      {card.faceDown && (peek ? <FaceDownMark /> : <span className={styles.back} aria-hidden="true" />)}
+      {card.faceDown && (peek ? <FaceDownMark /> : card.sleeved ? <TableSleeve /> : <span className={styles.back} aria-hidden="true" />)}
       {size === 'hand' && overlays}
       {/* Inside the card, so they turn, dim, drag and take the pointer with it. */}
       {slivers.map((under, i) => <span key={i} className={styles.under} style={{ '--game-under': i + 1 } as CSSProperties} aria-hidden="true">
-        {under.faceDown ? <span className={styles.back} /> : <PlayFaceView face={{ name: '', image: under.face.image ?? null }} textOnly={play.settings.textCards} />}
+        {under.faceDown ? (under.sleeved ? <TableSleeve /> : <span className={styles.back} />) : <PlayFaceView face={{ name: '', image: under.face.image ?? null }} textOnly={play.settings.textCards} />}
       </span>)}
     </div>
     {/* The keyboard's way to each covered card: in the tab order while its permanent holds focus. */}

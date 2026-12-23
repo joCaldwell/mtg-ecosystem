@@ -3,8 +3,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, FaceChange, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
-    SearchSpec, SelectionZone, ZoneExpr,
+    EventChange, FaceChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr,
+    PlayerResult, Ref, SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -124,7 +124,7 @@ fn first_change(changes: &[Change]) -> Option<String> {
             Change::SwitchPowerToughness => "Switch power and toughness",
             Change::Controller { .. } => "Change control",
             _ if change.grants_unquoted() || change.grants_ability() => "Grant ability",
-            Change::RemoveAllAbilities { .. }
+            Change::RemoveAllAbilities
             | Change::RemoveKeywords { .. }
             | Change::ForbidKeywords { .. } => "Remove abilities",
             Change::Copy { .. } => "Copy",
@@ -206,8 +206,16 @@ pub(super) fn chosen_cards(
 /// The menu words for one instruction, or `None` when no short words are
 /// true of it (the menu then reads "Use effect").
 pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> Option<String> {
+    // A move says where to after what it moves.
+    let (moves, tail) = match verb {
+        Verb::Move { to, .. } => {
+            let to = offers::destination(to);
+            to.split_at(to.find(' ').unwrap_or(to.len()))
+        }
+        _ => ("", ""),
+    };
     // Use only this verb's operand, and leave room for the activation cost.
-    let fits = |words: &String| words.chars().count() <= limit;
+    let fits = |words: &String| words.chars().count() + tail.chars().count() <= limit;
     let target = |action: &str, slot: u32| {
         let spec = targets.get(slot as usize)?;
         [nouns::target_noun, nouns::target_short, nouns::target_type]
@@ -264,6 +272,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         }
         Verb::SetLife { .. } => "Set a life total".into(),
         Verb::ExchangeLife { .. } => "Exchange life total".into(),
+        Verb::ExchangeControl { .. } => "Exchange control".into(),
         Verb::GameResult {
             player,
             result: PlayerResult::Wins,
@@ -274,13 +283,41 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         } if !player.is_you() => "Make a player lose".into(),
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
+        Verb::EndTurn {} => "End the turn".into(),
+        Verb::AddTurns { player, count } => match (player.is_you(), count) {
+            (true, 1) => "Take an extra turn".into(),
+            (true, _) => "Take extra turns".into(),
+            (false, 1) => "Give an extra turn".into(),
+            (false, _) => "Give extra turns".into(),
+        },
+        Verb::Skip { player, what, .. } => {
+            let part = match what {
+                TurnPart::Turn | TurnPart::ExtraTurn => "turn",
+                TurnPart::Combat => "combat phase",
+                TurnPart::Untap => "untap step",
+                TurnPart::Upkeep => "upkeep step",
+                TurnPart::Draw => "draw step",
+            };
+            if player.is_you() {
+                format!("Skip your {part}")
+            } else {
+                format!("Make a player skip a {part}")
+            }
+        }
         Verb::Fight { .. } => "Fight".into(),
         Verb::Damage { .. } => "Deal damage".into(),
         Verb::Destroy { what, .. } => objects("Destroy", what),
-        Verb::Move { what, to } => match offers::destination(to) {
-            "Exile" => objects("Exile", what),
-            other => other.into(),
-        },
+        Verb::Move { what, .. } => {
+            let this = match what {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => Some(format!("{moves} this")).filter(fits),
+                // One card of several goes elsewhere, so no noun fits between.
+                _ if tail.contains(" one ") => None,
+                _ => named(moves, what),
+            };
+            format!("{}{tail}", this.unwrap_or_else(|| moves.into()))
+        }
         Verb::Tap { what } => objects("Tap", what),
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
@@ -342,7 +379,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => None,
         }
         .unwrap_or_else(|| "Attach".into()),
-        Verb::Continuous { what, changes, .. } => {
+        Verb::Continuous(Lasting {
+            hold: Fixed { what, .. },
+            changes,
+        }) => {
             // CR 707.2: the source itself takes the copied values.
             if let (
                 SetExpr::One {

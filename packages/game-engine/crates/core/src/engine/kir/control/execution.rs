@@ -711,7 +711,7 @@ pub(super) fn ordered(
 ) -> Result<Vec<ObjectId>, String> {
     let mut candidates = objects
         .into_iter()
-        .map(|object| Ok((txn.handle_for(player, object)?.0, object)))
+        .map(|object| Ok((txn.handle_for(player, object)?, object)))
         .collect::<Result<Vec<_>, String>>()?;
     candidates.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(candidates.into_iter().map(|(_, object)| object).collect())
@@ -921,6 +921,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         } else {
             match input.one()? {
                 Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
+                Candidate::BasicLandType { kind } => ChosenValue::BasicLandType { kind: *kind },
                 Candidate::CounterKind { counter }
                     if task.movable_kinds(txn)?.contains(counter) =>
                 {
@@ -1754,7 +1755,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }
-        Node::Do(verb @ Verb::Continuous { .. }) => {
+        Node::Do(verb @ Verb::Continuous(_)) => {
             let verb = verb.clone();
             txn.nested_continuous(task, &verb, block)?;
         }
@@ -1769,9 +1770,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Do(Verb::Attach { what, to }) => {
             txn.nested_attach(task, *what, *to, block)?;
         }
-        Node::Do(Verb::AddPhases { during, phases }) => {
-            let (during, phases) = (*during, phases.clone());
-            txn.nested_add_phases(task, during, &phases)?;
+        Node::Do(Verb::AddPhases { phases }) => {
+            let phases = phases.clone();
+            txn.nested_add_phases(task, &phases)?;
+        }
+        Node::Do(Verb::AddTurns { player, count }) => {
+            let (player, count) = (player.clone(), *count);
+            txn.nested_add_turns(task, &player, count)?;
+        }
+        Node::Do(Verb::Skip {
+            player,
+            what,
+            times,
+            during,
+        }) => {
+            let (player, skip) = (player.clone(), (*what, *times, *during));
+            txn.nested_add_skips(task, &player, skip)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
         // CR 603.12: the enclosing payment already created this trigger
@@ -1950,7 +1964,7 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
         }
         // CR 608.2b/d: use execution's target capture without installing
         // the grant or allocating a timestamp before the choice.
-        Node::Do(verb @ Verb::Continuous { .. }) if mtg_contracts::kir::optional_feasible(node) => {
+        Node::Do(verb @ Verb::Continuous(_)) if mtg_contracts::kir::optional_feasible(node) => {
             txn.nested_continuous_kind(task, verb)?.is_some()
         }
         Node::Do(Verb::SetCombatRules { affects, rules, .. }) => !txn

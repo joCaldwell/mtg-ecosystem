@@ -42,6 +42,18 @@ fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
                 .map(|(followup, program)| (offset, followup, program, *source_block)),
         })
         .collect();
+    // CR 603.7c: "that turn" is the one the instruction just before added.
+    let names_added_turn = |offset: usize| {
+        offset
+            .checked_sub(1)
+            .is_some_and(|before| p.instructions[before].adds_own_turn())
+    };
+    if followups.iter().any(|(offset, node, ..)| {
+        matches!(node, kir::Node::Delayed { event, .. }
+            if event.turn == Some(kir::NamedTurn::That) && !names_added_turn(*offset))
+    }) {
+        return cell("program", "delayed_trigger_names_no_added_turn");
+    }
     if let [(offset, node, body, source_block)] = followups.as_slice() {
         // CR 400.7, 603.7c: only a plain battlefield move may have
         // intervening continuous effects. Other captures stay adjacent.

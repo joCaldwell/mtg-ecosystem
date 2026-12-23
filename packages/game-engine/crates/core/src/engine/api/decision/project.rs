@@ -179,6 +179,7 @@ fn viewer_reason(
         Reason::UntapStep { previous } => Reason::UntapStep {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
         },
+        Reason::StayTapped => Reason::StayTapped,
         Reason::AdditionalCosts => Reason::AdditionalCosts,
         Reason::OptionalAttackCosts => Reason::OptionalAttackCosts,
         Reason::ChooseModes => Reason::ChooseModes,
@@ -262,6 +263,7 @@ fn viewer_candidate(
         Candidate::CreatureType { kind } => Candidate::CreatureType {
             kind: kind.name().to_owned(),
         },
+        Candidate::BasicLandType { kind } => Candidate::BasicLandType { kind },
         Candidate::CounterKind { counter } => Candidate::CounterKind {
             counter: mtg_view::counter_kind_label(&counter),
         },

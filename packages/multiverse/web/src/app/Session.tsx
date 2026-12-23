@@ -1,3 +1,4 @@
+import { setGuestMode } from "../api/guest-mode.ts";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from "react";
 import { api, errorWords } from "../api/reader.ts";
 import type { Session } from "../api/client.ts";
@@ -20,7 +21,7 @@ export function SessionProvider({ children, open = false }: { children: ReactNod
     pending.current = controller;
     setError(null);
     void api.session(controller.signal).then(value => {
-      if (!controller.signal.aborted) setSession(value);
+      if (!controller.signal.aborted) { setGuestMode(value.mode === "hosted" && !value.user); setSession(value); }
     }, error => {
       if (!controller.signal.aborted) setError(errorWords(error));
     });

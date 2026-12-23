@@ -196,6 +196,7 @@ impl From<mtg_contracts::kir::LibraryPartitionDestination> for LibraryPartitionE
 pub enum ChooseValueKind {
     CounterKind,
     CreatureType,
+    BasicLandType,
     CardType,
     Colors,
     Instruction,
@@ -207,6 +208,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
         match kind {
             mtg_contracts::kir::ValueKind::CounterKind => Self::CounterKind,
             mtg_contracts::kir::ValueKind::CreatureType => Self::CreatureType,
+            mtg_contracts::kir::ValueKind::BasicLandType => Self::BasicLandType,
             mtg_contracts::kir::ValueKind::CardType => Self::CardType,
             mtg_contracts::kir::ValueKind::Colors => Self::Colors,
             mtg_contracts::kir::ValueKind::Instruction => Self::Instruction,

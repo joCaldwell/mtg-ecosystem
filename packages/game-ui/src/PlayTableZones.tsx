@@ -1,3 +1,4 @@
+import { TableSleeve } from './TableLook.tsx';
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay, type PlayContextValue } from './play-context.ts';
 import { dragQuiet, useDrop } from './play-drag.tsx';
@@ -18,9 +19,15 @@ import styles from './PlayTable.module.css';
 export function moveFocus(table: HTMLElement, from: HTMLElement, key: string): boolean {
   const step = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
   if (!step || !from.hasAttribute('data-play-card')) return false;
-  const bands = Array.from(table.querySelectorAll<HTMLElement>('[data-play-row], [data-play-hand]'))
-    .map((band) => Array.from(band.querySelectorAll<HTMLElement>('[data-play-card]')))
-    .filter((cards) => cards.length > 0);
+  // Opponents face the viewer. Their front rows form one band above ours.
+  const rivals: HTMLElement[][] = [], own: HTMLElement[][] = [];
+  for (const band of table.querySelectorAll<HTMLElement>('[data-play-row], [data-play-hand]')) {
+    const cards = band.querySelectorAll<HTMLElement>('[data-play-card]');
+    const row = band.dataset.playRow;
+    if (row) (rivals[Number(row)] ??= []).push(...cards);
+    else own.push([...cards]);
+  }
+  const bands = [...rivals.reverse(), ...own].filter(cards => cards.length > 0);
   const at = bands.findIndex((cards) => cards.includes(from));
   if (at < 0) return false;
   let to: HTMLElement | undefined;
@@ -45,7 +52,7 @@ export function focusBoardChoice(table: HTMLElement | null | undefined): void {
 }
 
 /** The battlefield background: a drag-box selects, a plain click clears. */
-export function Battlefield({ children, seat, order }: { children: ReactNode; seat?: PlaySeat | undefined;
+export function Battlefield({ children, seat, order, mat }: { mat?: boolean; children: ReactNode; seat?: PlaySeat | undefined;
   /** Every lane's slots in order (laneOrder): a change slides the whole board's cards. */
   order: string }) {
   const { select } = usePlay();
@@ -91,13 +98,13 @@ export function Battlefield({ children, seat, order }: { children: ReactNode; se
     select(ids, s.additive ? 'add' : 'replace');
   }
   // Another player's board lies on their mat (the felt takes their colour).
-  return <div ref={field} className={styles.field} data-play-field="" role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
+  return <div ref={field} className={styles.field} data-play-field={mat ? undefined : ''} data-play-mat={mat ? '' : undefined} role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
     {...drop.state}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}
     // Lanes overlap rather than scroll; a corner button at the edge must not
     // scroll the board sideways when it takes focus.
-    onScroll={(e) => { if (e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
+    onScroll={(e) => { if (!mat && e.currentTarget.scrollLeft) e.currentTarget.scrollLeft = 0; }}>
     {children}
     {box && <span className={styles.box} style={box} aria-hidden="true" />}
   </div>;
@@ -303,17 +310,21 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const choices = pileCandidates([pile], play.adapter);
   const lit = pileLit(pile, play.lit);
   // The top card is the pointer's card, as any card on the table is: again
-  // when another takes its place under a resting pointer, and after a drop
-  // once the pointer moves on (a drop brings no enter here).
+  // when another takes its place under a resting pointer (not while the
+  // keyboard is on a card), and once the pointer moves on after a drop or
+  // over a pile that was empty (neither brings an enter here).
   const button = useRef<HTMLButtonElement>(null);
   // Set while a mouse or pen is over the pile: a tap leaves `:hover` behind.
   const pointer = useRef<{ heard?: string } | null>(null);
   const enter = (element: HTMLElement) => {
-    if (!top || !pointer.current || dragQuiet(element)) return;
+    if (!top || !pointer.current || dragQuiet(element) || play.yields(element)) return;
     pointer.current.heard = top.id;
     play.hover(top, element);
   };
-  useLayoutEffect(() => { if (button.current?.matches(':hover')) enter(button.current); }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const element = button.current;
+    if (pointer.current?.heard && element?.matches(':hover') && !element.ownerDocument.activeElement?.closest('[data-play-slot]')) enter(element);
+  }, [top?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The menu by right-click or key: the pile's own, else its top card's. */
   const openMenu = (element: HTMLElement, x: number, y: number) => {
     if (hasMenu) play.openPileMenu(pile.id, x, y, element);
@@ -343,7 +354,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
       }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') { pointer.current = {}; enter(e.currentTarget); } }}
       onPointerMove={(e) => { if (e.pointerType !== 'touch' && (pointer.current ??= {}).heard !== top?.id) enter(e.currentTarget); }}
-      onPointerLeave={() => { pointer.current = null; if (top) play.hover(null, null); }}>
+      onPointerLeave={(e) => { pointer.current = null; if (top && !play.yields(e.currentTarget)) play.hover(null, null); }}>
       {empty ? null
         : top && pile.revealed ? <>
           <PlayFaceView face={top.face} textOnly={text} />
@@ -353,6 +364,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         // unless the viewer may look at it.
         : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} />
         : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text || !seenFaceDown(top)!.image} /><FaceDownMark /></>
+        : pile.sleeved || top?.sleeved ? <TableSleeve deck />
         : <span className={styles.back} aria-hidden="true" />}
       {choices > 0 && <span className={styles.pileChoices} aria-hidden="true"><PlayIcon name="target" />{choices}</span>}
     </button>

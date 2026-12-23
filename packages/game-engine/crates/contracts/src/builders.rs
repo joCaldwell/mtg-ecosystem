@@ -331,16 +331,17 @@ impl SpellProgram {
             kir::CounterKind::PlusOnePlusOne,
             kir::Amount::fixed(i64::from(count)),
         );
-        let becomes = kir::Verb::Continuous {
-            what: land,
-            changes: vec![
+        let becomes = kir::Verb::continuous(
+            land,
+            kir::Until::Indefinite,
+            vec![
                 kir::Change::AddTypes {
                     kinds: vec![CardKind::Creature],
                 },
                 kir::Change::Subtypes {
                     op: kir::ChangeOp::Add,
                     family: kir::SubtypeFamily::Creature,
-                    subtypes: vec!["Elemental".into()],
+                    subtypes: kir::SubtypesValue::list(["Elemental"]),
                 },
                 kir::Change::AddKeywords {
                     keywords: vec![KeywordAbility::Haste],
@@ -350,8 +351,7 @@ impl SpellProgram {
                     toughness: Some(kir::Amount::fixed(0)),
                 },
             ],
-            until: kir::Until::Indefinite,
-        };
+        );
         self.clone()
             .with_targets([TargetSpec::new(
                 slot,
@@ -442,7 +442,7 @@ impl kir::Node {
             event: kir::DelayedEvent::step(
                 crate::BeginningStep::Upkeep,
                 kir::PlayerExpr::you(kir::Context::Triggered),
-                false,
+                None,
             ),
             capture_from: None,
             capture_event_object: None,
@@ -496,11 +496,8 @@ impl crate::PermanentCompletion {
     /// What `body` does to the permanent at the beginning of the next end
     /// step.
     fn until_end_step(block: u32, grant_haste: bool, body: kir::Node) -> Self {
-        let end = kir::DelayedEvent::step(
-            crate::BeginningStep::End,
-            kir::PlayerExpr::EachPlayer,
-            false,
-        );
+        let end =
+            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None);
         Self {
             grant_haste,
             attacking: false,
@@ -639,13 +636,15 @@ impl StaticAbility {
                 amount: kir::Amount::fixed(i64::from(count)),
                 condition: Some(was_paid(paid)),
             },
-            kir::StaticEffect::Continuous {
-                affects: kir::Scope::Source,
+            kir::StaticEffect::Continuous(kir::Lasting {
+                hold: kir::Open {
+                    scope: kir::Scope::Source,
+                    condition: Some(impending_counters(paid)),
+                },
                 changes: vec![kir::Change::RemoveCardTypes {
                     kinds: vec![CardKind::Creature],
                 }],
-                condition: Some(impending_counters(paid)),
-            },
+            }),
         ]
         .map(|effect| Self {
             functioning_zone: FunctioningZone::Battlefield,
@@ -796,24 +795,24 @@ impl TriggeredAbility {
                     any_number: false,
                     graveyard_exile: false,
                 }),
-                kir::Node::Do(kir::Verb::Continuous {
-                    what: kir::SetExpr::LiveResult {
+                kir::Node::Do(kir::Verb::continuous(
+                    kir::SetExpr::LiveResult {
                         step: 0,
                         zone: kir::ResultZone::Stack,
                         filter: kir::Pred(vec![kir::Atom::Type {
                             kind: CardKind::Creature,
                         }]),
                     },
-                    changes: vec![kir::Change::AddKeywords {
-                        keywords: vec![KeywordAbility::Haste],
-                    }],
-                    until: kir::Until::AsLongAs {
+                    kir::Until::AsLongAs {
                         cond: kir::Cond::Satisfies {
                             object: kir::Ref::Recipient,
                             filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you }]),
                         },
                     },
-                }),
+                    vec![kir::Change::AddKeywords {
+                        keywords: vec![KeywordAbility::Haste],
+                    }],
+                )),
             ]),
         });
         Self::zone_trigger(
@@ -990,11 +989,7 @@ impl ActivatedAbility {
     pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
         let mut delayed = kir::Node::delayed_permanent_move(
             block,
-            kir::DelayedEvent::step(
-                crate::BeginningStep::End,
-                kir::PlayerExpr::EachPlayer,
-                false,
-            ),
+            kir::DelayedEvent::step(crate::BeginningStep::End, kir::PlayerExpr::EachPlayer, None),
             kir::Destination::exile(),
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
@@ -1019,17 +1014,17 @@ impl ActivatedAbility {
                             face_down: None,
                         },
                     }),
-                    kir::Node::Do(kir::Verb::Continuous {
-                        what: kir::SetExpr::LiveResult {
+                    kir::Node::Do(kir::Verb::continuous(
+                        kir::SetExpr::LiveResult {
                             step: 0,
                             zone: kir::ResultZone::Battlefield,
                             filter: kir::Pred::default(),
                         },
-                        changes: vec![kir::Change::AddKeywords {
+                        kir::Until::Indefinite,
+                        vec![kir::Change::AddKeywords {
                             keywords: vec![KeywordAbility::Haste],
                         }],
-                        until: kir::Until::Indefinite,
-                    }),
+                    )),
                     kir::Node::Do(kir::Verb::InstallReplacement {
                         replacement: kir::Replacement::each(
                             kir::ReplacedEvent::Move {
@@ -1198,18 +1193,18 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(kir::Verb::Continuous {
-                what: kir::SetExpr::One {
+            node: kir::Node::Do(kir::Verb::continuous(
+                kir::SetExpr::One {
                     object: kir::Ref::EventObject {
                         role: kir::EventObjectRole::CombatCounterpart,
                     },
                 },
-                changes: vec![kir::Change::PowerToughness {
+                kir::Until::EndOfTurn,
+                vec![kir::Change::PowerToughness {
                     power: kir::Amount::fixed(-1),
                     toughness: kir::Amount::fixed(-1),
                 }],
-                until: kir::Until::EndOfTurn,
-            }),
+            )),
         });
         Self {
             chapter: None,
@@ -1246,7 +1241,7 @@ impl TriggeredAbility {
             event: kir::DelayedEvent::step(
                 BeginningStep::EndOfCombat,
                 kir::PlayerExpr::EachPlayer,
-                false,
+                None,
             ),
             capture_event_object: Some(kir::EventObjectRole::Attacked),
             capture_from: None,

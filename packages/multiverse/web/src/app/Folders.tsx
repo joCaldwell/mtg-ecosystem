@@ -1,3 +1,4 @@
+import { guestMode } from "../api/guest-mode.ts";
 import { createContext, lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorWords, type DeckLayout } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
@@ -13,6 +14,11 @@ const Context = createContext<ReturnType<typeof useLibrary> | null>(null);
 
 function useLibrary(remote: DeckLayout | undefined, reload: () => void) {
   const decks = useQuery(api.listDecks, [], "decks");
+  useLayoutEffect(() => {
+    if (!guestMode) return;
+    window.addEventListener("guest-library", decks.reload);
+    return () => window.removeEventListener("guest-library", decks.reload);
+  }, [decks.reload]);
   const { toast } = useToast();
   const [saved, setSaved] = useState<DeckLayout>();
   const [busy, setBusy] = useState(false);

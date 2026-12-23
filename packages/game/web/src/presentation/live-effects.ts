@@ -3,8 +3,8 @@ import type { View } from './live-printings.ts';
 
 /** Ongoing effects as core states them (CR 611, 613, 614, 615). */
 export type VisibleEffect = NonNullable<View['effects']>[number];
-/** What names an effect's source: its current handle and printed card. */
-type SourceRef = { readonly source?: { readonly current: string | null } | null; readonly oracle_id?: string | null };
+/** What names an effect's source: its current handle, and what core names it as. */
+type SourceRef = { readonly source?: { readonly current: string | null } | null } & Partial<Pick<VisibleEffect['origin'], 'oracle_id' | 'source_oracle_id' | 'source_name'>>;
 
 /** What the renderer may name: the table's players and the objects this
  * viewer is permitted to see. */
@@ -71,7 +71,7 @@ export function liveEffect(effect: VisibleEffect, names: EffectNames, more: read
   const ends = effectDuration(effect, names);
   const card = (handle: string) => names.card?.(handle) ?? handle;
   const delayed = effect.kind === 'delayed_trigger';
-  const pending = delayed || (effect.duration.duration === 'as_long_as' && Boolean(effect.duration.pending));
+  const pending = delayed || ('pending' in effect.duration && effect.duration.pending);
   const players = effect.players ?? [];
   const grouped = more.length > 0 && effect.player_rule != null;
   const text = grouped ? groupedPlayerText([effect, ...more], names) : effect.text;
@@ -109,7 +109,8 @@ function groupedPlayerText(rules: readonly VisibleEffect[], names: EffectNames):
   const first = rules[0]!;
   const does = list([...new Set(rules.map((e) => e.player_rule!.does))]);
   if (first.player_rule!.every) return `Players ${does}`;
-  return `${list((first.players ?? []).map((player) => names.player(player)))} ${does}`;
+  const who = (first.players ?? []).map((player, at) => (at > 0 && player === names.viewer ? 'you' : names.player(player)));
+  return `${list(who)} ${does}`;
 }
 
 /** The mark its effects share; a mix is a neutral change mark. */
@@ -125,7 +126,7 @@ export function protectionText(qualities: readonly string[]): string {
   return `protection ${list(qualities.map((part) => `from ${part}`))}`;
 }
 
-function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
+export function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: PlayEffectEnds; label: string; inline: string } {
   const at = (ends: PlayEffectEnds, label: string) => ({ ends, label, inline: label === 'Ongoing' ? 'ongoing' : lower(label) });
   if (effect.kind === 'delayed_trigger') return at('until', 'When it triggers');
   const d = effect.duration;
@@ -141,6 +142,8 @@ function effectDuration(effect: VisibleEffect, names: EffectNames): { ends: Play
         ? at('turn', 'This turn') : at('until', `Through ${possessive(d.player, names)} next turn`);
     case 'until_step_of':
       return at('until', `Until ${possessive(d.player, names)} next ${d.step}`);
+    case 'during_next_turn_of':
+      return d.pending ? at('until', `During ${possessive(d.player, names)} next turn`) : at('turn', 'This turn');
     case 'as_long_as':
       return at('while', `While ${d.condition ?? 'a condition holds'}`);
     case 'indefinite':

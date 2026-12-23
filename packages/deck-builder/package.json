@@ -25,6 +25,7 @@
     "dev:web": "npm --prefix ../multiverse run dev:web --workspaces=false",
     "mcp": "node src/mcp/stdio.ts",
     "backup": "node src/cli.ts backup",
+    "reports": "node src/cli.ts reports",
     "restore": "node src/cli.ts restore"
   },
   "dependencies": {
@@ -55,6 +56,7 @@
       "default": "./src/contracts.ts"
     },
     "./application": "./src/application.ts",
-    "./playtest": "./src/playtest/change.ts"
+    "./playtest": "./src/playtest/change.ts",
+    "./playtest/session": "./src/playtest/session.ts"
   }
 }

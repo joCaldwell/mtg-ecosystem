@@ -135,6 +135,11 @@ impl Autopilot {
             return None;
         }
         if let Some(paying) = &mut self.pay {
+            // CR 605.4a: a tap may ask for a color. The seat picks it, then
+            // the run goes on.
+            if matches!(decision.reason, Reason::ManaColor { .. }) {
+                return None;
+            }
             match pay(paying, observation, decision) {
                 Some(answer) => return Some((answer, None)),
                 None => self.pay = None,
@@ -289,7 +294,7 @@ fn logged(observation: &Observation, why: PilotWhy) -> PilotPass {
     }
 }
 /// What names this entry, only as the seat's own view shows it.
-fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
+pub(crate) fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
     let row = |handle: &ObjectHandle| view.objects.iter().find(|o| o.handle == *handle);
     let mut named = PilotNamed::default();
     let object = if let Some(spell) = &entry.spell {
@@ -325,18 +330,12 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
     };
     // The client's `namedApart`: a source that has turned face down or become
     // a copy of another card since no longer shows what the entry names.
+    let lent = (named.oracle_id.as_deref()).filter(|_| named.source_name.is_none());
     let card = (named.source_oracle_id.as_deref())
-        .or(named.oracle_id.as_deref())
+        .or(lent)
         .filter(|card| !card.is_empty());
-    let shown = object.filter(|o| {
-        card.is_none_or(|card| {
-            let borrows = o.granted_abilities.iter().any(|g| {
-                matches!(g.id, GrantedAbilityId::Borrowed { .. })
-                    && g.grantor_oracle_id.as_deref() == Some(card)
-            });
-            !o.face_down && (o.values_oracle_id() == card || borrows)
-        })
-    });
+    let shown =
+        object.filter(|o| card.is_none_or(|card| !o.face_down && o.values_oracle_id() == card));
     let Some(object) = shown else { return named };
     match &object.token {
         _ if object.face_down => named.face_down = true,
@@ -345,7 +344,7 @@ fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNamed {
             named.source_name = Some(token.name.clone());
             named.creator_oracle_id = token.creator_oracle_id.clone();
         }
-        // The card shown, when it is not the entry's: a borrower's, or a copy's.
+        // The card shown, when it is not the entry's: a copy's.
         _ => {
             if card != Some(object.values_oracle_id()) {
                 named = PilotNamed {

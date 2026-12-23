@@ -14,6 +14,10 @@ import { livePicture, liveThumb } from './live-media.tsx';
 import { sourceName, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 
+const ORDINAL = new Intl.PluralRules('en', { type: 'ordinal' });
+const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'st', two: 'nd', few: 'rd' };
+/** 2 as "2nd". */
+const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
 const NO_TRAIL: readonly TrailStep[] = [];
 /** A stop's chip in fewer words, where its step's name is too long for the bar. */
 const SHORT_STOPS: Partial<Record<TurnStep, string>> = {
@@ -198,9 +202,12 @@ export function useLiveBar({
 
   // Why the host stopped here, in the slot beside the primary: the safety
   // valve (something targets the viewer or theirs) or the viewer's own stop,
-  // named by its step ("Upkeep stop").
-  const why = verdict?.verdict === 'stop' ? verdict.why : null;
-  const turnPasses = (pilotStatus?.passed ?? []).filter((p) => p.turn === view.turn.number);
+  // named by its step ("Upkeep stop"). Not while the bots' turns still show.
+  const why = beats?.liveDuringCombat ? null : verdict?.verdict === 'stop' ? verdict.why : null;
+  // The host's passes run ahead of the bots' turns still to show: the bar tells the newest once those have.
+  const told = useRef<readonly PilotPass[]>([]);
+  if (!beats?.liveDuringCombat) told.current = pilotStatus?.passed ?? [];
+  const turnPasses = told.current.filter((p) => p.turn === view.turn.number);
   // A passed object has usually left the stack: what the host kept with its pass names it then.
   const keptFace = (named: PilotNamed | null | undefined) => (named && passedSource?.(named)) ?? null;
   const passedName = (object: string, named: PilotNamed | null | undefined) =>
@@ -210,7 +217,7 @@ export function useLiveBar({
   // this step, once its departure is the latest thing that happened and has
   // played, as fresh priority follows its resolution (CR 117.3b).
   const lastPassed = !view.stack.length ? turnPasses.filter((p) => p.object && p.step === view.turn.step).at(-1) : undefined;
-  const latest = (beats?.trail ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
+  const latest = (beats?.recent ?? NO_TRAIL).filter((step) => step.events?.length).at(-1)?.events;
   const stopAfter = lastPassed && !beat.pending.has(lastPassed.object!)
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: passedName(lastPassed.object!, lastPassed.named) ?? 'Stack object',
@@ -252,20 +259,37 @@ export function useLiveBar({
   } : null;
 
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
-  const ownerLabel = view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`;
-  // A combat has first-strike damage only once core reaches it (CR 510.4);
-  // a turn can have several combats (CR 500.8), so this keys by combat.
-  const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
+  // The phases begun this turn end with the one that is on. A turn can have several combats (CR 500.8).
+  const { begun, to_come: later } = view.turn.schedule;
+  const combats = begun.filter((p) => p.phase === 'combat').length, inCombat = begun.at(-1)?.phase === 'combat';
+  // From the 2nd combat on, the bar says which one is on in place of the turn; its title says both.
+  const turnWord = view.turn.extra ? 'extra turn' : 'turn', nthCombat = inCombat && combats > 1 ? `${nth(combats)} combat` : null;
+  const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? `Seat ${view.turn_owner + 1}`, "'s "];
+  const ownerLabel = view.setup ? { name: '', turn: 'Opening hands', title: 'Opening hands' }
+    : { name: whose, turn: own + (nthCombat ?? turnWord), title: whose + own + turnWord + (nthCombat ? `, ${nthCombat}` : '')
+      // The bar has no Untap step to strike through.
+      + (view.turn.without?.includes('untap') ? ', untap skipped' : '') };
+  // Core lists the coming turns only when they don't just go around the table.
+  const coming = (view.turn.coming ?? []).map((t) => ({ ...t, name: t.player === view.viewer ? 'You' : seatName(t.player) }));
+  // The seat after this one needs no word: only an extra turn, or a seat passed over, does.
+  const live = view.live_turn_order, following = live.find((player) => player > view.turn_owner) ?? live[0];
+  const next = coming[0] && (coming[0].extra || coming[0].player !== following) ? {
+    name: coming[0].name, title: `Coming turns: ${coming.map((t) => (t.extra ? `${t.name} (extra)` : t.name)).join(', ')}`,
+  } : null;
+  const toCome = new Set(later.map((p) => p.phase));
+  // The Combat step names the combat that is on, else the next to come, else the last.
+  const combatNumber = !inCombat && toCome.has('combat') ? combats + 1 : combats;
+  // A combat has first-strike damage only once core reaches it (CR 510.4), so this keys by combat.
   const combatKey = `${view.turn.number}:${combats}`;
-  // A combat is ahead if one was added, or the printed combat hasn't begun.
-  const printedPhase = view.turn.schedule.begun.filter((p) => !p.added).at(-1)?.phase;
-  const combatToCome = view.turn.schedule.to_come.includes('combat') || printedPhase === 'beginning' || printedPhase === 'precombat_main';
   const [firstStrike, setFirstStrike] = useState<string | null>(null);
-  if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
+  // The table can pass over that step, so every step up to the one on it counts.
+  const steps = beats?.recent ?? NO_TRAIL, at = beats?.trail.at(-1)?.cursor;
+  if (firstStrike !== combatKey && (view.turn.step === 'first_strike_damage' || steps.slice(0, steps.findIndex((s) => s.cursor === at) + 1).some(({ observation: { view: { turn } } }) =>
+    turn.step === 'first_strike_damage' && `${turn.number}:${turn.schedule.begun.filter((p) => p.phase === 'combat').length}` === combatKey))) setFirstStrike(combatKey);
 
   return {
-    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel,
-    combats, combatToCome, firstStrike: firstStrike === combatKey,
+    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel, next,
+    combatNumber, toCome, firstStrike: firstStrike === combatKey,
     stackMenuAdapter,
     stackMenuOpen: stackMenu !== null,
     stackMenuAnchor: stackMenu?.anchor ?? null,

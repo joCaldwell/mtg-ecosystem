@@ -337,8 +337,8 @@ impl RulesTxn {
     }
 }
 
-fn damage_limit(_txn: &RulesTxn) -> usize {
-    capacities::DAMAGE_LIMIT
+fn damage_limit(txn: &RulesTxn) -> usize {
+    capacities::PER_ROOM * txn.state.rules.room as usize
 }
 fn effect_limit(_txn: &RulesTxn) -> usize {
     capacities::EFFECT_LIMIT
@@ -905,13 +905,13 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             }
             txn.rules_mut().active = Some(player);
             txn.rules_mut().turn_owner = player;
-            txn.stamp_opening_hand_turn_owner(player);
+            txn.rules_mut().turn_order = TurnOrder::from_seat(player);
             txn.rules_mut().priority = player;
             let (number, round) = (txn.state.rules.turn.number, 1);
             txn.rules_mut().turn = Shared::new(TurnState::new(number, round, TurnStep::Untap));
             if let Some(events) = &mut txn.table_events {
                 events.push(publish::table_events::Beat::TurnBegan(
-                    player, number, round,
+                    player, number, round, false,
                 ));
             }
             txn.rules_mut().frame = Frame::EnterStep;

@@ -62,6 +62,7 @@ export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "na
  * unused seat's says nothing. */
 export type Opponents = [OpponentMode, OpponentMode, OpponentMode];
 export type OpponentMode = "bot" | "passive";
+export type LimitStopKind = "paused" | "stopped";
 export interface GameRecord {
   id: string;
   /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
@@ -80,6 +81,10 @@ export interface GameRecord {
   created_at: number;
   updated_at: number;
   human_waiting_since: number | null;
+  /** The game stands still at a limit on its table's size: `paused` when its
+   * player can go on, `stopped` when it can't. It stays `active`: its host
+   * runs, its seats keep reading, and no think time counts. */
+  limit_stop?: LimitStopKind;
   /** When the host published the outcome; its seats keep serving reads briefly. */
   completed_at?: number;
   /** Durable acknowledgment that every automated consumer has stopped. */
@@ -114,6 +119,11 @@ export interface HumanSeatResult {
   bootstrap_file: string;
   opening?: GameOpeningReads;
 }
+/** The product supplies the owner's deck alongside the seat so a reload
+ * can use its appearance before the separate status read returns. */
+export interface HostedHumanSeat extends HumanSeatResult {
+  deck_id: number;
+}
 export interface GameLaunchResult<Admission = GameAdmission> {
   admission: Admission;
   game?: GameRecord;
@@ -135,6 +145,8 @@ export interface NativeGameStatus {
   human_clock_expired: boolean;
   /** The native host hit a rules error and paused before it; the game can't continue. */
   rule_fault: boolean;
+  /** The native host stands still at a limit on the table's size. */
+  limit_stop: LimitStopKind | null;
   outcome: GameOutcome | null;
 }
 /** Only reviewed human-seat HTTP. Authorization stays in memory. Body retains
@@ -161,11 +173,12 @@ export interface GameStatusTiming {
 }
 /** `started` is the board the game began from: a card on it that has left the
  * game's board was either left out at the start or has ceased to exist. */
-export interface NativeBoard { started: BoardStart; answer: BoardAnswer | { state: "not_now"; reason: NoBoard } }
-/** `nothing_kept`: a rules error stopped the game and its host has no board from before it. */
+export interface NativeBoard { before: BoardBefore; started: BoardStart; answer: BoardAnswer | { state: "not_now"; reason: NoBoard } }
+/** `nothing_kept`: a rules error or a limit stopped the game and its host has no board from before it. */
 export type NoBoard = NotNow | "nothing_kept";
-/** `before_error`: a rules error stopped the game, and this board is its last one from before that. */
-export type GameBoard = { state: "ready"; before_error: boolean; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NoBoard };
+/** A rules error or a limit's pause stopped the game, and the board is its last one from before that. */
+export type BoardBefore = "error" | "pause" | null;
+export type GameBoard = { state: "ready"; before: BoardBefore; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NoBoard };
 /** Host-private observations only: never append errors, protocol data or credentials.
  * Sinks must be bounded and nonblocking; returned promises are never awaited. */
 export type GameDiagnosticEvent =
@@ -207,9 +220,12 @@ export interface NativeGameAdapter {
   ensure(game: GameRecord, signal: AbortSignal, board?: BoardStart): Promise<void>;
   status(game: GameRecord, signal: AbortSignal): Promise<NativeGameStatus>;
   /** A board game as it stands now, hidden cards and all, read with the host's
-   * own capability; stopped by a rules error, as its host last kept it. Only
+   * own capability; stopped by a rules error or a limit, as its host last kept it. Only
    * the coordinator may ask; never a seat. */
   board(game: GameRecord, signal: AbortSignal): Promise<NativeBoard>;
+  /** How many answers the host saved for this game, every seat's, running or
+   * not, on any build: a report keeps it as `mtg-server case --before`. */
+  lastAnswer(game: GameRecord, signal: AbortSignal): Promise<number>;
   /** Ensure the match is running, read its status, and optionally bundle the
    * human seat's opening reads in one host round trip. `speculative` tracks the
    * match in the host's bounded speculative slot (with a host safety TTL) so it

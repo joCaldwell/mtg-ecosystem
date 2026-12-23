@@ -1,13 +1,16 @@
 //! Printed battlefield statics in the permitted object view.
 use super::*;
-use mtg_contracts::kir::{Atom, Cmp, Cond, Pred, Ref, StaticEffect};
+use mtg_contracts::kir::{Atom, Cmp, Cond, Lasting, Open, Pred, Ref, StaticEffect};
 
 /// CR 711.2, 717.2–3. The compiler's compose/class::gate stores either
 /// the gate itself or All(gate, printed condition). Only the gate decides
 /// whether this line belongs to the permanent.
 fn level_gate<'a>(effect: &'a StaticEffect, preceding: &[String]) -> Option<&'a Cond> {
-    let (StaticEffect::Continuous { condition, .. } | StaticEffect::Rule { condition, .. }) =
-        effect
+    let (StaticEffect::Continuous(Lasting {
+        hold: Open { condition, .. },
+        ..
+    })
+    | StaticEffect::Rule { condition, .. }) = effect
     else {
         return None;
     };

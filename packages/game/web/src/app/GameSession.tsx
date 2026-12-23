@@ -30,7 +30,7 @@ export interface GameSessionProps {
   readonly tokenPrintings?: string;
   /** The product account, keying browser-local preferences such as phase stops. */
   readonly account?: string;
-  /** The way out of the game, at the start of the table's bar and in its ⋯ menu. */
+  /** The way out of the game, at the start of the table's bar. */
   readonly back?: LiveBack | undefined;
 }
 function OwnedGameSession({ retryAction, gameId, bootstrapFile, opening, headingLevel = 2, stopped, over = false, requestFetch, cardImages, tokenPrintings, account, back, startHand }: GameSessionProps) {

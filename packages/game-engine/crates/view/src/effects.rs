@@ -22,6 +22,9 @@ pub enum VisibleDuration {
     /// Ends as `step` next begins in a turn of `player` (CR 500.4).
     /// `step` is already display-formatted ("upkeep", "end step", ...).
     UntilStepOf { player: PlayerId, step: String },
+    /// Starts as `player`'s next turn begins and ends with it (CR 611.2a);
+    /// `pending` until then.
+    DuringNextTurnOf { player: PlayerId, pending: bool },
     /// CR 611.2b: lasts while `condition` holds (formatted for display, or
     /// `None` for the fallback "a condition holds").
     AsLongAs {
@@ -33,9 +36,7 @@ pub enum VisibleDuration {
     Indefinite {},
 }
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct EffectHandle(pub String);
 
@@ -90,6 +91,16 @@ pub struct VisibleEffectSource<O = ObjectHandle> {
     /// spell made it, even while `source` is a copy of another card. Empty
     /// when no card may be named (CR 708.2a, 111.4).
     pub oracle_id: String,
+    /// CR 113.7a, 113.10, 608.2h: the card the source was last known as, only
+    /// when another card, `oracle_id`, lent it the ability that made the
+    /// effect. Absent for a face-down source (CR 708.2) and a token that
+    /// copies no card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_oracle_id: Option<String>,
+    /// CR 111.4: the name of a token source no printed card names; kept once
+    /// the token has left. A face-down source has none (CR 708.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     pub controller: PlayerId,
 }
 
@@ -98,6 +109,8 @@ impl<O> VisibleEffectSource<O> {
         VisibleEffectSource {
             source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
+            source_oracle_id: self.source_oracle_id,
+            source_name: self.source_name,
             controller: self.controller,
         }
     }
@@ -140,6 +153,9 @@ pub struct VisibleEffect<H = EffectHandle, O = ObjectHandle> {
     /// CR 602.5: player rule banning activations of a tap-unstable filter.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tap_unstable_ban: bool,
+    /// CR 611.2b: it lasts only as long as its source remains tapped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub while_tapped: bool,
 }
 
 impl<H, O> VisibleEffect<H, O> {
@@ -171,6 +187,7 @@ impl<H, O> VisibleEffect<H, O> {
             additional_land_plays: self.additional_land_plays,
             removes_all_abilities: self.removes_all_abilities,
             tap_unstable_ban: self.tap_unstable_ban,
+            while_tapped: self.while_tapped,
         }
     }
 }

@@ -1,7 +1,24 @@
 /* The turn over whose it is, in a fixed room beside the steps; a stop is a dot under its step. */
-.turn { display: inline-grid; justify-items: center; gap: 3px; inline-size: 6.5rem; padding-inline-end: 6px; }
+.turn { display: inline-grid; justify-items: center; gap: 3px; inline-size: 8rem; padding-inline-end: 6px; }
 .turn small { min-inline-size: 0; max-inline-size: 100%; overflow-x: clip; color: var(--game-muted); font: 500 var(--game-text-small)/1 var(--game-sans); text-overflow: ellipsis; }
-.dot { inline-size: 4px; block-size: 4px; border-radius: 50%; background: var(--game-seat-0); }
+.turn .owner { display: flex; white-space: pre; }
+.owner > :first-child { min-inline-size: 0; overflow-x: clip; text-overflow: ellipsis; }
+.owner > :last-child { flex: none; }
+.dots { display: inline-flex; gap: 4px; }
+.dot { inline-size: 5px; block-size: 5px; border-radius: 50%; background: var(--game-seat-0); }
+.dot[data-side="others"] { background: var(--game-warn); }
+.stopMenu {
+  --game-switch-column: 4rem;
+  min-inline-size: 19rem;
+  max-block-size: calc(100dvh - 64px);
+  padding-inline: 9px;
+  font: 400 var(--game-text-body)/1.3 var(--game-sans);
+}
+.stopMenu[data-narrow] { min-inline-size: 14rem; }
+.stopMenu hr { border-block-start: 1px solid var(--game-line); margin-inline: 7px; }
+.sides { display: flex; justify-content: flex-end; margin-inline-end: -4px; flex: 1; color: var(--game-muted); font-size: var(--game-text-small); }
+.sides > span, .sideLabel { display: inline-flex; align-items: center; gap: 6px; }
+.sides > span { width: var(--game-switch-column); justify-content: center; }
 /* The primary hugs its words from the track's edge, its keys and ▾ right
    after them; the room beside the track is the slot's, so the track never
    moves. A name too long for the room wraps (TableBarPrimary). */
@@ -20,6 +37,7 @@
 .notes > .passedChip:has(img) { min-inline-size: 3.5rem; }
 .passedChip [data-form='bare'] { max-inline-size: 0; margin-inline-start: -6px; }
 .full { flex: none; }
+.next { flex: 0 1 auto; max-inline-size: 9rem; }
 .clip { min-inline-size: 0; overflow: hidden; line-height: 1.3; text-overflow: ellipsis; }
 /* A notice wraps to two lines before it clips; a paused pass's name sits
    small above one line. The chip grows within the bar's height. */
@@ -37,3 +55,8 @@
 .flash { position: absolute; inset: 0; border-radius: inherit; background: var(--game-accent); opacity: 0; pointer-events: none; animation: flash .9s ease-out; }
 @keyframes flash { 15% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .flash { animation-duration: .4s; animation-timing-function: steps(1, end); } }
+
+/* The report's form hangs from the bar's end, over the board, its drawers and
+   its card preview. It takes no room, so nothing on the table moves. */
+.corner { position: relative; z-index: 34; flex: none; block-size: 0; }
+.corner > * { position: absolute; inset-block-start: -.375rem; inset-inline-end: 1rem; }

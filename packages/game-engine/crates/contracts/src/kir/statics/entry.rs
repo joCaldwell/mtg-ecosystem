@@ -251,6 +251,7 @@ pub(super) fn validate_entry(
                 match exception {
                     CopyException::Ability { ability } => match &**ability {
                         GrantedAbility::Mana(_) => return invalid("enter-as-copy:mana"),
+                        GrantedAbility::Keywords(_) => return invalid("enter-as-copy:static"),
                         GrantedAbility::Activated(a)
                             if granted_activated_supported(&Scope::Source, a) => {}
                         GrantedAbility::Triggered(a) if granted_triggered_supported(None, a) => {}

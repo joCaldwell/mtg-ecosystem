@@ -44,8 +44,11 @@ pub(in crate::engine) enum Exit {
 pub(in crate::engine) enum Beat {
     PrivateOrder(Vec<Queued>),
     EffectStarted,
-    /// CR 500.1: a turn's owner, number and round.
-    TurnBegan(PlayerId, u64, u64),
+    /// CR 500.1: a turn's owner, number and round, and whether it is an extra
+    /// turn.
+    TurnBegan(PlayerId, u64, u64, bool),
+    Skipped(turns::SkippedPart),
+    Schedule(PlayerId, VisibleScheduleChange),
     Push(StackId),
     Resolving(StackId, Vec<PlayerId>),
     OptionalAnswered(PlayerId, bool, StackId, Option<String>, Option<PlayerId>),
@@ -67,6 +70,8 @@ pub(in crate::engine) enum Beat {
     Shuffled(PlayerId),
     /// CR 701.26: one occurrence's permanents and their new status.
     Tap(Vec<ObjectId>, bool),
+    /// CR 502.3: what the active player chose not to untap.
+    KeptTapped(PlayerId, Vec<ObjectId>),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
     Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
@@ -84,7 +89,8 @@ pub(in crate::engine) enum Beat {
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
     Draw(PlayerId),
-    Life(LifeChange),
+    /// A life change, and whether an effect set the total (CR 119.5).
+    Life(LifeChange, bool),
     /// CR 106.4: recipient, the adding ability's or spell's controller, its
     /// source with the zone it was in, and the mana by color.
     Mana(
@@ -116,6 +122,53 @@ pub(in crate::engine) struct Reveal {
     from: Zone,
     cards: Vec<String>,
     source: Option<ObjectId>,
+}
+
+/// CR 119.5, 701.12a: commit the gains and losses that take players to a set
+/// total, and mark each one that did exactly that. A replaced change, or any
+/// other in the same batch, stays a gain or loss.
+pub(in crate::engine) fn commit_set_life(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+) -> Result<CommittedBatch, String> {
+    let Some(from) = txn.table_events.as_ref().map(|e| e.pending.len()) else {
+        return txn.commit_batch(cause, group);
+    };
+    let proposed = match &group {
+        EventGroup::Occurrence { proposed } => std::slice::from_ref(proposed),
+        EventGroup::Simultaneous { occurrences } => occurrences,
+        _ => &[],
+    };
+    let mut set = Vec::new();
+    for event in proposed {
+        let (player, amount, gain) = match event {
+            ProposedEvent::GainLife { player, amount } => (*player, amount, true),
+            ProposedEvent::LoseLife { player, amount } => (*player, amount, false),
+            _ => continue,
+        };
+        let previous = txn.state.rules.players[usize::from(player.0)].life.clone();
+        let mut total = previous.clone();
+        if gain {
+            total.add(amount);
+        } else {
+            total.subtract(amount);
+        }
+        set.push((player, previous, total));
+    }
+    let batch = txn.commit_batch(cause, group)?;
+    for queued in txn
+        .table_events
+        .iter_mut()
+        .flat_map(|e| &mut e.pending[from..])
+    {
+        if let Beat::Life(life, mark) = &mut queued.beat {
+            *mark = set.iter().any(|(player, previous, total)| {
+                (life.player, &life.previous, &life.current) == (*player, previous, total)
+            });
+        }
+    }
+    Ok(batch)
 }
 
 /// CR 701.20a, 701.20e, 708.9: queue one reveal action of `player`'s
@@ -459,7 +512,7 @@ impl TableEvents {
                             Beat::Token(*creator, id)
                         }
                         Facet::Counters(c) if c.previous != c.current => Beat::Counters(c.clone()),
-                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone()),
+                        Facet::Life(l) if l.previous != l.current => Beat::Life(l.clone(), false),
                         Facet::ManaProduced {
                             recipient,
                             production,
@@ -705,6 +758,25 @@ fn visible_cause(
     }
 }
 
+/// CR 400.2: permanents by the handles this seat has now or had, in handle
+/// order; a face-down one stays unnamed and one without a handle drops.
+fn permanents(
+    before: &RulesTxn,
+    after: &RulesTxn,
+    seat: PlayerId,
+    ids: &[ObjectId],
+) -> Option<Vec<ObjectHandle>> {
+    let mut objects: Vec<_> = ids
+        .iter()
+        .filter_map(|&id| {
+            let new = after.object_handle_id(seat, id);
+            new.or_else(|_| before.object_handle_id(seat, id)).ok()
+        })
+        .collect();
+    objects.sort();
+    (!objects.is_empty()).then(|| objects.into_iter().map(ObjectHandle::from).collect())
+}
+
 impl Beat {
     fn visible(&self, before: &RulesTxn, after: &RulesTxn, seat: PlayerId) -> Option<Event> {
         let old = |id| before.handle_for(seat, id).ok();
@@ -715,10 +787,30 @@ impl Beat {
         let hidden = |zone| matches!(zone, Zone::Library { .. });
         Some(match *self {
             Self::PrivateOrder(_) | Self::EffectStarted => return None,
-            Self::TurnBegan(player, number, round) => Event::TurnBegan {
+            Self::TurnBegan(player, number, round, extra) => Event::TurnBegan {
                 player,
                 number,
                 round,
+                extra,
+            },
+            Self::Skipped(turns::SkippedPart {
+                player,
+                what,
+                source,
+            }) => {
+                let named = source
+                    .and_then(|id| facts::source_names(before, after, seat, id, Zone::Battlefield));
+                let (source, oracle_id) = named.unzip();
+                Event::Skipped {
+                    player,
+                    what,
+                    source,
+                    oracle_id: oracle_id.flatten(),
+                }
+            }
+            Self::Schedule(player, ref change) => Event::ScheduleChanged {
+                player,
+                change: change.clone(),
             },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
@@ -808,25 +900,14 @@ impl Beat {
                 cards: names[seat.0 as usize].clone(),
             },
             Self::Shuffled(player) => Event::Shuffled { player },
-            // CR 400.2: on the battlefield by the handle this seat has now or
-            // had; a face-down one stays unnamed and one without a handle drops.
-            Self::Tap(ref ids, tapped) => {
-                let mut objects: Vec<_> = ids
-                    .iter()
-                    .filter_map(|&id| {
-                        let new = after.object_handle_id(seat, id);
-                        new.or_else(|_| before.object_handle_id(seat, id)).ok()
-                    })
-                    .collect();
-                if objects.is_empty() {
-                    return None;
-                }
-                objects.sort();
-                Event::TapChanged {
-                    objects: objects.into_iter().map(ObjectHandle::from).collect(),
-                    tapped,
-                }
-            }
+            Self::Tap(ref ids, tapped) => Event::TapChanged {
+                objects: permanents(before, after, seat, ids)?,
+                tapped,
+            },
+            Self::KeptTapped(player, ref ids) => Event::KeptTapped {
+                player,
+                objects: permanents(before, after, seat, ids)?,
+            },
             Self::Token(creator, id) => Event::TokenCreated {
                 creator,
                 object: new(id)?,
@@ -910,10 +991,11 @@ impl Beat {
                 player,
                 count: 1.into(),
             },
-            Self::Life(ref l) => Event::LifeChanged {
+            Self::Life(ref l, set) => Event::LifeChanged {
                 player: l.player,
                 previous: l.previous.clone(),
                 current: l.current.clone(),
+                set,
             },
             Self::Mana(player, controller, (id, zone), ref mana) => {
                 let named =

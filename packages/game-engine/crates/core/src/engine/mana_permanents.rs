@@ -9,7 +9,7 @@ mod chosen_sacrifice;
 mod options;
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
-pub(in crate::engine) use options::{bound_spend_rule, rider_effect};
+pub(in crate::engine) use options::{bound_spend_rule, damage_effect, rider_effect};
 mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
@@ -589,18 +589,25 @@ fn validate_mana_receipt_ability(
             let granted = ability_layers::grant_origin(txn, grant).and_then(|(key, grant)| {
                 crate::query::granted_ability(txn.face_definition(key)?, &grant)
             });
-            let sacrifice = match granted {
-                Ok(ability_layers::GrantedRef::Mana(ability)) => Some(
-                    ability
+            let paid = match granted {
+                Ok(ability_layers::GrantedRef::Mana(ability)) => {
+                    let sacrifice = ability
                         .costs
-                        .has_source_object_cost(ChosenCostAction::Sacrifice),
-                ),
+                        .has_source_object_cost(ChosenCostAction::Sacrifice);
+                    Some((ability.taps_source(), sacrifice))
+                }
                 _ => None,
             };
-            let grantor_left = grant.grantor().is_some_and(|g| txn.current(*g).is_err());
-            sacrifice.map_or(grantor_left, |sacrifice| sacrifice == receipt.sacrificed)
-                && receipt.own_tap.is_some()
-                && receipt.counter_removal.is_none()
+            let gone = match grant {
+                // CR 611.2a: the effect may have ended since.
+                ability_layers::GrantKey::Effect { .. } => {
+                    ability_layers::grant_source(txn, grant).is_none()
+                }
+                _ => grant.grantor().is_some_and(|g| txn.current(*g).is_err()),
+            };
+            paid.map_or(gone, |paid| {
+                paid == (receipt.own_tap.is_some(), receipt.sacrificed)
+            }) && receipt.counter_removal.is_none()
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()
         }

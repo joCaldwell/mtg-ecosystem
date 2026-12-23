@@ -393,7 +393,7 @@ fn suspended_land_play_rejects_rehashed_tampering() {
                 "resume" => f.state.rules.frames[0] = Frame::Transition,
                 "timing" => {
                     f.state.rules.turn.step = TurnStep::Upkeep;
-                    f.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
+                    f.state.rules.turn.schedule = PhaseSchedule::printed_at(TurnStep::Upkeep);
                 }
                 "allowance" => f.state.rules.turn.lands_played = 1,
                 _ => unreachable!(),
@@ -652,7 +652,7 @@ fn registered_move_capture() -> Game {
 }
 
 fn registered_death_watch() -> Game {
-    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"capture_target":0,"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"turn":"this"},"capture_target":0,"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
         (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
     });
@@ -840,7 +840,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
 
     // Granted mana
     let mut sa = 0;
-    let grant_sa = r#"{"functioning_zone":"battlefield","effect":{"continuous":{"affects":{"scope":"matching","filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}]},"changes":[{"change":"grant_ability","ability":{"kind":"mana","ability":{"costs":[{"term":"tap_source"}],"production":{"mana":"any_color"},"source_block":0}}}]}}}"#;
+    let grant_sa = r#"{"functioning_zone":"battlefield","effect":{"continuous":{"hold":{"scope":{"scope":"matching","filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}]}},"changes":[{"change":"grant_ability","ability":{"kind":"mana","ability":{"costs":[{"term":"tap_source"}],"production":{"mana":"any_color"},"source_block":0}}}]}}}"#;
     let cat = edit_def(W, "Darksteel Relic", |r| {
         sa = r.static_abilities.len() as u32;
         r.static_abilities.push(j(grant_sa));
@@ -1452,12 +1452,12 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         d.characteristics.subtypes = vec!["Vehicle".into()];
         d.characteristics.power = Some(5.into());
         d.characteristics.toughness = Some(5.into());
-        d.activated.push(j(r#"{"cost":[{"cost":{"action":"tap","another":true,"count":{"fixed":"1"},"filter":[{"atom":"type","kind":"creature"}],"minimum_power":3,"subject":"chosen"},"term":"object"}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"add_types","kinds":["artifact","creature"]}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.activated.push(j(r#"{"cost":[{"cost":{"action":"tap","another":true,"count":{"fixed":"1"},"filter":[{"atom":"type","kind":"creature"}],"minimum_power":3,"subject":"chosen"},"term":"object"}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"continuous","hold":{"what":{"object":{"ref":"source"},"set":"one"},"until":"end_of_turn"},"changes":[{"change":"add_types","kinds":["artifact","creature"]}]}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
     });
     patch_def(&mut cat, "Grizzly Bears", |d| {
         d.static_abilities.push(j(r#"{"effect":{"rule":{"rule":{"contribution":{"abilities":["crew"],"value":{"amount":"2","value":"power_plus"}},"rule":"cost_contribution"}}},"functioning_zone":"battlefield"}"#));
         d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"perform":{"action":"connive","actor":0,"body":{"seq":[{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"draw"}},{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"discard"}},{"do":{"parts":[{"amount":{"amount":"count","set":{"filter":[{"atom":"not_type","kind":"land"}],"set":"result","step":1}},"counter":{"counter":"plus_one_plus_one"},"on":{"object":{"ref":"event_object","role":"entered"},"set":"one"}}],"verb":"put_counters"}}]},"participant":{"ref":"event_object","role":"entered"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
-        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}],"payment":{"keyword":"crew","source":[{"atom":"type","kind":"artifact"},{"atom":"subtype","subtype":"Vehicle"}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"1"},"toughness":{"amount":"fixed","value":"1"}}],"until":"end_of_turn","verb":"continuous","what":{"object":{"ref":"event_object","role":"ability_source"},"set":"one"}}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}],"payment":{"keyword":"crew","source":[{"atom":"type","kind":"artifact"},{"atom":"subtype","subtype":"Vehicle"}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"continuous","hold":{"what":{"object":{"ref":"event_object","role":"ability_source"},"set":"one"},"until":"end_of_turn"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"1"},"toughness":{"amount":"fixed","value":"1"}}]}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
     });
     let mut g = g4(
         cat,

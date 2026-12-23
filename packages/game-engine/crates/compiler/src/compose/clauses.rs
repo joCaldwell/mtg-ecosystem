@@ -131,7 +131,7 @@ fn grants<'a>(
         let static_ability = s as u32;
         let found = sites.entry((block, false)).or_default();
         match &ability.effect {
-            StaticEffect::Continuous { changes, .. } => {
+            StaticEffect::Continuous(kir::Lasting { changes, .. }) => {
                 found.extend(change_sites(changes, |change| ClauseAt::Static {
                     static_ability,
                     change,
@@ -164,7 +164,7 @@ fn grants<'a>(
             continue;
         }
         let found = sites.entry((block, false)).or_default();
-        if let kir::Verb::Continuous { changes, .. } = verb {
+        if let kir::Verb::Continuous(kir::Lasting { changes, .. }) = verb {
             found.extend(change_sites(changes, |change| ClauseAt::Step {
                 step,
                 change,

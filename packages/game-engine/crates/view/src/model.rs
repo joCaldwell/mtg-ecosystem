@@ -147,6 +147,10 @@ pub enum Candidate<S: Space> {
     CreatureType {
         kind: S::CreatureType,
     },
+    /// CR 305.6: one basic land type a value choice names.
+    BasicLandType {
+        kind: mtg_contracts::BasicLandType,
+    },
     /// CR 122.5: a kind present on the permanent supplying a counter.
     CounterKind {
         counter: S::CounterKind,
@@ -495,6 +499,9 @@ pub enum Reason<S: Space> {
     UntapStep {
         previous: Vec<S::Object>,
     },
+    /// CR 502.3: which of the offered permanents "you may choose not to
+    /// untap" stay tapped: none to all.
+    StayTapped,
     AdditionalCosts,
     ChooseModes,
     ManaCostChoices,
@@ -611,6 +618,7 @@ impl<S: Space> Reason<S> {
             Self::ChooseForEach { .. } => 50,
             Self::SeparatePiles => 51,
             Self::OptionalAttackCosts => 52,
+            Self::StayTapped => 53,
         }
     }
 }

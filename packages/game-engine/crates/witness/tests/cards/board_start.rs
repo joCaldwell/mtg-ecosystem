@@ -38,6 +38,8 @@ const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const GARDENER: &str = record!("15dca6a7-8367-4b86-a86c-e44f10fb3c53");
 const BORROWER: &str = record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
 const HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const CHARLATAN: &str = record!("a9b08567-398a-46ba-b0e8-ade65fec83c6");
+const LION: &str = record!("e3c8cdf7-a26a-45eb-9498-99b618cfba99");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const FIRESINGER: &str = record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
@@ -52,6 +54,8 @@ const TIDAL_WAVE: &str = record!("c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e");
 const RECKLESS_IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
 const DARK_DEPTHS: &str = record!("c9b82110-7dfd-4617-9399-9510be449043");
 const OB_NIXILIS: &str = record!("65481ae1-54b2-44d2-91e1-20cd486386da");
+const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
+const MASTER_THIEF: &str = record!("a32b8502-7427-48a5-a880-14516ff2fe77");
 
 /// A builder's cards as a host sends them, each handle the card's own index:
 /// ready permanents, 40 life, turn 6 of seat 2.
@@ -124,6 +128,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         ring_bearer: false,
         remembered: None,
         nothing_chosen: false,
+        no_effect_running: false,
         exiled_with: None,
         merged: vec![],
         unexplained: vec![],
@@ -981,6 +986,40 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
     let again = loaded_as_sent(&cards, &out.board);
     let names = ["Insatiable Hemophage", "?", "Dreamtail Heron"];
     assert_eq!([under(&g, 0), under(&again, 0)], [names, names]);
+
+    // CR 701.37b, 702.140e: a copy of a pile exports as one of its top card,
+    // with none of the facts only a card under that one can have.
+    let places = "2B Dreamtail Heron*2; 2B Shameless Charlatan; 2B Grizzly Bears; 2B Fleecemane Lion; 2B Dark Impostor; 2C Clone; 2H Clone; libs Island*2";
+    let (cards, mut board) = on_board(&[HERON, CHARLATAN, LION, DARK_IMPOSTOR, CLONE], places);
+    cover(&mut board, 1);
+    cover(&mut board, 0);
+    board.battlefield[1].exiled_with = exiled(&[]);
+    player(&mut board, 2).mana = [Color::U, Color::G, Color::W]
+        .map(|c| (c, 20.into()))
+        .into();
+    let mut g = start(&cards, &board);
+    let [a, b] = ids(&g, &cards, 2, "Clone")[..] else {
+        panic!("not two Clones");
+    };
+    let script = format!(
+        "cast {a}; finish; choice; pickc [Fleecemane Lion]; settle_stack; cast {b}; finish; choice; pickc [Dark Impostor]; settle_stack; \
+         act {a}; finish; settle_stack; chk ctr {a}:+1=1"
+    );
+    run(&mut g, &cards, &script);
+    let out = exported(&g);
+    let source = Some(oracle_id(&cards, "Clone"));
+    let lost = [4, 5].map(|row| {
+        let at = BoardSubject::Card(out.board.battlefield[row].handle.clone());
+        dropped(at, source, DropKind::CopiedValues)
+    });
+    assert_eq!(out.dropped, lost);
+    loaded_as_sent(&cards, &out.board);
+    // CR 701.37b: it stays monstrous as an exact copy of what can't be.
+    let script = format!("act_grant {a}; t [Grizzly Bears]; finish; settle_stack; chk pt {a}=3/3");
+    run(&mut g, &cards, &script);
+    let out = exported(&g);
+    assert_eq!(out.dropped, lost);
+    loaded_as_sent(&cards, &out.board);
 }
 
 /// Start `board` and see that it exports as it was sent.
@@ -1365,7 +1404,7 @@ fn what_a_permanent_exiled_is_asked_for() {
     let expected = [
         asks("0", any()),
         (card("2"), RemembersEffect),
-        asks("2", None),
+        asks("2", any()),
         asks("3", exiled(&["8"])),
         (card("4"), BadValue),
     ];
@@ -1374,6 +1413,24 @@ fn what_a_permanent_exiled_is_asked_for() {
     board.battlefield.truncate(2);
     let both = [asks("0", any()), asks("1", any())];
     assert_eq!(refused(&cards, &board), both);
+}
+
+/// CR 611.2b, 702.84a: an export keeps who controls what the Thief took, not why.
+#[test]
+fn a_permanent_with_no_effect_running_plays_on() {
+    let places = "2B Dregscape Zombie; 0B Sol Ring; 2H Master Thief; libs Island*2";
+    let (cards, mut board) = on_board(&[DREGSCAPE_ZOMBIE, MASTER_THIEF], places);
+    player(&mut board, 2).mana = [(Color::U, 4.into())].into();
+    assert_eq!(refused(&cards, &board), [(card("0"), RemembersEffect)]);
+    board.battlefield[0].no_effect_running = true;
+    let mut g = loaded_as_sent(&cards, &board);
+    let script = "cast [Master Thief]; finish; to_choice; t [Sol Ring]; settle_stack";
+    run(&mut g, &cards, script);
+    let (out, thief) = (exported(&g), oracle_id(&cards, "Master Thief"));
+    let taken = dropped(card("1"), Some(thief), DropKind::LastingEffect);
+    assert_eq!(out.dropped, [taken]);
+    let mut again = loaded_as_sent(&cards, &out.board);
+    run(&mut again, &cards, "chk ctrl [Sol Ring]=2");
 }
 
 /// CR 603.8, 610.3, 707.2, 723.3c: no card these tokens copy is in the game.

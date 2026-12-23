@@ -33,8 +33,8 @@ test("plans: one feature shape, cache admission under the lock, harness suites i
   const labels = (mode: keyof typeof engineCheckPlans) => engineCheckPlans[mode].phases.map(phase => phase.label);
   const guards = ["structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard",
     "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard"];
-  const suites = ["gate-typecheck", "tooling-tests", "storage-safety", "frozen-input-store", "worktree-safety", "structure-tests", "cache-tests",
-    "check-cached-tests", "deck-harness-tests", "rework-sweep-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
+  const suites = ["gate-typecheck", "tooling-tests", "storage-safety", "frozen-input-store", "structure-tests", "cache-tests",
+    "check-cached-tests", "deck-harness-tests", "review-diff-tests", "archive-cut-tests", "stage-deck-tests",
     "blocker-probe-tests", "documentation-tests"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
   assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "parser-typecheck", "archive-parser", "client-typecheck", "format", "clippy", "workspace-tests", "review-diff", "doc-tests", ...suites]);
@@ -323,13 +323,23 @@ test("gate selection: guards always run; Rust and other phases run only when the
   const all = engineCheckPlans.gate.phases.map(phase => phase.label);
   assert.deepEqual([...gateSelection(null).run], all);
   const guards = ["cache-preflight", "structure-guard", "documentation-guard", "test-budget-guard", "generated-ast-guard",
-    "generated-step-visitor-guard", "generated-field-inventory-guard", "sdk-qualification-guard", "format"];
-  for (const files of [[], ["packages/game/web/src/app.ts", "docs/play-table.md"]]) {
+    "generated-step-visitor-guard", "generated-field-inventory-guard", "format"];
+  for (const files of [[], ["docs/play-table.md"]]) {
     assert.deepEqual(gateSelection(files), { rust: false, run: new Set(guards) });
   }
   const engine = gateSelection(["packages/game-engine/crates/core/src/lib.rs"]);
   assert.equal(engine.rust, true);
-  assert.deepEqual([...engine.run], [...guards, "clippy", "workspace-tests", "review-diff", "doc-tests", "rework-sweep-tests"]);
+  assert.deepEqual([...engine.run], [...guards, "clippy", "workspace-tests", "review-diff", "doc-tests"]);
+  assert.equal(engine.run.has("sdk-qualification-guard"), false);
+  for (const sdkPath of [
+    "packages/game/web/src/app.ts",
+    "packages/multiverse/web/src/app/routes.ts",
+    "packages/game-server/sdk/schema/protocol.schema.json",
+    "packages/game-server/src/protocol.rs",
+    "packages/game-engine/crates/view/src/model.rs",
+  ]) {
+    assert.ok(gateSelection([sdkPath]).run.has("sdk-qualification-guard"), sdkPath);
+  }
   assert.ok(gateSelection(["packages/oracle-parser/src/a.ts"]).run.has("archive-parser"));
   assert.ok(gateSelection(["scripts/test-inputs.py"]).run.has("frozen-input-store"));
   assert.ok(gateSelection(["packages/game-server/sdk/schema/protocol.schema.json"]).run.has("client-typecheck"));

@@ -143,6 +143,10 @@ pub struct BoardPermanent {
     /// ability that reads the choice does nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nothing_chosen: bool,
+    /// CR 611.2b, 702.84a: no effect its own abilities made, unearth's
+    /// included, is still going on, for all of its cards.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_effect_running: bool,
     /// CR 607.2a, 610.3: the cards now in exile that it exiled. Empty: it
     /// exiled none. `None`: the sender does not know, or it exiles none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,6 +418,8 @@ pub enum DropKind {
     CopiedValues,
     Emblem,
     AddedPhase,
+    /// The turns after this one don't just go around the table.
+    TurnOrder,
     /// Mana with a limit on its use, or that a step's end doesn't empty.
     ManaRule,
     /// CR 613.7: its keywords or granted abilities depend on when a keyword

@@ -7,7 +7,7 @@ Kind: Active plan (delete when S1–S8 are done; move Work rules to `docs/game-e
 ## Binding principles
 
 - **One path:** TS grammar → Rust resolver/checker → KIR → evaluator. No lowerers, shims, bridges or card-name dispatch.
-- **Zero guardrails:** audited kernel cells, routing-ladder pairs, mirror rejection sites, binder fields and mechanic-named variants stay 0.
+- **No mechanic-named variants:** `review-diff` fails any new mechanic-named KIR, `Reason` or interpreter-stage variant above merge base.
 - **`BuiltinId`:** only for non-decomposable primitives, citing the CR.
 - **Authority:** Rust is sole semantic authority; TS owns printed syntax.
 - **Accounting:** anything unaccounted rejects the identity with a located diagnostic. Leaks or replay breaks block at any yield.
@@ -41,7 +41,7 @@ Order is S1–S7 with S8 in parallel. Keyword tails are data; one rules entry pe
   4. Fit: what it replaces (which PR) or keeps (why), and cross-lane sharing.
   5. Contracts: archive cuts, SDK/observation changes, privacy, replay and recovery.
   6. Order and risks: PR order/consumers, hardest real cases, open questions (blocking vs deferred).
-- **Reviews and gates:** One review pass and one gate per PR ([development](game-engine-development.md#inner-loop-and-one-gate)). `review-diff` fails any guardrail row above merge base; reviewers inspect its final-HEAD output and check five random archive cards per claimed concept.
+- **Reviews and gates:** One review pass and one gate per PR ([development](game-engine-development.md#inner-loop-and-one-gate)). `review-diff` fails any new mechanic-named variant above merge base and lists KIR/SDK diffs; reviewers inspect its final-HEAD output and check five random archive cards per claimed concept.
 
 ## Measurement
 

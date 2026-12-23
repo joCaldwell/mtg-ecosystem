@@ -581,6 +581,12 @@ pub(crate) trait Operands {
     fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>));
 }
 
+impl Operands for ast::Ability {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
+        self.visit_operands(node);
+    }
+}
+
 impl Operands for ast::Effect {
     fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
         self.visit_operands(node);

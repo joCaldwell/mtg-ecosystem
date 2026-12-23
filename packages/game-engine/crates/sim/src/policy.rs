@@ -8,9 +8,11 @@ use mtg_core::{
 use serde::{Deserialize, Serialize};
 mod entry_choice;
 mod generic_policy;
+mod targets;
 use crate::mana_spend::payment;
 pub(crate) use mana_policy::available_tap;
 use mtg_core::mana_advice as mana_policy;
+pub use targets::{hostile_first, is_land, mana_value, num, value};
 
 /// CR 702.26b: a phased-out permanent is treated as though it doesn't
 /// exist, so only a battlefield object that is phased in is in play.
@@ -229,6 +231,8 @@ struct PaymentAttempt {
     announced_cost: Option<ManaCost>,
     turn: u64,
     failed: [Vec<PaymentAction>; 4],
+    /// Each seat's activations this turn, one row per use.
+    used: [Vec<PaymentAction>; 4],
     /// CR 734.1: each seat's casts chosen from a resolving instruction this
     /// turn. The same one is offered again only once it was reversed, and the
     /// reversal can give the card a new handle.
@@ -243,6 +247,7 @@ impl PaymentAttempt {
         if self.turn != view.turn.number {
             self.turn = view.turn.number;
             self.failed.iter_mut().for_each(Vec::clear);
+            self.used.iter_mut().for_each(Vec::clear);
             self.resolution_casts.iter_mut().for_each(Vec::clear);
         }
     }
@@ -432,6 +437,27 @@ fn preferred_picks(
         }
     }
     Ok(Answer::Pick { picks })
+}
+/// CR 502.3: keep tapped only what one of the player's own effects needs
+/// tapped to last.
+pub(crate) fn stay_tapped(view: &mtg_core::PermittedView, d: &Decision<Viewer>) -> Answer {
+    let needed = |object: &ObjectHandle| {
+        view.effects.iter().any(|effect| {
+            effect.while_tapped
+                && effect.origin.controller == view.viewer
+                && (effect.origin.source.as_ref())
+                    .is_some_and(|source| source.current.as_ref() == Some(object))
+        })
+    };
+    Answer::Pick {
+        picks: vec![
+            (0u32..)
+                .zip(&d.candidates)
+                .filter(|(_, c)| matches!(c, Candidate::Object { object } if needed(object)))
+                .map(|(index, _)| index)
+                .collect(),
+        ],
+    }
 }
 pub(crate) fn flag(d: &Decision<Viewer>, flag: Flag) -> Result<Answer, String> {
     d.pick_one(&Candidate::Flag { flag })
@@ -667,13 +693,14 @@ impl Strategy<'_> {
                     .ok_or("no color offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // A card type, instruction option (CR 608.2d) or vote (CR
+            // A card type, land type, instruction option (CR 608.2d) or vote (CR
             // 701.38a) the policy cannot yet weigh against the effect: the
             // first offered, so play stays deterministic.
             (
                 Reason::ChooseValue {
                     kind:
                         mtg_core::ChooseValueKind::CounterKind
+                        | mtg_core::ChooseValueKind::BasicLandType
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
                         | mtg_core::ChooseValueKind::Vote,
@@ -972,157 +999,7 @@ impl Strategy<'_> {
             ) => crate::mana_spend::pool_spend_answer(cost, pool)
                 .ok_or("cannot spend announced cost")?,
             (Reason::Targets { .. }, Shape::Pick { slots, rules }) => {
-                let (definition, program) =
-                    self.target_program(o).ok_or("missing target program")?;
-                let mut picks = Vec::<Vec<u32>>::new();
-                let mut counted = Vec::new();
-                for (ordinal, slot) in slots.iter().enumerate() {
-                    // Per-player picks hold one slot per player over one spec.
-                    let mtg_core::SlotRole::Target { spec } = slot.role else {
-                        return Err("target slot without a spec".into());
-                    };
-                    let spec = program
-                        .targets
-                        .iter()
-                        .find(|s| s.slot == spec)
-                        .ok_or("missing target spec")?;
-                    let allowed:Vec<_>=slot.allowed.iter().copied().filter(|i|!rules.iter().any(|rule|
-                        matches!(rule, JointRule::Distinct{slots} if slots.contains(&(ordinal as u32)) && slots.iter().any(|s|picks.get(*s as usize).is_some_and(|p|p.contains(i)))))).collect();
-                    if allowed.is_empty() && slot.min == 0 {
-                        picks.push(vec![]);
-                        continue;
-                    }
-                    if matches!(spec.domain, mtg_contracts::TargetDomain::Stack { .. }) {
-                        let handles = allowed
-                            .iter()
-                            .map(|&i| match d.candidate(i)? {
-                                Candidate::Stack { stack } => Ok(stack.clone()),
-                                _ => Err("invalid stack target candidate".to_owned()),
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        let target = self.stack_target(v, spec, Some(&handles));
-                        let index = target
-                            .and_then(|h| handles.iter().position(|row| *row == h))
-                            .and_then(|n| allowed.get(n))
-                            .or_else(|| allowed.first());
-                        picks.push(index.copied().into_iter().collect());
-                        continue;
-                    }
-                    if spec.domain == mtg_contracts::TargetDomain::StackOrBattlefield {
-                        let mut spells = Vec::new();
-                        let mut permanents = Vec::new();
-                        for &index in &allowed {
-                            match d.candidate(index)? {
-                                Candidate::Stack { stack } => spells.push(stack.clone()),
-                                Candidate::Object { object } => permanents.push(object.clone()),
-                                _ => return Err("invalid cross-zone target candidate".into()),
-                            }
-                        }
-                        let spell = self.stack_target(v, spec, Some(&spells));
-                        let permanent =
-                            self.object_target(v, definition, program, spec, Some(&permanents));
-                        let chosen = spell
-                            .map(|stack| Candidate::Stack { stack })
-                            .or_else(|| permanent.map(|object| Candidate::Object { object }));
-                        let index = allowed
-                            .iter()
-                            .find(|&&index| d.candidate(index).ok() == chosen.as_ref())
-                            .or_else(|| allowed.first())
-                            .ok_or("empty cross-zone target slot")?;
-                        picks.push(vec![*index]);
-                        continue;
-                    }
-                    // CR 115.3: a counted group slot names `min` distinct
-                    // objects; choose them one at a time from the rest. An
-                    // up-to-X group continues while a desirable object
-                    // remains; an X of zero announces none (CR 601.2c).
-                    let mut allowed = allowed;
-                    let mut chosen_slot = vec![];
-                    let up_to_x = matches!(
-                        program.variable_target_count(),
-                        Some(
-                            mtg_contracts::kir::VariableTargetCount::X
-                                | mtg_contracts::kir::VariableTargetCount::Computed { .. }
-                        )
-                    ) && program.has_optional_targets();
-                    let count = if up_to_x {
-                        slot.max
-                    } else {
-                        slot.min.max(1).min(slot.max)
-                    };
-                    for picked in 0..count {
-                        if allowed.is_empty() && picked >= slot.min {
-                            break;
-                        }
-                        let entities: Vec<_> = allowed
-                            .iter()
-                            .map(|i| match d.candidate(*i)? {
-                                Candidate::Player { player } => {
-                                    Ok(PlayerTargetEntity::Player { player: *player })
-                                }
-                                Candidate::Object { object } => Ok(PlayerTargetEntity::Object {
-                                    object: object.clone(),
-                                }),
-                                _ => Err("invalid target candidate".to_owned()),
-                            })
-                            .collect::<Result<_, _>>()?;
-                        let chosen = match spec.domain {
-                            mtg_contracts::TargetDomain::AnyDamageTarget
-                            | mtg_contracts::TargetDomain::PlayerOrPlaneswalker => {
-                                self.damage_target(v, program, &entities)
-                            }
-                            mtg_contracts::TargetDomain::AnyPlayer
-                            | mtg_contracts::TargetDomain::OpponentPlayer => {
-                                let players = entities
-                                    .iter()
-                                    .filter_map(|e| {
-                                        if let PlayerTargetEntity::Player { player } = e {
-                                            Some(*player)
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect::<Vec<_>>();
-                                self.player_target(
-                                    v,
-                                    &players,
-                                    self.target_beneficial(definition, program, spec.slot),
-                                )
-                                .map(|player| PlayerTargetEntity::Player { player })
-                            }
-                            _ => {
-                                let objects = entities
-                                    .iter()
-                                    .filter_map(|e| {
-                                        if let PlayerTargetEntity::Object { object } = e {
-                                            Some(object.clone())
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect::<Vec<_>>();
-                                self.object_target(v, definition, program, spec, Some(&objects))
-                                    .map(|object| PlayerTargetEntity::Object { object })
-                            }
-                        };
-                        if up_to_x && chosen.is_none() && picked >= slot.min {
-                            break;
-                        }
-                        let n = chosen
-                            .and_then(|e| entities.iter().position(|c| *c == e))
-                            .unwrap_or(0);
-                        chosen_slot.push(*allowed.get(n).ok_or("empty target slot")?);
-                        allowed.remove(n);
-                    }
-                    if slot.min < slot.max {
-                        counted.push((ordinal, slot.min as usize, slot.max as usize, allowed));
-                    }
-                    picks.push(chosen_slot);
-                }
-                if let Some(game) = game {
-                    self.payable_target_count(v, game, &mut picks, &counted, rules);
-                }
-                Answer::Pick { picks }
+                self.targets(o, d, slots, rules, game)?
             }
             (Reason::Attackers, Shape::Declare(problem)) => {
                 let wants = |n: usize| {
@@ -1358,6 +1235,7 @@ impl Strategy<'_> {
                     picks: vec![vec![*n]],
                 }
             }
+            (Reason::StayTapped, _) => stay_tapped(v, d),
             // CR 508.1g: exert every attacker that can be.
             (Reason::OptionalAttackCosts, Shape::Pick { slots, .. }) => Answer::Pick {
                 picks: slots.iter().map(|s| s.allowed.clone()).collect(),

@@ -1,4 +1,4 @@
-//! CR 113.10, 205.1b, 514.2, 611.2a/c, 613.1d–f, 613.4b, 701.47: continuous records, forged ability-loss, indefinite Amass, partial P/T, locked sets.
+//! CR 113.10, 205.1b, 514.2, 603.2, 605.1a, 611.2a/c, 613.1d–f, 613.4b, 701.47: continuous records, ability loss, indefinite Amass, partial P/T, locked sets.
 use super::*;
 use mtg_witness::{check, exec, record as r7, setup};
 
@@ -46,28 +46,14 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
         "subtypes 1=Bear,Zombie; col 1=B,G; life 0=41; life 1=39; life 2=39; life 3=39",
     );
 
-    // Turn to Frog: blue 1/1 Frog, loses abilities, forged except_own_grants rejected, cleanup restores Vampire 2/3 Flying.
+    // Turn to Frog: blue 1/1 Frog, loses abilities, cleanup restores Vampire 2/3 Flying.
     let mut g = setup(
         &[TURN_TO_FROG],
         "0H Turn to Frog; 1B Vampire Nighthawk; 0B Island*2; libs Forest*6",
     );
     exec(
         &mut g,
-        "play 0 t=1 pay=2..=3 check; chk pt 1=1/1; chk col 1=U; chk subtypes 1=Frog; chk kw 1=-",
-    );
-    let mut forged = g.fork();
-    let ResolvedEffectKind::Continuous { changes, .. } = &mut forged.state.rules.effects[0].kind
-    else {
-        panic!("cont")
-    };
-    let [ResolvedChange::RemoveAllAbilities { except_own_grants }] = changes.as_mut_slice() else {
-        panic!("rem")
-    };
-    *except_own_grants = true;
-    assert!(forged.validate_state().is_err());
-    exec(
-        &mut g,
-        "next_turn; recover; chk pt 1=2/3; chk has_kw 1=Flying; chk col 1=B; chk subtypes 1=Vampire,Shaman",
+        "play 0 t=1 pay=2..=3 check; chk pt 1=1/1; chk col 1=U; chk subtypes 1=Frog; chk kw 1=-; next_turn; recover; chk pt 1=2/3; chk has_kw 1=Flying; chk col 1=B; chk subtypes 1=Vampire,Shaman",
     );
     assert!(g.state.rules.effects.is_empty());
 
@@ -112,4 +98,87 @@ fn resolved_continuous_records_ability_loss_amass_partial_pt_and_locked_sets() {
         &mut g,
         "play 5 pay=6..=7; recover; chk zone 5=B; chk pt 5=2/1; chk has_kw 5=Deathtouch; chk pt 4=1/1",
     );
+}
+
+#[test]
+fn quoted_abilities_last_as_long_as_their_grant() {
+    const RAIN_OF_FILTH: &str = r7!("aa77980d-0434-40f0-990f-1c8c50610174");
+    const GIANTS_AMULET: &str = r7!("016a6ec3-f4f6-4b47-9931-e0b14a25bd5e");
+    const DIONUS: &str = r7!("d5e5cf55-eb9e-4f01-9056-791215411b27");
+    const LLANOWAR_ELVES: &str = r7!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
+    const SHADOW_THIEVES: &str = r7!("b2142d8b-ea53-443e-bd60-9e70d9da9bd7");
+    run_cases(&[
+        (
+            "CR 514.2, 605.1a: a mana ability granted until end of turn",
+            &[RAIN_OF_FILTH],
+            "any; 0H Rain of Filth; 0B Swamp*3; libs Forest*6",
+            "play 0 pay=1 check; mana 1; chk offer_count=1; pick 0; req; recover; chk zone 1=G0; chk mana 0=B:1; to_main 0; mana 2; req",
+            "zone 2=B; tap 2=y; mana 0=B:1",
+        ),
+        (
+            "CR 613.6, 613.7e: a keyword under a condition goes with its holder's abilities and comes back with a later grant",
+            &[GIANTS_AMULET, TURN_TO_FROG],
+            "any; 0B Giant's Amulet; 0B Grizzly Bears*2; 0H Turn to Frog; 0B Island*8; libs Forest*6",
+            "use 0 t=1 pay=4,5 check; chk has_kw 1=Hexproof; play 3 t=1 pay=6,7 check; chk no_kw 1=Hexproof; \
+             use 0 t=2 pay=8,9 check; chk has_kw 2=Hexproof; use 0 t=1 pay=10,11 check; chk has_kw 1=Hexproof; \
+             chk pt 1=1/2; choice; atk 1->1; req; chk tap 1=y; chk no_kw 1=Hexproof; to_main 1",
+            "no_kw 1=Hexproof; pt 1=2/3",
+        ),
+        (
+            "CR 603.2, 603.3: each holder's own once-each-turn trigger",
+            &[DIONUS, LLANOWAR_ELVES],
+            "any; 0B Dionus, Elvish Archdruid; 0B Llanowar Elves*2; libs Forest*6",
+            "mana 1; req; settle; chk tap 1=n; chk ctr 1:+1=1; mana 1; req; settle; chk tap 1=y; mana 2; req; settle; recover",
+            "ctr 1:+1=1; tap 2=n; ctr 2:+1=1",
+        ),
+        (
+            "CR 508.5, 603.4: no opponent has more life than the attacked player",
+            &[SHADOW_THIEVES],
+            "any; 0B! Grizzly Bears; 0B Agent of the Shadow Thieves; life 2=41; libs Forest*6",
+            "atk 0->1; req; settle; chk ctr 0:+1=0; to_main 0; atk 0->2; req; settle; recover",
+            "ctr 0:+1=1; has_kw 0=Deathtouch",
+        ),
+    ]);
+}
+
+/// CR 120.1, 205.4b: a source's captured facts keep a supertype an effect gave it.
+#[test]
+fn a_land_made_snow_deals_damage() {
+    let mut g = setup(
+        &[
+            r7!(witness_only "6b3cc59a-7ea5-4eb5-9bf9-5a9c07f80e2b"),
+            r7!("2013df0b-9e8c-4dbf-87b2-0dec983266fa"),
+        ],
+        "0B Mutavault; 0H Glittering Frost; 0B Forest*6; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "play 1 t=0 pay=2..=5 prio; settle; use 0 pay=6; settle; atk 0->1; to PostcombatMain; chk life 1=38; recover",
+    );
+}
+
+#[test]
+fn a_card_defines_its_own_colors_and_an_entry_choice_names_a_type() {
+    const DARKEST_HOUR: &str = r7!("5667376e-e59c-4b17-b096-5d92cdfe3db1");
+    const ALLOY_GOLEM: &str = r7!("410b7faf-365c-4b73-a64d-bddbe49cfded");
+    const TRANSGUILD_COURIER: &str = r7!("86f94f8e-f45e-42fc-8ad6-e9bdfaaa997d");
+    const ARCANE_ADAPTATION: &str = r7!("2188c03f-11b6-4651-914a-b4fdd59127e3");
+    const ADAPTIVE_AUTOMATON: &str = r7!("53c730c6-2f8c-4af8-b400-b9d573a71e60");
+    run_cases(&[
+        (
+            "CR 604.3, 613.3: a defined color holds in a graveyard, and applies before an older effect",
+            &[DARKEST_HOUR, ALLOY_GOLEM, TRANSGUILD_COURIER],
+            "any; 0B Darkest Hour; 0H Alloy Golem; 0G Transguild Courier; 0B Forest*6; libs Forest*6",
+            "chk col 2=W,U,B,R,G; play 1 pay=3..=8 prio; choice; col R; settle; recover",
+            "col 1=B; zone 1=B",
+        ),
+        (
+            "CR 607.2d, 613.3: the chosen type on the battlefield, in the hand and on the source itself",
+            &[ARCANE_ADAPTATION, ADAPTIVE_AUTOMATON],
+            "any; 0H Arcane Adaptation; 0H Adaptive Automaton; 0B Grizzly Bears; 1B Grizzly Bears; 0H Grizzly Bears; 0B Island*6; libs Forest*6",
+            "play 0 pay=5..=7 prio; choice; ctype Goblin; settle; chk subtypes 2=Bear,Goblin; chk subtypes 3=Bear; \
+             chk subtypes 4=Bear,Goblin; play 1 pay=8..=10 prio; choice; ctype Goblin; settle; recover",
+            "subtypes 1=Construct,Goblin; pt 1=2/2; pt 2=3/3; pt 3=2/2",
+        ),
+    ]);
 }

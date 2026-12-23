@@ -197,7 +197,7 @@ pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
         .iter()
         .any(|crate::Instruction::Kernel { node, .. }| {
             node.any_node(&mut |node| {
-                matches!(node, Node::Do(super::super::Verb::Continuous { changes, .. })
+                matches!(node, Node::Do(super::super::Verb::Continuous(super::super::Lasting { changes, .. }))
                     if changes.iter().any(|c| matches!(c, Change::GrantAbility { .. })))
             })
         })
@@ -698,9 +698,9 @@ pub(super) fn validate_spell_or_player_rule(
                 && player_is_bound(player)
                 && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
         }
-        // The turn walk reads a skip only before a draw step.
-        StaticRule::SkipStep { player, step } => {
-            on_battlefield && player_is_bound(player) && *step == BeginningStep::Draw
+        // Nobody would take another turn while a static skipped every one.
+        StaticRule::Skip { player, what } => {
+            on_battlefield && *what != TurnPart::Turn && player_is_bound(player)
         }
         // CR 603.2d: permanents' triggered abilities, counted
         // where they trigger.

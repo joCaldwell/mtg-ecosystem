@@ -16,15 +16,33 @@ pub(super) fn true_only_schema(_: &mut schemars::SchemaGenerator) -> schemars::S
     schemars::json_schema!({"type": "boolean", "const": true})
 }
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+/// The one order of handles: the shorter first, then by text. One viewer's
+/// handles share a prefix, so this is the order they were issued in.
+pub fn handle_order(a: &str, b: &str) -> std::cmp::Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+macro_rules! ordered_handle {
+    ($($handle:ty),*) => {$(
+        impl Ord for $handle {
+            fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                handle_order(&self.0, &other.0)
+            }
+        }
+        impl PartialOrd for $handle {
+            fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+    )*};
+}
+ordered_handle!(ObjectHandle, StackHandle, EffectHandle);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct ObjectHandle(pub String);
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct StackHandle(pub String);
 

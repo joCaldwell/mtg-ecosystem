@@ -1,7 +1,6 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::BeginningStep;
 use std::borrow::Cow;
 
 mod amounts;
@@ -24,6 +23,7 @@ pub use combat::{
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
 use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
+pub(super) use continuous::{member_read, modifier_member};
 use damage::damage_event_valid;
 pub use damage::{
     DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount, damage_source_pred_valid,
@@ -34,7 +34,8 @@ pub use entry::{
     AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
 };
 use entry::{choice_predicate_linked, validate_entry};
-use grants::{borrowed_abilities_supported, graveyard_grant};
+pub(super) use grants::borrowed_abilities_supported;
+use grants::graveyard_grant;
 pub use grants::{
     borrowed_activated_supported, borrowed_mana_supported, emblem_static_supported,
     emblem_triggered_supported, granted_activated_supported, granted_creator_refused,
@@ -151,12 +152,7 @@ pub enum StaticEffect {
     EntersWithAnnouncedXCounters {
         kind: CounterKind,
     },
-    Continuous {
-        affects: Scope,
-        changes: Vec<Change>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        condition: Option<Cond>,
-    },
+    Continuous(Lasting<Open>),
     Rule {
         rule: StaticRule,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -313,13 +309,31 @@ pub enum StaticRule {
     UntapStep {
         step: UntapStepRule,
     },
-    /// CR 614.10, 500.11: each of these players' turns proceeds past `step`
-    /// as though it didn't exist. Read only as a turn would proceed into the
-    /// step, so a step that has begun is never skipped.
-    SkipStep {
+    /// CR 614.10, 500.11: the game goes past `what` of each of these players
+    /// as though it didn't exist. Read only as it would begin, so nothing
+    /// that has begun is skipped.
+    Skip {
         player: PlayerExpr,
-        step: BeginningStep,
+        what: TurnPart,
     },
+}
+
+/// What a player can skip (CR 614.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnPart {
+    /// CR 500.7: a turn an effect added.
+    ExtraTurn,
+    /// Any turn, an added one too.
+    Turn,
+    /// CR 506.
+    Combat,
+    /// CR 502.
+    Untap,
+    /// CR 503.
+    Upkeep,
+    /// CR 504.
+    Draw,
 }
 
 /// The member variable of [`PlayerExpr::each_other_than`].
@@ -505,7 +519,7 @@ impl StaticRule {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
             } => vec![affects],
             Self::UntapStep {
-                step: UntapStepRule::Limit { .. },
+                step: UntapStepRule::Limit { .. } | UntapStepRule::Optional,
             } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
@@ -523,7 +537,7 @@ impl StaticRule {
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
-            | Self::SkipStep { .. }
+            | Self::Skip { .. }
             | Self::PlayerRestriction(_)
             | Self::PlayerKeywords { .. }
             | Self::SpellAbility(_) => vec![],
@@ -540,11 +554,13 @@ impl StaticEffect {
     }
 
     pub fn continuous(affects: Scope, changes: Vec<Change>) -> Self {
-        Self::Continuous {
-            affects,
+        Self::Continuous(Lasting {
+            hold: Open {
+                scope: affects,
+                condition: None,
+            },
             changes,
-            condition: None,
-        }
+        })
     }
 
     /// CR 614.1c–d, 614.12: only replaces the source's own entry. A scope
@@ -574,7 +590,7 @@ impl StaticEffect {
                     }
                 }
             ),
-            Self::Continuous { .. } | Self::DefinePowerToughness { .. } => false,
+            Self::Continuous(_) | Self::DefinePowerToughness { .. } => false,
         }
     }
 
@@ -645,7 +661,7 @@ impl StaticEffect {
             } if kind == CardKind::Creature && *rules == [CombatRule::cant(CombatAct::Block)] => {
                 Capability::SacrificeV1
             }
-            Self::Continuous { changes, .. }
+            Self::Continuous(Lasting { changes, .. })
                 if changes.iter().any(|c| {
                     matches!(
                         c,
@@ -658,23 +674,26 @@ impl StaticEffect {
             {
                 Capability::GrantedActivatedAbilitiesV1
             }
-            Self::Continuous { changes, .. }
+            Self::Continuous(Lasting { changes, .. })
                 if changes
                     .iter()
                     .any(|c| matches!(c, Change::GrantAbility { .. })) =>
             {
                 Capability::GrantedManaAbilitiesV1
             }
-            Self::Continuous {
-                affects:
-                    Scope::Matching {
-                        filter,
-                        member: None,
-                        zone: ZoneExpr::Battlefield,
+            Self::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope:
+                            Scope::Matching {
+                                filter,
+                                member: None,
+                                zone: ZoneExpr::Battlefield,
+                            },
+                        condition: None,
                     },
                 changes,
-                condition: None,
-            } if matches!(kind, CardKind::Creature | CardKind::Enchantment)
+            }) if matches!(kind, CardKind::Creature | CardKind::Enchantment)
                 && *filter == controlled_creatures() =>
             {
                 if matches!(changes.as_slice(), [Change::PowerToughness { power, toughness }]
@@ -697,7 +716,7 @@ impl StaticEffect {
                     Capability::ContinuousStaticsV1
                 }
             }
-            Self::Continuous { .. } => Capability::ContinuousStaticsV1,
+            Self::Continuous(_) => Capability::ContinuousStaticsV1,
             Self::Rule {
                 rule: StaticRule::Replacement { replacement },
                 ..
@@ -776,11 +795,14 @@ impl crate::StaticAbility {
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
             }
-            StaticEffect::Continuous {
-                affects,
+            StaticEffect::Continuous(Lasting {
+                hold:
+                    Open {
+                        scope: affects,
+                        condition,
+                    },
                 changes,
-                condition,
-            } => validate_continuous(
+            }) => validate_continuous(
                 self.functioning_zone,
                 affects,
                 changes,
@@ -867,7 +889,7 @@ fn validate_rule(
         | StaticRule::SpellCost { .. }
         | StaticRule::MaximumHandSize { .. }
         | StaticRule::AdditionalLandPlays { .. }
-        | StaticRule::SkipStep { .. }
+        | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }
         | StaticRule::RevealAsDrawn
         | StaticRule::LinkedExileLook

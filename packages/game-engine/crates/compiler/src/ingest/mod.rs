@@ -3,11 +3,13 @@
 use super::*;
 
 mod printed;
+mod rows;
 mod schema5;
 
 /// CR 709.5a: the one shared type line an admitted Room prints on each half.
 pub(crate) const ROOM_TYPE_LINE: &str = "Enchantment — Room";
 
+pub(crate) use rows::{Line, archive_threads, fold_rows};
 pub(crate) use schema5::{
     CurrentEvidence, Schema5Evidence, VerifiedRow, current_manifest, verify_current_fixture,
     verify_pinned_fixture,

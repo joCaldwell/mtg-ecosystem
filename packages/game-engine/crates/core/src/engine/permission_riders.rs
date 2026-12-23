@@ -31,10 +31,10 @@ pub(super) fn give(
     let Some((verb, block)) = gains(txn, &ability).and_then(granting_step) else {
         return Ok(());
     };
-    let Verb::Continuous { changes, until, .. } = verb else {
+    let Verb::Continuous(lasting) = verb else {
         return Err("a play permission gives a continuous change".into());
     };
-    let [change] = changes.as_slice() else {
+    let [change] = lasting.changes.as_slice() else {
         return Err("a play permission gives one change".into());
     };
     let change = match change {
@@ -50,7 +50,7 @@ pub(super) fn give(
         change => RulesTxn::fixed_resolved_change(change, 1)?
             .ok_or("a play permission gives a fixed change")?,
     };
-    let until = until.clone();
+    let until = lasting.hold.until.clone();
     txn.reserve_effect_slot()?;
     let effect = ResolvedEffect {
         target_handles: txn.capture_trigger_source_handles(played)?,
@@ -61,6 +61,7 @@ pub(super) fn give(
             granted: None,
             permission: Some(ability.ability),
             source_key: ability.key,
+            own_key: None,
             face: None,
             stack_id,
             source: ability.source,

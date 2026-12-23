@@ -329,6 +329,8 @@ pub enum Facet {
         resolving_source: Option<Box<ObjectBefore>>,
         assigned: Quantity,
         replacements: Vec<EffectKey>,
+        /// CR 120.3b,d: dealt as poison or -1/-1 counters.
+        counters: bool,
     },
     /// CR 603.11, 607.2a: `object`'s own static ability `ability` applied
     /// to it: madness exiled it (CR 702.35a).
@@ -1222,6 +1224,7 @@ fn occurrence_actuals(
                     hits: actual,
                     results,
                     life_gains,
+                    placements,
                     ..
                 }),
             ..
@@ -1271,6 +1274,7 @@ fn occurrence_actuals(
                     resolving_source,
                     assigned: entry.original_amount.clone(),
                     replacements: entry.applied.clone(),
+                    counters: placements.iter().any(|p| p.hits.contains(&hit.id)),
                 }]);
             }
             for result in results {

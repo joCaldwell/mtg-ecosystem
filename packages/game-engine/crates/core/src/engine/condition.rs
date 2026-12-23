@@ -389,7 +389,8 @@ impl Walk<'_, '_, '_> {
             | Cond::Satisfies { .. }
             | Cond::Among { .. }
             | Cond::Designated { .. }
-            | Cond::Decision { .. } => self
+            | Cond::Decision { .. }
+            | Cond::CurrentPhase { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
@@ -649,7 +650,9 @@ impl Walk<'_, '_, '_> {
             }
             Bound::CardTypes => at_most(Quantity::from(Kind::CARD_TYPES.len() as i64)),
             Bound::Upkeeps => at_most(Quantity::from_u64(
-                txn.state.rules.players[self.ctx.you(txn)?.0 as usize].upkeeps,
+                txn.state.rules.players[self.ctx.you(txn)?.0 as usize]
+                    .steps
+                    .upkeeps(),
             )),
             Bound::Count => !value.is_negative(),
             Bound::Any => true,
@@ -836,6 +839,7 @@ impl Walk<'_, '_, '_> {
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
+            (_, Cond::CurrentPhase { phase, ordinal }) => Some(txn.in_phase(*phase, *ordinal)),
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {
                 let denoted = self.read_players(player)?;
@@ -1223,7 +1227,7 @@ impl Walk<'_, '_, '_> {
                 CondCtx::Effect {
                     recipients: [one], ..
                 },
-                Ref::Target { .. },
+                Ref::Recipient,
             ) => Ok(*one),
             // CR 301.5a, 303.4b: a battlefield static's own permanent.
             (
@@ -1562,7 +1566,7 @@ impl Walk<'_, '_, '_> {
                     Ok(o) if o.zone == Zone::Battlefield => (o.controller, o.control_upkeeps),
                     _ => (read.last_known.controller, read.last_known.control_upkeeps),
                 };
-                let upkeeps = txn.state.rules.players[player.0 as usize].upkeeps;
+                let upkeeps = txn.state.rules.players[player.0 as usize].steps.upkeeps();
                 let Some(since) = since.filter(|_| holder == player) else {
                     return Ok(None);
                 };

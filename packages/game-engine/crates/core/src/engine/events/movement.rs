@@ -447,7 +447,7 @@ fn settle_arrival(
             entering,
             None,
             exile_counters,
-            &BTreeMap::new(),
+            &[],
             timestamp,
         );
         for placed in txn.defer_replacement(placements)? {

@@ -1,8 +1,11 @@
+import { GuestFolders } from "../../app/GuestLibrary.tsx";
+import { guestMode } from "../../api/guest-mode.ts";
+import { copyPublicDeck } from "../../api/guest-client.ts";
 import { useDestination, useFolders } from "../../app/Folders.tsx";
 // What a reader can do with a shared deck (contract §18.5): take its list as
 // Archidekt text (no account needed), fork it into a deck of their own, or
 // compare it with one of their decks, or suggest changes to its owner (§19.1).
-// Fork, compare and suggest need a session.
+// Compare and suggest need a session.
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { api, errorWords, type CardData, type DeckComparison, type PublicDeckState } from "../../api/client.ts";
@@ -52,7 +55,12 @@ export function ExportSharedDialog({ shared, onClose }: { shared: PublicDeckStat
   );
 }
 
-export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
+export function ForkSharedDialog(props: { shared: PublicDeckState; onClose: () => void }) {
+  const form = <CopyForm {...props} />;
+  return guestMode ? <GuestFolders>{form}</GuestFolders> : form;
+}
+
+function CopyForm({ shared, onClose }: { shared: PublicDeckState; onClose: () => void }) {
   const phone = useIsPhone();
   const formId = useId();
   const destination = useDestination();
@@ -64,7 +72,7 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
     if (!name.trim() || busy) return;
     setBusy(true); setError(null);
     try {
-      const result = await api.forkShared(shared.deck.slug, name.trim());
+      const result = guestMode ? await copyPublicDeck(shared, name.trim()) : await api.forkShared(shared.deck.slug, name.trim());
       await destination.file(result.state.deck.id);
       onClose();
       navigate({ page: "deck", deckId: result.state.deck.id });
@@ -76,8 +84,8 @@ export function ForkSharedDialog({ shared, onClose }: { shared: PublicDeckState;
       <form id={formId} method="post" onSubmit={submit}>
         <Stack gap={5}>
           <Text tone="muted" as="p">
-            Makes a private Theorycrafted deck of your own with this list, its slots, tags, brief and engines. Nothing of
-            {" "}{shared.deck.owner.handle}'s notes, decisions or power records comes with it. It remembers where it came from.
+            {guestMode ? "Saves the list, slots and brief in this browser. Your changes won’t affect the original deck." : <>Makes a private Theorycrafted deck of your own with this list, its slots, tags, brief and engines. Nothing of
+            {" "}{shared.deck.owner.handle}'s notes, decisions or power records comes with it. It remembers where it came from.</>}
           </Text>
           {destination.field}
           <Field label="Name for your fork">

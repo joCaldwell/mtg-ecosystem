@@ -84,6 +84,10 @@ fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
         ast::Effect::Detain(detain) => &mut detain.what,
         ast::Effect::Become(becoming) => &mut becoming.what,
         ast::Effect::GainControl(control) => &mut control.what,
+        ast::Effect::ExchangeControl(exchange) => match exchange.what.as_mut_slice() {
+            [what] => what,
+            _ => return None,
+        },
         ast::Effect::ModifyCharacteristics(modify) => &mut modify.what,
         _ => return None,
     })
@@ -350,9 +354,11 @@ fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<a
     let steps = (0..group.count)
         .map(|index| {
             let mut copy = step.clone();
-            // CR 608.2d: the choice belongs to the whole destruction.
-            if let ast::Effect::Destroy(action) = &mut copy {
-                action.optional = None;
+            // CR 608.2d: the choice belongs to the whole instruction.
+            match &mut copy {
+                ast::Effect::Destroy(action) => action.optional = None,
+                ast::Effect::ExchangeControl(action) => action.optional = None,
+                _ => {}
             }
             member(field(&mut copy)?, &group, index).ok()?;
             single_recipient(&mut copy);
@@ -726,7 +732,10 @@ fn over_occurrence(leaf: Instruction) -> Option<Instruction> {
     };
     // CR 611.2c: a combat restriction restricts each member alone.
     let what = match verb {
-        Verb::Continuous { what, .. }
+        Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed { what, .. },
+            ..
+        })
         | Verb::SetCombatRules {
             affects: kir::CombatScope::Target { target: what },
             ..
@@ -874,7 +883,9 @@ pub(super) fn lower(
         });
         return Ok(Some(vec![cx.act(verb)]));
     }
-    if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some()) {
+    if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some())
+        || matches!(step, ast::Effect::ExchangeControl(action) if action.optional.is_some())
+    {
         let Some([Instruction::Kernel { node, source_block }]) =
             batched.and_then(|actions| <[Instruction; 1]>::try_from(actions).ok())
         else {
@@ -1022,6 +1033,7 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
         Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
         Verb::PhaseOut { .. } => Some(Verb::PhaseOut { what: what() }),
+        Verb::ExchangeControl { .. } => Some(Verb::ExchangeControl { what: what() }),
         Verb::ClearStatus { status, .. } => Some(Verb::ClearStatus {
             what: what(),
             status: *status,
@@ -1059,13 +1071,16 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             _ => None,
         },
         // CR 611.2c, 613.7b: one continuous effect over the legal members.
-        verb @ Verb::Continuous { changes, until, .. } if verb.uniform_continuous().is_some() => {
-            Some(Verb::Continuous {
+        verb @ Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed { until, .. },
+            changes,
+        }) if verb.uniform_continuous().is_some() => Some(Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed {
                 what: what(),
-                changes: changes.clone(),
                 until: until.clone(),
-            })
-        }
+            },
+            changes: changes.clone(),
+        })),
         Verb::SetCombatRules {
             affects: kir::CombatScope::Target { .. },
             rules,

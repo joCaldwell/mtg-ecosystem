@@ -342,7 +342,7 @@ struct Walk<'a, 'e> {
     /// being checked. That body is performed once (CR 608.2d,
     /// `Node::performed_once_at`); a durable result there is admitted only
     /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
-    value_choice: Option<u32>,
+    value_choice: Option<(u32, Option<ValueKind>)>,
     /// CR 608.2d: the variable of the innermost resolution division whose
     /// body places (or moves) each chosen member's share.
     division: Option<u32>,

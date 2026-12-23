@@ -161,9 +161,9 @@ impl RulesTxn {
         token: Option<&tokens::TokenIdentity>,
         counter: &CounterKind,
         amount: &Quantity,
-        addition: Option<&Quantity>,
+        givers: &[&replacement::EntryGiver],
     ) -> Result<replacement::QuantityApplication, RuleError> {
-        entry_counters(self, previous, entrant, token, counter, amount, addition)
+        entry_counters(self, previous, entrant, token, counter, amount, givers)
     }
 
     #[inline]
@@ -367,7 +367,11 @@ fn new_zone_object(
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
         battlefield_entry_turn: timestamp.map(|_| txn.state.rules.turn.number),
         battlefield_entry_timestamp: timestamp,
-        control_upkeeps: timestamp.map(|_| txn.state.rules.players[controller.0 as usize].upkeeps),
+        control_upkeeps: timestamp.map(|_| {
+            txn.state.rules.players[controller.0 as usize]
+                .steps
+                .upkeeps()
+        }),
         keyword_timestamp: timestamp,
         keyword_rank: txn.apnap_rank(controller),
         exiled_face_down: None,
@@ -418,7 +422,6 @@ pub(super) fn entry_preview(
         .rules_mut()
         .objects
         .insert(entrant.id.card, entrant.clone());
-    preview.reject_simultaneous_timestamp_order()?;
     Ok(preview)
 }
 
@@ -665,7 +668,7 @@ fn apply_entry_replacements(
         token,
         &mut counters,
     )?;
-    if counters.is_empty() && rules.additions.is_empty() {
+    if counters.is_empty() && rules.givers.is_empty() {
         return Ok(vec![]);
     }
     let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
@@ -675,34 +678,29 @@ fn apply_entry_replacements(
         entrant,
         token,
         counters,
-        &rules.additions,
+        &rules.givers,
         timestamp,
     )
 }
 
-/// CR 122.1, 400.7: a move gives its successor one placement per kind.
+/// CR 122.1, 400.7: a move gives its successor one placement per kind, from
+/// its own amount and the `givers` of that kind.
 pub(super) fn place_entry_counters(
     txn: &RulesTxn,
     previous: ObjectId,
     entrant: &mut Object,
     token: Option<&tokens::TokenIdentity>,
     mut counters: BTreeMap<CounterKind, Quantity>,
-    additions: &BTreeMap<CounterKind, Quantity>,
+    givers: &[replacement::EntryGiver],
     timestamp: u64,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
-    for (kind, amount) in additions {
-        counters.entry(kind.clone()).or_default().add(amount);
+    for giver in givers {
+        counters.entry(giver.kind.clone()).or_default();
     }
     let mut applied = Vec::with_capacity(counters.len());
     for (kind, count) in counters {
-        let placed = txn.entry_counters(
-            previous,
-            entrant,
-            token,
-            &kind,
-            &count,
-            additions.get(&kind),
-        )?;
+        let givers: Vec<_> = givers.iter().filter(|giver| giver.kind == kind).collect();
+        let placed = txn.entry_counters(previous, entrant, token, &kind, &count, &givers)?;
         entrant.add_counters(&kind, &placed.amount, timestamp);
         applied.push(placed);
     }
@@ -857,7 +855,7 @@ fn entry_counters(
     token: Option<&tokens::TokenIdentity>,
     counter: &CounterKind,
     amount: &Quantity,
-    addition: Option<&Quantity>,
+    givers: &[&replacement::EntryGiver],
 ) -> Result<replacement::QuantityApplication, RuleError> {
     // CR 122.6a: the entering permanent's controller puts its counters on.
     let controller = (entrant.zone == Zone::Battlefield).then_some(entrant.controller);
@@ -871,7 +869,7 @@ fn entry_counters(
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
             && !txn.state.rules.tokens.contains_key(&o.id.card)
     });
-    replacement::replace_quantity(
+    replacement::replace_entry_quantity(
         txn,
         replacement::QuantityMember::Counters {
             holder: TargetEntity::Object { object: entrant.id },
@@ -884,7 +882,7 @@ fn entry_counters(
         },
         amount,
         true,
-        addition,
+        givers,
     )
 }
 fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>, String> {

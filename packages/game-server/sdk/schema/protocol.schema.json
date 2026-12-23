@@ -946,6 +946,16 @@
       ],
       "type": "object"
     },
+    "BasicLandType": {
+      "enum": [
+        "plains",
+        "island",
+        "swamp",
+        "mountain",
+        "forest"
+      ],
+      "type": "string"
+    },
     "BoardAnswer": {
       "description": "A running board match as a board (`BOARD_ROUTE`), or why not now.",
       "oneOf": [
@@ -1571,6 +1581,10 @@
             "null"
           ]
         },
+        "no_effect_running": {
+          "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
+          "type": "boolean"
+        },
         "nothing_chosen": {
           "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",
           "type": "boolean"
@@ -1876,6 +1890,10 @@
             "boolean",
             "null"
           ]
+        },
+        "no_effect_running": {
+          "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
+          "type": "boolean"
         },
         "nothing_chosen": {
           "description": "CR 607.5a: it was never asked, as a card turned face up isn't, so an\nability that reads the choice does nothing.",
@@ -3100,6 +3118,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 305.6: one basic land type a value choice names.",
+          "properties": {
+            "candidate": {
+              "const": "basic_land_type",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/BasicLandType"
+            }
+          },
+          "required": [
+            "candidate",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 122.5: a kind present on the permanent supplying a counter.",
           "properties": {
             "candidate": {
@@ -4022,6 +4058,7 @@
       "enum": [
         "counter_kind",
         "creature_type",
+        "basic_land_type",
         "card_type",
         "colors",
         "instruction",
@@ -4116,6 +4153,95 @@
       ],
       "type": "object"
     },
+    "CombatForecast": {
+      "additionalProperties": false,
+      "description": "CR 510: what the combat damage still to come does to an attacked player if\nnothing else happens first. Triggered abilities and spells still to\nresolve, declaration costs and other ways to divide damage are left out.",
+      "properties": {
+        "blocks": {
+          "description": "This player's blocks are declared, or the draft has one. False: the\nnumbers hold if nothing blocks.",
+          "type": "boolean"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CombatForecastResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while the damage is being dealt, or when it depends on a choice."
+        }
+      },
+      "required": [
+        "player",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "CombatForecastResult": {
+      "additionalProperties": false,
+      "properties": {
+        "commanders": {
+          "description": "The commanders that add damage here, the highest total first.",
+          "items": {
+            "$ref": "#/$defs/CommanderDamageForecast"
+          },
+          "type": "array"
+        },
+        "damage": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "Without damage dealt as poison counters."
+        },
+        "life": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "The total afterwards."
+        },
+        "loses": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForecastLoss"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first reason this player loses (CR 704.5)."
+        },
+        "poison": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "The total afterwards."
+        },
+        "poison_added": {
+          "$ref": "#/$defs/ExactQuantity"
+        }
+      },
+      "required": [
+        "damage",
+        "life",
+        "poison_added",
+        "poison"
+      ],
+      "type": "object"
+    },
     "CombatLethal": {
       "additionalProperties": false,
       "description": "A positive player allocation requires lethal damage on this blocker\nfrom the combined assignments of all attacking creatures.",
@@ -4156,6 +4282,25 @@
       ],
       "type": "object"
     },
+    "ComingTurn": {
+      "additionalProperties": false,
+      "description": "A turn that hasn't begun.",
+      "properties": {
+        "extra": {
+          "type": "boolean"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "player"
+      ],
+      "type": "object"
+    },
     "CommandBody": {
       "oneOf": [
         {
@@ -4189,6 +4334,26 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Raises the game's room to `to` and goes on (`GoOnOffer`).",
+          "properties": {
+            "kind": {
+              "const": "go_on",
+              "type": "string"
+            },
+            "to": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "to"
           ],
           "type": "object"
         }
@@ -4312,6 +4477,28 @@
           "type": "object"
         }
       ]
+    },
+    "CommanderDamageForecast": {
+      "additionalProperties": false,
+      "properties": {
+        "damage": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          ],
+          "description": "CR 903.10a: the total afterwards."
+        },
+        "designation": {
+          "description": "As in `PermittedView.commanders`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "designation",
+        "damage"
+      ],
+      "type": "object"
     },
     "CommanderHistory": {
       "additionalProperties": false,
@@ -5132,6 +5319,46 @@
       ],
       "type": "object"
     },
+    "DepartedObject": {
+      "additionalProperties": false,
+      "description": "CR 608.2h: an object that has left its zone, as every seat last knew it.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "oracle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present with `toughness` for a creature last on the battlefield."
+        },
+        "toughness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Draft": {
       "oneOf": [
         {
@@ -5214,6 +5441,13 @@
         "admissible": {
           "type": "boolean"
         },
+        "forecast": {
+          "description": "`Observation.combat_forecast` as if this attack or block were declared.",
+          "items": {
+            "$ref": "#/$defs/CombatForecast"
+          },
+          "type": "array"
+        },
         "gates_met": {
           "items": {
             "type": "boolean"
@@ -5286,6 +5520,11 @@
         {
           "const": "copied_values",
           "description": "It is not quite what it copies, or stops being a copy.",
+          "type": "string"
+        },
+        {
+          "const": "turn_order",
+          "description": "The turns after this one don't just go around the table.",
           "type": "string"
         },
         {
@@ -5601,6 +5840,14 @@
       ],
       "type": "object"
     },
+    "ForecastLoss": {
+      "enum": [
+        "life",
+        "poison",
+        "commander_damage"
+      ],
+      "type": "string"
+    },
     "FundedSource": {
       "additionalProperties": false,
       "description": "The mana that paid a planned source's own cost.",
@@ -5706,6 +5953,36 @@
       "required": [
         "bucket",
         "requires"
+      ],
+      "type": "object"
+    },
+    "GoOnOffer": {
+      "additionalProperties": false,
+      "description": "`player` may send `CommandBody::GoOn { to }`; this limit is then `next`.",
+      "properties": {
+        "next": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "to",
+        "next",
+        "player"
       ],
       "type": "object"
     },
@@ -6006,6 +6283,65 @@
       ],
       "type": "string"
     },
+    "LimitKind": {
+      "enum": [
+        "tokens",
+        "things_at_once",
+        "damage",
+        "view",
+        "tokens_made",
+        "effects",
+        "stack",
+        "history",
+        "repeats",
+        "other"
+      ],
+      "type": "string"
+    },
+    "LimitStop": {
+      "additionalProperties": false,
+      "description": "The limit play stopped at, as one seat may know it. With a `running` status\nthe game is going on past it.",
+      "properties": {
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PilotNamed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What would have passed the limit, only as the seat's own view shows it."
+        },
+        "go_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GoOnOffer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent at a last stop."
+        },
+        "limit": {
+          "$ref": "#/$defs/LimitKind"
+        },
+        "number": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
     "ManaAbilityIdentity": {
       "description": "The intrinsic ability for a basic land type, an index into this source's\nprinted mana abilities, or a mana ability a battlefield static grants it\nnow, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).",
       "oneOf": [
@@ -6180,6 +6516,24 @@
           },
           "required": [
             "effect"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 107.14: pays energy counters.",
+          "properties": {
+            "amount": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "effect": {
+              "const": "energy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "effect",
+            "amount"
           ],
           "type": "object"
         },
@@ -6525,6 +6879,26 @@
       ],
       "type": "object"
     },
+    "ManaText": {
+      "description": "CR 605.3b, 611.3a: what the whole text of a permanent's copiable values\nmay change about the mana a payment makes, whether or not that text is\nactive now.",
+      "oneOf": [
+        {
+          "const": "quiet",
+          "description": "Nothing, and it moves no power or toughness.",
+          "type": "string"
+        },
+        {
+          "const": "power_only",
+          "description": "Only what reads power or toughness, by changing either.",
+          "type": "string"
+        },
+        {
+          "const": "unproved",
+          "description": "It may change more, or read it.",
+          "type": "string"
+        }
+      ]
+    },
     "ManaUses": {
       "additionalProperties": false,
       "description": "What the seat can still pick some mana for.",
@@ -6643,6 +7017,13 @@
     "Observation": {
       "additionalProperties": false,
       "properties": {
+        "combat_forecast": {
+          "description": "CR 510: what the attack under way would do to each player attacked.\nThe host fills it; the engine leaves it empty.",
+          "items": {
+            "$ref": "#/$defs/CombatForecast"
+          },
+          "type": "array"
+        },
         "decision": {
           "anyOf": [
             {
@@ -6735,12 +7116,13 @@
       "type": "object"
     },
     "PaidAction": {
-      "description": "CR 601.2h, 702.51a, 702.126a: how one object paid a cost.",
+      "description": "CR 601.2h, 701.67a, 702.51a, 702.126a: how one object paid a cost.",
       "oneOf": [
         {
           "enum": [
             "convoke",
             "improvise",
+            "waterbend",
             "discard",
             "reveal",
             "return_to_hand",
@@ -6787,7 +7169,7 @@
               "type": "null"
             }
           ],
-          "description": "Absent for a tapped permanent."
+          "description": "Absent for a tapped permanent, and for mana whose color the seat is\nasked for as it is made."
         },
         "from": {
           "$ref": "#/$defs/ManaFrom"
@@ -7272,6 +7654,16 @@
                 "$ref": "#/$defs/TapPickOutbound"
               },
               "type": "array"
+            },
+            "waterbend": {
+              "description": "CR 701.67b: how many taps beyond `tapped` can still pay under\nwaterbend: the generic mana of its cost that is left.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -7493,7 +7885,7 @@
               "type": "null"
             }
           ],
-          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is. Absent when a pick can't pay the\npart it was picked for."
+          "description": "The request's staged activations judged, for the viewer's own\nproducing step whatever `advice` is. Absent when a pick can't pay the\npart it was picked for, or when they surely leave too few untapped\npermanents for a cost that taps ones the seat chooses."
         },
         "token": {
           "type": "string"
@@ -7802,7 +8194,7 @@
           "type": "array"
         },
         "turn": {
-          "$ref": "#/$defs/TurnState"
+          "$ref": "#/$defs/VisibleTurn"
         },
         "turn_owner": {
           "format": "uint8",
@@ -7849,9 +8241,30 @@
       ],
       "type": "string"
     },
+    "PhaseKind": {
+      "description": "A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.",
+      "oneOf": [
+        {
+          "enum": [
+            "combat"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "beginning",
+          "description": "CR 501.1: an added one has its untap, upkeep and draw steps.",
+          "type": "string"
+        },
+        {
+          "const": "main",
+          "description": "CR 505.1a: either main phase; an added one is a postcombat main phase.",
+          "type": "string"
+        }
+      ]
+    },
     "PhaseSchedule": {
       "additionalProperties": false,
-      "description": "CR 500.1, 500.8: the phases of the current turn that have begun, the\ncurrent one last, and the added phases still to come, the next first.",
+      "description": "CR 500.1, 500.8: the phases of the current turn that have begun, the\ncurrent one last, and all those still to come, the next first. An added\nphase goes to the front of `to_come`; an empty one ends the turn.",
       "properties": {
         "begun": {
           "items": {
@@ -7861,7 +8274,7 @@
         },
         "to_come": {
           "items": {
-            "$ref": "#/$defs/Phase"
+            "$ref": "#/$defs/TurnPhase"
           },
           "type": "array"
         }
@@ -8368,6 +8781,7 @@
       "type": "object"
     },
     "PlayerLossReason": {
+      "description": "CR 104.3: why a player lost the game.",
       "oneOf": [
         {
           "enum": [
@@ -8381,6 +8795,11 @@
         {
           "const": "effect",
           "description": "CR 104.3e: an effect states that the player loses the game.",
+          "type": "string"
+        },
+        {
+          "const": "conceded",
+          "description": "CR 104.3a: the player conceded. No loss event carries it.",
           "type": "string"
         }
       ]
@@ -8640,6 +9059,16 @@
             },
             "status": {
               "$ref": "#/$defs/ExecutionStatus"
+            },
+            "stop": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LimitStop"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -9263,6 +9692,20 @@
           "required": [
             "reason",
             "previous"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 502.3: which of the offered permanents \"you may choose not to\nuntap\" stay tapped: none to all.",
+          "properties": {
+            "reason": {
+              "const": "stay_tapped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
           ],
           "type": "object"
         },
@@ -10023,6 +10466,17 @@
         "state": {
           "$ref": "#/$defs/ResumeState"
         },
+        "stop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitStop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "That lifecycle's `stop`."
+        },
         "viewer": {
           "format": "uint8",
           "maximum": 255,
@@ -10305,6 +10759,17 @@
             "cost": {
               "$ref": "#/$defs/ManaCost"
             },
+            "damage_due": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ManaEffect"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Damage the payer will be dealt by triggers of earlier taps, which\nstill wait or are on the stack (CR 603.3). No amount when it isn't\nknown. Only set while mana may be made."
+            },
             "life": {
               "anyOf": [
                 {
@@ -10332,6 +10797,89 @@
             "cost",
             "pool",
             "step"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Skip": {
+      "additionalProperties": false,
+      "description": "The parts of the game an effect tells a player to go past (CR 614.10).",
+      "properties": {
+        "during": {
+          "$ref": "#/$defs/SkipDuring"
+        },
+        "player": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "times": {
+          "$ref": "#/$defs/SkipTimes"
+        },
+        "what": {
+          "$ref": "#/$defs/TurnPart"
+        }
+      },
+      "required": [
+        "player",
+        "what",
+        "times",
+        "during"
+      ],
+      "type": "object"
+    },
+    "SkipDuring": {
+      "description": "Which occurrences a skip waits for.",
+      "oneOf": [
+        {
+          "enum": [
+            "any",
+            "this_turn"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "next_turn",
+          "description": "The player's next turn that begins.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkipTimes": {
+      "description": "How many occurrences a skip takes.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "next",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         }
@@ -10897,7 +11445,7 @@
     },
     "TapPay": {
       "additionalProperties": false,
-      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost) and the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
       "properties": {
         "symbol": {
           "$ref": "#/$defs/CostPart"
@@ -10913,16 +11461,17 @@
       "type": "object"
     },
     "TapPayKind": {
-      "description": "CR 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.",
+      "description": "CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.",
       "enum": [
         "convoke",
-        "improvise"
+        "improvise",
+        "waterbend"
       ],
       "type": "string"
     },
     "TapPayer": {
       "additionalProperties": false,
-      "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
+      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a).",
       "properties": {
         "candidate": {
           "description": "Index of an object candidate, independent of its mana abilities.",
@@ -11005,21 +11554,6 @@
       ],
       "type": "object"
     },
-    "TokenManaText": {
-      "description": "CR 111.3, 605.3b, 611.3a: what a token's whole recipe text may change\nabout the mana a payment makes, whether or not that text is active now.",
-      "oneOf": [
-        {
-          "const": "quiet",
-          "description": "Nothing, and it moves no power or toughness.",
-          "type": "string"
-        },
-        {
-          "const": "power_only",
-          "description": "Only what reads power or toughness, by changing either.",
-          "type": "string"
-        }
-      ]
-    },
     "TriggerEventRead": {
       "description": "An event operand read by a trigger, as permitted for the chooser.",
       "oneOf": [
@@ -11048,6 +11582,17 @@
                 "string",
                 "null"
               ]
+            },
+            "was": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DepartedObject"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only once the object has left, never for one merely out of view."
             }
           },
           "required": [
@@ -11355,6 +11900,41 @@
       ],
       "type": "object"
     },
+    "TurnPart": {
+      "description": "What a player can skip (CR 614.10).",
+      "oneOf": [
+        {
+          "const": "extra_turn",
+          "description": "CR 500.7: a turn an effect added.",
+          "type": "string"
+        },
+        {
+          "const": "turn",
+          "description": "Any turn, an added one too.",
+          "type": "string"
+        },
+        {
+          "const": "combat",
+          "description": "CR 506.",
+          "type": "string"
+        },
+        {
+          "const": "untap",
+          "description": "CR 502.",
+          "type": "string"
+        },
+        {
+          "const": "upkeep",
+          "description": "CR 503.",
+          "type": "string"
+        },
+        {
+          "const": "draw",
+          "description": "CR 504.",
+          "type": "string"
+        }
+      ]
+    },
     "TurnPhase": {
       "additionalProperties": false,
       "description": "CR 500.8: a phase of the current turn; `added` when an effect created it.",
@@ -11369,44 +11949,6 @@
       "required": [
         "phase",
         "added"
-      ],
-      "type": "object"
-    },
-    "TurnState": {
-      "additionalProperties": false,
-      "properties": {
-        "lands_played": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "number": {
-          "format": "uint64",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "round": {
-          "description": "The pass around the table this turn is in, from 1. A pass starts at the\nmatch's first player and keeps the original seating, players who left\nincluded. A table word, not a rules term: no rule may read it.",
-          "format": "uint64",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "schedule": {
-          "$ref": "#/$defs/PhaseSchedule"
-        },
-        "step": {
-          "$ref": "#/$defs/TurnStep"
-        }
-      },
-      "required": [
-        "number",
-        "round",
-        "step",
-        "lands_played",
-        "schedule"
       ],
       "type": "object"
     },
@@ -11604,6 +12146,13 @@
         "set": {
           "additionalProperties": false,
           "properties": {
+            "combat_forecast": {
+              "description": "CR 510: what the attack under way would do to each player attacked.\nThe host fills it; the engine leaves it empty.",
+              "items": {
+                "$ref": "#/$defs/CombatForecast"
+              },
+              "type": "array"
+            },
             "decision": {
               "anyOf": [
                 {
@@ -11806,7 +12355,7 @@
               "type": "array"
             },
             "turn": {
-              "$ref": "#/$defs/TurnState"
+              "$ref": "#/$defs/VisibleTurn"
             },
             "turn_owner": {
               "format": "uint8",
@@ -11868,7 +12417,7 @@
           "$ref": "#/$defs/VisibleTarget"
         },
         "source_name": {
-          "description": "CR 111.4: a token source's name, only when `oracle_id` names no\nprinted card; kept once the token has left. A face-down source has\nnone (CR 708.2).",
+          "description": "CR 111.4: a token source's name, only when no printed card names it:\n`oracle_id` is then empty, or the card that lent it the ability. Kept\nonce the token has left. A face-down source has none (CR 708.2).",
           "type": [
             "string",
             "null"
@@ -12777,6 +13326,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "Starts as `player`'s next turn begins and ends with it (CR 611.2a);\n`pending` until then.",
+          "properties": {
+            "duration": {
+              "const": "during_next_turn_of",
+              "type": "string"
+            },
+            "pending": {
+              "type": "boolean"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "duration",
+            "player",
+            "pending"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 611.2b: lasts while `condition` holds (formatted for display, or\n`None` for the fallback \"a condition holds\").",
           "properties": {
             "condition": {
@@ -12901,6 +13475,10 @@
             "$ref": "#/$defs/VisibleUnmet"
           },
           "type": "array"
+        },
+        "while_tapped": {
+          "description": "CR 611.2b: it lasts only as long as its source remains tapped.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -12946,6 +13524,20 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "source_name": {
+          "description": "CR 111.4: the name of a token source no printed card names; kept once\nthe token has left. A face-down source has none (CR 708.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_oracle_id": {
+          "description": "CR 113.7a, 113.10, 608.2h: the card the source was last known as, only\nwhen another card, `oracle_id`, lent it the ability that made the\neffect. Absent for a face-down source (CR 708.2) and a token that\ncopies no card.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -13352,6 +13944,10 @@
         "attack_ready": {
           "type": "boolean"
         },
+        "basic_land_types_set": {
+          "description": "CR 305.7: an effect sets this face-up land's basic land types now, so\nthose it has replace its printed ones. Absent while types are only added.",
+          "type": "boolean"
+        },
         "characteristics": {
           "anyOf": [
             {
@@ -13496,6 +14092,17 @@
             "null"
           ]
         },
+        "mana_text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield\npermanent whose text no one card this row names gives: a token\nwithout a copied card identity, a merged permanent, or a copy of one.\nProved text also has no trigger on tapping for mana, no mana ability\nthat reads power or toughness, takes no abilities or land types away,\nand never reads the colors spent on a spell. Keywords and grants are\nseparate."
+        },
         "marked_damage": {
           "$ref": "#/$defs/ExactQuantity"
         },
@@ -13535,6 +14142,10 @@
         },
         "plus_one_counters": {
           "$ref": "#/$defs/ExactQuantity"
+        },
+        "printed_abilities_lost": {
+          "description": "CR 613.1f, 305.7, 707.2: this face-up battlefield permanent has none of\nthe abilities of its copiable text now. What it has instead is in\n`keywords`, `protection_qualities` and `granted_abilities`.",
+          "type": "boolean"
         },
         "protection_qualities": {
           "description": "CR 702.16a: non-color protection abilities on face-up battlefield objects (display text).",
@@ -13935,6 +14546,24 @@
         "life": {
           "$ref": "#/$defs/ExactQuantity"
         },
+        "lost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayerLossReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 104.3: why this player lost. Absent while they are in the game, and\nfor a seat no one played."
+        },
+        "lost_to_oracle_id": {
+          "description": "CR 104.3e: the card whose effect made this player lose, where one names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "mana": {
           "additionalProperties": false,
           "description": "Unrestricted mana only; restricted units are in `restricted_mana`.",
@@ -14048,6 +14677,79 @@
         "short_label"
       ],
       "type": "object"
+    },
+    "VisibleScheduleChange": {
+      "description": "What a [`VisibleTableEvent::ScheduleChanged`] gave its player.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "CR 500.7.",
+          "properties": {
+            "count": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "extra_turns",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 500.8: in the order they come, in the current turn.",
+          "properties": {
+            "kind": {
+              "const": "extra_phases",
+              "type": "string"
+            },
+            "phases": {
+              "items": {
+                "$ref": "#/$defs/PhaseKind"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "phases"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.10.",
+          "properties": {
+            "during": {
+              "$ref": "#/$defs/SkipDuring"
+            },
+            "kind": {
+              "const": "skip",
+              "type": "string"
+            },
+            "times": {
+              "$ref": "#/$defs/SkipTimes"
+            },
+            "what": {
+              "$ref": "#/$defs/TurnPart"
+            }
+          },
+          "required": [
+            "kind",
+            "what",
+            "times",
+            "during"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "VisibleSetup": {
       "additionalProperties": false,
@@ -14488,7 +15190,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `departed`, `revealed`, `piles_separated`,\n`pile_chosen` and `turn_began` stand on their own: a `batch` says nothing\nabout them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
+          "description": "The cause of the results after it, until the next `batch` or the end of\nthis delivery's events; the same cause may repeat. `pushed`,\n`resolving`, `optional_answered`, `schedule_changed`, `departed`, `revealed`,\n`piles_separated`, `pile_chosen`, `kept_tapped`, `turn_began` and `skipped` stand on their own: a\n`batch` says nothing about them and they do not end it. Sent only before a result this seat\nsees, or when a continuous effect begins.",
           "properties": {
             "cause": {
               "$ref": "#/$defs/VisibleBatchCause"
@@ -14508,6 +15210,10 @@
           "additionalProperties": false,
           "description": "CR 500.1, 502.1: `player`'s turn `number` began, in `round` (the\nview's `turn.number` and `turn.round`). It comes before everything that happens in that turn. Like every\nevent it is absent from resume reads.",
           "properties": {
+            "extra": {
+              "description": "CR 500.7: an effect added this turn.",
+              "type": "boolean"
+            },
             "kind": {
               "const": "turn_began",
               "type": "string"
@@ -14536,6 +15242,68 @@
             "player",
             "number",
             "round"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 614.10: `player` skipped this turn or step. It comes before the turn\nor step the game went on to. `source` is the permanent that made them,\nnamed as in `damage_dealt`; an effect that had resolved has none.",
+          "properties": {
+            "kind": {
+              "const": "skipped",
+              "type": "string"
+            },
+            "oracle_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "what": {
+              "$ref": "#/$defs/TurnPart"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "what"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 500.7, 500.8, 614.10: a resolving effect gave `player` extra turns\nor phases, or something to skip. Whether an extra turn is itself\nskipped is decided only as it would begin (CR 614.10).",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/VisibleScheduleChange"
+            },
+            "kind": {
+              "const": "schedule_changed",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "change"
           ],
           "type": "object"
         },
@@ -14858,6 +15626,34 @@
             "kind",
             "objects",
             "tapped"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 502.3: permanents `player` chose not to untap in their untap step,\nin this seat's handle order. What a limit leaves tapped sends none.",
+          "properties": {
+            "kind": {
+              "const": "kept_tapped",
+              "type": "string"
+            },
+            "objects": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "objects"
           ],
           "type": "object"
         },
@@ -15246,6 +16042,10 @@
             },
             "previous": {
               "$ref": "#/$defs/ExactQuantity"
+            },
+            "set": {
+              "description": "CR 119.5, 701.12a: an effect set or exchanged the total, and\n`current` is what it set.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -15580,17 +16380,6 @@
           },
           "type": "array"
         },
-        "mana_text": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TokenManaText"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "CR 111.3, 605.4a, 613.1f: proved for a face-up battlefield token\nwithout a copied card identity. Such text also has no trigger on\ntapping for mana, no mana ability that reads power or toughness, takes\nno abilities or land types away, and never reads the colors spent on a\nspell. Keywords and grants are separate. Absence gives no proof."
-        },
         "name": {
           "type": "string"
         },
@@ -15777,6 +16566,70 @@
       "required": [
         "handle",
         "ability"
+      ],
+      "type": "object"
+    },
+    "VisibleTurn": {
+      "additionalProperties": false,
+      "description": "The current turn, and what follows it, as every player sees them.",
+      "properties": {
+        "coming": {
+          "description": "The turns that come next, as things stand now: the extra turns waiting,\nthen one pass around the table. Empty when the turns after this one\njust go around the table from its owner.",
+          "items": {
+            "$ref": "#/$defs/ComingTurn"
+          },
+          "type": "array"
+        },
+        "extra": {
+          "description": "CR 500.7: an effect added this turn.",
+          "type": "boolean"
+        },
+        "lands_played": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "number": {
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "round": {
+          "description": "The pass around the table this turn is in, from 1. A pass starts at the\nmatch's first player and keeps the original seating, players who left\nincluded. An extra turn is in the round of the turn it follows.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schedule": {
+          "$ref": "#/$defs/PhaseSchedule"
+        },
+        "skips": {
+          "description": "The one-time skips not used up yet. One for this turn only is not\namong them: `without` has what it skips.",
+          "items": {
+            "$ref": "#/$defs/Skip"
+          },
+          "type": "array"
+        },
+        "step": {
+          "$ref": "#/$defs/TurnStep"
+        },
+        "without": {
+          "description": "What this turn goes without as things stand now: skipped or to be\nskipped, and no other one of it began or would begin. In turn order.",
+          "items": {
+            "$ref": "#/$defs/TurnPart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "number",
+        "round",
+        "step",
+        "lands_played",
+        "schedule"
       ],
       "type": "object"
     },

@@ -27,7 +27,7 @@
 //     Doc tests always run with the Rust phases: only rustdoc knows which
 //     doctests exist.
 //   - `review-diff`, which reads the `mtg-server` binary the test build made
-//     and counts the base and head trees' guardrails fresh.
+//     and checks mechanic-named variants and KIR/SDK diffs against the merge base.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -83,7 +83,7 @@ const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-compiler", "mtg-core"],
   "mtg-witness": ["mtg-compiler", "mtg-contracts", "mtg-core", "mtg-observe", "mtg-sim"],
   "mtg-env": ["mtg-core", "mtg-sim", "mtg-observe", "mtg-contracts"],
-  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id"],
+  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id", "mtg-sim"],
 };
 const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
   ["packages/game-engine/crates/core/tests/", ["mtg-core-tests"]],
@@ -258,6 +258,15 @@ function writeRustGateCache(cacheDir: string, key: string): void {
 // map (the live guards, `format`) always runs.
 const scriptsOnly = ["scripts"];
 export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
+  // Run only when the diff touches the SDK, protocol schema, wire types or consuming packages.
+  "sdk-qualification-guard": [
+    "packages/game-server/sdk",
+    "packages/game-server/src/protocol.rs",
+    "packages/game-server/tools/presentation.schema.json",
+    "packages/game-engine/crates/view",
+    "packages/game",
+    "packages/multiverse",
+  ],
   "parser-typecheck": ["tsconfig.base.json", "packages/oracle-parser", "scripts", "package.json", "package-lock.json"],
   // A wire change can break the client's tsc (packages/game).
   "client-typecheck": ["packages/game-server/sdk/schema", "packages/game-server/sdk/scripts", "packages/game-server/sdk/src"],
@@ -266,12 +275,10 @@ export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
   "tooling-tests": ["scripts", "package.json", "package-lock.json", "rust-toolchain.toml", ".node-version", "packages/oracle-parser/package.json"],
   "storage-safety": scriptsOnly,
   "frozen-input-store": ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
-  "worktree-safety": scriptsOnly,
   "structure-tests": scriptsOnly,
   "cache-tests": scriptsOnly,
   "check-cached-tests": scriptsOnly,
   "deck-harness-tests": ["scripts", "packages/game-engine/tests/fixtures"],
-  "rework-sweep-tests": ["scripts", "packages/game-engine/crates", "packages/game-server/src", "packages/game-engine/tests/fixtures"],
   "review-diff-tests": scriptsOnly,
   "archive-cut-tests": ["scripts", "inputs.lock.json", "packages/game-engine/tests/fixtures"],
   "stage-deck-tests": scriptsOnly,
@@ -826,6 +833,7 @@ export async function runFastGate(
  */
 export async function runFastCheck(
   options: MeasurementOptions,
+  changed: readonly string[] | null = null,
 ): Promise<{ code: number; completed: string[]; failed: string | null }> {
   const completed: string[] = [];
   const env = options.env ?? process.env;
@@ -846,7 +854,8 @@ export async function runFastCheck(
 
     const phases = engineCheckPlans.check.phases.filter(p => p.label !== cachePreflight.label);
     const cargoPhases = phases.filter(p => p.command === "cargo");
-    const nonCargoPhases = phases.filter(p => p.command !== "cargo");
+    const nonCargoPhases = phases.filter(p =>
+      p.command !== "cargo" && (changed === null || !PHASE_AREAS[p.label] || changed.some(file => within(file, PHASE_AREAS[p.label]))));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
     const overlapped = { ...options, env, lockFd: undefined, concurrency: "overlapped:check" };
 

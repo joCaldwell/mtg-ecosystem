@@ -38,11 +38,14 @@ export interface BoardChoices {
   remembered: Readonly<Record<string, { answer: Remembered; shown: string }>>;
   /** The cards a permanent exiled, and what it showed when the engine asked. */
   exiledWith: Readonly<Record<string, NonNullable<TableObject["exiled_with"]>>>;
+  /** The permanents with no effect of theirs still going on, by what they showed
+   * (`effectAsked`) when the player said so. Never saved. */
+  noEffect: Readonly<Record<string, string>>;
   lands?: number;
   modes: Readonly<Record<number, Opponents[number]>>;
   deals: Readonly<Record<number, Deal>>;
 }
-export const NO_CHOICES: BoardChoices = { removed: new Set(), adventure: {}, remembered: {}, exiledWith: {}, modes: {}, deals: {} };
+export const NO_CHOICES: BoardChoices = { removed: new Set(), adventure: {}, remembered: {}, exiledWith: {}, noEffect: {}, modes: {}, deals: {} };
 
 /** Wastes (Scryfall oracle id): a basic land with no colour identity, so any
  * deck may hold it. */
@@ -154,6 +157,12 @@ export function exiledBy(f: Frame, choices: BoardChoices, id: string): string[] 
   return pick.cards.filter((card) => f.zones.exile.includes(card) && !leftOut(f, choices, card) &&
     !f.objects[card]!.face_down && !f.objects[card]!.on_adventure && !choices.adventure[card]);
 }
+/** What "No" to a running effect was said of: a card that shows the same may start
+ * one later, so it holds for that turn only. The newest permanent may leave and
+ * return with the same timestamp, and is not asked again that turn. */
+export const effectAsked = (f: Frame, id: string): string => JSON.stringify([f.turn, f.active, f.objects[id]!.timestamp ?? 0, shownBy(f, id)]);
+export const saidNoEffect = (f: Frame, { noEffect }: BoardChoices, id: string): boolean =>
+  noEffect[id] !== undefined && f.zones.battlefield.includes(id) && noEffect[id] === effectAsked(f, id);
 /** The tokens, and what cards copy, whose facts a board needs: any it does not name is a card. */
 export const tokenIds = ({ frame: f, cards }: Session): string[] =>
   [...new Set(f.zones.battlefield.flatMap((id) => pileCards(f, id)).flatMap((id) => {
@@ -211,7 +220,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
       unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(playedCard(cards, f.objects[card]!), "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}),
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],

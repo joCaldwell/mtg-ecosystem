@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::{Fixed, Lasting};
 
 impl RulesTxn {
     #[inline]
@@ -231,10 +232,29 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_add_phases(
         &mut self,
         task: Task,
-        during: Option<mtg_contracts::kir::AddedPhase>,
-        phases: &[mtg_contracts::kir::AddedPhase],
+        phases: &[mtg_contracts::kir::PhaseKind],
     ) -> Result<(), String> {
-        nested_add_phases(self, task, during, phases)
+        nested_add_phases(self, task, phases)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_add_turns(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        count: u32,
+    ) -> Result<(), String> {
+        nested_add_turns(self, task, player, count)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_add_skips(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        skip: turns::NewSkip,
+    ) -> Result<(), String> {
+        nested_add_skips(self, task, player, skip)
     }
 
     #[inline]
@@ -262,7 +282,7 @@ impl RulesTxn {
     /// CR 608.2h: a comparison bound that names a number ("less than this
     /// spell's mana value") is read once, as the step is performed.
     #[inline]
-    pub(in crate::engine::kir::control) fn measured_filter(
+    pub(in crate::engine) fn measured_filter(
         &self,
         task: &Task,
         filter: &Pred,
@@ -1263,8 +1283,14 @@ fn nested_continuous_kind(
     task: &Task,
     verb: &Verb,
 ) -> Result<Option<ResolvedEffectKind>, String> {
-    use mtg_contracts::kir::{Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily};
-    let Verb::Continuous { what, changes, .. } = verb else {
+    use mtg_contracts::kir::{
+        Change, ChangeOp, ChosenValue, ColorsValue, SubtypeFamily, SubtypesValue,
+    };
+    let Verb::Continuous(Lasting {
+        hold: Fixed { what, .. },
+        changes,
+    }) = verb
+    else {
         return Err("unexpected nested continuous effect".into());
     };
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
@@ -1300,7 +1326,7 @@ fn nested_continuous_kind(
             Change::Subtypes {
                 op: ChangeOp::Add,
                 family: SubtypeFamily::Creature,
-                subtypes,
+                subtypes: SubtypesValue::Listed { subtypes },
             } => Some(subtypes),
             _ => None,
         })
@@ -1360,6 +1386,26 @@ fn nested_continuous_kind(
                     colors: colors.clone(),
                 }
             }
+            // CR 608.2d, 608.2h: the type the enclosing choice named, saved
+            // as the effect begins.
+            Change::Subtypes {
+                op,
+                family,
+                subtypes: SubtypesValue::Chosen { var },
+            } => {
+                let subtype = match task.bindings.get(var) {
+                    Some(Binding::Value(value)) => value.subtype(),
+                    _ => None,
+                };
+                let subtype = subtype.ok_or("missing chosen subtype")?;
+                ResolvedChange::Types {
+                    types: Change::Subtypes {
+                        op: *op,
+                        family: *family,
+                        subtypes: SubtypesValue::list([subtype]),
+                    },
+                }
+            }
             // CR 608.2d, 105.4: the colour the enclosing choice named, saved
             // as its protection keyword.
             Change::ColorProtection {
@@ -1385,15 +1431,37 @@ fn nested_continuous_kind(
             },
             // CR 608.2h, 611.2c: save a settled count as the effect begins.
             Change::PowerToughness { power, toughness } if !change.fixed_amounts() => {
-                let (Resolved::Present(power), Resolved::Present(toughness)) = (
-                    txn.evaluated_amount(task, power)?,
-                    txn.evaluated_amount(task, toughness)?,
-                ) else {
+                let delta = |amount: &Amount| {
+                    if let Some(value) = amount.as_fixed() {
+                        return Ok(Some(value.clone()));
+                    }
+                    let (negated, count) = amount.sign_split();
+                    Ok::<_, String>(match txn.evaluated_amount(task, count)? {
+                        Resolved::Present(count) => Some(
+                            crate::engine::kir::exec::continuous::signed_delta(negated, count),
+                        ),
+                        Resolved::Absent(_) => None,
+                    })
+                };
+                let (Some(power), Some(toughness)) = (delta(power)?, delta(toughness)?) else {
                     return Ok(None);
                 };
                 ResolvedChange::PowerToughness {
                     deltas: vec![VisiblePtDelta { power, toughness }; targets.len()],
                 }
+            }
+            // CR 107.1b, 611.2d, 613.4b: a base stat keeps its sign.
+            Change::SetPowerToughness { power, toughness } => {
+                let mut stats = [None, None];
+                for (stat, amount) in stats.iter_mut().zip([power, toughness]) {
+                    let Some(amount) = amount else { continue };
+                    let Resolved::Present(value) = txn.evaluated_amount(task, amount)? else {
+                        return Ok(None);
+                    };
+                    *stat = Some(value);
+                }
+                let [power, toughness] = stats;
+                ResolvedChange::SetPowerToughness { power, toughness }
             }
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("nested continuous amount")?,
@@ -1415,7 +1483,11 @@ fn nested_continuous(
     let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
         return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
     };
-    let Verb::Continuous { until, .. } = verb else {
+    let Verb::Continuous(Lasting {
+        hold: Fixed { until, .. },
+        ..
+    }) = verb
+    else {
         return Err("unexpected nested continuous effect".into());
     };
     // CR 608.2c, 611.2c: the step's objects are the set the effect
@@ -1461,9 +1533,10 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
             replacement::installed(txn, &frame, Some(&task), rule)?,
             until,
         ),
-        Verb::InstallRule { rule, until } => {
-            (txn.installed_rule_kinds(&frame, Some(&task), rule)?, until)
-        }
+        Verb::InstallRule { rule, until } => (
+            txn.installed_rule_kinds(&frame, Some(&task), rule, until)?,
+            until,
+        ),
         _ => return Err("unexpected nested effect".into()),
     };
     if kinds.is_empty() {
@@ -1479,15 +1552,40 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     txn.complete_evaluated(&task, None, outcomes)
 }
 
-/// CR 500.8: "if you do, ... after this phase, there is an additional
-/// combat phase".
+/// CR 500.8: "if you do, ... after this phase" or "after this main phase,
+/// there is an additional combat phase".
 fn nested_add_phases(
     txn: &mut RulesTxn,
     task: Task,
-    during: Option<mtg_contracts::kir::AddedPhase>,
-    phases: &[mtg_contracts::kir::AddedPhase],
+    phases: &[mtg_contracts::kir::PhaseKind],
 ) -> Result<(), String> {
-    txn.add_phases(during, phases);
+    txn.add_phases(phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 500.7: "if you do, take an extra turn after this one".
+fn nested_add_turns(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    count: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_turns(&players, count)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 614.10: "if you do, you skip your next turn".
+fn nested_add_skips(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    skip: turns::NewSkip,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_skips(&players, skip)?;
+    }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 
@@ -1655,11 +1753,6 @@ fn evaluated_amount(
 ) -> Result<Resolved<Quantity>, String> {
     let frame = txn.kernel_root()?;
     let value = match amount {
-        Amount::Var {
-            of: Ref::CostResult {
-                role: StepRole::Amount,
-            },
-        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?)?,
         Amount::Count {
             set:
                 SetExpr::Result {
@@ -2103,6 +2196,8 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
+        // CR 701.12a: only a whole exchange can happen.
+        Evaluated::ExchangeControl { what } => exchanged_control(txn, task, what)?.is_some(),
         // CR 506.4: a permanent in combat can still leave it.
         Evaluated::ClearStatus {
             what,
@@ -2216,6 +2311,13 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if matches!(operands, Evaluated::GrantPlay { .. }) {
         return txn.grant_play(task, operands, block);
     }
+    if let Evaluated::ExchangeControl { what } = operands {
+        // A lone instruction is performed without its task running.
+        txn.install_kernel(task.clone());
+        let outcome =
+            super::super::super::exec::exchange_control::exchange_control(txn, &task, what, block)?;
+        return txn.complete_evaluated(&task, None, [outcome]);
+    }
     if let Evaluated::TapStatus { what, tap } = operands {
         let objects = match txn.evaluated_objects(&task, what)? {
             Resolved::Present(objects) => objects,
@@ -2280,7 +2382,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         if changes.is_empty() {
             return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
         }
-        return commit_life_changes(txn, &task, changes, result, block);
+        return commit_life_changes(txn, &task, signature.verb, changes, result, block);
     }
     let amount = match operands.amount() {
         Some(amount) => txn.evaluated_amount(&task, amount)?,
@@ -2312,7 +2414,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         if changes.is_empty() {
             return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
         }
-        return commit_life_changes(txn, &task, changes, result, block);
+        return commit_life_changes(txn, &task, signature.verb, changes, result, block);
     }
     if amount == Quantity::zero() || players.is_empty() {
         return txn.complete_evaluated(&task, Some(result), [empty_outcome]);
@@ -2411,6 +2513,7 @@ fn life_changes(
 fn commit_life_changes(
     txn: &mut RulesTxn,
     task: &Task,
+    verb: EvaluatedVerb,
     proposed: Vec<ProposedEvent>,
     result: StepResult,
     block: u32,
@@ -2424,7 +2527,11 @@ fn commit_life_changes(
         },
     };
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let batch = txn.commit_batch(cause, group)?;
+    let batch = if verb == EvaluatedVerb::SetLife {
+        publish::table_events::commit_set_life(txn, cause, group)?
+    } else {
+        txn.commit_batch(cause, group)?
+    };
     let mut result = result;
     let mut outcomes = Vec::new();
     for event in batch.occurrences {

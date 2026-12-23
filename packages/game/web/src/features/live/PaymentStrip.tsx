@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { decodeHandles, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
+import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
 import { anyManaText, costText, hybridToken, partSymbol, type CostPart, type PayShape } from '../../decisions/payment.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import type { LivePayment } from './use-live-payment.ts';
@@ -84,6 +84,8 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   // A chosen alternative cost (evoke) is the route itself.
   const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
   const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
+  // The last reasons in words alone run on into the arrow, as one text.
+  const words = reasons.findLastIndex((text) => text.includes('{')) + 1;
   const showPrinted = symbols.length > 0 && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
   const parts: { part: CostPart; at: number; symbol: string }[] = [...left.generic === '0' && left.colored.length ? [] : [{ part: 'generic' as const, at: 0, symbol: left.generic }],
     ...left.colored.map((color, i) => ({ part: { color }, at: left.colored.slice(0, i).filter((c) => c === color).length, symbol: color }))];
@@ -95,8 +97,8 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   return <>
     <span className={styles.cost} ref={lit.root} role="group" aria-label={description}>
       {showPrinted && symbols.map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />)}
-      {reasons.map((text, i) => <PlayManaText key={i} text={text} />)}
-      {(showPrinted || reasons.length > 0) && '→'}
+      {reasons.slice(0, words).map((text, i) => <PlayManaText key={i} text={text} />)}
+      {(showPrinted || reasons.length > 0) && <span>{reasons.slice(words).join('')}<PlayArrow /></span>}
       {/* The whole cost keeps its room, so nothing beside it moves as it is paid. */}
       <span className={styles.owed} style={{ '--symbols': colored + (generic > 0n || !colored ? 1 : 0) } as CSSProperties}>
         {shown.map(({ part, at, symbol }) => {

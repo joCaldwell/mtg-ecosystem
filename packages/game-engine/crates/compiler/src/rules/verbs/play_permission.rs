@@ -252,7 +252,7 @@ fn from_graveyard(
 
 /// CR 514.2, 611.2a-b: the permission's end.
 fn until(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     duration: &ast::EffectGrantPlayPermissionDuration,
 ) -> Result<kir::Until, Failure> {
     use ast::EffectGrantPlayPermissionDuration as D;

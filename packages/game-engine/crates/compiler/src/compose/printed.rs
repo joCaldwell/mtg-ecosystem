@@ -410,6 +410,27 @@ fn own_turn_cast_limit(ability: &ast::Ability) -> Option<&'static str> {
     }
 }
 
+/// CR 611.2b: the "for as long as" of a change to characteristics.
+fn change_bound(step: &ast::Effect) -> Option<&ast::DurationAsLongAs> {
+    let duration = match step {
+        ast::Effect::Pump(x) => &x.duration,
+        ast::Effect::SetPt(x) => &x.duration,
+        ast::Effect::GainAbilities(x) => &x.duration,
+        _ => return None,
+    };
+    match duration.as_deref() {
+        Some(ast::Duration::AsLongAs(bound)) => Some(bound),
+        _ => None,
+    }
+}
+
+/// The path of the step printed right before the one at `path`.
+fn previous_step(path: &str) -> Option<String> {
+    let (steps, index) = path.rsplit_once('/')?;
+    let before = index.parse::<usize>().ok()?.checked_sub(1)?;
+    Some(format!("{steps}/{before}"))
+}
+
 struct Carriers {
     clauses: Vec<(String, PrintedClause)>,
     /// CR 113.10a: the outermost quoted abilities. Each is printed between
@@ -464,6 +485,17 @@ impl Carriers {
             {
                 clauses.push((format!("{path}/rule/minimum"), PrintedClause::Unless));
             }
+            // CR 611.2a: a resolving "can't ... during that player's next
+            // turn" prints how long it lasts, not a condition.
+            if let ast::AbilityNode::Effect(ast::Effect::Prohibit(x)) = node
+                && let Some(ast::ProhibitionWindow::NextTurn(_)) =
+                    prohibition_window(&x.prohibition)
+            {
+                let window = format!("{path}/prohibition/when");
+                clauses.retain(|(at, clause)| {
+                    at != &window || !matches!(clause, PrintedClause::Condition)
+                });
+            }
             // CR 603.2d: "If [event] causes a triggered ability ... to
             // trigger" prints its cause as the static's "if".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::AdditionalTriggers(x)) = node
@@ -483,7 +515,9 @@ impl Carriers {
             // CR 502.3: "doesn't untap during [its controller's] untap step"
             // prints the step the rule changes as its "during".
             if let ast::AbilityNode::StaticEffect(
-                ast::StaticEffect::UntapStepSuppression(_) | ast::StaticEffect::UntapDuringStep(_),
+                ast::StaticEffect::UntapStepSuppression(_)
+                | ast::StaticEffect::UntapDuringStep(_)
+                | ast::StaticEffect::OptionalUntap(_),
             ) = node
             {
                 clauses.push((format!("{path}/step"), PrintedClause::Condition));
@@ -492,6 +526,10 @@ impl Carriers {
             // steps" prints the step it limits as its "during".
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepLimit(_)) = node {
                 clauses.push((format!("{path}/who"), PrintedClause::Condition));
+            }
+            // CR 502.3: "you may choose not to untap" prints that choice.
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::OptionalUntap(_)) = node {
+                clauses.push((format!("{path}/who"), PrintedClause::May));
             }
             // CR 118.9, 601.2b: "you may [cost] rather than pay this spell's
             // mana cost" prints the caster's choice of the alternative cost.
@@ -676,6 +714,18 @@ impl Carriers {
                     {
                         unbounded.insert(format!("{path}/count"));
                     }
+                }
+                // "gets +2/+2 and has fear for as long as [...]" prints one
+                // bound; the parser repeats it on each of the changes.
+                ast::AbilityNode::Effect(effect)
+                    if change_bound(effect).is_some()
+                        && previous_step(path).and_then(|at| change_bound(paths.effect(&at)?))
+                            == change_bound(effect) =>
+                {
+                    let repeated = format!("{path}/duration");
+                    clauses.retain(|(at, clause)| {
+                        !matches!(clause, PrintedClause::Duration) || !contains_path(&repeated, at)
+                    });
                 }
                 ast::AbilityNode::Effect(effect) if conditional_mana_rider(effect) => {
                     // CR 106.6: the rider's if belongs to the spend.

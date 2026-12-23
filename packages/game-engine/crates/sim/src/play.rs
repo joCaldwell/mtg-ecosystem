@@ -541,9 +541,9 @@ impl VerifiedMatch {
     /// `losses` lists every seat that left: first each typed loss in commit
     /// order, as `{seat, reason, turn}` with a `PlayerLossReason` name, then
     /// each concession in journal order, as `{seat, reason: "conceded"}`.
-    /// A concession is a loss (CR 104.3a) and the one reason outside
-    /// `PlayerLossReason`. It has no turn: the journal places it by rule
-    /// boundary, not by turn.
+    /// A concession is a loss (CR 104.3a) no loss event carries, named as
+    /// `PlayerLossReason::Conceded`. It has no turn: the journal places it by
+    /// rule boundary, not by turn.
     pub fn report(&self, state_sha256: &str) -> serde_json::Value {
         let typed = self
             .losses
@@ -647,8 +647,8 @@ fn timed_losses(game: &Game) -> Vec<((PlayerId, mtg_core::PlayerLossReason), u64
     let mut timed = Vec::new();
     for batch in game.trace().batches() {
         for row in &batch.occurrences {
-            if let mtg_core::ProposedEvent::TurnTransition { next, .. } = &row.proposed {
-                turn = next.number;
+            if let mtg_core::ProposedEvent::TurnTransition { advance } = &row.proposed {
+                turn = advance.next.number;
             }
         }
         timed.extend(batch.player_losses().map(|loss| (loss, turn)));

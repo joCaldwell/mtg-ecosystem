@@ -2,7 +2,7 @@ import {
   Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
   type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
-import { TableKeys } from './TableBar.tsx';
+import { TableBarButton, TableBarIcon, TableKeys } from './TableBar.tsx';
 import styles from './TableBar.module.css';
 
 /** One row of a table menu: a command, a toggle, a switch, a one-of-a-set
@@ -15,10 +15,17 @@ export type TableMenuItem =
     /** A small image before the label. */
     media?: ReactNode;
     /** A quiet second line under the label. */
-    sub?: ReactNode; onSelect: () => void }
+    sub?: ReactNode;
+    /** Keep the menu open when changing its contents. */
+    stays?: boolean | undefined; onSelect: () => void }
+  | { kind: 'disclosure'; id: string; label: string; items: readonly TableMenuItem[] }
   | { kind: 'check'; id: string; label: ReactNode; checked: boolean; onToggle: () => void }
   /** An on/off setting drawn as a switch at the row's end. */
-  | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; sub?: ReactNode; onToggle: () => void }
+  | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; sub?: ReactNode; stays?: boolean; onToggle: () => void }
+  /** Independent settings sharing a row label. */
+  | { kind: 'switches'; id: string; label: ReactNode; options: readonly {
+    name: string; title?: string | undefined; checked: boolean; onToggle: () => void;
+  }[] }
   /** A row that only says something, such as what a menu acts on. */
   | { kind: 'text'; id: string; label: ReactNode; media?: ReactNode; sub?: ReactNode }
   /** A menu's closing command, drawn as a button at the end. */
@@ -71,7 +78,7 @@ export function useTableMenu() {
       // Already open from a pointer: focus moves in now, as no open follows.
       if (open) {
         const items = enabledItems(list.current);
-        (e.key === 'ArrowUp' ? items.at(-1) : items[0])?.focus({ preventScroll: true });
+        (e.key === 'ArrowUp' ? items.at(-1) : items[0])?.focus();
         return;
       }
       enter.current = e.key === 'ArrowUp' ? 'last' : 'first';
@@ -95,7 +102,48 @@ export function useTableMenu() {
     anchor: at ? pointAnchor : anchor,
     ...(at ? { align: 'start' as const, restore: () => opener.current, manual: true } : {}),
   };
-  return { open, setOpen, anchor, trigger, openAt, point, menu };
+  return { open, setOpen, anchor, trigger, openAt, point, menu, atPoint: !!at };
+}
+
+/** Both tables use one gear. A right-click on empty felt goes straight to the game commands. */
+export function TableSettingsMenu({ control, menuAt, table, gameplay, shortcuts, game, context = [...shortcuts, ...game] }: {
+  control: ReturnType<typeof useTableMenu>;
+  menuAt?: RefObject<((x: number, y: number) => void) | null> | undefined;
+  table: readonly TableMenuItem[];
+  gameplay: readonly TableMenuItem[];
+  shortcuts: readonly TableMenuItem[];
+  game: readonly TableMenuItem[];
+  context?: readonly TableMenuItem[];
+}) {
+  const { openAt, atPoint, trigger, point, menu, anchor } = control;
+  useEffect(() => {
+    if (!menuAt) return;
+    menuAt.current = (x, y) => {
+      const active = anchor?.ownerDocument.activeElement;
+      openAt(x, y, active instanceof HTMLElement ? active : null);
+    };
+    return () => { menuAt.current = null; };
+  }, [menuAt, openAt, anchor]);
+  const groups = { Table: table, Gameplay: gameplay, Shortcuts: shortcuts, 'This game': game };
+  const items = Object.entries(groups).flatMap(([label, rows]): TableMenuItem[] =>
+    rows.length ? [{ kind: 'heading', id: label.replace(' ', '-'), label }, ...rows] : []);
+  return <>
+    <TableBarButton icon="gear" label="Settings" {...trigger} />
+    {point}
+    <TableMenu label={atPoint ? 'Game' : 'Settings'} {...menu} variant={atPoint ? undefined : 'settings'}
+      items={atPoint ? context : items} />
+  </>;
+}
+
+/** Keep occasional actions in the same keyboard order, resetting on dismissal. */
+function Disclosure({ label, children, ...props }: React.ComponentPropsWithoutRef<'button'> & { label: string }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button {...props} role="menuitem" className={styles.menuItem} aria-expanded={open} onClick={() => setOpen(!open)}>
+      {label}<TableBarIcon name="down" className={styles.disclosure} />
+    </button>
+    {open && <div role="group" aria-label={label} className={styles.disclosed}>{children}</div>}
+  </>;
 }
 
 /** A menu in the top layer by its anchor (native focusgroup, or one legacy
@@ -114,7 +162,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   /** The item list, shared with the trigger so arrows reach an open menu. */
   list?: RefObject<HTMLDivElement | null> | undefined;
   onClose: () => void;
-  align?: 'start' | 'end' | undefined;
+  align?: 'start' | 'end' | 'center' | undefined;
   placement?: 'below' | 'above' | undefined;
   variant?: 'settings' | undefined;
   /** A short menu of a few choices, with no room for a row label. */
@@ -122,7 +170,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   className?: string | undefined;
   /** A line of plain text above the items, such as why a save failed. */
   note?: ReactNode;
-  /** Where focus returns on close; the anchor by default. */
+  /** Where focus returns after a keyboard open; where it was by default. */
   restore?: (() => HTMLElement | null) | undefined;
   /** Dismiss by hand, not natively: a menu a right-click opens would close
    * on that button's release (Firefox), as the press began outside it. */
@@ -133,24 +181,30 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   const id = useId();
   const native = nativeFocusGroup();
   const enabled = () => enabledItems(list.current);
+  /** Where a keyboard open came from; null after a pointer's. */
+  const origin = useRef<Element | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    const to = enter.current;
+    const to = enter.current, page = list.current?.ownerDocument;
     enter.current = null;
+    origin.current = to && page && page.activeElement !== page.body ? page.activeElement : null;
     // A first row of choices is entered at the current one, so a second Space
     // changes nothing.
     const [first] = enabled(), current = first?.role === 'menuitemradio' ? first.parentElement?.querySelector<HTMLElement>('[aria-checked="true"]') : null;
-    if (to) (to === 'last' ? enabled().at(-1) : current ?? first)?.focus({ preventScroll: true });
+    if (to) (to === 'last' ? enabled().at(-1) : current ?? first)?.focus();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** A command from a menu off the table returns focus to the table, so a
-   * table key (Space) never presses the menu's button again. */
+  /** Focus returns to where a keyboard open came from. A pointer's menu
+   * leaves none behind, and a command from a menu off the table returns it
+   * to the table, so Space never presses the menu's button again. */
   function finish(reason?: 'outside' | 'escape' | 'command') {
     onClose();
     if (reason === 'outside') return;
     const table = reason === 'command' && anchor && !anchor.closest('[data-play-table]') ? tableNear(anchor) : null;
-    (table ?? restore?.() ?? anchor)?.focus({ preventScroll: true });
+    const back = table ?? (origin.current && (restore?.() ?? origin.current)) as HTMLElement | null;
+    if (back) back.focus({ preventScroll: true });
+    else (anchor?.ownerDocument.activeElement as HTMLElement | null)?.blur();
   }
 
   /** A command whose one key cap is a letter or digit takes that key. */
@@ -174,7 +228,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
       if (e.target !== anchor && e.target !== page.body || e.defaultPrevented || e.isComposing || keyedRef.current(e)) return;
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();
-      enabledItems(list.current).at(e.key === 'ArrowUp' ? -1 : 0)?.focus({ preventScroll: true });
+      enabledItems(list.current).at(e.key === 'ArrowUp' ? -1 : 0)?.focus();
     };
     page.addEventListener('keydown', down);
     return () => page.removeEventListener('keydown', down);
@@ -225,9 +279,11 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
     return <Fragment key={item.id}>
           {item.kind === 'separator' ? <hr className={styles.menuRule} />
             : item.kind === 'heading' ? null
-            : item.kind === 'action' ? (
+            : item.kind === 'disclosure' ? (
+              <Disclosure {...itemProps()} label={item.label}>{item.items.map(row)}</Disclosure>
+            ) : item.kind === 'action' ? (
               <button {...itemProps(item.disabled)} role="menuitem" className={styles.menuItem}
-                data-tall={item.sub != null || undefined} onClick={() => { finish('command'); item.onSelect(); }}>
+                data-tall={item.sub != null || undefined} onClick={() => { if (!item.stays) finish('command'); item.onSelect(); }}>
                 {item.media != null && <span className={styles.media}>{item.media}</span>}
                 {lines(item.label, item.sub)}
                 {item.detail != null && <span className={styles.detail} data-tone={item.detailTone}>{item.detail}</span>}
@@ -252,9 +308,19 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
               <button {...itemProps()} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem} {...toggle(item.onToggle)}>
                 <span className={styles.slot} />{item.label}
               </button>
+            ) : item.kind === 'switches' ? (
+              <div className={styles.switchRow}>
+                {item.label}
+                {item.options.map(option => (
+                  <button key={option.name} {...itemProps()} role="menuitemcheckbox" aria-label={option.name}
+                    aria-checked={option.checked} title={option.title} className={styles.menuItem} onClick={option.onToggle}>
+                    <span className={styles.switch} />
+                  </button>
+                ))}
+              </div>
             ) : item.kind === 'switch' ? (
               <button {...itemProps(item.disabled)} role="menuitemcheckbox" aria-checked={item.checked} className={styles.menuItem}
-                data-tall={item.sub != null || undefined} {...toggle(item.onToggle)}>
+                data-tall={item.sub != null || undefined} {...(item.stays ? { onClick: item.onToggle } : toggle(item.onToggle))}>
                 {lines(item.label, item.sub)}<span className={styles.switch} />
               </button>
             ) : (
@@ -304,14 +370,14 @@ function escapeLayersOf(doc: object): (() => void)[] {
  * preferred side if it fits, else the opposite side if that fits or has
  * more room, clamped inside the viewport. */
 function placeNear(anchor: DOMRect, size: { width: number; height: number }, view: { width: number; height: number },
-  prefer: 'below' | 'above', align: 'start' | 'end'): { left: number; top: number } {
+  prefer: 'below' | 'above', align: 'start' | 'end' | 'center'): { left: number; top: number } {
   const gap = 4, margin = 8;
   const below = view.height - margin - (anchor.bottom + gap), above = anchor.top - gap - margin;
   const side = prefer === 'below'
     ? below < size.height && (above >= size.height || above > below) ? 'above' : 'below'
     : above < size.height && (below >= size.height || below > above) ? 'below' : 'above';
   const top = side === 'below' ? anchor.bottom + gap : anchor.top - gap - size.height;
-  const left = align === 'end' ? anchor.right - size.width : anchor.left;
+  const left = align === 'end' ? anchor.right - size.width : align === 'center' ? anchor.left + (anchor.width - size.width) / 2 : anchor.left;
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
   return { left: clamp(left, margin, view.width - size.width - margin), top: clamp(top, margin, view.height - size.height - margin) };
 }
@@ -325,7 +391,7 @@ function MenuPopover({ anchor, open, onClose, placement, align, manual, variant,
   open: boolean;
   onClose: (reason?: 'outside' | 'escape') => void;
   placement: 'below' | 'above';
-  align: 'start' | 'end';
+  align: 'start' | 'end' | 'center';
   manual?: boolean | undefined;
   variant?: 'settings' | undefined;
   narrow?: boolean | undefined;

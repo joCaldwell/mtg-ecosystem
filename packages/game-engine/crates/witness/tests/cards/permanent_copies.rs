@@ -165,6 +165,24 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
         assert!(!c.legendary && c.has_type(CardKind::Artifact) == art);
     }
 
+    // CR 113.7a, 603.10a: a copy's death trigger names the card whose values
+    // had it, once the copier is gone.
+    let mut g = setup(
+        &[
+            PHYREXIAN_METAMORPH,
+            record!("d1a60f44-7696-49ee-91fb-cab5b3102962"), // Wurmcoil Engine
+        ],
+        "any; 0B Wurmcoil Engine; 0H Phyrexian Metamorph; 0H Murder; 0B Island*3; 0B Swamp*3; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "cast 1; hyb life; pay 3..=5; choice; pickc 0; settle; play 2 t=1 pay=6..=8 prio; pass 4; req; \
+         chk zone 1=G0; chk stack=1; recover",
+    );
+    let row = g.observe_seat(1).view.stack.pop().unwrap();
+    let wurmcoil = &g.state.rules.cards[&CardId(0)].oracle_id;
+    assert_eq!(row.triggered.unwrap().oracle_id.as_ref(), Some(wurmcoil));
+
     // CR 704.5j, 707.2: a permanent that entered as a copy is as legendary as what it copied.
     let mut g = setup(
         &[CLONE],

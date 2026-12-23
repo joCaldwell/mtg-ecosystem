@@ -239,6 +239,7 @@ fn recover_journal(
     from_concessions: usize,
     quantum: u64,
 ) {
+    game.replay_in_room(case.inputs.room).unwrap();
     let mut concessions = case.inputs.concessions[from_concessions..]
         .iter()
         .peekable();

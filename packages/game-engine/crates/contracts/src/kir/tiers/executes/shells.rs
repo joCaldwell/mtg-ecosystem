@@ -436,7 +436,7 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
             .get(static_ability as usize)
             .map(|s| &s.effect)
         {
-            Some(StaticEffect::Continuous { changes, .. }) => grant(changes, change),
+            Some(StaticEffect::Continuous(kir::Lasting { changes, .. })) => grant(changes, change),
             Some(StaticEffect::EnterAsCopy { exceptions, .. }) => matches!(
                 exceptions.get(change as usize),
                 Some(kir::CopyException::Ability { .. })
@@ -444,7 +444,7 @@ fn clause_in_range(d: &Definition, labels: &crate::SourceLabels, at: crate::Clau
             _ => false,
         },
         crate::ClauseAt::Step { step, change } => match d.grant_steps().get(step as usize) {
-            Some((_, Verb::Continuous { changes, .. })) => grant(changes, change),
+            Some((_, Verb::Continuous(kir::Lasting { changes, .. }))) => grant(changes, change),
             // CR 114.2: an emblem's one quote.
             Some((_, Verb::CreateEmblem { .. })) => change == 0,
             _ => false,
@@ -476,8 +476,7 @@ pub(super) fn check_opening_hand(d: &Definition) -> Result<(), String> {
                 node: kir::Node::Delayed {
                     event: kir::DelayedEvent {
                         pattern: kir::EventPattern::StepBegins { .. },
-                        next_turn_only: false,
-                        this_turn: false,
+                        turn: None,
                     },
                     capture_from: None,
                     capture_event_object: None,
@@ -579,7 +578,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
     if d.static_abilities.iter().any(|a| {
         matches!(
             &a.effect,
-            kir::StaticEffect::Continuous { affects: kir::Scope::Source, changes, condition: None }
+            kir::StaticEffect::Continuous(kir::Lasting { hold: kir::Open { scope: kir::Scope::Source, condition: None }, changes })
                 if changes.iter().any(|change| matches!(change,
                     kir::Change::PowerToughness { toughness, .. }
                     if toughness.as_fixed().is_none_or(|v| *v > Quantity::zero())))

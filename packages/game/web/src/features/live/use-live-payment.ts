@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MANA_NAMES, PLAY_MANA, type PlayCard, type PlayManaChoice, type PlayManaColor, type PlayManaPool, type PlayReserveMana } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, mergeReserve, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, productions, reservePicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type ReservePick } from '../../decisions/payment.ts';
+import { adviceAt, announce, autoPayState, costParts, costText, finishAnswer, hybridPick, hybridToken, loadAdvice, mergeReserve, optionCostText, paidRows, partSymbol, paymentAnchor, anchorKey, paymentSources, planEffects, productions, reservePicks, samePart, stagedKey, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type CostPart, type PaidRow, type Pilot, type PlannedMana, type Production, type ReservePick } from '../../decisions/payment.ts';
 import type { TableOption, TablePick } from '../../decisions/table-choice.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -15,6 +15,8 @@ const isProduction = (pick: HandPick): pick is Production => 'plan' in pick;
 const isReserve = (pick: HandPick): pick is ReservePick => 'color' in pick;
 /** A source's production, or reserve mana meant for that source. */
 const isFor = (pick: HandPick, id: string) => isProduction(pick) ? pick.plan.source === id : isReserve(pick) && pick.pays.use === 'source' && pick.pays.source === id;
+/** The note a question leaves when it ends a run mid-payment. */
+const PAUSED = 'Payment paused';
 /** The cost symbol the player chose to pay next: its part, and which of that color's symbols. */
 export interface NextSymbol { readonly part: CostPart; readonly at: number }
 /** What the player has done to one decision's payment. */
@@ -63,7 +65,7 @@ export function useLivePayment({
   view, asked, draft, request, explanation, current, inFlight, identity, requestKey,
   pick, browse, cardAt, advise, pilot, autopilot, respond, onTake,
 }: LivePaymentInput) {
-  const { exchange, hostStops, hostKey, hostSent, topEntry } = autopilot;
+  const { exchange, settleStops, hostSent, waiting, topEntry } = autopilot;
   const sources = useMemo(() => asked ? paymentSources(asked) : null, [asked]);
   const production = explanation?.production;
   // Attack and block costs anchor to their declaration (COR-120), so they auto-pay too.
@@ -96,7 +98,7 @@ export function useLivePayment({
   useSyncHostStops(pilot, autopilot, !!running);
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ key: anchorKey(from.anchor), resolving: from.resolving, text }); };
   useEffect(() => {
-    if (run && runState === 'stopped') stopRun(run, 'Payment paused');
+    if (run && runState === 'stopped') stopRun(run, PAUSED);
     else if (run && runState === 'done') { setRun(null); setResume(null); }
   });
   const shape = asked?.shape.shape === 'pay' ? asked.shape : null;
@@ -202,7 +204,7 @@ export function useLivePayment({
   const spared = (id: string) => (sources?.find(s => s.handle === id)?.creature ?? tapPayers.get(id)?.creature) === 'other';
   const advisedTaps = useFill ? (staging?.taps ?? []).flatMap(p => objectAt(p.candidate) ?? []) : [];
   const creatures = [...new Set([...plan.map(p => p.plan.source), ...tapReserved.keys(), ...advisedTaps])].filter(spared);
-  const payLabel = ['Pay', [...plan.map(p => p.effect), creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
+  const payLabel = ['Pay', [...planEffects(plan), creatures.length > 0 && `taps ${creatures.length === 1 ? 'a creature' : `${creatures.length} creatures`}`]
     .filter(Boolean).join(', ')].filter(Boolean).join(' · ');
   // Auto is offered only when it would settle the whole cost.
   const finishes = !!(staging?.projected ?? staging?.paid)?.covered || !!adviceRead?.uncounted;
@@ -288,13 +290,14 @@ export function useLivePayment({
     if (!pilot || revision === null || !ready) return;
     setNote(null);
     setRun(next);
-    hostSent.current = hostKey;
-    void exchange({ stops: hostStops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan], taps: next.taps, ...(next.reserve && { reserve: next.reserve }) }) } }).then(
+    const stops = settleStops();
+    hostSent.current = JSON.stringify(stops);
+    void exchange({ stops, pay: { revision, token: next.token, ...(explicit && { plan: [...next.plan], taps: next.taps, ...(next.reserve && { reserve: next.reserve }) }) } }).then(
       (result) => { if (!result) stopRun(next, 'Host unavailable'); else if (!result.paying) stopRun(next, pressed ? 'Payment stopped' : 'Pay by hand'); });
   };
   const attempted = useRef('');
   useEffect(() => {
-    if (equivalent && !run && ready && asked && attempted.current !== identity) {
+    if (equivalent && !run && ready && !waiting && asked && attempted.current !== identity) {
       attempted.current = identity;
       runPlan({ anchor: payAnchor!, resolving: payResolving, token: asked.token, plan: [], taps: [] }, false);
     }
@@ -528,7 +531,9 @@ export function useLivePayment({
     status: !paid ? 'checking' : told ? told.covered ? 'paid' : null : paid.covered ? 'covered by advice' : null, byHand: !!edited?.picks && !running };
   // Core judges no plan with a pick it can't spend that way; Undo takes the pick back.
   const refused = !!readNow && readNow !== 'failed' && !staging && handed && !!edited?.picks?.length;
-  const attention = refused ? "That mana can't pay for this" : note && note.key === payKey && note.resolving === payResolving ? note.text : null;
+  // What is picked or paid already covers the cost: nothing is paused, and Pay is ready.
+  const resumed = note?.text === PAUSED && !!(told ?? staging?.paid)?.covered;
+  const attention = refused ? "That mana can't pay for this" : note && !resumed && note.key === payKey && note.resolving === payResolving ? note.text : null;
   // Core has no plan of its own, which doesn't say the player has none.
   const unplanned = handed && !!produce && !run && !insufficient && !attention && !picks.length && !produce.tapped.length
     && !!readNow && readNow !== 'failed' && readNow.advice.kind === 'none' && !paid?.covered;

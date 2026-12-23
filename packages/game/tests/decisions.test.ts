@@ -74,6 +74,11 @@ test('decision surface labels replacements, sources, stack items, modes, costs, 
   assert.deepEqual([0, 1].map((i) => candidateOption(replacement, labels, { ...words, candidates: [twin(1), twin(2)] }, i).detail), ['Defending player: Seat 2 · Trigger', 'Defending player: Seat 3 · Trigger']);
   // What a trigger saw starts its line with a capital.
   assert.equal(candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: [{ kind: 'object' as const, label: 'It', object: 'copy-a', saw: 'saw {} enter' }] }] } as never, 0).detail, 'Saw Same label enter: Trigger');
+  const died = ['gone', 'copy-a'].map((object, i) => ({ kind: 'object' as const, label: 'Died', object, saw: 'saw {} die', role: ['died', 'zone_change_successor'][i] }));
+  const diedWas = (...was: (object | null)[]) => candidateOption(replacement, labels, { ...words, candidates: [{ ...twin(1), event_reads: died.map((read, i) => ({ ...read, was: was[i] })) }] } as never, 0).detail;
+  // CR 608.2h: a creature that left goes by its last name and size, once, though the card it became is named or left too.
+  const bear = (size: string) => ({ name: 'Bear', power: size, toughness: size });
+  assert.deepEqual([diedWas(), diedWas(bear('2')), diedWas(bear('5'), { name: 'Card' }), diedWas(null, { name: 'Card' })], ['Saw Same label die: Trigger', 'Saw Bear (2/2) die: Trigger', 'Saw Bear (5/5) die: Trigger', 'Saw Card die: Trigger']);
 
   // Number source + stack candidate labeling
   const num: DecisionRequest = { ...base, reason: { reason: 'announce_x' }, candidates: [], shape: { shape: 'number', min: '0', max: null } };
@@ -183,12 +188,12 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
   assert.deepEqual(completeValues(restricted, [['C', '1'], ['restricted:0', '1']]), { answer: 'pay', pay: { step: 'spend_restricted', unrestricted: { C: '1' }, restricted: [{ bucket: 0, amount: '1' }] } });
 });
 
-test('colours and seats read by name', () => {
-  const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }],
-    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
-  const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }] });
+test('colours, basic land types and seats read by name', () => {
+  const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }, { candidate: 'basic_land_type', kind: 'island' }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] } };
+  const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }, { text: 'Island' }] });
   assert.ok(surface.status === 'supported' && surface.control.kind === 'choice');
-  assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null]]);
+  assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null], ['Island', 'U']]);
 });
 
 test('an untap choice stops advertising untapped cards unless nothing is tapped', () => {

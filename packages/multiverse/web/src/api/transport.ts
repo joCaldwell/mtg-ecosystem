@@ -1,3 +1,5 @@
+import { guestMode } from "./guest-mode.ts";
+
 let dispatch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
 /** The lazy live-game route installs its scheduler into the shared transport. */
@@ -30,6 +32,13 @@ export class ApiError extends Error {
   shown = false;
   constructor(status: number, error: string) { super(error); this.status = status; this.error = error; }
 }
+/** A failure of the shared service rules run in this browser (they carry the
+ * server's status), or of its storage, as the API would report it. */
+export function localError(error: unknown, storage: string): ApiError {
+  if (error instanceof ApiError) return error;
+  const status = (error as { status?: unknown } | null)?.status;
+  return error instanceof Error && typeof status === "number" ? new ApiError(status, browserError(status, error.message)) : new ApiError(0, storage);
+}
 
 export async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   // Only these synchronous commands persist receipts. Never retry credential
@@ -42,7 +51,7 @@ export async function request<T>(method: string, path: string, body?: unknown, s
   const send = async (): Promise<T> => {
     const res = await dispatch(path, {
       method,
-      credentials: "same-origin",
+      credentials: path === "/api/guest/deck" || (guestMode && path.startsWith("/api/search?")) ? "omit" : "same-origin",
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,

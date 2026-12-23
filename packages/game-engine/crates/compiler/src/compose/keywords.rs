@@ -153,7 +153,7 @@ fn payments(keyword: CastKeyword, cost: &CastOption) -> Amount {
 fn delayed_created(block: u32, step: BeginningStep, verb: Verb) -> Instruction {
     kernel(
         kir::Node::Delayed {
-            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, false),
+            event: kir::DelayedEvent::step(step, PlayerExpr::EachPlayer, None),
             capture_from: Some(0),
             capture_event_object: None,
             capture_target: None,
@@ -176,26 +176,26 @@ fn kernel(node: kir::Node, block: u32) -> Instruction {
 
 /// "[What] gets +P/+T until end of turn" (CR 611.2a, 613.4c).
 fn pump(what: kir::SetExpr, power: u32, toughness: u32) -> kir::Node {
-    kir::Node::Do(kir::Verb::Continuous {
+    kir::Node::Do(kir::Verb::continuous(
         what,
-        changes: vec![kir::Change::PowerToughness {
+        kir::Until::EndOfTurn,
+        vec![kir::Change::PowerToughness {
             power: kir::Amount::fixed(i64::from(power)),
             toughness: kir::Amount::fixed(i64::from(toughness)),
         }],
-        until: kir::Until::EndOfTurn,
-    })
+    ))
 }
 
 /// CR 608.2h, 611.2c: "[what] gets +X/+X until end of turn", X counted once.
 fn counted_pump(what: kir::SetExpr, amount: kir::Amount) -> kir::Node {
-    kir::Node::Do(kir::Verb::Continuous {
+    kir::Node::Do(kir::Verb::continuous(
         what,
-        changes: vec![kir::Change::PowerToughness {
+        kir::Until::EndOfTurn,
+        vec![kir::Change::PowerToughness {
             power: amount.clone(),
             toughness: amount,
         }],
-        until: kir::Until::EndOfTurn,
-    })
+    ))
 }
 
 /// "N for each [counted thing]" (CR 608.2h).

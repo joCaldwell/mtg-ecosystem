@@ -164,6 +164,7 @@ impl SampleBuildWork {
         game.sampled_history_origin = Some(view.turn.number);
         // Root admission proves empty in-flight state. The capture carries the
         // battlefield and turn facts that remain live after that boundary.
+        game.rules_mut().room = capture.room;
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards = Shared::default();
@@ -173,7 +174,24 @@ impl SampleBuildWork {
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
         game.rules_mut().turn_owner = view.turn_owner;
-        game.rules_mut().turn = Shared::new(view.turn.clone());
+        // The capture had a plain order and only printed phases to come.
+        game.rules_mut().turn_order = TurnOrder {
+            next_id: u64::from(view.turn.extra),
+            ..TurnOrder::from_seat(view.turn_owner)
+        };
+        game.rules_mut().turn = Shared::new(TurnState {
+            lands_played: view.turn.lands_played,
+            schedule: PhaseSchedule {
+                begun: view.turn.schedule.begun.clone(),
+                ..PhaseSchedule::printed_at(view.turn.step)
+            },
+            extra: view.turn.extra.then_some(ExtraTurnId(0)),
+            // A root is before its turn's only combat, so that is still to come.
+            skipped: (view.turn.without.iter().copied())
+                .filter(|what| *what != mtg_contracts::kir::TurnPart::Combat)
+                .collect(),
+            ..TurnState::new(view.turn.number, view.turn.round, view.turn.step)
+        });
         game.rules_mut().priority = view.viewer;
         game.rules_mut().frame = Frame::Priority;
         game.rules_mut().match_state = Some(MatchState {
@@ -205,15 +223,18 @@ impl SampleBuildWork {
             p.life = row.life.clone();
             p.temptations = row.temptations.clone();
             p.counters = row.counters.clone();
-            p.upkeeps = history.upkeeps;
+            p.steps = history.steps;
             p.mana = history.mana.clone();
             p.kept_mana = history.kept_mana.clone();
             p.restricted_mana = history.restricted_mana.clone();
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
             // that could retain a reference to an already departed player.
-            p.last_known =
-                (row.status == PlayerStatus::Left).then(|| PlayerLastKnown::without_cards(p));
+            p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
+                lost: row.lost,
+                lost_to_oracle_id: row.lost_to_oracle_id.clone(),
+                ..PlayerLastKnown::without_cards(p)
+            });
         }
         for row in &view.commanders {
             let owner = row.history.owner;
@@ -773,7 +794,7 @@ impl RootHandleMap {
         }
         let normalize_attachments = |observation: &mut Observation| {
             for object in &mut observation.view.objects {
-                object.attachments.sort_by(|a, b| a.0.cmp(&b.0));
+                object.attachments.sort();
             }
         };
         let mut expected = map.captured.clone();

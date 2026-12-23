@@ -16,6 +16,7 @@ export function useReportFocus(deckId: number, _deckName: string | null, selecte
   const reportCurrent = useRef<(claim: boolean) => void>(() => {});
   const selection = selected.join(",");
   useEffect(() => {
+    if (deckId < 0) return;
     // A new mount (including StrictMode and bfcache restore) gets a fresh token.
     let tab = { id: crypto.randomUUID(), sequence: 0 };
     let timer: ReturnType<typeof setTimeout> | undefined;

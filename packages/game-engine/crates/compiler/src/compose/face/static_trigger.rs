@@ -24,12 +24,17 @@ pub(super) fn lower_static_block(
         definition.static_abilities.push(cda?);
         labels.statics.push(label);
         return Ok(true);
-    } else if let Some(cda) = rules::every_creature_type_cda(effect) {
-        cda?;
+    } else if rules::every_creature_type_cda(effect) {
         if !definition.characteristics.can_have_creature_types() {
             return Err(unsupported("static", "static:cda-types:noncreature"));
         }
         definition.characteristics.all_creature_types = true;
+        return Ok(true);
+    } else if let Some(change) = rules::defined_characteristic(effect) {
+        if let Some(ability) = rules::define(change?, definition) {
+            definition.static_abilities.push(ability);
+            labels.statics.push(label);
+        }
         return Ok(true);
     } else if let Some(cost) = printed_alternative::lower(effect) {
         let cost = cost?;

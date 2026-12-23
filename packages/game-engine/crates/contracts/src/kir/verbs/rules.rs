@@ -5,19 +5,29 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub struct DelayedEvent {
     pub pattern: EventPattern,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub next_turn_only: bool,
-    /// CR 603.7b: register through the end of the current turn.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub this_turn: bool,
+    /// The one turn it watches; without one, it waits until its event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<NamedTurn>,
+}
+
+/// CR 603.7b: the turn a [`DelayedEvent`] names. It ends with that turn, or
+/// when that turn turns out not to happen (CR 500.7, 614.10a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NamedTurn {
+    /// The turn it is created in.
+    This,
+    /// The turn that begins next.
+    Next,
+    /// "That turn": the one turn the instruction just before added.
+    That,
 }
 
 impl DelayedEvent {
-    pub fn step(step: crate::BeginningStep, active: PlayerExpr, next_turn_only: bool) -> Self {
+    pub fn step(step: crate::BeginningStep, active: PlayerExpr, turn: Option<NamedTurn>) -> Self {
         Self {
             pattern: EventPattern::StepBegins { step, active },
-            next_turn_only,
-            this_turn: false,
+            turn,
         }
     }
 
@@ -29,14 +39,13 @@ impl DelayedEvent {
                     object: Ref::Target { slot },
                 }]),
             },
-            next_turn_only: false,
-            this_turn: true,
+            turn: Some(NamedTurn::This),
         }
     }
 
     pub fn watched_target(&self) -> Option<u32> {
         match &self.pattern {
-            EventPattern::Dies { object } if self.this_turn && !self.next_turn_only => {
+            EventPattern::Dies { object } if self.turn == Some(NamedTurn::This) => {
                 match object.0.as_slice() {
                     [
                         Atom::Is {
@@ -537,33 +546,4 @@ pub enum InstallableRule {
     /// a regenerated destruction for "can't be regenerated". What the event
     /// names is bound as the rule is installed.
     CantBeReplaced { event: ReplacedEvent },
-}
-
-impl InstallableRule {
-    /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
-    /// admitted with. Player rules last until cleanup, the controller's next
-    /// turn or game end. A player restriction can also last through that
-    /// next turn. Damage, spell and replacement rules last until cleanup. An
-    /// activation ban lasts until its controller's next turn begins (detain,
-    /// CR 701.35a); an untap skip has its `next` step or an "as long as"
-    /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
-    /// this one predicate.
-    pub fn admits_until(&self, until: &Until) -> bool {
-        match self {
-            Self::Player(_) if *until == Until::EndOfControllerNextTurn => true,
-            Self::Player(_) | Self::PlayerKeywords { .. } | Self::MaximumHandSize { .. } => {
-                matches!(
-                    until,
-                    Until::EndOfTurn | Until::ControllerNextTurn | Until::Indefinite
-                )
-            }
-            Self::DamageCantBePrevented { .. }
-            | Self::SpellRule(_)
-            | Self::CantBeReplaced { .. } => *until == Until::EndOfTurn,
-            Self::Activation(_) => *until == Until::ControllerNextTurn,
-            // A `next` rule ends at its step or as its permanent leaves.
-            Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,
-            Self::UntapSkip { next: false, .. } => matches!(until, Until::AsLongAs { .. }),
-        }
-    }
 }

@@ -3,6 +3,7 @@
 use super::*;
 use crate::payments::ManaUse;
 use crate::query::production::{BoardReads, moves_no_counter};
+use mtg_contracts::kir::Lasting;
 
 pub(in crate::engine) struct ChosenFunding<'a> {
     pub player: PlayerId,
@@ -206,20 +207,31 @@ fn funding_has_interference(txn: &RulesTxn) -> Result<bool, String> {
     Ok(board_interference(txn, true, false)?.is_none())
 }
 
+/// What the ceiling reads of the whole board.
+pub(super) struct BoardProduction<'a> {
+    pub reads: BoardReads,
+    /// CR 605.1b: each permanent's trigger that adds mana to a tap for mana.
+    pub triggers: Vec<(&'a Object, &'a TriggeredAbility)>,
+    /// Each permanent whose static may hold its controller's mana back.
+    pub holding: Vec<&'a Object>,
+    /// CR 615.5: replaced damage can put counters on a permanent.
+    pub places_counters: bool,
+}
+
 /// CR 601.2g-h, 605.3, 611.3a: what the board lets a payment change, or
 /// `None` when an effect can change production mid-payment. `proof` also
 /// refuses what the funding proof reads exactly but the ceiling bounds:
-/// a move replacement, and battlefield-read productions next to costs
-/// that change the facts they count. `counters_move` says a source the
-/// caller counts has a cost that moves counters (CR 122.1, 602.2b).
+/// a move replacement, a mana trigger, and battlefield-read productions next
+/// to costs that change the facts they count. `counters_move` says a source
+/// the caller counts has a cost that moves counters (CR 122.1, 602.2b).
 pub(super) fn board_interference(
     txn: &RulesTxn,
     proof: bool,
     counters_move: bool,
-) -> Result<Option<BoardReads>, String> {
+) -> Result<Option<BoardProduction<'_>>, String> {
     use crate::engine::ResolvedChange;
     use crate::query::production::{
-        Holder, damage_moves_counters, mana_reads_pt, static_interference,
+        Holder, damage_moves_counters, holds_mana_back, mana_reads_pt, static_interference,
     };
     use effects::ResolvedEffectKind;
     use mtg_contracts::{
@@ -229,7 +241,7 @@ pub(super) fn board_interference(
 
     let static_reads = |effect: &StaticEffect, board: &mut BoardReads| {
         board.counters_move |= damage_moves_counters(effect);
-        if let StaticEffect::Continuous { changes, .. } = effect {
+        if let StaticEffect::Continuous(Lasting { changes, .. }) = effect {
             board.reads_pt |= changes.iter().any(|change| {
                 matches!(change, Change::GrantAbility { ability: GrantedAbility::Mana(mana) }
                     if mana_reads_pt(mana))
@@ -237,7 +249,6 @@ pub(super) fn board_interference(
         }
     };
     let mut board = BoardReads {
-        counters_move,
         haste_matters: true,
         ..BoardReads::default()
     };
@@ -318,6 +329,8 @@ pub(super) fn board_interference(
     for ability in emblems.iter().flat_map(|(_, statics)| *statics) {
         static_reads(&ability.effect, &mut board);
     }
+    let places_counters = board.counters_move;
+    board.counters_move |= counters_move;
     if may_end
         .into_iter()
         .any(|change| ending_interferes(change, board))
@@ -341,14 +354,22 @@ pub(super) fn board_interference(
     }
     let mut reads_battlefield = false;
     let mut changes_counted_facts = false;
+    let mut triggers = vec![];
+    let mut holding = vec![];
     for (object, definition, abilities) in battlefield {
-        if definition
-            .triggered
-            .iter()
-            .any(|ability| ability.immediate_mana_output().is_some())
+        let held = triggers.len();
+        triggers.extend(
+            (definition.triggered.iter())
+                .filter(|ability| ability.immediate_mana_output().is_some())
+                .map(|ability| (object, ability)),
+        );
+        if proof && triggers.len() > held
             || txn
                 .static_abilities_in(object, FunctioningZone::Battlefield)?
                 .any(|effect| {
+                    if !proof && holds_mana_back(effect, board.reads_pt) {
+                        holding.push(object);
+                    }
                     // Every source may be a producer in the unbounded ceiling.
                     static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
                         .unwrap_or(true)
@@ -376,7 +397,14 @@ pub(super) fn board_interference(
                 .iter()
                 .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
     }
-    Ok((!(proof && reads_battlefield && changes_counted_facts)).then_some(board))
+    Ok(
+        (!(proof && reads_battlefield && changes_counted_facts)).then_some(BoardProduction {
+            reads: board,
+            triggers,
+            holding,
+            places_counters,
+        }),
+    )
 }
 
 /// CR 611.2b: whether production can change when this change to a
@@ -395,14 +423,13 @@ fn ending_interferes(change: &crate::engine::ResolvedChange, board: BoardReads) 
         }
         // CR 702.16: protection never changes what a tap can do.
         ResolvedChange::QualityProtection { .. } => false,
-        ResolvedChange::RemoveAllAbilities { .. }
+        ResolvedChange::RemoveAllAbilities
         | ResolvedChange::GrantAbility { .. }
         | ResolvedChange::Colors { .. }
-        | ResolvedChange::AddTypes { .. }
-        | ResolvedChange::Subtypes { .. }
-        | ResolvedChange::AllCreatureTypes
+        | ResolvedChange::Types { .. }
         | ResolvedChange::Controller { .. }
-        | ResolvedChange::Owners => true,
+        | ResolvedChange::Owners
+        | ResolvedChange::Exchange { .. } => true,
     }
 }
 

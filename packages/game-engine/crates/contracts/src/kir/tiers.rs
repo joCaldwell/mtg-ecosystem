@@ -57,7 +57,7 @@ pub(crate) fn validate_body(
         Node::Delayed { .. } | Node::Reflexive { .. } => true,
         Node::Do(verb) => matches!(
             verb,
-            Verb::Continuous { .. }
+            Verb::Continuous(_)
                 | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
@@ -66,6 +66,7 @@ pub(crate) fn validate_body(
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
+                | Verb::ExchangeControl { .. }
                 | Verb::Move {
                     to: Destination::BattlefieldWithEffects { .. },
                     ..
@@ -603,21 +604,15 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     }
     // CR 113.10a, 605.3a: each granted mana ability is checked and the
     // activation executor may offer a selection on the recipient.
-    for s in &d.static_abilities {
-        if let StaticEffect::Continuous { changes, .. } = &s.effect {
-            for change in changes {
-                if let Change::GrantAbility {
-                    ability: GrantedAbility::Mana(a),
-                } = change
-                {
-                    mana_ability_tiers(a)?;
-                    tiers = Tiers::EXECUTES;
-                }
-                if matches!(change, Change::AbilitiesOf { .. }) {
-                    tiers = Tiers::EXECUTES;
-                }
-            }
-        }
+    for a in d.granted_mana() {
+        mana_ability_tiers(a)?;
+        tiers = Tiers::EXECUTES;
+    }
+    if d.static_abilities.iter().any(|s| {
+        matches!(&s.effect, StaticEffect::Continuous(Lasting { changes, .. })
+            if changes.iter().any(|c| matches!(c, Change::AbilitiesOf { .. })))
+    }) {
+        tiers = Tiers::EXECUTES;
     }
     Ok(tiers)
 }

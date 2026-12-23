@@ -85,9 +85,10 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                 return false;
             }
             match &ability.effect {
-                mtg_contracts::kir::StaticEffect::Continuous {
-                    affects, changes, ..
-                } => {
+                mtg_contracts::kir::StaticEffect::Continuous(mtg_contracts::kir::Lasting {
+                    hold: mtg_contracts::kir::Open { scope: affects, .. },
+                    changes,
+                }) => {
                     !ability_layers::is_self_pt_only_continuous(affects, changes)
                         && !matches!(affects, mtg_contracts::kir::Scope::Source)
                 }
@@ -202,11 +203,14 @@ fn has_self_dynamic_pt_static(txn: &RulesTxn, object: &Object) -> bool {
             if ability.functioning_zone != FunctioningZone::Battlefield {
                 return false;
             }
-            let mtg_contracts::kir::StaticEffect::Continuous {
-                affects,
+            let mtg_contracts::kir::StaticEffect::Continuous(mtg_contracts::kir::Lasting {
+                hold:
+                    mtg_contracts::kir::Open {
+                        scope: affects,
+                        condition,
+                    },
                 changes,
-                condition,
-            } = &ability.effect
+            }) = &ability.effect
             else {
                 return false;
             };

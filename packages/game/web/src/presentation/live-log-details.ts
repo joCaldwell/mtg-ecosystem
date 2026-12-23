@@ -1,8 +1,8 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { playerRules, type EffectNames } from './live-effects.ts';
+import { effectDuration, playerRules, type EffectNames, type VisibleEffect } from './live-effects.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { latest, type Resolving, type Under } from './log-causes.ts';
-import { alike, both, cardPart, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
+import { alike, both, cardPart, changeWords, isType, list, lower, plural, sameCard, seatOwns, seatWords, seen, shape, type Card, type Did, type LogEntry, type LogPart, type VisibleObject } from './log-lines.ts';
 
 /* One line per action: what a resolution caused nests under its "resolved"
  * line, what a cost took under its "Cast" line and one round of combat damage
@@ -154,7 +154,7 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     const own = targets.filter((t) => t.modes.includes(i));
     return told(`m${i}`, [`Mode: ${label}`, ...(own.length ? [' → ', ...listed(own)] : [])], cardsOf(own));
   })];
-  const given = row ? rules(before, view, row) : [];
+  const made = row ? madeBy(before, view, row) : [], given = rules(made, view);
   const details = [...set, ...given.map((parts, i) => told(`g${i}`, parts)), ...(row?.x != null && (set.length || caused.length) ? [told('x', [`X = ${row.x}`])] : []), ...caused.map((e) => worded(e, line.player, view, aimed))];
   if (!details.length) return line;
   // A card its own effect names is what dealt the damage: the line says so already.
@@ -179,17 +179,29 @@ function resolved(line: LogEntry, kids: readonly LogEntry[], { from, to, open }:
     }
     if (alone) return { ...line, details: aimed.length ? trimmed : trimmed.filter((e) => e.key !== `${line.key}.t`), digest: [`entered as its own creature, its target was ${aimed.length ? 'illegal' : 'gone'}`] };
   }
-  return { ...line, details: trimmed, digest: digest.length ? digest : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
+  const change = aimed.length === targets.length ? changes(made, aimed, view) : '';
+  return { ...line, details: trimmed, digest: digest.length ? digest : change ? [...aims, `: ${change}`] : aims.length ? ['targeted ', ...aims] : [`chose ${modes.join(', ')}`] };
 }
-/** What this stack object's effects give or forbid players, for how long, as
- * core lists them once it resolved ("You have hexproof this turn"). */
-function rules(before: View, view: View, row: StackRow): LogPart[][] {
+/** The effects this stack object made, as core lists them once it resolved. */
+function madeBy(before: View, view: View, row: StackRow): VisibleEffect[] {
   const own = row.spell ?? (row.ability ?? row.triggered)?.source?.announced, had = new Set((before.effects ?? []).map((e) => e.handle));
+  return (view.effects ?? []).filter((e) => e.kind !== 'delayed_trigger' && e.origin.source?.announced === own && !had.has(e.handle));
+}
+/** The names an effect's words need here. */
+function effectNames(view: View): EffectNames {
   const players = view.players.flatMap((p) => p.status === 'left' ? [] : [p.player]), nothing = () => null;
-  const names: EffectNames = { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
+  return { viewer: view.viewer, turn: view.turn.number, active: view.active, players, object: nothing, zone: nothing, oracle: nothing,
     player: (p) => (p === view.viewer ? 'You' : seatWords(view, p)), source: () => ({ name: '' }) };
-  const fresh = (view.effects ?? []).filter((e) => e.kind !== 'delayed_trigger' && e.origin.source?.announced === own && !had.has(e.handle));
-  return playerRules(fresh, names).map(({ players: whom, every, does, lasts }) => [
+}
+/** What these effects do to every one of its targets, for how long ("−4/−4 this turn"). */
+function changes(made: readonly VisibleEffect[], aimed: readonly VisibleObject[], view: View): string {
+  return made.filter((e) => e.kind === 'continuous' && aimed.length > 0 && aimed.every((o) => e.cards?.includes(o.handle)))
+    .map((e) => (e.duration.duration === 'indefinite' ? e.text : `${e.text} ${effectDuration(e, effectNames(view)).inline}`)).join(', ');
+}
+/** What these effects give or forbid players, for how long ("You have hexproof this turn"). */
+function rules(made: readonly VisibleEffect[], view: View): LogPart[][] {
+  const names = effectNames(view);
+  return playerRules(made, names).map(({ players: whom, every, does, lasts }) => [
     ...(every ? ['Players'] : whom.flatMap((p, i): LogPart[] => [...(i ? [i === whom.length - 1 ? ' and ' : ', '] : []), p === view.viewer ? names.player(p) : { word: names.player(p), player: p }])),
     ` ${does} ${lasts}`]);
 }
@@ -289,7 +301,7 @@ const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'ac
 function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
   const groups = new Map<string, LogEntry[]>();
   for (const e of caused) {
-    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'mana' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
+    const key = !e.did || e.did.what === 'keyword' || e.did.what === 'mana' || e.did.what === 'piles' ? e.key : e.did.what === 'life' ? `life ${e.did.phrase?.join('') ?? e.did.n! > 0}` : e.did.what === 'counters' ? `counters ${e.did.counter} ${e.did.n! > 0} ${!e.did.cards}` : e.did.what === 'scheduled' ? `scheduled ${changeWords(e.did.change!, 1)}` : e.did.what === 'kept' || e.did.what === 'turned' ? `${e.did.what} ${e.did.words?.join('')}` : e.did.what;
     groups.set(key, [...groups.get(key) ?? [], e]);
   }
   const rank = ([first]: LogEntry[]) => (!first!.did ? 1 : LEADS.has(first!.did.what) ? 0 : LAST.has(first!.did.what) ? 2 : 1);
@@ -358,7 +370,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
     case 'copied': return cards.length === 1 ? own() : [plural(cards.length, noun(cards, 'permanent')), ' became copies'];
     case 'created': return by === null ? acted((x, each) => [`created ${plural(x, 'token')}${each}`], 'created tokens') : [`${first ? 'created ' : ''}${plural(n, 'token')}`];
-    case 'life': return acted((x, each) => [`${did.n! > 0 ? 'gained' : 'lost'} ${x} life${each}`], did.n! > 0 ? 'gained life' : 'lost life');
+    case 'life': return did.phrase ? acted(() => did.phrase!, did.phrase.join('')) : acted((x, each) => [`${did.n! > 0 ? 'gained' : 'lost'} ${x} life${each}`], did.n! > 0 ? 'gained life' : 'lost life');
     case 'drew': return acted((x, each) => [`drew ${x === 1 ? 'a card' : `${x} cards`}${each}`], 'drew cards');
     case 'discarded': return acted((x, each) => ['discarded ', card('card', x, each)], 'discarded cards');
     case 'sacrificed': return acted((x, each) => ['sacrificed ', card(noun(cards, 'permanent'), x, each)], 'sacrificed permanents');
@@ -380,6 +392,7 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
       if (each.length === 1) return [cardPart(each[0]!.card), ` ${got(each[0]!.n, '')}`];
       return [`${plural(each.length, noun(cards, 'permanent'))} ${same ? got(each[0]!.n, ' each') : got(Math.abs(n), '')}`];
     }
+    case 'scheduled': return acted((x, each) => [changeWords(did.change!, x, each)], changeWords(did.change!));
     case 'prevented': return [`${n} damage prevented`];
     case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
     case 'keyword': case 'mana': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;

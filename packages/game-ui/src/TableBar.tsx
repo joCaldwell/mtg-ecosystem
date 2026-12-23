@@ -6,6 +6,8 @@ import styles from './TableBar.module.css';
 type ButtonRef = ((element: HTMLButtonElement | null) => void) | undefined;
 
 const ICONS = {
+  focus: <path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4M6 6h4v4H6z" />,
+  panorama: <><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M1.5 8h13M6 2.5V8m4-5.5V8" /></>,
   left: <path d="M9.5 4 5.5 8l4 4" />,
   down: <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />,
   undo: <path d="M5.5 4 2.5 7l3 3M2.5 7h7a3.25 3.25 0 0 1 0 6.5H7" />,
@@ -136,11 +138,8 @@ export interface TableStep {
   readonly skipped?: boolean | undefined;
   readonly disabled?: boolean | undefined;
   readonly title?: string | undefined;
-  /** Drawn under the label, such as a stop's dot. */
+  /** Drawn under the label, such as a stop's dots; `name` says it too. */
   readonly marker?: ReactNode;
-  /** A step that toggles, such as a stop: its state for assistive tech;
-   * `mixed` when only some of its parts are on. */
-  readonly pressed?: boolean | 'mixed' | undefined;
   /** Its widest label, such as "Combat 2": the step keeps that room. */
   readonly room?: ReactNode;
   /** Its full name where the label is short, such as "End of combat". */
@@ -152,8 +151,7 @@ export interface TableStep {
   readonly partsRoom?: readonly TableStep[] | undefined;
   /** The parts' group name; the label when it is a string. */
   readonly partsLabel?: string | undefined;
-  /** A menu on the step, such as its stops: the step (or, while its parts
-   * show, a ▾ after them) opens it instead of pressing. Spread
+  /** A menu on the step. A step with parts gets a chevron. Spread
    * `useTableMenu().trigger` here with the trigger's name. */
   readonly menu?: TableStepMenu | undefined;
 }
@@ -164,6 +162,7 @@ export interface TableStepMenu {
   readonly ref: ButtonRef;
   readonly 'aria-haspopup': 'menu';
   readonly 'aria-expanded': boolean;
+  readonly onFocus?: ComponentPropsWithoutRef<'button'>['onFocus'];
   readonly onClick: (e: MouseEvent<HTMLButtonElement>) => void;
   readonly onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
 }
@@ -175,10 +174,12 @@ export interface TableStepMenu {
  * widest label, bold or not, so the track never changes width. Given
  * `chip`, the collapsed track (≤80rem) shows the current step as that menu's
  * trigger, with a chevron, in place of the step itself. */
-export function TableSteps({ label, steps, onStep, chip }: {
+export function TableSteps({ label, steps, onStep, chip, more }: {
   label: string;
   steps: readonly TableStep[];
-  onStep: (id: string) => void;
+  onStep?: (id: string) => void;
+  /** A trailing menu on both the normal track and the expanded tray. */
+  more?: TableStepMenu | undefined;
   chip?: TableStepMenu | undefined;
 }) {
   const text = (x: TableStep) => <span className={styles.stepText}>
@@ -189,21 +190,23 @@ export function TableSteps({ label, steps, onStep, chip }: {
     const { label: menuLabel, ...menu } = x.menu ?? { label: undefined };
     return (
       <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title ?? menuLabel} aria-label={menuLabel ?? x.name}
-        aria-current={x.current ? 'step' : undefined} aria-pressed={x.menu ? undefined : x.pressed} data-passed={x.passed || undefined}
-        data-skipped={x.skipped || undefined} onClick={() => onStep(x.id)} {...menu}>
-        {text(x)}{x.menu && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
+        aria-current={x.current ? 'step' : undefined} data-passed={x.passed || undefined}
+        data-skipped={x.skipped || undefined} onClick={() => onStep?.(x.id)} {...menu}>
+        {text(x)}{x.menu && x.partsRoom && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
         {x.marker != null && <span className={styles.marker} aria-hidden="true">{x.marker}</span>}
       </button>
     );
   };
   // A step's look without its controls: its place under a tray, or room.
   const shape = (x: TableStep) => <span key={x.id} className={styles.step}>
-    {text(x)}{x.menu && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
+    {text(x)}{x.menu && x.partsRoom && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
   </span>;
-  const more = (x: TableStep) => {
-    if (!x.menu) return null;
-    const { label: menuLabel, ...menu } = x.menu;
-    return <button type="button" className={`${styles.step} ${styles.stepMore}`} aria-label={menuLabel} title={menuLabel} {...menu}>
+  const trailing = (placeholder = false) => {
+    if (!more) return null;
+    if (placeholder) return <span className={`${styles.step} ${styles.stepMore}`}>
+      <TableBarIcon name="down" className={styles.stepChevron} /></span>;
+    const { label: menuLabel, ...menu } = more;
+    return <button type="button" className={`${styles.step} ${styles.stepMore}`} aria-label={menuLabel} title={menuLabel} disabled={steps.every(x => x.disabled)} {...menu}>
       <TableBarIcon name="down" className={styles.stepChevron} />
     </button>;
   };
@@ -212,22 +215,21 @@ export function TableSteps({ label, steps, onStep, chip }: {
   return (
     <div className={styles.track} role="group" aria-label={label} data-open={open ? '' : undefined}>
       <div className={styles.trackRow} inert={!!open} aria-hidden={open ? true : undefined}>
-        {steps.map((x) => x === open ? shape(x) : button(x))}
+        {steps.map((x) => x === open ? shape(x) : button(x))}{trailing(!!open)}
       </div>
-      {chip && !open && (() => {
-        const { label: chipLabel, ...trigger } = chip, now = steps.find((x) => x.current);
+      {chip && (() => {
+        const { label: chipLabel, ...trigger } = chip, now = (open?.parts ?? steps).find((x) => x.current);
         // Named by the step it shows; the menu's name is its tooltip.
-        return <button type="button" className={`${styles.step} ${styles.stepNow}`} title={chipLabel} {...trigger}>
-          {now && text(now)}<TableBarIcon name="down" className={styles.stepChevron} />
+        return <button type="button" className={`${styles.step} ${styles.stepNow}`} title={chipLabel} aria-label={now?.name} aria-current={now ? "step" : undefined} {...trigger}>
+          {now ? text(now) : chipLabel}{now?.marker && <span className={styles.marker} aria-hidden="true">{now.marker}</span>}<TableBarIcon name="down" className={styles.stepChevron} />
         </button>;
       })()}
       {trays.map((x) => <div key={x.id} className={styles.trayBox}>
         <span className={`${styles.substeps} ${styles.trayRoom}`} aria-hidden="true">
-          {(x.partsRoom ?? x.parts)!.map(shape)}{x.menu && <span className={`${styles.step} ${styles.stepMore}`}>
-            <TableBarIcon name="down" className={styles.stepChevron} /></span>}
+          {(x.partsRoom ?? x.parts)!.map(shape)}{trailing(true)}
         </span>
         {x === open && <span className={styles.substeps} role="group"
-          aria-label={x.partsLabel ?? (typeof x.label === 'string' ? x.label : undefined)}>{x.parts!.map(button)}{more(x)}</span>}
+          aria-label={x.partsLabel ?? (typeof x.label === 'string' ? x.label : undefined)}>{x.parts!.map(button)}{trailing()}</span>}
       </div>)}
     </div>
   );

@@ -34,6 +34,7 @@ const RESULT_COLUMNS =
   `commander_legality, is_commander, image_small, image_normal, image_art_crop, artist, retired`;
 
 export interface SearchOptions {
+  anonymousLimits?: boolean;
   limit?: number;
   // Bitmask of the deck's color identity. When set, cards outside this
   // identity are excluded before the query runs (contract §4.2).
@@ -69,7 +70,7 @@ const TOKEN_CARDS = `WITH facts AS (
 export function search(db: Database, actor: Actor | null, query: string, opts: SearchOptions = {}): SearchResult[] {
   if (opts.deckId !== undefined) requireDeck(db, actor!, opts.deckId);
   const prices = priceResolver(db, actor);
-  const { sql, params } = compile(parse(query, actor ? ACCOUNT_QUERY_LIMITS : ANONYMOUS_QUERY_LIMITS), { deckId: opts.deckId, prices: { USD: priceResolver(db, actor, "USD").sql("cards.oracle_id"), EUR: priceResolver(db, actor, "EUR").sql("cards.oracle_id") } });
+  const { sql, params } = compile(parse(query, actor && !opts.anonymousLimits ? ACCOUNT_QUERY_LIMITS : ANONYMOUS_QUERY_LIMITS), { deckId: opts.deckId, prices: { USD: priceResolver(db, actor, "USD").sql("cards.oracle_id"), EUR: priceResolver(db, actor, "EUR").sql("cards.oracle_id") } });
   const clauses = [sql, opts.deckId === undefined ? "retired = 0" :
     "(retired = 0 OR oracle_id IN (SELECT oracle_id FROM deck_cards WHERE deck_id = ?))"];
   if (opts.deckId !== undefined) params.push(opts.deckId);

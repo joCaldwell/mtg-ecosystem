@@ -84,11 +84,16 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   onClose: () => void;
 }) {
   const s = view.session, f = s.frame;
-  const [deals, setDeals] = useState<BoardChoices["deals"]>({}), held = useMemo(() => recalled(f, rules, deals), [f, rules, deals]);
+  const [deals, setDeals] = useState<BoardChoices["deals"]>({}), [noEffect, setNoEffect] = useState<BoardChoices["noEffect"]>({});
+  const held = useMemo<BoardChoices>(() => ({ ...recalled(f, rules, deals), noEffect }), [f, rules, deals, noEffect]);
   // A deck is dealt after a wait: what it changes is the choices of that moment.
   const latest = useRef({ f, held, rules });
   latest.current = { f, held, rules };
-  const setHeld = (change: (choices: BoardChoices) => BoardChoices) => onRules(toRemember(latest.current.f, change(latest.current.held), latest.current.rules));
+  const setHeld = (change: (choices: BoardChoices) => BoardChoices) => {
+    const next = change(latest.current.held);
+    setNoEffect(next.noEffect);
+    onRules(toRemember(latest.current.f, next, latest.current.rules));
+  };
   // How many lands were played holds for the turn it was set in.
   const turn = `${f.turn}:${f.active}`, [landsSet, setLands] = useState<{ turn: string; n: number } | null>(null);
   const choices = useMemo<BoardChoices>(() => landsSet?.turn === turn ? { ...held, lands: landsSet.n } : held, [held, landsSet, turn]);

@@ -318,7 +318,9 @@ impl VerbDesc for Counters {
                 _ => false,
             } && match counter {
                 CounterSelection::Named(kind) => kind.admitted(),
-                CounterSelection::Chosen { var } => walk.value_choice == Some(*var),
+                CounterSelection::Chosen { var } => {
+                    walk.value_choice.is_some_and(|(v, _)| v == *var)
+                }
             } =>
             {
                 Ok(Tiers::EXECUTES)

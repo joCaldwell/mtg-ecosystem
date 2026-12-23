@@ -801,8 +801,9 @@ pub(in crate::engine) enum BatchAuthority<'a> {
         entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
-        /// Source block of a checked CR 611.2e Move on the current task.
-        entry_effect: Option<(ObjectId, u32)>,
+        /// Source block of a checked CR 611.2e Move on the current task,
+        /// which moves every entrant of this batch.
+        entry_effect: Option<u32>,
     },
 }
 impl<'a> BatchAuthority<'a> {
@@ -816,12 +817,9 @@ impl<'a> BatchAuthority<'a> {
         }
     }
 
-    fn entry_effect(self, entrant: ObjectId) -> Option<u32> {
+    fn entry_effect(self) -> Option<u32> {
         match self {
-            Self::BattlefieldEntry {
-                entry_effect: Some((source, block)),
-                ..
-            } if source == entrant => Some(block),
+            Self::BattlefieldEntry { entry_effect, .. } => entry_effect,
             _ => None,
         }
     }

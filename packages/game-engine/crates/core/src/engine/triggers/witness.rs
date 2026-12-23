@@ -95,6 +95,167 @@ impl RulesTxn {
     }
 }
 
+/// Whom a trigger on a tap hits, when it has no condition, limit or choice
+/// and only deals one fixed amount. No static makes it trigger again
+/// (`kir::check_additional_trigger_cause`).
+fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(&Ref, &Quantity)> {
+    let condition = &ability.condition;
+    let plain = condition.intervening_if().is_none()
+        && condition.match_if().is_none()
+        && condition.turn().is_none()
+        && !condition.once_each_turn()
+        && !condition.action_once_each_turn()
+        && ability.functioning_zone == FunctioningZone::Battlefield
+        && ability.program.targets.is_empty()
+        && (condition.event_alternatives())
+            .all(|e| matches!(e, EventPattern::BecomesTapped { .. }));
+    let [
+        Instruction::Kernel {
+            node: kir::Node::Do(kir::Verb::Damage { source, hits }),
+            ..
+        },
+    ] = ability.program.instructions.as_slice()
+    else {
+        return None;
+    };
+    let ([kir::DamageHit { to, amount }], Ref::Source) = (hits.as_slice(), source) else {
+        return None;
+    };
+    match to.as_slice() {
+        [kir::DamageTo::Ref { who }] if plain => Some((who, amount.as_fixed()?)),
+        _ => None,
+    }
+}
+
+/// CR 603.2, 106.12a: the damage battlefield triggers surely deal `player`,
+/// who taps `source` for one of `outputs` (unknown when empty).
+pub(in crate::engine) fn tap_damage(
+    txn: &RulesTxn,
+    player: PlayerId,
+    source: ObjectId,
+    outputs: &[Vec<Color>],
+) -> Result<Vec<(ObjectId, Option<Quantity>)>, String> {
+    let rules = &txn.state.rules;
+    let holders = rules.tap_damage_cache().get_or_init(|| {
+        let hurts = |object: &&Object| {
+            object.present_on_battlefield()
+                && (txn.object_triggered_abilities(object.id))
+                    .is_ok_and(|held| held.iter().any(|held| tap_hit(held.definition).is_some()))
+        };
+        let holders = rules.objects.values().filter(hurts);
+        holders.map(|object| object.id).collect()
+    });
+    let mut found = vec![];
+    if holders.is_empty() {
+        return Ok(found);
+    }
+    let mut facts = txn.object_before(source)?;
+    facts.tapped = true;
+    for &holder in holders.iter() {
+        let object = txn.current(holder)?;
+        let players = PlayerView {
+            you: object.controller,
+            enchanted_player: object.attached_to.and_then(AttachmentHost::player),
+        };
+        let identity = |r: &Ref| match r {
+            Ref::Source => Some(holder),
+            Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
+            _ => None,
+        };
+        let chosen = (object.entry_selection.as_ref()).and_then(|entry| entry.event_choice());
+        let fires = |event: &EventPattern| match event.with_source_choice(chosen.as_ref()) {
+            EventPattern::BecomesTapped {
+                object: pred,
+                activator,
+                produced,
+                payment: None,
+                untapped: false,
+            } => {
+                let facts = txn.frozen_event_fact(&facts);
+                (activator.as_ref()).is_none_or(|who| player_in(who, Some(player), players))
+                    && (outputs.is_empty()
+                        || produced
+                            .is_none_or(|kind| kind.among(outputs.iter().flatten().copied())))
+                    && mana_producer_holds(txn, Some(holder), &pred, facts, players, &identity)
+            }
+            _ => false,
+        };
+        for held in txn.object_triggered_abilities(holder)? {
+            let Some((who, amount)) = tap_hit(held.definition) else {
+                continue;
+            };
+            let hurts = match who {
+                Ref::EventPlayer { role } => *role == kir::EventPlayerRole::ActivatingPlayer,
+                Ref::Controller { role } => {
+                    *role == kir::ControllerRole::AbilityController && object.controller == player
+                }
+                _ => false,
+            };
+            if hurts && held.definition.condition.event_alternatives().any(fires) {
+                found.push((holder, Some(amount.clone())));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// CR 603.3: the damage that taps already made will deal `player`, by
+/// triggers with a `tap_hit` that wait or are on the stack.
+pub(in crate::engine) fn tap_damage_due(
+    txn: &RulesTxn,
+    player: PlayerId,
+) -> Result<Option<ManaEffect>, String> {
+    let rules = &txn.state.rules;
+    let waiting = (rules.pending_triggers.iter())
+        .map(|t| (t.source, t.source_key, t.ability, t.controller, &t.witness));
+    let stacked = rules.stack.iter().filter_map(|entry| match &entry.kind {
+        StackKind::Triggered {
+            ability, witness, ..
+        } => Some((
+            entry.source,
+            entry.source_key,
+            *ability,
+            entry.controller,
+            witness,
+        )),
+        _ => None,
+    });
+    let mut hits = vec![];
+    for (source, key, ability, controller, witness) in waiting.chain(stacked) {
+        // Delayed and rule triggers have no definition to read, and never
+        // carry these witnesses.
+        let (
+            Some(source),
+            TriggerEventWitness::ManaProduced { .. }
+            | TriggerEventWitness::Tapped {
+                untapped: false, ..
+            },
+        ) = (source, witness)
+        else {
+            continue;
+        };
+        let ability = txn.effective_trigger(key, ability)?;
+        let Some((who, amount)) = tap_hit(&ability) else {
+            continue;
+        };
+        let hurt = match who {
+            Ref::EventPlayer {
+                role: role @ kir::EventPlayerRole::ActivatingPlayer,
+            } => witness.player_for_role(*role, None),
+            Ref::Controller {
+                role: kir::ControllerRole::AbilityController,
+            } => Some(controller),
+            _ => None,
+        };
+        if hurt == Some(player) {
+            // CR 113.7a: the damage rules can't be read for a departed source.
+            let known = txn.current_opt(source).is_some() || txn.static_damage_keys()?.is_empty();
+            hits.push((source, known.then(|| amount.clone())));
+        }
+    }
+    mana_permanents::damage_effect(txn, player, hits)
+}
+
 fn collect_trigger_witness(
     txn: &mut RulesTxn,
     mut before: Option<ActualTriggerContext<'_>>,
@@ -426,20 +587,12 @@ fn collect_pass(
                 // from the live ledger so simultaneous occurrences see it. Its
                 // values are read where it was observed: a look-back observer
                 // may have left with the event (CR 603.10a).
-                // Use rows are keyed by printed index; a granted trigger
-                // with a limit is rejected before it is granted.
                 let use_key = definition
                     .condition
                     .once_each_turn()
-                    .then(|| match (ability, object) {
-                        (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
-                            Ok(TriggerUse {
-                                source: object.id,
-                                key: printed()?,
-                                ability: index,
-                            })
-                        }
-                        _ => Err("trigger limit outside a printed ability".to_string()),
+                    .then(|| {
+                        TriggerUse::of(object.map(|object| object.id), held.key, ability)
+                            .ok_or("trigger limit outside a printed or granted ability")
                     })
                     .transpose()?;
                 // CR 603.2h: "Do this only once each turn" triggers only if
@@ -778,24 +931,25 @@ fn collect_pass(
                             .ok_or("missing public event object binding")?;
                         row.handles = txn.capture_trigger_source_handles(row.facts.object)?;
                     }
-                    // CR 113.7a: the grantor as the observers read it.
-                    let grantor = ability
+                    // CR 113.7a: what granted it, as the observers read it.
+                    let granted_by = ability
                         .granted()
-                        .and_then(|grant| grant.grantor().copied())
-                        .map(|grantor| observers.object_before(grantor))
+                        .map(|grant| ability_layers::GrantedBy::read(observers, grant))
                         .transpose()?;
                     let rows = std::iter::repeat_n(
                         (
                             source_facts,
-                            grantor,
+                            granted_by,
                             match_condition,
                             matched_witness,
                             binding,
                         ),
                         copies as usize,
                     );
-                    for (index, (source_facts, grantor, match_condition, mut witness, binding)) in
-                        (0..copies).zip(rows)
+                    for (
+                        index,
+                        (source_facts, granted_by, match_condition, mut witness, binding),
+                    ) in (0..copies).zip(rows)
                     {
                         if let TriggerEventWitness::CounterChanged {
                             ordinal: Some(ordinal),
@@ -808,7 +962,7 @@ fn collect_pass(
                             (ability, held.key),
                             players,
                             source_facts,
-                            grantor,
+                            granted_by,
                             death_controller,
                             match_condition,
                             (event.clone(), witness, binding, index % times),

@@ -11,6 +11,12 @@ pub struct PlayerLastKnown {
     pub(super) devotion: Vec<(u8, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) restricted_mana: Vec<RestrictedMana>,
+    /// CR 104.3: why the player lost; none for a seat no one played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lost: Option<PlayerLossReason>,
+    /// CR 104.3e: the card whose effect it was, where one names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lost_to_oracle_id: Option<String>,
 }
 impl PlayerLastKnown {
     /// CR 800.4i: `row`'s last known information, for a seat with no cards.
@@ -22,6 +28,8 @@ impl PlayerLastKnown {
             hand_count: 0,
             graveyard: vec![],
             devotion: vec![],
+            lost: None,
+            lost_to_oracle_id: None,
         }
     }
 }
@@ -35,6 +43,8 @@ pub struct ExternalInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplayJournal {
+    /// The game's room at the end; a replay has it from the start.
+    pub room: u32,
     pub decisions: Vec<AcceptedInput>,
     pub concessions: Vec<ExternalInput>,
 }
@@ -146,12 +156,18 @@ impl CommanderLedger {
             .collect()
     }
     pub fn has_lethal_commander_damage(&self, player: PlayerId) -> bool {
+        self.lethal_to(player).next().is_some()
+    }
+    /// CR 903.10a: the commanders that dealt `player` 21 or more combat damage.
+    pub(super) fn lethal_to(&self, player: PlayerId) -> impl Iterator<Item = CardId> {
         let threshold = Quantity::from(21);
-        self.records.values().any(|h| {
-            h.combat_damage
-                .get(&player)
-                .is_some_and(|n| *n >= threshold)
-        })
+        (self.records.iter())
+            .filter(move |(_, h)| {
+                h.combat_damage
+                    .get(&player)
+                    .is_some_and(|n| *n >= threshold)
+            })
+            .map(|(card, _)| *card)
     }
 }
 
@@ -242,6 +258,7 @@ fn turn_owner(txn: &RulesTxn) -> PlayerId {
 }
 fn replay_journal(txn: &RulesTxn) -> ReplayJournal {
     ReplayJournal {
+        room: txn.state.rules.room,
         decisions: txn.state.audit.journal.iter().cloned().collect(),
         concessions: txn.state.audit.external_inputs.iter().cloned().collect(),
     }
@@ -354,8 +371,12 @@ impl RulesTxn {
     /// CR 402.3, 404.2: a hand contributes only its size; graveyards are public.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    fn capture_player_departure(&self, player: PlayerId) -> Result<PlayerLastKnown, String> {
-        capture_player_departure(self, player)
+    fn capture_player_departure(
+        &self,
+        player: PlayerId,
+        lost: PlayerLossReason,
+    ) -> Result<PlayerLastKnown, String> {
+        capture_player_departure(self, player, lost)
     }
 
     #[inline]
@@ -384,8 +405,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn apply_simultaneous_losses(&mut self, players: &[PlayerId]) -> Result<(), String> {
-        apply_simultaneous_losses(self, players)
+    fn apply_simultaneous_losses(
+        &mut self,
+        losses: &[(PlayerId, PlayerLossReason)],
+        source: Option<&str>,
+    ) -> Result<(), String> {
+        apply_simultaneous_losses(self, losses, source)
     }
 }
 
@@ -415,7 +440,11 @@ fn player_hand_count(txn: &RulesTxn, player: PlayerId) -> usize {
             |last| last.hand_count as usize,
         )
 }
-fn capture_player_departure(txn: &RulesTxn, player: PlayerId) -> Result<PlayerLastKnown, String> {
+fn capture_player_departure(
+    txn: &RulesTxn,
+    player: PlayerId,
+    lost: PlayerLossReason,
+) -> Result<PlayerLastKnown, String> {
     let row = txn
         .state
         .rules
@@ -450,6 +479,8 @@ fn capture_player_departure(txn: &RulesTxn, player: PlayerId) -> Result<PlayerLa
             .map_err(|_| "hand count exceeds object limit")?,
         graveyard,
         devotion: devotion.into_iter().collect(),
+        lost: Some(lost),
+        lost_to_oracle_id: None,
     })
 }
 fn begin_departure(
@@ -524,7 +555,8 @@ fn begin_departure(
     Ok(())
 }
 fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
-    let last = txn.capture_player_departure(player)?;
+    // CR 104.3a: outside a loss wave, a player leaves only by conceding.
+    let last = txn.capture_player_departure(player, PlayerLossReason::Conceded)?;
     txn.begin_departure(player, last)?;
     txn.finish_departure(player)
 }
@@ -840,29 +872,46 @@ fn finish_committed_player_losses(
     txn: &mut RulesTxn,
     batch: &CommittedBatch,
 ) -> Result<bool, String> {
-    let players: Vec<_> = batch.player_losses().map(|(player, _)| player).collect();
-    if players != txn.state.rules.losing_players {
+    let losses: Vec<_> = batch.player_losses().collect();
+    if !(losses.iter().map(|(player, _)| player)).eq(&txn.state.rules.losing_players) {
         return Err("committed losses disagree with pending departures".into());
     }
-    if players.is_empty() {
+    if losses.is_empty() {
         return Ok(false);
     }
-    txn.apply_simultaneous_losses(&players)?;
+    // CR 104.3e: named before anyone leaves, while its source is still known.
+    let source = match batch.cause {
+        BatchCause::Instruction { stack_id, .. } => {
+            publish::visibility::stack_card(txn, txn.entry(stack_id)?)?
+        }
+        _ => None,
+    };
+    txn.apply_simultaneous_losses(&losses, source.as_deref())?;
     txn.finish_if_ended()
 }
-fn apply_simultaneous_losses(txn: &mut RulesTxn, players: &[PlayerId]) -> Result<(), String> {
+fn apply_simultaneous_losses(
+    txn: &mut RulesTxn,
+    losses: &[(PlayerId, PlayerLossReason)],
+    source: Option<&str>,
+) -> Result<(), String> {
     txn.rules_mut().simultaneous_losses = true;
-    txn.rules_mut().losing_players = players.to_vec();
+    txn.rules_mut().losing_players = losses.iter().map(|(player, _)| *player).collect();
     // 800.4a: every losing owner's objects leave before control grants end.
     // Frozen doomed membership prevents temporary control by another loser.
-    let last_known = players
+    let last_known = losses
         .iter()
-        .map(|player| txn.capture_player_departure(*player))
-        .collect::<Result<Vec<_>, _>>()?;
-    for (&player, last) in players.iter().zip(last_known) {
+        .map(|&(player, lost)| {
+            Ok(PlayerLastKnown {
+                lost_to_oracle_id: (source.filter(|_| lost == PlayerLossReason::Effect))
+                    .map(str::to_owned),
+                ..txn.capture_player_departure(player, lost)?
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    for (&(player, _), last) in losses.iter().zip(last_known) {
         txn.begin_departure(player, last)?;
     }
-    for &player in players {
+    for &(player, _) in losses {
         txn.finish_departure(player)?;
     }
     txn.rules_mut().simultaneous_losses = false;
@@ -922,6 +971,7 @@ impl Game {
             return Err("snapshot does not extend the verified replay prefix".into());
         }
         let game = self;
+        game.replay_in_room(journal.room)?;
         let mut external = game.state.audit.external_inputs.len();
         for index in game.state.audit.journal.len()..=journal.decisions.len() {
             while external < journal.concessions.len()

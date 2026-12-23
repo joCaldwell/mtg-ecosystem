@@ -36,6 +36,35 @@ impl AttachmentHost {
     }
 }
 
+/// How many of each step have begun in one player's turns, in
+/// `BeginningStep` order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StepCounts([u64; BeginningStep::ALL.len()]);
+impl StepCounts {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+    pub(in crate::engine) fn of(&self, step: BeginningStep) -> u64 {
+        self.0[step as usize]
+    }
+    /// CR 503.1a, 702.30a.
+    pub(in crate::engine) fn upkeeps(&self) -> u64 {
+        self.of(BeginningStep::Upkeep)
+    }
+    pub(in crate::engine) fn with_upkeeps(count: u64) -> Self {
+        let mut steps = Self::default();
+        steps.0[BeginningStep::Upkeep as usize] = count;
+        steps
+    }
+    /// Count the steps that begin as the turn enters `turn`.
+    pub(in crate::engine) fn begin(&mut self, turn: &TurnState) {
+        for step in BeginningStep::ALL {
+            self.0[step as usize] += u64::from(triggers::step_begins(step, turn));
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
@@ -43,9 +72,8 @@ pub struct Player {
     pub temptations: Quantity,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub counters: PlayerCounters,
-    /// CR 503.1a, 702.30a: how many of this player's upkeep steps have begun.
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub upkeeps: u64,
+    #[serde(default, skip_serializing_if = "StepCounts::is_empty")]
+    pub steps: StepCounts,
     pub failed_draw: bool,
     pub life: Quantity,
     pub mana: BTreeMap<Color, Quantity>,
@@ -498,9 +526,6 @@ pub(crate) fn is_zero_rank(rank: &u8) -> bool {
     *rank == 0
 }
 pub(crate) fn is_zero_count(count: &u32) -> bool {
-    *count == 0
-}
-pub(crate) fn is_zero_u64(count: &u64) -> bool {
     *count == 0
 }
 /// CR 614.1a, 702.34a, 702.133a: where a spell goes instead when it would

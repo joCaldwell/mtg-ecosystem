@@ -1,4 +1,4 @@
-import { castCostMark, commanderShort } from '@multiverse/game-ui/badges';
+import { blockedBadge, castCostMark, commanderShort } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
@@ -14,7 +14,13 @@ import { pickMarks } from './choosing.ts';
 /** The live stack's resolution beats: the session's committed views with
  * their events, each view's stack zone, and the speed setting. */
 export interface LiveBeats {
+  /** From the last step shown to the one that is: nothing before it plays. */
   readonly trail: readonly TrailStep[];
+  /** The session's own steps, for what the bar says of the open decision. */
+  readonly recent: readonly TrailStep[];
+  readonly onStackIdle?: (() => void) | undefined;
+  readonly until?: number | undefined;
+  readonly liveDuringCombat?: TrailStep['observation'] | null;
   readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
   readonly speed: BeatSpeed;
   readonly onSpeedChange: (speed: BeatSpeed) => void;
@@ -158,9 +164,8 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
   }
   for (const [id, names] of into) {
-    const verb = pairing.role === 'attack' ? 'Attacked' : 'Blocked';
-    at(id).marks.push({ key: 'paired', tone: 'bad', ...(pairing.role === 'pair' ? { short: 'Target', label: `Target for ${names.join(', ')}` }
-      : { short: `${verb} ×${names.length}`, label: `Will be ${verb.toLowerCase()} by ${names.join(', ')}` }) });
+    at(id).marks.push(pairing.role === 'block' ? blockedBadge(names, true) : { key: 'paired', tone: 'bad',
+      ...(pairing.role === 'pair' ? { short: 'Target', label: `Target for ${names.join(', ')}` } : { short: `Attacked ×${names.length}`, label: `Will be attacked by ${names.join(', ')}` }) });
   }
   const card = (c: PlayCard): PlayCard => {
     const e = extra.get(c.id);
@@ -250,9 +255,11 @@ export function withSlotMarks(table: PlayTableModel, { view, chipNames, tones, r
  * seat: only core's offers act on them. The hand leaves room for that row
  * through the whole of another player's combat, whoever is attacked, so its
  * cards never move as attackers come and go. */
-export function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>): PlayTableModel {
+export function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[]): PlayTableModel {
+  // An attacker already on a visible battlefield is its own block target.
   const attackers = view.combat.filter((attack) => attack.defender === view.viewer).flatMap((attack) => {
     const card = cards.get(attack.attacker);
+    if (card?.seat && visibleSeats?.includes(card.seat)) return [];
     return card ? [card] : [];
   });
   const combat = view.turn_owner !== view.viewer && (COMBAT_STEPS as readonly string[]).includes(view.turn.step);

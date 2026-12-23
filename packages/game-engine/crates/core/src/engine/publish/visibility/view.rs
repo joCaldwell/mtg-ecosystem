@@ -154,6 +154,8 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
             .unwrap_or_default(),
         player,
         status: p.status,
+        lost: p.last_known.as_ref().and_then(|last| last.lost),
+        lost_to_oracle_id: (p.last_known.as_ref()).and_then(|last| last.lost_to_oracle_id.clone()),
         life: p.life.clone(),
         mana: p.mana.clone(),
         restricted_mana: p
@@ -300,7 +302,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
         viewer,
         active: txn.state.rules.active,
         turn_owner: txn.state.rules.turn_owner,
-        turn: (*txn.state.rules.turn).clone(),
+        turn: turns::order::visible_turn(txn)?,
         live_turn_order,
         commanders: if include_commanders {
             txn.state
@@ -334,9 +336,9 @@ fn order_view_objects(view: &mut PermittedView) {
     // CR 406.3: this index groups exiled cards by owner without giving
     // their positions in the physical object table.
     for player in &mut view.players {
-        player.exile.sort_by(|a, b| a.0.cmp(&b.0));
+        player.exile.sort();
     }
-    view.objects.sort_by(|a, b| a.handle.0.cmp(&b.handle.0));
+    view.objects.sort_by(|a, b| a.handle.cmp(&b.handle));
 }
 
 #[cfg(debug_assertions)]
@@ -394,12 +396,15 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         keywords: _,
         protection_qualities: _,
         keyword_changes: _,
+        printed_abilities_lost: _,
+        basic_land_types_set: _,
         statics: _,
         gained_abilities: _,
         copy_exceptions: _,
         restrictions: _,
         activation_ban: _,
         token: _,
+        mana_text: _,
         plus_one_counters: _,
         loyalty_counters: _,
         loyalty_used_this_turn: _,

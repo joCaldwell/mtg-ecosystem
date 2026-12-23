@@ -16,16 +16,17 @@ pub(in crate::compose) fn crew(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(Instruction::Kernel {
         source_block: block,
-        node: kir::Node::Do(kir::Verb::Continuous {
-            what: kir::SetExpr::One {
-                object: kir::Ref::Source,
-            },
-            // CR 702.122a, 205.1b: an artifact creature, keeping its types.
+        node: kir::Node::Do(kir::Verb::Continuous(kir::Lasting {
+            hold: kir::Fixed {
+                what: kir::SetExpr::One {
+                    object: kir::Ref::Source,
+                },
+                until: kir::Until::EndOfTurn,
+            }, // CR 702.122a, 205.1b: an artifact creature, keeping its types.
             changes: vec![kir::Change::AddTypes {
                 kinds: vec![CardKind::Artifact, CardKind::Creature],
             }],
-            until: kir::Until::EndOfTurn,
-        }),
+        })),
     });
     Ok(ActivatedAbility {
         keyword: Some(ActivationKeyword::Crew),
@@ -562,13 +563,13 @@ pub(in crate::compose) fn encore(
                 )],
                 until: Until::EndOfTurn,
             }),
-            Node::Do(Verb::Continuous {
-                what: tokens,
-                changes: vec![Change::AddKeywords {
+            Node::Do(Verb::continuous(
+                tokens,
+                Until::Indefinite,
+                vec![Change::AddKeywords {
                     keywords: vec![KeywordAbility::Haste],
                 }],
-                until: Until::Indefinite,
-            }),
+            )),
         ])),
     };
     let delayed = delayed_created(

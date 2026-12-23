@@ -579,16 +579,13 @@ impl Resolution {
         let Some(RefEntry::Ref(payer)) = only(copy) else {
             return Ok(false);
         };
-        Ok(payer.scope.is_none()
-            && match only(from) {
-                Some(RefEntry::Ref(r)) => r.scope.is_none() && r.r#ref == payer.r#ref,
-                Some(RefEntry::Evaluated(e)) => {
-                    e.scope.is_none()
-                        && matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
-                    if p.step == from && p.role == vocabulary::StepResultRole::Selection)
-                }
-                _ => false,
-            })
+        // Both rows are one ability's: the block's, or one quoted ability's.
+        Ok(match only(from) {
+            Some(RefEntry::Ref(r)) => r.scope == payer.scope && r.r#ref == payer.r#ref,
+            Some(RefEntry::Evaluated(_)) => matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
+                if p.step == from && p.role == vocabulary::StepResultRole::Selection),
+            _ => false,
+        })
     }
 
     /// CR 109.5, 603.2, 608.2d: the kernel player a printed player operand
@@ -638,9 +635,10 @@ impl Resolution {
             Some(kir::PlayerExpr::ControllerOf { object })
         };
         Ok(block.refs.iter().find_map(|entry| match entry {
+            // The account names no scope for an evaluated player; its path is
+            // absolute, and the object it is read from is scoped below.
             RefEntry::Evaluated(e)
                 if e.path == path
-                    && in_scope(&e.scope)
                     && matches!(nodes.player(path), Some(ast::PlayerRef::Controller(_))) =>
             {
                 block.refs.iter().find_map(|entry| match entry {

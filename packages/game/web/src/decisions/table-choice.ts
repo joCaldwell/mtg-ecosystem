@@ -24,7 +24,7 @@ export interface TableOption {
   readonly oracle: string | null;
   /** The choice is which effect changes one hit: the effect, its source while that is seen, and the line it came from. */
   readonly hit?: { readonly effect: string; readonly source: string | null; readonly line: string | null };
-  /** A colour candidate's colour, for its mana symbol. */
+  /** The colour whose mana symbol the option carries. */
   readonly color?: Option['color'];
 }
 
@@ -87,15 +87,19 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
 /** An option's label without the number that tells it from its twins. */
 export const unnumbered = ({ label, ordinal }: Pick<TableOption, 'label' | 'ordinal'>) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
 
+/** `names`, each that repeats numbered to tell it from its twins. */
+export const numberTwins = (names: readonly string[]): string[] => names.map((name, i) => {
+  const twins = names.flatMap((other, j) => other === name ? [j] : []);
+  return twins.length > 1 ? `${name} · ${twins.indexOf(i) + 1}` : name;
+});
+
 /** Triggers to order by name, `alike` without the number that tells one from
  * its twins. Core words and numbers one whose source has left by its rules
  * text, which its row says already: `source` names that one's card. */
 export function triggerNames(options: readonly TableOption[], source: (option: TableOption, text: string) => string | undefined): ReadonlyMap<number, { readonly name: string; readonly alike: string }> {
   const alike = options.map((option) => { const said = unnumbered(option); return (option.detail.endsWith(said) && source(option, said)) || said; });
-  return new Map(options.map((option, i) => {
-    const same = alike[i]!, twins = alike.flatMap((name, j) => name === same ? [j] : []);
-    return [option.index, { alike: same, name: twins.length > 1 ? `${same} · ${twins.indexOf(i) + 1}` : same }];
-  }));
+  const names = numberTwins(alike);
+  return new Map(options.map((option, i) => [option.index, { alike: alike[i]!, name: names[i]! }]));
 }
 
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
@@ -152,8 +156,8 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs; for a
- * choice of player, what its line says after asking for one (Sylvan Offering asks twice); for a trigger's
- * targets, its `targetNote`. */
+ * choice of player, what its line says after asking for one (Sylvan Offering asks twice), a trigger's whole
+ * line if it asks in other words (Akroan Horse); for a trigger's targets, its `targetNote`. */
 export function offerNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
@@ -163,7 +167,8 @@ export function offerNote(request: Decision, context: Pick<DecisionContext, 'pro
   const aimed = targetNote(request, context);
   if (aimed) return aimed;
   const line = context.instruction?.text ?? '', asked = `${context.prompt}. `;
-  return !shown && request.candidates.some((c) => c.candidate === 'player') && line.startsWith(asked) ? line.slice(asked.length) : null;
+  if (shown || !request.candidates.some((c) => c.candidate === 'player')) return null;
+  return line.startsWith(asked) ? line.slice(asked.length) : context.source?.kind === 'triggered' && plain(line) !== plain(asked) && line ? line : null;
 }
 
 /** Whether the prompt already says the name, whole: "Use Agent's Toolkit?". */
@@ -496,14 +501,16 @@ export function stepProgress(progress: DecisionContext['progress'], picked: stri
 
 /** The context with each modal target slot named by the mode it belongs to
  * (CR 601.2c, 700.2c), `modes` being the announced modes' printed lines; a
- * mode with several slots keeps core's name after its own. */
+ * mode with several slots keeps core's name after its own. A trigger's
+ * text is then its mode's line, or empty beside several slots, whose names say it. */
 export function modeSlotNames(context: DecisionContext | null, request: Decision | null, modes: readonly string[] | undefined): DecisionContext | null {
   if (!context?.slots || !modes?.length || request?.reason.reason !== 'targets' || request.shape.shape !== 'pick') return context;
   const { specs } = request.reason;
   const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs.find((spec) => spec.slot === role.spec)?.mode ?? null : null);
-  return { ...context, slots: context.slots.map((slot, i) => {
-    const mode = at[i], line = mode == null || slot.original ? null : modes[mode]?.replace(/\.$/, '');
-    return line ? { ...slot, name: at.filter((other) => other === mode).length > 1 ? `${line} · ${slot.name}` : line } : slot;
+  const lines = at.map((mode, i) => mode == null || context.slots![i]?.original ? null : modes[mode] ?? null), { source } = context;
+  return { ...context, ...(source?.kind === 'triggered' && lines[0] ? { source: { ...source, text: lines.length > 1 ? '' : lines[0] } } : {}), slots: context.slots.map((slot, i) => {
+    const line = lines[i]?.replace(/\.$/, '');
+    return line ? { ...slot, name: at.filter((other) => other === at[i]).length > 1 ? `${line} · ${slot.name}` : line } : slot;
   }) };
 }
 

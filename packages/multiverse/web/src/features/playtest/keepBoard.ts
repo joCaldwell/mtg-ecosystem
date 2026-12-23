@@ -29,19 +29,21 @@ const DROPPED: Readonly<Record<DropKind, string>> = {
   copied_values: "How it differs from the card it copies, or when it stops being a copy, is lost.",
   emblem: "The emblem is lost.",
   added_phase: "An extra phase this turn is lost.",
+  turn_order: "Extra turns, and turns and steps still to be skipped, are lost.",
   mana_rule: "Floating mana loses its special rules.",
   ability_order: "The order its abilities apply in is lost.",
   phase_in: "It won't phase in on its own.",
   used_this_turn: "An ability used this turn counts as unused.",
 };
-/** Why the board can't be kept at this moment. */
-export const NOT_NOW: Readonly<Record<NoBoard, string>> = {
+/** Why the board can't be kept at this moment. A game a rules error didn't stop stands at a limit when it kept nothing. */
+export const notNowWords = (reason: NoBoard, fault: boolean): string => reason !== "nothing_kept" ? NOT_NOW[reason]
+  : `There is no board from before the ${fault ? "error" : "pause"} to keep.`;
+const NOT_NOW: Readonly<Record<Exclude<NoBoard, "nothing_kept">, string>> = {
   not_main_phase: "Only in a main phase.",
   stack_not_empty: "Wait until the stack is empty.",
   deciding: "Finish the current decision first.",
   active_player_left: "The player whose turn it is has left. Wait for the next turn.",
   game_over: "The game is already over.",
-  nothing_kept: "There is no board from before the error to keep.",
 };
 /** One thing the playtest can't hold; `count` cards of that name share it. */
 export interface LostRow { title: string; reason: string; source: string | null; count: number }
@@ -104,7 +106,7 @@ const printedName = ({ name }: OutToken) => name?.replace(/ Token$/, "");
 const sameToken = (a: Token, b: OutToken) => a.name === printedName(b) && a.legendary === b.legendary && a.snow === b.snow &&
   sameSet(a.types, b.types) && sameSet(a.subtypes, b.subtypes) && sameSet(a.colors, b.colors);
 
-export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[]; moment: string } {
+export function keepBoard({ session, started, kept: { board, dropped }, round, cards: read, printings, decks, game, newId }: KeptGame): { action: BoardAction; rows: LostRow[]; moment: { turn: string; phase: string } } {
   const f = session.frame;
   const { seats: outSeats, active, battlefield, lands_played, monarch, step, turn: engineTurn, unexplained: _told, ...restOfBoard } = board;
   nothingLeft(restOfBoard);
@@ -256,7 +258,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   const bearers = new Map<number, string>();
   for (const [n, p] of inPlay.entries()) {
     const { handle, kind, owner: outOwner, controller: outController, entered_this_turn: _entered, ready: _ready, tapped, damage, counters, attached_to, class_level, prepared, monstrous,
-      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, exiled_with, merged, unexplained: _none, ...rest } = p;
+      goaded_by, unlocked, back_face, face_down: _down, phased_out, ring_bearer, remembered, nothing_chosen, no_effect_running: _quiet, exiled_with, merged, unexplained: _none, ...rest } = p;
     nothingLeft(rest);
     const at = { card: handle }, id = idOf(handle), owner = seatOf(outOwner), controller = seatOf(outController), was = f.objects[id];
     const card = cardOf(p), down = faceDown(p), face = faceNow(handle, back_face), hurt = amount(damage, at);
@@ -365,7 +367,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   if (!numbered) rows.push({ title: "Turn number", reason: "A player left, or a turn was added or skipped, so it may be off.", source: null, count: 1 });
   const phase = step === "postcombat_main" ? "second main phase" : "first main phase";
   return {
-    moment: `${whose(now.seat)} turn${numbered ? ` ${turn}` : ""}, ${phase}`,
+    moment: { turn: `${board.active ? `Seat ${board.active + 1}'s` : "your"} turn${numbered ? ` ${turn}` : ""}`, phase },
     rows,
     action: { type: "board", made: [...made.values()], frame: {
       objects, life, player, opponents, turn, active: now.seat,

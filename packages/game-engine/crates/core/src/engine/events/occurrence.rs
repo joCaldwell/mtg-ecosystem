@@ -714,6 +714,8 @@ fn apply_occurrence_leaf(
                     }
                     // The batch boundary admits it only from an instruction.
                     PlayerLossReason::Effect => false,
+                    // CR 104.3a: a concession departs at once, with no loss event.
+                    PlayerLossReason::Conceded => true,
                 }
             {
                 return Err("invalid state-based player loss".into());
@@ -929,103 +931,7 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
-        ProposedEvent::TurnTransition { next, owner } => {
-            if !matches!(_txn.state.rules.frame, Frame::Transition)
-                || _txn.next_turn_state()? != (next.clone(), *owner)
-            {
-                return Err("invalid turn-transition event".into());
-            }
-            // CR510.4/702.7b: capture eligibility atomically as the first
-            // damage step begins, before any later departure boundary.
-            if next.step == TurnStep::FirstStrikeDamage {
-                _txn.rules_mut().first_strike_participants = _txn.first_strikers()?;
-            }
-            // CR511.3: remove every combatant as the end of combat step
-            // ends, before the separately budgeted postcombat entry unit.
-            // CR 500.5a, 511.2: the combat phase ends with it, and so does
-            // every effect "until end of combat".
-            let mut expired_effects = if _txn.state.rules.turn.step == TurnStep::EndCombat {
-                _txn.clear_combat();
-                _txn.rules_mut().history.combat = None;
-                _txn.expire_end_of_combat()
-            } else {
-                vec![]
-            };
-            // CR 503.1a, 702.30a: count each player's upkeeps as they begin.
-            if next.step == TurnStep::Upkeep && next.step != _txn.state.rules.turn.step {
-                _txn.rules_mut().players[owner.0 as usize].upkeeps += 1;
-            }
-            let previous =
-                (*std::mem::replace(&mut _txn.rules_mut().turn, Shared::new(next.clone()))).clone();
-            let previous_owner = std::mem::replace(&mut _txn.rules_mut().turn_owner, *owner);
-            _txn.rules_mut().active = _txn.is_live(*owner).then_some(*owner);
-            if next.step != previous.step || next.number != previous.number {
-                expired_effects.extend(_txn.expire_at_step_start(&previous, previous_owner));
-            }
-            if next.number != previous.number {
-                if !_txn.state.rules.mana_ability_uses.is_empty() {
-                    _txn.rules_mut().mana_ability_uses.clear();
-                }
-                if !_txn.state.rules.activation_uses.is_empty() {
-                    _txn.rules_mut().activation_uses.clear();
-                }
-                if !_txn.state.rules.trigger_uses.is_empty() {
-                    _txn.rules_mut().trigger_uses.clear();
-                }
-                if !_txn.state.rules.action_uses.is_empty() {
-                    _txn.rules_mut().action_uses.clear();
-                }
-                _txn.rules_mut().history.rotate(next.number);
-                _txn.retire_random_outcomes(next.number);
-                _txn.retire_votes(next.number);
-                if _txn
-                    .state
-                    .rules
-                    .cast_uses
-                    .iter()
-                    .any(|uses| !uses.is_empty())
-                {
-                    _txn.rules_mut().cast_uses = std::array::from_fn(|_| vec![]);
-                }
-                let active = _txn.state.rules.active;
-                if active.is_some() {
-                    _txn.rules_mut().objects.mutate_where(
-                        |o| {
-                            o.zone == Zone::Battlefield
-                                && Some(o.controller) == active
-                                && !o.attack_ready
-                        },
-                        |o| o.attack_ready = true,
-                    );
-                }
-            }
-            let phased_in = if next.step == TurnStep::Untap {
-                // CR 502.1: the turn begins before anything phases in.
-                if next.number != previous.number
-                    && let Some(events) = &mut _txn.table_events
-                {
-                    events.push(publish::table_events::Beat::TurnBegan(
-                        *owner,
-                        next.number,
-                        next.round,
-                    ));
-                }
-                _txn.phase_in_for_next_untap(previous_owner)?
-            } else {
-                vec![]
-            };
-            EventFacts {
-                turn: Some(TurnChange {
-                    phased_in,
-                    previous,
-                    current: next.clone(),
-                    previous_owner,
-                    owner: *owner,
-                }),
-                expired_effects,
-                ..Default::default()
-            }
-        }
+        ProposedEvent::TurnTransition { advance } => turns::transition::apply(_txn, advance)?,
         ProposedEvent::Mutate {
             object,
             spell,
@@ -1378,7 +1284,7 @@ fn apply_occurrence_leaf(
             // CR 611.2e: ETB observers see the effect and the successful
             // entry together. A redirect has no battlefield recipient.
             let effect = authority
-                .entry_effect(*object)
+                .entry_effect()
                 .filter(|_| movement.destination == Zone::Battlefield)
                 .map(|block| effects::entry_effect(_txn, movement.successor, block))
                 .transpose()?;

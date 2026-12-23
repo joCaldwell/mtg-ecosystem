@@ -39,7 +39,7 @@ export interface Option {
   /** The printed card behind a source-backed option, for its image when the
    * viewer is permitted the card but not an object handle. */
   readonly oracle?: string;
-  /** A colour candidate's colour, for its mana symbol. */
+  /** A colour candidate's colour, or the mana a basic land type taps for (CR 305.6), for its mana symbol. */
   readonly color?: Extract<Candidate, { candidate: 'color' }>['color'];
 }
 export interface ChoiceRow extends Option {
@@ -147,13 +147,22 @@ export function xCost(source: DecisionSource | null | undefined, manaCost: strin
 }
 
 /** What a pending trigger saw, from the event objects core permits its
- * chooser (CR 603.3b): "saw Forest enter". An object the table cannot name is
- * "a card"; players are `toldApart`'s, and amounts are not said. */
+ * chooser (CR 603.3b): "saw Forest enter". One that has left goes by its last
+ * name and size (CR 608.2h); one the table cannot name is "a card"; players are
+ * `toldApart`'s, and amounts are not said. */
 export function triggerSaw(label: CandidateLabel | undefined, nameOf: (handle: string) => string | null): string | null {
-  const said = (label?.event_reads ?? []).flatMap((read) => {
+  const reads = label?.event_reads ?? [];
+  const named = (read: Extract<(typeof reads)[number], { kind: 'object' }>) => {
+    const { name, power, toughness } = read.was ?? { name: nameOf(read.object) };
+    return name && power != null && toughness != null ? `${name} (${power}/${toughness})` : name;
+  };
+  const said = reads.flatMap((read) => {
     if (read.kind === 'object') {
-      const name = nameOf(read.object) ?? 'a card';
-      return [read.saw ? read.saw.replace('{}', name) : `saw ${name}`];
+      const name = named(read);
+      // CR 400.7: a creature and the card it became died once; a named one says so, the creature first.
+      const became = read.role === 'zone_change_successor';
+      if ((!name || became) && reads.some((other) => other.kind === 'object' && other.saw === read.saw && became !== (other.role === 'zone_change_successor') && named(other))) return [];
+      return [read.saw ? read.saw.replace('{}', name ?? 'a card') : `saw ${name ?? 'a card'}`];
     }
     if (read.kind === 'stack') { const name = nameOf(read.stack); return name ? [`saw ${name}`] : []; }
     return [];
@@ -170,6 +179,7 @@ function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLab
     .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
+const LAND_MANA = { plains: 'W', island: 'U', swamp: 'B', mountain: 'R', forest: 'G' } as const;
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
@@ -219,7 +229,7 @@ export function candidateOption(
   return {
     id: String(index), label: name + ordinal + (lender ? ` (${lender})` : '') + mana + terms + less, detail,
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
-    ...(c?.candidate === 'color' ? { color: c.color } : {}),
+    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };
 }
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */

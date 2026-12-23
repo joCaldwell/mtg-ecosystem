@@ -161,6 +161,7 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
    for buttons, so showing a board moves nothing (the chip still takes clicks). */
 .seat button.name { min-block-size: 0; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
 .commander { margin-inline-start: .35em; color: var(--game-muted); font-weight: 500; }
+.seat button.name[draggable="true"] { cursor: grab; }
 button.name:hover, button.name:focus-visible { color: var(--game-text); text-decoration: underline; text-underline-offset: 3px; }
 /* The player taking the turn: an amber dot in the gap before the name
    (the life box's .75rem end margin), so it costs no name room and no
@@ -180,6 +181,18 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 }
 .line { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; min-block-size: 1.25rem; }
 .seat .line > .choices { min-block-size: 0; margin-inline-start: auto; }
+/* What combat will do to the player, whole at the end of the chip: the tags
+   fold and the name shortens for it. Only past the hand count's room does its
+   small line give way. */
+.forecast { flex: 0 1 auto; display: grid; justify-items: end; gap: .1875rem; min-inline-size: 0; margin-inline-start: .5rem; white-space: nowrap; font-family: var(--game-sans); font-variant-numeric: tabular-nums; }
+.id:has(+ .forecast) { flex-shrink: 0; min-inline-size: 5.25rem; }
+/* Beside an offer it keeps the room of its usual words. */
+.seat[data-candidate] .forecast { min-inline-size: 5.75rem; }
+.total { color: var(--game-text); font-size: 1.25rem; font-weight: 700; line-height: 1.25rem; letter-spacing: -.02em; block-size: 1.25rem; }
+.lead { margin-inline-end: .3125rem; color: var(--game-muted); font-weight: 500; letter-spacing: 0; }
+.lead[data-word] { font-size: .75rem; }
+.forecast[data-lethal] .total { color: var(--game-bad); }
+.note { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--game-muted); font-size: .71875rem; font-weight: 500; line-height: 1.125rem; }
 /* The panel's heading over the cards attached to the player. */
 .attached { padding: .25rem .625rem; color: var(--game-muted); font-size: .75rem; }
 .seat .counter {
@@ -312,6 +325,9 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .line { justify-self: stretch; }
 .seat[data-form='stack'] .line > .choices { align-self: start; block-size: 1.125rem; margin-inline-start: 0; }
 .seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
+/* A compact cell has room for the total to come; a stacked one says it in words only. */
+.seat[data-form] .note { display: none; }
+.seat[data-form='stack'] .forecast { position: absolute; inline-size: 1px; min-inline-size: 0; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 /* Effect marks sit either side of the shorter total. */
 .seat[data-form='stack'] .lifeMarks > * {
   inset-inline-start: calc(50% + 2rem * cos(var(--game-ring-at)));

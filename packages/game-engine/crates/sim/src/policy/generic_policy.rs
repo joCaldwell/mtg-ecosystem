@@ -406,6 +406,16 @@ fn in_viewers_hand(view: &PermittedView, object: &VisibleObject) -> bool {
     object.zone == (Zone::Hand { owner: view.viewer })
 }
 
+/// The most times a turn a seat uses one ability of one object, which
+/// another permanent can make free.
+const MAX_USES: usize = 16;
+
+/// CR 712.6c-e: the face of `o`, a card printed as `d`, that is up.
+fn face_up<'a>(o: &VisibleObject, d: &'a Definition) -> &'a Definition {
+    let up = o.faces.as_ref().and_then(|faces| faces.active_face);
+    up.and_then(|face| d.face(face.into())).unwrap_or(d)
+}
+
 impl Strategy<'_> {
     pub(super) fn reserve_reactive_tap(&self, o: &VisibleObject) -> bool {
         self.def(o.values_oracle_id()).is_ok_and(|d| {
@@ -432,10 +442,19 @@ impl Strategy<'_> {
                 None => Some(d),
             }
         };
+        // The face an ability of card `id` is printed on: the one its source
+        // has up, else the front.
+        let source_face = |id: &str, source: Option<&ObjectHandle>| {
+            let d = self.def(id).ok()?;
+            let source = source.and_then(visible);
+            let source = source.filter(|o| o.values_oracle_id() == id);
+            Some(source.map_or(d, |o| face_up(o, d)))
+        };
         let (d, p) = if let Some(t) = &s.triggered {
             match &t.ability {
                 VisibleTriggerAbility::Intrinsic { index } => {
-                    let d = self.def(t.oracle_id.as_deref()?).ok()?;
+                    let source = t.source.as_ref().and_then(|s| s.current.as_ref());
+                    let d = source_face(t.oracle_id.as_deref()?, source)?;
                     let a = d.triggered.get(*index as usize)?;
                     (d, ability_program(s, &a.program, a.modal.as_ref())?)
                 }
@@ -495,7 +514,7 @@ impl Strategy<'_> {
                 | VisibleTriggerAbility::Rule { .. } => return None,
             }
         } else if let Some(a) = &s.ability {
-            let d = self.def(&a.oracle_id).ok()?;
+            let d = source_face(&a.oracle_id, a.source.current.as_ref())?;
             let ActivatedAbilityIdentity::Printed { index } = a.ability else {
                 return None;
             };
@@ -620,7 +639,7 @@ impl Strategy<'_> {
     fn harmful_attachment(&self, d: &Definition) -> bool {
         use mtg_contracts::kir::{Change, CombatRule, StaticRule};
         d.static_abilities.iter().any(|ability| match &ability.effect {
-            StaticEffect::Continuous { affects, changes, .. } if affects.attachment().is_some() => changes.iter().any(|change| {
+            StaticEffect::Continuous(kir::Lasting { hold: kir::Open { scope: affects, .. }, changes }) if affects.attachment().is_some() => changes.iter().any(|change| {
                 matches!(change, Change::PowerToughness { power, toughness }
                     if [power, toughness].into_iter().filter_map(|n| n.as_fixed()).any(Quantity::is_negative))
             }),
@@ -747,12 +766,12 @@ impl Strategy<'_> {
                         // including self, so autonomous activations cannot cycle.
                         && self.def(o.values_oracle_id()).is_ok_and(|target|
                             !target.activated.iter().any(|a| contains_untap(&a.program)))
-                }).max_by_key(|o| (self.value(o), o.handle.0.as_str())).map(|o| o.handle.clone());
+                }).max_by_key(|o| (self.value(o), &o.handle)).map(|o| o.handle.clone());
             }
             return self.defensive_untap_target(v, d, p, t, candidates);
         }
         self.desirable_objects(v, d, p, t, candidates)
-            .max_by_key(|o| (self.value(o), o.handle.0.as_str()))
+            .max_by_key(|o| (self.value(o), &o.handle))
             .map(|o| o.handle.clone())
     }
     /// The objects `object_target` ranks for an ordinary target slot.
@@ -858,7 +877,7 @@ impl Strategy<'_> {
                     .is_yes()
                 })
             })
-            .max_by_key(|o| (self.value(o), o.handle.0.as_str()))
+            .max_by_key(|o| (self.value(o), &o.handle))
             .map(|o| o.handle.clone())
     }
     pub(super) fn player_target(
@@ -972,7 +991,7 @@ impl Strategy<'_> {
                                 .map(|(d, _)| d.characteristics.printed_mana_value())
                         })
                         .unwrap_or_default(),
-                    s.handle.clone().map(|h| h.0),
+                    s.handle.clone(),
                 )
             })
             .and_then(|s| s.handle.clone())
@@ -2396,15 +2415,16 @@ impl Strategy<'_> {
                 index: ability as u32,
             },
         };
+        let action = PaymentAction::Activate(o.handle.clone(), ability);
+        let used = &self.memory.payment.used[usize::from(v.viewer.0)];
         if !in_zone
+            || used.iter().filter(|used| **used == action).count() >= MAX_USES
             || self
                 .memory
                 .offered_activations
                 .as_ref()
                 .is_some_and(|actions| !actions.contains(&offered))
-            || self.memory.payment.failed[usize::from(v.viewer.0)].iter().any(|failed| {
-                matches!(failed, PaymentAction::Activate(handle, index) if handle == &o.handle && *index == ability)
-            })
+            || self.memory.payment.failed[usize::from(v.viewer.0)].contains(&action)
             // An X ability's readiness is judged at the X it announces.
             || (a.x_mana == 0 && !self.program_ready(v, d, &a.program))
         {
@@ -2548,13 +2568,23 @@ impl Strategy<'_> {
             (hybrid, None, plan)
         };
         let cost = a.announced_cost(&hybrid, x.as_ref());
+        // Nothing runs out when an ability costs nothing: once a turn is enough.
+        // A symbol paid with life (CR 107.4f) leaves no mana but isn't free.
+        if hybrid.is_empty()
+            && cost.colored.is_empty()
+            && cost.generic == Quantity::zero()
+            && (terms.0.iter()).all(|term| matches!(term, mtg_contracts::CostTerm::Mana { .. }))
+        {
+            self.memory.payment.failed[usize::from(v.viewer.0)].push(action.clone());
+        }
         self.memory.mana_plan = plan;
         self.memory.hybrid_choices = hybrid;
         self.memory.planned_x = x;
         self.memory.payment.reserved_energy = terms.energy().cloned();
         self.memory.payment.exclude = (tap || sac).then(|| o.handle.clone());
         self.memory.payment.announced_cost = Some(cost);
-        self.memory.payment.action = Some(PaymentAction::Activate(o.handle.clone(), ability));
+        self.memory.payment.used[usize::from(v.viewer.0)].push(action.clone());
+        self.memory.payment.action = Some(action);
         Some(Action::ActivateAbility {
             object: o.handle.clone(),
             ability: ActivatedAbilityIdentity::Printed {
@@ -2798,6 +2828,7 @@ impl Strategy<'_> {
             let Ok(d) = self.def(o.values_oracle_id()) else {
                 continue;
             };
+            let d = face_up(o, d);
             for ability in 0..d.activated.len() {
                 if let Some(r) = self.activation(v, o, d, ability) {
                     return Ok(r);

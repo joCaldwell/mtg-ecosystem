@@ -57,7 +57,7 @@ fn untap_step_statics_join_limits_and_skips() {
             .filter(|e| matches!(e, LifeChanged { .. } | Drawn { .. }))
             .collect();
         assert!(
-            matches!(kept[..], [LifeChanged { player: PlayerId(1), previous, current }, Drawn { player: PlayerId(1), count }]
+            matches!(kept[..], [LifeChanged { player: PlayerId(1), previous, current, .. }, Drawn { player: PlayerId(1), count }]
                 if *previous == 40.into() && *current == 32.into() && *count == 1.into()),
             "{seat:?}"
         );
