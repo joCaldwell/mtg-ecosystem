@@ -397,8 +397,9 @@ fn minimum_pick(shape: &Shape) -> Result<Answer, String> {
 /// a seat's own answer for a rule the shape cannot state (or the policy
 /// offered none). Picks come stop-first (fewest picks, earliest candidates)
 /// through core's prefix search; the list is bounded.
-pub fn alternatives(shape: &Shape) -> Vec<Answer> {
+pub fn alternatives(decision: &Decision<Viewer>) -> Vec<Answer> {
     const LIMIT: usize = 16;
+    let shape = &decision.shape;
     let answers = match shape {
         Shape::Pick { slots, rules } => {
             let mut out = vec![];
@@ -456,6 +457,8 @@ pub fn alternatives(shape: &Shape) -> Vec<Answer> {
         }
     }
     seen.truncate(LIMIT);
+    // CR 734.1: a required pick may have nothing to pick. Always the last resort.
+    seen.extend(decision.cancel.then_some(Answer::Cancel));
     seen
 }
 /// Depth-first over slot `i` from allowed position `from`: close the slot

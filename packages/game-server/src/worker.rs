@@ -2155,12 +2155,8 @@ impl Worker {
         // match pauses. A dry run journals nothing and, like the policy's
         // time, is charged to no seat's clock.
         let searching = Instant::now();
-        let shape = &committed
-            .decision
-            .as_ref()
-            .ok_or("automated seat lost its decision")?
-            .shape;
-        let retry = crate::policy::alternatives(shape)
+        let decision = (committed.decision.as_ref()).ok_or("automated seat lost its decision")?;
+        let retry = crate::policy::alternatives(decision)
             .into_iter()
             .filter(|answer| refused.as_ref() != Some(answer))
             .find(|answer| {

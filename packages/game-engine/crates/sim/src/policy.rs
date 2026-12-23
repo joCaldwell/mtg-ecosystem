@@ -229,6 +229,8 @@ struct PaymentAttempt {
     announced_cost: Option<ManaCost>,
     turn: u64,
     failed: [Vec<PaymentAction>; 4],
+    /// Each seat's activations this turn, one row per use.
+    used: [Vec<PaymentAction>; 4],
     /// CR 734.1: each seat's casts chosen from a resolving instruction this
     /// turn. The same one is offered again only once it was reversed, and the
     /// reversal can give the card a new handle.
@@ -243,6 +245,7 @@ impl PaymentAttempt {
         if self.turn != view.turn.number {
             self.turn = view.turn.number;
             self.failed.iter_mut().for_each(Vec::clear);
+            self.used.iter_mut().for_each(Vec::clear);
             self.resolution_casts.iter_mut().for_each(Vec::clear);
         }
     }
