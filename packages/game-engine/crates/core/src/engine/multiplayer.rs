@@ -496,6 +496,8 @@ fn begin_departure(
 ) -> Result<(), String> {
     txn.rules_mut().players[player.0 as usize].last_known = Some(last);
     txn.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
+    // Also a player who lost to the answer their concession waited for.
+    txn.rules_mut().pending_concessions.retain(|p| *p != player);
     txn.transfer_departing_designation(player)?;
     // CR 800.4a: the leaving player's emblems leave the game too.
     txn.rules_mut()

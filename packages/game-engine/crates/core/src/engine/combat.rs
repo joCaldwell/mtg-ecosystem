@@ -1647,6 +1647,7 @@ fn finish_if_ended(txn: &mut RulesTxn) -> Result<bool, String> {
     match live.as_slice() {
         [] => {
             txn.rules_mut().pending = None;
+            txn.rules_mut().pending_concessions.clear();
             txn.rules_mut().frame = Frame::Draw;
             txn.record_event(Event::GameDrawn)?;
             Ok(true)
@@ -1661,6 +1662,7 @@ fn finish_if_ended(txn: &mut RulesTxn) -> Result<bool, String> {
 /// CR 104.1, 104.2: the game ends at once with `winner` as its winner.
 fn finish_game(txn: &mut RulesTxn, winner: PlayerId) -> Result<(), String> {
     txn.rules_mut().pending = None;
+    txn.rules_mut().pending_concessions.clear();
     txn.rules_mut().frame = Frame::Finished { winner };
     txn.rules_mut().priority = winner;
     txn.record_event(Event::GameWon { winner })
