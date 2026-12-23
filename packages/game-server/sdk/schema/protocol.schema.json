@@ -3179,6 +3179,13 @@
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
+            },
+            "source": {
+              "description": "CR 113.7: the permanent whose ability gives it, if not the spell.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

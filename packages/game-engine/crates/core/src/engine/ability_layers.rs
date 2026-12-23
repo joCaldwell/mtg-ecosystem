@@ -27,11 +27,9 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 mod borrowed;
-use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
-    Change, ChangeOp, GrantedAbility, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
-    Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
+    Change, ChangeOp, GrantedAbility, Layer, Scope, SpellRuleGift, StaticRule, SubtypeFamily,
 };
 
 pub(in crate::engine) use crate::query::GrantedRef;

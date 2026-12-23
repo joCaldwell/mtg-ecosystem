@@ -369,13 +369,24 @@ fn prohibition_window(x: &ast::GameProhibition) -> Option<&ast::ProhibitionWindo
     }
 }
 
-/// CR 611.3, 601.2i: this clause limits use of a static permission.
-fn own_turn_cast_limit(ability: &ast::Ability) -> bool {
-    matches!(ability, ast::Ability::Static(block)
-        if matches!(&*block.effect, ast::StaticEffect::PlayPermission(permission)
-            if matches!(permission.permission.use_limit.as_deref(),
-                Some(ast::CardPlayInstructionUseLimit::Turn(limit))
-                    if limit.maximum == 1 && limit.during == ast::CardPlayInstructionUseLimitTurnDuring::Your)))
+/// CR 611.3, 601.2i: where "once during each of your turns" limits a static
+/// permission or a price it gives.
+fn own_turn_cast_limit(ability: &ast::Ability) -> Option<&'static str> {
+    let ast::Ability::Static(block) = ability else {
+        return None;
+    };
+    let your_turn = |maximum, during| {
+        maximum == 1 && during == ast::CardPlayInstructionUseLimitTurnDuring::Your
+    };
+    match &*block.effect {
+        ast::StaticEffect::PlayPermission(x) => matches!(x.permission.use_limit.as_deref(),
+            Some(ast::CardPlayInstructionUseLimit::Turn(x)) if your_turn(x.maximum, x.during))
+        .then_some("/effect/permission/useLimit"),
+        ast::StaticEffect::AlternativeCost(x) => (x.use_limit.as_deref())
+            .is_some_and(|x| your_turn(x.maximum, x.during))
+            .then_some("/effect/useLimit"),
+        _ => None,
+    }
 }
 
 struct Carriers {
@@ -488,6 +499,13 @@ impl Carriers {
                 ast::AbilityNode::StaticEffect(x) => static_permission(x),
                 _ => None,
             };
+            // CR 601.3b: "the next [spell] you cast this turn can be cast as
+            // though it had flash" prints no "may".
+            if permission.is_some_and(|permission| permission.occurrence.is_some()) {
+                let printed = format!("{path}/permission");
+                clauses
+                    .retain(|(at, clause)| !matches!(clause, PrintedClause::May) || *at != printed);
+            }
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
                 clauses.push((payment, PrintedClause::May));
@@ -553,11 +571,8 @@ impl Carriers {
                 ));
             }
         });
-        if own_turn_cast_limit(ability) {
-            clauses.push((
-                "/effect/permission/useLimit".to_owned(),
-                PrintedClause::Condition,
-            ));
+        if let Some(path) = own_turn_cast_limit(ability) {
+            clauses.push((path.to_owned(), PrintedClause::Condition));
         }
         let mut unbounded = BTreeSet::new();
         let mut unbounded_choices = BTreeSet::new();
@@ -820,8 +835,11 @@ pub(super) fn choices_printed(
     carriers.add("", &[], &mut found);
     let text = rules_text(line);
     entry_decline_printed(&text, ability)?;
-    if own_turn_cast_limit(ability)
-        && !text.starts_with("once during each of your turns, you may cast ")
+    if own_turn_cast_limit(ability).is_some()
+        && !["cast ", "pay "].iter().any(|what| {
+            text.strip_prefix("once during each of your turns, you may ")
+                .is_some_and(|rest| rest.starts_with(what))
+        })
     {
         return Err(disagrees());
     }

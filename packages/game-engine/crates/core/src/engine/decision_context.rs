@@ -350,6 +350,19 @@ fn granted_line(
         false => format!("Granted by {}: {line}", definition.name),
     })
 }
+/// The permanent and the line that give a spell being cast one of its options.
+fn given_option_source(txn: &RulesTxn, viewer: PlayerId, option: u32) -> Option<DecisionSource> {
+    let offered = txn.optional_cost_declarations(txn.top().ok()?).ok()?;
+    let given = offered.get(option as usize)?.0.given()?;
+    let object = given.source()?;
+    Some(DecisionSource {
+        kind: DecisionSourceKind::Effect,
+        oracle_id: txn.visible_ability_oracle_id(object).ok()?.into(),
+        object: txn.handle_for(viewer, object).ok(),
+        ability: None,
+        text: txn.granted_line(given.grant, Some(given.key), false)?,
+    })
+}
 /// CR 607.2a: the printed line of a borrowed ability, or the intrinsic
 /// ability of a basic land type (CR 305.6).
 fn borrowed_line(
@@ -1576,10 +1589,16 @@ fn candidate_label(
                 }
             }
         },
-        Candidate::CastOption { label, mana, .. } => {
+        Candidate::CastOption {
+            option,
+            label,
+            mana,
+            ..
+        } => {
             return CandidateLabel {
                 text: label.clone(),
                 mana: mana.clone(),
+                source: given_option_source(txn, viewer, *option),
                 ..Default::default()
             };
         }

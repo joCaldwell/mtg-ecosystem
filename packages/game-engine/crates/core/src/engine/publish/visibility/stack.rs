@@ -614,7 +614,9 @@ fn project_stack_entry<
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         mode_targets,
         declared: decision_context::declared_options(txn, instance)?,
+        // CR 708.4: nothing its hidden face asks for is told.
         terms: (instance.kind.is_spell()
+            && !txn.is_face_down(instance.source_id()?)
             && instance.payment.lock.is_some()
             && !txn.stack_entry_complete(instance))
         .then(|| txn.spell_cost_terms(instance))

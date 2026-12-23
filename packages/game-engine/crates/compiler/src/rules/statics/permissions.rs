@@ -270,6 +270,9 @@ pub(super) fn granted_graveyard_flashback(
     let Some(defined) = granted.cost_definition.as_deref() else {
         return Ok(None);
     };
+    if each.filter.cast.is_some() {
+        return Ok(None);
+    }
     if granted.keyword.keyword != "flashback"
         || m.for_each.is_some()
         || m.multiplier.is_some()

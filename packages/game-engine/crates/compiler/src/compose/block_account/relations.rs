@@ -57,7 +57,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         // turn, the next turn, any or every player's, a damage recipient.
         // A prohibition's "during [whose] turn" names its player in
         // `whose`, which this account reads.
-        ("during", "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
+        ("during", "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "turn")
         | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | (
             "to",

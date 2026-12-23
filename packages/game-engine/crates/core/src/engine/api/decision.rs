@@ -140,6 +140,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .unwrap_or_else(|| "Cast cost".into()),
                     mana: option.mana.clone(),
                     instead: option.alternative(),
+                    source: key.given().and_then(|given| given.source()),
                 })
                 .collect();
             let max = candidates.len() as u32;

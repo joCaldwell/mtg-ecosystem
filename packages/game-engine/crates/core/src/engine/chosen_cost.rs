@@ -1670,11 +1670,13 @@ fn validate_paid_objects(
     Ok(())
 }
 /// CR 506.4: a paid creature's combat atoms are its recorded attack; the
-/// rest of the filter is checked against its last facts.
+/// rest of the filter is checked against its last facts. The color it shared
+/// with the spell (CR 702.78a) was the spell's as it was paid.
 fn paid_filter(filter: &Pred, object: &PaidObject) -> Result<Pred, String> {
     let (combat, rest): (Vec<_>, Vec<_>) = filter
         .0
         .iter()
+        .filter(|atom| !atom.shares_source_color())
         .cloned()
         .partition(|atom| matches!(atom, Atom::Attacking { defender: None } | Atom::Unblocked));
     if !combat.is_empty() && object.attack.is_none() {

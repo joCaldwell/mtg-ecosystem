@@ -205,7 +205,8 @@ export function candidateOption(
   const grantor = permission && permission !== source?.oracle_id ? labels.find((l) => l.oracle_id === permission)?.name : null;
   // A borrowed ability names the card it is printed on (CR 607.2a).
   const grant = c?.candidate === 'action' && c.action.action === 'activate_ability' && c.action.ability.ability === 'granted' ? c.action.ability.grant : null;
-  const lender = grant?.grant === 'borrowed' ? nameOf(grant.member) : grantor;
+  const giver = c?.candidate === 'cast_option' ? c.source : grant?.grant === 'borrowed' ? grant.member : null;
+  const lender = giver ? nameOf(giver) : grantor;
   const bearer = label?.trigger_source ? nameOf(label.trigger_source.object) : null;
   const told = triggerSaw(label, nameOf);
   const saw = bearer && bearer !== name ? [`on ${bearer}`, told].filter(Boolean).join(' ') : told && told[0]!.toUpperCase() + told.slice(1);

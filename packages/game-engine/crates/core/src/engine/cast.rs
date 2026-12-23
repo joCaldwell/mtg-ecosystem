@@ -58,6 +58,14 @@ impl OptionRef {
         *self == Self::Printed(key)
     }
 
+    /// The gift, if a permanent gave it.
+    pub(super) fn given(&self) -> Option<&spell_gifts::GivenOption> {
+        match self {
+            Self::Printed(_) => None,
+            Self::Granted(given) => Some(given),
+        }
+    }
+
     /// Whether it is one of the options a card's own condition names.
     pub(super) fn is_any(&self, keys: &[CastOptionKey]) -> bool {
         match self {

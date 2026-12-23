@@ -1,0 +1,97 @@
+//! CR 113.10, 118.9, 601.2b, 601.2f-i, 702.78: costs, prices and timing that a permanent or a resolved effect gives the spells you cast.
+use super::*;
+use mtg_witness::run_cases;
+
+const WORT: &str = record!("d6b67c7e-3b24-4f60-8e3a-c6ca45229d7f");
+const FIST: &str = record!("6fd5e591-fae8-4128-a4d3-a848c8a8ffda");
+const KAZA: &str = record!("0b8517c0-0441-4fd9-99ec-2274e57c3cb6");
+const DJINN: &str = record!("d7dcf1be-2779-419d-8c90-03800f9e7ea2");
+const ANHELO: &str = record!("d3c3f293-6790-4dce-900a-8af0464c2572");
+const REFUGE: &str = record!("357ed28b-899f-404b-94ff-6fb2ef81d87b");
+const ZAFFAI: &str = record!("3f8a8650-0e38-4926-8f48-526351e6a863");
+const BREATH: &str = record!("1954994f-17bf-4ea5-af72-60f9bfcb6569");
+const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
+const INSIGHT: &str = record!("a2cb30d7-c0a9-4f79-bc19-fc88c4986725");
+const PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
+
+#[test]
+fn a_spell_is_cast_with_what_a_permanent_gives_it() {
+    run_cases(&[
+        (
+            "a kicked spell with conspire unpaid isn't copied",
+            &[WORT, BREATH, PIKER],
+            "any; 0H Breath of Darigaaz; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain*4",
+            "cast 0; chk offer_count=2; add_cost 0; pay 4..=7; settle",
+            "life 1=36; zone 1=G0",
+        ),
+        (
+            "tapping two creatures of its color copies it, kicked as it is",
+            &[WORT, BREATH, PIKER],
+            "any; 0H Breath of Darigaaz; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain*4; 0B Grizzly Bears",
+            "cast 0; add_cost 0,1; pay 4..=7; chk reason=0:ChosenObjectCost; chk offer_objs=1,2,3; pickc 2,3; settle",
+            "life 1=32",
+        ),
+        (
+            "a retraced spell discards a land and is conspired",
+            &[WORT, FLAME_JAB, PIKER],
+            "any; 0G Flame Jab; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain; 0H Forest",
+            "cast 0; add_cost 0; t p1; pay 4; pickc 2,3; pickc 5; pass 4; pick -; settle",
+            "life 1=38; zone 5=G0; tap 2=y",
+        ),
+        (
+            "the giver's owner leaves during payment: the cast stands, uncopied",
+            &[WORT, FLAME_JAB, PIKER],
+            "any; 0H Flame Jab; 1>0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain",
+            "cast 0; add_cost 0; t p2; pay 4; concede 1; req; pickc 2,3; settle",
+            "life 2=39; tap 2=y; zone 0=G0",
+        ),
+        (
+            "five colors replace a commander's mana cost, never its tax",
+            &[FIST, FLAME_JAB, PIKER],
+            "any; 0C! Goblin Piker; 0H Flame Jab; 0B Fist of Suns; 0B Mountain*4; 0B Plains; 0B Island; 0B Swamp; 0B Forest*3",
+            "cast 0; add_cost -; pay 3,4; settle_stack; cast 1; add_cost -; t 0; pay 5; pass 4; flag cmd; settle; chk zone 0=C0; cast 0; add_cost 0; req; chk cost=2+W,U,B,R,G; pay 6..=12; settle",
+            "zone 0=B",
+        ),
+        (
+            "replicate for the spell's own mana cost, paid twice",
+            &[DJINN, FLAME_JAB],
+            "any; 0H Flame Jab; 0B Djinn Illuminatus; 0B Mountain*3",
+            "cast 0; add_cost 0,0; t p1; pay 2..=4; pass 4; pick -; pick -; settle",
+            "life 1=37",
+        ),
+        (
+            "only the first spell of the turn has casualty",
+            &[ANHELO, FLAME_JAB, PIKER],
+            "any; 0H Flame Jab*2; 0B Anhelo, the Painter; 0B Goblin Piker; 0B Mountain*2",
+            "cast 0; add_cost 0; t p1; pay 4; pickc 3; pass 4; pick -; settle; cast 1; t p1; pay 5; settle",
+            "life 1=37; zone 3=G0",
+        ),
+        (
+            "one spell each turn is free",
+            &[ZAFFAI, INSIGHT],
+            "any; 0H Chemister's Insight*2; 0B Zaffai and the Tempests; libs Forest*8",
+            "cast 0; add_cost 0; settle; chk hand 0=3; cast 1; chk reason=0:Pay",
+            "zone 0=G0",
+        ),
+    ]);
+}
+
+#[test]
+fn a_resolved_effect_changes_the_next_spells() {
+    run_cases(&[
+        (
+            "the next spell costs less, and a reversed cast keeps the discount",
+            &[KAZA, BREATH],
+            "any; 0H Breath of Darigaaz*2; 0B Kaza, Roil Chaser; 0B Mountain*4",
+            "act 2; settle_stack; cast 0; add_cost -; chk cost=0+R; cancel; cast 0; add_cost -; chk cost=0+R; pay 3; settle; cast 1; add_cost -; chk cost=1+R; pay 4,5; settle",
+            "life 1=38",
+        ),
+        (
+            "a sorcery is cast on another player's turn",
+            &[REFUGE, BREATH],
+            "any; 0H Breath of Darigaaz; 0B Alchemist's Refuge; 0B Mountain*2; 0B Forest; 0B Island",
+            "to_turn 1; pass 3; chk can_cast 0=n; act 1; pay 4,5; settle_stack; pass 3; chk can_cast 0=y; cast 0; add_cost -; pay 2,3; settle",
+            "life 1=39",
+        ),
+    ]);
+}

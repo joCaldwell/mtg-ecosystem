@@ -288,11 +288,13 @@ fn viewer_candidate(
             label,
             mana,
             instead,
+            source,
         } => Candidate::CastOption {
             option,
             label,
             mana,
             instead,
+            source: source.map(handle).transpose()?,
         },
         Candidate::CostOutcome { cost, life } => Candidate::CostOutcome { cost, life },
         Candidate::Modes { chosen_modes } => Candidate::Modes { chosen_modes },
