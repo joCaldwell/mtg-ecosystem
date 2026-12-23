@@ -868,7 +868,8 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     if let Some((player, question)) =
         entry_question(txn, &task, controller, &objects, &hosts, &paid, &revealed)?
     {
-        // CR 101.4, 800.4a: once the owner asked has left, the next is asked.
+        // CR 101.4, 800.4a: a departure can end the question asked, by taking
+        // the owner asked or the last host. The next owner is asked then.
         if let Some(input) = input {
             if input.player != player {
                 return Err("entry answer actor invariant".into());
@@ -880,7 +881,7 @@ fn step_moves(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 &mut paid,
                 &mut revealed,
             )?;
-        } else if txn.is_live(controller) {
+        } else if player == controller {
             return Err("missing entry answer".into());
         }
     }
@@ -1663,12 +1664,16 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         return Err("invalid move progress".into());
     }
     if owners.is_some() {
-        // CR 101.4: the owner asked is the APNAP-first owner still owed.
+        // CR 101.4: the owner asked is the APNAP-first owner still owed. CR
+        // 800.4a: a departure can take that owner, or the last host for their
+        // Aura, and leave a later owner first.
         let asked = match controller {
             Some(mover) => entry_question(txn, task, *mover, objects, hosts, paid, revealed)?,
             None => return Err("missing entry controller".into()),
         };
-        let stale = |owner| Some(owner) != *controller && controller.is_none_or(|p| txn.is_live(p));
+        let mut seats = txn.state.rules.original_seating.iter();
+        let departed = seats.any(|&seat| !txn.is_live(seat));
+        let stale = |owner| Some(owner) != *controller && !departed;
         if !orders.is_empty() || asked.is_some_and(|(owner, _)| stale(owner)) {
             return Err("invalid owner return progress".into());
         }

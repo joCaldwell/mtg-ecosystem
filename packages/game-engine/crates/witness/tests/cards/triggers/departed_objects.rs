@@ -350,9 +350,14 @@ fn an_accepted_answer_stands_when_another_player_leaves() {
 
 /// CR 616.1, 704.3: the answer chooses which Umbra saves the Elves, and its step also makes
 /// the conceding player lose. Their concession is then done, whether or not the game goes on.
+/// CR 104.3a, 104.4a: when it makes every other player lose, the game is a draw.
 #[test]
 fn a_concession_is_settled_when_the_answer_makes_the_player_lose() {
-    for (lives, ends) in [("life 2=3", false), ("life 1=3; life 2=3; life 3=3", true)] {
+    for (lives, ends) in [
+        ("life 2=3", None),
+        ("life 1=3; life 2=3; life 3=3", Some(Some(PlayerId(0)))),
+        ("life 0=3; life 1=3; life 3=3", Some(None)),
+    ] {
         let mut g = setup(
             &[PESTILENCE_DEMON, HYENA_UMBRA],
             &format!(
@@ -364,10 +369,13 @@ fn a_concession_is_settled_when_the_answer_makes_the_player_lose() {
             "play 2 t=1 pay=4; play 3 t=1 pay=5; use 0 pay=6; use 0 pay=7; use 0 pay=8 prio; to_choice; pick 0; concede 2",
         );
         let report = g.advance_with_report(Budget::unlimited());
-        let finished = matches!(report.advance, Advance::Finished { .. });
-        assert!(
-            finished == ends && (ends || matches!(report.advance, Advance::AwaitingDecision(_)))
-        );
+        let result = match report.advance {
+            Advance::Finished { winner } => Some(Some(winner)),
+            Advance::Draw => Some(None),
+            Advance::AwaitingDecision(_) => None,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(result, ends);
         let conceded = |fact: &InputProcessingFact| {
             matches!(fact.identity, CoreInputIdentity::Concession { .. })
         };
@@ -379,6 +387,28 @@ fn a_concession_is_settled_when_the_answer_makes_the_player_lose() {
                 .count(),
             1
         );
-        exec(&mut g, "recover; chk live 0=y; chk live 2=n");
+        exec(&mut g, "recover; chk live 2=n");
     }
+}
+
+/// CR 104.2a, 104.3a: a concession that leaves one player wins them the game, though the
+/// spell about to resolve would make them lose.
+#[test]
+fn the_last_opponent_to_concede_does_not_win() {
+    let mut g = setup(
+        &[record!("c6207f6a-a624-4754-88f5-dbe700c841ff")],
+        "any; life 0=2; 1H Sign in Blood; 1B Swamp*2; libs Island*8",
+    );
+    exec(
+        &mut g,
+        "concede 2; concede 3; to_main 1; play 0 t=p0 pay=1,2 prio; pass 2; concede 1",
+    );
+    let ended = g.advance(Budget::unlimited());
+    assert!(matches!(
+        ended,
+        Advance::Finished {
+            winner: PlayerId(0)
+        }
+    ));
+    exec(&mut g, "recover");
 }

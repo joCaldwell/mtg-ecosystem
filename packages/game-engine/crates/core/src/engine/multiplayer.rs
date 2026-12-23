@@ -411,7 +411,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn apply_simultaneous_losses(
+    pub(super) fn apply_simultaneous_losses(
         &mut self,
         losses: &[(PlayerId, PlayerLossReason)],
         source: Option<&str>,
@@ -565,13 +565,15 @@ fn begin_departure(
 /// The player whose concession the next rule step applies. CR 104.3a: an answer
 /// accepted from another player came first, so the rules follow it, up to the
 /// next question, before anyone leaves. A resolution never loses an object
-/// between checking it and using it.
+/// between checking it and using it. CR 104.2a: concessions that leave one
+/// player end the game at once.
 fn departs_next(txn: &RulesTxn) -> Result<Option<PlayerId>, String> {
     let rules = &txn.state.rules;
     let Some(&player) = rules.pending_concessions.first() else {
         return Ok(None);
     };
     let leaves = match &rules.pending {
+        _ if txn.live_players().len() <= rules.pending_concessions.len() + 1 => true,
         Some(input) => input.player == player,
         None => {
             matches!(rules.frame, Frame::Priority)

@@ -33,6 +33,14 @@ fn every_graveyard_moves_in_one_event() {
             "attach 2=6; ctrl 2=0; attach 1=5; ctrl 1=1; zone 3=G1; zone 4=B; ctrl 4=1",
         ),
         (
+            "the next owner is asked once the only creature an Aura could enchant leaves",
+            &[OPEN_THE_VAULTS, PACIFISM, ENSOUL_ARTIFACT],
+            "any; 0H Open the Vaults; 1G Pacifism; 3G Ensoul Artifact; 0B Sol Ring; 2B Grizzly Bears; 0B Plains*6",
+            "play 0 pay=5..=10 prio; to_choice; chk reason=1:EntryAttachment; leaves; concede 2; req; \
+             chk reason=3:EntryAttachment; pickc 3; settle; recover",
+            "zone 1=G1; attach 2=3; ctrl 2=3",
+        ),
+        (
             "another player's creature enters under your control",
             &[RISE_OF_THE_DARK_REALMS],
             "any; 0H Rise of the Dark Realms; 1G Grizzly Bears; 0G Llanowar Elves; 1G Forest; 0B Swamp*9",
