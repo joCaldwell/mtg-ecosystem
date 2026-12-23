@@ -949,20 +949,14 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
 
     // CR 701.37b, 702.140e: a copy of a pile exports as one of its top card,
     // with none of the facts only a card under that one can have.
-    let places = "2B Dreamtail Heron*2; 2B Shameless Charlatan; 2B Grizzly Bears; 2B Fleecemane Lion; 2B Dark Impostor; 2H Clone*2; libs Island*2";
+    let places = "2B Dreamtail Heron*2; 2B Shameless Charlatan; 2B Grizzly Bears; 2B Fleecemane Lion; 2B Dark Impostor; 2C Clone; 2H Clone; libs Island*2";
     let (cards, mut board) = on_board(&[HERON, CHARLATAN, LION, DARK_IMPOSTOR, CLONE], places);
     cover(&mut board, 1);
     cover(&mut board, 0);
     board.battlefield[1].exiled_with = exiled(&[]);
-    let caster = player(&mut board, 2);
-    caster.mana = [Color::U, Color::G, Color::W]
+    player(&mut board, 2).mana = [Color::U, Color::G, Color::W]
         .map(|c| (c, 20.into()))
         .into();
-    caster.commanders = vec![BoardCommander {
-        card: caster.hand[0].handle.clone(),
-        casts: 0.into(),
-        damage: Default::default(),
-    }];
     let mut g = start(&cards, &board);
     let [a, b] = ids(&g, &cards, 2, "Clone")[..] else {
         panic!("not two Clones");
