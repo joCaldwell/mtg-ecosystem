@@ -315,6 +315,11 @@ test('a replaced price is said after the one that counts; casts from the graveya
   await choices.click();
   await expect(geyser).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/yard-open.png` });
+  // Closed again, typing in Find shows what it found.
+  await choices.click();
+  await expect(geyser).toHaveCount(0);
+  await page.getByRole('searchbox').or(page.getByRole('textbox', { name: /^Find/ })).first().fill('geyser');
+  await expect(geyser).toBeVisible();
 });
 
 test('the totals of a log begun mid-game show their whole label', async ({ page }) => {

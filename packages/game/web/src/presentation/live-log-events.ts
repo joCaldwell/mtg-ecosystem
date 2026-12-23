@@ -52,7 +52,10 @@ export function counted(lines: Lines, was: ReadonlyMap<string, VisibleObject>, n
   const said: { readonly key: string; readonly words: string; readonly objects: VisibleObject[]; readonly draft: Draft }[] = [];
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'counters_changed' || e.holder.entity !== 'object') continue;
-    const object = now.get(e.holder.object) ?? was.get(e.holder.object), delta = amount(e.current) - amount(e.previous);
+    const id = e.holder.object, delta = amount(e.current) - amount(e.previous);
+    // One that transforms later in these events had its old face when they changed.
+    const turns = events.some((x, k) => k > i && x.kind === 'face_changed' && x.change === 'transformed' && x.object === id);
+    const object = (turns ? was.get(id) : undefined) ?? now.get(id) ?? was.get(id);
     if (!object || !delta) continue;
     const words = ` ${delta > 0 ? 'got' : 'lost'} ${plural(Math.abs(delta), `${e.counter} counter`)}`;
     const key = JSON.stringify([object.controller, words, lines.part(i)]);

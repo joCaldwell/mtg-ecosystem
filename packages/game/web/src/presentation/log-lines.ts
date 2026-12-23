@@ -113,7 +113,7 @@ export function lossWords(view: View, { player, life, counters, lost, lost_to_or
     default: return ['Left the game'];
   }
 }
-export const isType = (object: VisibleObject, type: string) => object.characteristics?.kind === type || (object.characteristics?.additional_types ?? []).some((t) => t === type);
+export const isType = (object: VisibleObject, type: string) => typed(object)?.kind === type || (typed(object)?.additional_types ?? []).some((t) => t === type);
 
 /** Only collapse repeated names when the same printing can represent them. */
 export const cardKey = (o: VisibleObject) => o.face_down || o.merged?.length ? `handle:${o.handle}` : o.token
@@ -124,8 +124,10 @@ export const sameCard = (a: Card, b: Card): boolean => !seen(a) || !seen(b) ? !s
 export const cardPart = (card: Card): LogPart => (seen(card) ? { object: card } : card);
 /** Whether a two-faced card's back is up on the battlefield. */
 export const backUp = (o: VisibleObject) => !o.token && !o.copied_oracle_id && !o.face_down && o.faces?.active_face === 'back';
+/** What a card is shown to be, or was where the line shows its front alone. */
+const typed = (o: VisibleObject & { readonly was?: VisibleObject }) => (o.was ?? o).characteristics;
 /** CR 712.8a: off the battlefield and the stack a two-faced card is only its front, whatever side it showed. */
-export const frontOf = (o: VisibleObject): VisibleObject => (backUp(o) ? { ...o, names: [o.faces!.front_name], faces: { ...o.faces!, active_face: 'front' }, characteristics: null } : o);
+export const frontOf = (o: VisibleObject): VisibleObject => (backUp(o) ? { ...o, names: [o.faces!.front_name], faces: { ...o.faces!, active_face: 'front' }, characteristics: null, was: o } as VisibleObject : o);
 /** Cards by name, a card's copies once with a count ("Grizzly Bears ×2"), then how many more, `rest` unnamed ones included. */
 export const list = (objects: readonly Card[], rest = 0): LogPart[] => {
   const runs: { readonly object: Card; n: number }[] = [];

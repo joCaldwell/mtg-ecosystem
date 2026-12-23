@@ -425,6 +425,12 @@ test('off the battlefield a two-faced card goes by its front, and a copy by the 
   assert.deepEqual(told(observeLog(null, 'match', [first!, { ...turned!, events: [moved(field, exile, 'a', 'b'), moved(exile, field, 'b', 'c')] },
     { ...gone!, events: [{ kind: 'moved', from: field, to: hand(), previous: 'c', successor: null }] }])),
   ['[The Age] was exiled', 'Put [The Age] onto the battlefield from exile as [Glider]', 'Returned [The Age] to hand']);
+  // A werewolf's night side died as the creature it was.
+  assert.deepEqual(told(read(view({ objects: [{ ...age('a', field, 'back'), characteristics: { kind: 'creature' } as never }] }), view({ objects: [age('d', yard())] }))), ['[The Age] died']);
+  // Thing in the Ice: the counter came off the side that was still up.
+  const [ice, awake] = steps(view({ objects: [age('a', field)] }), view({ objects: [age('a', field, 'back')] }));
+  assert.deepEqual(told(observeLog(null, 'match', [ice!, { ...awake!, events: [{ kind: 'counters_changed', holder: { entity: 'object', object: 'a' }, counter: 'ice', previous: '1', current: '0' },
+    { kind: 'face_changed', object: 'a', change: 'transformed' }] }])), ['[The Age] lost 1 ice counter', '[The Age] transformed into Glider']);
   assert.deepEqual(told(read(view({ objects: [card('g', 'relic', yard())] }), view({ objects: [card('r', 'relic', field, 0, { copied_oracle_id: 'age', names: ['Glider'] })] }))),
     ['Put [Relic] onto the battlefield from the graveyard as a copy of [Glider]']);
 });

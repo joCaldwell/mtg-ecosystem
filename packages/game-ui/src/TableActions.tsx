@@ -240,7 +240,7 @@ interface BarFit {
  * room move, all together, to a tray that opens upward at the bar's width;
  * `trayed` sends them there from open, as for more than three amounts;
  * the tray keeps the bar's width at open, centred over it, and starts
- * closed with `shut`.
+ * closed with `shut` until its toggle or a find opens it.
  * `find` stays in C before them, so a long list filters in its tray.
  * A name or prompt wider than
  * the room L is left wraps, as a `note` under it does, and the bar grows upward. With `stack`, a note
@@ -356,7 +356,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
         {shown(note) && <span className={styles.about} data-about="">{note}</span>}
       </div>
       <div className={styles.zc} data-zone="c" data-empty={!options && !find || undefined}>
-        {find && <span className={styles.findSlot} data-zone="find">{find}</span>}
+        {find && <span className={styles.findSlot} data-zone="find" onInput={() => setOpen(layoutKey)}>{find}</span>}
         {tray ? <TableAction aria-expanded={trayOpen} onClick={() => setOpen(trayOpen ? null : layoutKey)}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d={trayOpen ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>{trayLabel}
         </TableAction> : options}
