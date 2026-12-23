@@ -47,7 +47,7 @@ fn continuous_affected_sets_partial_targets_and_sibling_provenance() {
     let [myr, bears, ring] = [1, 2, 3].map(|i| g.obj(i));
     exec(
         &mut g,
-        "to_turn 1; atk 1->0; blk -; to_main 0; chk tap 1=y; play 0 pay=4..=8; chk ctrl 1=0; chk tap 1=n; chk has_kw 1=Haste; chk ctrl 2=1; chk no_kw 2=Haste; chk ctrl 3=0; chk has_kw 3=Haste",
+        "to_turn 1; atk 1->0; blk -; to_main 0; chk tap 1=y; play 0 pay=4..=8; chk ctrl 1=0; chk tap 1=n; chk has_kw 1=Haste; chk ctrl 2=1; chk no_kw 2=Haste; chk ctrl 3=0; chk has_kw 3=Haste; leaves",
     );
     assert!(
         !g.characteristics(ring)

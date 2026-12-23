@@ -39,7 +39,9 @@ fn kernel_game_result(
             PlayerResult::Wins => PlayerAction::WinGame,
             PlayerResult::Loses => PlayerAction::LoseGame,
         };
-        if txn.is_live(p) && !txn.player_restricted(p, action)? {
+        // CR 104.3a: a player who conceded has lost, though their departure waits.
+        let conceded = txn.state.rules.pending_concessions.contains(&p);
+        if txn.is_live(p) && !conceded && !txn.player_restricted(p, action)? {
             players.push(p);
         }
     }

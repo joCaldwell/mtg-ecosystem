@@ -323,8 +323,8 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
 }
 
 impl Game {
-    /// Queued at an explicit boundary; advance applies it before ordinary work,
-    /// but after an answer already accepted from another player.
+    /// Queued at an explicit boundary; advance applies it at the next
+    /// question, after an answer already accepted from another player.
     /// CR 104.3a, 800.4a/j. Pinned official rules:
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn concede(&mut self, player: PlayerId) -> Result<(), String> {
@@ -386,7 +386,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn departs_next(&self) -> Option<PlayerId> {
+    pub(super) fn departs_next(&self) -> Result<Option<PlayerId>, String> {
         departs_next(self)
     }
 
@@ -411,7 +411,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn apply_simultaneous_losses(
+    pub(super) fn apply_simultaneous_losses(
         &mut self,
         losses: &[(PlayerId, PlayerLossReason)],
         source: Option<&str>,
@@ -563,13 +563,24 @@ fn begin_departure(
     Ok(())
 }
 /// The player whose concession the next rule step applies. CR 104.3a: an answer
-/// accepted from another player came first, so the rules follow it first.
-fn departs_next(txn: &RulesTxn) -> Option<PlayerId> {
-    let player = txn.state.rules.pending_concessions.first().copied()?;
-    let answered = txn.state.rules.pending.as_ref();
-    answered
-        .is_none_or(|input| input.player == player)
-        .then_some(player)
+/// accepted from another player came first, so the rules follow it, up to the
+/// next question, before anyone leaves. A resolution never loses an object
+/// between checking it and using it. CR 104.2a: concessions that leave one
+/// player end the game at once.
+fn departs_next(txn: &RulesTxn) -> Result<Option<PlayerId>, String> {
+    let rules = &txn.state.rules;
+    let Some(&player) = rules.pending_concessions.first() else {
+        return Ok(None);
+    };
+    let leaves = match &rules.pending {
+        _ if txn.live_players().len() <= rules.pending_concessions.len() + 1 => true,
+        Some(input) => input.player == player,
+        None => {
+            matches!(rules.frame, Frame::Priority)
+                || (txn.frame_decision()?).is_some_and(|asked| txn.is_live(asked.player))
+        }
+    };
+    Ok(leaves.then_some(player))
 }
 fn apply_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> {
     // CR 104.3a: outside a loss wave, a player leaves only by conceding.

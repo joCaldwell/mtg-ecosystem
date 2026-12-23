@@ -1640,7 +1640,15 @@ fn consume_checked_deathtouch(txn: &mut RulesTxn, checked: &[ObjectId]) -> Resul
     Ok(())
 }
 fn finish_if_ended(txn: &mut RulesTxn) -> Result<bool, String> {
-    let live = txn.live_players();
+    let mut live = txn.live_players();
+    // CR 104.3a: a player who conceded has lost, though their departure waits.
+    let conceding = &txn.state.rules.pending_concessions;
+    if !conceding.is_empty() && live.len() <= conceding.len() + 1 {
+        let lost = |&player: &PlayerId| (player, PlayerLossReason::Conceded);
+        let losses: Vec<_> = conceding.iter().map(lost).collect();
+        txn.apply_simultaneous_losses(&losses, None)?;
+        live = txn.live_players();
+    }
     if live.len() <= 1 {
         txn.undo_declaration_taps()?;
     }

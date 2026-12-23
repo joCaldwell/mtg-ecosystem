@@ -105,7 +105,7 @@ fn resolution_free_casts_exile_copies_suspend_and_time_travel() {
     let copies = casts(&d);
     assert_eq!(copies.len(), 3);
     cast_obj(&mut g, &d, copies[0]);
-    exec(&mut g, "choice; t p1");
+    exec(&mut g, "choice; leaves; t p1");
     assert_eq!(casts(&g.next_choice()), copies[1..]);
     exec(&mut g, "flag decline; settle");
     assert!(

@@ -334,7 +334,7 @@ fn sequence_verification_departures_and_forged_snapshots() {
     g.concede(PlayerId(3)).unwrap();
     v.verify(&g.snapshot().unwrap()).unwrap();
     assert_eq!(
-        g.advance(Budget::new(1)),
+        g.advance(Budget::unlimited()),
         Advance::Finished {
             winner: PlayerId(0)
         }

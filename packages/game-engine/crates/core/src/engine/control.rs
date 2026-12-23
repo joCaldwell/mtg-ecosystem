@@ -137,6 +137,7 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
             .rules
             .effects
             .iter()
+            .chain(&txn.state.rules.pending_effects)
             .any(|effect| effect.kind.control_change().is_some())
         && txn
             .state
@@ -160,6 +161,8 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
         .rules
         .effects
         .iter()
+        // CR 611.2b: one still waiting for its duration to start, too.
+        .chain(&txn.state.rules.pending_effects)
         .filter_map(|effect| {
             let change = effect.kind.control_change()?;
             // A phase-out preserves its incarnation (CR 702.26d).
@@ -172,9 +175,9 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
         })
         .collect::<BTreeSet<_>>();
     if !ended.is_empty() {
-        txn.rules_mut()
-            .effects
-            .retain(|effect| !ended.contains(&effect.id));
+        let rules = txn.rules_mut();
+        (rules.effects).retain(|effect| !ended.contains(&effect.id));
+        (rules.pending_effects).retain(|effect| !ended.contains(&effect.id));
     }
     let controllers = txn.derived_controllers()?;
     txn.grant_linked_looks(&controllers)?;
