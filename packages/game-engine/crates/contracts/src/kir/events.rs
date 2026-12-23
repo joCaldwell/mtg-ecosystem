@@ -16,6 +16,7 @@
 //! - `check_zones`: zone-change, cast, land-play, discard, and mill event admission.
 //! - `check_combat`: attacker, defender, and blocking-pair event admission.
 //! - `check_damage`: damage, prevention, and spared-permanent event admission.
+//! - `facts`: what each event supplies, one arm per event.
 //! - `check_actions`: counter, targeting, tap, status, mana-spent, and keyword-action event admission.
 use super::*;
 use crate::BeginningStep;
@@ -25,6 +26,7 @@ mod check_actions;
 mod check_combat;
 mod check_damage;
 mod check_zones;
+mod facts;
 
 pub(super) use check::any_atom;
 pub(super) use check::check_created_event;
@@ -791,20 +793,6 @@ impl EventPattern {
         })
     }
 
-    /// CR 603.10a: a leaves-the-battlefield or sacrifice event, which the
-    /// game checks in the state immediately before it. A "one or more" group
-    /// looks back when its members do.
-    pub fn looks_back(&self) -> bool {
-        self.alternatives().any(|event| match event {
-            Self::Grouped { pattern, .. } => pattern.looks_back(),
-            Self::Moves { from, .. } => from.is_some_and(HistoryZone::is_graveyard),
-            event => matches!(
-                event,
-                Self::Dies { .. } | Self::Sacrifices { .. } | Self::LeavesBattlefield { .. }
-            ),
-        })
-    }
-
     /// CR 107.3e: every alternative is a cast of a spell whose mana cost
     /// contains `{X}`, so the cast it names announced an X.
     pub fn casts_x_spell(&self) -> bool {
@@ -819,15 +807,9 @@ impl EventPattern {
             if object.0.contains(&Atom::Is { object: Ref::AttachedTo }))
     }
 
+    /// CR 601.2i: "when you cast this spell", from the stack.
     pub fn casts_source(&self) -> bool {
-        match self {
-            Self::AnyOf { first, second } => first.casts_source() && second.casts_source(),
-            event => {
-                matches!(event, Self::Cast { caster, spell, targets_source: false, target, .. }
-                if *caster == PlayerExpr::you(Context::Triggered)
-                    && *spell == Pred::source() && target.is_empty())
-            }
-        }
+        self.functioning_zone() == Some(crate::FunctioningZone::Stack)
     }
 
     /// CR 702.29c: "when you discard (or cycle) this card", which triggers
@@ -837,113 +819,6 @@ impl EventPattern {
             Self::AnyOf { first, second } => first.discards_source() && second.discards_source(),
             event => matches!(event, Self::Discards { player, card, .. }
                 if *card == Pred::source() && player.is_you()),
-        }
-    }
-
-    /// CR 506.1: the event happens only during a combat phase. A step never
-    /// ends with an object on the stack (CR 500.2), so an ability this event
-    /// triggers also resolves in that combat phase.
-    pub fn only_in_combat(&self) -> bool {
-        match self {
-            // CR 508.1, 509.1, 510.1: declarations and combat damage.
-            Self::Attacks { .. }
-            | Self::AttackDeclaration { .. }
-            | Self::AttacksAlone { .. }
-            | Self::AttacksWithGreaterPower { .. }
-            | Self::AttacksUnblocked { .. }
-            | Self::Blocks { .. }
-            | Self::BecomesBlocked { .. }
-            | Self::BlockingPair { .. } => true,
-            Self::IsDealtDamage { combat, .. } | Self::DealsDamage { combat, .. } => *combat,
-            Self::StepBegins { step, .. } => step.in_combat(),
-            Self::Grouped { pattern, .. } => pattern.only_in_combat(),
-            Self::AnyOf { first, second } => first.only_in_combat() && second.only_in_combat(),
-            Self::CounterThreshold { .. }
-            | Self::CountersPlaced { .. }
-            | Self::Enters { .. }
-            | Self::Dies { .. }
-            | Self::BecomesTapped { .. }
-            | Self::BecomesStatus { .. }
-            | Self::Cast { .. }
-            | Self::Copy { .. }
-            | Self::Activates { .. }
-            | Self::ManaSpent { .. }
-            | Self::BecomesTarget { .. }
-            | Self::Draws { .. }
-            | Self::GainsLife { .. }
-            | Self::Sacrifices { .. }
-            | Self::Discards { .. }
-            | Self::Mills { .. }
-            | Self::CoinFlip { .. }
-            | Self::LinkedStaticApplied { .. }
-            | Self::KeywordAction { .. }
-            | Self::LandPlayed { .. }
-            | Self::Moves { .. }
-            | Self::DamagePrevented { .. }
-            | Self::LeavesBattlefield { .. }
-            | Self::DayNightChanged { .. }
-            | Self::Spared { .. } => false,
-        }
-    }
-
-    /// The source must be in the zone from which this event's ability functions.
-    /// An ability has one functioning zone, so all its alternatives agree.
-    pub fn functioning_zone(&self) -> Option<crate::FunctioningZone> {
-        use crate::FunctioningZone;
-        match self {
-            Self::AnyOf { first, second } => first
-                .functioning_zone()
-                .filter(|zone| second.functioning_zone() == Some(*zone)),
-            event if event.casts_source() => Some(FunctioningZone::Stack),
-            event if event.discards_source() => Some(FunctioningZone::Graveyard),
-            _ => Some(FunctioningZone::Battlefield),
-        }
-    }
-
-    pub fn reporting_key(&self) -> &'static str {
-        match self {
-            Self::CounterThreshold { .. } => "counter_threshold",
-            Self::CountersPlaced { .. } => "counters_placed",
-            Self::Enters { .. } => "enters",
-            Self::Dies { .. } => "dies",
-            Self::BecomesTapped {
-                activator: Some(_), ..
-            } => "taps_for_mana",
-            Self::BecomesTapped { untapped: true, .. } => "becomes_untapped",
-            Self::BecomesTapped { .. } => "becomes_tapped",
-            Self::BecomesStatus { .. } => "becomes_status",
-            Self::Attacks { .. } => "attacks",
-            Self::AttackDeclaration { .. } => "attack_declaration",
-            Self::AttacksAlone { .. } => "attacks_alone",
-            Self::AttacksWithGreaterPower { .. } => "attacks_with_greater_power",
-            Self::AttacksUnblocked { .. } => "attacks_unblocked",
-            Self::Cast { .. } => "cast",
-            Self::Copy { .. } => "copy",
-            Self::Activates { .. } => "activates",
-            Self::ManaSpent { .. } => "mana_spent",
-            Self::BecomesTarget { .. } => "becomes_target",
-            Self::Draws { .. } => "draws",
-            Self::GainsLife { .. } => "gains_life",
-            Self::Sacrifices { .. } => "sacrifices",
-            Self::Discards { .. } => "discards",
-            Self::Mills { .. } => "mills",
-            Self::CoinFlip { .. } => "coin_flip",
-            Self::LinkedStaticApplied { .. } => "linked_static_applied",
-            Self::KeywordAction { .. } => "keyword_action",
-            Self::LandPlayed { .. } => "land_played",
-            Self::Moves { .. } => "moves",
-            Self::LeavesBattlefield { .. } => "leaves_battlefield",
-            Self::Blocks { .. } => "blocks",
-            Self::BecomesBlocked { .. } => "becomes_blocked",
-            Self::BlockingPair { .. } => "blocking_pair",
-            Self::IsDealtDamage { .. } => "is_dealt_damage",
-            Self::DamagePrevented { .. } => "damage_prevented",
-            Self::Spared { .. } => "spared",
-            Self::StepBegins { .. } => "step_begins",
-            Self::DayNightChanged { .. } => "day_night_changed",
-            Self::DealsDamage { .. } => "deals_damage",
-            Self::Grouped { .. } => "grouped",
-            Self::AnyOf { .. } => "any_of",
         }
     }
 
@@ -958,137 +833,12 @@ impl EventPattern {
         )
     }
 
-    /// CR 603.2, 603.10: a printed "while" is read in the state immediately
-    /// after its event. A look-back event ([`Self::looks_back`], CR 603.10a)
-    /// would read it before the event, and a copy event as the copy is put
-    /// on the stack (CR 707.10); neither has a gate reader. A spell's own
-    /// cast reads it as that spell becomes cast (CR 601.2i); another spell's
-    /// cast has no gate reader.
-    pub fn supports_trigger_gate(&self) -> bool {
-        !self.looks_back()
-            && (!self.observes_cast() || self.casts_source())
-            && !self
-                .alternatives()
-                .any(|event| matches!(event, Self::Copy { .. } | Self::Activates { .. }))
-    }
-
     /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.
     pub fn observes_cast(&self) -> bool {
         self.alternatives().any(|event| match event {
             Self::Grouped { pattern, .. } => pattern.observes_cast(),
             event => matches!(event, Self::Cast { .. }),
         })
-    }
-
-    /// CR 603.2: the filter matching a particular object role in one leaf.
-    /// A zone-change successor is proved by the move, not a second filter.
-    pub fn object_role_predicate(&self, role: EventObjectRole) -> Option<&Pred> {
-        use EventObjectRole as Role;
-        match (self, role) {
-            (
-                Self::BecomesTapped {
-                    payment: Some(TapPayment { source: object, .. }),
-                    ..
-                },
-                Role::AbilitySource,
-            )
-            | (Self::Enters { object, .. }, Role::Entered)
-            | (Self::Dies { object }, Role::Died | Role::LeftBattlefield)
-            | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
-            | (Self::Spared { object }, Role::Spared)
-            | (Self::Sacrifices { object, .. }, Role::Sacrificed)
-            | (
-                Self::BecomesStatus {
-                    object,
-                    status: ObjectStatus::FaceUp,
-                },
-                Role::TurnedFaceUp,
-            )
-            | (
-                Self::BecomesStatus {
-                    object,
-                    status: ObjectStatus::Transformed,
-                },
-                Role::Transformed,
-            )
-            | (Self::DealsDamage { source: object, .. }, Role::DealtDamage)
-            | (
-                Self::DamagePrevented {
-                    source: Some(object),
-                    ..
-                },
-                Role::DealtDamage,
-            )
-            | (
-                Self::DamagePrevented {
-                    permanent_recipient: Some(object),
-                    ..
-                },
-                Role::Damaged,
-            )
-            | (Self::IsDealtDamage { object, .. }, Role::Damaged)
-            | (Self::Cast { spell: object, .. }, Role::CastSpell)
-            | (Self::Copy { spell: object, .. }, Role::CastSpell)
-            | (Self::ManaSpent { spell: object }, Role::CastSpell)
-            | (
-                Self::BecomesTapped {
-                    object,
-                    activator: Some(_),
-                    ..
-                },
-                Role::ManaProducer,
-            )
-            | (
-                Self::Attacks {
-                    attacker: object, ..
-                }
-                | Self::AttacksAlone { attacker: object }
-                | Self::AttacksWithGreaterPower { attacker: object }
-                | Self::AttacksUnblocked { attacker: object }
-                | Self::BecomesBlocked { attacker: object },
-                Role::Attacked,
-            )
-            | (
-                Self::BlockingPair {
-                    subject: BlockingSubject::Blocker,
-                    attacker: object,
-                    ..
-                },
-                Role::CombatCounterpart,
-            )
-            | (
-                Self::BlockingPair {
-                    subject: BlockingSubject::Attacker,
-                    blocker: object,
-                    ..
-                },
-                Role::CombatCounterpart,
-            )
-            | (
-                Self::DealsDamage {
-                    permanent_recipient: Some(object),
-                    ..
-                },
-                Role::Damaged,
-            ) => Some(object),
-            (
-                Self::BecomesTapped {
-                    activator: None, ..
-                }
-                | Self::BecomesTarget { .. }
-                | Self::Blocks { .. }
-                | Self::KeywordAction { .. }
-                | Self::CountersPlaced { .. }
-                | Self::CounterThreshold { .. },
-                Role::Subject,
-            ) => self.object(),
-            (Self::BecomesStatus { object, status }, Role::Subject)
-                if !matches!(status, ObjectStatus::FaceUp | ObjectStatus::Transformed) =>
-            {
-                Some(object)
-            }
-            _ => None,
-        }
     }
 
     /// CR 603.2c: each alternative must supply the exact role read by
@@ -1099,62 +849,6 @@ impl EventPattern {
         role == EventObjectRole::Chosen
             && self.alternatives().all(|event| {
                 matches!(event, Self::KeywordAction { action, .. } if action.chooses_object())
-            })
-    }
-
-    pub fn supplies_object(&self, role: EventObjectRole) -> bool {
-        self.alternatives().all(|event| match event {
-            Self::Grouped {
-                by: EventGroupBy::Source,
-                pattern,
-            } if role == EventObjectRole::DealtDamage => pattern.supplies_object(role),
-            // CR 400.7e, 603.6c: a move that names its card's public zone.
-            _ if role == EventObjectRole::ZoneChangeSuccessor => match event {
-                Self::Enters { .. }
-                | Self::Dies { .. }
-                | Self::Discards { .. }
-                | Self::LeavesBattlefield {
-                    to: Some(HistoryZone::Exile),
-                    ..
-                } => true,
-                Self::Moves { to: Some(to), .. } => to.is_graveyard(),
-                _ => false,
-            },
-            _ => event.object_role_predicate(role).is_some(),
-        })
-    }
-
-    /// CR 110.1, 120.2, 510.1a: a live permanent action requires a
-    /// battlefield appearance. A damage dealer can also be a spell unless
-    /// the event observes combat or identifies the observer's attached
-    /// permanent. A characteristic filter alone does not prove a zone.
-    pub fn supplies_battlefield_object(&self, role: EventObjectRole) -> bool {
-        use EventObjectRole as Role;
-        self.supplies_object(role)
-            && self.alternatives().all(|event| match (event, role) {
-                (Self::Grouped { pattern, .. }, Role::DealtDamage) => {
-                    pattern.supplies_battlefield_object(role)
-                }
-                (Self::DealsDamage { combat, source, .. }, Role::DealtDamage) => {
-                    *combat
-                        || source.0.contains(&Atom::Is {
-                            object: Ref::AttachedTo,
-                        })
-                }
-                (
-                    _,
-                    Role::Entered
-                    | Role::Damaged
-                    | Role::Attacked
-                    | Role::CombatCounterpart
-                    | Role::ManaProducer
-                    | Role::AbilitySource
-                    | Role::TurnedFaceUp
-                    | Role::Transformed
-                    | Role::Spared
-                    | Role::Subject,
-                ) => true,
-                _ => false,
             })
     }
 
@@ -1186,158 +880,6 @@ impl EventPattern {
                 }]
             ))
         })
-    }
-
-    /// CR 603.2, 608.2h: whether every alternative supplies the named player.
-    pub fn supplies_player(&self, role: EventPlayerRole) -> bool {
-        self.supplies_player_at(role, false)
-    }
-
-    pub(super) fn supplies_condition_player(&self, role: EventPlayerRole) -> bool {
-        self.supplies_player_at(role, true)
-    }
-
-    fn supplies_player_at(&self, role: EventPlayerRole, at_match: bool) -> bool {
-        use EventPlayerRole as Role;
-        self.alternatives().all(|event| match role {
-            Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
-            Role::ControllerOfEventObject if at_match => matches!(event, Self::Enters { .. }),
-            _ if at_match && !matches!(role, Role::AttackingPlayer | Role::DefendingPlayer) => {
-                false
-            }
-            Role::Caster => matches!(
-                event,
-                Self::Cast { .. } | Self::Copy { .. } | Self::LandPlayed { .. }
-            ),
-            Role::ActivatingPlayer => {
-                event.taps_for_mana() || matches!(event, Self::Activates { .. })
-            }
-            Role::DamagedPlayer => matches!(
-                event,
-                Self::DealsDamage {
-                    recipient: Some(_),
-                    ..
-                } | Self::DamagePrevented {
-                    recipient: Some(_),
-                    ..
-                } | Self::Grouped {
-                    by: EventGroupBy::Recipient,
-                    ..
-                }
-            ),
-            Role::DrawingPlayer => matches!(event, Self::Draws { .. }),
-            Role::GainingPlayer => matches!(event, Self::GainsLife { .. }),
-            Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
-            Role::ActingPlayer => matches!(
-                event,
-                Self::Discards { .. }
-                    | Self::Mills { .. }
-                    | Self::Sacrifices { .. }
-                    | Self::CoinFlip { .. }
-                    | Self::KeywordAction {
-                        subject: ActionSubject::Player(_),
-                        ..
-                    }
-            ),
-            Role::DefendingPlayer => matches!(
-                event,
-                Self::Attacks { .. }
-                    | Self::AttacksUnblocked { .. }
-                    | Self::BecomesBlocked { .. }
-                    | Self::AttackDeclaration {
-                        per_defender: true,
-                        defender: Some(AttackDefenderTest {
-                            player: Some(_),
-                            planeswalker_controller: None
-                        }),
-                        ..
-                    }
-            ),
-            Role::AttackingPlayer => {
-                matches!(event, Self::Attacks { .. } | Self::AttackDeclaration { .. })
-            }
-            Role::AttackingOpponent => matches!(
-                event,
-                Self::AttackDeclaration {
-                    defender: Some(AttackDefenderTest {
-                        player: Some(AttackPlayerTest::Player {
-                            who: PlayerExpr::Is {
-                                who: Ref::AttachedPlayer
-                            }
-                        }),
-                        planeswalker_controller: None,
-                    }),
-                    per_defender: true,
-                    ..
-                }
-            ),
-            // The frozen controller names the trigger's subject as used by
-            // its printed relation. Body possessives use ControllerOf.
-            Role::ControllerOfEventObject => matches!(
-                event,
-                Self::Enters { .. }
-                    | Self::BecomesTapped { .. }
-                    | Self::Dies { .. }
-                    | Self::LeavesBattlefield { .. }
-                    | Self::Sacrifices { .. }
-                    | Self::DealsDamage { .. }
-                    | Self::IsDealtDamage { .. }
-                    | Self::Cast { .. }
-                    | Self::Copy { .. }
-                    | Self::Attacks { .. }
-                    | Self::AttacksAlone { .. }
-                    | Self::AttacksWithGreaterPower { .. }
-                    | Self::AttacksUnblocked { .. }
-                    | Self::BecomesBlocked { .. }
-                    | Self::Blocks { .. }
-                    | Self::BecomesTarget { .. }
-                    | Self::BecomesStatus { .. }
-                    | Self::CountersPlaced { .. }
-                    | Self::CounterThreshold { .. }
-                    | Self::KeywordAction {
-                        subject: ActionSubject::Object(_),
-                        ..
-                    }
-                    | Self::BlockingPair {
-                        subject: BlockingSubject::Attacker,
-                        ..
-                    }
-            ),
-        })
-    }
-
-    /// CR 603.2, 608.2h: whether every alternative records a scalar quantity.
-    pub fn supplies_amount(&self, role: EventAmountRole) -> bool {
-        match role {
-            EventAmountRole::Occurrence => self.alternatives().all(|event| {
-                matches!(
-                    event,
-                    Self::DealsDamage { .. }
-                        | Self::Grouped {
-                            by: EventGroupBy::Source,
-                            ..
-                        }
-                        | Self::AttackDeclaration {
-                            including: None,
-                            ..
-                        }
-                        | Self::IsDealtDamage { .. }
-                        | Self::DamagePrevented { .. }
-                        | Self::GainsLife { .. }
-                        | Self::CountersPlaced {
-                            counter: Some(_),
-                            ..
-                        }
-                ) || event.counts_members()
-            }),
-        }
-    }
-
-    /// CR 603.2c: "one or more" cards or permanents, whose number is "that
-    /// many".
-    fn counts_members(&self) -> bool {
-        matches!(self, Self::Grouped { pattern, by: EventGroupBy::Event }
-            if !pattern.alternatives().any(|leaf| matches!(leaf, Self::DealsDamage { .. })))
     }
 
     pub fn attack_defender(&self) -> Option<&AttackDefenderTest> {
@@ -1387,69 +929,6 @@ impl EventPattern {
             }
         }
     }
-    /// The predicate on the event's object, when the event has one.
-    pub fn object(&self) -> Option<&Pred> {
-        match self {
-            Self::Enters { object, .. }
-            | Self::CounterThreshold { object, .. }
-            | Self::CountersPlaced { object, .. }
-            | Self::Dies { object }
-            | Self::BecomesTapped { object, .. }
-            | Self::KeywordAction {
-                subject: ActionSubject::Object(object),
-                ..
-            }
-            | Self::BecomesStatus { object, .. }
-            | Self::BecomesTarget { object, .. }
-            | Self::Sacrifices { object, .. }
-            | Self::Discards { card: object, .. }
-            | Self::Mills { card: object, .. }
-            | Self::LandPlayed { land: object, .. }
-            | Self::Moves { object, .. }
-            | Self::Activates { source: object, .. }
-            | Self::LeavesBattlefield { object, .. }
-            | Self::Spared { object }
-            | Self::IsDealtDamage { object, .. } => Some(object),
-            Self::Blocks { blocker }
-            | Self::BlockingPair {
-                subject: BlockingSubject::Blocker,
-                blocker,
-                ..
-            } => Some(blocker),
-            Self::BecomesBlocked { attacker }
-            | Self::BlockingPair {
-                subject: BlockingSubject::Attacker,
-                attacker,
-                ..
-            } => Some(attacker),
-            Self::Attacks { attacker, .. }
-            | Self::AttackDeclaration {
-                attackers: attacker,
-                ..
-            }
-            | Self::AttacksAlone { attacker }
-            | Self::AttacksWithGreaterPower { attacker }
-            | Self::AttacksUnblocked { attacker } => Some(attacker),
-            Self::Cast { spell, .. } | Self::Copy { spell, .. } | Self::ManaSpent { spell } => {
-                Some(spell)
-            }
-            Self::DealsDamage { source, .. } => Some(source),
-            Self::DamagePrevented { source, .. } => source.as_ref(),
-            Self::StepBegins { .. }
-            | Self::DayNightChanged { .. }
-            | Self::Draws { .. }
-            | Self::GainsLife { .. }
-            | Self::CoinFlip { .. }
-            | Self::LinkedStaticApplied { .. }
-            | Self::KeywordAction {
-                subject: ActionSubject::Player(_),
-                ..
-            }
-            | Self::Grouped { .. }
-            | Self::AnyOf { .. } => None,
-        }
-    }
-
     /// "At the beginning of your upkeep" (CR 503.1a).
     pub fn your_upkeep() -> Self {
         Self::StepBegins {

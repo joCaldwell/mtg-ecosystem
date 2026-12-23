@@ -9,7 +9,7 @@ use super::check_actions;
 use super::check_combat;
 use super::check_damage;
 use super::check_zones;
-use super::{ActionSubject, EventGroupBy, EventPattern, HistoryZone, SetExpr};
+use super::{EventGroupBy, EventPattern, HistoryZone, SetExpr};
 
 /// The player expressions an event pattern may name: "you", each opponent
 /// or each player (CR 109.5, 102.3).
@@ -347,24 +347,7 @@ fn check_event_branches(
                 return Err(KirError::Scope("nested event membership".into()));
             }
             check_event_branches(pattern, source, depth + 1, Some(*by))?;
-            let damage = pattern
-                .alternatives()
-                .all(|leaf| matches!(leaf, EventPattern::DealsDamage { .. }));
-            let entry = *by == EventGroupBy::Event
-                && pattern
-                    .alternatives()
-                    .all(|leaf| matches!(leaf, EventPattern::Enters { from: None, .. }));
-            // CR 603.2c, 603.10a: one card filter and one observer view.
-            // The leaf audit above proves the specified zone is a graveyard.
-            let moved = *by == EventGroupBy::Event
-                && matches!(pattern.as_ref(), EventPattern::Moves {
-                    object, from, not_from: None, to,
-                } if from.is_some() != to.is_some() && object.0.contains(&Atom::NotToken));
-            // CR 701.9a: one player's discards.
-            let discarded = *by == EventGroupBy::Event
-                && matches!(pattern.as_ref(), EventPattern::Discards { player, cycled: false, .. }
-                    if player.is_you());
-            return if damage || entry || moved || discarded {
+            return if pattern.groups_by(*by) {
                 Ok(())
             } else {
                 Err(KirError::Scope(
@@ -428,47 +411,11 @@ fn check_event_players(pattern: &EventPattern, attachment: bool) -> Result<(), K
             "enchanted player without an event host".into(),
         ));
     }
-    let players: &[&PlayerExpr] = match pattern {
-        EventPattern::Cast { caster, .. } => &[caster],
-        EventPattern::Copy { copier, .. } => &[copier],
-        EventPattern::BecomesTapped {
-            activator: Some(player),
-            ..
-        } => &[player],
-        EventPattern::StepBegins { active, .. } => &[active],
-        EventPattern::Draws { player, .. }
-        | EventPattern::Activates { player, .. }
-        | EventPattern::AttackDeclaration { player, .. }
-        | EventPattern::GainsLife { player, .. }
-        | EventPattern::Sacrifices { player, .. }
-        | EventPattern::Discards { player, .. }
-        | EventPattern::Mills { player, .. }
-        | EventPattern::CoinFlip { player, .. }
-        | EventPattern::KeywordAction {
-            subject: ActionSubject::Player(player),
-            ..
-        }
-        | EventPattern::LandPlayed { player, .. } => &[player],
-        EventPattern::BecomesTarget { by, .. } => &[by],
-        EventPattern::CountersPlaced {
-            placer: Some(placer),
-            ..
-        } => &[placer],
-        EventPattern::DealsDamage {
-            recipient: Some(recipient),
-            ..
-        }
-        | EventPattern::DamagePrevented {
-            recipient: Some(recipient),
-            ..
-        } => &[recipient],
-        _ => &[],
-    };
     // Only a step's active player is compared with the host's controller.
     let host_step = attachment
         && matches!(pattern, EventPattern::StepBegins { .. })
         && pattern.names_host_controller();
-    if let Some(player) = players.iter().find(|p| !host_step && !event_players(p)) {
+    if let Some(player) = (pattern.facts().player).filter(|p| !host_step && !event_players(p)) {
         return Err(KirError::Unaudited(format!("event player {player:?}")));
     }
     Ok(())
