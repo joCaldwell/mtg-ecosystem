@@ -173,6 +173,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     if (!playing || !immediate || speed === 'instant') return;
     const root = scope.current?.querySelector<HTMLElement>('[data-play-table]');
     if (root) catchUp(root, immediate);
+    else toNow(true);
   }, [playing, immediate, speed]);
   useEffect(() => {
     const beat = latest.current.queue[0], root = scope.current?.querySelector<HTMLElement>('[data-play-table]');
@@ -292,7 +293,7 @@ const playerOf = (seat: string | undefined) => seat?.startsWith('seat:') ? Numbe
  * transform and opacity animate. */
 class Effects {
   private animations = new Set<Animation>();
-  private hidden = new Map<string, Animation>();
+  private hidden = new Map<string, { animations: Animation[]; elements: HTMLElement[] }>();
   private captured = new Map<string, { node: HTMLElement; box: DOMRect }>();
   private hand = new Set<string>();
   private runs = new Set<Run>();
@@ -305,7 +306,11 @@ class Effects {
     for (const beat of beats) for (const landing of beat.lands) {
       if (landing.kind !== 'left' || this.captured.has(landing.id) || reducedMotion()) continue;
       const element = boardElement(root, landing.id), box = visible(element);
-      if (element && box) this.captured.set(landing.id, { node: copy(element), box });
+      if (!element || !box) continue;
+      const node = copy(element);
+      node.inert = true;
+      if (element.parentElement?.dataset.size === 'tucked') node.style.zIndex = '-1';
+      this.captured.set(landing.id, { node, box });
     }
     this.hand = new Set([...root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]')].map((card) => card.dataset.playId!));
   }
@@ -316,10 +321,33 @@ class Effects {
     const hold = (key: string, element: HTMLElement | null) => {
       if (!element || this.hidden.has(key)) return;
       // Bounded: whatever happens, it shows again within a minute.
-      this.hidden.set(key, element.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 60_000 }));
+      // A tucked card has its own timing. In that case move the host
+      // face and its badges together, leaving nested slots independent.
+      const elements = element.matches('[data-play-slot]') && element.querySelector('[data-play-slot]')
+        ? [...element.querySelectorAll<HTMLElement>(':scope > :not([data-play-slot], [hidden])')] : [element];
+      const hidden = { opacity: 0, visibility: 'hidden' };
+      const animations = elements.map(el => el.animate([hidden, hidden], { duration: 60_000 }));
+      this.hidden.set(key, { animations, elements });
     };
+    const arrivals = new Set(queue.flatMap(b => b.lands.flatMap(l => l.kind === 'appear' ? [l.id] : [])));
     for (const beat of queue) for (const landing of beat.lands) {
-      if (landing.kind === 'appear') hold(landing.id, boardElement(root, landing.id));
+      if (landing.kind === 'left') {
+        // The committed board no longer has this card. Keep its copy in
+        // place from this paint until its own resolution takes it away.
+        const kept = this.captured.get(landing.id);
+        if (kept) this.place(root, kept.node, kept.box);
+      }
+      if (landing.kind === 'appear') {
+        const card = boardElement(root, landing.id);
+        const slot = card?.closest<HTMLElement>('[data-play-slot]');
+        // Move a pile once, and only when all of it just arrived.
+        if (slot && (slot.dataset.playFirst !== landing.id
+          || decodeHandles(slot.dataset.playIds).some(id => !arrivals.has(id)))) continue;
+        hold(landing.id, slot ?? card);
+      }
+      if (landing.kind === 'hand' && landing.id) {
+        hold(landing.id, root.querySelector<HTMLElement>(`[data-play-hand] [data-play-id="${CSS.escape(landing.id)}"]`));
+      }
       if (landing.kind === 'drawn' && landing.player === viewer) {
         for (const card of root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]'))
           if (!this.hand.has(card.dataset.playId!)) hold(`drawn:${card.dataset.playId}`, card);
@@ -327,11 +355,11 @@ class Effects {
     }
   }
 
-  private show(key: string): boolean {
+  private show(key: string) {
     const held = this.hidden.get(key);
-    held?.cancel();
+    held?.animations.forEach(animation => animation.cancel());
     this.hidden.delete(key);
-    return !!held;
+    return held?.elements;
   }
 
   private layer(root: HTMLElement): HTMLElement {
@@ -359,12 +387,14 @@ class Effects {
     return animation;
   }
 
-  /** A copy of `node` at `from`, flying to `to`: a lift, then off, shrinking. */
-  private fly(root: HTMLElement, node: HTMLElement, from: DOMRect, to: DOMRect | null, ms: number) {
+  private place(root: HTMLElement, node: HTMLElement, from: DOMRect) {
     const frame = root.getBoundingClientRect();
     Object.assign(node.style, { left: `${from.left - frame.left}px`, top: `${from.top - frame.top}px`, width: `${from.width}px`, height: `${from.height}px` });
     node.classList.add(styles.ghost!);
     this.layer(root).append(node);
+  }
+
+  private fly(node: HTMLElement, from: DOMRect, to: DOMRect | null, ms: number) {
     const dx = to ? to.left + to.width / 2 - (from.left + from.width / 2) : 0, dy = to ? to.top + to.height / 2 - (from.top + from.height / 2) : 0;
     const scale = to ? Math.max(.2, Math.min(1, to.height / from.height)) : .6;
     this.play(node, [
@@ -449,18 +479,20 @@ class Effects {
     const span = Math.max(ms, 1);
     for (const landing of lands) {
       switch (landing.kind) {
+        case 'hand':
+          if (landing.id) this.show(landing.id);
+          break;
         case 'appear': {
-          const element = boardElement(root, landing.id);
-          this.show(landing.id);
-          const box = visible(element);
-          if (!element || !box) {
+          const elements = this.show(landing.id);
+          const box = visible(elements?.[0]);
+          if (!elements || !box) {
             const name = objects.get(landing.id)?.face.name;
-            if (!summary && landing.creator !== undefined && name) say(landing.creator, name);
+            if (!summary && landing.creator !== undefined && name && !boardElement(root, landing.id)) say(landing.creator, name);
             break;
           }
           if (reduced) break;
           // Individual transforms leave the card's tapped orientation intact.
-          this.play(element, [
+          for (const element of elements) this.play(element, [
             { opacity: 0, translate: '0 -12px', rotate: '-3deg', scale: '1.07' },
             { opacity: 1, translate: '0 1px', rotate: '0deg', scale: '.986', offset: .72 },
             { opacity: 1, translate: '0 0', rotate: '0deg', scale: '1' },
@@ -502,9 +534,10 @@ class Effects {
         case 'left': {
           const kept = this.captured.get(landing.id);
           this.captured.delete(landing.id);
-          if (!kept || reduced) break;
+          if (!kept) break;
+          if (reduced) { kept.node.remove(); break; }
           const owner = 'owner' in landing.to ? landing.to.owner : playerOf(objects.get(landing.id)?.seat) ?? viewer;
-          this.fly(root, kept.node, kept.box, zoneBox(root, landing.to, owner, viewer), Math.max(200, span));
+          this.fly(kept.node, kept.box, zoneBox(root, landing.to, owner, viewer), Math.max(200, span));
           break;
         }
       }
@@ -517,8 +550,11 @@ class Effects {
   release(beats: readonly StackBeat[]) {
     for (const run of this.runs) run.stop();
     for (const beat of beats) for (const landing of beat.lands) {
-      if (landing.kind === 'appear') this.show(landing.id);
-      if (landing.kind === 'left') this.captured.delete(landing.id);
+      if ((landing.kind === 'appear' || landing.kind === 'hand') && landing.id) this.show(landing.id);
+      if (landing.kind === 'left') {
+        this.captured.get(landing.id)?.node.remove();
+        this.captured.delete(landing.id);
+      }
     }
   }
 
@@ -527,6 +563,7 @@ class Effects {
     for (const run of this.runs) run.stop();
     if (finish) for (const animation of [...this.animations]) animation.finish();
     for (const key of [...this.hidden.keys()]) this.show(key);
+    for (const { node } of this.captured.values()) node.remove();
     this.captured.clear();
   }
 }

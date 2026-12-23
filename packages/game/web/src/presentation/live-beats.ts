@@ -11,7 +11,7 @@ export type BeatLanding =
   | { readonly kind: 'appear'; readonly id: string; readonly creator?: number; readonly previous?: string }
   | { readonly kind: 'counter'; readonly object: string | null; readonly player: number | null; readonly delta: number; readonly counter: Counter }
   | { readonly kind: 'drawn'; readonly player: number; readonly count: number }
-  | { readonly kind: 'hand'; readonly player: number; readonly delta: number }
+  | { readonly kind: 'hand'; readonly player: number; readonly delta: number; readonly id?: string }
   | { readonly kind: 'life'; readonly player: number; readonly delta: number }
   | { readonly kind: 'left'; readonly id: string; readonly to: Zone };
 
@@ -107,7 +107,8 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
         if (e.to.zone === 'battlefield' && e.successor) land({ kind: 'appear', id: e.successor, ...(e.previous ? { previous: e.previous } : {}) });
         else if (e.from.zone === 'battlefield' && e.previous) land({ kind: 'left', id: e.previous, to: e.to });
         if (e.from.zone === 'hand') land({ kind: 'hand', player: e.from.owner, delta: -1 });
-        if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1 });
+        if (e.to.zone === 'hand') land({ kind: 'hand', player: e.to.owner, delta: 1,
+          ...(e.to.owner === viewer && e.successor ? { id: e.successor } : {}) });
         break;
       case 'prepare_copy_created': break; // CR 723.3c: created in exile.
       case 'token_created': land({ kind: 'appear', id: e.object, creator: e.creator }); break;
