@@ -527,10 +527,20 @@ fn project_sampled_world(
             rules.cast_uses.iter().any(|uses| !uses.is_empty()),
             "cast_uses",
         ),
-        (!rules.activation_uses.is_empty(), "activation_uses"),
+        // A sampled world gets the used-up abilities the rows list; a count
+        // this turn isn't public.
+        (
+            rules.activation_uses.iter().any(|k| {
+                txn.activation_limit(k.key, k.ability).ok().flatten() != Some(Limit::Once {})
+            }),
+            "activation_uses",
+        ),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
         (!rules.action_uses.is_empty(), "action_uses"),
-        (!rules.mana_ability_uses.is_empty(), "mana_ability_uses"),
+        (
+            (rules.mana_ability_uses.iter()).any(|k| txn.mana_limit(k) != Some(Limit::Once {})),
+            "mana_ability_uses",
+        ),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
     ] {
         if populated {

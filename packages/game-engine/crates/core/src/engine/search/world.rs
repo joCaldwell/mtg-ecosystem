@@ -593,6 +593,14 @@ impl SampleBuildWork {
                 seats[viewer.0 as usize].looked_library.insert(id);
             }
         }
+        for row in &self.capture.data().context.observation.view.objects {
+            for used in &row.used_abilities {
+                let object = *(self.mapping.get(&row.handle.0))
+                    .ok_or_else(|| invariant("object with a used ability"))?;
+                stack_costs::install_use(&mut self.game, object, used.ability)
+                    .map_err(invariant)?;
+            }
+        }
         self.game.refresh_visibility().map_err(invariant)?;
         self.game.validate_state().map_err(invariant)?;
         let pairs = self

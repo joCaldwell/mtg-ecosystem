@@ -189,6 +189,8 @@ keywords! {
     Annihilator "annihilator" made();
     BattleCry "battle cry" made();
     Bloodthirst "bloodthirst" made();
+    /// Boast, exhaust and power-up label one activated ability.
+    Boast "boast" card();
     Bushido "bushido" made();
     Crew "crew" made();
     /// CR 702.29f: typecycling abilities are cycling abilities.
@@ -202,6 +204,7 @@ keywords! {
     Eternalize "eternalize" made();
     Evolve "evolve" made();
     Exalted "exalted" made();
+    Exhaust "exhaust" card();
     Extort "extort" made();
     Fabricate "fabricate" made();
     ForMirrodin "for mirrodin!" made();
@@ -217,6 +220,7 @@ keywords! {
     Ninjutsu "ninjutsu" made();
     Outlast "outlast" made();
     Persist "persist" made();
+    PowerUp "power-up" card();
     Prowess "prowess" made();
     Rampage "rampage" made();
     Ravenous "ravenous" made();

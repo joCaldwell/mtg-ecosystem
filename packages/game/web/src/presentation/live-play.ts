@@ -320,6 +320,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       object.phased_out ? 'Phased out' : null,
       ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
+      ...(object.used_abilities ?? []).map(({ once, text }) =>
+        `${once ? 'Already used' : 'Used this turn'}: ${text?.replace(/ \([^)]*\)$/, '') ?? 'an activated ability'}`),
       object.permission_used_this_turn ? 'Permission to play a card used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);

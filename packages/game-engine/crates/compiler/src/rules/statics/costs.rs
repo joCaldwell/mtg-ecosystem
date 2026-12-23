@@ -274,6 +274,9 @@ fn activation_cost(
             let keyword = match keyword {
                 ast::CostModificationScopeActivateKeyword::Equip => KeywordAbility::Equip,
                 ast::CostModificationScopeActivateKeyword::Cycling => KeywordAbility::Cycling,
+                ast::CostModificationScopeActivateKeyword::Boast => KeywordAbility::Boast,
+                ast::CostModificationScopeActivateKeyword::Exhaust => KeywordAbility::Exhaust,
+                ast::CostModificationScopeActivateKeyword::PowerUp => KeywordAbility::PowerUp,
                 _ => return Err(gap("cost-modification:activation:keyword")),
             };
             Ok(rule_for(
@@ -349,6 +352,7 @@ pub(crate) fn activation_cost_change(
     };
     Ok(mtg_contracts::ActivationCostChange {
         change,
+        own_mana_cost: false,
         multiplier,
         condition: clause,
         targets,

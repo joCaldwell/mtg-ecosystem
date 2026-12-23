@@ -1042,7 +1042,7 @@ fn usable_printed(ability: &ManaAbility, object: &VisibleObject, life: &Quantity
             .costs
             .removed_counters()
             .is_none_or(|cost| cost.amount.fixed().is_some() && object.can_remove_counters(cost))
-        && !(ability.restriction.is_some() && object.mana_ability_used == Some(true))
+        && !(ability.limit.is_some() && object.mana_ability_used == Some(true))
 }
 
 /// CR 602.5: whether an "Activate only if" condition provably holds in the
@@ -2009,7 +2009,7 @@ fn plan_quote(
                 || !usable_printed(ability, o, &life)
                 // CR 602.5b: the view says only whether the source's own
                 // ability was used, not a borrowed one.
-                || (ability.restriction.is_some()
+                || (ability.limit.is_some()
                     && matches!(identity, ManaAbilityIdentity::Granted { .. }))
                 || !condition_holds(view, o, ability.condition.as_ref())
             {

@@ -275,8 +275,7 @@ impl Export<'_> {
             .filter(|object| object.loyalty_used_turn == Some(*number))
             .map(|object| object.id)
             .collect();
-        let mana = mana_ability_uses.iter().filter(|u| u.turn == *number);
-        used.extend(mana.map(|used| used.source));
+        used.extend(mana_ability_uses.iter().map(|used| used.source));
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));

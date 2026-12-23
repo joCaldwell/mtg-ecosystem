@@ -269,7 +269,7 @@ pub enum ManaLandController {
 #[serde(deny_unknown_fields)]
 pub struct ManaAbility {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restriction: Option<ManaActivationRestriction>,
+    pub limit: Option<Limit>,
     /// CR 602.5, 605.3a: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
     /// [`kir::check_cond`] at the activation site.
@@ -297,7 +297,7 @@ impl ManaAbility {
     /// CR 305.6: "{T}: Add [mana symbol]", as a basic land type gives it.
     pub fn intrinsic(color: Color) -> Self {
         Self {
-            restriction: None,
+            limit: None,
             condition: None,
             costs: ActivationCost(vec![crate::CostTerm::TapSource]),
             hybrid_mana: vec![],
@@ -315,10 +315,23 @@ impl ManaAbility {
     }
 }
 
+/// CR 602.5b: how often one object may activate the ability: "Activate only
+/// once each turn", "Activate each exhaust ability only once" (CR 702.177a).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ManaActivationRestriction {
-    OnceEachTurn,
+#[serde(tag = "per", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Limit {
+    Once {},
+    EachTurn { times: u32 },
+}
+
+impl Limit {
+    pub fn uses(self) -> u32 {
+        match self {
+            Self::Once {} => 1,
+            Self::EachTurn { times } => times,
+        }
+    }
 }
 
 /// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack
@@ -329,12 +342,8 @@ pub enum ManaActivationRestriction {
 pub struct ActivationRestriction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<crate::PlayWindow>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub once_each_turn: bool,
-    /// CR 602.5b: "Activate no more than [N] times each turn", N of at
-    /// least two; once is `once_each_turn`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub times_each_turn: Option<u32>,
+    pub limit: Option<Limit>,
     /// CR 602.1b, 602.5: "Activate only if"; one
     /// [`kir::Cond`] read as the activation begins, admitted by
     /// [`kir::check_cond`] at the activation site.
@@ -395,6 +404,10 @@ pub struct ActivatedAbility {
 #[serde(deny_unknown_fields)]
 pub struct ActivationCostChange {
     pub change: kir::SpellCostChange,
+    /// CR 702.193b: the mana is the source's own mana cost as the total is
+    /// determined, and `change` names none.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_mana_cost: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multiplier: Option<kir::Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -405,19 +418,12 @@ pub struct ActivationCostChange {
     pub targets: Option<kir::Scope>,
 }
 
-impl ActivationRestriction {
-    /// CR 602.5b: how many times each turn one object may activate the
-    /// ability, when limited.
-    pub fn each_turn_limit(&self) -> Option<u32> {
-        if self.once_each_turn {
-            Some(1)
-        } else {
-            self.times_each_turn
-        }
-    }
-}
-
 impl ActivatedAbility {
+    /// CR 602.5b: how often one object may activate it.
+    pub fn limit(&self) -> Option<Limit> {
+        self.restriction.as_ref()?.limit
+    }
+
     /// Whether an effect that names `family` abilities means this one.
     pub fn counts_as(&self, family: KeywordAbility) -> bool {
         self.keyword.is_some_and(|k| k.counts_as(family))

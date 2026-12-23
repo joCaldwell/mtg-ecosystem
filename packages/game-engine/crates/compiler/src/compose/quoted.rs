@@ -265,7 +265,7 @@ fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedA
     }
     let restricted = || unsupported("static", "static:modifier:grant:quoted:restriction");
     let (timing, restriction) =
-        activation_restrictions::lower(restriction.as_deref(), &|_| Err(restricted()))?;
+        activation_restrictions::lower(None, restriction.as_deref(), &|_| Err(restricted()))?;
     if restriction.is_some() {
         return Err(restricted());
     }

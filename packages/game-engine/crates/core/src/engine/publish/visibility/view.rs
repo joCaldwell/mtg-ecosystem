@@ -392,6 +392,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         entry_selection: _,
         entered_this_turn: _,
         mana_ability_used: _,
+        used_abilities: _,
         attached_player: _,
         keywords: _,
         protection_qualities: _,

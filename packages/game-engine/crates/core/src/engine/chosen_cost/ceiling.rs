@@ -403,7 +403,7 @@ fn source_ceiling_groups(
         let taps_source = ability.taps_source();
         // Tapped, summoning sick or used up: unusable all payment.
         if (taps_source && !tappable)
-            || (ability.restriction.is_some()
+            || (ability.limit.is_some()
                 && (slot.printed().is_none() || txn.mana_slot_used(id, slot)))
         {
             continue;
@@ -588,7 +588,7 @@ fn uses_staying(
     ability: &ManaAbility,
     places_counters: bool,
 ) -> Option<usize> {
-    let limit = ability.restriction.as_ref().map(|_| 1);
+    let limit = ability.limit.map(|limit| limit.uses() as usize);
     let paid = (ability.costs.removed_counters())
         .filter(|_| !places_counters)
         .and_then(|cost| {

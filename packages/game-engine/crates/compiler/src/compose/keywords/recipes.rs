@@ -50,7 +50,7 @@ impl Instance<'_> {
     pub(super) fn restriction(&self) -> Result<Option<ActivationRestriction>, Failure> {
         let restriction = self.keyword.restriction.as_deref();
         let no_player = |_: &str| Err(self.refuse("restriction"));
-        match activation_restrictions::lower(restriction, &no_player)? {
+        match activation_restrictions::lower(None, restriction, &no_player)? {
             (SpellTiming::Instant, restriction) => Ok(restriction),
             _ => Err(self.refuse("restriction")),
         }

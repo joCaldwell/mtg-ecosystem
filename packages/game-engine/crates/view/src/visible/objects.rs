@@ -175,6 +175,11 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub entered_this_turn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_ability_used: Option<bool>,
+    /// CR 602.5b: this permanent's activated abilities, mana abilities
+    /// included, that were used as often as they may be; public to every
+    /// player, and gone from the list once they can be used again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_abilities: Vec<VisibleUsedAbility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<H>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -341,6 +346,7 @@ impl<H, E> VisibleObject<H, E> {
             entry_selection: self.entry_selection,
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
+            used_abilities: self.used_abilities,
             attached_to: self.attached_to.map(&mut convert),
             attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
@@ -397,6 +403,7 @@ impl<H, E> VisibleObject<H, E> {
             entry_selection: self.entry_selection.clone(),
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
+            used_abilities: self.used_abilities.clone(),
             attached_to: self.attached_to.as_ref().map(&mut convert),
             attached_player: self.attached_player,
             attachments: self.attachments.iter().map(&mut convert).collect(),
@@ -514,6 +521,32 @@ pub enum GainedAbilityLocation {
         static_index: u32,
         exception_index: u32,
     },
+}
+
+/// Which of a permanent's lists of abilities a used one is in, and where.
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UsedAbility {
+    /// The index of `ActivatedAbilityIdentity::Printed`.
+    Activated { index: u32 },
+    /// The index of `ActivatedAbilityIdentity::Gained`.
+    Gained { index: u32 },
+    /// The index of `ManaAbilityIdentity::Printed`.
+    Mana { index: u32 },
+}
+
+/// CR 602.5b, 702.177a: an ability that can't be activated again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleUsedAbility {
+    pub ability: UsedAbility,
+    /// Whether it stays used for as long as this is the same permanent
+    /// (exhaust, power-up), not just this turn.
+    pub once: bool,
+    /// The line it is printed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// CR 707.9a: a copy-gained ability and the quoted text, when present.

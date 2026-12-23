@@ -91,7 +91,10 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             || !a
                 .cost_changes
                 .iter()
-                .all(kir::activation_cost_change_supported))
+                .all(kir::activation_cost_change_supported)
+            // CR 118.7e: a reduction by a hybrid symbol is a choice.
+            || a.cost_changes.iter().any(|change| change.own_mana_cost)
+                && !d.characteristics.hybrid_mana.is_empty())
     {
         return cell("activated", "cost_change");
     }
@@ -190,12 +193,11 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
 /// read the source only where `source` says that it is one.
 fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
     a.restriction.as_ref().is_none_or(|r| {
-        (r.window.is_some() || r.each_turn_limit().is_some() || r.condition.is_some())
-            && !(r.once_each_turn && r.times_each_turn.is_some())
-            && r.times_each_turn.is_none_or(|n| n >= 2)
+        (r.window.is_some() || r.limit.is_some() || r.condition.is_some())
+            && r.limit.is_none_or(|limit| limit.uses() > 0)
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
             && r.window.as_ref().is_none_or(crate::PlayWindow::admitted)
-            && (source || r.each_turn_limit().is_none())
+            && (source || r.limit.is_none())
             && r.condition
                 .as_ref()
                 .is_none_or(|c| kir::check_cond(kir::CondSite::Activation { source }, c).is_ok())

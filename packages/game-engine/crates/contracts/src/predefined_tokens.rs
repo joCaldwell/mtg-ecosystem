@@ -855,7 +855,7 @@ fn mana(
             spend_restriction,
             riders: vec![],
             source_block: 0,
-            restriction: None,
+            limit: None,
             condition: None,
         }],
         ..PrintedAbilities::default()

@@ -477,7 +477,14 @@ fn activation_cost_lock(
     let mut locked = Vec::new();
     let mut reduced_by_targets = reduced_by_targets;
     for change in changes {
-        if !txn.condition_holds(object, change.condition.as_ref())? {
+        let holds = match &change.condition {
+            // CR 702.193b: read as the activation reads its own permission.
+            Some(c @ mtg_contracts::kir::Cond::Measured { .. }) => {
+                txn.activation_condition_check(activator, source, c).is_ok()
+            }
+            c => txn.condition_holds(object, c.as_ref())?,
+        };
+        if !holds {
             continue;
         }
         // CR 601.2c, 602.2b: "if it targets [a permanent]" reads the
@@ -489,6 +496,13 @@ fn activation_cost_lock(
             }
         }
         let mut applied = change.change.clone();
+        if change.own_mana_cost {
+            let values = &txn.copiable_definition(source)?.characteristics;
+            // CR 202.1b, 118.6: an object can have no mana cost.
+            if values.front_face_mana_value.is_none() {
+                *applied.mana_mut() = values.mana_cost.clone();
+            }
+        }
         if let Some(amount) = &change.multiplier {
             let count = txn
                 .cost_amount(object, amount)?

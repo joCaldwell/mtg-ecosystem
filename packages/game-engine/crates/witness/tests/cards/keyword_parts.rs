@@ -33,6 +33,12 @@ const MORCANT: &str = record!(witness_only "dd27c5fa-4355-4e5c-8219-b74cfe209da0
 const MYR: &str = record!(witness_only "dfee20a6-7737-49a8-b1cb-0a4914ac0ad3");
 const AIRBENDING: &str = record!(witness_only "e101b744-9175-4aa5-bf80-d6944359e538");
 
+const ENGINEER: &str = record!(witness_only "2f920bf2-6a49-47c2-be3c-9787c377673b");
+const TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
+const LOOT: &str = record!(witness_only "68c7e459-0932-4644-a3c0-9a1eae1db7a3");
+const DOOMBOT: &str = record!(witness_only "f24efc60-fdac-4a5d-bcbc-784ec5ae6d96");
+const USHER: &str = record!(witness_only "a6eb06dc-a62d-4fdb-b336-e304d8d68c92");
+
 const TOXIC: &str = "any; unstarted; 0B Pestilent Syphoner; 0H Necrogen Communion; 0H Aspirant's Ascent; 0H Tainted Strike; 0B Swamp*3; 0B Island; libs Forest*3";
 
 #[test]
@@ -223,6 +229,40 @@ fn keyword_actions() {
             "any; 0H Get Lost; 0B Grizzly Bears*2; 0B Forest*2; 0B Plains*2; libs Colossal Dreadmaw*3",
             "play 0 t=1 pay=3,5; act T0; t 2; pay 4; to_choice; opt y; settle",
             "zone 1=G0; ctr 2:+1=1; hand 0=0",
+        ),
+    ]);
+}
+
+#[test]
+fn labelled_abilities() {
+    run_cases(&[
+        (
+            "CR 702.177a, 602.5b: exhaust stays used after a turn and a new controller",
+            &[ENGINEER, TREASON],
+            "any; 0B Skystreak Engineer; 0B Island*5; 1H Act of Treason; 1B Mountain*3; 1B Island*5; libs Forest*3",
+            "use 0 pay=1..=5 prio; settle; chk can_act 0=0; restore; to_main 1; play 6 t=0 pay=7..=9; settle; restore",
+            "ctrl 0=1; ctr 0:+1=2; can_act 0=0",
+        ),
+        (
+            "CR 605.1a: an exhaust mana ability is used up alone",
+            &[LOOT],
+            "any; 0B Loot, the Pathfinder; 0B Forest; 0B Island; 0B Mountain; libs Forest*9",
+            "mana 0; pay 1; col U; req; chk mana 0=U:3; to_turn 1; to_main 0; restore; chk can_mana 0=0; use 0.0 pay=2 prio; settle",
+            "hand 0=4",
+        ),
+        (
+            "CR 702.193b: power-up costs the mana cost less on the turn it entered",
+            &[DOOMBOT],
+            "any; 0B Aerial Doombot; 0H Aerial Doombot; 0B Island*6; libs Forest*3",
+            "play 1 pay=2 prio; settle; act 0; req; chk cost=5+U; cancel; act 1; req; chk cost=5; pay 3..=7; settle",
+            "ctr 1:+1=3; can_act 1=0",
+        ),
+        (
+            "CR 702.142a: boast only after attacking, once a turn",
+            &[USHER],
+            "any; unstarted; 0B Usher of the Fallen; 0B Plains*4; libs Forest*9",
+            "chk can_act 0=0; atk 0->1; to Main2; use 0 pay=1,2 prio; settle; chk can_act 0=0; to_turn 1; to_main 0",
+            "tok 0=1; can_act 0=0",
         ),
     ]);
 }

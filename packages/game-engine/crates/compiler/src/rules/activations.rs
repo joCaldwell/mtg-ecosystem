@@ -1079,7 +1079,7 @@ fn mana_output(
 pub(crate) fn lower_mana_ability(
     costs: &[ast::Cost],
     effects: &[ast::Sentence],
-    restriction: Option<ManaActivationRestriction>,
+    limit: Option<Limit>,
     block: usize,
     trigger: Option<u32>,
 ) -> Result<Option<ManaAbility>, Failure> {
@@ -1239,7 +1239,7 @@ pub(crate) fn lower_mana_ability(
         return Err(unsupported("mana", "mana-ability:kept-until"));
     }
     let ability = ManaAbility {
-        restriction,
+        limit,
         condition: None,
         costs,
         hybrid_mana,
@@ -1248,12 +1248,7 @@ pub(crate) fn lower_mana_ability(
         riders,
         source_block: source_block(block)?,
     };
-    // The printed restriction is currently lowered only with a fixed
-    // counter payment without a tap symbol.
-    if !kir::immediate_mana_payment_supported(&ability)
-        || ability.restriction.is_some()
-            && (ability.costs.taps_source() || ability.costs.removed_counters().is_none())
-    {
+    if !kir::immediate_mana_payment_supported(&ability) {
         return Err(unsupported("mana", "unsupported mana cost/restriction"));
     }
     if sacrifices && !ability.riders.is_empty() {

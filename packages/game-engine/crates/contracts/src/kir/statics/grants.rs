@@ -394,7 +394,7 @@ pub fn granted_mana_supported(
                 && a.costs
                     .life()
                     .is_none_or(|life| *life >= Quantity::from(1))
-                && a.restriction.is_none()
+                && a.limit.is_none()
                 && a.condition.is_none()
                 && a.riders.is_empty()
                 // CR 106.6: the holder carries no creature-type choice, and

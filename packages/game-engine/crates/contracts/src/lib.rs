@@ -40,7 +40,7 @@ mod typed_land_search;
 
 pub use abilities::{
     ActivatedAbility, ActivationCostChange, ActivationRestriction, CounterCostAmount, CounterMana,
-    MAX_MANA_BUNDLES, ManaAbility, ManaActivationRestriction, ManaLandController, ManaProduction,
+    Limit, MAX_MANA_BUNDLES, ManaAbility, ManaLandController, ManaProduction,
     ManaReplacementCondition, RemoveCounterCost, TriggerCondition, TriggeredAbility, TurnWindow,
 };
 pub use activated_artifact_draw::activated_artifact_draw_ability;
