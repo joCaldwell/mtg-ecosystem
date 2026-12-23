@@ -1287,6 +1287,7 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "3adb7681-977f-4a32-9ec8-51481b958268"),
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
+        record!("91179937-6f55-4d1b-8f06-2efe1c8fea7a"),
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
         record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
         record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"),
@@ -1356,6 +1357,13 @@ fn mana_hints_match_the_payment_that_follows() {
             "0H Safehold Elite; 0B Mountain*2",
             "",
             "cast 0; hyb W",
+            true,
+        ),
+        // CR 702.180a: what the tapped creature takes off is generic.
+        (
+            "0G Channeled Dragonfire; 0B Grizzly Bears; 0B Mountain; 0B Forest*4",
+            "",
+            "cast 0; pick -; t p1",
             true,
         ),
         // CR 609.4b: any color pays for an opponent's exiled card.
