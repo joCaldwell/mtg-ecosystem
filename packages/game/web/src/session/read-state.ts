@@ -32,6 +32,10 @@ function checkObservation(binding: ReadBinding, observation: Observation): void 
     || !!decision.cancel !== !!context.cancel)) throw new SessionFailure('unavailable');
 }
 
+/** Past a limit the host reports `running` with no stop well before its next
+ * view, so a stop lasts until that view, another status or the outcome. */
+const goingOn = (lifecycle: SeatResume['lifecycle']) => lifecycle?.status === 'running';
+
 /** A resume is installed atomically. Pending/lifecycle-only reads cannot erase a
  * previously committed view in the same authorization. No command disposition is inferred. */
 export function resumeRead(binding: ReadBinding, previous: SeatResume | null, incoming: SeatResume): SeatResume {
@@ -39,7 +43,10 @@ export function resumeRead(binding: ReadBinding, previous: SeatResume | null, in
   if (!READ_PROFILES.some(profile => profile === incoming.profile)) throw new SessionFailure('incompatible');
   if (incoming.viewer !== binding.viewer || (previous && BigInt(incoming.next) < BigInt(previous.next))) throw new SessionFailure('incompatible');
   if (incoming.state.status === 'available') checkObservation(binding, incoming.state.observation);
-  return immutable({ ...incoming, state: incoming.state.status === 'pending' && previous ? previous.state : incoming.state });
+  const state = incoming.state.status === 'pending' && previous ? previous.state : incoming.state;
+  // The host publishes only views that differ: the same one is no newer than the stop.
+  const stop = incoming.stop ?? (goingOn(incoming.lifecycle) && previous?.stop && JSON.stringify(state) === JSON.stringify(previous.state) ? previous.stop : null);
+  return immutable({ ...incoming, state, stop });
 }
 
 /** SDK owns wire/cursor validation; session also binds every replacement to its
@@ -52,9 +59,9 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
     switch (entry.publication.kind) {
       case 'view_replaced':
         checkObservation(binding, entry.publication.observation);
-        next = { ...next, next: entry.cursor, state: { status: 'available', observation: entry.publication.observation } };
+        next = { ...next, next: entry.cursor, state: { status: 'available', observation: entry.publication.observation }, stop: goingOn(next.lifecycle) ? null : next.stop ?? null };
         break;
-      case 'lifecycle': next = { ...next, next: entry.cursor, lifecycle: entry.publication.status, stop: entry.publication.stop ?? null }; break;
+      case 'lifecycle': next = { ...next, next: entry.cursor, lifecycle: entry.publication.status, stop: entry.publication.stop ?? (goingOn(entry.publication.status) ? next.stop ?? null : null) }; break;
       case 'outcome': next = { ...next, next: entry.cursor, outcome: entry.publication.result }; break;
       // The controller resolves changes to full views first (SDK resolvePage).
       case 'view_changed': throw new SessionFailure('incompatible');

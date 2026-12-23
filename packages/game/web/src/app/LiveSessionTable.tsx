@@ -241,9 +241,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   </>;
   return <TableMinWidth back={leave(back)}><GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{over ?? connectionLabel(snapshot)}</h2></div><LivePlayTable key={coinScope} model={model} view={observation.view} forecast={observation.combat_forecast} startHand={startHand} keptHand={keptHand.current?.order} onHandOrder={holdHand} draft={draft} request={request} enabled={openingEnabled}
-        limit={limit && <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
+        limit={limit && ((flushStops) => <LimitPause stop={limit} running={snapshot.read?.lifecycle?.status === 'running'} card={cause ? passedSource(cause)?.name ?? null : null}
           owner={!limit.go_on || limit.go_on.player === observation.view.viewer} waiting={model.opponents?.find((seat) => seat.id === seatHandle(limit.go_on?.player ?? -1))?.name ?? `Seat ${(limit.go_on?.player ?? 0) + 1}`}
-          back={back} onGoOn={session.goOn} />}
+          back={back} onGoOn={async (to) => { await flushStops(); return session.goOn(to); }} />)}
         status={notes.length ? notes : null} command={snapshot.command} printed={printed} passedSource={passedSource}
         coin={coin} coinSources={coinSources} onCoinDone={dismissCoin}
         reveal={reveal} onRevealDone={(id) => setRevealFeed((feed) => feed && dismissReveal(feed, id))} onIntent={intent => { void session.submitIntent(intent); }}
@@ -258,7 +258,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
-        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive && !limit ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
+        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} menuNote={menuNote} over={over} ended={ended} winner={winner}
         beats={beats} departed={departed}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={session.getSnapshot().connection === 'idle' ? [] : [

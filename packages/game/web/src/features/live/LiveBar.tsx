@@ -515,14 +515,13 @@ function PassPrimary({ primary, full }: { primary: Extract<LivePrimary, { kind: 
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], [popover], dialog')) return;
       e.preventDefault();
-      // From the trigger, as a keyboard open: focus enters the menu.
-      menu.anchor?.focus({ preventScroll: true });
+      // A keyboard open: focus enters the menu, and returns to where it was.
       menu.enter.current = 'first';
       setOpen(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [offered, menu.enter, menu.anchor, setOpen]);
+  }, [offered, menu.enter, setOpen]);
   const group = (name: PassOffer['group']) => primary.offers.filter((o) => o.group === name).map((o): TableMenuItem => ({
     kind: 'action', id: o.id, label: o.label, keys: [o.key], media: o.media, onSelect: o.onSelect,
   }));

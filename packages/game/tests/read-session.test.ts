@@ -136,6 +136,13 @@ test('a limit holds the table; Go on skips the journal and tells why it was refu
   assert.deepEqual(controller.getSnapshot().read?.stop, stop);
   assert.deepEqual([await controller.goOn(1024), await controller.goOn(1024)], [{ refused: 'stale_revision' }, null]);
   assert.deepEqual(sent, Array(2).fill([cursor, { kind: 'go_on', to: 1024 }]));
+  // The host reports `running` with no stop well before its next view: the stop lasts until that view, also over a re-read.
+  const paused = controller.getSnapshot().read!, two = String(BigInt(cursor) + 1n), three = String(BigInt(cursor) + 2n);
+  const page = (at: string, publication: StreamPage['entries'][number]['publication']): StreamPage => ({ protocol_version: 2, next: at, has_more: false, entries: [{ cursor: at, publication }] });
+  const going = streamRead(binding, paused, page(two, { kind: 'lifecycle', status: { status: 'running' } }));
+  assert.deepEqual([going.stop, resumeRead(binding, going, { ...going, stop: null }).stop], [stop, stop]);
+  if (original.state.status !== 'available') assert.fail();
+  assert.equal(streamRead(binding, going, page(three, { kind: 'view_replaced', observation: original.state.observation })).stop, null);
   controller.stop();
 });
 test('an open table waits an outage out; one still opening stops for the player', async () => {
