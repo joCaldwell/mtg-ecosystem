@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { cachePrune, clientTypecheck, digest, engineCheckPlans, measuredCommand, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
+import { cachePrune, clientTypecheck, digest, engineCheckPlans, isVerboseEnv, measuredCommand, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
 import { changedPaths, PHASE_AREAS, RUST_AREA, runFastCheck, runFastGate } from "./check-engine-fast-gate.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -12,7 +12,8 @@ if (rawArgs[0] === "--finish") {
   await runFinish(rawArgs.slice(1));
   process.exit(process.exitCode ?? 0);
 }
-const { mode, planOnly, help } = parseCheckArguments(rawArgs);
+const { mode, planOnly, help, verbose: verboseFlag } = parseCheckArguments(rawArgs);
+const verbose = verboseFlag || isVerboseEnv(process.env);
 const plan = engineCheckPlans[mode];
 const { phases, needsCargo } = plan;
 if (help) {
@@ -25,7 +26,8 @@ if (planOnly) {
   console.log(JSON.stringify({ mode, ...plan, phases }, null, 2));
   process.exit(0);
 }
-console.error(`Engine check mode: ${mode}\n${plan.coverage}\nOmitted: ${plan.omitted}`);
+const started = performance.now();
+if (verbose) console.error(`Engine check mode: ${mode}\n${plan.coverage}\nOmitted: ${plan.omitted}`);
 const version = needsCargo ? pinnedRust(root) : null;
 const report = process.env.MTG_ENGINE_TIMING_FILE
   ? path.resolve(process.env.MTG_ENGINE_TIMING_FILE)
@@ -35,9 +37,9 @@ const reportFd = fs.openSync(report, "wx");
 const record = (value: unknown) => fs.writeSync(reportFd, `${JSON.stringify(value)}\n`);
 // Per-worktree target; Cargo profiles choose incrementality unless explicitly set.
 const env: NodeJS.ProcessEnv = needsCargo ? nativeEnvironment(root) : { ...process.env };
-const options = { cwd: root, record, env };
+const options = { cwd: root, record, env, verbose };
 const lock = needsCargo ? nativeLock(root, env) : null;
-console.error(`Engine timing evidence: ${report}`);
+if (verbose) console.error(`Engine timing evidence: ${report}`);
 try {
   const run = async (lockFd?: number) => {
     const source = sourceIdentity(root);
@@ -50,6 +52,9 @@ try {
           : await runCheckPhases(phases, { ...options, lockFd });
       record({ kind: "phases-complete", mode, code: result.code, completed: result.completed, failed: result.failed });
       process.exitCode = result.code;
+      if (!verbose) (result.code === 0 ? console.log : console.error)(result.code === 0
+        ? `check:engine:${mode}: ok (${result.completed.length} phases, ${((performance.now() - started) / 1000).toFixed(1)}s)`
+        : `check:engine:${mode}: FAILED in ${result.failed ?? "unknown"} (exit ${result.code}, ${((performance.now() - started) / 1000).toFixed(1)}s)`);
       // Pass or fail, prune under the held lock; it never changes the exit status.
       if (lockFd !== undefined) {
         await measuredCommand(cachePrune.label, cachePrune.command, [...cachePrune.args], { ...options, lockFd, env: { ...env, MTG_ENGINE_LOCK_FD: "3" } }).catch(() => undefined);
@@ -150,7 +155,9 @@ async function runFinish(argv: string[]) {
   const branch = git(["branch", "--show-current"]).stdout.trim();
   if (!branch || protectedBranches.has(branch) || branch === opts.base) return fail(`refusing to run on protected or detached branch: ${branch || "(detached)"}`);
   const baseRef = git(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${opts.base}`]).status === 0 ? `refs/remotes/origin/${opts.base}` : opts.base;
-  const mergeBase = git(["merge-base", "HEAD", baseRef]).stdout.trim() || null;
+  // While main is being merged in, its own changes are not this branch's.
+  const tip = git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).stdout.trim() || "HEAD";
+  const mergeBase = git(["merge-base", tip, baseRef]).stdout.trim() || null;
   const relAdd = opts.add.map(f => path.relative(root, path.resolve(process.cwd(), f)).replaceAll(path.sep, "/"));
   for (const f of relAdd) {
     if (f.startsWith("..")) return fail(`file outside repository: ${f}`);
@@ -159,11 +166,16 @@ async function runFinish(argv: string[]) {
   if (opts.messageFile && !fs.existsSync(opts.messageFile)) return fail(`message file not found: ${opts.messageFile}`);
   if (opts.bodyFile && (!fs.existsSync(opts.bodyFile) || !fs.readFileSync(opts.bodyFile, "utf8").trim())) return fail(`body file missing or empty: ${opts.bodyFile}`);
   const changed = mergeBase ? [...new Set([
-    ...git(["--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", mergeBase, "HEAD"]).stdout.split("\0"),
-    ...git(["--no-optional-locks", "diff", "--cached", "--name-only", "--no-renames", "-z"]).stdout.split("\0"),
-    ...git(["--no-optional-locks", "diff", "--name-only", "--no-renames", "-z"]).stdout.split("\0"),
+    ...git(["--no-optional-locks", "diff", "--cached", "--name-only", "--no-renames", "-z", mergeBase]).stdout.split("\0"),
+    ...git(["--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", mergeBase]).stdout.split("\0"),
     ...relAdd,
   ].filter(Boolean))].sort() : null;
+  if (opts.gate) {
+    // A gate must cover exactly what gets committed.
+    const loose = [...git(["diff", "--name-only", "-z"]).stdout.split("\0"), ...git(["ls-files", "--others", "--exclude-standard", "-z"]).stdout.split("\0").filter(f => /\.(rs|tsx?)$/.test(f))]
+      .filter(f => f && !relAdd.some(a => f === a || f.startsWith(`${a}/`)));
+    if (loose.length) return fail(`--gate would check edits outside the commit; name, stash or remove: ${loose.slice(0, 10).join(", ")}`);
+  }
   const plan = selectFinishSteps(changed, opts.gate);
   const allChecks = ["diff-check", ...plan.parallel.map(s => s.label), ...plan.after.map(s => s.label)];
   if (opts.planOnly) {
@@ -175,13 +187,13 @@ async function runFinish(argv: string[]) {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const logFd = fs.openSync(logPath, "w");
   const relLog = path.relative(root, logPath) || logPath;
-  const runCmd = (step: FinishStep) => new Promise<{ label: string; code: number; secs: number; output: string }>(resolve => {
-    const t0 = performance.now(), chunks: Buffer[] = [];
+  const runCmd = (step: FinishStep) => new Promise<{ label: string; code: number; secs: number; output: string; stdout: string }>(resolve => {
+    const t0 = performance.now(), chunks: Buffer[] = [], out: Buffer[] = [];
     const proc = spawn(step.command, [...step.args], { cwd: root, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
-    proc.stdout.on("data", c => chunks.push(c));
+    proc.stdout.on("data", c => { chunks.push(c); out.push(c); });
     proc.stderr.on("data", c => chunks.push(c));
-    proc.on("error", err => resolve({ label: step.label, code: 1, secs: (performance.now() - t0) / 1000, output: `${err.message}\n` }));
-    proc.on("close", code => resolve({ label: step.label, code: code ?? 1, secs: (performance.now() - t0) / 1000, output: Buffer.concat(chunks).toString("utf8") }));
+    proc.on("error", err => resolve({ label: step.label, code: 1, secs: (performance.now() - t0) / 1000, output: `${err.message}\n`, stdout: "" }));
+    proc.on("close", code => resolve({ label: step.label, code: code ?? 1, secs: (performance.now() - t0) / 1000, output: Buffer.concat(chunks).toString("utf8"), stdout: Buffer.concat(out).toString("utf8") }));
   });
   let stepsDone = 0;
   const report = (label: string, code: number, secs: number, output: string, detail = "") => {
@@ -208,7 +220,7 @@ async function runFinish(argv: string[]) {
       }
     }
     const tDiff = performance.now();
-    const diffRuns = [...(mergeBase ? [git(["diff", "--check", mergeBase, "HEAD"])] : []), git(["diff", "--check", "--cached"]), git(relAdd.length ? ["diff", "--check", "--", ...relAdd] : ["diff", "--check"])];
+    const diffRuns = [git(["diff", "--check", "--cached", ...(mergeBase ? [mergeBase] : [])]), git(relAdd.length ? ["diff", "--check", "--", ...relAdd] : ["diff", "--check"])];
     const diffBad = diffRuns.find(r => r.status !== 0);
     if (!report("diff-check", diffBad?.status ?? 0, (performance.now() - tDiff) / 1000, diffRuns.map(r => `${r.stdout}${r.stderr}`).join(""))) return fail("checks failed before commit/push/PR", diffBad?.status ?? 1);
     const failedLabels: string[] = [];
@@ -241,7 +253,8 @@ async function runFinish(argv: string[]) {
       if (!report("push", push.code, push.secs, push.output, `origin/${branch} (${git(["rev-parse", "--short", "HEAD"]).stdout.trim()})`)) return fail("push failed (re-run safely after fixing)", push.code);
       if (!opts.noPr) {
         const view = await runCmd({ label: "pr-view", command: "gh", args: ["pr", "view", branch, "--json", "number,url,state"] });
-        const pr = view.code === 0 ? JSON.parse(view.output) as { number: number; url: string; state: string } : null;
+        // gh can print hints on stderr, so only stdout is data.
+        const pr = view.code === 0 ? JSON.parse(view.stdout) as { number: number; url: string; state: string } : null;
         if (pr && pr.state === "OPEN") {
           if (opts.bodyFile || opts.title) {
             const ed = await runCmd({ label: "pr", command: "gh", args: ["pr", "edit", String(pr.number), ...(opts.title ? ["--title", opts.title] : []), ...(opts.bodyFile ? ["--body-file", path.resolve(opts.bodyFile)] : [])] });
@@ -250,7 +263,7 @@ async function runFinish(argv: string[]) {
         } else {
           if (!opts.bodyFile) return fail("no open PR for this branch; pass -b/--body-file to create a draft PR");
           const cr = await runCmd({ label: "pr", command: "gh", args: ["pr", "create", "--draft", "--base", opts.base, "--head", branch, "--title", opts.title ?? git(["log", "-1", "--pretty=%s"]).stdout.trim(), "--body-file", path.resolve(opts.bodyFile)] });
-          const url = cr.output.trim().split(/\s+/).find(w => w.startsWith("http")) ?? cr.output.trim();
+          const url = cr.stdout.trim().split(/\s+/).find(w => w.startsWith("http")) ?? cr.stdout.trim();
           if (!report("pr", cr.code, cr.secs, cr.output, `${url} (created draft)`)) return fail("PR creation failed (re-run safely)", cr.code);
         }
       }

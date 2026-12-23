@@ -12,7 +12,7 @@ const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test"
 
 test("plans: one feature shape, cache admission under the lock, harness suites in gate, slow and tooling", () => {
   assert.equal(parseCheckArguments([]).mode, "check");
-  assert.deepEqual(parseCheckArguments(["--gate", "--plan"]), { mode: "gate", planOnly: true, help: false });
+  assert.deepEqual(parseCheckArguments(["--gate", "--plan"]), { mode: "gate", planOnly: true, help: false, verbose: false });
   assert.throws(() => parseCheckArguments(["--gat"]), /Unknown/);
   assert.throws(() => parseCheckArguments(["--gate", "--check"]), /exactly one/);
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
@@ -95,7 +95,10 @@ if command in ("rustc", "cargo", "flock") or "scripts/engine-cache.py" in args:
 if os.environ.get("TEST_MUTATE_PHASE") in args:
     with open("mutated-source", "w") as mutated:
         mutated.write("changed")
-sys.exit(7 if os.environ.get("TEST_FAIL_PHASE") in args else 0)
+if os.environ.get("TEST_FAIL_PHASE") in args:
+    print("FAIL: fixture boom", file=sys.stderr)
+    sys.exit(7)
+sys.exit(0)
 `;
     for (const name of ["node", "python3", "rustc", "cargo", "flock"]) fs.writeFileSync(path.join(bin, name), proxy, { mode: 0o755 });
     for (const args of [["init", "--quiet"], ["add", "."], ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"]]) {
@@ -121,6 +124,7 @@ test("tooling CLI dispatches every phase without a lock, propagates failure and 
     const phases = engineCheckPlans.tooling.phases;
     const result = run(["--tooling"]);
     assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^check:engine:tooling: ok \(/);
     assert.deepEqual(result.calls, phases.map(({ command, args }) => ({ command, args })));
     assert.equal(result.records.some(record => record.kind === "lock"), false);
     assert.equal(fs.existsSync(home), false, "no native lock directory should be created");
@@ -131,6 +135,7 @@ test("tooling CLI dispatches every phase without a lock, propagates failure and 
     const failedIndex = phases.findIndex(phase => phase.args.includes("scripts/test-engine-cache.py"));
     const failed = run(["--tooling"], { TEST_FAIL_PHASE: "scripts/test-engine-cache.py" });
     assert.equal(failed.status, 7, failed.stderr);
+    assert.match(failed.stderr, /FAIL: fixture boom[\s\S]*full log: .*mtg-command-logs\//);
     assert.equal(failed.calls.length, failedIndex + 1);
     assert.equal(failed.records.find(record => record.kind === "phases-complete").failed, phases[failedIndex].label);
     const changed = run(["--tooling"], { TEST_MUTATE_PHASE: "scripts/check-docs.py" });
@@ -533,6 +538,7 @@ const fs = require("node:fs"), path = require("node:path");
 const cmd = path.basename(process.argv[1]), args = process.argv.slice(2);
 if (cmd === "gh") {
   fs.appendFileSync(process.env.GH_LOG, JSON.stringify(args) + "\n");
+  console.error("hint: gh notes go to stderr");
   if (args[1] === "view") { if (!fs.existsSync(process.env.PR_STATE)) process.exit(1); console.log(fs.readFileSync(process.env.PR_STATE, "utf8")); process.exit(0); }
   if (args[1] === "create") {
     if (process.env.FAIL_GH === "create") { console.error("error: transient gh failure"); process.exit(1); }
@@ -568,6 +574,7 @@ console.log("ok " + cmd);
     assert.deepEqual(rustPlan.checks, ["diff-check", "engine-check"]);
     const gatePlan = JSON.parse(run(["--plan", "--gate", "-m", "Edit rust", "--", "packages/game-engine/crates/core/src/lib.rs"]).stdout);
     assert.deepEqual(gatePlan.checks, ["diff-check", "engine-gate"]);
+    assert.match(run(["--plan", "--gate", "-m", "Note", "--", "docs/note.md"]).stderr, /outside the commit.*lib\.rs/);
     fs.rmSync(path.join(root, "packages"), { recursive: true, force: true });
 
     // 3. Failed check stops before commit/push/PR, prints only first error, saves full log.

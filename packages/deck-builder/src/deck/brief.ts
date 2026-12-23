@@ -37,13 +37,28 @@ export function getBrief(db: Database, actor: Actor, deckId: number): BriefView 
     .all(deckId) as unknown as Array<{ id: number; name: string; description: string }>;
 
   // A piece parked on the maybe list is not in the deck.
-  const pieceStmt = db.prepare(
-    `SELECT ep.oracle_id, c.name, ep.note,
-            EXISTS(SELECT 1 FROM deck_cards dc
-                   WHERE dc.deck_id = ? AND dc.oracle_id = ep.oracle_id AND dc.maybe = 0) AS in_deck
-     FROM engine_pieces ep JOIN cards c ON c.oracle_id = ep.oracle_id
-     WHERE ep.engine_id = ? ORDER BY c.name`,
-  );
+  const piecesByEngine = new Map<number, Array<{ oracle_id: string; name: string; note: string; in_deck: boolean }>>();
+  if (engines.length) {
+    const marks = engines.map(() => "?").join(",");
+    const rows = db.prepare(
+      `SELECT ep.engine_id, ep.oracle_id, c.name, ep.note,
+              EXISTS(SELECT 1 FROM deck_cards dc
+                     WHERE dc.deck_id = ? AND dc.oracle_id = ep.oracle_id AND dc.maybe = 0) AS in_deck
+       FROM engine_pieces ep JOIN cards c ON c.oracle_id = ep.oracle_id
+       WHERE ep.engine_id IN (${marks}) ORDER BY c.name`,
+    ).all(deckId, ...engines.map(e => e.id)) as unknown as Array<{
+      engine_id: number;
+      oracle_id: string;
+      name: string;
+      note: string;
+      in_deck: number;
+    }>;
+    for (const p of rows) {
+      const list = piecesByEngine.get(p.engine_id) ?? [];
+      list.push({ oracle_id: p.oracle_id, name: p.name, note: p.note, in_deck: !!p.in_deck });
+      piecesByEngine.set(p.engine_id, list);
+    }
+  }
 
   return {
     thesis: row?.thesis ?? "",
@@ -51,12 +66,7 @@ export function getBrief(db: Database, actor: Actor, deckId: number): BriefView 
     updated_at: row?.updated_at ?? null,
     engines: engines.map((e) => ({
       ...e,
-      pieces: (pieceStmt.all(deckId, e.id) as unknown as Array<{
-        oracle_id: string;
-        name: string;
-        note: string;
-        in_deck: number;
-      }>).map((p) => ({ ...p, in_deck: !!p.in_deck })),
+      pieces: piecesByEngine.get(e.id) ?? [],
     })),
   };
 }
