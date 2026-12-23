@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolError } from '../src/client.ts';
+import { GameClient, ProtocolError } from '../src/client.ts';
 import { resume, stream } from '../src/validation.ts';
 
 const fixture = () => ({ protocol_version: 2, match_id: 'abc', viewer: 0, engine_build_id: 'e'.repeat(64), server_build_id: 'f'.repeat(64),
@@ -20,7 +20,7 @@ test('resume keeps the permitted view through lifecycle changes and rejects inco
   assert.throws(() => resume({ ...value, state: { status: 'available' } }), ProtocolError);
 });
 
-test('resume and stream keep the same ordered mixed effects and reject private replacement keys', () => {
+test('resume and stream keep the same ordered mixed effects and reject private replacement keys', async () => {
   const origin = { source: { announced: 'source', current: null }, oracle_id: 'spell', controller: 0 };
   const duration = { duration: 'end_of_turn', turn: 1 };
   const effects = [
@@ -54,6 +54,14 @@ test('resume and stream keep the same ordered mixed effects and reject private r
   assert.equal(publication.kind, 'view_replaced');
   assert.deepEqual(state.observation.view.effects, effects);
   assert.deepEqual(publication.observation, state.observation);
+  // A large table: the client reads what the host may send (`MAX_RESUME_BYTES`).
+  const large = resumed({ ...observation, view: { ...observation.view,
+    effects: Array.from({ length: 1_000 }, (_, i) => ({ ...effects[0], handle: `move${i}` })) } });
+  const body = JSON.stringify(large);
+  assert.ok(body.length > 131_072);
+  const client = new GameClient({ baseURL: 'https://engine.example', matchId: large.match_id, capability: 'seat',
+    fetch: async () => new Response(body, { headers: { 'content-type': 'application/json' } }) });
+  assert.deepEqual(await client.resume(), large);
   const forged = { ...observation, view: { ...observation.view,
     effects: [{ ...effects[0], replacement_key: { kind: 'resolved', effect: 47 } }, ...effects.slice(1)],
   } };

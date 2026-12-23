@@ -134,7 +134,7 @@ export class GameClient {
       if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
       query = new URLSearchParams({ after: counter(options.after), wait_ms: String(waitMs) });
     } else if (options.waitMs !== undefined) throw new Error('Invalid long-poll bounds');
-    const result = resume(await this.#request('get_resume', undefined, options.signal, { maximumBytes: 131_072, ...(query ? { query } : {}) }));
+    const result = resume(await this.#request('get_resume', undefined, options.signal, query && { query }));
     if (result.match_id !== this.#matchId) throw new ProtocolError('Seat resume has a different match identifier');
     return result;
   }
