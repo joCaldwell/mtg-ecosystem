@@ -104,6 +104,13 @@ fn an_effect_waits_for_the_end_step_of_the_extra_turn_it_names() {
     assert_eq!(turns(&mut g, 1), "0+");
     exec(&mut g, "to End; chk stack=1; chk live 0=y; settle");
     check(&g, "live 0=n; live 1=y");
+    // CR 104.3e: every seat is told which card made the player lose.
+    let fortune = Some("8d0adc5c-3fdd-4e22-b783-5651f8e57b65");
+    exec(&mut g, "restore");
+    for seat in 0..4 {
+        let view = g.observe_seat(seat).view;
+        assert_eq!(view.players[0].lost_to_oracle_id.as_deref(), fortune);
+    }
     assert_eq!(turns(&mut g, 2), "1 2");
 }
 

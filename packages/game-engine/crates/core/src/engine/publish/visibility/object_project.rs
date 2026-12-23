@@ -204,6 +204,7 @@ pub(super) fn project_or_reuse_stored_object(
         protection_qualities,
         keyword_changes,
         printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities,
         statics,
         gained_abilities,
@@ -277,6 +278,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *protection_qualities == core.protection_qualities
         && *keyword_changes == core.keyword_changes
         && *printed_abilities_lost == core.printed_abilities_lost
+        && *basic_land_types_set == core.basic_land_types_set
         && *statics == core.statics
         && *restrictions == core.restrictions
         && *activation_ban == core.activation_ban
@@ -427,6 +429,7 @@ fn project_exiled_face_down<H, E>(
         protection_qualities: vec![],
         keyword_changes: None,
         printed_abilities_lost: false,
+        basic_land_types_set: false,
         granted_abilities: vec![],
         statics: vec![],
         gained_abilities: vec![],
@@ -505,6 +508,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         protection_qualities,
         keyword_changes,
         printed_abilities_lost,
+        basic_land_types_set,
         granted,
         statics,
         restrictions,
@@ -567,6 +571,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         protection_qualities,
         keyword_changes,
         printed_abilities_lost,
+        basic_land_types_set,
         granted_abilities: offered
             .into_iter()
             .map(|(_, id, meta)| mtg_view::VisibleGrantedAbility {
