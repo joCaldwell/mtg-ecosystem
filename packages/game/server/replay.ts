@@ -9,12 +9,14 @@ import {
   MAX_REPLAY_POOL,
   MAX_REPLAY_STEPS,
   MAX_REPLAY_WEIGHT,
+  replayStepWeight,
+  POOLED_KEYS,
+  type ReplayPools,
   REPLAY_SCHEMA_VERSION,
   type StoredReplay,
   type StoredReplayCard,
   type StoredReplayFace,
   type StoredReplayMetadata,
-  type StoredReplayObject,
   type StoredReplayRead,
   type StoredReplayStep,
 } from "../web/src/presentation/replay-format.ts";
@@ -40,7 +42,7 @@ function str(value: unknown, min: number, max: number): string {
 function nullableStr(value: unknown, max: number): string | null {
   return value === null ? null : str(value, 0, max);
 }
-const TOP_KEYS = new Set(["schema_version", "read", "partial", "metadata", "pool", "steps", "choices"]);
+const TOP_KEYS = new Set(["schema_version", "read", "partial", "metadata", "pools", "steps", "choices"]);
 const READ_KEYS = new Set(["match_id", "viewer", "profile", "catalog_sha256", "protocol_version", "engine_build_id", "server_build_id", "next", "outcome"]);
 const META_KEYS = new Set(["presentation_version", "catalog_sha256", "cards"]);
 const CARD_KEYS = new Set(["oracle_id", "printing_id", "source_sha256", "ability_mapping", "faces"]);
@@ -154,19 +156,23 @@ function validateReplay(json: string, game: GameRecord) {
   if (input.schema_version !== REPLAY_SCHEMA_VERSION || typeof input.partial !== "boolean" || !isRecord(input.read)) invalid();
   const read = checkIdentity(input.read, game);
   const metadata = checkMetadata(input.metadata, read.catalog_sha256);
-  if (!Array.isArray(input.pool) || input.pool.length > MAX_REPLAY_POOL) invalid();
-  const pool: StoredReplayObject[] = input.pool.map(item => {
+  if (!isRecord(input.pools)) invalid();
+  checkKeys(input.pools, new Set(POOLED_KEYS));
+  const pools = input.pools as ReplayPools;
+  let weight = 0;
+  for (const key of POOLED_KEYS) {
+    if (!Array.isArray(pools[key]) || pools[key].length > MAX_REPLAY_POOL) invalid();
+    weight += pools[key].length;
+  }
+  for (const item of pools.objects) {
     if (!isRecord(item) || typeof item.handle !== "string" || !item.handle.length
-      || !Number.isSafeInteger(item.owner) || (item.owner as number) < 0 || (item.owner as number) > 3
+      || !Number.isSafeInteger(item.owner) || item.owner < 0 || item.owner > 3
       || !isRecord(item.zone) || typeof item.zone.zone !== "string") invalid();
-
-    return item as unknown as StoredReplayObject;
-  });
+  }
   if (!Array.isArray(input.steps) || input.steps.length < 2 || input.steps.length > MAX_REPLAY_STEPS) invalid();
   const seenTokens = new Set<string>();
   const roundsSet = new Set<number>();
   let prevCursor = -1n;
-  let weight = 0;
   let partial = input.partial;
   const steps: StoredReplayStep[] = input.steps.map((rawStep, index) => {
     if (!isRecord(rawStep)) invalid();
@@ -179,14 +185,17 @@ function validateReplay(json: string, game: GameRecord) {
     if (!isRecord(obs)) invalid();
     checkKeys(obs, OBS_KEYS);
     int(obs.observation_version, 1, 0xffff_ffff);
-    if (!isRecord(obs.view) || obs.view.viewer !== 0 || !isRecord(obs.view.turn) || !Array.isArray(obs.view.objects)) invalid();
+    if (!isRecord(obs.view) || obs.view.viewer !== 0 || !isRecord(obs.view.turn)) invalid();
     const round = obs.view.setup ? 0 : int(obs.view.turn.round, 0, 10_000);
     if (index === 0 && !obs.view.setup) partial = true;
     roundsSet.add(round);
-    const objects = obs.view.objects.map(idx => int(idx, 0, pool.length - 1));
-    // Check the actual Rust-owned view, decision and event shapes. Validate
-    // each pooled object once instead of expanding it at every frame.
-    const observation = { ...obs, view: { ...obs.view, objects: index === 0 ? pool : [] } };
+    const view = obs.view as StoredReplayStep["observation"]["view"];
+    for (const key of POOLED_KEYS) {
+      if (!Array.isArray(view[key])) invalid();
+      for (const idx of view[key]) int(idx, 0, pools[key].length - 1);
+    }
+    // Validate each pooled row once with the SDK, never expanding repeated references.
+    const observation = { ...obs, view: { ...view, ...(index === 0 ? pools : { objects: [], stack: [], players: [], commanders: [] }) } };
     const events = rawStep.events as StoredReplayStep["events"];
     const publication = { kind: "view_replaced", observation, ...(events !== undefined && { events }) };
     try {
@@ -197,14 +206,14 @@ function validateReplay(json: string, game: GameRecord) {
       if (decision.player !== 0) invalid();
       seenTokens.add(str(decision.token, 1, 256));
     }
-    weight += 40 + objects.length + (decision?.candidates.length ?? 0) + (events?.length ?? 0);
+    weight += replayStepWeight(view, decision?.candidates.length ?? 0, events?.length ?? 0);
     if (weight > MAX_REPLAY_WEIGHT) tooLarge();
     if (events === undefined && index > 0) partial = true;
     return {
       cursor,
       observation: {
         observation_version: obs.observation_version as number,
-        view: { ...(obs.view as StoredReplayStep["observation"]["view"]), objects },
+        view,
         decision: obs.decision as StoredReplayStep["observation"]["decision"],
         ...(obs.decision_context !== undefined ? { decision_context: obs.decision_context as StoredReplayStep["observation"]["decision_context"] } : {}),
         ...(obs.combat_forecast !== undefined ? { combat_forecast: obs.combat_forecast as StoredReplayStep["observation"]["combat_forecast"] } : {}),
@@ -224,7 +233,7 @@ function validateReplay(json: string, game: GameRecord) {
     const summary = entry[1] === null ? null : str(entry[1], 1, MAX_CHOICE_SUMMARY_CHARS);
     return [token, summary];
   });
-  const clean: StoredReplay = { schema_version: REPLAY_SCHEMA_VERSION, read, partial, metadata, pool, steps, choices };
+  const clean: StoredReplay = { schema_version: REPLAY_SCHEMA_VERSION, read, partial, metadata, pools, steps, choices };
   return { clean, rounds: [...roundsSet], lastCursor };
 }
 

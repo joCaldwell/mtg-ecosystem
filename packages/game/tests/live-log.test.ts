@@ -866,15 +866,21 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   assert.equal(summaries.get(1), a!.observation.decision_context!.candidates![0]!.text);
   const quiet = new Recording();
   const pass = (i: number, life = '40') => ({ cursor: String(i), events: [], observation: { ...a!.observation,
-    decision: null, decision_context: null, view: view({ priority: i % 2, players: [seat(0, { life }), seat(1)] }) } });
+    decision: null, decision_context: null, view: view({ priority: i % 2, passed: i % 2 ? [0] : [], players: [seat(0, { life }), seat(1)] }) } });
   quiet.append([pass(1), pass(2), pass(3)]);
   quiet.append([pass(3), pass(4, '39'), pass(5)]);
   assert.deepEqual(quiet.steps.map(step => step.observation.view.players[0]?.life), ['40', '39', '40']);
-  // Pack/unpack pools objects, rewrites art to own-origin paths, and restores choices + decision tokens.
+  // A long resolving stack on a crowded board must still let us rewind to the earlier choice.
+  const objects = Array.from({ length: 647 }, (_, i) => card('o' + i, 'bear', field));
+  const pile = Array.from({ length: 321 }, (_, i) => spell('s' + i));
+  const resolving = steps(...pile.map((_, i) => view({ round: 2, turn: 5, objects, stack: pile.slice(i) })));
+  replay.append(resolving.map(s => ({ ...s, observation: { ...s.observation, decision: null, decision_context: null } })));
   const pres = presentation as unknown as PresentationArtifact;
-  const packed = replay.pack({ protocol_version: 2, match_id: 'm1', viewer: 0, engine_build_id: 'e', server_build_id: 's', catalog_sha256: pres.catalog_sha256, profile: 'p', next: c!.cursor, state: { status: 'available', observation: c!.observation }, lifecycle: null, outcome: { outcome: 'win', player: 0 } }, pres)!;
+  const packed = replay.pack({ protocol_version: 2, match_id: 'm1', viewer: 0, engine_build_id: 'e', server_build_id: 's', catalog_sha256: pres.catalog_sha256, profile: 'p', next: resolving.at(-1)!.cursor, state: { status: 'available', observation: c!.observation }, lifecycle: null, outcome: { outcome: 'win', player: 0 } }, pres)!;
   assert.match(packed.metadata!.cards[0]!.faces[0]!.image_url!, /^\/api\/card-images\/private\/grid\//);
   const restored = unpackReplay(packed)!;
   assert.deepEqual(restored.recording.timeline().decisions, [1]);
+  assert.equal(restored.recording.at(restored.recording.timeline().rounds.get(2)!).step.observation.view.stack[0]!.spell, 's0');
+  assert.equal(restored.recording.steps.at(-1)!.observation.view.stack[0]!.spell, 's320');
   assert.equal(restored.recording.steps[0]!.observation.decision?.token, decision.token);
 });
