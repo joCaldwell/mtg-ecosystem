@@ -2,8 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { BoardAdmission, GameAdmission, GameBoard, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameOpening, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, HumanSeatResult, NativeGameAdapter, NativeGameStatus, Opponents, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
-import { openGame } from "../shared/open-game.ts";
-import { REPORT_NOTE_MAX, reportable } from "../shared/report.ts";
+import { openGame, REPORT_NOTE_MAX, reportable } from "../shared/open-game.ts";
 import { precon, precons } from "./precons.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 

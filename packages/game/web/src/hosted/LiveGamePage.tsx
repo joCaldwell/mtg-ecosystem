@@ -2,8 +2,7 @@ import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame,
 import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, StartingLaunch, StashedLaunch } from "./host.ts";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { opened, openGame, starting } from "../../../shared/open-game.ts";
-import { REPORT_NOTE_MAX, reportable } from "../../../shared/report.ts";
+import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 

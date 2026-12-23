@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 import { admissionMessage, refusalMessage, resumeMessage } from "../web/src/hosted/admission.ts";
-import { opened, openGame, starting } from "../shared/open-game.ts";
+import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
 // responses. These are UI races, not native rules or gameplay acceptance.
@@ -92,8 +92,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "react") return hooks;
       if (name === "./LiveGamePage.module.css" || name === "./GameLaunch.module.css") return { default: {} };
       if (name === "./admission.ts") return { admissionMessage, refusalMessage, resumeMessage };
-      if (name === "../../../shared/open-game.ts") return { opened, openGame, starting };
-      if (name === "../../../shared/report.ts") return { reportable: () => true, REPORT_NOTE_MAX: 2_000 };
+      if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX, reportable, starting };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
         loadFinalGame: () => final, keepFinal: () => {}, forgetFinalGame: (id: string) => forgotten.push(id) };
