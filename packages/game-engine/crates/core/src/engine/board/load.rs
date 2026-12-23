@@ -270,12 +270,16 @@ fn load_permanent(
         )),
     };
     let time = txn.allocate_timestamp(None)?;
+    let held = battlefield_object(txn, card)?.id;
+    let bestows = txn.copiable_definition(held)?.bestows();
     let object = object_mut(txn, card)?;
     // CR 613.7e: with no record of when it was attached, an attachment
     // keeps its own permanent's time.
     object.keyword_timestamp = Some(time);
     object.attached_to = host;
     object.attachment_timestamp = host.map(|_| time);
+    // CR 702.103f: attached, it can only be bestowed.
+    object.bestowed = bestows && host.is_some();
     if facts.entered_this_turn {
         object.battlefield_entry_turn = Some(loaded.board.turn);
         object.battlefield_entry_timestamp = Some(time);

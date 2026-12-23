@@ -253,6 +253,14 @@ pub(in crate::engine) fn validate_object_row(
     }) {
         return Err("snapshot has an impossible entry choice".into());
     }
+    // CR 702.103b, f: only an attached permanent is bestowed.
+    if object.bestowed
+        && (object.zone != Zone::Battlefield
+            || object.attached_to.is_none()
+            || !txn.copiable_definition(object.id)?.bestows())
+    {
+        return Err("snapshot has an impossible bestowed object".into());
+    }
     if object.exiled_face_down.is_some() && object.zone != Zone::Exile {
         return Err("snapshot has a face-down card outside exile".into());
     }

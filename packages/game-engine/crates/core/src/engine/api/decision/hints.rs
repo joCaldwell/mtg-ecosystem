@@ -307,21 +307,31 @@ fn cast_short(
     if (def.keyed_cast_options()).any(|(_, option)| option.less.is_some()) {
         return None;
     }
-    let supply = ceiling.for_use(|| {
-        let object = txn.current(cast.original_object)?;
-        let printed = &def.characteristics;
-        let face = (cast.face, cast.face_down);
-        Ok(payments::ManaUse::Spell {
-            spell: casting::proposal_values(txn, object, face.0, face.1, player, printed)?
-                .into_owned(),
-            x_cost: def.announces_x() || def.cast_options.iter().any(|option| option.x > 0),
-        })
-    });
     // CR 611.2f, 611.3a: the tap keywords it would have as cast now.
     let keywords = payments::proposed_tap_keywords(txn, player, cast.original_object, def).ok()?;
     let permission = cast.play_permission.as_ref();
-    let purse = Purse::new(txn, player, (def, keywords), permission, supply.all)?;
+    let supply = |object: &Object| {
+        ceiling.for_use(|| {
+            let printed = &def.characteristics;
+            let face = (cast.face, cast.face_down);
+            Ok(payments::ManaUse::Spell {
+                spell: casting::proposal_values(txn, object, face.0, face.1, player, printed)?
+                    .into_owned(),
+                x_cost: def.announces_x() || def.cast_options.iter().any(|option| option.x > 0),
+            })
+        })
+    };
+    let purse =
+        |object: &Object| Purse::new(txn, player, (def, keywords), permission, supply(object).all);
+    let object = txn.current(cast.original_object).ok()?;
+    let plain = purse(object)?;
+    // CR 106.6, 702.103b: some mana can be for the Aura alone, or not for it.
+    let aura = attachments::as_bestowed(object, def).map(|aura| purse(&aura));
     for way in proposals::ways_of(txn, ways).ok()? {
+        let purse = match way.makes_aura(def) {
+            true => aura.as_ref()?.as_ref()?,
+            false => &plain,
+        };
         for outcome in proposals::symbol_ways(txn, &way).ok()? {
             let declared = Declaration::announcing([], None, &outcome.payments);
             if !life_short(txn, player, &outcome.life)?

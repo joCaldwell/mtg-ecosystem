@@ -51,14 +51,10 @@ pub enum PlayerAction {
 // activation, the source permanent's current characteristics as the player
 // begins to activate.
 //
-// (D) The filter reads only values fixed once the face is chosen (CR
-// 601.2a), so the cast is offered, begun and refused on one reading and
-// no later proposal choice (X, a mode, a cost) changes it. Two cast
-// choices would change these values and both are refused today: bestow
-// (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
-// colour, CR 719.3b). Admitting either, or a characteristic change that
-// reaches a spell off the battlefield (CR 601.3e), first moves the read
-// after that choice (CR 601.3a, 601.2e). A split spell is its cast half
+// (D) No later proposal choice (X, a mode, a cost) changes a value the
+// filter reads, apart from two: bestow (an Aura enchantment, not a
+// creature, CR 702.103b), read once for each answer as the cast begins,
+// and prototype (its colour, CR 719.3b), which is refused. A split spell is its cast half
 // (CR 709.3b); a fused split spell's chosen face is the fused definition,
 // which has both halves' combined characteristics (CR 702.102b).
 impl PlayerAction {

@@ -119,6 +119,7 @@ pub(super) fn compose_face(
             kind,
             additional_types: &additional_types,
             subtypes: &subtypes,
+            bestows: !cast_options::own(CastKeyword::Bestow).is_empty(),
             door: card_source.is_room().then_some(if part == 0 {
                 kir::SplitHalf::Left
             } else {
@@ -244,9 +245,16 @@ pub(super) fn compose_face(
     } else {
         None
     };
+    let bestowed = definition.spell.as_ref().map(SpellProgram::bestowed);
     for option in &mut definition.cast_options {
-        if let Some(CastKeyword::Overload | CastKeyword::Mutate) = option.keyword {
-            option.becomes = changed.clone().map(Box::new).map(CastForm::Program);
+        match option.keyword {
+            Some(CastKeyword::Overload | CastKeyword::Mutate) => {
+                option.becomes = changed.clone().map(Box::new).map(CastForm::Program);
+            }
+            Some(CastKeyword::Bestow) => {
+                option.becomes = bestowed.clone().map(Box::new).map(CastForm::Aura);
+            }
+            _ => {}
         }
     }
     cast_options::finish(&mut definition)?;

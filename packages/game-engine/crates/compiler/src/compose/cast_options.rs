@@ -61,6 +61,7 @@ fn keyword_place(name: &str) -> Option<Place> {
         "dash" => (3, K::Dash),
         "overload" => (3, K::Overload),
         "mutate" => (3, K::Mutate),
+        "bestow" => (3, K::Bestow),
         "spectacle" => (3, K::Spectacle),
         "prowl" => (3, K::Prowl),
         "surge" => (3, K::Surge),

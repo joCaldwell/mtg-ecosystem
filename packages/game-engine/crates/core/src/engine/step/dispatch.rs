@@ -309,8 +309,11 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 || (!frame.legal_targets.is_empty() && !frame.legal_targets.iter().any(|l| *l))
             {
                 // CR 702.140b, 608.3b: with no legal target a mutating spell
-                // resolves as the creature spell it is.
-                let creature = program.resolution == SpellResolution::Merge;
+                // resolves as the creature spell it is, and a bestowed one
+                // as the creature spell it becomes again (CR 702.103e).
+                let creature = program.resolution == SpellResolution::Merge
+                    || (stack.kind.is_spell()
+                        && attachments::bestowed(txn, txn.current(stack.source_id()?)?));
                 txn.finish_spell(stack.id, creature)?;
             } else if let Some(instruction) = program.instructions.get(frame.cursor as usize) {
                 let Instruction::Kernel { node, .. } = instruction;

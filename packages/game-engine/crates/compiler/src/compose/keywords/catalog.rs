@@ -3,7 +3,6 @@ use super::*;
 
 pub(in crate::compose) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
-        "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
         "splice" => Some("keyword:splice:private-reveal-and-spell-text-composition"),
         _ => None,
     }
@@ -138,6 +137,7 @@ const NAMED: &[&str] = &[
     "escalate",
     "overload",
     "mutate",
+    "bestow",
     "spectacle",
     "disturb",
     "prowl",
@@ -347,7 +347,7 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         | "morph" | "megamorph" | "disguise" | "outlast" | "level up" | "spectacle" | "disturb"
         | "foretell" | "madness" | "miracle" | "transmute" | "scavenge" | "prowl" | "surge"
         | "freerunning" | "blitz" | "plot" | "warp" | "web-slinging" | "sneak" | "mayhem"
-        | "emerge" | "harmonize" => &["cost"],
+        | "emerge" | "harmonize" | "bestow" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],

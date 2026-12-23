@@ -424,9 +424,16 @@ fn program_obstacle(
     entry: &StackInstance,
     program: &SpellProgram,
 ) -> Result<bool, String> {
-    let printed = &txn.stack_definition(entry)?.characteristics;
+    let definition = txn.stack_definition(entry)?;
+    let printed = &definition.characteristics;
     let (player, source) = (entry.controller, entry.source_id()?);
-    Ok((txn.spell_proposal_obstacle(program, player, printed, source)?).is_some())
+    let aura = attachments::as_bestowed(txn.current(source)?, definition)
+        .filter(|_| definition.spell.as_ref() != Some(program));
+    let values = match &aura {
+        Some(aura) => txn.proposal_characteristics(aura, printed)?,
+        None => std::borrow::Cow::Borrowed(printed),
+    };
+    Ok((txn.spell_proposal_obstacle(program, player, &values, source)?).is_some())
 }
 fn optional_cost_declarations<'a>(
     txn: &'a RulesTxn,
@@ -460,6 +467,7 @@ fn optional_cost_declarations<'a>(
             from: cast.from,
             permission: cast.permission.as_ref(),
             late: cast.late,
+            as_printed: cast.as_printed,
         };
         proposals::options_for(txn, definition, &place, holds)?
     };

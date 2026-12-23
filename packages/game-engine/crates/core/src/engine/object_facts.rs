@@ -84,6 +84,13 @@ impl DerivedObject<'_> {
         self.proposed_face.is_none() && self.object.exiled_face_down.is_some()
     }
 
+    /// CR 702.103d: the values of the Aura a proposed spell would be, when it
+    /// is read as that one.
+    fn as_aura(&self) -> Option<Cow<'_, Characteristics>> {
+        let face = self.proposed_face.filter(|_| self.object.bestowed)?;
+        (self.game.proposal_types(self.object, &face.characteristics)).ok()
+    }
+
     fn layered(&self) -> bool {
         self.proposed_face.is_none()
             && (self.object.zone == Zone::Battlefield
@@ -192,7 +199,7 @@ impl ObjectFacts for DerivedObject<'_> {
     // CR 611.3a, 613.1d: layer 4 in every zone (`Scope::zone`).
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.copiable();
+            return self.as_aura().or_else(|| self.copiable());
         }
         self.game.structural_characteristics(self.object.id).ok()
     }
@@ -201,13 +208,13 @@ impl ObjectFacts for DerivedObject<'_> {
     // in other zones (CR 611.3a).
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.copiable();
+            return self.as_aura().or_else(|| self.copiable());
         }
         self.game.color_layer(self.object.id).ok()
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
         if self.proposed_face.is_some() || self.exiled_face_down() {
-            return self.copiable();
+            return self.as_aura().or_else(|| self.copiable());
         }
         self.game
             .characteristics(self.object.id)

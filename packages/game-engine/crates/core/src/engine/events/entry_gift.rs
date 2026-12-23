@@ -230,6 +230,7 @@ pub(super) fn entry_terms<'a>(
         attacking: entry.attacking.or_else(attack),
         face_down: entry.face_down,
         exiled_face_down: entry.exiled_face_down,
+        bestowed: entry.bestowed,
     };
     Ok((intended, modifiers))
 }

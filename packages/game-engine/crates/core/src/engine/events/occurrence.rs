@@ -222,6 +222,8 @@ fn apply_occurrence_leaf(
                 .ok_or("missing attachment")?;
             if previous != target {
                 o.attached_to = target;
+                // CR 702.103f.
+                o.bestowed &= target.is_some();
                 o.attachment_timestamp = allocation;
                 if let Some(timestamp) = allocation {
                     o.keyword_timestamp = Some(timestamp);

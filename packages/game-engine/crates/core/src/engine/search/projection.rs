@@ -420,6 +420,8 @@ pub(super) struct BattlefieldHistory {
     pub(super) attached_to: Option<ObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attached_player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) bestowed: bool,
     pub(super) attachment_timestamp: Option<u64>,
     pub(super) battlefield_entry_timestamp: Option<u64>,
     #[serde(
@@ -682,6 +684,7 @@ fn project_sampled_world(
                 entry_selection: object.entry_selection.clone(),
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
+                bestowed: object.bestowed,
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
                 designations: object.designations.clone(),

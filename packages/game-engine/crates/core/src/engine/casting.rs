@@ -121,8 +121,10 @@ pub(super) struct SpellAnnouncement {
     /// CR 702.37c: cast face down using its morph ability.
     pub face_down: bool,
     pub play_permission: Option<PlayPermissionId>,
-    /// CR 601.3b: only an option with a timing of its own allows it now.
+    /// CR 601.3b: only [`proposals::timed_option`] allows it now.
     pub late: bool,
+    /// [`cast::CastFacts::as_printed`].
+    pub as_printed: bool,
 }
 
 impl SpellAnnouncement {
@@ -411,6 +413,15 @@ pub(super) fn begin_cast_values<'a>(
     Ok(values)
 }
 
+/// Whether a proposal is legal; an error of any other kind passes through.
+pub(super) fn lawful<T>(proposal: Result<T, RuleError>) -> Result<bool, RuleError> {
+    match proposal {
+        Ok(_) => Ok(true),
+        Err(RuleError::Illegal(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) const OUT_OF_TIME: &str =
     "main-phase spell casting requires active-player main-phase priority and empty stack";
 
@@ -564,6 +575,21 @@ fn resolution_spell_announcement(
     if definition.spell.is_none() {
         return Ok(None);
     }
+    // CR 702.103d: the same permission read for the Aura it could be instead.
+    let as_printed = match attachments::as_bestowed(current, definition) {
+        Some(aura) => {
+            let admitted = txn.play_permission_matches(&permission, player, &aura, face, false)?;
+            !admitted
+                || !lawful(begin_cast_values(
+                    txn,
+                    player,
+                    &aura,
+                    (face, false),
+                    definition,
+                ))?
+        }
+        None => false,
+    };
     let cast = SpellAnnouncement {
         player,
         original_object: current.id,
@@ -572,6 +598,7 @@ fn resolution_spell_announcement(
         face_down: false,
         play_permission: Some(permission.id),
         late: false,
+        as_printed,
     };
     // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
     // one a rule can prohibit; the card stays where it is.
@@ -617,6 +644,7 @@ fn begin_spell_announcement(
         face_down,
         play_permission,
         late,
+        as_printed,
     } = announcement;
     let card = original_object.card;
     txn.check_stack_capacity(1)?;
@@ -693,6 +721,7 @@ fn begin_spell_announcement(
         payment: cast::Payment::owed(total),
         cast: Some(cast::CastFacts {
             late,
+            as_printed,
             ..cast::CastFacts::new(cast_from, play_permission, base)
         }),
         effect_source_handles,
@@ -1376,6 +1405,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
             ..source
         },
         zone: from,
+        bestowed: proposals::read_as_aura(txn, entry, current)?,
         ..current.clone()
     };
     if !entry.kind.is_spell()
@@ -1487,6 +1517,26 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
     };
     permission.map_or(Ok(false), admits)
 }
+/// The permissions `player` could cast `object` as `face` with: those for the
+/// spell its card is, and those for the Aura it could be (CR 702.103d).
+pub(super) fn cast_permissions(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+) -> Result<Vec<(PlayPermissionId, Option<TurnUseLimit>)>, String> {
+    let mut permissions = txn.play_permissions(player, object, face, false)?;
+    let definition = txn.card_definition(object.id.card)?.face(face);
+    if let Some(aura) = definition.and_then(|card| attachments::as_bestowed(object, card)) {
+        for permission in txn.play_permissions(player, &aura, face, false)? {
+            if !permissions.contains(&permission) {
+                permissions.push(permission);
+            }
+        }
+    }
+    Ok(permissions)
+}
+
 // CR 601.2b: an unlimited route can be unnamed when the costs agree.
 // When they differ, name static grants by their source. A resolved rules
 // change stays unnamed; the recipient itself has the granted ability
@@ -1497,7 +1547,7 @@ pub(super) fn grant_routes(
     object: &Object,
     face: CardFace,
 ) -> Result<Vec<GrantRoute>, String> {
-    let grants = txn.play_permissions(player, object, face, false)?;
+    let grants = cast_permissions(txn, player, object, face)?;
     let mut costs = grants
         .iter()
         .filter(|(_, limit)| limit.is_none())

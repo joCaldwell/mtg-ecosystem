@@ -20,7 +20,7 @@ impl Definition {
     }
 
     fn add_characteristic_requirements(&self, set: &mut BTreeSet<Capability>) {
-        if self.characteristics.is_attachment() {
+        if self.attaches() {
             set.insert(Capability::AttachmentsV1);
         }
         if self.characteristics.has_supported_aura_subtypes()

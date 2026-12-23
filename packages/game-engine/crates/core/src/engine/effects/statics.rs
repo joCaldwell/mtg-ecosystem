@@ -192,7 +192,7 @@ impl RulesTxn {
         &self,
         source: &Object,
         set: &SetExpr,
-        types: Option<&Layer4>,
+        types: Option<&Layer4<'_>>,
     ) -> Result<usize, String> {
         static_count(self, source, set, types)
     }
@@ -202,7 +202,7 @@ impl RulesTxn {
         &self,
         source: &Object,
         amount: &Amount,
-        types: Option<&Layer4>,
+        types: Option<&Layer4<'_>>,
     ) -> Result<Option<Quantity>, String> {
         static_amount(self, source, amount, types)
     }
@@ -509,12 +509,9 @@ impl RulesTxn {
     /// begins, where a resolution casts, and when a departure rechecks a
     /// proposal (CR 800.4a); never after payment (CR 601.2e).
     ///
-    /// (D) The filter is read on those copiable values alone:
-    /// characteristic changes reach only battlefield permanents, so CR
-    /// 601.3e's continuous effects add nothing. Admitting a cast choice
-    /// that changes a read value (bestow, CR 702.103b; prototype, CR
-    /// 719.3b) or an off-battlefield characteristic change first moves
-    /// this read after that choice (CR 601.3a, 601.2e).
+    /// (D) A choice that changes a read value is read for each answer as the
+    /// cast begins, and the cast then keeps to the legal ones (bestow, CR
+    /// 702.103b: `proposals::start`). Prototype (CR 719.3b) needs the same.
     #[inline]
     pub(in crate::engine) fn cast_prohibited(
         &self,
@@ -1258,7 +1255,7 @@ fn static_count(
     txn: &RulesTxn,
     source: &Object,
     set: &SetExpr,
-    types: Option<&Layer4>,
+    types: Option<&Layer4<'_>>,
 ) -> Result<usize, String> {
     Ok(match set {
         SetExpr::One {
@@ -1292,7 +1289,7 @@ fn static_members<'t>(
     source: &Object,
     zone: &ZoneExpr,
     filter: &Pred,
-    types: Option<&'t Layer4>,
+    types: Option<&'t Layer4<'_>>,
     mut visit: impl FnMut(std::borrow::Cow<'t, Characteristics>),
 ) -> Result<(), String> {
     for target in txn.objects_for_static_counts() {
@@ -1331,7 +1328,7 @@ fn static_amount(
     txn: &RulesTxn,
     source: &Object,
     amount: &Amount,
-    types: Option<&Layer4>,
+    types: Option<&Layer4<'_>>,
 ) -> Result<Option<Quantity>, String> {
     Ok(match amount {
         Amount::Fixed { value } => Some(value.clone()),

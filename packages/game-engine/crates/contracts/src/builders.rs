@@ -315,6 +315,10 @@ impl SpellProgram {
                 }),
             }])
     }
+    /// CR 702.103b: this permanent spell cast bestowed.
+    pub fn bestowed(&self) -> Self {
+        self.clone().with_targets([TargetSpec::enchant_creature()])
+    }
     pub fn with_resolution(mut self, resolution: SpellResolution) -> Self {
         self.resolution = resolution;
         self

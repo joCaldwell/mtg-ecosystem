@@ -623,7 +623,7 @@ fn status_facts(
 ) {
     let one = |allows: &dyn Fn(&Shown<'_>) -> bool| shown.iter().any(allows);
     let monstrosity = shown.iter().any(Shown::has_monstrosity);
-    let attaches = shown[0].subtype("Aura") || shown[0].subtype("Equipment");
+    let attaches = shown[0].face.attaches();
     out.unless(
         (permanent.attached_to.is_none() || attaches)
             && (permanent.class_level).is_none_or(|level| one(&|card| card.has_level(level)))

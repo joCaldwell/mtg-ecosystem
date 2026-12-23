@@ -111,7 +111,7 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         // alternative or additional cost a keyword prints (CR 702.35a,
         // 702.94a: the owner casting a madness or miracle card).
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
-        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate"
+        | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "bestow"
         | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" | "prowl"
         | "surge" | "freerunning" | "blitz" | "warp" | "web-slinging" | "sneak" | "mayhem"
         | "emerge" | "harmonize" => KeywordCost::Payer(ControllerRole::ProspectiveCaster),

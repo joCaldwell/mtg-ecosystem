@@ -80,18 +80,26 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
         } else {
             Zone::Graveyard { owner }
         };
-        if destination == Zone::Battlefield
-            && txn
-                .copiable_definition(source)?
-                .characteristics
-                .has_supported_aura_subtypes()
-        {
-            let target = if let Some(&player) = stack.player_targets.first() {
-                AttachmentHost::Player { player }
-            } else {
-                AttachmentHost::Object(*stack.targets.first().ok_or("missing Aura target")?)
-            };
-            txn.finish_spell_aura_entry(source, controller, target, id)?;
+        let host = || match stack.player_targets.first() {
+            Some(&player) => Ok(AttachmentHost::Player { player }),
+            None => (stack.targets.first().copied())
+                .map(AttachmentHost::Object)
+                .ok_or("missing Aura target"),
+        };
+        let printed = &txn.copiable_definition(source)?.characteristics;
+        let host = if destination != Zone::Battlefield {
+            None
+        } else if attachments::bestowed(txn, txn.current(source)?) {
+            // CR 702.103e: with nothing to enchant it stops being bestowed.
+            let host = host()?;
+            (txn.aura_may_enter(source, host, controller)?).then_some(host)
+        } else {
+            (printed.has_supported_aura_subtypes())
+                .then(host)
+                .transpose()?
+        };
+        if let Some(host) = host {
+            txn.finish_spell_aura_entry(source, controller, host, id)?;
         } else {
             // CR 702.88a: a rebound static may exile the departing card.
             let completion = match destination {

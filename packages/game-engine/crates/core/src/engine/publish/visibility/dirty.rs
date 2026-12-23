@@ -99,6 +99,16 @@ pub(super) fn compute_dirty_cards(
         let uses = [&rules.cast_uses, &old.rules.cast_uses];
         dirty.extend((uses.into_iter().flatten().flatten()).map(|used| used.limited.source.card));
     }
+    // CR 702.103b: the options chosen for a spell can make it another card type.
+    if !Shared::same(&rules.stack, &old.rules.stack) {
+        let spells = (rules.stack.iter()).filter(|entry| entry.kind == StackKind::Spell);
+        dirty.extend(spells.filter_map(|entry| {
+            let before = old.rules.stack.iter().find(|old| old.id == entry.id);
+            let same =
+                before.is_some_and(|old| old.declaration.options == entry.declaration.options);
+            entry.source.filter(|_| !same).map(|spell| spell.card)
+        }));
+    }
     // CR 613.2a / 611.2c: a resolved effect that begins or ends marks its
     // targeted objects in `effect_dirty` so any static source whose derived
     // layers changed invalidates the layer/row cache; copy, spell-rule, and

@@ -405,7 +405,7 @@ pub(in crate::compose) fn discard_to_cast(keyword: CastKeyword, discarded: Pred)
 }
 
 /// CR 702.96a, 702.140a, 702.146a and the keywords below: a keyword that is
-/// one alternative cost. The face gives overload and mutate their changed
+/// one alternative cost. The face gives overload, mutate and bestow their changed
 /// program once its own is complete.
 pub(in crate::compose) fn alternative_cost(
     keyword: &ast::KeywordInstance,
@@ -441,6 +441,7 @@ pub(in crate::compose) fn alternative_cost(
     let mut option = match keyword.keyword.as_str() {
         "overload" => alternative(keyword, CastKeyword::Overload, &line.text)?,
         "mutate" => alternative(keyword, CastKeyword::Mutate, &line.text)?,
+        "bestow" => alternative(keyword, CastKeyword::Bestow, &line.text)?,
         "disturb" => {
             let mut option = alternative(keyword, CastKeyword::Disturb, &line.text)?;
             option.becomes = Some(CastForm::Face(CardFace::Back));

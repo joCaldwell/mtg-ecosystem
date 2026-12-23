@@ -10,8 +10,6 @@
 //! payment and links life gain to the resulting actual loss.
 //!
 //! Located gaps:
-//! - Bestow (702.103) needs alternative stack characteristics, Aura entry
-//!   and the fallback to the creature when attachment becomes illegal.
 //! - Storm (702.40) with multiple or other target domains needs more
 //!   retargeting shapes. Alternate and modal forms need frozen selections.
 //! - Offspring (702.175) needs a copy with a power and toughness exception.
@@ -87,16 +85,7 @@ pub(crate) use ward_grants::Holder;
 pub(super) use ward_grants::{granted, ward, ward_printed};
 
 fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
-    TargetSpec {
-        slot: 0,
-        selection_id: "attachment-host".into(),
-        chooser: Chooser::Controller,
-        stage: EvaluationStage::Announcement,
-        domain,
-        announcement: Default::default(),
-        filter,
-        mode: None,
-    }
+    TargetSpec::enchant(domain, filter)
 }
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {

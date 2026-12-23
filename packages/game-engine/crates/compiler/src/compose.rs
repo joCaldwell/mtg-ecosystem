@@ -70,6 +70,8 @@ pub(super) struct Card<'a> {
     pub kind: CardKind,
     pub additional_types: &'a [CardKind],
     pub subtypes: &'a [String],
+    /// CR 702.103a: a bestow card, whose permanent can be an Aura.
+    pub bestows: bool,
     /// CR 709.5j: the door this face is, on a Room.
     pub door: Option<kir::SplitHalf>,
 }
@@ -78,9 +80,12 @@ impl Card<'_> {
     /// an enchantment, including an Aura with kindred creature types.
     pub fn attaches_as(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
         match kind {
-            ast::ObjectRefVariant29Ref::Enchanted => self
-                .kind
-                .supports_aura(self.additional_types, self.subtypes),
+            ast::ObjectRefVariant29Ref::Enchanted => {
+                self.bestows
+                    || self
+                        .kind
+                        .supports_aura(self.additional_types, self.subtypes)
+            }
             ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
         }
     }
@@ -119,10 +124,9 @@ fn attachment_words(card: &Card<'_>, ability: &ast::Ability) -> Result<(), Failu
     let mut mismatched = false;
     ability.visit_operands(|_, node| {
         if let ast::AbilityNode::Object(ast::ObjectRef::Variant29(host)) = node {
-            mismatched |= !card
-                .subtypes
-                .iter()
-                .any(|s| s == attachment_subtype(host.r#ref));
+            let printed = attachment_subtype(host.r#ref);
+            mismatched |= !card.subtypes.iter().any(|s| s == printed)
+                && !(card.bestows && host.r#ref == ast::ObjectRefVariant29Ref::Enchanted);
         }
     });
     if mismatched {

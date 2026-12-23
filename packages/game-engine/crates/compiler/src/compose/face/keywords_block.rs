@@ -85,6 +85,7 @@ pub(super) fn lower_keywords_block(
                 one.keyword.as_str(),
                 "overload"
                     | "mutate"
+                    | "bestow"
                     | "spectacle"
                     | "disturb"
                     | "prowl"
@@ -98,7 +99,7 @@ pub(super) fn lower_keywords_block(
         {
             let source = match one.keyword.as_str() {
                 "overload" => face.spell_kind,
-                "mutate" => definition.characteristics.kind == CardKind::Creature,
+                "mutate" | "bestow" => definition.characteristics.kind == CardKind::Creature,
                 "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
                 // CR 702.187c: a land's mayhem has no cost and plays it.
                 "mayhem" => definition.spell.is_some() && !definition.can_cast_from_graveyard(),

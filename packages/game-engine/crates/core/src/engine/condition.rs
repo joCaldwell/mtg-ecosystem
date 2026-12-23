@@ -86,7 +86,7 @@ pub(super) enum CondCtx<'a> {
     /// otherwise counts read each object's layer-4 result.
     Static {
         source: &'a Object,
-        types: Option<&'a Layer4>,
+        types: Option<&'a Layer4<'a>>,
     },
     Trigger(TriggerRead<'a>),
     Resolution {

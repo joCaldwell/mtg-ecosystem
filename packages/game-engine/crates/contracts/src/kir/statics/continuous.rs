@@ -292,11 +292,7 @@ pub(super) fn validate_continuous(
             ([Change::Controller { player }], Some(filter), None)
                 if on_battlefield
                     && *player == PlayerExpr::static_controller()
-                    && definition
-                        .characteristics
-                        .subtypes
-                        .iter()
-                        .any(|s| s == "Aura")
+                    && definition.becomes_aura()
                     && filter.iter().all(|atom| matches!(atom, Atom::Type { .. })) =>
             {
                 Ok(())

@@ -285,6 +285,21 @@ impl Definition {
         std::borrow::Cow::Owned(both)
     }
 
+    /// CR 702.103a: whether an option of the card casts it as an Aura.
+    pub fn bestows(&self) -> bool {
+        self.cast_options.iter().any(CastOption::makes_aura)
+    }
+
+    /// CR 303.4, 702.103b: an Aura, or a card one of whose casts is one.
+    pub fn becomes_aura(&self) -> bool {
+        self.characteristics.subtypes.iter().any(|s| s == "Aura") || self.bestows()
+    }
+
+    /// CR 301.5, 303.4: whether this permanent can be attached to an object.
+    pub fn attaches(&self) -> bool {
+        self.characteristics.is_attachment() || self.becomes_aura()
+    }
+
     /// CR 712.7: only a nonmodal double-faced card's permanent transforms.
     pub fn transforms(&self) -> bool {
         self.layout == FaceLayout::Transforming && self.back_face.is_some()

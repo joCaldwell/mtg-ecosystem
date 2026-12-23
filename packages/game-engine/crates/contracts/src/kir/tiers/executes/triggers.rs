@@ -144,12 +144,8 @@ fn event_trigger(
 ) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let key = a.condition.reporting_key();
-    kir::check_event(
-        pattern,
-        d.characteristics.is_attachment(),
-        kir::statics::entry_choice(d, false),
-    )
-    .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
+    kir::check_event(pattern, d.attaches(), kir::statics::entry_choice(d, false))
+        .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
         return cell("trigger", "enchanted_player:aura_host");
     }

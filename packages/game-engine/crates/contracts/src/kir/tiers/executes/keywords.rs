@@ -460,7 +460,7 @@ fn alternative(
     evoke_triggers: &[&TriggeredAbility],
 ) -> bool {
     use CastKeyword::{
-        Blitz, Dash, Disturb, Emerge, Evoke, Freerunning, Mutate, Overload, Prowl, Sneak,
+        Bestow, Blitz, Dash, Disturb, Emerge, Evoke, Freerunning, Mutate, Overload, Prowl, Sneak,
         Spectacle, Surge, Warp, WebSlinging,
     };
     let c = &d.characteristics;
@@ -488,7 +488,7 @@ fn alternative(
         && option.usable_from == from
         && (option.opens.is_empty() || option.keyword == Some(Disturb))
         && (option.becomes.is_none()
-            || matches!(option.keyword, Some(Disturb | Mutate | Overload)))
+            || matches!(option.keyword, Some(Bestow | Disturb | Mutate | Overload)))
         && (option.completion.is_none()
             || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
         && read
@@ -574,6 +574,17 @@ fn alternative(
                     && d.spell
                         .as_ref()
                         .is_some_and(|base| option.program() == Some(&base.mutating()))
+            }
+            // CR 702.103a-b: a creature card, which is then an Aura with
+            // enchant creature.
+            Some(Bestow) => {
+                c.kind == CardKind::Creature
+                    && d.back_face.is_none()
+                    && mana()
+                    && option.makes_aura()
+                    && d.spell
+                        .as_ref()
+                        .is_some_and(|base| option.program() == Some(&base.bestowed()))
             }
             Some(Disturb) => {
                 option.opens == [CastZone::Graveyard]

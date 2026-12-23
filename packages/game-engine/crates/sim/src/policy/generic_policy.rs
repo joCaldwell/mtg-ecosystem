@@ -633,7 +633,7 @@ impl Strategy<'_> {
         })
     }
     pub(super) fn target_beneficial(&self, d: &Definition, p: &SpellProgram, slot: u32) -> bool {
-        if d.characteristics.subtypes.iter().any(|s| s == "Aura") {
+        if d.becomes_aura() {
             return !self.harmful_attachment(d);
         }
         p.instructions.iter().any(|i| match i {

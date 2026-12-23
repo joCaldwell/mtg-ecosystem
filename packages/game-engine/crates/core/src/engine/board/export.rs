@@ -428,6 +428,8 @@ impl Export<'_> {
             loyalty_used_turn: _,
             // `RememberedPayment` stands for it.
             completion_costs: _,
+            // `attached_to` tells it (CR 702.103f).
+            bestowed: _,
             // By `component_face_down` and `components`.
             face_down: _,
             merged: _,
@@ -837,6 +839,7 @@ impl Export<'_> {
         for object in state.objects.values_mut() {
             if txn.lost_host(object) {
                 object.attached_to = None;
+                object.bestowed = false;
             }
         }
         load::load_held(&mut loaded, &held)?;

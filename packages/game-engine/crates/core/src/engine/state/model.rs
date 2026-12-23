@@ -269,6 +269,11 @@ pub struct Object {
     /// when it merged. `copy` holds the values they give it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<ObjectId>,
+    /// CR 702.103b, f: this permanent is a bestowed Aura; it ceases to be one
+    /// as it becomes unattached. [`attachments::bestowed`] reads it, and a
+    /// spell's from its declaration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bestowed: bool,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,

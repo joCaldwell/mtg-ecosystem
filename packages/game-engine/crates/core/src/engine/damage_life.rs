@@ -230,6 +230,7 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         copy: txn.effective_copy(o).cloned(),
         copy_ends: o.copy_ends.clone(),
         merged: o.merged.clone(),
+        bestowed: o.bestowed,
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,

@@ -843,6 +843,7 @@ fn commit_entry_group(
                     attacking,
                     face_down: None,
                     exiled_face_down: None,
+                    bestowed: false,
                 },
             ));
         }

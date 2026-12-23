@@ -93,6 +93,13 @@ impl Proposal {
             .zip(&self.options)
             .find_map(|(id, option)| (option == key).then_some(id))
     }
+
+    /// CR 702.103b: whether it casts the spell as an Aura its card isn't.
+    pub(super) fn makes_aura(&self, definition: &Definition) -> bool {
+        (self.needs.as_ref())
+            .and_then(|option| option.resolve(definition))
+            .is_some_and(CastOption::makes_aura)
+    }
 }
 
 /// How many of a cast's prices a reader needs.
@@ -182,6 +189,8 @@ pub(super) struct CastPlace<'a> {
     pub permission: Option<&'a PlayPermissionId>,
     /// [`SpellAnnouncement::late`].
     pub late: bool,
+    /// [`SpellAnnouncement::as_printed`].
+    pub as_printed: bool,
 }
 
 /// CR 118.8-9, 601.2b: the options a cast of this face from `place` may
@@ -209,6 +218,7 @@ pub(super) fn options_for<'d>(
     if let Some((key, option)) =
         optional_costs::alternative_cost_in_zone(txn, definition, place.from, place.permission)
         && now(option)
+        && !(place.as_printed && option.makes_aura())
         && (option.when.as_ref()).map_or(Ok(true), holds)?
     {
         options.push(printed((key, option)));
@@ -216,12 +226,78 @@ pub(super) fn options_for<'d>(
     Ok(options)
 }
 
-/// CR 601.3b: the option with a timing of its own, which a cast begun outside
-/// the usual time must announce.
+/// CR 601.3b, e: the option with a timing of its own, or the one that makes
+/// the spell an Aura, which a cast its card alone doesn't allow must announce.
 pub(super) fn timed_option(definition: &Definition) -> Option<optional_costs::PrintedOption<'_>> {
     definition
         .keyed_cast_options()
-        .find(|(_, option)| option.timing.is_some())
+        .find(|(_, option)| option.timing.is_some() || option.makes_aura())
+}
+
+/// What a cast may begin as (CR 601.3).
+#[derive(Default)]
+struct Start {
+    /// [`SpellAnnouncement::late`].
+    late: bool,
+    /// [`SpellAnnouncement::as_printed`].
+    as_printed: bool,
+}
+
+/// CR 601.3, 601.3e, 702.103d: whether a rule, the time and the permission let
+/// `player` begin this cast, read for the spell its card is and, apart from
+/// that, for the Aura an option makes it.
+fn start(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: (CardFace, bool),
+    definition: &Definition,
+    permission: Option<&PlayPermissionId>,
+) -> Result<Start, RuleError> {
+    let begins = |form: &Object| {
+        casting::begin_cast_values(txn, player, form, face, definition)?;
+        Ok(casting::in_time(txn, player, form, face, definition)?)
+    };
+    let Some(aura) = attachments::as_bestowed(object, definition) else {
+        let late = !begins(object)?;
+        return match late && timed_option(definition).is_none() {
+            true => Err(RuleError::illegal(casting::OUT_OF_TIME)),
+            false => Ok(Start {
+                late,
+                as_printed: false,
+            }),
+        };
+    };
+    let allowed = |form: &Object| -> Result<bool, RuleError> {
+        if let Some(id) = permission {
+            let held = txn.play_permissions(player, form, face.0, false)?;
+            if !held.iter().any(|(held, _)| held == id) {
+                return Ok(false);
+            }
+        }
+        match begins(form) {
+            Err(RuleError::Illegal(_)) => Ok(false),
+            in_time => in_time,
+        }
+    };
+    let (late, as_printed) = (!allowed(object)?, !allowed(&aura)?);
+    match late && as_printed {
+        true => Err(RuleError::illegal("this spell can't be cast now")),
+        false => Ok(Start { late, as_printed }),
+    }
+}
+
+/// CR 702.103b, d: whether an announced spell, `current` on the stack, is read
+/// as the bestowed Aura: it is one, or it still has to become one.
+pub(super) fn read_as_aura(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    current: &Object,
+) -> Result<bool, String> {
+    let waits = entry.declaration.options.is_none()
+        && entry.cast.as_ref().is_some_and(|cast| cast.late)
+        && txn.stack_definition(entry)?.bestows();
+    Ok(waits || attachments::bestowed(txn, current))
 }
 
 /// [`options_for`] a cast not yet begun: its conditions are read now.
@@ -242,6 +318,7 @@ fn live_options<'d>(
         from: cast.cast_from,
         permission,
         late: cast.late,
+        as_printed: cast.as_printed,
     };
     let mut options = options_for(txn, definition, &place, |condition| {
         let values = values()?;
@@ -314,18 +391,21 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     if !casting::route_life_payable(txn, cast)? {
         return Err("insufficient life for this cast".into());
     }
+    // CR 702.103b: priced as the spell the option makes it.
+    let bestowed = proposal.makes_aura(txn.proposal_definition(source, cast.face_down)?);
     let price = |txn: &RulesTxn| {
         let permission = cast.play_permission.as_ref();
         let (player, from) = (cast.player, cast.cast_from);
         let printed = &PlayCost::Printed;
         costs::price_cast(txn, source, player, from, permission, printed, &declared)
     };
-    let (_, total) = if cast.face_down {
+    let (_, total) = if cast.face_down || bestowed {
         // CR 702.37c, 708.4: price the characteristics the spell will have.
         let mut fork = txn.fork();
-        (fork.rules_mut().objects.get_mut(&source.card))
-            .ok_or("missing face-down quote card")?
-            .face_down = FaceDown::cast(txn, source.card, true)?;
+        let object =
+            (fork.rules_mut().objects.get_mut(&source.card)).ok_or("missing quote card")?;
+        object.face_down = FaceDown::cast(txn, source.card, cast.face_down)?;
+        object.bestowed = bestowed;
         price(&fork)?
     } else {
         price(txn)?
@@ -407,11 +487,10 @@ fn propose_by(
         face_up_route(txn, player, object, action)?
     };
     let face = (action.face, action.face_down);
-    let values = casting::begin_cast_values(txn, player, object, face, definition)?;
-    let late = !casting::in_time(txn, player, object, face, definition)?;
-    if late && timed_option(definition).is_none() {
-        return Err(RuleError::illegal(casting::OUT_OF_TIME));
-    }
+    let permission = play_permission.as_ref();
+    let start = start(txn, player, object, face, definition, permission)?;
+    let printed = &definition.characteristics;
+    let values = casting::proposal_values(txn, object, face.0, face.1, player, printed)?;
     let cast = SpellAnnouncement {
         player,
         original_object: object.id,
@@ -419,7 +498,8 @@ fn propose_by(
         face: action.face,
         face_down: action.face_down,
         play_permission,
-        late,
+        late: start.late,
+        as_printed: start.as_printed,
     };
     let prices = legal_prices(txn, &cast, definition, &values, prices)?;
     Ok((cast, prices))
@@ -444,13 +524,16 @@ pub(super) fn legal_prices(
         proposed_payer(txn, cast, definition)
     };
     let unpayable = !payer.pays_owed(txn)? || !pays_a_branch(txn, &payer, definition)?;
-    let obstacle = |program: &SpellProgram| {
+    let obstacle = |program: &SpellProgram, values: &Characteristics| {
         if unpayable {
             return Ok(Some("no payable additional cost"));
         }
         txn.spell_proposal_obstacle(program, player, values, spell)
     };
-    let own = obstacle(definition.spell.as_ref().ok_or("missing cast program")?)?;
+    let own = obstacle(
+        definition.spell.as_ref().ok_or("missing cast program")?,
+        values,
+    )?;
     // CR 601.3b: out of time, a price needs the option that allows it now.
     let timed = !cast.late
         || match timed_option(definition).filter(|(_, option)| option.announced_extra()) {
@@ -468,7 +551,7 @@ pub(super) fn legal_prices(
                     && option.announced_extra()
                     && name.opponent().is_none_or(|player| txn.is_live(player))
             })
-        && obstacle(program)?.is_none()
+        && obstacle(program, values)?.is_none()
         && let Some(option) = definition.cast_option(key)
         && payer.pays(txn, option, true)?
     {
@@ -478,11 +561,14 @@ pub(super) fn legal_prices(
         for (key, option) in live_options(txn, cast, definition)? {
             // CR 601.3e: another program has its own targets.
             let blocked = match option.program() {
-                Some(program) => obstacle(program)?.is_some(),
+                Some(program) => {
+                    let values = option_values(txn, cast, definition, &option)?;
+                    obstacle(program, &values)?.is_some()
+                }
                 None => own.is_some(),
             };
             if option.alternative()
-                && (timed || option.timing.is_some())
+                && (timed || option.timing.is_some() || option.makes_aura())
                 && !blocked
                 && payer.pays(txn, &option, true)?
             {
@@ -515,6 +601,23 @@ pub(super) fn legal_prices(
         }
     }
     Ok(legal)
+}
+
+/// The values the spell would have when it is cast with `option`.
+fn option_values<'d>(
+    txn: &RulesTxn,
+    cast: &SpellAnnouncement,
+    definition: &'d Definition,
+    option: &CastOption,
+) -> Result<std::borrow::Cow<'d, Characteristics>, String> {
+    let object = txn.current(cast.original_object)?;
+    let aura = (option.makes_aura())
+        .then(|| attachments::as_bestowed(object, definition))
+        .flatten();
+    let printed = &definition.characteristics;
+    let (face, face_down) = (cast.face, cast.face_down);
+    let object = aura.as_ref().unwrap_or(object);
+    casting::proposal_values(txn, object, face, face_down, cast.player, printed)
 }
 
 /// CR 118.8: whether a required choice between costs leaves one to pay.
@@ -599,17 +702,18 @@ fn face_up_route<'t>(
         // CR 601.2b, 609.4b: the ordinary cast pays the printed cost where a
         // permission allows it (`granted_cast_choices` offers the others),
         // under the one whose mana spending is widest; the first of equals.
-        Grant::Ordinary if object.zone == Zone::Exile => txn
-            .play_permissions(player, object, face, false)?
-            .into_iter()
-            .rev()
-            .filter_map(|(id, limit)| limit.is_none().then_some(id))
-            .max_by_key(|id| {
-                (
-                    txn.permission_cost(id).is_none(),
-                    txn.permission_spend(Some(id)),
-                )
-            }),
+        Grant::Ordinary if object.zone == Zone::Exile => {
+            casting::cast_permissions(txn, player, object, face)?
+                .into_iter()
+                .rev()
+                .filter_map(|(id, limit)| limit.is_none().then_some(id))
+                .max_by_key(|id| {
+                    (
+                        txn.permission_cost(id).is_none(),
+                        txn.permission_spend(Some(id)),
+                    )
+                })
+        }
         Grant::Ordinary => None,
         Grant::Unnamed => named(None)?,
         Grant::Source(source) => named(Some(source))?,
@@ -732,11 +836,24 @@ fn granted_cast_choices(
 /// CR 601.2e, 601.6, 800.4a: whether the spell being announced is still one
 /// its caster may cast, read again as a player leaves.
 pub(super) fn still_castable(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
+    let source = entry.source_id()?;
+    let live = txn.current(source)?;
+    // CR 611.3a: the spell's values on the stack.
+    let values = match read_as_aura(txn, entry, live)? && !attachments::bestowed(txn, live) {
+        true => {
+            let aura = Object {
+                bestowed: true,
+                ..live.clone()
+            };
+            let printed = &txn.stack_definition(entry)?.characteristics;
+            txn.proposal_characteristics(&aura, printed)?
+        }
+        false => txn.color_layer(source)?,
+    };
     Ok(txn.validate_cast_permission(entry.controller).is_ok()
         // CR 601.2e: a permission still held, until the total cost is locked.
         && (entry.permission().is_none() || txn.valid_stack_play_permission(entry)?)
-        // CR 611.3a: the spell's values on the stack.
-        && !txn.cast_prohibited(entry.controller, &*txn.color_layer(entry.source_id()?)?)?
+        && !txn.cast_prohibited(entry.controller, &values)?
         && gifts_stand(txn, entry)?)
 }
 

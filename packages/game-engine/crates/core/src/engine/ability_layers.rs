@@ -660,7 +660,7 @@ fn mark_core_rule(s: &mut state::StaticSummary, affects: &Scope, conditional: bo
 
 fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     let mut s = state::StaticSummary::default();
-    let mut unresolved = false;
+    let (mut unresolved, mut bestowed) = (false, false);
     let mut record_effect = |effect: &StaticEffect| match effect {
         StaticEffect::Continuous {
             affects,
@@ -788,6 +788,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
         } else {
             continue;
         };
+        bestowed |= source.bestowed;
         for ability in &definition.static_abilities {
             if ability.functioning_zone == zone
                 || matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
@@ -823,6 +824,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
         }
     }
     s.unresolved = unresolved;
+    s.bestowed = bestowed;
     s
 }
 

@@ -46,6 +46,7 @@ pub enum CastKeyword {
     Emerge,
     Harmonize,
     Warp,
+    Bestow,
 }
 
 impl CastKeyword {
@@ -81,6 +82,7 @@ impl CastKeyword {
             Self::Emerge => ("emerge", "Emerge"),
             Self::Harmonize => ("harmonize", "Harmonize"),
             Self::Warp => ("warp", "Warp"),
+            Self::Bestow => ("bestow", "Bestow"),
         }
     }
 
@@ -176,6 +178,9 @@ pub enum CastZone {
 pub enum CastForm {
     /// CR 601.2c, 612, 702.96a, 702.140a: the same spell with this program.
     Program(Box<SpellProgram>),
+    /// CR 702.103b: an Aura enchantment with this program, whose one target
+    /// is its enchant ability, until nothing makes the permanent one.
+    Aura(Box<SpellProgram>),
     /// CR 702.146a: another face of the card.
     Face(CardFace),
 }
@@ -351,9 +356,23 @@ impl CastOption {
     /// The program the spell has when it is cast with this option.
     pub fn program(&self) -> Option<&SpellProgram> {
         match &self.becomes {
-            Some(CastForm::Program(program)) => Some(program),
+            Some(CastForm::Program(program) | CastForm::Aura(program)) => Some(program),
             _ => None,
         }
+    }
+
+    /// [`CastOption::program`], to change.
+    pub fn program_mut(&mut self) -> Option<&mut SpellProgram> {
+        match &mut self.becomes {
+            Some(CastForm::Program(program) | CastForm::Aura(program)) => Some(program),
+            _ => None,
+        }
+    }
+
+    /// CR 702.103b: whether the spell cast with this option is an Aura its
+    /// card isn't.
+    pub fn makes_aura(&self) -> bool {
+        matches!(self.becomes, Some(CastForm::Aura(_)))
     }
 
     /// The mana this option pays: {0} when it names none, to which a cost

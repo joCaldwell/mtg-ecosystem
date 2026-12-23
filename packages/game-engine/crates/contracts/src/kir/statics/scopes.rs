@@ -86,14 +86,10 @@ pub(super) fn declaration_scope_valid(
 }
 
 /// CR 301.5, 303.4: only an Aura or an Equipment is attached to an object,
-/// so only one names its host. The host is whatever the source is attached
+/// so only one, or a card cast as one, names its host. The host is whatever the source is attached
 /// to; the compiler matches "enchanted" or "equipped" to the subtype.
 pub(super) fn host_bound(scope: &Scope, d: &crate::Definition) -> bool {
-    scope.attachment().is_none()
-        || d.characteristics
-            .subtypes
-            .iter()
-            .any(|s| s == "Aura" || s == "Equipment")
+    scope.attachment().is_none() || d.attaches()
 }
 
 pub(super) fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {

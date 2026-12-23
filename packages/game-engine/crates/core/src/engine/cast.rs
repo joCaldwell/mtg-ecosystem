@@ -266,6 +266,10 @@ pub struct CastFacts {
     /// own allows, so it must announce that one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) late: bool,
+    /// CR 601.3e, 702.103d: only the spell its card is could be cast then, so
+    /// no option makes it another.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) as_printed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_uncounterable: bool,
     /// CR 106.6, 106.6a: the entry-counter riders of the mana that paid
@@ -326,6 +330,7 @@ impl CastFacts {
             option_condition: None,
             picked: None,
             late: false,
+            as_printed: false,
             mana_uncounterable: false,
             mana_entry_counters: vec![],
         }

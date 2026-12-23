@@ -152,6 +152,35 @@ impl TargetSpec {
                 .is_some_and(PermanentFilter::requires_creature))
     }
 
+    /// CR 702.5a: the target of an Aura spell, which is also its enchant
+    /// ability; `None` enchants whatever the domain holds.
+    pub fn enchant(domain: TargetDomain, filter: Option<PermanentFilter>) -> Self {
+        Self {
+            slot: 0,
+            selection_id: "attachment-host".into(),
+            chooser: Chooser::Controller,
+            stage: EvaluationStage::Announcement,
+            domain,
+            announcement: TargetAnnouncement::default(),
+            filter,
+            mode: None,
+        }
+    }
+
+    /// CR 702.103b: "enchant creature", which a bestowed spell gains.
+    pub fn enchant_creature() -> Self {
+        let creature = PermanentFilter {
+            types: vec![CardKind::Creature],
+            non_types: vec![],
+            non_colors: vec![],
+            opponent: false,
+            tapped: false,
+            power: None,
+            predicate: None,
+        };
+        Self::enchant(TargetDomain::BattlefieldPermanent, Some(creature))
+    }
+
     /// CR 702.5a, 303.4a/c/e: an Aura's enchant restriction. A player, or
     /// permanent criteria the game decides exactly from a permanent's
     /// current characteristics and controller each time it checks them,

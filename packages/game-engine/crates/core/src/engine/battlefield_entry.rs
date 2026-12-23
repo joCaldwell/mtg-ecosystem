@@ -69,6 +69,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) face_down: Option<FaceDown>,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
+    /// CR 702.103b: it enters as a bestowed Aura.
+    pub(super) bestowed: bool,
 }
 
 /// CR 707.9e: the last copy rule's added counters and whether it enters
@@ -359,6 +361,7 @@ fn new_zone_object(
         copy: None,
         copy_ends: None,
         merged: Vec::new(),
+        bestowed: modifiers.bestowed,
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),

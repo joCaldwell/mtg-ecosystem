@@ -265,6 +265,8 @@ pub(in crate::engine) struct StaticSummary {
     pub ability_removers: bool,
     pub remove_keywords: bool,
     pub layer_type: bool,
+    /// CR 702.103b: a permanent is bestowed, a layer-4 effect of its own.
+    pub bestowed: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
     pub grant_ability: bool,

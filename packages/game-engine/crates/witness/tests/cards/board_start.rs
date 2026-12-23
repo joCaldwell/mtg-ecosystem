@@ -43,6 +43,7 @@ const FIRESINGER: &str = record!("1bf505a7-292e-4642-83b6-8ff41ebe5d51");
 const OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const DJINN: &str = record!("7dbb540f-ee96-4115-b6ef-28ffc73da8b7");
 const TIGER: &str = record!("94c9aea7-564d-4fc8-ae14-7b22cba18b95");
+const SATYR: &str = record!("aedcd2fb-813a-4915-b7b9-ac7479863462");
 const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 const TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
 const ANGER: &str = record!("eaabd151-2160-4bff-82c0-3fa88659be98");
@@ -456,6 +457,23 @@ fn a_card_exiled_to_be_cast_plays_on() {
         exec(&mut g, &script);
         g.checked_recoverable();
     }
+}
+
+/// CR 702.103b, f: a card with bestow that a board attaches is an Aura until its host leaves.
+#[test]
+fn an_attached_card_with_bestow_plays_on() {
+    let places = "2B Grizzly Bears; 2B Boon Satyr; 2H Murder; libs Island*2";
+    let (cards, mut board) = on_board(&[SATYR, MURDER], places);
+    board.battlefield[1].attached_to = host("0");
+    player(&mut board, 2).mana = [(Color::B, 3.into())].into();
+    let mut g = start(&cards, &board);
+    assert_eq!(exported(&g).board, board);
+    run(
+        &mut g,
+        &cards,
+        "chk pt [Grizzly Bears]=6/4; chk no_pt [Boon Satyr]=y; cast [Murder]; t [Grizzly Bears]; finish; settle_stack; chk zone [Grizzly Bears]=G2; \
+         chk attach [Boon Satyr]=-; chk pt [Boon Satyr]=4/2; recover",
+    );
 }
 
 /// CR 701.54: the Ring a board gives works as one a card gave.
