@@ -1559,21 +1559,9 @@ fn state_based_sweep(
             }
             continue;
         }
-        let x = &txn.state.rules.players[p.0 as usize];
-        let reason = if !x.life.is_positive() {
-            PlayerLossReason::Life
-        } else if x.counter_count(mtg_contracts::kir::PlayerCounterKind::Poison)
-            >= Quantity::from(10)
-        {
-            PlayerLossReason::Poison
-        } else if x.failed_draw {
-            PlayerLossReason::FailedDraw
-        } else if txn.state.rules.commanders.has_lethal_commander_damage(p) {
-            PlayerLossReason::CommanderDamage
-        } else {
-            continue;
-        };
-        occurrences.push(ProposedEvent::Lose { player: p, reason });
+        if let Some(reason) = loss_reason(txn, p) {
+            occurrences.push(ProposedEvent::Lose { player: p, reason });
+        }
     }
     Ok(StateBasedFindings {
         legends,
@@ -1581,6 +1569,21 @@ fn state_based_sweep(
         checked_deathtouch,
         spent_draws,
     })
+}
+/// CR 704.5a-c, 903.10a: why `player` loses unless a rule says it can't.
+fn loss_reason(txn: &RulesTxn, player: PlayerId) -> Option<PlayerLossReason> {
+    let x = &txn.state.rules.players[player.0 as usize];
+    let poison = x.counter_count(mtg_contracts::kir::PlayerCounterKind::Poison);
+    if !x.life.is_positive() {
+        Some(PlayerLossReason::Life)
+    } else if poison >= Quantity::from(10) {
+        Some(PlayerLossReason::Poison)
+    } else if x.failed_draw {
+        Some(PlayerLossReason::FailedDraw)
+    } else {
+        let lethal = (txn.state.rules.commanders).has_lethal_commander_damage(player);
+        lethal.then_some(PlayerLossReason::CommanderDamage)
+    }
 }
 fn creature_sba_reason(
     txn: &RulesTxn,

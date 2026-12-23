@@ -526,6 +526,7 @@ fn observe_committed_view(
         let decision_context = txn.permitted_decision_context(viewer, decision.as_ref());
         let committed = publish::stored_history::CommittedObservation {
             view: row.clone(),
+            combat_forecast: vec![],
             decision,
             decision_context,
             observation_version: crate::formats::OBSERVATION_VERSION,
@@ -572,6 +573,7 @@ fn observe_committed(_txn: &RulesTxn, viewer: PlayerId, budget: Budget) -> Query
         && let Ok(decision) = _txn.viewer_decision(viewer)
     {
         let observation = Observation {
+            combat_forecast: vec![],
             observation_version: crate::formats::OBSERVATION_VERSION,
             decision_context: _txn.permitted_decision_context(viewer, decision.as_ref()),
             view: row.to_public(),
@@ -796,6 +798,7 @@ fn query_unit(
                 return Err(QueryRejection::Invariant);
             };
             Ok(Some(QueryValue::Observation(Observation {
+                combat_forecast: vec![],
                 observation_version: crate::formats::OBSERVATION_VERSION,
                 decision_context: txn
                     .permitted_decision_context(builder.view.viewer, builder.decision.as_ref()),
@@ -839,6 +842,7 @@ fn query_unit(
                     // Search remains incomplete here. Keep its historical
                     // builder scratch intact for exact saved-work recovery.
                     *observation = Some(Box::new(Observation {
+                        combat_forecast: vec![],
                         observation_version: crate::formats::OBSERVATION_VERSION,
                         decision_context: txn.permitted_decision_context(
                             builder.view.viewer,

@@ -247,18 +247,38 @@ fn deal(txn: &RulesTxn, steps: &[TurnStep]) -> Result<Outcome, String> {
                 outcome.damage[player.0 as usize].add(&hit.amount);
             }
         }
-        for occurrence in find_state_based_actions(copy)?.occurrences {
-            if let ProposedEvent::Lose { player, reason } = occurrence {
-                outcome.losses.push(Loss {
-                    player,
-                    reason,
-                    commanders: copy.state.rules.commanders.lethal_to(player).collect(),
-                });
-            }
-        }
+        outcome.losses.extend(losses(copy)?);
         dealt = true;
     }
+    // CR 704.3: what keeps a player in the game may die in the same combat.
+    let spared = |p| loss_reason(copy, p).is_some() && outcome.losses.iter().all(|l| l.player != p);
+    if copy.live_players().into_iter().any(spared) {
+        let later = guarded(|| {
+            let mut later = scratch(copy);
+            settle_state_based_actions(&mut later, &mut left)?;
+            (!learned_something(copy, &later))
+                .then(|| losses(&later))
+                .transpose()
+        });
+        outcome
+            .losses
+            .extend(later.ok().flatten().unwrap_or_default());
+    }
     Ok(outcome)
+}
+
+/// The losses one check finds.
+fn losses(copy: &RulesTxn) -> Result<Vec<Loss>, String> {
+    let found = find_state_based_actions(copy)?.occurrences.into_iter();
+    let loss = |event| match event {
+        ProposedEvent::Lose { player, reason } => Some(Loss {
+            player,
+            reason,
+            commanders: copy.state.rules.commanders.lethal_to(player).collect(),
+        }),
+        _ => None,
+    };
+    Ok(found.filter_map(loss).collect())
 }
 
 /// Step until the work on the copy is done, dividing damage as each question

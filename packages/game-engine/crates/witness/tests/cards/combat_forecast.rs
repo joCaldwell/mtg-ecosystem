@@ -121,12 +121,13 @@ fn a_forecast_says_what_the_attack_then_does() {
             ["1: 2 40 0"; 2],
         ),
         (&[], "0B! Grizzly Bears", &[(0, 1)], None, [lethal; 2]),
+        // CR 704.3: the next check finds the loss once the Angel has died blocking.
         (
-            &[ANGEL],
-            "0B! Grizzly Bears; 1B Platinum Angel",
-            &[(0, 1)],
-            None,
-            ["1: 2 38 0 c21"; 2],
+            &[ANGEL, DREADMAW],
+            "0B! Grizzly Bears; 0B Colossal Dreadmaw; 1B Platinum Angel",
+            &[(0, 1), (1, 1)],
+            Some((2, 1)),
+            ["1: 8 32 0 c21", "1: 4 36 0 c21 CommanderDamage"],
         ),
         // CR 616.1: the player attacked orders the two.
         (
