@@ -248,7 +248,7 @@ fn publish_target_drafts(
     for draft in drafts {
         if txn.is_live(draft.controller) {
             let binding = txn.followup_event_binding(&draft.witness)?;
-            // The draft keeps a static's grantor; an effect is still live.
+            // The draft keeps a static's grantor; an effect is read live.
             let granted_by = match (draft.grantor, draft.ability.granted()) {
                 (Some(grantor), _) => Some(ability_layers::GrantedBy::Object(*grantor)),
                 (None, Some(grant @ ability_layers::GrantKey::Effect { .. })) => {
