@@ -613,7 +613,7 @@ async fn draft_check(
     );
     let (item, seat, request) = match read.await {
         Ok(read) => read,
-        Err(response) => return response,
+        Err(status) => return failure(status),
     };
     let checked = (item.broker).advise(seat, move |resume| request.check(resume));
     match checked.await {
@@ -642,7 +642,7 @@ where
 {
     let (item, seat, request) = match advice_request(&host, &id, request, limit, version).await {
         Ok(read) => read,
-        Err(response) => return response,
+        Err(status) => return failure(status),
     };
     let match_data = Arc::clone(&item);
     match item
@@ -663,8 +663,8 @@ async fn advice_request<T: serde::de::DeserializeOwned>(
     request: Request,
     limit: usize,
     version: fn(&T) -> u32,
-) -> Result<(Arc<HostedMatch>, u8, T), Response> {
-    let (item, seat) = (host.authenticate(id, request.headers())).map_err(failure)?;
+) -> Result<(Arc<HostedMatch>, u8, T), StatusCode> {
+    let (item, seat) = host.authenticate(id, request.headers())?;
     if request.uri().query().is_some()
         || request
             .headers()
@@ -672,15 +672,15 @@ async fn advice_request<T: serde::de::DeserializeOwned>(
             .and_then(|v| v.to_str().ok())
             .is_none_or(|v| v.split(';').next() != Some("application/json"))
     {
-        return Err(failure(StatusCode::BAD_REQUEST));
+        return Err(StatusCode::BAD_REQUEST);
     }
-    let body = (read_body(request.into_body(), limit).await).map_err(failure)?;
+    let body = read_body(request.into_body(), limit).await?;
     std::str::from_utf8(&body)
         .ok()
         .and_then(|text| mtg_contracts::strict_read(text).ok())
         .filter(|request| version(request) == protocol::PROTOCOL_VERSION)
         .map(|request| (item, seat, request))
-        .ok_or_else(|| failure(StatusCode::BAD_REQUEST))
+        .ok_or(StatusCode::BAD_REQUEST)
 }
 
 async fn presentation(
