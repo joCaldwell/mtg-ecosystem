@@ -1188,7 +1188,8 @@ fn payment_advice_pays_what_it_names() {
     assert_no_advice(&g, PlayerId(0));
 }
 
-/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
+/// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own
+/// payment. An offer to pay is marked only when no way to accept it can be paid.
 #[test]
 fn mana_hints_for_filter_lands_ward_and_x() {
     use mtg_core::ManaHint;
@@ -1197,6 +1198,17 @@ fn mana_hints_for_filter_lands_ward_and_x() {
         record!(witness_only "20faefbd-059c-4aae-81e3-31683bf9f7bf"),
     ][..];
     let ward = &[record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017")][..];
+    let offers = &[
+        ward[0],
+        record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"),
+        record!("8f5c52d2-0583-4c94-a043-15b2118877fa"),
+        crate::where_x::ESPER_SENTINEL,
+    ][..];
+    let guard = "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard";
+    let ziggurat = format!("{guard}; 0B Island; 0B Ancient Ziggurat");
+    let ring = format!("{guard}; 0B Sol Ring");
+    let extort = "any; 0H Unsummon; 0B Syndic of Tithes; 0B Island*2";
+    let either = format!("{extort}; 0B Plains");
     let alone = "any; 0H Jaddi Offshoot; 0B Wooded Bastion";
     let funded = format!("{alone}; 0B Forest");
     let short = || Some(ManaHint::Insufficient);
@@ -1218,12 +1230,18 @@ fn mana_hints_for_filter_lands_ward_and_x() {
             "cast 0",
             highest(3),
         ),
+        (ward, guard, "cast 0; t 2; pay 1; choice; opt y", short()),
+        // CR 118.12: the offer says so already, whoever's turn it is.
+        (offers, &ziggurat, "cast 0; t 2; pay 1; choice", short()),
+        (offers, &ring, "cast 0; t 2; pay 1; choice", None),
         (
-            ward,
-            "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard",
-            "cast 0; t 2; pay 1; choice; opt y",
+            offers,
+            "any; 0H Unsummon; 0B Island; 1B Esper Sentinel; 1B Island; libs Island*9",
+            "to_main 1; pass 3; cast 0; t 2; pay 1; choice",
             short(),
         ),
+        (offers, extort, "cast 0; t 1; pay 2; choice", short()),
+        (offers, &either, "cast 0; t 1; pay 2; choice", None),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);

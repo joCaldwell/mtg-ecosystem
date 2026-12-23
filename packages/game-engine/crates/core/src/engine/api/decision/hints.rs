@@ -191,6 +191,29 @@ fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     })
 }
 
+/// CR 118.12: whether no way to accept this offer to pay mana could be paid.
+/// `cost` is the least it asks: a chosen X counts as 0, and each hybrid
+/// outcome adds its symbol.
+fn offer_short(txn: &RulesTxn, d: &Decision<Rules>, cost: &ManaCost) -> Option<bool> {
+    let mana = chosen_cost::mana_ceiling(txn, d.player)?
+        .for_use(|| payments::payment_use(txn))
+        .all;
+    for candidate in &d.candidates {
+        let mut total = cost.clone();
+        match candidate {
+            Candidate::Flag {
+                flag: Flag::Decline,
+            } => continue,
+            Candidate::CostOutcome { cost, .. } => total.colored.extend(&cost.colored),
+            _ => {}
+        }
+        if !bound_short(&total, mana, 0)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
     let player = d.player;
     if let Shape::Pay { cost, .. } = &d.shape {
@@ -229,6 +252,9 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             return options_short(txn);
         }
         (Reason::AnnounceX, Frame::AnnounceX { .. }) => return highest_x(txn, d),
+        (Reason::OptionalEffect, Frame::ResolutionPayment { payment, .. }) => {
+            return offer_short(txn, d, &payment.cost)?.then_some(ManaHint::Insufficient);
+        }
         (Reason::Priority, _) => {}
         _ => return None,
     }
