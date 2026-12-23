@@ -163,6 +163,13 @@ fn replacements_that_do_something_else_instead() {
             "zone 0=E; zone 4=E; life 1=38",
         ),
         (
+            "what a cost was paid with stays recorded when a player leaves, whoever the effect that exiled it spoke of",
+            &[FLING, ALTAR, LEYLINE],
+            "any; 0H Fling; 0B Mountain; 0B Phyrexian Altar; 2>0B Grizzly Bears*2; 1B Leyline of the Void; libs Swamp*8",
+            "cast 0; t p1; mana 2; pickc 3; req; col R; leaves; mana 1; pay -; pickc 4; req; leaves; concede 2; recover; settle",
+            "zone 0=E; stack=0; life 1=38",
+        ),
+        (
             "a permanent returned during a payment still enters when the payer leaves",
             &[TAKER, ALTAR, HEART],
             "any; 0H Hostage Taker; 0B Island*3; 0B Swamp; 0B Phyrexian Altar; 1B Coldsteel Heart; 1B Grizzly Bears; 0H Grizzly Bears; 0B Forest*2; libs Island*4",
