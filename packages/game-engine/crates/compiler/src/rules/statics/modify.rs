@@ -422,24 +422,9 @@ pub(super) fn modify(
             }
             M::Colors(m) => {
                 plain!(m);
-                let colors = match &*m.colors {
-                    ast::StaticModifierColorsColors::Array(colors) => kir::ColorsValue::Listed {
-                        colors: colors.iter().map(color).collect(),
-                    },
-                    // CR 607.2d: "the chosen color" is the source's linked
-                    // entry choice; the checker requires that choice.
-                    ast::StaticModifierColorsColors::Choice(choice)
-                        if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
-                    {
-                        kir::ColorsValue::SourceChosen {}
-                    }
-                    ast::StaticModifierColorsColors::Choice(_) => {
-                        return Err(gap("modifier:chosen-color:which"));
-                    }
-                };
                 Change::Colors {
                     op: super::super::verbs::change_op(m.operation),
-                    colors,
+                    colors: static_colors(&m.colors)?,
                 }
             }
             M::Types(m) if every_creature_type(&m.change) => {
@@ -477,7 +462,10 @@ pub(super) fn modify(
             M::Types(m) => {
                 plain!(m);
                 let gap = |reason: &str| gap(&format!("modifier:{reason}"));
-                changes.extend(type_changes::lower(&m.change, &gap, &mut |_| None)?);
+                match type_changes::of_chosen_type(&m.change) {
+                    Some(change) => changes.push(change),
+                    None => changes.extend(type_changes::lower(&m.change, &gap, &mut |_| None)?),
+                }
                 continue;
             }
             M::LoseAbilities(m) => {
@@ -646,4 +634,22 @@ pub(in crate::rules) fn bare_keyword(k: &ast::KeywordInstance, name: &str) -> bo
         && prototype.is_none()
         && additional_costs.is_none()
         && gift.is_none()
+}
+
+/// The colors a static names (CR 105.4).
+pub(super) fn static_colors(
+    colors: &ast::StaticModifierColorsColors,
+) -> Result<kir::ColorsValue, Failure> {
+    use ast::StaticModifierColorsColors as Colors;
+    match colors {
+        Colors::Array(colors) => Ok(kir::ColorsValue::Listed {
+            colors: colors.iter().map(color).collect(),
+        }),
+        // CR 607.2d: "the chosen color" is the source's linked entry
+        // choice; the checker requires that choice.
+        Colors::Choice(choice) if choice.which == ast::ObjectFilterChosenColorWhich::Chosen => {
+            Ok(kir::ColorsValue::SourceChosen {})
+        }
+        Colors::Choice(_) => Err(gap("modifier:chosen-color:which")),
+    }
 }

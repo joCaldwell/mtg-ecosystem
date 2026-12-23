@@ -140,3 +140,29 @@ fn quoted_abilities_last_as_long_as_their_grant() {
         ),
     ]);
 }
+
+#[test]
+fn a_card_defines_its_own_colors_and_an_entry_choice_names_a_type() {
+    const DARKEST_HOUR: &str = r7!("5667376e-e59c-4b17-b096-5d92cdfe3db1");
+    const ALLOY_GOLEM: &str = r7!("410b7faf-365c-4b73-a64d-bddbe49cfded");
+    const TRANSGUILD_COURIER: &str = r7!("86f94f8e-f45e-42fc-8ad6-e9bdfaaa997d");
+    const ARCANE_ADAPTATION: &str = r7!("2188c03f-11b6-4651-914a-b4fdd59127e3");
+    const ADAPTIVE_AUTOMATON: &str = r7!("53c730c6-2f8c-4af8-b400-b9d573a71e60");
+    run_cases(&[
+        (
+            "CR 604.3, 613.3: a defined color holds in a graveyard, and applies before an older effect",
+            &[DARKEST_HOUR, ALLOY_GOLEM, TRANSGUILD_COURIER],
+            "any; 0B Darkest Hour; 0H Alloy Golem; 0G Transguild Courier; 0B Forest*6; libs Forest*6",
+            "chk col 2=W,U,B,R,G; play 1 pay=3..=8 prio; choice; col R; settle; recover",
+            "col 1=B; zone 1=B",
+        ),
+        (
+            "CR 607.2d, 613.3: the chosen type on the battlefield, in the hand and on the source itself",
+            &[ARCANE_ADAPTATION, ADAPTIVE_AUTOMATON],
+            "any; 0H Arcane Adaptation; 0H Adaptive Automaton; 0B Grizzly Bears; 1B Grizzly Bears; 0H Grizzly Bears; 0B Island*6; libs Forest*6",
+            "play 0 pay=5..=7 prio; choice; ctype Goblin; settle; chk subtypes 2=Bear,Goblin; chk subtypes 3=Bear; \
+             chk subtypes 4=Bear,Goblin; play 1 pay=8..=10 prio; choice; ctype Goblin; settle; recover",
+            "subtypes 1=Construct,Goblin; pt 1=2/2; pt 2=3/3; pt 3=2/2",
+        ),
+    ]);
+}

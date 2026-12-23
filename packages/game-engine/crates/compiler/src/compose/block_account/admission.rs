@@ -378,6 +378,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::BeginOnBattlefield(_)
             | S::Cant(_)
             | S::CastSpellAbilities(_)
+            | S::CdaColors(_)
             | S::CdaPt(_)
             | S::CdaTypes(_)
             | S::CombatRule(_)

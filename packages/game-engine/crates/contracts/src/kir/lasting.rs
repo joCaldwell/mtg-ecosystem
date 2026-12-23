@@ -27,6 +27,18 @@ pub struct Open {
     pub condition: Option<Cond>,
 }
 
+impl Lasting<Open> {
+    /// CR 604.3a: a static that only sets or adds its own source's colors or
+    /// subtypes, under no condition, is a characteristic-defining ability.
+    /// CR 613.3: it applies before every other effect of its layer.
+    pub fn defines(&self) -> bool {
+        self.hold.scope == Scope::Source
+            && self.hold.condition.is_none()
+            && (self.changes.iter())
+                .all(|c| matches!(c, Change::Colors { .. } | Change::Subtypes { .. }))
+    }
+}
+
 /// CR 611.2a, 611.2c: a resolving effect holds the objects it captured as
 /// it began, for the stated duration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -190,6 +202,8 @@ impl Change {
                 distinct(subtypes) && subtypes.iter().all(|s| fits(s))
             }
             SubtypesValue::Chosen { .. } => at(&[H::Captured]),
+            // CR 607.2d: only a creature type is chosen on entry.
+            SubtypesValue::SourceChosen {} => false,
         };
         match self {
             // CR 613.4c, 613.8a: live opponents and counters on objects are
@@ -377,8 +391,11 @@ impl Change {
                 family: SubtypeFamily::Creature,
                 subtypes,
             } => {
+                let linked = *subtypes == SubtypesValue::SourceChosen {}
+                    && to.printed.is_some_and(|d| entry_choice(d, false));
                 creatures
-                    && (named(subtypes, is_creature_subtype)
+                    && (linked
+                        || named(subtypes, is_creature_subtype)
                         || *op == ChangeOp::Set
                             && at(&[H::Attached, H::Set, H::Captured])
                             && subtypes.listed().is_some_and(<[String]>::is_empty))

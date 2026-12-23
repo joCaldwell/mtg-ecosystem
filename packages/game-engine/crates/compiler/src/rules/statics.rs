@@ -30,7 +30,7 @@ mod turn_steps;
 use body::*;
 pub(super) use body::{plain_steps, with_body};
 pub(super) use cda::cda_value;
-pub(crate) use cda::{characteristic_pt, every_creature_type_cda};
+pub(crate) use cda::{characteristic_pt, define, defined_characteristic, every_creature_type_cda};
 use cda::{count_set, every_creature_type};
 use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
 pub(crate) use combat::{source_blocker_power, whole_declaration_cost};

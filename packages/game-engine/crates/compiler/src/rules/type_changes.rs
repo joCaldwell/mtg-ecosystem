@@ -114,6 +114,25 @@ pub(super) fn lower(
     Ok(out)
 }
 
+/// CR 607.2d: "is the chosen type", with or without its other types: the
+/// creature type a static's source chose as it entered, alone in `change`.
+pub(super) fn of_chosen_type(change: &ast::TypeChange) -> Option<Change> {
+    use ast::ObjectFilterChosenTypeKind::Creature;
+    match change {
+        ast::TypeChange {
+            card_types: None,
+            subtypes: None,
+            chosen_subtype: Some(chosen),
+            supertypes: None,
+        } if matches!(chosen.choice.kind, None | Some(Creature)) => Some(Change::Subtypes {
+            op: super::verbs::change_op(chosen.operation),
+            family: SubtypeFamily::Creature,
+            subtypes: SubtypesValue::SourceChosen {},
+        }),
+        _ => None,
+    }
+}
+
 /// CR 205.1a-b: what "becomes a [types]" changes. "In addition" keeps every
 /// other type; "artifact creature" keeps the other card types but replaces
 /// the creature types; anything else replaces the types it names.

@@ -1773,16 +1773,16 @@ fn static_changes_bound<'a>(
     let mut type_layer = None;
     let mut matching = Vec::new();
     for (source, key, effect) in txn.indexed_statics(sources, layer == Layer::Ability) {
-        let StaticEffect::Continuous(Lasting {
+        let StaticEffect::Continuous(lasting) = effect else {
+            continue;
+        };
+        let Lasting {
             hold: Open {
                 scope: affects,
                 condition,
             },
             changes,
-        }) = effect
-        else {
-            continue;
-        };
+        } = lasting;
         if !changes.iter().any(|c| c.layer() == layer)
             || !affects
                 .zone()
@@ -1836,9 +1836,13 @@ fn static_changes_bound<'a>(
             }
         };
         if member {
-            let timestamp = source
-                .keyword_timestamp
-                .ok_or("missing continuous source timestamp")?;
+            // CR 613.3: a characteristic-defining ability applies first.
+            let timestamp = match lasting.defines() {
+                true => 0,
+                false => source
+                    .keyword_timestamp
+                    .ok_or("missing continuous source timestamp")?,
+            };
             matching.extend(
                 (0u32..)
                     .zip(changes)

@@ -263,6 +263,20 @@ impl CopyException {
     pub fn sets_power_toughness(&self) -> bool {
         matches!(self, Self::BasePowerToughness { .. })
     }
+
+    /// CR 707.9d: whether `effect` is a characteristic-defining ability
+    /// for a value this exception sets, so a copy does not have it.
+    pub fn replaces(&self, effect: &StaticEffect) -> bool {
+        match effect {
+            StaticEffect::DefinePowerToughness { .. } => self.sets_power_toughness(),
+            StaticEffect::Continuous(lasting) => {
+                matches!(self, Self::Colors { .. })
+                    && lasting.defines()
+                    && (lasting.changes.iter()).any(|c| matches!(c, Change::Colors { .. }))
+            }
+            _ => false,
+        }
+    }
 }
 
 /// CR 205.4a: a supertype an effect adds or removes.
@@ -287,6 +301,10 @@ pub enum SubtypesValue {
     /// over creature or basic land types bound to `var`, saved as listed
     /// when the effect begins.
     Chosen { var: u32 },
+    /// CR 607.2d, 614.12: the creature type the static's source chose as it
+    /// entered (`StaticEffect::ChooseOnEntry`); with none chosen the change
+    /// does nothing.
+    SourceChosen {},
 }
 
 impl SubtypesValue {
@@ -300,7 +318,7 @@ impl SubtypesValue {
     pub fn listed(&self) -> Option<&[String]> {
         match self {
             Self::Listed { subtypes } => Some(subtypes),
-            Self::Chosen { .. } => None,
+            Self::Chosen { .. } | Self::SourceChosen {} => None,
         }
     }
 }

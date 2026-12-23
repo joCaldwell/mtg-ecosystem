@@ -206,14 +206,85 @@ pub(in crate::engine) struct Eff<'a> {
     /// creation).
     order: (u64, u8, u8, usize),
     /// Its layer-4 changes, in the order it lists them.
-    changes: Vec<&'a Change>,
+    changes: Vec<Cow<'a, Change>>,
     kind: EffKind<'a>,
 }
 
 /// The layer-4 changes of a static, in the order it lists them.
-fn type_changes(changes: &[Change]) -> Vec<&Change> {
+fn type_changes(changes: &[Change]) -> Vec<Cow<'_, Change>> {
     let layer4 = |c: &&Change| c.layer() == Layer::Type;
-    changes.iter().filter(layer4).collect()
+    changes.iter().filter(layer4).map(Cow::Borrowed).collect()
+}
+
+/// The layer-4 effect of `source`'s static `key`, `made` effects after the
+/// first. CR 607.2d: a chosen type is the one `source` chose as it entered;
+/// with none chosen that change is left out.
+fn static_effect<'a>(
+    source: &'a Object,
+    key: StaticKey,
+    lasting: &'a Lasting<Open>,
+    made: usize,
+) -> Eff<'a> {
+    let mut changes = type_changes(&lasting.changes);
+    changes.retain_mut(|change| {
+        let Change::Subtypes {
+            op,
+            family,
+            subtypes: SubtypesValue::SourceChosen {},
+        } = &**change
+        else {
+            return true;
+        };
+        let Some(EntrySelection::CreatureType { kind }) = &source.entry_selection else {
+            return false;
+        };
+        *change = Cow::Owned(Change::Subtypes {
+            op: *op,
+            family: *family,
+            subtypes: SubtypesValue::list([kind.name()]),
+        });
+        true
+    });
+    Eff {
+        order: (
+            source.keyword_timestamp.unwrap_or(0),
+            0,
+            source.keyword_rank,
+            made,
+        ),
+        changes,
+        kind: EffKind::Static {
+            key,
+            source,
+            affects: &lasting.hold.scope,
+            condition: lasting.hold.condition.as_ref(),
+        },
+    }
+}
+
+/// CR 613.3: `defining` (characteristic-defining abilities) apply before
+/// every other effect. Each reads only its own object, so none depends on
+/// another (CR 613.8a(c)).
+fn apply_layer4(
+    txn: &RulesTxn,
+    defining: &[Eff<'_>],
+    mut effects: Vec<Eff<'_>>,
+    state: &mut Layer4,
+) -> Result<(), String> {
+    for effect in defining {
+        let to = txn.layer4_application(effect, state)?;
+        txn.apply_layer4_effect(effect, &members(&to), state)?;
+    }
+    effects.sort_by_key(|e| e.order);
+    // An effect depends on another when applying that one changes its
+    // existence, its recipients or what it does to them.
+    super::apply_in_dependency_order(
+        effects,
+        state,
+        |e, s| txn.layer4_application(e, s),
+        Vec::is_empty,
+        |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
+    )
 }
 
 pub(in crate::engine) enum EffKind<'a> {
@@ -430,7 +501,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
                 .collect();
             effects.push(Eff {
                 order: (effect.timestamp, 1, 0, effects.len()),
-                changes,
+                changes: changes.into_iter().map(Cow::Borrowed).collect(),
                 kind: EffKind::Resolved { targets },
             });
         }
@@ -456,59 +527,32 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         }
     }
     let mut zoned = false;
+    let mut defining = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous(Lasting {
-            hold: Open {
-                scope: affects,
-                condition,
-            },
-            changes,
-        }) = effect
-        else {
+        let StaticEffect::Continuous(lasting) = effect else {
             continue;
         };
-        if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
+        let zone = lasting.hold.scope.zone();
+        if zone.is_some_and(|zone| !zone.is_battlefield()) {
             zoned = true;
             continue;
         }
         // A condition is read with the effect's recipients, in
         // `layer4_application`.
-        if first_layer(changes) != Some(Layer::Type) {
+        if first_layer(&lasting.changes) != Some(Layer::Type) {
             continue;
         }
-        effects.push(Eff {
-            order: (
-                source.keyword_timestamp.unwrap_or(0),
-                0,
-                source.keyword_rank,
-                effects.len(),
-            ),
-            changes: type_changes(changes),
-            kind: EffKind::Static {
-                key,
-                source,
-                affects,
-                condition: condition.as_ref(),
-            },
-        });
+        let effect = static_effect(source, key, lasting, effects.len());
+        match lasting.defines() {
+            true => defining.push(effect),
+            false => effects.push(effect),
+        }
     }
     let mut state = Layer4 {
         entries: BTreeMap::new(),
         off: None,
     };
-    effects.sort_by_key(|e| e.order);
-    // CR 613.8a(c) never applies: no admitted layer-4 effect is a
-    // characteristic-defining ability (changeling is a copiable value,
-    // CR 604.3, 613.3), and `cda-types` rejects. An effect depends on
-    // another when applying that one changes its existence, its
-    // recipients or what it does to them.
-    super::apply_in_dependency_order(
-        effects,
-        &mut state,
-        |e, s| txn.layer4_application(e, s),
-        Vec::is_empty,
-        |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
-    )?;
+    apply_layer4(txn, &defining, effects, &mut state)?;
     Ok(GlobalTypes {
         entries: state.entries,
         zoned,
@@ -548,38 +592,15 @@ fn off_battlefield_types(
 ) -> Result<Option<Entry>, String> {
     let mut effects: Vec<Eff<'_>> = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous(Lasting {
-            hold: Open {
-                scope: affects,
-                condition,
-            },
-            changes,
-        }) = effect
-        else {
+        let StaticEffect::Continuous(lasting) = effect else {
             continue;
         };
-        if first_layer(changes) != Some(Layer::Type)
-            || !affects
-                .zone()
-                .is_some_and(|zone| zone_reaches(zone, target))
+        let zone = lasting.hold.scope.zone();
+        if first_layer(&lasting.changes) == Some(Layer::Type)
+            && zone.is_some_and(|zone| zone_reaches(zone, target))
         {
-            continue;
+            effects.push(static_effect(source, key, lasting, effects.len()));
         }
-        effects.push(Eff {
-            order: (
-                source.keyword_timestamp.unwrap_or(0),
-                0,
-                source.keyword_rank,
-                effects.len(),
-            ),
-            changes: type_changes(changes),
-            kind: EffKind::Static {
-                key,
-                source,
-                affects,
-                condition: condition.as_ref(),
-            },
-        });
     }
     if effects.is_empty() {
         return Ok(None);
@@ -600,14 +621,7 @@ fn off_battlefield_types(
             .collect(),
         off: Some(target.clone()),
     };
-    effects.sort_by_key(|e| e.order);
-    super::apply_in_dependency_order(
-        effects,
-        &mut state,
-        |e, s| txn.layer4_application(e, s),
-        Vec::is_empty,
-        |e, app, s| txn.apply_layer4_effect(e, &members(app), s),
-    )?;
+    apply_layer4(txn, &[], effects, &mut state)?;
     Ok(state.entries.remove(&target.id))
 }
 fn layer4_facts<'s>(
