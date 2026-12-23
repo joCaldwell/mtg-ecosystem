@@ -4,7 +4,7 @@ use super::{casting, choices, decline, payment, replacement, source_name};
 use crate::engine::decision_context::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Candidate, CardKind, Decision, DecisionContext, Flag, Frame, HybridPayment, ObjectHandle,
-    ObjectId, PlayerId, Quantity, RulesTxn, Shape, Viewer, Zone, battlefield_entry, kir,
+    ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone, battlefield_entry, kir,
     replacement::ReplacementChoice,
 };
 use mtg_contracts::{
@@ -668,33 +668,29 @@ fn named_prompt(
     let stem = prompt.strip_suffix(" it?")?;
     let target_slot = |set: &SetExpr| match set {
         SetExpr::One {
-            object: Ref::Target { slot },
-        } => Some(*slot),
-        SetExpr::Targets { slots } if slots.len() == 1 => Some(slots[0]),
+            object: Ref::Target { slot, member },
+        } => Some(TargetUse::of(slot, member)),
+        SetExpr::Targets { slots } if slots.len() == 1 => Some(TargetUse {
+            slot: slots[0],
+            member: None,
+        }),
         _ => None,
     };
-    let slot = match verb {
+    let at = match verb {
         Verb::Destroy { what, .. } => target_slot(what)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
-            what: Ref::Target { slot },
+            what: Ref::Target { slot, member },
             ..
-        } => *slot,
+        } => TargetUse::of(slot, member),
         _ => return None,
-    } as usize;
+    };
     let frame = txn.kernel_root().ok()?;
     let entry = txn.entry(frame.stack_id).ok()?;
-    if frame.legal_targets.get(slot) != Some(&true)
-        || (txn
-            .program_for(entry)
-            .ok()?
-            .variable_target_count()
-            .is_some()
-            && entry.targets.len() != 1)
-    {
+    if at.member.is_none() && entry.targets.group(at.slot).len() != 1 {
         return None;
     }
-    let id = *txn.bound_object_target(entry, slot)?;
+    let id = frame.legal_object(entry, at)?;
     if entry.source == Some(id)
         || identified_candidate_object(txn, viewer, id)?.zone != Zone::Battlefield
     {

@@ -1,9 +1,10 @@
 //! CR 111.13, 601.2, 608.2h, 702.144, 704.5d/e, 707.9b/f, 707.10/10f.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! - `announcement`: freezing, storing, and validating announced target tuples.
+//! - `announcement`: freezing and validating what was announced.
 //! - `retarget`: in-place target changes of a stack spell or ability and restore evidence.
 //! - `targets`: copy-plan construction, copy target offers, validation, and stepping.
+use super::targets::{Targeting, must_differ};
 use super::*;
 use mtg_contracts::kir::{Ref, RetargetMode, Verb};
 use tokens::TokenTemplate;
@@ -12,16 +13,13 @@ mod announcement;
 mod retarget;
 mod targets;
 
-use announcement::write_target_tuple;
-pub use announcement::{freeze_spell_announcement, freeze_target_tuple, valid_target_tuple};
-pub(super) use announcement::{store_entity_tuple, validate_mixed_tuple};
 use retarget::updates_for;
 pub use retarget::{TargetUpdate, TargetUpdateId};
 pub(super) use retarget::{
     valid_target_update, validate_live_target_update, validate_target_occurrence,
 };
 pub(super) use targets::{CopiedSpell, copied_spell, original_targets};
-use targets::{TargetingSpell, distinct_slots, target_alternatives, target_spec_at, tuple_offer};
+use targets::{alternatives, changed_target, tuple_offer};
 
 /// CR 707.10: whether a trigger copies the spell of its event, so its
 /// witness freezes that spell's announcement.
@@ -55,34 +53,14 @@ pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct SpellAnnouncement {
     pub(super) declaration: cast::Declaration,
-    pub targets: Vec<AnnouncedTarget>,
-}
-
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AnnouncedTarget {
-    Object {
-        object: ObjectId,
-        handles: Vec<publish::StoredObjectHandle>,
-    },
-    Player {
-        player: PlayerId,
-    },
-    Entity {
-        entity: TargetEntity,
-        handles: Vec<Option<publish::StoredObjectHandle>>,
-    },
-    Stack {
-        stack: StackId,
-        handles: Vec<publish::HandleId<b's'>>,
-    },
+    pub targets: Picks,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyProgress {
     copier: PlayerId,
+    /// The final targets of each copy so far, in printed order.
     selected: Vec<AnnouncedTarget>,
 }
 
@@ -108,50 +86,6 @@ enum Copied<'a> {
         program: &'a SpellProgram,
         characteristics: std::borrow::Cow<'a, Characteristics>,
     },
-}
-
-impl AnnouncedTarget {
-    fn candidate(&self) -> Candidate<Rules> {
-        match *self {
-            Self::Object { object, .. }
-            | Self::Entity {
-                entity: TargetEntity::Object { object },
-                ..
-            } => Candidate::Object { object },
-            Self::Player { player }
-            | Self::Entity {
-                entity: TargetEntity::Player { player },
-                ..
-            } => Candidate::Player { player },
-            Self::Stack { stack, .. } => Candidate::Stack { stack },
-        }
-    }
-
-    fn apply(&self, entry: &mut StackInstance) {
-        match self {
-            Self::Object { object, handles } => {
-                entry.targets.push(*object);
-                for (row, handle) in entry.announced_targets.iter_mut().zip(handles) {
-                    row.push(handle.clone());
-                }
-            }
-            Self::Player { player } => entry.player_targets.push(*player),
-            Self::Entity { entity, handles } => {
-                entry.entity_targets.push(*entity);
-                entry.announced_entity_targets.resize_with(4, Vec::new);
-                for (row, handle) in entry.announced_entity_targets.iter_mut().zip(handles) {
-                    row.push(handle.clone());
-                }
-            }
-            Self::Stack { stack, handles } => {
-                entry.stack_targets.push(*stack);
-                entry.announced_stack_targets.resize_with(4, Vec::new);
-                for (row, handle) in entry.announced_stack_targets.iter_mut().zip(handles) {
-                    row.push(handle.clone());
-                }
-            }
-        }
-    }
 }
 
 impl RulesTxn {
@@ -200,7 +134,7 @@ fn begin_spell_copies(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String
     };
     let count = copy.count;
     let chooser =
-        (copy.may_retarget && !copy.announcement.targets.is_empty()).then_some(copy.copier);
+        (copy.may_retarget && copy.announcement.targets.count() != 0).then_some(copy.copier);
     if matches!(copy.copied, Copied::Spell { .. }) {
         txn.check_token_capacity(count)?;
     }
@@ -338,15 +272,15 @@ fn place_spell_copies(
         };
         entry.id = id;
         // CR 707.10: each choice made for the original stays made, a pick's
-        // player included.
+        // player and share included.
         entry.declaration.clone_from(&announcement.declaration);
-        let targets = if selected.is_empty() {
-            announcement.targets.as_slice()
+        entry.targets = if selected.is_empty() {
+            announcement.targets.clone()
         } else {
-            let n = announcement.targets.len();
-            &selected[index as usize * n..(index as usize + 1) * n]
+            let n = announcement.targets.count();
+            let own = &selected[index as usize * n..(index as usize + 1) * n];
+            announcement.targets.retargeted(own)
         };
-        write_target_tuple(&mut entry, targets);
         txn.rules_mut().stack.push(entry);
         if let Some(events) = &mut txn.table_events {
             events.push(publish::table_events::Beat::Push(id));
@@ -420,6 +354,19 @@ impl Copies<'_> {
             Copied::Ability {
                 characteristics, ..
             } => characteristics,
+        }
+    }
+
+    /// CR 115.4, 702.11b, 707.10c: what chooses a copy's new targets.
+    fn targeting(&self) -> Targeting<'_> {
+        let entry = self.ability();
+        Targeting {
+            controller: self.copier,
+            characteristics: Some(std::borrow::Cow::Borrowed(self.characteristics())),
+            source: entry.and_then(|entry| entry.source),
+            entry,
+            itself: None,
+            x: XBound::Entry(self.announcement.declaration.x.as_ref()),
         }
     }
 

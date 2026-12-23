@@ -5,6 +5,9 @@ pub mod costs;
 mod counter;
 pub mod search;
 mod stack_operand;
+pub mod targets;
+pub(crate) use mtg_contracts::kir::TargetUse;
+pub use targets::{AnnouncedTarget, Pick, Picks};
 // Missing/malformed generated outputs remain runtime admission failures rather
 // than making the catalog diagnostic CLI impossible to compile.
 macro_rules! definition_digest {

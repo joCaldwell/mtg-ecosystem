@@ -538,7 +538,9 @@ fn lower_sentence_steps<'a>(
         if let (Some((named, slot)), Some((_, original))) = (target_x, &result_x)
             && (cx.program.targets.len() != slot + 1
                 || referent::resolve(&mut cx, named).ok()
-                    != u32::try_from(slot).ok().map(|slot| Ref::Target { slot }))
+                    != u32::try_from(slot)
+                        .ok()
+                        .map(|slot| Ref::Target { slot, member: None }))
         {
             return Err(original.clone());
         }
@@ -595,7 +597,7 @@ fn own_target_stat<'a>(
         return None;
     }
     let slot = u32::try_from(cx.program.targets.len()).ok()?;
-    let object = Ref::Target { slot };
+    let object = Ref::Target { slot, member: None };
     Some((named, Amount::StatOf { object, stat }))
 }
 

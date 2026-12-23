@@ -222,9 +222,9 @@ fn continuous_kind(
             object: Ref::Source,
         } => vec![entry.source_id()?],
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
         } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(None);
             }
             // CR 109.2b: the spell arm of a checked target is a live stack
@@ -233,7 +233,7 @@ fn continuous_kind(
                 vec![spell.source.ok_or("missing continuous effect target")?]
             } else {
                 vec![
-                    *txn.bound_object_target(entry, *slot as usize)
+                    (entry.targets.object(TargetUse::of(slot, member)))
                         .ok_or("missing continuous effect target")?,
                 ]
             }

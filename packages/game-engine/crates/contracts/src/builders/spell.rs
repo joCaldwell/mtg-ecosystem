@@ -2,8 +2,8 @@
 use crate::kir::Context;
 use crate::{
     CardKind, CastKeyword, Chooser, EvaluationStage, FunctioningZone, Instruction, KeywordAbility,
-    PermanentCompletion, PermanentFilter, SpellProgram, SpellResolution, SpellTiming,
-    TargetDomain, TargetNumber, TargetSpec, kir,
+    PermanentCompletion, PermanentFilter, SpellProgram, SpellResolution, SpellTiming, TargetDomain,
+    TargetNumber, TargetSpec, kir,
 };
 
 impl SpellProgram {

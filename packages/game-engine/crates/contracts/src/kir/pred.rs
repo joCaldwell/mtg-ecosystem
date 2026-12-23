@@ -786,6 +786,10 @@ impl SetExpr {
             object: Ref::target(slot),
         }
     }
+    /// CR 608.2b: every legal pick of one target group.
+    pub fn group(slot: u32) -> Self {
+        Self::Targets { slots: vec![slot] }
+    }
     pub fn source() -> Self {
         Self::One {
             object: Ref::Source,

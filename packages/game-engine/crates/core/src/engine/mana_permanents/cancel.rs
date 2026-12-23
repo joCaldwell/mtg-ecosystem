@@ -33,10 +33,7 @@ impl RulesTxn {
 /// changes nothing already done.
 fn backable(txn: &RulesTxn) -> Result<bool, String> {
     let cast = match &txn.state.rules.frame {
-        Frame::Targets { cast }
-        | Frame::EntityTargets { cast }
-        | Frame::StackTargets { cast }
-        | Frame::PlayerTargets { cast } => cast,
+        Frame::Targets { cast } => cast,
         Frame::Mana { cast }
             if cast.mana_activations.is_empty()
                 && cast.spending.is_none()
@@ -53,7 +50,7 @@ fn backable(txn: &RulesTxn) -> Result<bool, String> {
         && cast.resume.is_none()
         && entry.payment.paid.is_none()
         && !entry.declaration.hybrid.is_empty()
-        && txn.bound_target_count(entry) == 0
+        && entry.targets.count() == 0
         && txn.cancellable()?)
 }
 

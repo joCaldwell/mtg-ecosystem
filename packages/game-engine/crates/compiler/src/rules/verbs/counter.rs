@@ -14,6 +14,7 @@ pub(super) fn stack_reference(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Res
     if matches!(what, ast::ObjectRef::Target(_)) {
         return Ok(Ref::Target {
             slot: bind_stack_target(cx, what)?,
+            member: None,
         });
     }
     if matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
@@ -26,7 +27,7 @@ pub(super) fn stack_reference(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Res
             role: kir::EventObjectRole::CastSpell,
         }
         | Ref::EventStackObject => Ok(Ref::EventStackObject),
-        reference @ Ref::Target { slot }
+        reference @ Ref::Target { slot, .. }
             if cx
                 .program
                 .targets

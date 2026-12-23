@@ -11,7 +11,7 @@ use super::origins::{
     entering_face, linked_members, move_controller, owner_return, reads_filter, taken_past,
 };
 use crate::engine::{
-    AttachmentHost, Candidate, Decision, ObjectId, PlayerId, Rules, RulesTxn,
+    AttachmentHost, Candidate, Decision, ObjectId, PlayerId, Rules, RulesTxn, TargetUse,
     faces::{self, EnteringFace},
     kir::EntryQuestion,
 };
@@ -240,11 +240,11 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             object: Ref::Source,
         } => Some(*object) == entry.source,
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
         } => {
             txn.kernel_root()
-                .is_ok_and(|f| f.legal_targets.get(*slot as usize) == Some(&true))
-                && txn.bound_object_target(entry, *slot as usize) == Some(object)
+                .is_ok_and(|f| f.legal(TargetUse::of(slot, member)))
+                && entry.targets.object(TargetUse::of(slot, member)) == Some(*object)
         }
         SetExpr::One {
             object: Ref::BoundVar { id },

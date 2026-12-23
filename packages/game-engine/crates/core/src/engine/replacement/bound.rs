@@ -195,11 +195,11 @@ pub(in crate::engine) fn bind(
                 });
                 continue;
             }
-            Ref::Target { slot } => {
-                if frame.legal_targets.get(slot as usize) != Some(&true) {
-                    return Ok(None);
+            Ref::Target { slot, member } => {
+                match frame.legal_entity(entry, TargetUse { slot, member }) {
+                    Some(target) => target,
+                    None => return Ok(None),
                 }
-                txn.directed_damage_target(entry, slot)?
             }
             Ref::Source => TargetEntity::Object {
                 object: entry.source_id()?,

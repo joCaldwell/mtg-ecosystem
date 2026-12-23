@@ -109,7 +109,12 @@ fn stack_rejections_forgeries_and_resumable_sidecar_queries() {
         |s| s.state.rules.stack.swap(0, 1),
         |s| s.state.rules.stack[0].payment.paid = None,
         |s| s.state.rules.stack[1].id = s.state.rules.stack[0].id,
-        |s| s.state.rules.stack[0].announced_targets[0][0] = "forged".into(),
+        |s| {
+            let picked = &mut s.state.rules.stack[0].targets.0[0][0].target;
+            if let AnnouncedTarget::Object { handles, .. } = picked {
+                handles[0] = "forged".into();
+            }
+        },
         |s| {
             if let Frame::Targets { cast } = &mut s.state.rules.frame {
                 cast.prior_passes.push(p(3));
@@ -126,7 +131,6 @@ fn opponent_announcement_and_resolution_sacrifice_have_distinct_choosers() {
         .targets(vec![TargetEntity::Player { player: p(1) }])
         .pay(&[2, 3])
         .to_priority();
-    assert!(g.top().unwrap().player_targets == [p(1)] && g.top().unwrap().targets.is_empty());
     assert_eq!(g.observe_seat(0).view.stack[0].player_targets, [p(1)]);
     pass_round(&mut g);
     let d = g.req();

@@ -76,7 +76,6 @@ impl Driver {
                 timing: SpellTiming::Instant,
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,
-                variable_target_count: None,
                 division: None,
                 targets: vec![TargetSpec {
                     slot: 0,
@@ -84,7 +83,8 @@ impl Driver {
                     chooser: Chooser::Controller,
                     stage: EvaluationStage::Announcement,
                     domain: TargetDomain::AnyDamageTarget,
-                    announcement: Default::default(),
+                    number: Default::default(),
+                    distinct_from: vec![],
                     filter: None,
                     mode: None,
                 }],
@@ -92,7 +92,7 @@ impl Driver {
                     mtg_contracts::kir::Verb::damage(
                         mtg_contracts::kir::Ref::Source,
                         mtg_contracts::kir::DamageTo::Ref {
-                            who: mtg_contracts::kir::Ref::Target { slot: 0 },
+                            who: mtg_contracts::kir::Ref::target(0),
                         },
                         Amount::Fixed { value: amount },
                     ),

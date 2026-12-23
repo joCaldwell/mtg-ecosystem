@@ -9,8 +9,8 @@ use mtg_contracts::kir::{
 use super::super::super::{Binding, Task};
 use super::measured_object;
 use crate::engine::{
-    AttackDefender, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance, condition,
-    history_query,
+    AttackDefender, EntryAttack, PlayerId, Quantity, Resolving, RulesTxn, StackInstance, TargetUse,
+    condition, history_query,
 };
 
 impl RulesTxn {
@@ -111,11 +111,11 @@ fn denoted_player_is(
             }
             Some(player) => vec![player],
         },
-        Ref::Target { slot } => {
-            let Some(&player) = txn.bound_player_target(entry, *slot as usize) else {
+        Ref::Target { slot, member } => {
+            let Some(player) = entry.targets.player(TargetUse::of(slot, member)) else {
                 return Ok(Resolved::Absent(AbsentReason::NotChosen));
             };
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
             }
             vec![player]
@@ -198,11 +198,11 @@ fn denoted_player_of(
         }
         PlayerExpr::ControllerOf { object } | PlayerExpr::OwnerOf { object } => {
             let owner = matches!(player, PlayerExpr::OwnerOf { .. });
-            if let Ref::Target { slot } = object {
-                if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if let Ref::Target { slot, member } = object {
+                if !frame.legal(TargetUse::of(slot, member)) {
                     return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
                 }
-                let target = txn.kernel_target_facts(frame, *slot)?;
+                let target = txn.kernel_target_facts(frame, TargetUse::of(slot, member))?;
                 vec![if owner {
                     target.object().ok_or("missing target object facts")?.owner
                 } else {

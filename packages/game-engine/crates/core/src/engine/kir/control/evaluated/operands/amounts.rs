@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
 
 use super::super::super::{Task, bound_number, bound_values, bound_votes};
 use super::{measured_member, measured_object};
-use crate::engine::{ObjectBefore, Quantity, Resolving, RulesTxn};
+use crate::engine::{ObjectBefore, Quantity, Resolving, RulesTxn, TargetUse};
 
 impl RulesTxn {
     #[inline]
@@ -265,13 +265,13 @@ fn evaluated_amount(
             of,
         } => return evaluated_greatest_over_players(txn, task, *var, players, of),
         Amount::CountersOn {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
             counter,
         } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
             }
-            txn.kernel_target_facts(frame, *slot)?
+            txn.kernel_target_facts(frame, TargetUse::of(slot, member))?
                 .counter_balance(counter.as_ref())
         }
         Amount::CountersOn { object, counter } => {
@@ -343,13 +343,13 @@ fn evaluated_amount(
             return evaluated_measured_past(txn, task, amount, id, reached, filter);
         }
         Amount::StatOf {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
             stat,
         } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
             }
-            let facts = txn.kernel_target_facts(frame, *slot)?;
+            let facts = txn.kernel_target_facts(frame, TargetUse::of(slot, member))?;
             match stat {
                 Stat::ManaValue => facts.mana_value().clone(),
                 Stat::Power => facts.power().cloned().unwrap_or_default(),

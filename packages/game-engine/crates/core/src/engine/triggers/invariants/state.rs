@@ -9,7 +9,7 @@ use crate::engine::triggers::{
 };
 use crate::engine::{
     BatchCompletion, Frame, ManaCost, Quantity, ResolutionTriggerKey, RulesTxn, StackInstance,
-    StackKind, TargetDomain, chosen_cost, copiable_identity, publish,
+    StackKind, chosen_cost, copiable_identity, publish,
 };
 use crate::query::PlayerView;
 use std::collections::BTreeSet;
@@ -80,7 +80,7 @@ fn check_trigger_entry(
             || entry.source_transforms != 0
             || entry.source_key.is_some()
             || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
-                && txn.bound_target_count(entry) != 0)
+                && entry.targets.count() != 0)
             || entry.payment.total.generic != Quantity::zero()
             || !entry.payment.total.colored.is_empty()
             || (entry.payment.paid.as_ref() != Some(&entry.payment.total)
@@ -125,18 +125,6 @@ fn check_trigger_entry(
         .ok_or("snapshot triggered invocation invariant")?;
     if trigger_id.0 >= txn.state.rules.next_trigger_id
         || entry.source_facts.is_none()
-        || (!entry.targets.is_empty()
-            && txn.program_for(entry)?.targets.first().is_none_or(|t| {
-                !matches!(
-                    t.domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::StackOrBattlefield
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                )
-            }))
         || entry.payment.total
             != (ManaCost {
                 generic: Quantity::zero(),
@@ -380,7 +368,7 @@ fn validate_trigger_placement_frame(txn: &RulesTxn) -> Result<(), String> {
             if top.id != *stack_id
                 || !matches!(top.kind, StackKind::Triggered { .. })
                 || top.payment.paid.is_some()
-                || (txn.bound_target_count(top) != 0) != divide
+                || top.targets.unannounced() == divide
                 || Some(&top.controller) != placement.remaining.first()
             {
                 return Err("snapshot triggered target frame invariant".into());

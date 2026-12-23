@@ -162,9 +162,9 @@ impl RulesTxn {
     fn kernel_target_facts<'a>(
         &self,
         frame: &'a Resolving,
-        slot: u32,
+        at: TargetUse,
     ) -> Result<&'a removal::TargetFacts, String> {
-        kernel_target_facts(self, frame, slot)
+        kernel_target_facts(self, frame, at)
     }
 
     #[inline]
@@ -380,29 +380,10 @@ fn legal_kernel_object_targets(
     slots: &[u32],
 ) -> Result<Vec<ObjectId>, String> {
     let entry = txn.entry(frame.stack_id)?;
-    if txn.program_for(entry)?.variable_target_count().is_some() {
-        if slots != [0] {
-            return Err("variable target set must read its sole occurrence".into());
-        }
-        return Ok(entry
-            .targets
-            .iter()
-            .zip(&frame.legal_targets)
-            .filter_map(|(&object, &legal)| legal.then_some(object))
-            .collect());
-    }
     let mut seen = std::collections::BTreeSet::new();
-    Ok(slots
-        .iter()
-        .filter_map(|&slot| {
-            let slot = slot as usize;
-            if frame.legal_targets.get(slot) != Some(&true) {
-                return None;
-            }
-            txn.bound_object_target(entry, slot)
-                .copied()
-                .filter(|object| seen.insert(*object))
-        })
+    Ok((frame.legal_picks(entry, slots))
+        .filter_map(|pick| pick.target.object())
+        .filter(|object| seen.insert(*object))
         .collect())
 }
 fn kernel_set(
@@ -478,11 +459,11 @@ fn resolved_kernel_set(
             };
             let measured;
             let facts = match object {
-                Ref::Target { slot } => {
-                    if frame.legal_targets.get(*slot as usize) != Some(&true) {
+                Ref::Target { slot, member } => {
+                    if !frame.legal(TargetUse::of(slot, member)) {
                         return Ok(Resolved::Present(vec![]));
                     }
-                    txn.kernel_target_facts(frame, *slot)?
+                    txn.kernel_target_facts(frame, TargetUse::of(slot, member))?
                         .object()
                         .ok_or("missing comparison target")?
                 }
@@ -513,10 +494,8 @@ fn resolved_kernel_set(
             match object {
                 Ref::Source => excluded.extend(entry.source),
                 Ref::AttachedTo => excluded.extend(txn.source_host(entry)?),
-                Ref::Target { slot } => {
-                    if frame.legal_targets.get(*slot as usize) == Some(&true) {
-                        excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
-                    }
+                Ref::Target { slot, member } => {
+                    excluded.extend(frame.legal_object(entry, TargetUse::of(slot, member)));
                 }
                 // CR 603.2: the trigger event's object, as the event named it.
                 Ref::EventObject { role } => excluded.push(match event {
@@ -609,12 +588,10 @@ fn kernel_players(
 fn kernel_target_facts<'a>(
     _txn: &RulesTxn,
     frame: &'a Resolving,
-    slot: u32,
+    at: TargetUse,
 ) -> Result<&'a removal::TargetFacts, String> {
     frame
-        .target_facts
-        .get(slot as usize)
-        .and_then(Option::as_ref)
+        .facts(at)
         .ok_or_else(|| "missing current or last-known target facts".into())
 }
 fn count_graveyard(txn: &RulesTxn, owner: PlayerId, you: PlayerId, filter: &Pred) -> usize {
@@ -858,16 +835,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                     ..
                 },
         } => txn.paid_cost_amount(txn.entry(frame.stack_id)?),
-        // CR 601.2d, 608.2b: a slot announced for no target has no share.
+        // CR 601.2d: what was divided; each target's own share is read where
+        // it is dealt or placed.
         Amount::Var {
             of: Ref::DividedShare { slot },
-        } => Ok(txn
-            .entry(frame.stack_id)?
-            .declaration
-            .divided
-            .get(*slot as usize)
-            .cloned()
-            .unwrap_or_default()),
+        } => {
+            let entry = txn.entry(frame.stack_id)?;
+            let mut total = Quantity::zero();
+            for share in (entry.targets.group(*slot).iter()).filter_map(|pick| pick.share.as_ref())
+            {
+                total.add(share);
+            }
+            Ok(total)
+        }
         // CR 404.2, 608.2h: all graveyard cards, or the resolving
         // controller's, through the same layers as a characteristic-defining
         // count, read once as the instruction is applied.
@@ -1024,16 +1004,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             txn.kernel_players(frame, players)?.len() as i64,
         )),
         Amount::StatOf {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
             stat: mtg_contracts::kir::Stat::ManaValue,
-        } => Ok(txn.kernel_target_facts(frame, *slot)?.mana_value().clone()),
+        } => Ok(txn
+            .kernel_target_facts(frame, TargetUse::of(slot, member))?
+            .mana_value()
+            .clone()),
         // CR 107.1b, 208.3: a signed read (the consumer clamps); a noncreature
         // has no power or toughness and reads 0.
         Amount::StatOf {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
             stat: stat @ (mtg_contracts::kir::Stat::Power | mtg_contracts::kir::Stat::Toughness),
         } => {
-            let facts = txn.kernel_target_facts(frame, *slot)?;
+            let facts = txn.kernel_target_facts(frame, TargetUse::of(slot, member))?;
             let value = match stat {
                 mtg_contracts::kir::Stat::Power => facts.power(),
                 _ => facts.toughness(),

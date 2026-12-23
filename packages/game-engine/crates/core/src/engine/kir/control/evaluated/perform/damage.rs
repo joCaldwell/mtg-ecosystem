@@ -15,8 +15,8 @@ use super::super::{DamageRow, ResultObject, StepProgress, StepResult, operands};
 use crate::engine::{
     ActualJournal, Attacker, BatchCause, BatchCompletion, CommittedBatch, DamageGroup, DamageId,
     DamageKind, DamageRecipient, Facet, FacetKind, Frame, FrameLink, InstructionOutcome,
-    ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, StackKind, TargetEntity, effects,
-    publish,
+    ObjectBefore, ObjectId, Picks, PlayerId, Quantity, RulesTxn, StackKind, TargetEntity,
+    TargetUse, effects, publish,
 };
 
 impl RulesTxn {
@@ -248,8 +248,11 @@ fn damage_source_facts(
                 .is_ok_and(|o| o.id == object && o.present_on_battlefield())
             {
                 txn.object_before(object)?
-            } else if let Ref::Target { slot } = source {
-                let Some(last) = txn.kernel_target_facts(frame, *slot)?.object() else {
+            } else if let Ref::Target { slot, member } = source {
+                let Some(last) = txn
+                    .kernel_target_facts(frame, TargetUse::of(slot, member))?
+                    .object()
+                else {
                     return Ok(None);
                 };
                 last.clone()
@@ -311,6 +314,19 @@ fn damage_readers(
     })
 }
 
+/// CR 601.2d: a divided hit deals each target its own share.
+fn target_share(
+    picks: &Picks,
+    hit: &DamageHit,
+    recipient: TargetEntity,
+) -> Result<Option<Quantity>, String> {
+    let Some(slot) = hit.amount.divided_share() else {
+        return Ok(None);
+    };
+    let share = picks.share_of(slot, recipient);
+    share.ok_or("divided damage to no target".into()).map(Some)
+}
+
 /// CR 120.4, 615.10, 702.64b: one source's damage to one recipient at one
 /// time is one event. Each distinct recipient of each source is dealt the
 /// sum of every hit naming it, in first-seen order; a hit dealing 0 names
@@ -328,6 +344,7 @@ fn merged_damage(
     let width = readers.as_ref().map_or(1, Vec::len);
     let per_source = !members.1.is_empty();
     let mut out: Vec<MergedDamage> = Vec::new();
+    let picks = &txn.entry(txn.kernel_root()?.stack_id)?.targets;
     for (index, amount) in (0u32..).zip(amounts) {
         if *amount <= Quantity::zero() {
             continue;
@@ -346,6 +363,8 @@ fn merged_damage(
         };
         let source = if per_source { row % width } else { 0 };
         for recipient in recipients {
+            let share = target_share(picks, hit, recipient)?;
+            let amount = share.as_ref().unwrap_or(amount);
             match out
                 .iter_mut()
                 .find(|each| each.recipient == recipient && each.source == source)
@@ -419,13 +438,10 @@ fn collect_recipients(
             }
         }
         DamageTo::Ref {
-            who: Ref::Target { slot },
+            who: Ref::Target { slot, member },
         } => {
-            if frame.legal_targets.get(*slot as usize) == Some(&true) {
-                let target = txn.directed_damage_target(entry, *slot)?;
-                if txn.entity_legal(target)? {
-                    push(target, out)?;
-                }
+            if let Some(target) = frame.legal_entity(entry, TargetUse::of(slot, member)) {
+                push(target, out)?;
             }
         }
         DamageTo::Ref {
@@ -469,17 +485,16 @@ fn collect_recipients(
                 }
             }
         }
-        // CR 115.4, 608.2b: the members of a variable "any target" occurrence
-        // still legal, players and permanents alike.
+        // CR 115.4, 608.2b: the targets still legal, players and permanents
+        // alike.
         DamageTo::Objects {
-            set: SetExpr::Targets { .. },
-        } if !entry.entity_targets.is_empty()
-            && txn.program_for(entry)?.variable_target_count().is_some() =>
-        {
-            for (&target, legal) in entry.entity_targets.iter().zip(&frame.legal_targets) {
-                if *legal {
-                    push(target, out)?;
-                }
+            set: SetExpr::Targets { slots },
+        } => {
+            for target in frame
+                .legal_picks(entry, slots)
+                .filter_map(|pick| pick.target.entity())
+            {
+                push(target, out)?;
             }
         }
         DamageTo::Objects { set } => {
@@ -662,8 +677,10 @@ fn validate_damage_entries(
     width: usize,
     source_id: Option<ObjectId>,
     controller: Option<PlayerId>,
+    hits: &[DamageHit],
     merged: Vec<MergedDamage>,
 ) -> Result<(), String> {
+    let picks = &txn.entry(txn.kernel_root()?.stack_id)?.targets;
     let row_source = |row: &DamageRow| match row.hits.first() {
         Some(hit) if source_rows => *hit as usize % width,
         _ => 0,
@@ -682,7 +699,9 @@ fn validate_damage_entries(
             if *amount <= Quantity::zero() || (i > 0 && row.hits[i - 1] >= *hit) {
                 return Err("kernel damage entry differs from its step".into());
             }
-            sum.add(amount);
+            let part = (hits.get(*hit as usize / width)).ok_or("damage row has no hit")?;
+            let share = target_share(picks, part, row.recipient)?;
+            sum.add(share.as_ref().unwrap_or(amount));
         }
         let live = merged
             .iter()
@@ -850,6 +869,7 @@ fn validate_evaluated_damage(
         width,
         source_id,
         controller,
+        hits,
         merged,
     )?;
     validate_damage_amounts(txn, task, hits, amounts, members, sources)

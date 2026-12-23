@@ -2,10 +2,10 @@
 
 use super::super::{Failure, StepCx, lower_step, operand, unsupported};
 use super::counted::batch;
-use super::{Group, damaged, field, member, paid_count, printed_count, single_recipient};
+use super::{damaged, field, paid_count, printed_count, single, single_recipient};
 use crate::ast;
 use mtg_contracts::{
-    Instruction,
+    Instruction, TargetNumber,
     kir::{self, Amount, Destination, PlayerExpr, Ref, SetExpr, Verb},
 };
 
@@ -17,7 +17,6 @@ pub(super) fn variable_batch(
     cx: &mut StepCx<'_>,
     step: &ast::Effect,
 ) -> Result<Option<Vec<Instruction>>, Failure> {
-    use kir::VariableTargetCount::*;
     if verb_kind(step).is_none() {
         return Ok(None);
     }
@@ -26,52 +25,41 @@ pub(super) fn variable_batch(
     let Some(target) = field(&mut step).cloned() else {
         return Ok(None);
     };
-    let Some((count, up_to, selection)) = printed_count(&target) else {
+    let Some((count, up_to, Some(_))) = printed_count(&target) else {
         return Ok(None);
     };
-    // CR 601.2c, 115.6: the slot is optional when the occurrence may be
-    // empty ("any number", "up to X"); "one or more" needs one. An X the
-    // sentence binds is not announced: "up to X" reads it once, as the
-    // targets are announced; an exact bound X stays refused.
-    let computed = cx.x.is_some();
-    let (variable, optional) = match (count, up_to) {
-        (ast::Amount::X(_), _) if computed && up_to != Some(true) => {
-            return Err(unsupported("bindings", "bound X as a target count"));
+    // CR 601.2c, 115.6: the occurrence may be empty ("any number", "up to X");
+    // "one or more" needs one. An X the sentence binds is not announced: "up
+    // to X" reads it once, as the targets are announced; an exact bound X
+    // stays refused.
+    let number = match (count, up_to) {
+        (ast::Amount::X(_), up_to) if cx.x.is_some() => {
+            if up_to != Some(true) {
+                return Err(unsupported("bindings", "bound X as a target count"));
+            }
+            if !cx.program.targets.is_empty() {
+                return Ok(None);
+            }
+            let count = cx.bound_x().ok_or_else(|| operand("target", "count"))?;
+            TargetNumber::computed(count, true)
         }
-        // The declaration read this count into the program.
-        _ if paid_count(&target).is_some() => match cx.program.variable_target_count.take() {
-            Some(count @ Computed { .. }) => (count, false),
+        // The declaration announced this group and read its count.
+        _ if paid_count(&target).is_some() => match cx.program.targets.as_mut_slice() {
+            [target] => std::mem::take(&mut target.number),
             _ => return Ok(None),
         },
-        (ast::Amount::X(_), Some(true)) if computed => (Any, true),
-        (ast::Amount::X(_), None) => (X, false),
-        (ast::Amount::X(_), Some(true)) => (X, true),
+        (ast::Amount::X(_), up_to @ (None | Some(true))) => {
+            TargetNumber::computed(Amount::announced_x(), up_to.is_some())
+        }
         (ast::Amount::Chosen(count), None) if count.maximum.is_none() && count.minimum <= 1 => {
-            (Any, count.minimum == 0)
+            TargetNumber::at_least(u32::from(count.minimum == 1))
         }
         _ => return Ok(None),
     };
-    if !cx.program.targets.is_empty() {
+    if !cx.program.targets.is_empty() && paid_count(&target).is_none() {
         return Ok(None);
     }
-    let Some(selection) = selection.clone() else {
-        return Ok(None);
-    };
-    let variable = match count {
-        ast::Amount::X(_) if computed => Computed {
-            count: cx.bound_x().ok_or_else(|| operand("target", "count"))?,
-        },
-        _ => variable,
-    };
-    member(
-        field(&mut step).ok_or_else(|| operand("target", "count"))?,
-        &Group {
-            count: 1,
-            required: 1,
-            selection,
-        },
-        0,
-    )?;
+    single(field(&mut step).ok_or_else(|| operand("target", "count"))?);
     if any_target_damage(original) {
         single_recipient(&mut step);
     }
@@ -81,8 +69,7 @@ pub(super) fn variable_batch(
     let [slot] = cx.program.targets.as_mut_slice() else {
         return Err(operand("target", "count"));
     };
-    slot.announcement.optional = optional;
-    cx.program.variable_target_count = Some(variable);
+    slot.number = number;
     Ok(Some(vec![instruction]))
 }
 
@@ -170,10 +157,7 @@ pub(in super::super) fn per_player(
     if !picked {
         return Err(operand("target_count", "per_player:pick_unbound"));
     }
-    slot.announcement.optional = true;
-    cx.program.variable_target_count = Some(kir::VariableTargetCount::PerPlayer {
-        players: players.clone(),
-    });
+    slot.number = TargetNumber::one_for_each(players.clone());
     Ok(Some(instruction))
 }
 
@@ -200,7 +184,7 @@ fn chosen_entry(cx: &mut StepCx<'_>, leaf: &Instruction) -> Result<Instruction, 
     if *what != SetExpr::target(0) {
         return Err(operand("target_count", "per_player:optional"));
     }
-    let picks = SetExpr::Targets { slots: vec![0] };
+    let picks = SetExpr::group(0);
     let chosen = cx.vars.bind();
     let node = kir::Node::Choose {
         var: chosen.id(),
@@ -232,13 +216,16 @@ fn chosen_entry(cx: &mut StepCx<'_>, leaf: &Instruction) -> Result<Instruction, 
 /// occurrence: a linked exile, one damage event (CR 120.3, 608.2b), or free
 /// casts made one at a time in the caster's order (CR 608.2g).
 fn member_batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
-    let one = kir::Ref::Target { slot: 0 };
+    let one = kir::Ref::Target {
+        slot: 0,
+        member: None,
+    };
     let verb = match leaf.verb()? {
         Verb::Move {
             what,
             to: to @ Destination::ExileUntilSourceLeaves,
         } if *what == SetExpr::target(0) => Verb::Move {
-            what: SetExpr::Targets { slots: vec![0] },
+            what: SetExpr::group(0),
             to: to.clone(),
         },
         Verb::Play {
@@ -249,7 +236,7 @@ fn member_batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
             any_number: false,
             graveyard_exile,
         } if *what == SetExpr::target(0) => Verb::Play {
-            what: SetExpr::Targets { slots: vec![0] },
+            what: SetExpr::group(0),
             action: *action,
             spell: spell.clone(),
             cost: cost.clone(),
@@ -264,7 +251,7 @@ fn member_batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
                     source: *source,
                     hits: vec![kir::DamageHit {
                         to: vec![kir::DamageTo::Objects {
-                            set: SetExpr::Targets { slots: vec![0] },
+                            set: SetExpr::group(0),
                         }],
                         amount: amount.clone(),
                     }],
@@ -274,7 +261,7 @@ fn member_batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
         },
         _ => return None,
     };
-    verb.batches_targets(1).then(|| cx.act(verb))
+    verb.batches_targets().then(|| cx.act(verb))
 }
 
 /// Whether a variable occurrence's step acts on its members at once
@@ -342,7 +329,7 @@ fn occurrence(
     }
     let simultaneous = verb_kind(step).ok_or_else(|| operand("target", "count"))?;
     if simultaneous {
-        batch(cx, &[leaf])
+        batch(cx, &leaf)
             .filter(|Instruction::Kernel { node, .. }| cx.program.whole_target_set(node))
     } else {
         over_occurrence(leaf)
@@ -385,7 +372,7 @@ fn over_occurrence(leaf: Instruction) -> Option<Instruction> {
     if *what != SetExpr::target(0) {
         return None;
     }
-    *what = SetExpr::Targets { slots: vec![0] };
-    node.batches_targets(1)
+    *what = SetExpr::group(0);
+    node.batches_targets()
         .then_some(Instruction::Kernel { node, source_block })
 }

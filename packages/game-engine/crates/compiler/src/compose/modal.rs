@@ -364,13 +364,7 @@ fn declaration(
         if mode.instructions.is_empty() {
             return Err(unsupported_modal("mode_shape"));
         }
-        // The archive has one occurrence for a counted group (CR 115.3).
-        let occurrences = if mode.target_group().is_some() {
-            &mode.targets[..1]
-        } else {
-            &mode.targets
-        };
-        for target in occurrences {
+        for target in &mode.targets {
             archive_targets.push(TargetSpec {
                 slot: archive_targets.len() as u32,
                 ..target.clone()
@@ -394,11 +388,7 @@ fn declaration(
         let mut selection = if declared.repeat
             || chosen().filter(|mode| !mode.targets.is_empty()).count() > 1
         {
-            if chosen().any(|mode| {
-                mode.has_optional_targets()
-                    || mode.target_group().is_some()
-                    || mode.variable_target_count().is_some()
-            }) {
+            if chosen().any(|mode| mode.targets.iter().any(|target| !target.number.is_one())) {
                 return Err(unsupported_modal("mixed_target_groups"));
             }
             combine(&indexes)?
@@ -406,14 +396,15 @@ fn declaration(
             let mut selection = SpellProgram::instructions(timing);
             for mode in chosen() {
                 // CR 601.2c: a per-player occurrence is not combined with modes.
-                if mode.per_player_targets().is_some() {
+                if mode
+                    .targets
+                    .iter()
+                    .any(|target| target.number.each.is_some())
+                {
                     return Err(unsupported_modal("per_player_targets"));
                 }
                 selection.targets.extend_from_slice(&mode.targets);
                 selection.instructions.extend_from_slice(&mode.instructions);
-                selection.variable_target_count = selection
-                    .variable_target_count
-                    .or_else(|| mode.variable_target_count.clone());
                 // CR 601.2d: the one targeted mode keeps its division.
                 selection.division = selection.division.take().or_else(|| mode.division.clone());
             }
@@ -421,7 +412,7 @@ fn declaration(
         };
         if declared.distinct_players {
             for target in &mut selection.targets {
-                target.announcement.distinct_from = (0..target.slot).collect();
+                target.distinct_from = (0..target.slot).collect();
             }
         }
         // CR 601.2c, 700.2c-d: a selection's slots follow its modes, each
@@ -596,8 +587,12 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
         mode.timing != timing
             || mode.resolution != SpellResolution::Instructions
             || mode.functioning_zone != FunctioningZone::Stack
-            // A variable occurrence's optional slot is its minimum.
-            || (mode.has_optional_targets() && mode.variable_target_count().is_none())
+            || (mode.targets.iter()).any(|target| {
+                target
+                    .number
+                    .fixed()
+                    .is_some_and(|(least, most)| least < most)
+            })
     }) {
         return Err(unsupported_modal("mode_program_shape"));
     }

@@ -11,7 +11,7 @@ use mtg_contracts::{
 use super::super::super::{Binding, Task};
 use super::super::Taken;
 use crate::engine::{
-    ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, Zone, faces::EnteringFace,
+    ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse, Zone, faces::EnteringFace,
 };
 
 impl RulesTxn {
@@ -215,7 +215,7 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
     };
     Ok(match what {
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } => return graveyard_target(*slot as usize),
         // CR 113.6m, 400.7: an ability that functions from its card's
         // graveyard moves that card only while it is the same object there.
@@ -286,21 +286,18 @@ pub(super) fn stack_spell_target<'a>(
     what: &SetExpr,
 ) -> Result<Option<&'a StackInstance>, String> {
     let SetExpr::One {
-        object: Ref::Target { slot },
+        object: Ref::Target { slot, member },
     } = what
     else {
         return Ok(None);
     };
-    let slot = *slot as usize;
+    let at = TargetUse::of(slot, member);
     let invocation = txn.entry(frame.stack_id)?;
-    let Some(target) = txn.bound_stack_target(invocation, slot) else {
+    let Some(target) = invocation.targets.stack(at).filter(|_| frame.legal(at)) else {
         return Ok(None);
     };
-    if frame.legal_targets.get(slot) != Some(&true) {
-        return Ok(None);
-    }
     Ok(txn.state.rules.stack.iter().find(|entry| {
-        entry.id == *target
+        entry.id == target
             && entry.kind.is_spell()
             && entry
                 .source

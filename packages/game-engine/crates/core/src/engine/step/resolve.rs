@@ -82,11 +82,15 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
         } else {
             Zone::Graveyard { owner }
         };
-        let host = || match stack.player_targets.first() {
-            Some(&player) => Ok(AttachmentHost::Player { player }),
-            None => (stack.targets.first().copied())
-                .map(AttachmentHost::Object)
-                .ok_or("missing Aura target"),
+        let host = || match stack
+            .targets
+            .iter()
+            .next()
+            .and_then(|pick| pick.target.entity())
+        {
+            Some(TargetEntity::Player { player }) => Ok(AttachmentHost::Player { player }),
+            Some(TargetEntity::Object { object }) => Ok(AttachmentHost::Object(object)),
+            None => Err("missing Aura target"),
         };
         let printed = &txn.copiable_definition(source)?.characteristics;
         let host = if destination != Zone::Battlefield {

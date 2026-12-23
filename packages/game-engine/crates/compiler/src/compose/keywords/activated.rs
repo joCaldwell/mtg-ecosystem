@@ -88,7 +88,10 @@ pub(super) fn equip_ability(
         source_block: block,
         node: kir::Node::Do(kir::Verb::Attach {
             what: kir::Ref::Source,
-            to: kir::Ref::Target { slot: 0 },
+            to: kir::Ref::Target {
+                slot: 0,
+                member: None,
+            },
         }),
     });
     ActivatedAbility {
@@ -445,7 +448,10 @@ fn counters_on_target(timing: SpellTiming, amount: Amount, block: u32) -> SpellP
     let mut program = SpellProgram::instructions(timing).with_instructions([Instruction::act(
         Verb::put_counters(
             SetExpr::One {
-                object: Ref::Target { slot: 0 },
+                object: Ref::Target {
+                    slot: 0,
+                    member: None,
+                },
             },
             kir::CounterKind::PlusOnePlusOne,
             amount,

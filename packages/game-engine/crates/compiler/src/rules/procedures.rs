@@ -81,7 +81,7 @@ pub(crate) mod controller_library {
             Verb::damage(
                 Ref::Source,
                 kir::DamageTo::Ref {
-                    who: Ref::Target { slot },
+                    who: Ref::Target { slot, member: None },
                 },
                 kir::Amount::Fixed {
                     value: fixed_positive_amount(amount)?,

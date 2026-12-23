@@ -368,9 +368,7 @@ fn copied_original(
         Ref::EventObject { role } => {
             (entry.kind.event_binding()?).captured_object_at_match(*role)?
         }
-        Ref::Target { slot } => (frame.legal_targets.get(*slot as usize) == Some(&true))
-            .then(|| txn.bound_object_target(entry, *slot as usize).copied())
-            .flatten(),
+        Ref::Target { slot, member } => frame.legal_object(entry, TargetUse::of(slot, member)),
         Ref::Past {
             role: StepRole::Objects,
             ..
@@ -435,12 +433,12 @@ fn evaluated_object(
                 .ok_or("missing paid cost result")?
                 .object
         }
-        Ref::Target { slot } => {
-            if frame.legal_targets.get(*slot as usize) != Some(&true) {
+        Ref::Target { slot, member } => {
+            if !frame.legal(TargetUse::of(slot, member)) {
                 return Ok(Resolved::Absent(AbsentReason::IllegalTarget));
             }
-            match txn.bound_object_target(entry, *slot as usize) {
-                Some(id) => *id,
+            match entry.targets.object(TargetUse::of(slot, member)) {
+                Some(id) => id,
                 None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
             }
         }

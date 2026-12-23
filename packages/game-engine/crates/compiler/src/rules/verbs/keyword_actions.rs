@@ -23,9 +23,7 @@ pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
     let on = if count == 1 {
         SetExpr::target(0)
     } else {
-        SetExpr::Targets {
-            slots: (0..count).collect(),
-        }
+        SetExpr::group(0)
     };
     Ok(cx.act(Verb::put_counters(
         on,
@@ -396,6 +394,7 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
         // CR 701.14a: an announced fighter must be a creature.
         ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
             slot: printed_target(cx, object, TargetRequirement::Creature)?,
+            member: None,
         }),
         // CR 701.14b: a fighter that is not a creature on the battlefield at
         // resolution deals and is dealt no damage; the runtime checks both.

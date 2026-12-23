@@ -7,20 +7,6 @@ use mtg_contracts::kir::{Node, Ref, Verb};
 
 impl RulesTxn {
     #[inline]
-    pub(super) fn bind_stack_targets(&mut self, cast: Casting) -> Result<(), String> {
-        bind_stack_targets(self, cast)
-    }
-
-    #[inline]
-    pub(super) fn store_stack_targets(
-        &mut self,
-        invocation: StackId,
-        targets: Vec<StackId>,
-    ) -> Result<(), String> {
-        store_stack_targets(self, invocation, targets)
-    }
-
-    #[inline]
     pub(super) fn execute_counter(
         &mut self,
         frame: Resolving,
@@ -51,47 +37,6 @@ impl RulesTxn {
     }
 }
 
-fn bind_stack_targets(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    let input = txn
-        .rules_mut()
-        .pending
-        .take()
-        .ok_or("missing stack targets")?;
-    txn.store_stack_targets(txn.top()?.id, input.stack_targets()?)?;
-    if cast.origin.is_spell() {
-        txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
-    } else {
-        txn.continue_activation_after_targets(cast)?;
-    }
-    Ok(())
-}
-fn store_stack_targets(
-    txn: &mut RulesTxn,
-    invocation: StackId,
-    targets: Vec<StackId>,
-) -> Result<(), String> {
-    let announced = if targets.is_empty() {
-        vec![]
-    } else {
-        (0..4)
-            .map(|viewer| {
-                targets
-                    .iter()
-                    .map(|&target| txn.stack_handle_id(PlayerId(viewer), target).cloned())
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let top = txn
-        .rules_mut()
-        .stack
-        .last_mut()
-        .filter(|entry| entry.id == invocation)
-        .ok_or("missing stack-targeting invocation")?;
-    top.stack_targets = targets;
-    top.announced_stack_targets = announced;
-    Ok(())
-}
 fn execute_counter(
     txn: &mut RulesTxn,
     frame: Resolving,
@@ -196,10 +141,8 @@ fn validate_counter_outcome(
             let entry = txn.entry(frame.stack_id)?;
             let bound = |operand: &mtg_contracts::kir::Ref| match operand {
                 mtg_contracts::kir::Ref::Source => entry.source,
-                mtg_contracts::kir::Ref::Target { slot }
-                    if frame.legal_targets.get(*slot as usize) == Some(&true) =>
-                {
-                    txn.bound_object_target(entry, *slot as usize).copied()
+                mtg_contracts::kir::Ref::Target { slot, member } => {
+                    frame.legal_object(entry, TargetUse::of(slot, member))
                 }
                 // CR 603.7c: the incarnation the trigger event named.
                 mtg_contracts::kir::Ref::EventObject { role } => entry

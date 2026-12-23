@@ -158,10 +158,8 @@ pub(super) fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<S
     if let Some(what) = referent::target_group(cx, what)? {
         return Ok(what);
     }
-    if let Some(count) = cx.bind_optional_target_group(what)? {
-        return Ok(SetExpr::Targets {
-            slots: (0..count).collect(),
-        });
+    if let Some(group) = cx.bind_optional_target_group(what)? {
+        return Ok(group);
     }
     match referent::pronoun(cx, what)? {
         Some(set) => Ok(set),

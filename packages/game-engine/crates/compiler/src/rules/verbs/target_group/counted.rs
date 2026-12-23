@@ -1,12 +1,12 @@
-//! Fixed and divided counted target-group lowering, counter placement, and simultaneous batching.
+//! Fixed and divided target groups, and acting on a whole group.
 
 use super::super::{Failure, StepCx, lower_step, operand, reads_only};
 use super::variable::variable_batch;
-use super::{MAX_GROUP, divided_total, members};
+use super::{MAX_GROUP, divided_total, one_member};
 use crate::ast;
 use mtg_contracts::{
-    Instruction, TargetDomain,
-    kir::{self, Context, Destination, PlayerExpr, SetExpr, Verb},
+    Instruction, TargetDomain, TargetNumber,
+    kir::{self, Context, Destination, PlayerExpr, SetExpr, TargetRoute, TargetUse, Verb},
 };
 
 /// Lower one step whose operand is a counted occurrence, or `None` when it
@@ -25,87 +25,48 @@ pub(in super::super) fn lower(
         }
         divided => divided.flatten(),
     };
-    let Some((group, steps)) = members(step) else {
+    let Some((group, member)) = one_member(step) else {
         return variable_batch(cx, step);
     };
-    // CR 608.2f, 603.2c: counters put on each of several targets are one
-    // simultaneous placement event over the group's legal members.
-    let counters = matches!(step, ast::Effect::PutCounters(_));
     if group.count > MAX_GROUP {
         return Err(operand(
             "target",
             format!("{}:{}", group.code(), group.count),
         ));
     }
-    let identities: Vec<String> = (0..group.count).map(|i| group.identity(i)).collect();
-    let rebound = cx
-        .program
-        .targets
-        .iter()
-        .map(|t| &t.selection_id)
-        .eq(identities.iter());
-    if !(cx.program.targets.is_empty()
-        || rebound && cx.program.minimum_target_count() as u32 == group.required)
-    {
-        return Err(operand(
-            "target",
-            format!("{}:shared_announcement", group.code()),
-        ));
-    }
-    for target in &mut cx.program.targets {
-        target.announcement.optional = false;
-    }
-    // CR 701.35a: a detained member is two leaves, each on its own slot.
-    // The leaves are emitted in runs of one per member (every combat half,
-    // then every ban), so each run is one order-free action over the group.
-    let mut runs: Vec<Vec<Instruction>> = vec![];
-    for (index, member) in steps.iter().enumerate() {
-        let instructions = match &**member {
-            ast::Effect::Detain(detain) => {
-                reads_only(member, &["what"])?;
-                super::super::combat::detain(cx, &detain.what)?
-            }
-            _ => vec![lower_step(cx, member)?],
-        };
-        if index == 0 {
-            runs.resize_with(instructions.len(), Vec::new);
-        } else if instructions.len() != runs.len() {
-            return Err(operand("target", format!("{}:leaf", group.code())));
+    let number = TargetNumber::between(group.required, group.count);
+    let shared = || operand("target", format!("{}:shared_announcement", group.code()));
+    match cx.program.targets.as_mut_slice() {
+        [] => {}
+        [target] if target.selection_id == group.selection && target.number == number => {
+            target.number = TargetNumber::default();
         }
-        // Each member reads exactly its own slot as independent leaves.
-        for (run, instruction) in runs.iter_mut().zip(instructions) {
-            let Instruction::Kernel { node, .. } = &instruction;
-            if node.group_leaf_slot() != Some(index as u32)
-                || cx.program.targets.len() <= index
-                || cx.program.targets[index].selection_id != identities[index]
-            {
-                return Err(operand("target", format!("{}:leaf", group.code())));
-            }
-            run.push(instruction);
-        }
+        _ => return Err(shared()),
     }
-    if cx.program.targets.len() != group.count as usize || cx.program.target_group().is_none() {
+    // CR 701.35a: a detained permanent is under two effects.
+    let leaves = match &*member {
+        ast::Effect::Detain(detain) => {
+            reads_only(&member, &["what"])?;
+            super::super::combat::detain(cx, &detain.what)?
+        }
+        _ => vec![lower_step(cx, &member)?],
+    };
+    let [target] = cx.program.targets.as_mut_slice() else {
+        return Err(operand("target", format!("{}:shape", group.code())));
+    };
+    if target.selection_id != group.selection {
         return Err(operand("target", format!("{}:shape", group.code())));
     }
-    for (index, target) in cx.program.targets.iter_mut().enumerate() {
-        target.announcement.optional = index as u32 >= group.required;
-    }
-    if counters {
-        let out: Vec<Instruction> = runs.into_iter().flatten().collect();
-        return Ok(Some(vec![placement(cx, &out)?]));
-    }
-    if let (Some(total), ast::Effect::DistributeCounters(_)) = (divided, step) {
-        let out: Vec<Instruction> = runs.into_iter().flatten().collect();
-        let verb = divide_counters(&out)?;
+    target.number = number;
+    if let Some(total) = divided {
+        let verb = divide(cx, &leaves).ok_or_else(|| operand("target", "divided:shape"))?;
         if cx.program.division.is_some() {
             return Err(operand("target", "divided:shared"));
         }
+        // The division is announced for object and any-target groups only.
         if !matches!(
-            cx.program
-                .targets
-                .last()
-                .and_then(mtg_contracts::TargetSpec::route),
-            Some(kir::TargetRoute::Entity | kir::TargetRoute::Object)
+            cx.program.targets[0].route(),
+            Some(TargetRoute::Entity | TargetRoute::Object)
         ) {
             return Err(operand("target", "divided:route"));
         }
@@ -114,33 +75,16 @@ pub(in super::super) fn lower(
         });
         return Ok(Some(vec![cx.act(verb)]));
     }
-    // CR 608.2f: each run is one action over the group when it batches.
-    let batched: Option<Vec<Instruction>> = runs.iter().map(|run| batch(cx, run)).collect();
+    // CR 608.2f: each leaf is one action over the group when it batches.
+    let batched: Option<Vec<Instruction>> = leaves.iter().map(|leaf| batch(cx, leaf)).collect();
+    // CR 608.2f, 603.2c: counters put on several targets are one placement.
+    if matches!(step, ast::Effect::PutCounters(_)) && batched.is_none() {
+        return Err(operand("target", "group:counters:leaf"));
+    }
     // Damage dealt to the members apart would be one event per member
     // (CR 120.3).
     if matches!(step, ast::Effect::Damage(_)) && batched.is_none() && cx.context != Context::Spell {
         return Err(operand("target", format!("{}:damage_source", group.code())));
-    }
-    if let Some(total) = divided {
-        let verb = divide(batched.as_deref(), group.count)
-            .ok_or_else(|| operand("target", "divided:shape"))?;
-        if cx.program.division.is_some() {
-            return Err(operand("target", "divided:shared"));
-        }
-        // The division is announced for object and any-target slots only.
-        if !matches!(
-            cx.program
-                .targets
-                .last()
-                .and_then(mtg_contracts::TargetSpec::route),
-            Some(kir::TargetRoute::Entity | kir::TargetRoute::Object)
-        ) {
-            return Err(operand("target", "divided:route"));
-        }
-        cx.program.division = Some(kir::Division {
-            total: kir::Amount::fixed(i64::from(total)),
-        });
-        return Ok(Some(vec![cx.act(verb)]));
     }
     if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some())
         || matches!(step, ast::Effect::ExchangeControl(action) if action.optional.is_some())
@@ -159,102 +103,53 @@ pub(in super::super) fn lower(
             source_block,
         }]));
     }
-    Ok(Some(
-        batched.unwrap_or_else(|| runs.into_iter().flatten().collect()),
-    ))
-}
-
-/// CR 601.2d, 608.2b: the group's one damage event with member `k` dealt
-/// the share announced for slot `k`.
-fn divide(batched: Option<&[Instruction]>, count: u32) -> Option<Verb> {
-    let [instruction] = batched? else {
-        return None;
-    };
-    let Verb::Damage { source, hits } = instruction.verb()? else {
-        return None;
-    };
-    let verb = Verb::Damage {
-        source: *source,
-        hits: (0..count)
-            .zip(hits)
-            .map(|(slot, hit)| kir::DamageHit {
-                to: hit.to.clone(),
-                amount: kir::Amount::Var {
-                    of: kir::Ref::DividedShare { slot },
-                },
+    // The leaves are said of every pick in turn, each effect over the group.
+    let apart = |leaf: &Instruction| {
+        let Instruction::Kernel { node, source_block } = leaf;
+        let source_block = *source_block;
+        let of = |member| node.of_member(0, member);
+        (0..group.count)
+            .map(move |member| Instruction::Kernel {
+                node: of(member),
+                source_block,
             })
-            .collect(),
+            .collect::<Vec<_>>()
     };
-    verb.batches_targets(count as usize).then_some(verb)
+    Ok(Some(batched.unwrap_or_else(|| {
+        leaves.iter().flat_map(apart).collect()
+    })))
 }
 
-/// CR 601.2d, 608.2f: one placement event; slot `k`'s target gets the share
-/// announced for slot `k`.
-fn divide_counters(members: &[Instruction]) -> Result<Verb, Failure> {
-    let mut parts = vec![];
-    for (index, instruction) in members.iter().enumerate() {
-        let Some(part) = instruction.verb().and_then(Verb::sole_counter_part) else {
-            return Err(operand("target", "divided:counters:leaf"));
-        };
-        if part.on != SetExpr::target(index as u32) || part.amount != kir::Amount::fixed(1) {
-            return Err(operand("target", "divided:counters:leaf"));
-        }
-        parts.push(kir::CounterPart {
-            on: part.on.clone(),
-            counter: part.counter.clone(),
-            amount: kir::Amount::Var {
-                of: kir::Ref::DividedShare { slot: index as u32 },
-            },
-        });
+/// CR 601.2d, 608.2b, 608.2f: the one damage event or counter placement over
+/// the group, each legal pick given the share announced for it.
+fn divide(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Verb> {
+    let [leaf] = leaves else {
+        return None;
+    };
+    let mut whole = batch(cx, leaf)?.verb()?.clone();
+    let share = kir::Amount::Var {
+        of: kir::Ref::DividedShare { slot: 0 },
+    };
+    match &mut whole {
+        Verb::Damage { hits, .. } => match hits.as_mut_slice() {
+            [hit] => hit.amount = share,
+            _ => return None,
+        },
+        Verb::PutCounters { parts } => match parts.as_mut_slice() {
+            [part] if part.amount == kir::Amount::fixed(1) => part.amount = share,
+            _ => return None,
+        },
+        _ => return None,
     }
-    Ok(Verb::PutCounters { parts })
-}
-
-/// CR 608.2b, 608.2f: the per-member placements of one counted occurrence,
-/// identical but for their slot, become one placement on every legal member.
-fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Failure> {
-    let mut shape = None;
-    for (index, instruction) in members.iter().enumerate() {
-        let Some(kir::CounterPart {
-            on,
-            counter,
-            amount,
-        }) = instruction.verb().and_then(Verb::sole_counter_part)
-        else {
-            return Err(operand("target", "group:counters:leaf"));
-        };
-        if *on != SetExpr::target(index as u32)
-            || shape.is_some_and(|(c, a)| (c, a) != (counter, amount))
-        {
-            return Err(operand("target", "group:counters:leaf"));
-        }
-        shape = Some((counter, amount));
-    }
-    let (counter, amount) = shape.ok_or_else(|| operand("target", "group:counters:leaf"))?;
-    Ok(Instruction::Kernel {
-        node: kir::Node::Do(Verb::put_counters(
-            SetExpr::Targets {
-                slots: (0..members.len() as u32).collect(),
-            },
-            counter.clone(),
-            amount.clone(),
-        )),
-        source_block: cx.source_block,
-    })
+    Some(whole)
 }
 
 /// CR 608.2f, 603.2c, 120.3, 613.7b: one instruction over several targets
 /// affects every legal member at once, as one event or one effect with one
-/// timestamp. Each leaf with its member erased must be the same action, and
-/// the result must act on the whole group (`Verb::batches_targets`); a leaf
-/// reading its own member stays a leaf.
-pub(super) fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
-    let graveyard = matches!(
-        cx.program.targets[0].domain,
-        TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCard
-            | TargetDomain::OwnGraveyardCreatureCard
-    );
+/// timestamp. The result must act on the whole group
+/// (`Verb::batches_targets`); a leaf reading its own pick stays a leaf.
+pub(super) fn batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
+    let graveyard = cx.program.targets[0].domain.is_graveyard();
     let any_target = cx.program.targets[0].domain == TargetDomain::AnyDamageTarget;
     if !graveyard
         && !any_target
@@ -265,11 +160,20 @@ pub(super) fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instructi
     {
         return None;
     }
-    let count = leaves.len();
-    let what = || SetExpr::Targets {
-        slots: (0..count as u32).collect(),
+    // A read this action leaves as `own` is of one pick, not of the group.
+    let own = TargetUse {
+        slot: 0,
+        member: Some(0),
     };
-    let effect = |leaf: &Instruction| match leaf.verb()? {
+    let leaf = {
+        let Instruction::Kernel { node, source_block } = leaf;
+        Instruction::Kernel {
+            node: node.of_member(0, 0),
+            source_block: *source_block,
+        }
+    };
+    let what = || SetExpr::group(0);
+    let whole = match leaf.verb()? {
         verb if any_target && !matches!(verb, Verb::Damage { .. }) => None,
         Verb::Move {
             to: to @ Destination::Battlefield { .. },
@@ -314,18 +218,19 @@ pub(super) fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instructi
             what: what(),
             regeneration_forbidden: false,
         }),
+        verb if let Some(part) = verb.sole_counter_part() => Some(Verb::put_counters(
+            what(),
+            part.counter.clone(),
+            part.amount.clone(),
+        )),
         // CR 120.3: one damage event dealing the amount to each member.
         Verb::Damage { source, hits } => match hits.as_slice() {
             [kir::DamageHit { amount, .. }] => Some(Verb::Damage {
                 source: *source,
-                hits: (0..count as u32)
-                    .map(|slot| kir::DamageHit {
-                        to: vec![kir::DamageTo::Ref {
-                            who: kir::Ref::Target { slot },
-                        }],
-                        amount: amount.clone(),
-                    })
-                    .collect(),
+                hits: vec![kir::DamageHit {
+                    to: vec![kir::DamageTo::Objects { set: what() }],
+                    amount: amount.clone(),
+                }],
             }),
             _ => None,
         },
@@ -350,12 +255,7 @@ pub(super) fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instructi
             until: until.clone(),
         }),
         _ => None,
-    };
-    let first = effect(leaves.first()?)?;
-    (first.batches_targets(count)
-        && leaves
-            .iter()
-            .skip(1)
-            .all(|leaf| effect(leaf).as_ref() == Some(&first)))
-    .then(|| cx.act(first))
+    }?;
+    let read = kir::target_uses(&kir::Node::Do(whole.clone()));
+    (whole.batches_targets() && !read.contains(&own)).then(|| cx.act(whole))
 }

@@ -345,6 +345,13 @@ pub struct TargetUse {
 }
 
 impl TargetUse {
+    /// The use a matched [`Ref::Target`] names.
+    pub fn of(slot: &u32, member: &Option<u32>) -> Self {
+        Self {
+            slot: *slot,
+            member: *member,
+        }
+    }
     pub fn reference(self) -> Ref {
         Ref::Target {
             slot: self.slot,

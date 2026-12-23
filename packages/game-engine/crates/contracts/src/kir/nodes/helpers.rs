@@ -1,9 +1,8 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
-    ActivationProhibition, Amount, Atom, Cmp, CombatScope, CounterKind, CounterPart, DamageHit,
-    DamageTo, Destination, Domain, Edges, InstallableRule, Past, PlayerExpr, Pred, Ref, SetExpr,
-    StepRole, TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
-    TargetUse, target_slots, target_uses,
+    Amount, Atom, Cmp, CounterKind, CounterPart, Destination, Domain, Edges, Past, PlayerExpr,
+    Pred, Ref, SetExpr, StepRole, TargetUse, TokenPart, Verb, ZoneExpr, distributes_object_actions,
+    distributes_player_actions, target_slots, target_uses,
 };
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 
@@ -497,6 +496,33 @@ impl Node {
         } if minimum == maximum
             && minimum.as_fixed() == Some(&Quantity::from(1))
             && matches!(body.unnamed(), Self::Do(Verb::InstallReplacement { .. })))
+    }
+
+    /// This action on one target, said of pick `member` of the target's group.
+    pub fn of_member(&self, target: u32, member: u32) -> Self {
+        fn name(value: &mut serde_json::Value, target: u32, member: u32) {
+            match value {
+                serde_json::Value::Object(fields) => {
+                    let named = fields.get("ref").is_some_and(|name| name == "target")
+                        && fields.get("slot").is_some_and(|slot| *slot == target);
+                    if named {
+                        fields.insert("member".into(), member.into());
+                    }
+                    fields
+                        .values_mut()
+                        .for_each(|value| name(value, target, member));
+                }
+                serde_json::Value::Array(items) => {
+                    items
+                        .iter_mut()
+                        .for_each(|value| name(value, target, member));
+                }
+                _ => {}
+            }
+        }
+        let mut value = serde_json::to_value(self).expect("a node serializes");
+        name(&mut value, target, member);
+        serde_json::from_value(value).expect("a node with a member parses")
     }
 
     /// CR 115.3, 608.2b: the node acts once on every pick of the target

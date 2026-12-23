@@ -418,8 +418,8 @@ fn shuffle_part(
             if into(Owner::Your) && crate::operands::target_zone(&target.filter).is_some() =>
         {
             let slot = graveyard_target(cx, what, true)?;
-            if cx.program.targets[slot as usize].announcement.optional {
-                SetExpr::Targets { slots: vec![slot] }
+            if cx.program.targets[slot as usize].number.is_optional() {
+                SetExpr::group(slot)
             } else {
                 SetExpr::target(slot)
             }
@@ -432,14 +432,14 @@ fn shuffle_part(
                     printed_target(cx, target, TargetRequirement::Permanent)?
                 }
                 pronoun @ ast::ObjectRef::It(_) => {
-                    let Ref::Target { slot } = referent::permanent(cx, pronoun)? else {
+                    let Ref::Target { slot, .. } = referent::permanent(cx, pronoun)? else {
                         return Err(reject());
                     };
                     slot
                 }
                 _ => return Err(reject()),
             };
-            if cx.program.has_optional_targets() {
+            if (cx.program.targets.iter()).any(|target| target.number.is_optional()) {
                 return Err(reject());
             }
             SetExpr::target(slot)

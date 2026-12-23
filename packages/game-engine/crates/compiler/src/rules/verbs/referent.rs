@@ -15,7 +15,7 @@ use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
 /// CR 115.1d, 608.2c: the announced target group a plural pronoun ("them",
-/// "each of them") names, as the set of its members' slots; each member is
+/// "each of them") names, as the set of its picks; each pick is
 /// acted on while it is still a legal target (CR 608.2b). `None` when the
 /// account's referent is not this program's target group.
 pub(super) fn target_group(
@@ -28,43 +28,29 @@ pub(super) fn target_group(
     let Some(resolved) = references::object(object) else {
         return Ok(None);
     };
-    let (selection, count) = match referent(&resolved) {
-        Ok(ResolvedRef::Target(target)) if cx.floor.targets == 0 => (
-            references::selection_of(target.slot),
-            cx.program.target_group(),
-        ),
-        Ok(ResolvedRef::SpellTarget(target)) if target.plural => {
-            let count = match cx.program.variable_target_count() {
-                Some(kir::VariableTargetCount::X | kir::VariableTargetCount::Computed { .. }) => {
-                    Some(1)
-                }
-                _ => cx.program.target_group(),
-            };
-            (Some(target.selection.clone()), count)
+    let selection = match referent(&resolved) {
+        Ok(ResolvedRef::Target(target)) if cx.floor.targets == 0 => {
+            references::selection_of(target.slot)
         }
+        Ok(ResolvedRef::SpellTarget(target)) if target.plural => Some(target.selection.clone()),
         _ => return Ok(None),
     };
-    let (Some(selection), Some(count)) = (selection, count) else {
+    let (Some(selection), [target]) = (selection, cx.program.targets.as_slice()) else {
         return Ok(None);
     };
-    if cx
-        .program
-        .targets
-        .first()
-        .is_none_or(|t| t.selection_id != selection)
-    {
+    if !target.number.is_several() || target.number.each.is_some() {
+        return Ok(None);
+    }
+    if target.selection_id != selection {
         return Err(operand("object", "target:unbound"));
     }
-    let slots: Vec<u32> = (0..count as u32).collect();
-    for &slot in &slots {
-        if !battlefield(&cx.program.targets[slot as usize].domain) {
-            return Err(operand("object", "pronoun:nonpermanent_target"));
-        }
-        if moved(cx, Ref::Target { slot }) {
-            return Err(operand("object", "pronoun:moved_target"));
-        }
+    if !battlefield(&target.domain) {
+        return Err(operand("object", "pronoun:nonpermanent_target"));
     }
-    Ok(Some(SetExpr::Targets { slots }))
+    if moved(cx, Ref::target(0)) {
+        return Err(operand("object", "pronoun:moved_target"));
+    }
+    Ok(Some(SetExpr::group(0)))
 }
 
 /// CR 603.2c, 608.2c: the members of the grouped event named by the account.
@@ -291,7 +277,7 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
     {
         return Err(operand("object", "pronoun:departed_event"));
     }
-    if let Ref::Target { slot } = resolved
+    if let Ref::Target { slot, .. } = resolved
         && !cx
             .program
             .targets
@@ -341,7 +327,7 @@ pub(super) fn own_graveyard_card(
     if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         return Ok(None);
     }
-    let Ok(Ref::Target { slot }) = convert(cx, object, true) else {
+    let Ok(Ref::Target { slot, .. }) = convert(cx, object, true) else {
         return Ok(None);
     };
     match cx
@@ -356,7 +342,7 @@ pub(super) fn own_graveyard_card(
         }
         _ => return Err(operand("object", "pronoun:noncard_entry")),
     }
-    if moved(cx, Ref::Target { slot }) {
+    if moved(cx, Ref::Target { slot, member: None }) {
         return Err(operand("object", "pronoun:moved_target"));
     }
     Ok(Some(slot))
@@ -405,10 +391,8 @@ pub(super) fn acted_on(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Set
     if let Some(group) = target_group(cx, what)? {
         return Ok(group);
     }
-    if let Some(count) = cx.bind_optional_target_group(what)? {
-        return Ok(SetExpr::Targets {
-            slots: (0..count).collect(),
-        });
+    if let Some(group) = cx.bind_optional_target_group(what)? {
+        return Ok(group);
     }
     match pronoun(cx, what)? {
         Some(pronoun) => Ok(pronoun),
@@ -524,7 +508,12 @@ fn taken_target(cx: &StepCx<'_>, slot: i64) -> Option<(u32, bool)> {
         return None;
     }
     let (slot, permanent) = cx.vars.takes.target(&selection)?;
-    Some((cx.vars.takes.take(Source::Target(slot)), permanent))
+    Some((
+        cx.vars
+            .takes
+            .take(Source::Target(kir::TargetUse { slot, member: None })),
+        permanent,
+    ))
 }
 
 /// CR 603.7c, 608.2h: the facts of what the creator's event or target was:
@@ -626,7 +615,7 @@ pub(super) fn successor(
 /// information, so it is not a damage source here.
 pub(super) fn damage_source(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match convert(cx, object, false)? {
-        resolved @ Ref::Target { slot } => {
+        resolved @ Ref::Target { slot, .. } => {
             if !cx
                 .program
                 .targets
@@ -812,9 +801,11 @@ fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
         ResolvedRef::Source(_) => Ref::Source,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
+            member: None,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
+            member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
@@ -855,9 +846,11 @@ fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result
         ResolvedRef::Source(_) => Ref::Source,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
+            member: None,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
+            member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
@@ -902,9 +895,11 @@ pub(super) fn other_antecedent(
         ResolvedRef::Source(_) => return Ok(None),
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
+            member: None,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
+            member: None,
         },
         ResolvedRef::EventObject(event) => Ref::EventObject {
             role: accounted_event_object(cx, event)?,

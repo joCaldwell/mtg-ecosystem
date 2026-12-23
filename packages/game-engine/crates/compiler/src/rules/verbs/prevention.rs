@@ -132,7 +132,7 @@ pub(super) fn redirect(
             kir::Ref::controller(cx.context)
         }
         ast::AmountCounterCountOn::ObjectRef(what) => match any_target(cx, what)? {
-            Some(slot) => kir::Ref::Target { slot },
+            Some(slot) => kir::Ref::Target { slot, member: None },
             None => object(cx, what, &reject)?,
         },
         _ => return Err(reject("destination")),
@@ -242,6 +242,7 @@ fn source(
             return match &**what {
                 ast::ObjectRef::Target(_) => Ok(Scope::one(kir::Ref::Target {
                     slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
+                    member: None,
                 })),
                 what => objects(cx, what, reject),
             };

@@ -571,8 +571,7 @@ fn alternative(
                         .zip(option.program())
                         .is_some_and(|(base, changed)| {
                             (option.keyword == Some(Cleave)
-                                || !base.targets.is_empty()
-                                    && changed.targets.is_empty())
+                                || !base.targets.is_empty() && changed.targets.is_empty())
                                 && changed.timing == base.timing
                                 && changed.resolution == base.resolution
                         })

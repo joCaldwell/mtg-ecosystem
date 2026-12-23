@@ -1,18 +1,13 @@
 //! Counted target occurrences: "two target creatures", "up to three target
 //! cards from your graveyard" (CR 115.1d, 115.3, 601.2c, 608.2b).
 //!
-//! One printed occurrence announces `count` distinct objects, or at least
-//! `required` of them ("up to two": none; "one or two": one). It lowers to
-//! `count` slots with one domain and filter, the required ones first; slot `k`
-//! is the archive selection identity with `/k` appended for `k > 0`, the
-//! shape `SpellProgram::target_group` recognizes. A variable occurrence
-//! keeps one slot and records its cardinality on the program. A simultaneous
-//! action uses the set of legal members. Order-free effects instead get one
-//! independent leaf per slot, after proving each leaf acts only on its member.
+//! One printed occurrence announces one target group: its number of distinct
+//! picks, and one domain and filter. A simultaneous action uses the set of
+//! legal picks. A step reading its own pick instead gets one leaf per pick.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! Child modules:
-//! - `counted`: fixed and divided counted-group lowering, counter placement, and batching.
+//! - `counted`: fixed and divided groups, and acting on a whole group.
 //! - `variable`: variable-count ("X", "any number", paid-count) and per-player occurrences.
 
 mod counted;
@@ -33,13 +28,6 @@ struct Group {
 }
 
 impl Group {
-    fn identity(&self, index: u32) -> String {
-        if index == 0 {
-            self.selection.clone()
-        } else {
-            format!("{}/{index}", self.selection)
-        }
-    }
     fn code(&self) -> &'static str {
         match self.required {
             0 => "up_to",
@@ -311,23 +299,20 @@ pub(super) fn announce_chosen(
     crate::references::copied_sentences(std::slice::from_ref(sentence), vec![copy])
 }
 
-/// Rewrite the operand as the occurrence's `index`th single target.
-fn member(field: &mut ast::ObjectRef, group: &Group, index: u32) -> Result<(), Failure> {
+/// Rewrite the operand as the occurrence's one-target form.
+fn single(field: &mut ast::ObjectRef) {
     let one = || Box::new(ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 })));
     match field {
         ast::ObjectRef::Target(target) => {
             target.up_to = None;
             target.count = one();
-            target.selection_id = Some(group.identity(index));
         }
         ast::ObjectRef::AnyTarget(target) => {
             target.up_to = None;
             target.count = None;
-            target.selection_id = Some(group.identity(index));
         }
-        _ => return Err(operand("target", group.code())),
+        _ => {}
     }
-    Ok(())
 }
 
 /// CR 115.4, 601.2d: a member of a damage group is dealt damage as its
@@ -354,28 +339,22 @@ fn single_recipient(step: &mut ast::Effect) {
     };
 }
 
-/// The occurrence a step's operand announces, with the step rewritten once
-/// per announced object. `None` leaves the step to its own lowerer.
-fn members(step: &ast::Effect) -> Option<(Group, Vec<crate::references::Copied<ast::Effect>>)> {
-    let mut probe = step.clone();
-    let group = group(&*field(&mut probe)?, divided_total(step).flatten())?;
+/// The occurrence a step's operand announces, with the step rewritten for one
+/// of its targets. `None` leaves the step to its own lowerer.
+fn one_member(step: &ast::Effect) -> Option<(Group, crate::references::Copied<ast::Effect>)> {
+    let mut copy = step.clone();
+    let group = group(&*field(&mut copy)?, divided_total(step).flatten())?;
     if group.required == 0 && matches!(step, ast::Effect::Variant105(_)) {
         return None;
     }
-    let steps = (0..group.count)
-        .map(|index| {
-            let mut copy = step.clone();
-            // CR 608.2d: the choice belongs to the whole instruction.
-            match &mut copy {
-                ast::Effect::Destroy(action) => action.optional = None,
-                ast::Effect::ExchangeControl(action) => action.optional = None,
-                _ => {}
-            }
-            member(field(&mut copy)?, &group, index).ok()?;
-            single_recipient(&mut copy);
-            distributed_member(&mut copy);
-            Some(crate::references::copied(step, copy))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some((group, steps))
+    // CR 608.2d: the choice belongs to the whole instruction.
+    match &mut copy {
+        ast::Effect::Destroy(action) => action.optional = None,
+        ast::Effect::ExchangeControl(action) => action.optional = None,
+        _ => {}
+    }
+    single(field(&mut copy)?);
+    single_recipient(&mut copy);
+    distributed_member(&mut copy);
+    Some((group, crate::references::copied(step, copy)))
 }

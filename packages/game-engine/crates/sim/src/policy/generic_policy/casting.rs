@@ -196,8 +196,7 @@ impl Strategy<'_> {
         // target" (CR 115.4), and a "mana value X or less"
         // card needs X of at least its printed mana value (exactly it for
         // "mana value X").
-        let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
-        let wanted = p.targets.first().filter(|_| counted).map(|t| {
+        let wanted = p.targets.first().filter(|t| t.number.is_x()).map(|t| {
             let opponents = if t.domain == TargetDomain::AnyDamageTarget {
                 v.players.iter().filter(|r| r.player != v.viewer).count()
             } else {
@@ -279,7 +278,7 @@ impl Strategy<'_> {
                             .is_none_or(|player| n >= player.library_count as usize)
                     {
                         Quantity::zero()
-                    } else if counted || p.instructions.iter().any(announced_x) {
+                    } else if wanted.is_some() || p.instructions.iter().any(announced_x) {
                         x.clone()
                     } else {
                         Quantity::zero()

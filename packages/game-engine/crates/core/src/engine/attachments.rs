@@ -140,37 +140,6 @@ impl RulesTxn {
         player_targetable_by(self, player, controller)
     }
 
-    /// CR 115.1: the live players a spell or ability `controller` controls
-    /// may target, in turn order.
-    #[inline]
-    pub(crate) fn targetable_players(&self, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
-        targetable_players(self, controller)
-    }
-
-    /// CR 115.1, 601.2c: each target slot is legal by its own domain, so
-    /// "target player or planeswalker" beside "any target" restricts only
-    /// its own slot.
-    #[inline]
-    pub(super) fn entity_target_legal(
-        &self,
-        target: TargetEntity,
-        entry: &StackInstance,
-        slot: usize,
-    ) -> Result<bool, String> {
-        entity_target_legal(self, target, entry, slot)
-    }
-
-    #[inline]
-    pub(super) fn damage_target_legal<'a>(
-        &self,
-        target: TargetEntity,
-        controller: PlayerId,
-        planeswalker_only: bool,
-        characteristics: impl FnOnce() -> Result<std::borrow::Cow<'a, Characteristics>, String>,
-    ) -> Result<bool, String> {
-        damage_target_legal(self, target, controller, planeswalker_only, characteristics)
-    }
-
     /// CR 704.5m-p: check a single candidate permanent already screened by
     /// the stabilization sweep, preserving exact object-table order.
     #[inline]
@@ -588,62 +557,6 @@ fn player_targetable_by(
             && !keywords.contains(&KeywordAbility::Shroud)
             && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)),
     )
-}
-fn targetable_players(txn: &RulesTxn, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
-    let mut players = txn.live_players();
-    let mut keep = Vec::with_capacity(players.len());
-    for player in &players {
-        keep.push(txn.player_targetable_by(*player, controller)?);
-    }
-    let mut keep = keep.into_iter();
-    players.retain(|_| keep.next().unwrap_or(false));
-    Ok(players)
-}
-fn entity_target_legal(
-    txn: &RulesTxn,
-    target: TargetEntity,
-    entry: &StackInstance,
-    slot: usize,
-) -> Result<bool, String> {
-    let spec = txn
-        .program_for(entry)?
-        .targets
-        .get(slot)
-        .ok_or("missing entity target slot")?;
-    match (spec.route(), target) {
-        (Some(TargetRoute::Player), TargetEntity::Player { player }) => {
-            txn.player_target_legal(entry, slot, player)
-        }
-        (Some(TargetRoute::Object), TargetEntity::Object { object }) => {
-            txn.object_target_legal(entry, slot, object)
-        }
-        (Some(TargetRoute::Entity), _) => txn.damage_target_legal(
-            target,
-            entry.controller,
-            spec.domain == TargetDomain::PlayerOrPlaneswalker,
-            || txn.targeting_characteristics(entry),
-        ),
-        _ => Ok(false),
-    }
-}
-fn damage_target_legal<'a>(
-    txn: &RulesTxn,
-    target: TargetEntity,
-    controller: PlayerId,
-    planeswalker_only: bool,
-    characteristics: impl FnOnce() -> Result<std::borrow::Cow<'a, Characteristics>, String>,
-) -> Result<bool, String> {
-    Ok(txn.entity_legal(target)?
-        && match target {
-            TargetEntity::Player { player } => txn.player_targetable_by(player, controller)?,
-            TargetEntity::Object { object } => {
-                (!planeswalker_only || txn.is_battlefield_planeswalker(object))
-                    && txn.targetable_by(object, controller)?
-                    && characteristics()
-                        .and_then(|source| txn.protected_from(object, &source))
-                        .is_ok_and(|protected| !protected)
-            }
-        })
 }
 fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
     for o in txn

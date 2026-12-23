@@ -1,6 +1,6 @@
 use super::costs::{cost_conditions, spell_costs, ungated};
 use super::targets::{
-    domain, reject_unannounced_search_x, validate_division, validate_target_bindings,
+    domain, reject_unannounced_search_x, validate_division, validate_program_targets,
 };
 use super::{ACTIVATED, SPELL, TRIGGERED, cell, name};
 use crate::*;
@@ -156,7 +156,7 @@ pub(super) fn validate_program(
     if let Some(division) = &p.division {
         validate_division(p, division)?;
     }
-    validate_target_bindings(p, Some(context), modal, event, linked_type)?;
+    validate_program_targets(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
         cast_options: own,
         given: None,
@@ -326,7 +326,10 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
         slots.is_empty()
             || node.verb().is_some()
                 && (slots.len() == 1
-                    || joint && kir::target_uses(node).into_iter().all(|target| kir::requires_target(node, target)))
+                    || joint
+                        && kir::target_uses(node)
+                            .into_iter()
+                            .all(|target| kir::requires_target(node, target)))
     };
     match node.unnamed() {
         kir::Node::Seq(steps) => steps.iter().all(action),

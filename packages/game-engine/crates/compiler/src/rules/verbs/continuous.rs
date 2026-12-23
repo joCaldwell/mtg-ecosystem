@@ -622,7 +622,7 @@ pub(super) fn on_entry(
         return Err(gap());
     };
     let bound = match object {
-        Ref::Target { slot } => {
+        Ref::Target { slot, .. } => {
             *controller == you
                 && program
                     .targets

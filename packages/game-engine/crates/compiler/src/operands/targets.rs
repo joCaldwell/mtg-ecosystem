@@ -91,7 +91,7 @@ pub(crate) fn bind_optional_target_group(
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
     reads: &TargetReads<'_>,
-) -> Result<Option<u32>, Failure> {
+) -> Result<Option<SetExpr>, Failure> {
     let Ok((filter, selection, count, true)) = object_target_occurrence(what) else {
         return Ok(None);
     };
@@ -103,7 +103,7 @@ pub(crate) fn bind_optional_target_group(
     }
     let (domain, filter) = lower_target_filter(filter, reads)?;
     optional_targets(program, slots, selection, count, domain, filter)?;
-    Ok(Some(count))
+    Ok(Some(SetExpr::group(0)))
 }
 
 /// CR 115.3: counted optional targets, whether explicit or defined by an action.
@@ -118,16 +118,10 @@ pub(crate) fn optional_targets(
     if !(1..=7).contains(&count) || !program.targets.is_empty() {
         return Err(operand("target", "up_to"));
     }
-    for index in 0..count {
-        let identity = if index == 0 {
-            selection.to_owned()
-        } else {
-            format!("{selection}/{index}")
-        };
-        let slot = bind_target(program, slots, &identity, domain.clone())?;
-        program.targets[slot as usize].filter = Some(filter.clone());
-        program.targets[slot as usize].announcement.optional = true;
-    }
+    let slot = bind_target(program, slots, selection, domain)?;
+    let target = &mut program.targets[slot as usize];
+    target.filter = Some(filter);
+    target.number = TargetNumber::up_to(count);
     Ok(())
 }
 
@@ -420,9 +414,9 @@ fn distinct_slot(
 fn distinguish(program: &mut SpellProgram, slot: u32, prior: Option<u32>) {
     let mut distinct = BTreeSet::from_iter(prior);
     if let Some(prior) = prior {
-        distinct.extend(&program.targets[prior as usize].announcement.distinct_from);
+        distinct.extend(&program.targets[prior as usize].distinct_from);
     }
-    program.targets[slot as usize].announcement.distinct_from = distinct.into_iter().collect();
+    program.targets[slot as usize].distinct_from = distinct.into_iter().collect();
 }
 
 /// CR 115.4: "any target" or "any other target" as one damage recipient.
@@ -460,15 +454,25 @@ fn bind_object_target(
     optional: bool,
 ) -> Result<u32, Failure> {
     let existing = slots.get(selection).copied();
-    if existing.is_none() && program.has_optional_targets() {
+    if existing.is_none()
+        && program
+            .targets
+            .iter()
+            .any(|target| target.number.is_optional())
+    {
         return Err(operand("target", "up_to:mixed_occurrences"));
     }
     let slot = bind_target(program, slots, selection, domain)?;
     let target = &mut program.targets[slot as usize];
-    if existing.is_some() && target.announcement.optional != optional {
+    let number = if optional {
+        TargetNumber::up_to(1)
+    } else {
+        TargetNumber::default()
+    };
+    if existing.is_some() && target.number != number {
         return Err(operand("target", "up_to:conflicting_occurrence"));
     }
-    target.announcement.optional = optional;
+    target.number = number;
     Ok(slot)
 }
 

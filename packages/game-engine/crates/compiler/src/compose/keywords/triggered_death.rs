@@ -165,7 +165,10 @@ pub(super) fn lower_death_trigger(
                     up_to: false,
                     node: Box::new(Node::Do(Verb::Move {
                         what: SetExpr::One {
-                            object: Ref::Target { slot: 0 },
+                            object: Ref::Target {
+                                slot: 0,
+                                member: None,
+                            },
                         },
                         to: kir::Destination::OwnerHand,
                     })),

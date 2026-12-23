@@ -111,15 +111,11 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::LinkedReturn { group } => return txn.linked_return_request(group),
         Frame::ReplacementOrder { order } => return txn.replacement_order_request(order),
         Frame::Priority => txn.priority_decision(txn.state.rules.priority)?,
-        Frame::TriggerTargets { .. } if !txn.top_has_target_domain()? => return Ok(None),
+        Frame::TriggerTargets { .. } if !txn.top_has_required_targets()? => return Ok(None),
         Frame::TriggerTargets { .. } if txn.unbound_modes(txn.top()?)? => {
             return txn.mode_decision();
         }
-        Frame::TriggerTargets { .. }
-        | Frame::Targets { .. }
-        | Frame::PlayerTargets { .. }
-        | Frame::EntityTargets { .. }
-        | Frame::StackTargets { .. } => txn.target_decision()?,
+        Frame::TriggerTargets { .. } | Frame::Targets { .. } => txn.target_decision()?,
         Frame::Divide { .. } | Frame::TriggerDivide { .. } => txn.division_decision()?,
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {

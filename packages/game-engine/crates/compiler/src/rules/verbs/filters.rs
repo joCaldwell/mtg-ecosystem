@@ -44,6 +44,7 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_) => Ok(Ref::Source),
         ast::ObjectRef::Target(_) => Ok(Ref::Target {
             slot: printed_target(cx, object, TargetRequirement::Permanent)?,
+            member: None,
         }),
         ast::ObjectRef::It(_)
         | ast::ObjectRef::That(_)

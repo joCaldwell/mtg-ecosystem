@@ -178,9 +178,14 @@ impl PendingBatch {
                             object: Ref::Source,
                         } => Some(vec![game.entry(frame.stack_id)?.source_id()?]),
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, member },
                         } => Some(
-                            game.legal_kernel_object_targets(frame, std::slice::from_ref(slot))?,
+                            (frame.legal_object(
+                                game.entry(frame.stack_id)?,
+                                TargetUse::of(slot, member),
+                            ))
+                            .into_iter()
+                            .collect(),
                         ),
                         SetExpr::Targets { slots } => {
                             Some(game.legal_kernel_object_targets(frame, slots)?)

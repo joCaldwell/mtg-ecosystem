@@ -18,7 +18,8 @@ use super::super::{Stage, Task, bound_values};
 use super::{StepProgress, StepResult, departed_facts};
 use crate::engine::{
     ActualJournal, AttachmentHost, BatchCause, CommittedBatch, EventGroup, FaceDownExile,
-    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, Zone, face_down,
+    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, TargetUse, Zone,
+    face_down,
 };
 
 mod library;
@@ -243,9 +244,9 @@ fn begin_move(
         Resolved::Absent(_) => {
             let outcome = match what {
                 SetExpr::One {
-                    object: Ref::Target { slot },
-                } => match txn.bound_object_target(entry, *slot as usize) {
-                    Some(target) => InstructionOutcome::IllegalTarget { target: *target },
+                    object: Ref::Target { slot, member },
+                } => match entry.targets.object(TargetUse::of(slot, member)) {
+                    Some(target) => InstructionOutcome::IllegalTarget { target },
                     None => InstructionOutcome::Effect { actual: None },
                 },
                 _ => InstructionOutcome::Effect { actual: None },

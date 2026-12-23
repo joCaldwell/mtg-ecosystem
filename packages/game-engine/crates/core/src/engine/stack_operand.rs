@@ -61,21 +61,16 @@ fn stack_operand<'txn>(
             event_cast: None,
             actor: Some(entry.controller),
         }),
-        Ref::Target { slot } => {
-            let slot = slot as usize;
-            let spec = txn
-                .program_for(entry)?
-                .targets
-                .get(slot)
+        Ref::Target { slot, member } => {
+            let at = TargetUse { slot, member };
+            let spec = (txn.program_for(entry)?.targets.get(slot as usize))
                 .filter(|spec| matches!(spec.domain, TargetDomain::Stack { .. }))
                 .ok_or("missing stack operand slot")?;
-            let id = *txn
-                .bound_stack_target(entry, slot)
-                .ok_or("missing stack target")?;
+            let id = (entry.targets.stack(at)).ok_or("missing stack target")?;
             Ok(StackOperand {
                 id,
                 domain: spec.domain.clone(),
-                legal: frame.legal_targets.get(slot) == Some(&true),
+                legal: frame.legal(at),
                 appearance: None,
                 event_cast: None,
                 actor: None,

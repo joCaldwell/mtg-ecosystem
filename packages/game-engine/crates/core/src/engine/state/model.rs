@@ -626,14 +626,6 @@ pub struct StackInstance {
     pub effect_source_handles: Vec<publish::StoredObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_facts: Option<ObjectBefore>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entity_targets: Vec<TargetEntity>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub announced_entity_targets: Vec<Vec<Option<publish::StoredObjectHandle>>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stack_targets: Vec<StackId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub announced_stack_targets: Vec<Vec<publish::HandleId<b's'>>>,
     #[serde(default, skip_serializing_if = "StackKind::is_spell")]
     pub kind: StackKind,
     /// CR 113.7a, 712.15: the values whose activated or triggered ability
@@ -645,8 +637,6 @@ pub struct StackInstance {
     /// onto the stack.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub source_transforms: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub player_targets: Vec<PlayerId>,
     pub id: StackId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
@@ -656,8 +646,8 @@ pub struct StackInstance {
     /// copier. The ability's source and event facts are read against it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_of: Option<PlayerId>,
-    pub targets: Vec<ObjectId>,
-    pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
+    #[serde(default, skip_serializing_if = "targets::Picks::unannounced")]
+    pub targets: targets::Picks,
     /// CR 608.2g: the spells cast during this invocation's resolution,
     /// stacked above it in order while it continues to resolve.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -684,20 +674,14 @@ impl StackInstance {
             death_controller: None,
             effect_source_handles: vec![],
             source_facts: None,
-            entity_targets: vec![],
-            announced_entity_targets: vec![],
-            stack_targets: vec![],
-            announced_stack_targets: vec![],
             source_key: None,
             source_transforms: 0,
             kind,
-            player_targets: vec![],
             id,
             source,
             controller,
             copy_of: None,
-            targets: vec![],
-            announced_targets: vec![vec![]; 4],
+            targets: targets::Picks::default(),
             cast_children: vec![],
             departure: StackDeparture::Unchanged,
         }

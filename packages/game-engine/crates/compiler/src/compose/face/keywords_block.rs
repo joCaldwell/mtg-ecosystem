@@ -339,7 +339,7 @@ fn lower_casting_keyword(
                         && definition.modal_spell.is_none()
                         && !cast_options::has_alternative(definition)
                 })
-                .filter(|base| base.variable_target_count().is_none() && base.division.is_none())
+                .filter(|base| base.division.is_none())
                 .ok_or_else(|| unsupported("keyword", "keyword:awaken:source"))?;
             let (mut option, count) =
                 keywords::numbered_alternative(one, CastKeyword::Awaken, text)?;

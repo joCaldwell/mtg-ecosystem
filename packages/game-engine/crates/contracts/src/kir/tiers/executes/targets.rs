@@ -114,7 +114,7 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
         return cell("target", "resolution_trigger_announcement");
     }
     reject_unannounced_search_x(p)?;
-    validate_target_bindings(p, None, false, None, false)
+    validate_program_targets(p, None, false, None, false)
 }
 
 /// CR 115.6, 601.2c: a printed number, "any number of", "one or more", X or
@@ -302,7 +302,7 @@ fn validate_target_domain_and_filter(
     Ok(())
 }
 
-pub(super) fn validate_target_bindings(
+pub(super) fn validate_program_targets(
     p: &SpellProgram,
     context: Option<Context>,
     modal: bool,

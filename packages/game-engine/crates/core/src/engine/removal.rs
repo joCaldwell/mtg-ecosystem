@@ -76,10 +76,6 @@ pub(crate) struct TargetBinding<'a> {
 }
 
 impl<'a> TargetBinding<'a> {
-    pub(crate) fn entry(entry: Option<&'a StackInstance>) -> Self {
-        Self { entry, pick: None }
-    }
-
     /// The triggered ability's frozen event.
     pub(crate) fn event(&self) -> Option<&'a triggers::EventBinding> {
         self.entry?.kind.event_binding().ok()
@@ -87,21 +83,6 @@ impl<'a> TargetBinding<'a> {
 }
 
 impl RulesTxn {
-    #[inline]
-    fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
-        tracks_stack_target_facts(domain)
-    }
-
-    #[inline]
-    fn tracks_target_slot(domain: &TargetDomain) -> bool {
-        tracks_target_slot(domain)
-    }
-
-    #[inline]
-    fn tracks_target_facts(program: &SpellProgram) -> bool {
-        tracks_target_facts(program)
-    }
-
     /// CR608.2h: read current information when an effect applies, retaining the
     /// last expected-zone appearance before a move/departure. Refresh on every
     /// atomic step, including concessions between instructions. This never
@@ -143,16 +124,6 @@ impl RulesTxn {
         permanent_spec_matches(self, object, controller, source, spec, binding)
     }
 
-    #[inline]
-    pub(crate) fn eligible_stack_targets_for(
-        &self,
-        spec: &TargetSpec,
-        controller: PlayerId,
-        exclude: Option<StackId>,
-    ) -> Vec<StackId> {
-        eligible_stack_targets_for(self, spec, controller, exclude)
-    }
-
     /// CR 115.1, 601.2c, 605.3b, 608.2b: only complete on-stack
     /// invocations satisfy a stack domain. Spell predicates do not read abilities.
     #[inline]
@@ -169,8 +140,8 @@ impl RulesTxn {
     pub(super) fn capture_target_facts(
         &self,
         entry: &StackInstance,
-        legal: &[bool],
-    ) -> Result<Vec<Option<TargetFacts>>, String> {
+        legal: &[Vec<bool>],
+    ) -> Result<Vec<Vec<Option<TargetFacts>>>, String> {
         capture_target_facts(self, entry, legal)
     }
 
@@ -180,9 +151,6 @@ impl RulesTxn {
     }
 }
 
-fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
-    matches!(domain, TargetDomain::Stack { .. })
-}
 fn tracks_target_slot(domain: &TargetDomain) -> bool {
     domain.records_controller()
         || matches!(
@@ -191,12 +159,6 @@ fn tracks_target_slot(domain: &TargetDomain) -> bool {
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard
         )
-}
-fn tracks_target_facts(program: &SpellProgram) -> bool {
-    program
-        .targets
-        .iter()
-        .any(|spec| RulesTxn::tracks_target_slot(&spec.domain))
 }
 fn target_information_frame_ref<'a>(
     mut frame: &'a Frame,
@@ -297,38 +259,36 @@ fn refresh_target_facts(
     txn: &mut RulesTxn,
     level: usize,
     id: StackId,
-    legal: &[bool],
+    legal: &[Vec<bool>],
 ) -> Result<(), String> {
     let entry = txn.entry(id)?;
-    let current = txn
-        .program_for(entry)?
-        .targets
-        .iter()
-        .enumerate()
-        .map(|(slot, spec)| {
-            legal.get(slot) == Some(&true)
-                && if RulesTxn::tracks_stack_target_facts(&spec.domain) {
-                    txn.bound_stack_target(entry, slot)
-                        .is_some_and(|id| txn.state.rules.stack.iter().any(|entry| entry.id == *id))
-                } else {
-                    txn.bound_object_target(entry, slot).is_some_and(|id| {
-                        txn.current(*id)
-                            .is_ok_and(|object| object.present_on_battlefield())
-                    })
-                }
+    let current: Vec<Vec<bool>> = (entry.targets.groups().iter().zip(legal))
+        .map(|(group, legal)| {
+            (group.iter().zip(legal))
+                .map(|(pick, &legal)| {
+                    legal
+                        && match pick.target {
+                            AnnouncedTarget::Player { .. } => false,
+                            AnnouncedTarget::Object { object, .. } => (txn.current(object))
+                                .is_ok_and(|object| object.present_on_battlefield()),
+                            AnnouncedTarget::Stack { stack, .. } => {
+                                txn.state.rules.stack.iter().any(|entry| entry.id == stack)
+                            }
+                        }
+                })
+                .collect()
         })
-        .collect::<Vec<_>>();
+        .collect();
     let fresh = txn.capture_target_facts(entry, &current)?;
     let (frame, frames) =
         (txn.rules_mut().level_mut(level)).ok_or("missing target information level")?;
     let frame =
         target_information_frame(frame, frames).ok_or("missing target information frame")?;
-    for (slot, fact) in fresh.into_iter().enumerate() {
-        if fact.is_some() {
-            *frame
-                .target_facts
-                .get_mut(slot)
-                .ok_or("missing target information slot")? = fact;
+    for (kept, fresh) in frame.target_facts.iter_mut().zip(fresh) {
+        for (kept, fresh) in kept.iter_mut().zip(fresh) {
+            if fresh.is_some() {
+                *kept = fresh;
+            }
         }
     }
     Ok(())
@@ -446,22 +406,6 @@ fn permanent_spec_matches(
         },
     )
 }
-fn eligible_stack_targets_for(
-    txn: &RulesTxn,
-    spec: &TargetSpec,
-    controller: PlayerId,
-    exclude: Option<StackId>,
-) -> Vec<StackId> {
-    txn.state
-        .rules
-        .stack
-        .iter()
-        .filter(|entry| {
-            Some(entry.id) != exclude && txn.stack_target_legal(entry, controller, &spec.domain)
-        })
-        .map(|entry| entry.id)
-        .collect()
-}
 fn stack_target_legal(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -480,7 +424,7 @@ fn stack_target_legal(
         _ => return false,
     };
     txn.stack_entry_complete(entry)
-        && target_count.is_none_or(|count| txn.bound_target_count(entry) == count as usize)
+        && target_count.is_none_or(|count| entry.targets.count() == count as usize)
         && (entry.kind.target_class()).is_some_and(|class| classes.contains(&class))
         && predicate.is_none_or(|predicate| {
             if !entry.kind.is_spell() {
@@ -506,91 +450,106 @@ fn stack_target_legal(
 fn capture_target_facts(
     txn: &RulesTxn,
     entry: &StackInstance,
-    legal: &[bool],
-) -> Result<Vec<Option<TargetFacts>>, String> {
-    let p = txn.program_for(entry)?;
-    if !RulesTxn::tracks_target_facts(p) {
+    legal: &[Vec<bool>],
+) -> Result<Vec<Vec<Option<TargetFacts>>>, String> {
+    let targets = &txn.program_for(entry)?.targets;
+    if !(targets.iter()).any(|spec| tracks_target_slot(&spec.domain)) {
         return Ok(vec![]);
     }
-    p.targets
-        .iter()
-        .enumerate()
-        .map(|(slot, t)| {
-            if legal.get(slot) != Some(&true) || !RulesTxn::tracks_target_slot(&t.domain) {
-                return Ok(None);
-            }
-            if RulesTxn::tracks_stack_target_facts(&t.domain) {
-                let e = txn
-                    .state
-                    .rules
-                    .stack
-                    .iter()
-                    .find(|e| Some(&e.id) == txn.bound_stack_target(entry, slot))
-                    .ok_or("missing LKI stack target")?;
-                // CR 604.3, 613.4a: a creature spell's CDA defines its
-                // power on the stack. An ability supplies its controller.
-                let (power, mana_value) = if e.kind.is_spell() {
-                    let mut c = txn.targeting_characteristics(e)?.into_owned();
-                    txn.characteristic_power_toughness(e.source_id()?, &mut c)?;
-                    (c.power, txn.stack_mana_value(e)?)
-                } else {
-                    (None, Quantity::zero())
-                };
-                Ok(Some(TargetFacts {
-                    controller: e.controller,
-                    power,
-                    mana_value,
-                    toughness: None,
-                    plus_one_counters: Quantity::zero(),
-                    loyalty_counters: Quantity::zero(),
-                    counters: vec![],
-                    object: None,
-                }))
-            } else {
-                let object = *txn
-                    .bound_object_target(entry, slot)
-                    .ok_or("missing LKI permanent target")?;
-                let before = txn.object_before(object)?;
-                let c = &before.characteristics;
-                Ok(Some(TargetFacts {
-                    controller: before.controller,
-                    mana_value: c.printed_mana_value(),
-                    power: c.power.clone(),
-                    toughness: c.toughness.clone(),
-                    plus_one_counters: before.plus_one_counters.clone(),
-                    loyalty_counters: before.loyalty_counters.clone(),
-                    counters: before.counters.clone(),
-                    object: Some(Box::new(before)),
-                }))
-            }
+    let groups = targets.iter().zip(entry.targets.groups()).zip(legal);
+    groups
+        .map(|((spec, group), legal)| {
+            (group.iter().zip(legal))
+                .map(|(pick, &legal)| {
+                    if legal && tracks_target_slot(&spec.domain) {
+                        pick_facts(txn, &pick.target)
+                    } else {
+                        Ok(None)
+                    }
+                })
+                .collect()
         })
         .collect()
 }
+fn pick_facts(txn: &RulesTxn, target: &AnnouncedTarget) -> Result<Option<TargetFacts>, String> {
+    match *target {
+        AnnouncedTarget::Player { .. } => Ok(None),
+        AnnouncedTarget::Stack { stack, .. } => {
+            let e = (txn.state.rules.stack.iter())
+                .find(|e| e.id == stack)
+                .ok_or("missing LKI stack target")?;
+            // CR 604.3, 613.4a: a creature spell's CDA defines its
+            // power on the stack. An ability supplies its controller.
+            let (power, mana_value) = if e.kind.is_spell() {
+                let mut c = txn.targeting_characteristics(e)?.into_owned();
+                txn.characteristic_power_toughness(e.source_id()?, &mut c)?;
+                (c.power, txn.stack_mana_value(e)?)
+            } else {
+                (None, Quantity::zero())
+            };
+            Ok(Some(TargetFacts {
+                controller: e.controller,
+                power,
+                mana_value,
+                toughness: None,
+                plus_one_counters: Quantity::zero(),
+                loyalty_counters: Quantity::zero(),
+                counters: vec![],
+                object: None,
+            }))
+        }
+        AnnouncedTarget::Object { object, .. } => {
+            let before = txn.object_before(object)?;
+            let c = &before.characteristics;
+            Ok(Some(TargetFacts {
+                controller: before.controller,
+                mana_value: c.printed_mana_value(),
+                power: c.power.clone(),
+                toughness: c.toughness.clone(),
+                plus_one_counters: before.plus_one_counters.clone(),
+                loyalty_counters: before.loyalty_counters.clone(),
+                counters: before.counters.clone(),
+                object: Some(Box::new(before)),
+            }))
+        }
+    }
+}
 fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
     let entry = txn.entry(frame.stack_id)?;
-    let program = txn.program_for(entry)?;
-    let expected = RulesTxn::tracks_target_facts(program);
-    if (!expected && !frame.target_facts.is_empty())
-        || (expected
-            && (frame.target_facts.len() != program.targets.len()
-                || frame.target_facts.iter().enumerate().any(|(slot, fact)| {
-                    let legal = frame.legal_targets.get(slot) == Some(&true)
-                        && RulesTxn::tracks_target_slot(&program.targets[slot].domain);
-                    fact.is_some() != legal
-                        || fact.as_ref().is_some_and(|f| {
-                            f.object.is_some()
-                                == RulesTxn::tracks_stack_target_facts(
-                                    &program.targets[slot].domain,
-                                )
-                                || f.controller.0 >= 4
-                                || f.mana_value.is_negative()
-                                || f.plus_one_counters.is_negative()
-                                || f.loyalty_counters.is_negative()
-                                || !tokens::counter_kinds_admitted(&f.counters)
-                                || !tokens::counter_stacks_valid(&f.counters)
-                        })
-                })))
-    {
+    let targets = &txn.program_for(entry)?.targets;
+    if !(targets.iter()).any(|spec| tracks_target_slot(&spec.domain)) {
+        return if frame.target_facts.is_empty() {
+            Ok(())
+        } else {
+            Err("snapshot removal target facts invariant".into())
+        };
+    }
+    let valid = |target: &AnnouncedTarget, facts: &TargetFacts| {
+        facts.object.is_some() == matches!(target, AnnouncedTarget::Object { .. })
+            && facts.controller.0 < 4
+            && !facts.mana_value.is_negative()
+            && !facts.plus_one_counters.is_negative()
+            && !facts.loyalty_counters.is_negative()
+            && tokens::counter_kinds_admitted(&facts.counters)
+            && tokens::counter_stacks_valid(&facts.counters)
+    };
+    let shaped =
+        (frame.target_facts.iter().map(Vec::len)).eq(entry.targets.groups().iter().map(Vec::len));
+    let sound = (0..).zip(targets).all(|(slot, spec)| {
+        (0..).zip(entry.targets.group(slot)).all(|(member, pick)| {
+            let at = mtg_contracts::kir::TargetUse {
+                slot,
+                member: Some(member),
+            };
+            let tracked = tracks_target_slot(&spec.domain)
+                && !matches!(pick.target, AnnouncedTarget::Player { .. });
+            match frame.facts(at) {
+                Some(facts) => tracked && frame.legal(at) && valid(&pick.target, facts),
+                None => !(tracked && frame.legal(at)),
+            }
+        })
+    });
+    if !shaped || !sound {
         return Err("snapshot removal target facts invariant".into());
     }
     Ok(())

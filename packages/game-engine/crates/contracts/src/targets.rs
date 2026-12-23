@@ -103,7 +103,10 @@ impl TargetDomain {
 
     /// Cards in the graveyard of the player who announces the target.
     pub fn is_own_graveyard(&self) -> bool {
-        matches!(self, Self::OwnGraveyardCard | Self::OwnGraveyardCreatureCard)
+        matches!(
+            self,
+            Self::OwnGraveyardCard | Self::OwnGraveyardCreatureCard
+        )
     }
 
     pub fn stack_allows(&self, class: StackTargetClass) -> bool {

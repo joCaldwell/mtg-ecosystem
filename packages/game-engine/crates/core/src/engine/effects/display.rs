@@ -848,7 +848,7 @@ fn prevention_followup(
 fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
     match r {
         Ref::Source => Some(source.to_owned()),
-        Ref::Target { slot: 0 } | Ref::Recipient => recipient.map(str::to_owned),
+        Ref::Target { slot: 0, .. } | Ref::Recipient => recipient.map(str::to_owned),
         _ => None,
     }
 }

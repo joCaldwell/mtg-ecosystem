@@ -143,9 +143,7 @@ fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
     use TargetDomain::*;
     let bare = detail == Detail::Type;
     // A player slot keeps its noun; only object words would mislead.
-    if !bare
-        && !spec.announcement.distinct_from.is_empty()
-        && !matches!(spec.domain, OpponentPlayer | AnyPlayer)
+    if !bare && !spec.distinct_from.is_empty() && !matches!(spec.domain, OpponentPlayer | AnyPlayer)
     {
         return None;
     }

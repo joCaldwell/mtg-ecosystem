@@ -149,6 +149,7 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
     Ok(match what {
         ast::ObjectRef::Target(_) => Ref::Target {
             slot: printed_target(cx, what, TargetRequirement::Permanent)?,
+            member: None,
         },
         // CR 508.1a, 509.1a: only a creature is declared, so a rule about
         // the source binds whenever it is one.

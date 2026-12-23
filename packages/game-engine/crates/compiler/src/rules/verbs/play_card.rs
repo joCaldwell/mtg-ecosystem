@@ -201,7 +201,7 @@ pub(super) fn lower(
             let slot = owned_graveyard_target(cx, &printed, false, owner)?;
             (
                 SetExpr::One {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, member: None },
                 },
                 any(),
                 false,

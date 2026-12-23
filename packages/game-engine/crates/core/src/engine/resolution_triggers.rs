@@ -228,8 +228,9 @@ impl ResolutionTrigger {
     }
     /// CR 603.7c, 700.4: the taken target whose death `event` waits for.
     fn watched(&self, event: &DelayedEvent, take: &[Take]) -> Option<ObjectId> {
-        let slot = event.watched_target()?;
-        let at = (take.iter()).position(|take| take.from == kir::TakeFrom::Target { slot })?;
+        let TargetUse { slot, member } = event.watched_target()?;
+        let from = kir::TakeFrom::Target { slot, member };
+        let at = (take.iter()).position(|take| take.from == from)?;
         self.taken.get(at)?.members().next()
     }
     fn card_source(&self) -> Result<ObjectId, String> {
@@ -439,7 +440,7 @@ impl ResolutionTrigger {
         turn: u64,
     ) -> bool {
         let (
-            Some(slot),
+            Some(target),
             EventPattern::Dies { object },
             Some(watched),
             TriggerEventWitness::ZoneChange { member, change, .. },
@@ -452,8 +453,7 @@ impl ResolutionTrigger {
         else {
             return false;
         };
-        let identity =
-            |reference: &kir::Ref| (*reference == kir::Ref::Target { slot }).then_some(watched);
+        let identity = |reference: &kir::Ref| (*reference == target.reference()).then_some(watched);
         self.turn == turn
             && occurrence.batch >= self.first_batch
             && *occurrence == member.occurrence

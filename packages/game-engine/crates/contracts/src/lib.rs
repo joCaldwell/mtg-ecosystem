@@ -102,8 +102,7 @@ pub use strict_io::{
     strict_read_seekable_for_build, strict_read_seekable_verified,
 };
 pub use targets::{
-    CreaturePowerFilter, PermanentFilter, StackTargetClass, TargetDomain, TargetNumber,
-    TargetSpec,
+    CreaturePowerFilter, PermanentFilter, StackTargetClass, TargetDomain, TargetNumber, TargetSpec,
 };
 pub use typed_land_search::BasicLandType;
 

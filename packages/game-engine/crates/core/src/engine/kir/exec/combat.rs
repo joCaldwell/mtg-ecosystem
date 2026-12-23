@@ -180,15 +180,11 @@ fn rule_object(
     let object = match object {
         // CR 608.2b: the saved legality is the printed filter's recheck as
         // resolution starts.
-        Ref::Target { slot } => {
-            let slot = *slot as usize;
-            if frame.legal_targets.get(slot) != Some(&true) {
+        Ref::Target { slot, member } => {
+            let Some(object) = frame.legal_object(entry, TargetUse::of(slot, member)) else {
                 return Ok(None);
-            }
-            Some(
-                *txn.bound_object_target(entry, slot)
-                    .ok_or("missing combat rule target")?,
-            )
+            };
+            Some(object)
         }
         Ref::Source => Some(entry.source_id()?),
         // CR 301.5f, 303.4m, 608.2h: the host the source is attached to, or

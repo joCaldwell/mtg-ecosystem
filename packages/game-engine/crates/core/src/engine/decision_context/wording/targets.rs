@@ -213,7 +213,8 @@ pub(super) fn describe(
             verb = Some("Target");
             let prompt = if one.is_some_and(|s| s.subject.is_some()) {
                 if matches!(
-                    txn.program().ok().and_then(|p| p.per_player_targets()),
+                    (txn.program().ok())
+                        .and_then(|p| p.targets.iter().find_map(|spec| spec.number.each.as_ref())),
                     Some(mtg_contracts::kir::PlayerExpr::OpponentsOf { .. })
                 ) {
                     "Up to 1 per opponent"

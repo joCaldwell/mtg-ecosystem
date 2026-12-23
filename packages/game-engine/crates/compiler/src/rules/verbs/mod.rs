@@ -170,7 +170,7 @@ impl<'a> StepCx<'a> {
     fn bind_optional_target_group(
         &mut self,
         what: &ast::ObjectRef,
-    ) -> Result<Option<u32>, Failure> {
+    ) -> Result<Option<SetExpr>, Failure> {
         let Ok((printed, ..)) = crate::operands::object_target_occurrence(what) else {
             return Ok(None);
         };

@@ -99,13 +99,8 @@ impl Strategy<'_> {
             // remains; an X of zero announces none (CR 601.2c).
             let mut allowed = allowed;
             let mut chosen_slot = vec![];
-            let up_to_x = matches!(
-                program.variable_target_count(),
-                Some(
-                    mtg_contracts::kir::VariableTargetCount::X
-                        | mtg_contracts::kir::VariableTargetCount::Computed { .. }
-                )
-            ) && program.has_optional_targets();
+            let up_to_x = (spec.number.is_x() || spec.number.computed_count().is_some())
+                && spec.number.is_optional();
             let count = if up_to_x {
                 slot.max
             } else {

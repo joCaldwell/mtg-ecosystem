@@ -452,10 +452,21 @@ impl Amount {
             }
         )
     }
+    /// CR 601.2d: the target group whose picks each read their announced share.
+    pub fn divided_share(&self) -> Option<u32> {
+        match self {
+            Self::Var {
+                of: Ref::DividedShare { slot },
+            } => Some(*slot),
+            _ => None,
+        }
+    }
     /// An amount read once for each placement recipient: the number of these
-    /// counters already on it (CR 701.10e) or its divided share (CR 608.2d).
+    /// counters already on it (CR 701.10e) or its divided share (CR 601.2d,
+    /// 608.2d).
     pub fn reads_per_recipient(&self, kind: &CounterKind) -> bool {
         matches!(self, Self::Share { .. })
+            || self.divided_share().is_some()
             || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
     }
     /// The magnitude of a signed delta and whether it is negated.

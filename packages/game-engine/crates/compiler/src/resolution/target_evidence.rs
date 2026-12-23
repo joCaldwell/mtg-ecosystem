@@ -347,26 +347,8 @@ impl<'a> Paths<'a> {
         if !self.target_anaphor(path) {
             return None;
         }
-        let object = self.object(path);
         match targets {
             [sole] => Some(sole),
-            // A declared group supplies one printed occurrence, even when
-            // lowering expands it into several target slots.
-            [first, rest @ ..]
-                if path == "/effects/2/steps/0/what"
-                    && matches!(object, Some(ast::ObjectRef::ChoiceResult(_)))
-                    && matches!(
-                        self.effect("/effects/0/steps/0"),
-                        Some(ast::Effect::DeclareTarget(_))
-                    )
-                    && self.selection_id("/effects/0/steps/0/what")
-                        == Some(first.selection_id.as_str())
-                    && rest.iter().enumerate().all(|(i, t)| {
-                        t.selection_id == format!("{}/{}", first.selection_id, i + 1)
-                    }) =>
-            {
-                Some(first)
-            }
             // The first fighter is the preceding instruction's target. The
             // second fighter is a separate occurrence introduced by the fight.
             [first, _]
@@ -479,7 +461,7 @@ pub(super) fn verify(
             && u32::try_from(target.slot).is_ok_and(|prior| {
                 paths
                     .announced(subject, targets)
-                    .is_some_and(|slot| slot.announcement.distinct_from.contains(&prior))
+                    .is_some_and(|slot| slot.distinct_from.contains(&prior))
             })
         {
             continue;
@@ -537,13 +519,7 @@ pub(super) fn verify(
         } else {
             paths.announced(path, targets).or_else(occurrence)
         };
-        // The account numbers printed occurrences; one that announces several
-        // targets takes as many slots.
-        let occurrences = |slot: &TargetSpec| {
-            let one = |t: &&TargetSpec| t.slot < slot.slot && !t.selection_id.contains('/');
-            targets.iter().filter(one).count() - usize::from(slot.selection_id.contains('/'))
-        };
-        if announced.is_none_or(|slot| i64::try_from(occurrences(slot)).ok() != Some(target.slot)) {
+        if announced.is_none_or(|slot| i64::from(slot.slot) != target.slot) {
             return Err(unsupported(
                 "resolution",
                 format!("target reference {path} disagrees with the announced slots"),

@@ -50,11 +50,6 @@ impl TargetTriggerDraft {
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
-        targeted_permanents(entry)
-    }
-
-    #[inline]
     pub(in crate::engine) fn stage_target_triggers(&mut self) -> Result<(), String> {
         stage_target_triggers(self)
     }
@@ -86,29 +81,13 @@ impl RulesTxn {
     }
 }
 
-fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
-    entry
-        .targets
-        .iter()
-        .copied()
-        .chain(
-            entry
-                .entity_targets
-                .iter()
-                .filter_map(|target| match target {
-                    TargetEntity::Object { object } => Some(*object),
-                    TargetEntity::Player { .. } => None,
-                }),
-        )
-        .collect()
-}
 fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
     let drafts = collect_target_drafts(
         txn,
         entry.controller,
         entry.kind.is_spell(),
-        RulesTxn::targeted_permanents(entry),
+        entry.targets.object_set(),
     )?;
     if !drafts.is_empty() {
         txn.rules_mut()
@@ -333,7 +312,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
     {
         return Err("snapshot target announcement evidence invariant".into());
     }
-    let targets = RulesTxn::targeted_permanents(entry);
+    let targets = entry.targets.object_set();
     let mut seen = BTreeSet::new();
     for draft in &entry.target_triggers {
         let TriggerEventWitness::BecameTarget {

@@ -129,7 +129,7 @@ impl VerbDesc for Counters {
                     {
                         return scope("divided share outside its division's placement");
                     }
-                    if !amount.reads_per_recipient(counter) {
+                    if !amount.reads_per_recipient(counter) || amount.divided_share().is_some() {
                         // CR 601.2d: a pick's announced share is put only on
                         // that pick.
                         walk.divided_hit = match on {

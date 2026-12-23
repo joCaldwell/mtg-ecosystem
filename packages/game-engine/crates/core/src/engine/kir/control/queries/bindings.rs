@@ -7,7 +7,7 @@ use mtg_contracts::kir::{
 };
 
 use super::super::{Binding, Task, bound_number, bound_player, bound_values, pool_exclusions};
-use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, condition::CondCtx};
+use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, TargetUse, Zone, condition::CondCtx};
 
 impl RulesTxn {
     /// CR 108.3, 608.2c: a board set whose ownership names the player an
@@ -277,18 +277,10 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             object: Ref::Source,
         } => vec![entry.source_id()?],
         SetExpr::One {
-            object: Ref::Target { slot },
-        } => {
-            let slot = *slot as usize;
-            if frame.legal_targets.get(slot) == Some(&true) {
-                txn.bound_object_target(entry, slot)
-                    .copied()
-                    .into_iter()
-                    .collect()
-            } else {
-                Vec::new()
-            }
-        }
+            object: Ref::Target { slot, member },
+        } => (frame.legal_object(entry, TargetUse::of(slot, member)))
+            .into_iter()
+            .collect(),
         // CR 608.2b: the announced targets that are still legal.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {

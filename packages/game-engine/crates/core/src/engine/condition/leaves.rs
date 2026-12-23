@@ -3,7 +3,7 @@ use super::{CondCtx, TriggerRead, TriggerStage, Walk, witnessed_cast};
 use crate::engine::history_query::{self, HistoryContext};
 use crate::engine::{
     CastOptionKey, Characteristics, Object, ObjectBefore, PaidOptions, PlayerId, Quantity,
-    RulesTxn, TriggerEventWitness, Zone, triggers,
+    RulesTxn, TargetUse, TriggerEventWitness, Zone, triggers,
 };
 use crate::query::{self, ObjectFacts, Tri};
 use mtg_contracts::kir::{
@@ -257,13 +257,13 @@ impl Walk<'_, '_, '_> {
             (
                 CondCtx::Resolution { .. },
                 Cond::Satisfies {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, member },
                     filter,
                 },
             ) => Some(resolution_target_satisfies(
                 txn,
                 self.ctx.you(txn)?,
-                *slot,
+                TargetUse::of(slot, member),
                 filter,
             )?),
             _ => return Err("condition leaf has no reader at this site".into()),
@@ -547,20 +547,17 @@ fn resolution_host_satisfies(txn: &RulesTxn, you: PlayerId, filter: &Pred) -> Re
 fn resolution_target_satisfies(
     txn: &RulesTxn,
     you: PlayerId,
-    slot: u32,
+    at: TargetUse,
     filter: &Pred,
 ) -> Result<bool, String> {
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
-    Ok(match txn.bound_object_target(entry, slot as usize) {
-        Some(id) if frame.legal_targets.get(slot as usize) == Some(&true) => match txn.current(*id)
-        {
+    Ok(match frame.legal_object(entry, at) {
+        Some(id) => match txn.current(id) {
             Ok(o) => query::matches_pred(&txn.object_facts(o), you, filter) == Tri::Yes,
             Err(_) => {
                 let facts = frame
-                    .target_facts
-                    .get(slot as usize)
-                    .and_then(Option::as_ref)
+                    .facts(at)
                     .and_then(|facts| facts.object())
                     .ok_or("missing last-known target")?;
                 let facts = triggers::Frozen {

@@ -206,21 +206,7 @@ fn damage_sources(
     // What the stack, a waiting effect or a delayed trigger refers to.
     let mut named: BTreeMap<ObjectId, Option<&ObjectBefore>> = BTreeMap::new();
     for entry in &rules.stack {
-        let targets = entry
-            .entity_targets
-            .iter()
-            .filter_map(|target| match target {
-                TargetEntity::Object { object } => Some(*object),
-                TargetEntity::Player { .. } => None,
-            });
-        named.extend(
-            entry
-                .targets
-                .iter()
-                .copied()
-                .chain(targets)
-                .map(|id| (id, None)),
-        );
+        named.extend(entry.targets.objects().map(|id| (id, None)));
         if let Some(source) = entry.source {
             named.insert(source, entry.source_facts.as_ref());
         }

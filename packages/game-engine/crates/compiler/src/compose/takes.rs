@@ -20,7 +20,7 @@ pub(crate) enum Source {
     Step(usize),
     Event(kir::EventObjectRole),
     /// The creator's target slot.
-    Target(u32),
+    Target(kir::TargetUse),
 }
 
 /// What an ability offers the trigger it creates.

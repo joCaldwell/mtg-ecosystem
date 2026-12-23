@@ -244,51 +244,6 @@ impl RulesTxn {
         opponents(self, player)
     }
 
-    #[inline]
-    pub(super) fn bound_target_count(&self, entry: &StackInstance) -> usize {
-        bound_target_count(self, entry)
-    }
-
-    #[inline]
-    pub(super) fn top_has_target_domain(&self) -> Result<bool, String> {
-        top_has_target_domain(self)
-    }
-
-    #[inline]
-    pub(crate) fn has_target_domain(
-        &self,
-        program: &SpellProgram,
-        player: PlayerId,
-        source: &Characteristics,
-        source_object: Option<ObjectId>,
-        entry: Option<&StackInstance>,
-    ) -> Result<bool, String> {
-        has_target_domain(self, program, player, source, source_object, entry)
-    }
-
-    /// CR 115.3, 601.2c: each required slot needs a compatible choice.
-    /// Check the combination where individual availability is insufficient.
-    #[inline]
-    fn has_distinct_targets(
-        &self,
-        specs: &[TargetSpec],
-        player: PlayerId,
-        source: &Characteristics,
-        source_object: Option<ObjectId>,
-        entry: Option<&StackInstance>,
-        selected: &mut Vec<TargetEntity>,
-    ) -> Result<bool, String> {
-        has_distinct_targets(self, specs, player, source, source_object, entry, selected)
-    }
-
-    #[inline]
-    pub(crate) fn announced_target_legality(
-        &self,
-        entry: &StackInstance,
-    ) -> Result<Vec<bool>, String> {
-        announced_target_legality(self, entry)
-    }
-
     #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn controlled_creatures(&self, player: PlayerId) -> Result<Vec<ObjectId>, String> {
@@ -419,269 +374,7 @@ fn opponents(txn: &RulesTxn, player: PlayerId) -> Vec<PlayerId> {
         .filter(|p| *p != player)
         .collect()
 }
-fn bound_target_count(_txn: &RulesTxn, entry: &StackInstance) -> usize {
-    entry.targets.len()
-        + entry.player_targets.len()
-        + entry.stack_targets.len()
-        + entry.entity_targets.len()
-}
-fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
-    let top = txn.top()?;
-    if top.declaration.modes.is_none()
-        && let Some(modal) = txn.modal_declaration(top)?
-    {
-        let source = txn.targeting_characteristics(top)?;
-        return txn.modal_has_selection(
-            modal,
-            top.controller,
-            &source,
-            Some(top.source_id()?),
-            top.declaration.options.as_deref().unwrap_or_default(),
-            // CR 603.3d: a modal trigger's mode targets read its event too.
-            Some(top),
-        );
-    }
-    let program = txn.program_for(top)?;
-    let source = txn.targeting_characteristics(top)?;
-    // CR 603.3d: a trigger's targets read its frozen event.
-    txn.has_target_domain(
-        program,
-        top.controller,
-        &source,
-        Some(top.source_id()?),
-        Some(top),
-    )
-}
-/// CR 115.4, 601.2c: how many distinct members one counted or variable
-/// occurrence may announce: the objects `legal` admits and, for "any target",
-/// the players `controller` may target.
-fn occurrence_members(
-    txn: &RulesTxn,
-    spec: &TargetSpec,
-    controller: PlayerId,
-    legal: impl Fn(ObjectId) -> Result<bool, String>,
-) -> Result<usize, String> {
-    let mut members = if spec.route() == Some(TargetRoute::Entity) {
-        txn.targetable_players(controller)?.len()
-    } else {
-        0
-    };
-    for object in txn.state.rules.objects.values() {
-        members += usize::from(legal(object.id)?);
-    }
-    Ok(members)
-}
 
-/// [`occurrence_members`] for the sole occurrence of the announcing `entry`.
-pub(super) fn entry_occurrence_members(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    spec: &TargetSpec,
-) -> Result<usize, String> {
-    occurrence_members(txn, spec, entry.controller, |object| {
-        txn.object_target_legal_before_x(entry, object, spec)
-    })
-}
-
-fn has_target_domain(
-    txn: &RulesTxn,
-    program: &SpellProgram,
-    player: PlayerId,
-    source: &Characteristics,
-    source_object: Option<ObjectId>,
-    entry: Option<&StackInstance>,
-) -> Result<bool, String> {
-    // CR 601.2c, 107.3: the fewest targets any announcement needs. The
-    // caster may announce X as zero and pay no optional cost; an entry that
-    // has announced them needs that many.
-    let announced = match entry {
-        Some(entry) if program.variable_target_count().is_some() => txn.announced_x(entry)?,
-        _ => None,
-    };
-    let exact = match entry {
-        Some(entry) => division::exact_target_count(txn, program, entry)?,
-        None => None,
-    };
-    let minimum = exact.unwrap_or_else(|| {
-        program
-            .target_count_bounds(u32::MAX, Some(&announced.unwrap_or_else(Quantity::zero)))
-            .map_or(0, |(minimum, _)| minimum)
-    }) as usize;
-    if minimum == 0 {
-        return Ok(true);
-    }
-    let legal_object = |spec| -> Result<bool, String> {
-        for o in txn.state.rules.objects.values() {
-            if txn.object_target_legal_by(
-                o.id,
-                player,
-                source,
-                source_object,
-                spec,
-                XBound::Unannounced,
-                removal::TargetBinding::entry(entry),
-            )? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-    // CR 115.3, 601.2c: one counted or variable occurrence needs that many
-    // distinct legal members.
-    if let (true, Some(spec)) = (
-        program.target_group().is_some() || program.variable_target_count().is_some(),
-        program.targets.first(),
-    ) {
-        // The shared legality test the announcement and resolution use.
-        let eligible = occurrence_members(txn, spec, player, |object| {
-            txn.object_target_legal_by(
-                object,
-                player,
-                source,
-                source_object,
-                spec,
-                XBound::Unannounced,
-                removal::TargetBinding::entry(entry),
-            )
-        })?;
-        return Ok(eligible >= minimum);
-    }
-    let required = &program.targets[..minimum];
-    if required
-        .iter()
-        .any(|spec| !spec.announcement.distinct_from.is_empty())
-    {
-        return txn.has_distinct_targets(
-            required,
-            player,
-            source,
-            source_object,
-            entry,
-            &mut vec![],
-        );
-    }
-    for spec in program
-        .targets
-        .iter()
-        .filter(|spec| !spec.announcement.optional)
-    {
-        let present = match spec.route() {
-            None => false,
-            Some(TargetRoute::Entity) => {
-                !txn.targetable_players(player)?.is_empty() || legal_object(spec)?
-            }
-            Some(TargetRoute::Player) => !txn.eligible_players(&spec.domain, player)?.is_empty(),
-            Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield) => {
-                !txn.eligible_stack_targets_for(spec, player, entry.map(|e| e.id))
-                    .is_empty()
-                    || (spec.domain == TargetDomain::StackOrBattlefield && legal_object(spec)?)
-            }
-            Some(TargetRoute::Object) => legal_object(spec)?,
-        };
-        if !present {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-fn has_distinct_targets(
-    txn: &RulesTxn,
-    specs: &[TargetSpec],
-    player: PlayerId,
-    source: &Characteristics,
-    source_object: Option<ObjectId>,
-    entry: Option<&StackInstance>,
-    selected: &mut Vec<TargetEntity>,
-) -> Result<bool, String> {
-    let Some(spec) = specs.get(selected.len()) else {
-        return Ok(true);
-    };
-    // Distinct slots compare objects ("another target"), players ("each
-    // mode must target a different player") or both ("any other target").
-    let players = match spec.route() {
-        Some(TargetRoute::Player) => txn.eligible_players(&spec.domain, player)?,
-        Some(TargetRoute::Entity) => txn.targetable_players(player)?,
-        _ => vec![],
-    };
-    let mut candidates: Vec<TargetEntity> = players
-        .into_iter()
-        .map(|player| TargetEntity::Player { player })
-        .collect();
-    if spec.route() != Some(TargetRoute::Player) {
-        let objects = txn.state.rules.objects.values();
-        candidates.extend(objects.map(|object| TargetEntity::Object { object: object.id }));
-    }
-    for candidate in candidates {
-        if spec
-            .announcement
-            .distinct_from
-            .iter()
-            .any(|&prior| selected[prior as usize] == candidate)
-        {
-            continue;
-        }
-        if let TargetEntity::Object { object } = candidate
-            && !txn.object_target_legal_by(
-                object,
-                player,
-                source,
-                source_object,
-                spec,
-                XBound::Unannounced,
-                removal::TargetBinding::entry(entry),
-            )?
-        {
-            continue;
-        }
-        selected.push(candidate);
-        let possible =
-            txn.has_distinct_targets(specs, player, source, source_object, entry, selected)?;
-        selected.pop();
-        if possible {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-fn announced_target_legality(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<bool>, String> {
-    if !entry.entity_targets.is_empty() || !entry.stack_targets.is_empty() {
-        let program = txn.program_for(entry)?;
-        choices::target_bindings(program, txn.bound_target_count(entry))?
-            .map(|(spec, column, index)| {
-                if matches!(column, TargetRoute::Stack | TargetRoute::StackOrBattlefield) {
-                    let target = *entry
-                        .stack_targets
-                        .get(index)
-                        .ok_or("missing stack binding")?;
-                    let live = txn.state.rules.stack.iter().find(|row| row.id == target);
-                    return Ok(target != entry.id
-                        && live.is_some_and(|target| {
-                            txn.stack_target_legal(target, entry.controller, &spec.domain)
-                        }));
-                }
-                let target = entry
-                    .entity_targets
-                    .get(index)
-                    .ok_or("missing entity binding")?;
-                txn.entity_target_legal(*target, entry, spec.slot as usize)
-            })
-            .collect()
-    } else if !entry.player_targets.is_empty() {
-        entry
-            .player_targets
-            .iter()
-            .enumerate()
-            .map(|(slot, p)| txn.player_target_legal(entry, slot, *p))
-            .collect()
-    } else {
-        entry
-            .targets
-            .iter()
-            .enumerate()
-            .map(|(slot, target)| txn.object_target_legal(entry, slot, *target))
-            .collect()
-    }
-}
 #[cfg(feature = "testkit")]
 fn controlled_creatures(txn: &RulesTxn, player: PlayerId) -> Result<Vec<ObjectId>, String> {
     txn.state
@@ -775,12 +468,9 @@ fn validate_activation(
     if !match &ability.modal {
         // CR 700.2a: a modal ability needs one selection with legal targets.
         Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[], None)?,
-        None => txn.has_target_domain(
+        None => txn.has_required_targets(
             &ability.program,
-            player,
-            source.as_ref(),
-            Some(object),
-            None,
+            &targets::Targeting::proposed(player, &source, Some(object), None),
         )?,
     } {
         return Err("no eligible ability targets".into());
@@ -817,44 +507,20 @@ fn actions_request(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
 }
 fn actions_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
     match frame {
-        Frame::EntityTargets { cast } => txn.bind_entity_targets(cast)?,
-        Frame::StackTargets { cast } => txn.bind_stack_targets(cast)?,
-        Frame::PlayerTargets { cast } => {
-            let input = txn
-                .rules_mut()
-                .pending
-                .take()
-                .ok_or("missing player targets")?;
-            let players = input.players()?;
-            txn.rules_mut()
-                .stack
-                .last_mut()
-                .ok_or("missing player-target stack entry")?
-                .player_targets
-                .extend(players);
-            if cast.origin == AnnouncementOrigin::Activated {
-                txn.continue_activation_after_targets(cast)?;
-            } else {
-                txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
-            }
-        }
         Frame::ResolutionChoice {
             frame,
             choice: ResolutionChoice::CopyTargets { progress },
-        } => {
-            return txn.copy_target_step(frame, progress);
-        }
+        } => txn.copy_target_step(frame, progress),
         Frame::ResolutionChoice {
             frame,
             choice: ResolutionChoice::Retarget { affected },
-        } => return txn.retarget_step(frame, affected),
+        } => txn.retarget_step(frame, affected),
         Frame::ResolutionChoice {
             frame,
             choice: ResolutionChoice::MergePlace,
-        } => return txn.merge_place_step(frame),
-        _ => return Err("action frame invariant".into()),
+        } => txn.merge_place_step(frame),
+        _ => Err("action frame invariant".into()),
     }
-    Ok(())
 }
 fn finish_instruction(
     txn: &mut RulesTxn,
@@ -1001,20 +667,17 @@ fn validate_resolving_children(
             return Err("snapshot fight facts outside their damage frame".into());
         }
     txn.validate_damage_bindings(entry)?;
-    let count = txn.bound_target_count(entry);
-    let skipped = if program.uses_mixed_entity_targets() {
-        program.omitted_target(count)?
-    } else {
-        None
-    };
+    txn.validate_targets(entry)?;
     if entry.id != frame.stack_id
         || entry.id.0 >= txn.state.rules.next_stack_id
-        || !txn.announced_target_count_valid(program, entry)?
+        || !(frame.legal_targets.iter().map(Vec::len)).eq(entry
+            .targets
+            .groups()
+            .iter()
+            .map(Vec::len))
         || !txn.stack_entry_complete(entry)
         || frame.cursor as usize > program.instructions.len()
         || frame.outcomes.len() != frame.cursor as usize
-        || frame.legal_targets.len() != count + usize::from(skipped.is_some())
-        || skipped.is_some_and(|slot| frame.legal_targets.get(slot) != Some(&false))
     {
         return Err("snapshot resolving invocation invariant".into());
     }

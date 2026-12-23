@@ -297,15 +297,7 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     }
     let stack = txn.top()?.clone();
     let condition_check = txn.check_resolution_condition(&stack)?;
-    let mut legal_targets = txn.announced_target_legality(&stack)?;
-    // CR 608.2b: instructions index printed slots. Keep announcement and
-    // payment dense, inserting a hole only in the resolving frame.
-    let program = txn.program_for(&stack)?;
-    if program.uses_mixed_entity_targets()
-        && let Some(skipped) = program.omitted_target(legal_targets.len())?
-    {
-        legal_targets.insert(skipped, false);
-    }
+    let legal_targets = txn.target_legality(&stack)?;
     txn.rules_mut().frame = Frame::Resolve {
         frame: Resolving {
             procedure: None,
@@ -825,17 +817,13 @@ fn revalidate_departed_work(
                 | Frame::HybridCost { .. }
                 | Frame::AnnounceX { .. }
                 | Frame::AnnounceCounterRemoval { .. }
-                | Frame::EntityTargets { .. }
                 | Frame::Divide { .. }
                 | Frame::Targets { .. }
-                | Frame::StackTargets { .. }
-                | Frame::PlayerTargets { .. }
         );
         let targets_bad = match txn.state.rules.stack.last() {
-            Some(s) if proposing && txn.bound_target_count(s) != 0 => txn
-                .announced_target_legality(s)?
-                .iter()
-                .any(|legal| !*legal),
+            Some(top) if proposing => {
+                (txn.target_legality(top)?.iter().flatten()).any(|legal| !legal)
+            }
             _ => false,
         };
         let pending_bad = proposing
@@ -845,15 +833,14 @@ fn revalidate_departed_work(
                 .pending
                 .as_ref()
                 .is_some_and(|p| txn.validate_pending(p).is_err());
-        let no_domain = proposing && !txn.top_has_target_domain()?;
+        let no_domain = proposing && !txn.top_has_required_targets()?;
         let source_bad = cast.origin == AnnouncementOrigin::Activated
-            && (matches!(txn.state.rules.frame, Frame::EntityTargets { .. })
-                || match txn.top()?.source {
-                    Some(source) => txn
-                        .stack_source_terms_check(txn.top()?, txn.top()?.controller, source)?
-                        .is_err(),
-                    None => false,
-                })
+            && match txn.top()?.source {
+                Some(source) => txn
+                    .stack_source_terms_check(txn.top()?, txn.top()?.controller, source)?
+                    .is_err(),
+                None => false,
+            }
             && txn.current(txn.top()?.source_id()?).is_err();
         // CR 601.2e/601.6: proposal legality is checked before the
         // mana/payment stages (601.2f-h). A prohibition that appears

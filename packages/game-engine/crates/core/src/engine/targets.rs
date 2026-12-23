@@ -1,0 +1,907 @@
+//! The targets of a spell or ability. CR 115, 601.2c-d, 603.3d, 608.2b and
+//! 707.10c: which targets each printed group may be given, how many, the
+//! picks an invocation keeps, and which of them are still legal.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use std::borrow::Cow;
+
+use super::*;
+use mtg_contracts::kir::PlayerExpr;
+
+/// One announced target and each viewer's handle for it as it was chosen.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AnnouncedTarget {
+    Object {
+        object: ObjectId,
+        handles: Vec<publish::StoredObjectHandle>,
+    },
+    Player {
+        player: PlayerId,
+    },
+    Stack {
+        stack: StackId,
+        handles: Vec<publish::HandleId<b's'>>,
+    },
+}
+
+impl AnnouncedTarget {
+    pub(super) fn candidate(&self) -> Candidate<Rules> {
+        match *self {
+            Self::Object { object, .. } => Candidate::Object { object },
+            Self::Player { player } => Candidate::Player { player },
+            Self::Stack { stack, .. } => Candidate::Stack { stack },
+        }
+    }
+
+    pub fn object(&self) -> Option<ObjectId> {
+        match self {
+            Self::Object { object, .. } => Some(*object),
+            _ => None,
+        }
+    }
+
+    pub fn player(&self) -> Option<PlayerId> {
+        match self {
+            Self::Player { player } => Some(*player),
+            _ => None,
+        }
+    }
+
+    pub fn stack(&self) -> Option<StackId> {
+        match self {
+            Self::Stack { stack, .. } => Some(*stack),
+            _ => None,
+        }
+    }
+
+    /// The target as a recipient of damage.
+    pub(super) fn entity(&self) -> Option<TargetEntity> {
+        match *self {
+            Self::Object { object, .. } => Some(TargetEntity::Object { object }),
+            Self::Player { player } => Some(TargetEntity::Player { player }),
+            Self::Stack { .. } => None,
+        }
+    }
+}
+
+/// One pick of a group of targets.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pick {
+    pub target: AnnouncedTarget,
+    /// CR 601.2c: the player this target was picked for, in a group with a
+    /// number for each of several players.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerId>,
+    /// CR 601.2d: the share of a divided amount announced for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<Quantity>,
+}
+
+/// The picks of each printed group, in printed order. It holds no group until
+/// the targets are announced, and then every one, an empty one included.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Picks(pub Vec<Vec<Pick>>);
+
+impl Picks {
+    pub fn unannounced(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn groups(&self) -> &[Vec<Pick>] {
+        &self.0
+    }
+
+    pub fn group(&self, slot: u32) -> &[Pick] {
+        self.0.get(slot as usize).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Pick> {
+        self.0.iter().flatten()
+    }
+
+    /// Each pick with its group.
+    pub(super) fn placed(&self) -> impl Iterator<Item = (u32, &Pick)> {
+        (0..)
+            .zip(&self.0)
+            .flat_map(|(slot, group)| group.iter().map(move |pick| (slot, pick)))
+    }
+
+    pub fn count(&self) -> usize {
+        self.0.iter().map(Vec::len).sum()
+    }
+
+    pub(super) fn pick(&self, at: TargetUse) -> Option<&Pick> {
+        self.group(at.slot).get(at.member.unwrap_or(0) as usize)
+    }
+
+    pub(super) fn object(&self, at: TargetUse) -> Option<ObjectId> {
+        self.pick(at)?.target.object()
+    }
+
+    pub(super) fn player(&self, at: TargetUse) -> Option<PlayerId> {
+        self.pick(at)?.target.player()
+    }
+
+    pub(super) fn stack(&self, at: TargetUse) -> Option<StackId> {
+        self.pick(at)?.target.stack()
+    }
+
+    /// CR 115.1: the objects among the targets.
+    pub fn objects(&self) -> impl Iterator<Item = ObjectId> {
+        self.iter().filter_map(|pick| pick.target.object())
+    }
+
+    pub(super) fn object_set(&self) -> BTreeSet<ObjectId> {
+        self.objects().collect()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// CR 115.7, 707.10c: the same picks with new targets, given in order.
+    /// Each keeps its player and its share.
+    pub(super) fn retargeted(&self, targets: &[AnnouncedTarget]) -> Self {
+        let mut targets = targets.iter();
+        Self(
+            (self.0.iter())
+                .map(|group| {
+                    (group.iter().zip(targets.by_ref()))
+                        .map(|(pick, target)| Pick {
+                            target: target.clone(),
+                            ..pick.clone()
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
+    }
+
+    /// CR 601.2d: the announced shares, in order; empty when nothing is divided.
+    pub(super) fn shares(&self) -> Vec<Quantity> {
+        self.iter().filter_map(|pick| pick.share.clone()).collect()
+    }
+
+    /// The share announced for this target of a divided group.
+    pub(super) fn share_of(&self, slot: u32, target: TargetEntity) -> Option<Quantity> {
+        (self.group(slot).iter())
+            .find(|pick| pick.target.entity() == Some(target))?
+            .share
+            .clone()
+    }
+
+    pub(super) fn set_shares(&mut self, shares: Vec<Quantity>) {
+        for (pick, share) in self.0.iter_mut().flatten().zip(shares) {
+            pick.share = Some(share);
+        }
+    }
+}
+
+impl Resolving {
+    /// CR 608.2b: whether the pick was made and was legal as the resolution
+    /// began. A use that names no member of a group holds while any of its
+    /// picks is.
+    pub(super) fn legal(&self, at: TargetUse) -> bool {
+        (self.legal_targets.get(at.slot as usize)).is_some_and(|group| match at.member {
+            Some(member) => group.get(member as usize) == Some(&true),
+            None => group.contains(&true),
+        })
+    }
+
+    /// CR 608.2b: it has targets and every one of them is illegal. An empty
+    /// group names no target (CR 115.6).
+    pub(super) fn all_targets_illegal(&self) -> bool {
+        let mut picks = self.legal_targets.iter().flatten().peekable();
+        picks.peek().is_some() && picks.all(|legal| !legal)
+    }
+
+    pub(super) fn facts(&self, at: TargetUse) -> Option<&TargetFacts> {
+        (self.target_facts.get(at.slot as usize)?)
+            .get(at.member.unwrap_or(0) as usize)?
+            .as_ref()
+    }
+
+    /// The object a legal pick names.
+    pub(super) fn legal_object(&self, entry: &StackInstance, at: TargetUse) -> Option<ObjectId> {
+        (self.legal(at)).then(|| entry.targets.object(at)).flatten()
+    }
+
+    /// CR 608.2b: the picks of these groups that are still legal.
+    pub(super) fn legal_picks<'a>(
+        &'a self,
+        entry: &'a StackInstance,
+        slots: &'a [u32],
+    ) -> impl Iterator<Item = &'a Pick> {
+        slots.iter().flat_map(|&slot| {
+            let legal = self.legal_targets.get(slot as usize).into_iter().flatten();
+            (entry.targets.group(slot).iter().zip(legal))
+                .filter_map(|(pick, legal)| legal.then_some(pick))
+        })
+    }
+
+    /// The recipient of damage a legal pick names.
+    pub(super) fn legal_entity(
+        &self,
+        entry: &StackInstance,
+        at: TargetUse,
+    ) -> Option<TargetEntity> {
+        (self.legal(at))
+            .then(|| entry.targets.pick(at)?.target.entity())
+            .flatten()
+    }
+}
+
+/// CR 115.1, 601.2c: what chooses targets: a spell or ability on the stack,
+/// one proposed before it has an entry, or a copy not yet placed.
+pub(super) struct Targeting<'a> {
+    pub controller: PlayerId,
+    /// The characteristics protection and the description read; `None` when
+    /// they cannot be read, and then no object is a legal target.
+    pub characteristics: Option<Cow<'a, Characteristics>>,
+    pub source: Option<ObjectId>,
+    /// The entry whose event and source facts the description reads.
+    pub entry: Option<&'a StackInstance>,
+    /// The stack object that cannot be its own target (CR 115.5).
+    pub itself: Option<StackId>,
+    pub x: XBound<'a>,
+}
+
+impl<'a> Targeting<'a> {
+    pub(super) fn entry(txn: &'a RulesTxn, entry: &'a StackInstance) -> Self {
+        Self {
+            controller: entry.controller,
+            characteristics: txn.targeting_characteristics(entry).ok(),
+            source: entry.source,
+            entry: Some(entry),
+            itself: Some(entry.id),
+            x: XBound::Entry(entry.declaration.x.as_ref()),
+        }
+    }
+
+    /// Before X is announced: every other printed criterion applies.
+    pub(super) fn before_x(self) -> Self {
+        Self {
+            x: XBound::Unannounced,
+            ..self
+        }
+    }
+
+    /// A spell or ability `player` may announce.
+    pub(super) fn proposed(
+        player: PlayerId,
+        characteristics: &'a Characteristics,
+        source: Option<ObjectId>,
+        entry: Option<&'a StackInstance>,
+    ) -> Self {
+        Self {
+            controller: player,
+            characteristics: Some(Cow::Borrowed(characteristics)),
+            source,
+            entry,
+            itself: entry.map(|entry| entry.id),
+            x: XBound::Unannounced,
+        }
+    }
+}
+
+/// Which kinds of target a domain admits.
+struct Admits {
+    players: bool,
+    objects: bool,
+    stack: bool,
+}
+
+fn admits(domain: &TargetDomain) -> Admits {
+    let any = matches!(
+        domain,
+        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
+    );
+    let stack = matches!(domain, TargetDomain::Stack { .. });
+    Admits {
+        players: any || domain.is_player(),
+        objects: !stack && !domain.is_player(),
+        stack: stack || matches!(domain, TargetDomain::StackOrBattlefield),
+    }
+}
+
+impl RulesTxn {
+    /// CR 601.2c, 608.2b: whether `target` is a legal target of `spec`.
+    /// `pick` is the player it is picked for.
+    pub(super) fn target_legal(
+        &self,
+        by: &Targeting<'_>,
+        spec: &TargetSpec,
+        target: &Candidate<Rules>,
+        pick: Option<PlayerId>,
+    ) -> Result<bool, String> {
+        let admits = admits(&spec.domain);
+        match *target {
+            Candidate::Player { player } => Ok(admits.players
+                && self.is_live(player)
+                && (spec.domain != TargetDomain::OpponentPlayer || player != by.controller)
+                && self.player_targetable_by(player, by.controller)?),
+            Candidate::Object { object } => {
+                let Some(source) = by.characteristics.as_deref().filter(|_| admits.objects) else {
+                    return Ok(false);
+                };
+                self.object_target_legal_by(
+                    object,
+                    by.controller,
+                    source,
+                    by.source,
+                    spec,
+                    by.x,
+                    removal::TargetBinding {
+                        entry: by.entry,
+                        pick,
+                    },
+                )
+            }
+            Candidate::Stack { stack } => Ok(admits.stack
+                && by.itself != Some(stack)
+                && (self.state.rules.stack.iter())
+                    .find(|entry| entry.id == stack)
+                    .is_some_and(|entry| {
+                        self.stack_target_legal(entry, by.controller, &spec.domain)
+                    })),
+            _ => Ok(false),
+        }
+    }
+
+    /// CR 601.2c: visits every legal target of `spec`, players first in turn
+    /// order, until `visit` returns `false`. Offers, retargeting, copies and
+    /// the check that a proposal has targets all read this.
+    fn visit_targets(
+        &self,
+        by: &Targeting<'_>,
+        spec: &TargetSpec,
+        pick: Option<PlayerId>,
+        visit: &mut dyn FnMut(Candidate<Rules>) -> bool,
+    ) -> Result<(), String> {
+        let admits = admits(&spec.domain);
+        let rules = &self.state.rules;
+        let players = (admits.players.then(|| self.live_players()))
+            .into_iter()
+            .flatten()
+            .map(|player| Candidate::Player { player });
+        let objects = (admits.objects.then(|| rules.objects.values()))
+            .into_iter()
+            .flatten()
+            .map(|row| Candidate::Object { object: row.id });
+        let stack = (admits.stack.then(|| rules.stack.iter()))
+            .into_iter()
+            .flatten()
+            .map(|entry| Candidate::Stack { stack: entry.id });
+        for candidate in players.chain(objects).chain(stack) {
+            if self.target_legal(by, spec, &candidate, pick)? && !visit(candidate) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn legal_targets(
+        &self,
+        by: &Targeting<'_>,
+        spec: &TargetSpec,
+        pick: Option<PlayerId>,
+    ) -> Result<Vec<Candidate<Rules>>, String> {
+        let mut found = vec![];
+        self.visit_targets(by, spec, pick, &mut |candidate| {
+            found.push(candidate);
+            true
+        })?;
+        Ok(found)
+    }
+
+    /// CR 601.2b-c: how many targets `spec` can be given before X is announced.
+    pub(super) fn count_legal_targets(
+        &self,
+        entry: &StackInstance,
+        spec: &TargetSpec,
+    ) -> Result<u32, String> {
+        let mut count = 0;
+        let by = Targeting::entry(self, entry).before_x();
+        self.visit_targets(&by, spec, None, &mut |_| {
+            count += 1;
+            true
+        })?;
+        Ok(count)
+    }
+
+    /// CR 601.2c, 603.3d: whether the choices the program requires can be made.
+    pub(super) fn has_required_targets(
+        &self,
+        program: &SpellProgram,
+        by: &Targeting<'_>,
+    ) -> Result<bool, String> {
+        has_required_targets(self, program, by)
+    }
+
+    /// [`Self::has_required_targets`] of the entry announcing on top of the
+    /// stack, or of one of the modes it may still choose.
+    pub(super) fn top_has_required_targets(&self) -> Result<bool, String> {
+        let top = self.top()?;
+        let source = self.targeting_characteristics(top)?;
+        if top.declaration.modes.is_none()
+            && let Some(modal) = self.modal_declaration(top)?
+        {
+            return self.modal_has_selection(
+                modal,
+                top.controller,
+                &source,
+                Some(top.source_id()?),
+                top.declaration.options.as_deref().unwrap_or_default(),
+                // CR 603.3d: a modal trigger's mode targets read its event too.
+                Some(top),
+            );
+        }
+        let by = Targeting::proposed(top.controller, &source, Some(top.source_id()?), Some(top));
+        self.has_required_targets(self.program_for(top)?, &by)
+    }
+
+    /// CR 601.2c: the fewest and most picks the entry announces for `spec`
+    /// when `eligible` targets are legal; for each player, in a group with a
+    /// number for each.
+    pub(super) fn target_bounds(
+        &self,
+        entry: &StackInstance,
+        spec: &TargetSpec,
+        eligible: u32,
+    ) -> Result<(u32, u32), String> {
+        target_bounds(self, entry, spec, eligible)
+    }
+
+    /// CR 601.2c, 603.3d: the top entry has groups, and as announced each of
+    /// them is empty, so there is nothing to ask.
+    pub(super) fn announces_no_targets(&self) -> Result<bool, String> {
+        let entry = self.top()?;
+        let targets = &self.program_for(entry)?.targets;
+        for spec in targets {
+            // A printed number is never zero.
+            if spec.number.fixed().is_some()
+                || spec.number.each.is_some()
+                || self.target_bounds(entry, spec, u32::MAX)?.1 != 0
+            {
+                return Ok(false);
+            }
+        }
+        Ok(!targets.is_empty())
+    }
+
+    pub(super) fn target_decision(&self) -> Result<Decision<Rules>, String> {
+        target_decision(self)
+    }
+
+    /// CR 608.2b: which picks of `entry` are legal now, by group.
+    pub(crate) fn target_legality(&self, entry: &StackInstance) -> Result<Vec<Vec<bool>>, String> {
+        if entry.targets.count() == 0 {
+            return Ok(entry.targets.groups().iter().map(|_| vec![]).collect());
+        }
+        let program = self.program_for(entry)?;
+        let by = Targeting::entry(self, entry);
+        (program.targets.iter().zip(entry.targets.groups()))
+            .map(|(spec, group)| {
+                (group.iter())
+                    .map(|pick| self.target_legal(&by, spec, &pick.target.candidate(), pick.player))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// CR 601.2c, 603.3d: saves the answered picks on the top entry, with
+    /// each viewer's handle for what was chosen.
+    pub(super) fn store_targets(&mut self, id: StackId) -> Result<(), String> {
+        store_targets(self, id)
+    }
+
+    /// The chosen target with each viewer's handle for it.
+    pub(super) fn capture_target(
+        &mut self,
+        candidate: &Candidate<Rules>,
+    ) -> Result<AnnouncedTarget, String> {
+        Ok(match *candidate {
+            Candidate::Player { player } => AnnouncedTarget::Player { player },
+            Candidate::Object { object } => AnnouncedTarget::Object {
+                object,
+                handles: self.capture_trigger_source_handles(object)?,
+            },
+            Candidate::Stack { stack } => AnnouncedTarget::Stack {
+                stack,
+                handles: (0..4)
+                    .map(|viewer| self.stack_handle_id(PlayerId(viewer), stack).cloned())
+                    .collect::<Result<_, _>>()?,
+            },
+            _ => return Err("invalid target candidate".into()),
+        })
+    }
+
+    /// CR 601.2c, 608.2b: whether `picks` could have been announced for
+    /// `program` with this X. It reads no legality, which may have changed
+    /// since. A computed number is checked only against its fewest.
+    /// `original` is the player who announced them, unknown for a spell copy;
+    /// `limit` bounds the ids of stack targets.
+    pub(super) fn valid_picks(
+        &self,
+        program: &SpellProgram,
+        picks: &Picks,
+        x: Option<&Quantity>,
+        original: Option<PlayerId>,
+        limit: StackId,
+    ) -> bool {
+        valid_picks(self, program, picks, x, original, limit)
+    }
+
+    /// Restore validation of an entry whose targets are announced.
+    pub(super) fn validate_targets(&self, entry: &StackInstance) -> Result<(), String> {
+        validate_targets(self, entry)
+    }
+}
+
+/// CR 115.3: whether picks of these two groups must differ. The picks of one
+/// group always do.
+pub(super) fn must_differ(program: &SpellProgram, slot: u32, other: u32) -> bool {
+    slot == other
+        || (program.targets.get(slot.max(other) as usize))
+            .is_some_and(|spec| spec.distinct_from.contains(&slot.min(other)))
+}
+
+fn has_required_targets(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    by: &Targeting<'_>,
+) -> Result<bool, String> {
+    let mut required = vec![];
+    for (slot, spec) in (0..).zip(&program.targets) {
+        let least = least_targets(txn, by.entry, spec)?;
+        if least != 0 {
+            required.push((slot, spec, least));
+        }
+    }
+    let linked = |slot: u32| {
+        (required.iter()).any(|&(other, ..)| other != slot && must_differ(program, slot, other))
+    };
+    // The linked groups' choices, one row for each required pick.
+    let mut rows = vec![];
+    for &(slot, spec, least) in &required {
+        if linked(slot) {
+            let legal = std::rc::Rc::new(txn.legal_targets(by, spec, None)?);
+            rows.extend((0..least).map(|_| (slot, legal.clone())));
+            continue;
+        }
+        let mut missing = least;
+        txn.visit_targets(by, spec, None, &mut |_| {
+            missing -= 1;
+            missing != 0
+        })?;
+        if missing != 0 {
+            return Ok(false);
+        }
+    }
+    Ok(assignable(program, &rows, &mut vec![]))
+}
+
+/// CR 115.3, 601.2c: whether each row can be given one of its candidates so
+/// that the picks that must differ do.
+fn assignable<'a>(
+    program: &SpellProgram,
+    rows: &'a [(u32, std::rc::Rc<Vec<Candidate<Rules>>>)],
+    chosen: &mut Vec<(u32, usize, &'a Candidate<Rules>)>,
+) -> bool {
+    let Some((slot, legal)) = rows.get(chosen.len()) else {
+        return true;
+    };
+    // The picks of one group are interchangeable, so they are tried in order.
+    let from = (chosen.last())
+        .filter(|(group, ..)| group == slot)
+        .map_or(0, |(_, index, _)| index + 1);
+    for (index, candidate) in legal.iter().enumerate().skip(from) {
+        if (chosen.iter())
+            .any(|(other, _, prior)| must_differ(program, *slot, *other) && *prior == candidate)
+        {
+            continue;
+        }
+        chosen.push((*slot, index, candidate));
+        if assignable(program, rows, chosen) {
+            return true;
+        }
+        chosen.pop();
+    }
+    false
+}
+
+/// CR 601.2c, 107.3: the fewest targets `spec` may be given. A proposal may
+/// announce X as zero and pay no optional cost; an entry that has announced
+/// them needs that many.
+fn least_targets(
+    txn: &RulesTxn,
+    entry: Option<&StackInstance>,
+    spec: &TargetSpec,
+) -> Result<u32, String> {
+    if let Some(printed) = spec.number.min.as_fixed() {
+        return printed
+            .to_u32()
+            .ok_or_else(|| "printed target count".into());
+    }
+    let x = match entry {
+        Some(entry) if spec.number.min.is_announced_x() => txn.announced_x(entry)?,
+        Some(entry) => return computed_count(txn, entry, &spec.number.min),
+        None => None,
+    };
+    let (least, _) = (spec.number)
+        .form_bounds(Some(&x.unwrap_or_default()))
+        .ok_or("target count without its X")?;
+    Ok(least)
+}
+
+/// CR 601.2b-c, 107.1b: a count read from what the entry has announced so far.
+fn computed_count(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    count: &mtg_contracts::kir::Amount,
+) -> Result<u32, String> {
+    let count = txn.announcement_amount(entry, count)?;
+    let most = if count.is_negative() { 0 } else { u32::MAX };
+    Ok(count.to_u32().unwrap_or(most))
+}
+
+fn target_bounds(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    spec: &TargetSpec,
+    eligible: u32,
+) -> Result<(u32, u32), String> {
+    let number = &spec.number;
+    let least = computed_count(txn, entry, &number.min)?;
+    Ok(match &number.max {
+        None => (least, eligible),
+        Some(max) if max.as_fixed().is_some() || *max == number.min => {
+            (least, computed_count(txn, entry, max)?)
+        }
+        Some(max) => (least, computed_count(txn, entry, max)?.min(eligible)),
+    })
+}
+
+fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
+    let entry = txn.top()?;
+    let program = txn.program()?;
+    let by = Targeting::entry(txn, entry);
+    let mut candidates = vec![];
+    let mut slots: Vec<Slot> = vec![];
+    // The question's slots of each group.
+    let mut asked: Vec<Vec<u32>> = vec![];
+    for spec in &program.targets {
+        // CR 601.2c: a group with a number for each player asks each live
+        // one of them, in turn order from the controller.
+        let subjects = match &spec.number.each {
+            None => vec![None],
+            Some(players) => {
+                let mut ranked = vec![];
+                for player in txn.live_players() {
+                    if let Some(rank) = staples::per_player_rank(entry.controller, players, player)?
+                    {
+                        ranked.push((rank, player));
+                    }
+                }
+                ranked.sort();
+                ranked.into_iter().map(|(_, player)| Some(player)).collect()
+            }
+        };
+        let mut own = vec![];
+        for player in subjects {
+            let subject =
+                player.map(|player| candidate_index(&mut candidates, Candidate::Player { player }));
+            let allowed: Vec<u32> = (txn.legal_targets(&by, spec, player)?.into_iter())
+                .map(|target| candidate_index(&mut candidates, target))
+                .collect();
+            let eligible = u32::try_from(allowed.len()).map_err(|_| "target choice limit")?;
+            let (min, max) = txn.target_bounds(entry, spec, eligible)?;
+            own.push(slots.len() as u32);
+            slots.push(Slot {
+                role: SlotRole::Target { spec: spec.slot },
+                subject,
+                min,
+                max: if player.is_some() {
+                    max.min(eligible)
+                } else {
+                    max
+                },
+                allowed,
+                repeat: false,
+            });
+        }
+        asked.push(own);
+    }
+    // CR 115.3: "other" refers to the already-announced group.
+    let mut rules = vec![];
+    for (spec, own) in program.targets.iter().zip(&asked) {
+        for other in &spec.distinct_from {
+            let other = asked.get(*other as usize).ok_or("unasked target group")?;
+            for (&other, &own) in other.iter().flat_map(|o| own.iter().map(move |s| (o, s))) {
+                rules.push(JointRule::Distinct {
+                    slots: vec![other, own],
+                });
+            }
+        }
+    }
+    Ok(txn.decision(
+        entry.controller,
+        Reason::Targets {
+            specs: program.targets.clone(),
+        },
+        candidates,
+        Shape::Pick { slots, rules },
+    ))
+}
+
+fn store_targets(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
+    let input = (txn.rules_mut().pending.take()).ok_or("missing target input")?;
+    txn.validate_pending(&input)?;
+    let (Answer::Pick { picks: answered }, Shape::Pick { slots, .. }) =
+        (&input.answer, &input.decision.shape)
+    else {
+        return Err("expected target picks".into());
+    };
+    let mut picks = Picks(vec![vec![]; txn.program()?.targets.len()]);
+    for (slot, chosen) in slots.iter().zip(answered) {
+        let SlotRole::Target { spec } = slot.role else {
+            return Err("a target question asks only for targets".into());
+        };
+        let player = match slot.subject {
+            None => None,
+            Some(subject) => match input.decision.candidate(subject)? {
+                Candidate::Player { player } => Some(*player),
+                _ => return Err("target pick subject is not a player".into()),
+            },
+        };
+        for &index in chosen {
+            let target = txn.capture_target(input.decision.candidate(index)?)?;
+            let group = (picks.0.get_mut(spec as usize)).ok_or("missing target group")?;
+            group.push(Pick {
+                target,
+                player,
+                share: None,
+            });
+        }
+    }
+    save_picks(txn, id, picks)
+}
+
+/// CR 115.6: records that every group of the top entry was announced empty.
+pub(super) fn store_no_targets(txn: &mut RulesTxn, id: StackId) -> Result<(), String> {
+    let picks = Picks(vec![vec![]; txn.program()?.targets.len()]);
+    save_picks(txn, id, picks)
+}
+
+fn save_picks(txn: &mut RulesTxn, id: StackId, picks: Picks) -> Result<(), String> {
+    let entry = txn.rules_mut().stack.last_mut();
+    entry
+        .filter(|entry| entry.id == id && entry.targets.unannounced())
+        .ok_or("missing targeting invocation")?
+        .targets = picks;
+    Ok(())
+}
+
+fn valid_picks(
+    txn: &RulesTxn,
+    program: &SpellProgram,
+    picks: &Picks,
+    x: Option<&Quantity>,
+    original: Option<PlayerId>,
+    limit: StackId,
+) -> bool {
+    let groups = picks.groups();
+    if groups.len() != program.targets.len() {
+        return false;
+    }
+    let known = |spec: &TargetSpec, target: &AnnouncedTarget| {
+        let admits = admits(&spec.domain);
+        match target {
+            AnnouncedTarget::Player { player } => admits.players && player.0 < 4,
+            AnnouncedTarget::Object { object, handles } => {
+                admits.objects
+                    && handles.len() == 4
+                    && txn.state.rules.cards.contains_key(&object.card)
+            }
+            AnnouncedTarget::Stack { stack, handles } => {
+                admits.stack && handles.len() == 4 && *stack < limit
+            }
+        }
+    };
+    let each = program.targets.iter().zip(groups).all(|(spec, group)| {
+        let Some((least, most)) = spec.number.form_bounds(x) else {
+            return false;
+        };
+        let counted = match &spec.number.each {
+            None => {
+                group.iter().all(|pick| pick.player.is_none())
+                    && group.len() >= least as usize
+                    && most.is_none_or(|most| group.len() <= most as usize)
+            }
+            Some(players) => valid_pick_players(players, group, original),
+        };
+        counted && group.iter().all(|pick| known(spec, &pick.target))
+    });
+    let placed: Vec<_> = picks.placed().collect();
+    each && placed.iter().enumerate().all(|(index, (slot, pick))| {
+        placed[..index].iter().all(|(other, prior)| {
+            !must_differ(program, *slot, *other)
+                || pick.target.candidate() != prior.target.candidate()
+        })
+    })
+}
+
+/// CR 601.2c, 800.4a: one distinct seat for each pick, in turn order from the
+/// player who announced them, even after a departure. An ability's copy keeps
+/// that player. A spell's copy may have another controller (CR 707.10), so
+/// there only the seats themselves can be checked.
+fn valid_pick_players(players: &PlayerExpr, group: &[Pick], original: Option<PlayerId>) -> bool {
+    let mut last = None;
+    let mut seen = BTreeSet::new();
+    group.iter().all(|pick| {
+        let Some(player) = pick.player.filter(|player| player.0 < 4) else {
+            return false;
+        };
+        let ordered = original.is_none_or(|controller| {
+            let Ok(Some(rank)) = staples::per_player_rank(controller, players, player) else {
+                return false;
+            };
+            last.replace(rank).is_none_or(|previous| previous < rank)
+        });
+        seen.insert(player) && ordered
+    })
+}
+
+fn validate_targets(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
+    let program = txn.program_for(entry)?;
+    // A trigger's X is its entering object's history read (CR 107.3m); a
+    // missing record is an invariant breach, not "no X".
+    let x = if program.targets.iter().any(|spec| spec.number.is_x()) {
+        txn.announced_x(entry)?
+    } else {
+        None
+    };
+    let original = (!txn.is_spell_copy(entry)).then_some(entry.copy_of.unwrap_or(entry.controller));
+    // CR 115.7: a changed target may be newer than the entry.
+    let limit = match entry.target_update {
+        Some(_) => StackId(txn.state.rules.next_stack_id),
+        None => entry.id,
+    };
+    if !txn.valid_picks(program, &entry.targets, x.as_ref(), original, limit) {
+        return Err("snapshot announced target invariant".into());
+    }
+    for (spec, group) in program.targets.iter().zip(entry.targets.groups()) {
+        // It reads only the entry's payments, so it never changes once they
+        // are announced.
+        if spec.number.each.is_none()
+            && spec.number.min.as_fixed().is_none()
+            && least_targets(txn, Some(entry), spec)? as usize != group.len()
+        {
+            return Err("snapshot computed target count invariant".into());
+        }
+    }
+    for pick in entry.targets.iter() {
+        let current = match &pick.target {
+            AnnouncedTarget::Player { .. } => true,
+            // CR 400.7: a target may have left its zone; its handles then
+            // name an object that is no longer there.
+            AnnouncedTarget::Object { object, handles } => (0..).zip(handles).all(|(v, handle)| {
+                (txn.object_handle_id(PlayerId(v), *object)).map_or(true, |live| live == handle)
+            }),
+            AnnouncedTarget::Stack { stack, handles } => {
+                *stack != entry.id
+                    && (0..).zip(handles).all(|(v, handle)| {
+                        (txn.stack_handle_id(PlayerId(v), *stack))
+                            .map_or(true, |live| live == handle)
+                    })
+            }
+        };
+        if !current {
+            return Err("snapshot target handle invariant".into());
+        }
+    }
+    Ok(())
+}

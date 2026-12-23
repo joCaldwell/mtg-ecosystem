@@ -365,7 +365,7 @@ impl Site<'_> {
                 if let Some(slot) = own.and_then(|own| own.read.get())
                     && (*unless
                         || negates_target(&condition, slot, false)
-                        || !matches!(action.attachment_operands(), Some((_, Ref::Target { slot: host })) if host == slot))
+                        || !matches!(action.attachment_operands(), Some((_, Ref::Target { slot: host, .. })) if host == slot))
                 {
                     return reject("condition:target_branch_scope");
                 }

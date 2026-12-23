@@ -272,7 +272,10 @@ impl Strategy<'_> {
                     (
                         [
                             kir::DamageTo::Ref {
-                                who: kir::Ref::Target { slot: target_slot },
+                                who:
+                                    kir::Ref::Target {
+                                        slot: target_slot, ..
+                                    },
                             },
                         ],
                         fixed!(amount),
@@ -281,6 +284,18 @@ impl Strategy<'_> {
                             .get(*target_slot as usize)
                             .is_some_and(|t| entity_matches(t, target))
                         {
+                            damage.add(amount);
+                        }
+                    }
+                    (
+                        [
+                            kir::DamageTo::Objects {
+                                set: SetExpr::Targets { .. },
+                            },
+                        ],
+                        fixed!(amount),
+                    ) => {
+                        if s.entity_targets.iter().any(|t| entity_matches(t, target)) {
                             damage.add(amount);
                         }
                     }

@@ -1,8 +1,8 @@
 //! Invariants for installed replacement effects and their object/player bindings.
 use super::valid_set_effect_targets;
 use crate::engine::{
-    ObjectId, PlayerId, Quantity, ResolvedEffect, RulesTxn, TargetEntity, Zone, history_query,
-    replacement,
+    ObjectId, PlayerId, Quantity, ResolvedEffect, RulesTxn, TargetEntity, TargetUse, Zone,
+    history_query, replacement,
 };
 use mtg_contracts::kir::{
     InstallableRule, Lasts, Ref, ReplacedEvent, Replacement, ReplacementUses, Until,
@@ -107,8 +107,9 @@ fn valid_bindings(
                             && valid_move_incarnation(txn, effect, *object, 0)
                     }
                     _ => match binding.of {
-                        Ref::Target { slot } => {
-                            valid_move_replacement_target(txn, effect, *object, slot)
+                        Ref::Target { slot, member } => {
+                            let at = TargetUse { slot, member };
+                            valid_move_replacement_target(txn, effect, *object, at)
                         }
                         _ => valid_move_incarnation(txn, effect, *object, 0),
                     },
@@ -121,11 +122,11 @@ fn valid_move_replacement_target(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
     target: ObjectId,
-    slot: u32,
+    at: TargetUse,
 ) -> bool {
     let announced = txn
         .entry(effect.origin.stack_id)
-        .map(|entry| txn.bound_object_target(entry, slot as usize) == Some(&target));
+        .map(|entry| entry.targets.object(at) == Some(target));
     announced.unwrap_or(true) && valid_move_incarnation(txn, effect, target, 0)
 }
 

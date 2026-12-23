@@ -219,7 +219,7 @@ fn lower_delayed_trigger(
             if e.trigger.first_unread_field(&["what"]).is_none() =>
         {
             match referent::permanent(cx, &death.what)? {
-                Ref::Target { slot } => Some(slot),
+                Ref::Target { slot, .. } => Some(slot),
                 _ => None,
             }
         }

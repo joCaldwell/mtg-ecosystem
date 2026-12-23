@@ -538,7 +538,7 @@ impl Task {
                 .event_binding()?
                 .measured_object(txn, *role)?
                 .ok_or("missing action participant")?,
-            Ref::Target { slot } => {
+            Ref::Target { slot, member } => {
                 let Resolved::Present(target) = txn.evaluated_object(self, object)? else {
                     return Ok(None);
                 };
@@ -548,7 +548,7 @@ impl Task {
                 {
                     txn.object_before(target)?
                 } else {
-                    txn.kernel_target_facts(frame, *slot)?
+                    txn.kernel_target_facts(frame, TargetUse::of(slot, member))?
                         .object()
                         .ok_or("missing last-known action participant")?
                         .clone()

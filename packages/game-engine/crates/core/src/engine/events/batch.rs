@@ -919,9 +919,7 @@ fn entry_effect(
         return Err("unbound entry effects".into());
     }
     let named = match named {
-        Ref::Target { slot } if frame.legal_targets.get(*slot as usize) == Some(&true) => txn
-            .bound_object_target(entry, *slot as usize)
-            .copied()
+        Ref::Target { slot, member } => (frame.legal_object(entry, TargetUse::of(slot, member)))
             .into_iter()
             .collect(),
         Ref::EventObject { role } => entry.kind.event_binding()?.live_objects(txn, *role),

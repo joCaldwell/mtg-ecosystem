@@ -350,8 +350,7 @@ impl Walk<'_, '_> {
         };
         for read in reads.iter().flatten() {
             let shared = reads.iter().all(|part| part.contains(read));
-            let only =
-                matches!(read, AbsentRead::Ref(Ref::Target { slot, .. }) if Some(*slot) == only_target);
+            let only = matches!(read, AbsentRead::Ref(Ref::Target { slot, .. }) if Some(*slot) == only_target);
             if !shared && !only {
                 return kind("part amounts that differ in a read that can be absent (CR 608.2b)");
             }

@@ -226,7 +226,7 @@ fn validate_random_choice(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     let frame = txn.kernel_root()?;
     if !invocation_paid(txn)?
         || txn.chooser(task, chooser)? != Some(*player)
-        || (!frame.legal_targets.is_empty() && !frame.legal_targets.iter().any(|legal| *legal))
+        || frame.all_targets_illegal()
     {
         return Err("snapshot random choice invariant".into());
     }

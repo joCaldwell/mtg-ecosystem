@@ -82,7 +82,7 @@ fn land_choice(g: &mut Game) -> Decision<Rules> {
         (d.player, d.reason.clone()),
         (PlayerId(0), Reason::ResolveObjectChoice)
     );
-    assert!(g.state.rules.stack.last().unwrap().targets.is_empty());
+    assert_eq!(g.state.rules.stack.last().unwrap().targets.count(), 0);
     let QueryResult::Complete(QueryValue::Decision(Some(perm))) =
         g.player_decision_for(d.player, Budget::new(u64::MAX))
     else {

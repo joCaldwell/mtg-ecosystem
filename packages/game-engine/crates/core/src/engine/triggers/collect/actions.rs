@@ -208,7 +208,7 @@ pub(super) fn collect_cast_triggers(
             priority_paid_exile: from == Zone::Exile,
             spell: txn.object_before(entry.source_id()?)?,
             announcement: None,
-            targets: RulesTxn::targeted_permanents(entry).into_iter().collect(),
+            targets: entry.targets.object_set().into_iter().collect(),
             target_facts: vec![],
             comparison_types: vec![],
         }),

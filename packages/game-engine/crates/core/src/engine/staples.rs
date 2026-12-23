@@ -10,50 +10,6 @@ impl RulesTxn {
         creature_or_planeswalker(self, id)
     }
 
-    #[inline]
-    pub(crate) fn object_target_legal(
-        &self,
-        entry: &StackInstance,
-        slot: usize,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        object_target_legal(self, entry, slot, object)
-    }
-
-    #[inline]
-    pub(super) fn object_target_legal_for(
-        &self,
-        entry: &StackInstance,
-        object: ObjectId,
-        spec: &mtg_contracts::TargetSpec,
-        pick: Option<PlayerId>,
-    ) -> Result<bool, String> {
-        object_target_legal_for(self, entry, object, spec, pick)
-    }
-
-    /// CR 601.2b-c: the entry's target criteria before X is announced.
-    #[inline]
-    pub(super) fn object_target_legal_before_x(
-        &self,
-        entry: &StackInstance,
-        object: ObjectId,
-        spec: &mtg_contracts::TargetSpec,
-    ) -> Result<bool, String> {
-        object_target_legal_before_x(self, entry, object, spec)
-    }
-
-    #[inline]
-    fn entry_target_legal(
-        &self,
-        entry: &StackInstance,
-        object: ObjectId,
-        spec: &mtg_contracts::TargetSpec,
-        x: XBound<'_>,
-        pick: Option<PlayerId>,
-    ) -> Result<bool, String> {
-        entry_target_legal(self, entry, object, spec, x, pick)
-    }
-
     /// CR 115.1, 601.2c, 608.2b: whether `object` is a legal target of an
     /// object domain for `controller`, with `source` the targeting
     /// characteristics (last known once the source has left) and
@@ -89,83 +45,6 @@ impl RulesTxn {
 fn creature_or_planeswalker(txn: &RulesTxn, id: ObjectId) -> Result<bool, String> {
     txn.is_permanent_damage_recipient(id)
 }
-fn object_target_legal(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    slot: usize,
-    object: ObjectId,
-) -> Result<bool, String> {
-    let Ok(program) = txn.program_for(entry) else {
-        return Ok(false);
-    };
-    // CR 601.2c: every member of a variable occurrence reads its one spec;
-    // a per-player member also reads the player it was picked for.
-    let (spec, pick) = match program.variable_target_count() {
-        None => (slot, None),
-        Some(
-            mtg_contracts::kir::VariableTargetCount::Any
-            | mtg_contracts::kir::VariableTargetCount::X
-            | mtg_contracts::kir::VariableTargetCount::Computed { .. },
-        ) => (0, None),
-        Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => {
-            match entry.declaration.target_players.get(slot) {
-                Some(&player) => (0, Some(player)),
-                None => return Ok(false),
-            }
-        }
-    };
-    match program.targets.get(spec) {
-        Some(spec) => txn.object_target_legal_for(entry, object, spec, pick),
-        None => Ok(false),
-    }
-}
-fn object_target_legal_for(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    object: ObjectId,
-    spec: &mtg_contracts::TargetSpec,
-    pick: Option<PlayerId>,
-) -> Result<bool, String> {
-    txn.entry_target_legal(
-        entry,
-        object,
-        spec,
-        XBound::Entry(entry.declaration.x.as_ref()),
-        pick,
-    )
-}
-fn object_target_legal_before_x(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    object: ObjectId,
-    spec: &mtg_contracts::TargetSpec,
-) -> Result<bool, String> {
-    txn.entry_target_legal(entry, object, spec, XBound::Unannounced, None)
-}
-fn entry_target_legal(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    object: ObjectId,
-    spec: &mtg_contracts::TargetSpec,
-    x: XBound<'_>,
-    pick: Option<PlayerId>,
-) -> Result<bool, String> {
-    let Ok(source) = txn.targeting_characteristics(entry) else {
-        return Ok(false);
-    };
-    txn.object_target_legal_by(
-        object,
-        entry.controller,
-        &source,
-        Some(entry.source_id()?),
-        spec,
-        x,
-        removal::TargetBinding {
-            entry: Some(entry),
-            pick,
-        },
-    )
-}
 #[allow(clippy::too_many_arguments)]
 fn object_target_legal_by(
     txn: &RulesTxn,
@@ -177,7 +56,13 @@ fn object_target_legal_by(
     x: XBound<'_>,
     binding: removal::TargetBinding<'_>,
 ) -> Result<bool, String> {
-    if txn.protected_from(object, source) != Ok(false) {
+    // CR 115.4: "any target" is any permanent damage can be dealt to.
+    let damaged = match spec.domain {
+        TargetDomain::AnyDamageTarget => txn.creature_or_planeswalker(object)?,
+        TargetDomain::PlayerOrPlaneswalker => txn.is_battlefield_planeswalker(object),
+        _ => true,
+    };
+    if !damaged || txn.protected_from(object, source) != Ok(false) {
         return Ok(false);
     }
     let known;
@@ -221,11 +106,8 @@ fn object_target_legal_by(
         | TargetDomain::OwnGraveyardCard => txn.current(object).is_ok_and(|o| {
             txn.graveyard_target_legal_for(o, controller, source_object, spec, binding)
         }),
-        TargetDomain::AnyDamageTarget => {
-            txn.creature_or_planeswalker(object)? && txn.targetable_by(object, controller)?
-        }
-        TargetDomain::PlayerOrPlaneswalker => {
-            txn.is_battlefield_planeswalker(object) && txn.targetable_by(object, controller)?
+        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
+            txn.targetable_by(object, controller)?
         }
         _ => false,
     })

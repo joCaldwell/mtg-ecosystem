@@ -176,11 +176,11 @@ impl Site<'_> {
         // CR 700.2d: the account numbers a mode's target past earlier
         // occurrences. Translate only the counter's own target.
         if let PlayerExpr::ControllerOf {
-            object: Ref::Target { slot: account },
+            object: Ref::Target { slot: account, .. },
         } = payer
             && matches!(player, ast::PlayerRef::Controller(_))
             && let Node::Do(Verb::Counter {
-                what: object @ Ref::Target { slot },
+                what: object @ Ref::Target { slot, .. },
             }) = node
         {
             if targets

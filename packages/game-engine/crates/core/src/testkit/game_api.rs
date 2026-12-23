@@ -26,7 +26,6 @@ pub trait GameTestkit {
     ) -> Result<(), String>;
     fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String>;
 
-    fn announced_target_legality(&self, entry: &StackInstance) -> Vec<bool>;
     fn apply_departure(&mut self, player: PlayerId) -> Result<(), String>;
     fn apply_occurrence(&mut self, proposed: &ProposedEvent) -> Result<EventFacts, String>;
     fn apply_occurrence_with_prior(
@@ -136,15 +135,7 @@ pub trait GameTestkit {
     ) -> Option<DecisionContext>;
     fn effect_handle(&self, viewer: PlayerId, key: &EffectKey) -> Result<EffectHandle, String>;
     fn effect_limit(&self) -> usize;
-    fn eligible_players(&self, domain: TargetDomain, controller: PlayerId) -> Vec<PlayerId>;
-    fn eligible_stack_targets_for(
-        &self,
-        spec: &TargetSpec,
-        controller: PlayerId,
-        exclude: Option<StackId>,
-    ) -> Vec<StackId>;
     fn enter_turn_step(&mut self) -> Result<(), String>;
-    fn entity_legal(&self, target: TargetEntity) -> bool;
 
     fn event_group_limit(&self) -> usize;
     fn execute_kernel_instruction(
@@ -173,12 +164,6 @@ pub trait GameTestkit {
     ) -> bool;
     fn has_land_play_allowance(&self, player: PlayerId) -> bool;
     fn has_restriction(&self, object: ObjectId, restriction: CreatureRestriction) -> bool;
-    fn has_target_domain(
-        &self,
-        program: &SpellProgram,
-        player: PlayerId,
-        source: &Characteristics,
-    ) -> bool;
     fn history_charge(&self) -> usize;
     fn initial_query_task(&self, query: &Query) -> Result<Task, QueryRejection>;
     fn is_battlefield_creature(&self, id: ObjectId) -> bool;
@@ -215,7 +200,6 @@ pub trait GameTestkit {
     ) -> Result<MoveOutcome, String>;
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String>;
     fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a>;
-    fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool;
     fn observation_work_units(&self, viewer: PlayerId) -> Result<u64, String>;
     fn offer_commander_sba(&mut self, resume: Frame) -> Result<bool, String>;
     fn pay_announcement_costs(&mut self, cast: &Casting) -> Result<AnnouncementPayment, String>;
@@ -407,9 +391,6 @@ impl GameTestkit for Game {
         self.announce_cast(player, action)
     }
 
-    fn announced_target_legality(&self, entry: &StackInstance) -> Vec<bool> {
-        RulesTxn::announced_target_legality(self, entry).unwrap()
-    }
     fn apply_departure(&mut self, player: PlayerId) -> Result<(), String> {
         RulesTxn::apply_departure(self, player)
     }
@@ -704,22 +685,8 @@ impl GameTestkit for Game {
     fn effect_limit(&self) -> usize {
         RulesTxn::effect_limit(self)
     }
-    fn eligible_players(&self, domain: TargetDomain, controller: PlayerId) -> Vec<PlayerId> {
-        RulesTxn::eligible_players(self, &domain, controller).unwrap()
-    }
-    fn eligible_stack_targets_for(
-        &self,
-        spec: &TargetSpec,
-        controller: PlayerId,
-        exclude: Option<StackId>,
-    ) -> Vec<StackId> {
-        RulesTxn::eligible_stack_targets_for(self, spec, controller, exclude)
-    }
     fn enter_turn_step(&mut self) -> Result<(), String> {
         RulesTxn::enter_turn_step(self)
-    }
-    fn entity_legal(&self, target: TargetEntity) -> bool {
-        RulesTxn::entity_legal(self, target).unwrap()
     }
 
     fn event_group_limit(&self) -> usize {
@@ -770,14 +737,6 @@ impl GameTestkit for Game {
     fn has_restriction(&self, object: ObjectId, restriction: CreatureRestriction) -> bool {
         let restrictions = self.creature_restrictions(object, None).unwrap();
         restrictions.contains(&restriction)
-    }
-    fn has_target_domain(
-        &self,
-        program: &SpellProgram,
-        player: PlayerId,
-        source: &Characteristics,
-    ) -> bool {
-        RulesTxn::has_target_domain(self, program, player, source, None, None).unwrap()
     }
     fn history_charge(&self) -> usize {
         RulesTxn::history_charge(self).expect("valid fixture continuation")
@@ -853,9 +812,6 @@ impl GameTestkit for Game {
     }
     fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a> {
         RulesTxn::object_facts(self, object)
-    }
-    fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool {
-        RulesTxn::object_target_legal(self, entry, slot, object).unwrap()
     }
     fn observation_work_units(&self, viewer: PlayerId) -> Result<u64, String> {
         RulesTxn::observation_work_units(self, viewer)

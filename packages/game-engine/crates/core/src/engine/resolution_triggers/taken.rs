@@ -62,15 +62,15 @@ fn event_entry(
     Some(taken).filter(|taken| taken.members().next().is_some())
 }
 
-/// The legal target in `slot`: a permanent, or the controller of a spell or
+/// The legal target `at` this use: a permanent, or the controller of a spell or
 /// ability (CR 608.2h).
 fn target_entry(
     txn: &RulesTxn,
     frame: &Resolving,
     id: u32,
-    slot: u32,
+    at: TargetUse,
 ) -> Result<Option<Taken>, String> {
-    if let Some(&object) = txn.legal_kernel_object_targets(frame, &[slot])?.first()
+    if let Some(object) = frame.legal_object(txn.entry(frame.stack_id)?, at)
         && txn.is_battlefield_object(object)
     {
         let controller = txn.current(object)?.controller;
@@ -78,13 +78,11 @@ fn target_entry(
     }
     // Accepted gap: a spell whose control changes after registration keeps
     // the controller taken here.
-    Ok(stack_target_controller(frame, slot).map(|player| Taken::controller(id, player)))
+    Ok(stack_target_controller(frame, at).map(|player| Taken::controller(id, player)))
 }
 
-fn stack_target_controller(frame: &Resolving, slot: u32) -> Option<PlayerId> {
-    let slot = slot as usize;
-    let facts = frame.target_facts.get(slot)?.as_ref()?;
-    (frame.legal_targets.get(slot) == Some(&true)).then(|| facts.controller())
+fn stack_target_controller(frame: &Resolving, at: TargetUse) -> Option<PlayerId> {
+    (frame.facts(at).filter(|_| frame.legal(at))).map(TargetFacts::controller)
 }
 
 /// What the step `of` left for a trigger created now, `None` when there is
@@ -130,7 +128,9 @@ pub(super) fn take_entries(
     let mut found = take.is_empty();
     for &Take { id, from } in take {
         let taken = match from {
-            TakeFrom::Target { slot } => target_entry(txn, frame, id, slot)?,
+            TakeFrom::Target { slot, member } => {
+                target_entry(txn, frame, id, TargetUse { slot, member })?
+            }
             TakeFrom::Event { role } => {
                 let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
                 Some(event_entry(txn, id, binding, role).ok_or("missing taken event object")?)
@@ -316,7 +316,7 @@ pub(super) fn validate_taken(
                     && members.next().is_none()
             }
             // CR 603.7c: the bound target while the creator is on the stack.
-            TakeFrom::Target { slot } => {
+            TakeFrom::Target { slot, member } => {
                 let mut members = taken.members();
                 let object = members.next();
                 taken.reached().is_none()
@@ -325,7 +325,7 @@ pub(super) fn validate_taken(
                         || object.is_none() && may_be_empty(row, trigger))
                     && object.is_none_or(|object| {
                         entry.is_none_or(|entry| {
-                            txn.bound_object_target(entry, slot as usize) == Some(&object)
+                            entry.targets.object(TargetUse { slot, member }) == Some(object)
                         })
                     })
             }
@@ -374,8 +374,9 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
         let trigger = txn.resolution_trigger_node(row)?;
         for (taken, take) in row.taken.iter().zip(trigger.takes()) {
             let holds = match take.from {
-                TakeFrom::Target { slot } if !taken.players().is_empty() => {
-                    stack_target_controller(frame, slot).as_ref() == taken.players().first()
+                TakeFrom::Target { slot, member } if !taken.players().is_empty() => {
+                    stack_target_controller(frame, TargetUse { slot, member }).as_ref()
+                        == taken.players().first()
                 }
                 TakeFrom::Past { of } => {
                     let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;

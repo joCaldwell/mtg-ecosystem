@@ -175,7 +175,7 @@ impl Strategy<'_> {
                 },
                 ..
             }) => object.named().iter().any(
-                |(what, _)| matches!(what, kir::Ref::Target { slot: target } if *target == slot),
+                |(what, _)| matches!(what, kir::Ref::Target { slot: target, .. } if *target == slot),
             ),
             verb if let Some((
                 target_object!(target_slot),
