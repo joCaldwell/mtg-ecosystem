@@ -1,6 +1,8 @@
 //! Declining a move of an inspected card (CR 400.7, 608.2c, 701.20b).
-use super::*;
-use mtg_contracts::kir::{Amount, InspectSource};
+
+use super::choices;
+use crate::engine::{RulesTxn, kir};
+use mtg_contracts::kir::{Amount, InspectSource, Node, SetExpr, Verb};
 
 /// The next move of exactly the same revealed incarnations still applies
 /// if they never left. Otherwise only an undisturbed single top card has
@@ -23,7 +25,7 @@ pub(super) fn unmoved(txn: &RulesTxn, task: &kir::Task, what: &SetExpr) -> Optio
         && let Some(Node::Do(Verb::Move { what: next, to })) = steps.get(index as usize + 1)
         && next == what
     {
-        return Some(offers::destination(to));
+        return Some(choices::destination(to));
     }
 
     let mut node = root;

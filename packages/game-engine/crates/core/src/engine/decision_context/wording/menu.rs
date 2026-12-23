@@ -1,10 +1,13 @@
 //! CR 602.1a: what an activated ability does, in a menu's few words. These
 //! are menu labels only; an optional question keeps its own words.
-use super::*;
+
+use super::{PROMPT_LIMIT, choices, colour, counter_name, keyword_name, nouns, offers, title};
+use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
-    SearchSpec, SelectionZone, TokenPart, TokenSpec, TurnPart, ZoneExpr,
+    Amount, Atom, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule,
+    CombatSays, EventChange, Fixed, Lasting, Node, PlayAction, PlayerCounterKind, PlayerExpr,
+    PlayerResult, Ref, SearchSpec, SelectionZone, SetExpr, TokenPart, TokenSpec, TurnPart, Verb,
+    ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -209,7 +212,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
     // A move says where to after what it moves.
     let (moves, tail) = match verb {
         Verb::Move { to, .. } => {
-            let to = offers::destination(to);
+            let to = choices::destination(to);
             to.split_at(to.find(' ').unwrap_or(to.len()))
         }
         _ => ("", ""),
@@ -239,7 +242,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 .map(words)
                 .filter(fits)
                 .or_else(|| {
-                    let kind = offers::noun(filter, base, false);
+                    let kind = choices::noun(filter, base, false);
                     Some(words(nouns::Noun::plain(&kind))).filter(fits)
                 })
         }
@@ -363,7 +366,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::AddMana { .. } => "Add mana".into(),
         Verb::Search { search, .. } if search.from.is_library() => "Search library".into(),
         Verb::Search { player, search } => {
-            let to = offers::destination(&search.to);
+            let to = choices::destination(&search.to);
             chosen_cards(player, search, to)
                 .into_iter()
                 .flatten()
