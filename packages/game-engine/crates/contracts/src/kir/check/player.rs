@@ -126,7 +126,7 @@ impl VerbDesc for Player {
                 }
                 Ok(())
             }
-            Verb::AddPhases { .. } | Verb::EndTurn {} => Ok(()),
+            Verb::AddPhases { .. } | Verb::EndTurn {} | Verb::SetDayNight { .. } => Ok(()),
             _ => foreign(verb),
         }
     }
@@ -184,9 +184,10 @@ impl VerbDesc for Player {
                     },
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
-                    Verb::GameResult { .. } | Verb::CreateEmblem { .. } | Verb::EndTurn {} => {
-                        Ok(())
-                    }
+                    Verb::GameResult { .. }
+                    | Verb::CreateEmblem { .. }
+                    | Verb::EndTurn {}
+                    | Verb::SetDayNight { .. } => Ok(()),
                     // CR 208.3, 701.12g: the source's own power or toughness.
                     Verb::ExchangeLife {
                         player,
@@ -219,7 +220,10 @@ impl VerbDesc for Player {
 
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AddPhases { .. } | Verb::AddTurns { .. } | Verb::Skip { .. } => Ok(()),
+            Verb::AddPhases { .. }
+            | Verb::AddTurns { .. }
+            | Verb::Skip { .. }
+            | Verb::SetDayNight { .. } => Ok(()),
             _ => nested_default(verb),
         }
     }
@@ -277,6 +281,9 @@ impl VerbDesc for Player {
             | Verb::AddTurns { .. }
             | Verb::Skip { .. }
             | Verb::EndTurn {} => {}
+            Verb::SetDayNight { .. } => {
+                out.insert(Capability::DayNightV1);
+            }
             Verb::CreateEmblem { .. } => {
                 out.insert(Capability::EmblemsV1);
             }

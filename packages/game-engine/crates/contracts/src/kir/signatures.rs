@@ -592,15 +592,10 @@ const REMOVE_COUNTERS: VerbSignature = VerbSignature {
     projections: &[StepRole::Amount],
     ..CONTINUOUS
 };
+/// CR 701.27a: the selected permanents turn over together.
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
-    projections: &[],
-    slots: &[OperandSlot {
-        accepts: &[OperandClass::Source],
-        ..BATTLEFIELD_SUBJECTS
-    }],
-    distribution: Distribution::Single,
-    ..TAP_STATUS
+    ..PHASE_OUT
 };
 const COUNTER: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Counter,
@@ -810,6 +805,7 @@ pub enum Evaluated<'a> {
         parts: &'a [TokenPart],
         tapped: bool,
         attacking: Option<&'a AttackEntry>,
+        counters: &'a [EntryCounter],
     },
     Move {
         what: &'a SetExpr,
@@ -834,8 +830,7 @@ pub enum Evaluated<'a> {
         regeneration_forbidden: bool,
     },
     ChangeFace {
-        what: &'a Ref,
-        change: FaceChange,
+        what: &'a SetExpr,
     },
     Counter {
         what: &'a Ref,
@@ -935,6 +930,7 @@ impl<'a> Evaluated<'a> {
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::PhaseOut { what }
+            | Self::ChangeFace { what }
             | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. } => OperandClass::sets(what)
@@ -948,9 +944,7 @@ impl<'a> Evaluated<'a> {
                 (slot(0), OperandClass::set(what)),
                 (slot(1), OperandClass::amount(count)),
             ],
-            Self::ChangeFace { what, .. } | Self::Counter { what } => {
-                vec![(slot(0), OperandClass::reference(what))]
-            }
+            Self::Counter { what } => vec![(slot(0), OperandClass::reference(what))],
             Self::Discard { player, amount, .. } => {
                 let mut out = vec![(slot(0), OperandClass::player(player))];
                 if let Some(amount) = amount {
@@ -992,12 +986,15 @@ impl<'a> Evaluated<'a> {
                 slots
             }
             Self::Tokens {
-                controller, parts, ..
+                controller,
+                parts,
+                counters,
+                ..
             } => std::iter::once((slot(0), OperandClass::player(controller)))
                 .chain(
-                    parts
-                        .iter()
-                        .map(|part| (slot(1), OperandClass::amount(&part.count))),
+                    (parts.iter().map(|part| &part.count))
+                        .chain(counters.iter().map(|entry| &entry.amount))
+                        .map(|amount| (slot(1), OperandClass::amount(amount))),
                 )
                 .collect(),
             Self::Move { what, to } => {
@@ -1125,13 +1122,7 @@ impl Verb {
                     regeneration_forbidden: *regeneration_forbidden,
                 },
             )),
-            Self::ChangeFace { what, change } => Some((
-                &CHANGE_FACE,
-                Evaluated::ChangeFace {
-                    what,
-                    change: *change,
-                },
-            )),
+            Self::ChangeFace { what } => Some((&CHANGE_FACE, Evaluated::ChangeFace { what })),
             Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
             Self::Shuffle { player } => Some((
                 if player.is_group() {
@@ -1266,6 +1257,7 @@ impl Verb {
                 parts,
                 tapped,
                 attacking,
+                counters,
             } => Some((
                 &TOKENS,
                 Evaluated::Tokens {
@@ -1273,6 +1265,7 @@ impl Verb {
                     parts,
                     tapped: *tapped,
                     attacking: attacking.as_ref(),
+                    counters,
                 },
             )),
             _ => None,
@@ -1414,7 +1407,7 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             what: SetExpr::One { object },
             to:
                 Destination::Battlefield {
-                    face_down: None,
+                    face: EntryFace::Front | EntryFace::Transformed,
                     controller: PlayerExpr::OwnerOf { object: owner },
                     counters,
                     ..
@@ -1435,8 +1428,10 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             parts,
             tapped: false,
             attacking: None,
+            counters,
         }) => {
             controller.is_you()
+                && counters.is_empty()
                 && matches!(parts.as_slice(), [TokenPart { count, token: TokenSpec::Copy { original, .. } }]
                     if count.as_fixed().is_some() && member(original))
         }
@@ -1924,9 +1919,6 @@ pub fn optional_feasible(node: &Node) -> bool {
                             },
                     },
                 ) => !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)),
-                (V::ChangeFace, Evaluated::ChangeFace { what, change }) => {
-                    *what == Ref::Source && change == FaceChange::OtherPrintedFace
-                }
                 (
                     V::Draw
                     | V::CopyCard
@@ -1940,6 +1932,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     | V::Move
                     | V::TapStatus
                     | V::PhaseOut
+                    | V::ChangeFace
                     | V::ExchangeControl
                     | V::ClearStatus
                     | V::Destroy

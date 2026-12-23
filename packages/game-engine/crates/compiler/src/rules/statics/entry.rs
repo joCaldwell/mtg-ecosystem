@@ -56,11 +56,40 @@ pub(super) fn as_enters(x: &ast::StaticEffectAsEnters) -> Result<StaticAbility, 
     if !crate::references::names_source(what) {
         return Err(gap("entry-choice:source"));
     }
+    if day_if_neither(effects) {
+        return Ok(ability(
+            FunctioningZone::Battlefield,
+            StaticEffect::DayOnEntry {},
+        ));
+    }
     let choice = entry_choice(effects).ok_or_else(|| gap("entry-choice:as-enters"))?;
     Ok(ability(
         FunctioningZone::Battlefield,
         StaticEffect::ChooseOnEntry { choice },
     ))
+}
+
+/// CR 732.1: "if it's neither day nor night, it becomes day".
+fn day_if_neither(effects: &[ast::Sentence]) -> bool {
+    let [
+        ast::Sentence {
+            condition: Some(condition),
+            condition_kind: Some(ast::SentenceConditionKind::If),
+            condition_position: None,
+            steps,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+        },
+    ] = effects
+    else {
+        return false;
+    };
+    matches!(&**condition, ast::Condition::DayNight(now)
+        if now.state == ast::ConditionDayNightState::Neither)
+        && matches!(steps.as_slice(), [effect @ ast::Effect::SetDayNight(set)]
+            if set.to == ast::TriggerDayNightChangesTo::Day
+                && effect.first_unread_field(&["to"]).is_none())
 }
 
 /// CR 614.1c: "as [this permanent] enters, you may [pay life / reveal] ...".

@@ -3,8 +3,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
-    EventChange, FaceChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr,
-    PlayerResult, Ref, SearchSpec, SelectionZone, TurnPart, ZoneExpr,
+    EventChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
+    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -284,6 +284,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
         Verb::EndTurn {} => "End the turn".into(),
+        Verb::SetDayNight { to } => match to {
+            mtg_contracts::kir::DayNight::Day => "Make it day".into(),
+            mtg_contracts::kir::DayNight::Night => "Make it night".into(),
+        },
         Verb::AddTurns { player, count } => match (player.is_you(), count) {
             (true, 1) => "Take an extra turn".into(),
             (true, _) => "Take extra turns".into(),
@@ -457,11 +461,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         }
         .into(),
-        Verb::ChangeFace { change, .. } => match change {
-            FaceChange::OtherPrintedFace => "Change face",
-            FaceChange::RevealFront => "Turn face up",
-        }
-        .into(),
+        Verb::ChangeFace { .. } => "Change face".into(),
         Verb::SetClassLevel { level } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         // No short words are true of these yet.

@@ -148,6 +148,10 @@ pub struct VisibleTurn {
     /// CR 500.7: an effect added this turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extra: bool,
+    /// CR 732.1: whether it is day or night. Absent while it is neither; once
+    /// it is one of them, the game always has exactly one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_night: Option<mtg_contracts::kir::DayNight>,
     /// The turns that come next, as things stand now: the extra turns waiting,
     /// then one pass around the table. Empty when the turns after this one
     /// just go around the table from its owner.

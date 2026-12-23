@@ -802,6 +802,8 @@ impl Node {
                 toughness,
                 abilities: _,
                 labels: _,
+                // Its characteristics are fixed (`TokenRecipe::validate`).
+                back: _,
             }) = token
             else {
                 return false;
@@ -814,7 +816,8 @@ impl Node {
                 parts,
                 tapped: _,
                 attacking: None,
-            }) => parts.iter().all(recipe),
+                counters,
+            }) => parts.iter().all(recipe) && counters.iter().all(|entry| unbound(&entry.amount)),
             Node::Seq(steps) => {
                 !steps.is_empty()
                     && steps

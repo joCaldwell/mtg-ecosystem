@@ -20,7 +20,7 @@ pub use counters::{
     PlayerCounters, SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, ClearedStatus, Destination, FaceChange, FaceDownEntry, FaceDownListing,
+    AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
     LibraryPartitionDestination, SearchGroup, SearchSpec, SelectionZone,
 };
 pub use play::{
@@ -158,6 +158,10 @@ pub enum Verb {
     /// the turn goes straight to its cleanup step once the instructions after
     /// this one are done.
     EndTurn {},
+    /// CR 732.1: it becomes day or night for the whole game.
+    SetDayNight {
+        to: DayNight,
+    },
     Fight {
         first: Ref,
         second: Ref,
@@ -274,6 +278,9 @@ pub enum Verb {
         /// CR 508.4: the tokens enter attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<AttackEntry>,
+        /// CR 122.6, 614.1c: each token enters with these counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 701.17.
     Mill {
@@ -407,10 +414,10 @@ pub enum Verb {
         rule: InstallableRule,
         until: Until,
     },
-    /// CR 701.27.
+    /// CR 701.27a: every member turns its other printed face up together;
+    /// one that can't is skipped.
     ChangeFace {
-        what: Ref,
-        change: FaceChange,
+        what: SetExpr,
     },
     /// CR 701.22a, 701.25a: privately partition a library prefix. Order
     /// the unchosen cards on top and send the chosen cards to `destination`.
@@ -680,6 +687,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
+            | Self::ChangeFace { what }
             | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy {
@@ -800,6 +808,7 @@ impl Verb {
             | Self::AddTurns { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
+            | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
@@ -858,6 +867,16 @@ pub enum PlayerResult {
     Wins,
     /// CR 104.3e, 104.5: the player leaves the game (CR 800.4a).
     Loses,
+}
+
+/// CR 732.1: the designation the whole game has; none until one is set.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DayNight {
+    Day,
+    Night,
 }
 
 /// A phase kind [`Verb::AddPhases`] adds or [`Cond::CurrentPhase`] reads.

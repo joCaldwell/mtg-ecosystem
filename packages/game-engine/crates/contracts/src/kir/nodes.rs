@@ -74,6 +74,11 @@ pub enum Cond {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ordinal: Option<std::num::NonZeroU32>,
     },
+    /// CR 732.1: whether it is day, or night. Neither holds before the game
+    /// has a designation.
+    DayNight {
+        is: DayNight,
+    },
     Not {
         condition: Box<Cond>,
     },
@@ -103,7 +108,8 @@ impl Cond {
             | Self::Measured { .. }
             | Self::Decision { .. }
             | Self::DeclaredAttackers { .. }
-            | Self::CurrentPhase { .. } => Ok(()),
+            | Self::CurrentPhase { .. }
+            | Self::DayNight { .. } => Ok(()),
         }
     }
 
@@ -1343,6 +1349,7 @@ impl Node {
             | Verb::Tap { what }
             | Verb::Untap { what }
             | Verb::PhaseOut { what }
+            | Verb::ChangeFace { what }
             | Verb::ExchangeControl { what }
             | Verb::ClearStatus { what, .. } => one(what)?,
             verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,

@@ -240,8 +240,8 @@ export function performMove(session: PlaytestSession, action: MoveAction, log: L
       }
       delete f.lands_played;
       delete f.effects;
-      // A game runs from a kept hand, and holds no day or night.
-      Object.assign(f, action.frame, { day_night: "neither", fired: { untap: true, draw: true }, opening: { ...f.opening, stage: "playing", bottom: [] } });
+      // A game runs from a kept hand.
+      Object.assign(f, action.frame, { fired: { untap: true, draw: true }, opening: { ...f.opening, stage: "playing", bottom: [] } });
       log.push({ kind: "board" });
       break;
     }

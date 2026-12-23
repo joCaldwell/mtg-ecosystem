@@ -1774,6 +1774,10 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let phases = phases.clone();
             txn.nested_add_phases(task, &phases)?;
         }
+        Node::Do(Verb::SetDayNight { to }) => {
+            let to = *to;
+            txn.nested_set_day_night(task, to, block)?;
+        }
         Node::Do(Verb::AddTurns { player, count }) => {
             let (player, count) = (player.clone(), *count);
             txn.nested_add_turns(task, &player, count)?;

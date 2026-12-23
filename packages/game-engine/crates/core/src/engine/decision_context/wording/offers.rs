@@ -4,8 +4,8 @@ use super::*;
 use mtg_contracts::{
     CastKeyword, CastOption, CostCardZone, CostTerm,
     kir::{
-        Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, FaceDownEntry, KeywordAction,
-        PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
+        Amount, ChoiceBy, CounterSelection, EntryChoiceSpec, EntryFace, FaceDownEntry,
+        KeywordAction, PlayAction, PlayCost, PlayerExpr, Ref, SelectionZone, ZoneExpr,
     },
 };
 use replacement::{ReplacementAnswer, ReplacementChoice};
@@ -455,8 +455,8 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         // CR 701.40a, 701.58a: a listing instead says what the card becomes
         // (CR 708.2), which is neither action.
         Some(Battlefield {
-            face_down:
-                Some(FaceDownEntry {
+            face:
+                EntryFace::FaceDown(FaceDownEntry {
                     ward,
                     listing: None,
                 }),

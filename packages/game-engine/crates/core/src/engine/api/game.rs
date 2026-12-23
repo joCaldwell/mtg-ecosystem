@@ -314,6 +314,8 @@ impl RulesTxn {
                     losing_players: vec![],
                     cards: Arc::new(cards),
                     monarch: None,
+                    day_night: None,
+                    previous_turn_owner: None,
                     citys_blessing: BTreeSet::new(),
                     original_seating: (0..4).map(PlayerId).collect(),
                     play_permission_uses: std::array::from_fn(|_| vec![]),
@@ -372,6 +374,7 @@ impl RulesTxn {
         if let Some(PreparedMatch::Board(loaded)) = &game.prepared.match_source {
             let loaded = loaded.clone();
             board::load(&mut game, &loaded)?;
+            day_night::follow(&mut game)?;
         }
         game.grant_ascend()?;
         game.refresh_visibility()?;

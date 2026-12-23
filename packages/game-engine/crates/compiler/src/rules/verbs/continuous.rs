@@ -604,7 +604,7 @@ pub(super) fn on_entry(
         tapped: false,
         counters,
         attacking: None,
-        face_down: None,
+        face: kir::EntryFace::Front,
     } = to
     else {
         return Err(gap());

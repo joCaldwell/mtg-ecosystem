@@ -1920,7 +1920,7 @@ impl StoredPermittedView {
             all_safe &= self.stack.write_canonical_checked(writer)?;
         }
         put(writer, &mut meta_len, b"]")?;
-        // VisibleTurn fields in exact lexical order: coming, extra, lands_played, number, round,
+        // VisibleTurn fields in exact lexical order: coming, day_night, extra, lands_played, number, round,
         // schedule, skips, step, without.
         let VisibleTurn {
             number,
@@ -1929,6 +1929,7 @@ impl StoredPermittedView {
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
+            day_night,
             coming,
             skips,
             without,
@@ -1938,6 +1939,9 @@ impl StoredPermittedView {
             put(writer, &mut meta_len, b"\"coming\":")?;
             put_canonical(writer, &mut meta_len, &mut all_safe, coming)?;
             put(writer, &mut meta_len, b",")?;
+        }
+        if let Some(now) = day_night {
+            put(writer, &mut meta_len, day_night_field(*now))?;
         }
         if *extra {
             put(writer, &mut meta_len, b"\"extra\":true,")?;
@@ -2171,6 +2175,7 @@ impl StoredPermittedView {
             lands_played,
             schedule: mtg_view::PhaseSchedule { begun, to_come },
             extra,
+            day_night,
             coming,
             skips,
             without,
@@ -2183,6 +2188,9 @@ impl StoredPermittedView {
             len = len
                 .saturating_add(10) // `"coming":,`
                 .saturating_add(payload_charge(coming));
+        }
+        if let Some(now) = day_night {
+            len = len.saturating_add(day_night_field(*now).len());
         }
         if *extra {
             len = len.saturating_add(13); // `"extra":true,`
@@ -3274,6 +3282,13 @@ fn write_player_slice<W: Write>(out: &mut W, players: &[PlayerId]) -> Result<(),
     out.write_all(b"]").map_err(|e| e.to_string())
 }
 
+/// `VisibleTurn::day_night` as the canonical JSON has it.
+fn day_night_field(now: mtg_contracts::kir::DayNight) -> &'static [u8] {
+    match now {
+        mtg_contracts::kir::DayNight::Day => b"\"day_night\":\"day\",",
+        mtg_contracts::kir::DayNight::Night => b"\"day_night\":\"night\",",
+    }
+}
 fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
     let VisibleTurn {
         number,
@@ -3282,6 +3297,7 @@ fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
         lands_played,
         schedule: mtg_view::PhaseSchedule { begun, to_come },
         extra,
+        day_night,
         coming,
         skips,
         without,
@@ -3291,6 +3307,10 @@ fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<(), String> {
         out.write_all(b"\"coming\":").map_err(|e| e.to_string())?;
         write_canonical_field(out, coming)?;
         out.write_all(b",").map_err(|e| e.to_string())?;
+    }
+    if let Some(now) = day_night {
+        out.write_all(day_night_field(*now))
+            .map_err(|e| e.to_string())?;
     }
     if *extra {
         out.write_all(b"\"extra\":true,")

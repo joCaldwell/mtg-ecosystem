@@ -349,7 +349,10 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         if !subtypes.split_whitespace().any(|s| s == "Saga") {
             continue;
         }
-        if layout != FaceLayout::Single {
+        if !matches!(
+            layout,
+            FaceLayout::Single | FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+        ) {
             return Err(unsupported("source.layout", "layout:multiface_saga"));
         }
         if face.oracle_text.lines().any(|line| {
@@ -367,7 +370,11 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
         .ok_or_else(|| invalid("astSha256", "missing successful AST hash"))?;
     let mut faces = Vec::with_capacity(printed.len());
     for (index, source) in printed.into_iter().enumerate() {
-        if (layout != FaceLayout::Single && source.loyalty.is_some())
+        if (source.loyalty.is_some()
+            && !matches!(
+                layout,
+                FaceLayout::Single | FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+            ))
             || source.defense.is_some()
             || source.color_indicator.as_ref().is_some_and(|colors| {
                 colors.is_empty()

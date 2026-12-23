@@ -1998,9 +1998,6 @@ fn plan_quote(
                 && !(allow_sacrifice
                     && matches!(identity, ManaAbilityIdentity::Printed { .. })
                     && !o.face_down
-                    && o.faces.as_ref().is_none_or(|faces| {
-                        faces.active_face == Some(mtg_view::ViewCardFace::Front)
-                    })
                     && plain_source_sacrifice(ability))
             {
                 continue;

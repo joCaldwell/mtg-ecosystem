@@ -532,6 +532,7 @@ impl Origin {
             | C::CastReversal { stack_id, .. }
             | C::SpellCompletion { stack_id, .. } => (Root::Rule, Some(*stack_id)),
             C::Setup
+            | C::DayNight
             | C::Departure { .. }
             | C::ControlReconciliation
             | C::RevealAsDrawn { .. }
@@ -879,7 +880,7 @@ fn committed_counter_changes(
         | ProposedEvent::RemoveCounters { object, .. }
         | ProposedEvent::ChangeFace {
             object,
-            change: mtg_contracts::kir::FaceChange::RevealFront,
+            change: FaceChange::RevealFront,
         }
         | ProposedEvent::Untap { object } => {
             objects.insert(*object);
@@ -1433,7 +1434,7 @@ fn counter_placement_route(
     change: &CounterChange,
 ) -> Result<CounterPlacementRoute, String> {
     use CounterPlacementRoute as Route;
-    use mtg_contracts::kir::{CounterKind, FaceChange};
+    use mtg_contracts::kir::CounterKind;
 
     if let Some(entry) = &change.with_entry
         && let CounterHolder::Object { object, controller } = change.holder

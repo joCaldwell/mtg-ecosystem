@@ -65,6 +65,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::RemoveFromCombat(_)
         | E::Destroy(_)
         | E::CreateToken(_)
+        | E::Incubate(_)
         | E::Goad(_)
         | E::Explore(_)
         | E::Connive(_)
@@ -110,6 +111,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ExchangeValues(_)
         | E::Variant104(_)
         | E::GetEmblem(_)
+        | E::SetDayNight(_)
         | E::AddPhases(_)
         | E::AddTurns(_)
         | E::SkipTime(_)
@@ -139,7 +141,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant31(_)
         | E::Variant32(_)
         | E::BecomeStatus(_)
-        | E::SetDayNight(_)
         | E::Unattach(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
@@ -151,7 +152,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Behold(_)
         | E::CollectEvidence(_)
         | E::Venture(_)
-        | E::Incubate(_)
         | E::Earthbend(_)
         | E::Airbend(_)
         | E::UnlockDoor(_)
@@ -601,6 +601,10 @@ fn dispatch_combat_and_counters(
                 e.for_each.as_deref(),
             )
         }
+        E::Incubate(e) => {
+            reads_only(s, &["who", "amount", "times"])?;
+            keyword_actions::incubate(cx, e)
+        }
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             reads_only(s, &["what"])?;
             let on = if is_set(&e.what) {
@@ -775,6 +779,12 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
                 ast::EffectVariant4Effect::EndTurn => Ok(cx.act(Verb::EndTurn {})),
                 ast::EffectVariant4Effect::EndCombat => Err(step(name, "end_combat")),
             }
+        }
+        E::SetDayNight(e) => {
+            reads_only(s, &["to"])?;
+            Ok(cx.act(Verb::SetDayNight {
+                to: crate::operands::day_night(e.to),
+            }))
         }
         E::Variant53(e) => {
             reads_only(s, &["who"])?;

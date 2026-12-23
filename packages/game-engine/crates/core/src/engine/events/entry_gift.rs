@@ -214,7 +214,7 @@ pub(super) fn entry_terms(
         attached_to: entry.attached_to,
         resolving_spell: authority.resolving_spell(object),
         attacking: entry.attacking,
-        face_down: entry.face_down,
+        face: entry.face,
         exiled_face_down: entry.exiled_face_down,
     };
     (intended, modifiers)

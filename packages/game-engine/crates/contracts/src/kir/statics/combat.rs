@@ -591,18 +591,22 @@ pub(super) fn validate_combat_rule(
                 UntapStepRule::Join { players, .. } => players.is_each_other_than_you(),
                 _ => true,
             };
-            on_battlefield
-                && players_bound
-                && matches!(
-                    affects,
-                    Scope::Source
-                        | Scope::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            ..
-                        }
-                )
-                && action_scope_valid(affects, definition)
+            on_battlefield && players_bound && permanents_valid(affects, definition)
+        }
+        StaticRule::CantTurnOver { affects } => {
+            on_battlefield && permanents_valid(affects, definition)
         }
         _ => unreachable!("non-combat rule passed to validate_combat_rule"),
     }
+}
+
+fn permanents_valid(affects: &Scope, definition: &crate::Definition) -> bool {
+    matches!(
+        affects,
+        Scope::Source
+            | Scope::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            }
+    ) && action_scope_valid(affects, definition)
 }
