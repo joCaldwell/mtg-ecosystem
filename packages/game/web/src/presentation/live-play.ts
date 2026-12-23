@@ -3,7 +3,7 @@ import { attachedKind, attackedShort, blockedBadge, blockingBadge, citysBlessing
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
-import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
+import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { livePool } from './live-mana.ts';
 import { emblemMaker, namedApart, NO_TOKENS, printedCards, seatHandle, seatTones, sourceOracle, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View, type VisibleObject, type ZoneName } from './live-printings.ts';
 import { buildStack, stackAliases } from './live-stack.ts';
@@ -268,9 +268,11 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const own = object.zone.zone === 'battlefield' && object.copied_oracle_id && object.copied_oracle_id !== object.oracle_id && !object.token && !object.face_down
       ? printed.cards.get(object.oracle_id)?.faces[0]?.name : undefined, copy = own ? `${own}, as a copy` : null;
     const covered = object.merged?.slice(1).map((part) => under(object, part)) ?? [];
+    // Abilities a copy's exceptions added go with the rest of its copiable text.
+    const lost = object.printed_abilities_lost, copyAbilities = lost ? [] : object.gained_abilities ?? [];
     // The engine's quotes of abilities granted, or gained with a copy, are rules text: their costs draw as symbols.
     const rules = [...object.granted_abilities?.length ? grantLines(object) ?? [] : [],
-      ...(object.gained_abilities ?? []).flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
+      ...copyAbilities.flatMap(({ location, text }) => location.kind === 'exception' && text ? [text] : [])];
     // The current types, only where they differ from the face's type line
     // (less its supertypes, of which only a lost Legendary is said), with the
     // colours it has now. Art prints the copied card's own line, without what
@@ -289,6 +291,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const blocked = attack?.blocked ? blockedBadge(attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name)) : null;
     const facts = [
       copy,
+      lost ? LOST_ABILITIES.label : null,
       object.designations?.monstrous ? MONSTROUS.label : null,
       object.designations?.ring_bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
@@ -301,7 +304,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       linked.length ? `Exiled: ${linked.join(', ')}` : null,
       held.length ? `Exiled until this leaves the battlefield: ${held.join(', ')}` : null,
       // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
-      ...(object.gained_abilities ?? []).map(({ oracle_id, face, location, text }) => {
+      ...copyAbilities.map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
         const source = printed.cards.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
@@ -352,9 +355,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
         // Keywords core says it lost (CR 613.1f), struck through over its printed face.
-        ...(object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword)),
+        ...(lost ? [LOST_ABILITIES] : (object.keyword_changes?.lost ?? []).map((keyword) => lostKeywordMark(keyword))),
         // Protection qualities core says it lost (CR 702.16a), as one struck mark.
-        ...(lostQualities.length ? [{ key: 'lost:protection', short: 'Protection', label: `Lost ${protectionText(lostQualities)}`, struck: true }] : []),
+        ...(!lost && lostQualities.length ? [{ key: 'lost:protection', short: 'Protection', label: `Lost ${protectionText(lostQualities)}`, struck: true }] : []),
         ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
         ...(tax ? [tax] : []),
       ],

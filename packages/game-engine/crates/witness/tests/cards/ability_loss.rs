@@ -1,6 +1,7 @@
 //! Static ability loss, type replacement, land type grants, dependencies, and APNAP timestamps.
 //! CR 113.10, 205.1a-b, 205.3d, 205.4b, 302.6, 305.6-7, 604.3a, 613.1d/f, 613.4a-b, 613.6-8, 614.12, 700.5.
-use mtg_witness::{record, run_cases};
+use mtg_core::testkit::GameTestkit;
+use mtg_witness::{exec, record, run_cases, setup};
 
 const KENRITHS_TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
 const MYSTIC_SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
@@ -25,6 +26,31 @@ const DYNASTORIAN: &str = record!("09b7ea91-2620-4c45-af3c-60bbeab89966");
 const ANGELIC_DESTINY: &str = record!("8ba36878-0816-44c7-b543-8ebfc28c2ecd");
 const LIVING_LANDS: &str = record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 const YAVIMAYA: &str = record!("8dd5f5af-d2d8-4356-8617-8381081b930c");
+const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+
+/// CR 613.1f, 707.2: every seat is told that a permanent's printed abilities are gone, until they return.
+#[test]
+fn a_permanent_without_its_printed_abilities_says_so() {
+    let mut g = setup(
+        &[KEIGA, KENRITHS_TRANSFORMATION, DISENCHANT],
+        "any; 0B Keiga, the Tide Star; 0B Grizzly Bears; 0H Kenrith's Transformation; 0H Disenchant; 0B Forest*2; 0B Plains*2; libs Forest*6",
+    );
+    for (script, keiga_lost) in [
+        ("play 2 t=0 pay=4,5; settle", true),
+        ("play 3 t=2 pay=6,7; settle", false),
+    ] {
+        exec(&mut g, script);
+        for seat in [0, 1] {
+            let view = g.observe_seat(seat).view;
+            let lost = [0, 1].map(|card| {
+                let handle = g.handle_for(view.viewer, g.obj(card)).unwrap();
+                let row = view.objects.iter().find(|o| o.handle == handle);
+                row.unwrap().printed_abilities_lost
+            });
+            assert_eq!(lost, [keiga_lost, false], "seat {seat} after {script}");
+        }
+    }
+}
 
 /// CR 108.4a, 113.6b, 302.6, 605.3a: live grants from an owner's graveyard.
 #[test]
@@ -159,7 +185,6 @@ fn printed_and_resolving_type_changes_share_layer_four() {
     const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
     const JEST: &str = record!("5bc66b2d-a93c-449d-a090-b61e1613aa15");
     const LEYLINE: &str = record!("bc9f159b-984d-4b9f-8904-b38b5cb79636");
-    const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
     const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
     const VITALITY: &str = record!("3577c47e-76d3-4659-b922-31c4b74be3a0");
     run_cases(&[

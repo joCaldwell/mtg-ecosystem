@@ -11,6 +11,9 @@ export function lostKeywordMark(keyword: string): PlayBadge {
   return { key: `lost:${keyword}`, short: name, label: `Lost ${name.toLowerCase()}`, struck: true };
 }
 
+/** One struck mark for a permanent with none of its printed abilities (CR 613.1f). */
+export const LOST_ABILITIES: PlayBadge = { key: 'lost:abilities', short: 'Abilities', label: 'Lost all printed abilities', struck: true };
+
 /** Keyword abilities as rules text: "Flying, first strike". */
 export const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
 
@@ -31,10 +34,12 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
 
 /** What core states about a permanent now and its printed card cannot show:
  * gained keywords and protections (CR 613.1f, 707.2; lost ones are struck marks), granted
- * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered. */
+ * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered.
+ * With its printed abilities lost, every keyword and protection it has now came from something else. */
 export function objectState(object: VisibleObject, name: (player: number) => string): string[] {
-  const qualities = object.keyword_changes?.gained_qualities ?? [];
-  const gained = keywordText([...object.keyword_changes?.gained ?? [], ...(qualities.length ? [protectionText(qualities)] : [])]);
+  const lost = object.printed_abilities_lost;
+  const qualities = (lost ? object.protection_qualities : object.keyword_changes?.gained_qualities) ?? [];
+  const gained = keywordText([...(lost ? object.keywords : object.keyword_changes?.gained) ?? [], ...(qualities.length ? [protectionText(qualities)] : [])]);
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);
