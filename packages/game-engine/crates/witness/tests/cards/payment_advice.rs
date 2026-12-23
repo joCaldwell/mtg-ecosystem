@@ -112,6 +112,12 @@ fn activate(
             next = Answer::Pick { picks };
             continue;
         }
+        if let Reason::ManaColor { .. } = d.reason {
+            next = Answer::Pick {
+                picks: vec![vec![0]],
+            };
+            continue;
+        }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
             return view;
         };
@@ -546,6 +552,20 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H Grizzly Bears; 0B Simic Growth Chamber; 0B Forest*2; 1B Mana Flare",
             "cast 0",
             "chk tap 1=n",
+        ),
+        (
+            // CR 605.4a: the enchanted Forest asks for a color as it is tapped.
+            &[record!("cf14d4e5-5965-45ad-97f7-26facf2884b5")][..],
+            "any; 0H Fertile Ground; 0H Grizzly Bears; 0B Forest*2; libs Forest*6",
+            "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1",
+            "",
+        ),
+        (
+            // CR 107.14: one energy, so only one Hub makes {B}.
+            &[hub, record!("feb244f8-bcb1-44cf-9940-2719221a7309")][..],
+            "any; 0H Aether Hub; 0H Vampire Nighthawk; 0B Aether Hub; 0B Swamp",
+            "land 0; settle; cast 1",
+            "",
         ),
         (
             &[
