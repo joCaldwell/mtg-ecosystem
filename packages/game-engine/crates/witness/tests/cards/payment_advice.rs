@@ -112,6 +112,12 @@ fn activate(
             next = Answer::Pick { picks };
             continue;
         }
+        if let Reason::ManaColor { .. } = d.reason {
+            next = Answer::Pick {
+                picks: vec![vec![0]],
+            };
+            continue;
+        }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
             return view;
         };
@@ -548,6 +554,20 @@ fn payment_advice_pays_what_it_names() {
             "chk tap 1=n",
         ),
         (
+            // CR 605.4a: the enchanted Forest asks for a color as it is tapped.
+            &[record!("cf14d4e5-5965-45ad-97f7-26facf2884b5")][..],
+            "any; 0H Fertile Ground; 0H Grizzly Bears; 0B Forest*2; libs Forest*6",
+            "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1",
+            "",
+        ),
+        (
+            // CR 107.14: one energy, so only one Hub makes {B}.
+            &[hub, record!("feb244f8-bcb1-44cf-9940-2719221a7309")][..],
+            "any; 0H Aether Hub; 0H Vampire Nighthawk; 0B Aether Hub; 0B Swamp",
+            "land 0; settle; cast 1",
+            "",
+        ),
+        (
             &[
                 rite,
                 record!(witness_only "7eadffcb-1e15-44c1-b1db-78c71b8ec1ce"),
@@ -906,6 +926,18 @@ fn payment_advice_pays_what_it_names() {
             &chosen_tap[..],
             "any; 0H Exterminate!; 0B Woodland Changeling*2; 0B Cryptolith Rite; 0B Swamp*3",
             "cast 0; add_cost replicate,replicate; t 1; mana 1; col B; req",
+        ),
+        // CR 603.3, 704.5a: the damage of an earlier tap still waits for the
+        // spell, or is on the stack.
+        (
+            &[manabarbs][..],
+            "any; life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+            "cast 0; mana 1; req",
+        ),
+        (
+            &[manabarbs, doubled[1]][..],
+            "any; life 0=2; 0H Raise the Alarm; 0B Plains*2; 1B Manabarbs",
+            "mana 1; req; cast 0; req",
         ),
     ] {
         let mut g = setup(cards, board);

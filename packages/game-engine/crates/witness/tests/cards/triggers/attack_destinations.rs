@@ -295,14 +295,24 @@ fn an_attacked_planeswalker_blocks() {
     const BEHEMOTH: &str = record!("cadf7be1-4a74-4163-bb2f-6bfbbb557973");
     let split = "blk 1->0,6->0; to_choice; dmg_dist 1=3,6=3; settle; chk zone 6=G1";
     let alone = "blk 1->0; to Main2";
-    for (attacker, script) in [("Colossal Dreadmaw", split), ("Siege Behemoth", alone)] {
+    // CR 702.19b: the Bears that attack Jace deal it 2 of its 5 toughness.
+    let over = "blk 1->0; to_choice; div 1,1,1,p1,p1,p1; settle; chk life 1=37";
+    for (attacker, at_jace, script) in [
+        ("Colossal Dreadmaw", 0, split),
+        ("Siege Behemoth", 0, alone),
+        ("Colossal Dreadmaw", 7, over),
+    ] {
         let board = format!(
-            "any; 0B {attacker}; 1B Jace Beleren; 0B Liquimetal Coating; 0H Ensoul Artifact; 0B Island*2; 1B Grizzly Bears; libs Forest*6"
+            "any; 0B {attacker}; 1B Jace Beleren; 0B Liquimetal Coating; 0H Ensoul Artifact; 0B Island*2; 1B Grizzly Bears; 0B Grizzly Bears; libs Forest*6"
         );
         let mut g = setup(&[JACE, COATING, ENSOUL, BEHEMOTH], &board);
         exec(&mut g, "use 2 t=1 check; play 3 t=1 pay=4,5 check");
-        let attack = (g.obj(0), Candidate::Object { object: g.obj(1) });
-        declare(&mut g, &[attack]);
+        let mut attacks = vec![(g.obj(at_jace), Candidate::Object { object: g.obj(1) })];
+        if at_jace != 0 {
+            let player = PlayerId(1);
+            attacks.push((g.obj(0), Candidate::Player { player }));
+        }
+        declare(&mut g, &attacks);
         exec(&mut g, &format!("{script}; chk zone 1=G1; recover"));
     }
 }

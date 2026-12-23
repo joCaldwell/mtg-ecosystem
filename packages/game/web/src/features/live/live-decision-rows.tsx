@@ -3,7 +3,7 @@ import { PlayManaSymbol, PlayManaText, TableChoiceRow, type PlayCard, type PlayT
 import { seenFaceDown } from '@multiverse/game-ui/badges';
 import { xCost, type DecisionBinding, type DecisionCompletion, type DecisionContext, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { anyManaText, costText, finishAnswer, poolText, type PayShape, type Pilot } from '../../decisions/payment.ts';
-import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
+import { admitsTablePick, askedPrompt, countTablePick, emptyTableDraft, hasLeft, namedSlots, numberTwins, offerNote, offeredPass, openingTableDraft, ownTablePicks, promptTableOptions, shortCasts, stepProgress, tableDraftComplete, tableMost, tableProgress, tableSlotOrder, takenSlot, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, pairTablePick, type PairEnd, type TablePairing } from '../../decisions/table-pairing.ts';
 import { ownCreatureTypes } from '../../presentation/creature-types.ts';
 import { voteProgress } from '../../presentation/live-log-panel.ts';
@@ -445,7 +445,12 @@ export function useDecisionRow({
       const label = said.startsWith('Cast ') ? `Cast ${card} ${said.slice(5)}` : said.includes(': ') ? `${said} · ${card}` : `${said} ${card}`;
       return { ...option, label: label + option.label.slice(said.length) };
     };
-    const asButtons = (list: readonly TableOption[]): RowOption[] => list.map(named).map<RowOption>((option) => {
+    // Core numbers a choice's twins, but not two permanents' alike actions at priority.
+    const apart = (list: readonly TableOption[]) => {
+      const labels = pick.single ? numberTwins(list.map((option) => option.label)) : null;
+      return labels ? list.map((option, i) => ({ ...option, label: labels[i]! })) : list;
+    };
+    const asButtons = (list: readonly TableOption[]): RowOption[] => apart(list.map(named)).map<RowOption>((option) => {
       const set = group(option);
       if (set) return { id: `group:${set.first}`, label: `${explanation.candidates![set.first]!.text} ×${set.count}`,
         media: media(option), members: groups.get(set.first)!.map(button) };

@@ -155,5 +155,15 @@ fn attach_on_resolution_skullclamp_and_protection() {
             "use 1 t=0 pay=3; chk attach 1=0; use 2 t=0 pay=4; chk attach 1=-; restore; chk qualities 0=artifacts; next_turn",
             "zone 1=B; attach 1=-; qualities 0=-",
         ),
+        (
+            "an attached Equipment that becomes a 0/0 creature is put into the graveyard once",
+            &[
+                record!("c1121b83-1ba2-473d-89c9-e3bbd4529072"),
+                record!("51092634-308e-4779-aa51-182715dbc734"),
+            ],
+            "any; 0B Paradise Mantle; 0B Grizzly Bears; 0H March of the Machines; 0B Island*5; libs Island*6",
+            "use 0 t=1 pay=3 check; chk attach 0=1; play 2 pay=4,5,6,7 check; settle",
+            "attach 0=-; zone 0=G0",
+        ),
     ]);
 }

@@ -17,6 +17,7 @@ fn picks_payments_and_viewer_schema_enforce_constraints() {
         anchor: None,
         any_mana: None,
         life: None,
+        damage_due: None,
         cost: ManaCost {
             generic: 1.into(),
             colored: vec![Color::G],

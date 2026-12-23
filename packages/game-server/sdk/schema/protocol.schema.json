@@ -6068,6 +6068,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 107.14: pays energy counters.",
+          "properties": {
+            "amount": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "effect": {
+              "const": "energy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "effect",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "effect": {
               "const": "other",
@@ -10137,6 +10155,17 @@
             },
             "cost": {
               "$ref": "#/$defs/ManaCost"
+            },
+            "damage_due": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ManaEffect"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Damage the payer will be dealt by triggers of earlier taps, which\nstill wait or are on the stack (CR 603.3). No amount when it isn't\nknown. Only set while mana may be made."
             },
             "life": {
               "anyOf": [

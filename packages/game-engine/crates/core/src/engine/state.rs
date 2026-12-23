@@ -267,7 +267,6 @@ impl RulesState {
 pub(in crate::engine) struct StaticSummary {
     pub land_type_setters: bool,
     pub ability_removers: bool,
-    pub remove_keywords: bool,
     pub layer_type: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
