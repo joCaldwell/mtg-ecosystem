@@ -16,8 +16,7 @@ import { deckWithheld, isAdmin, linkReadableSql } from "../safety.ts";
 import { type Actor, type DeckRole, isDeckOwner, requireDeckOwner, authorOf, PermissionError, requireUi } from "../actor.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { lintProse, requireCardById } from "../cards.ts";
-import { estimateCost, priceResolver, type Currency, type PriceMetadata, type ResolvedPrice } from "../prices.ts";
-import { mapBracket, PowerProfileSchema, type BracketMapping } from "./power.ts";
+import { estimateCost, priceResolver, type PriceMetadata, type ResolvedPrice } from "../prices.ts";
 
 export type Role = "card" | "commander" | "companion";
 export type DeckCategory = "paper" | "theorycrafted" | "archived";
@@ -225,9 +224,6 @@ export interface DeckSummary {
   pending_document_edits: number;
   visibility: Visibility;
   slug: string | null;
-  /** Lightweight showcase stats so Home avoids loading the full 100-card composite. */
-  cost?: { cents: number; currency: Currency; as_of: string | null };
-  power_mapping?: BracketMapping | null;
 }
 
 /** The roster: one line per deck, enough to choose which one to open. */
@@ -246,7 +242,7 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
        LEFT JOIN (SELECT deck_id, MAX(ts) AS edited_at FROM log WHERE user_id = ? AND deck_id IS NOT NULL AND kind != 'reject' GROUP BY deck_id) e ON e.deck_id = d.id
        WHERE d.user_id = ? ORDER BY d.name`,
     )
-    .all(actor.user_id, actor.user_id) as unknown as Array<Omit<DeckSummary, "commanders" | "commander_art" | "cost" | "power_mapping">>;
+    .all(actor.user_id, actor.user_id) as unknown as Array<Omit<DeckSummary, "commanders" | "commander_art">>;
   if (!rows.length) return [];
 
   const deckIds = rows.map(r => r.id);
@@ -265,76 +261,12 @@ export function listDecks(db: Database, actor: Actor): DeckSummary[] {
     }
   }
 
-  // Only the 4 newest non-archived decks appear in Home's showcase; skip
-  // computing prices and bracket mappings for the rest of the roster.
-  const parseTs = (ts: string) => Date.parse(ts.includes("T") ? ts : `${ts.replace(" ", "T")}Z`) || 0;
-  const showcaseIds = rows
-    .filter(r => r.category !== "archived")
-    .sort((a, b) => parseTs(b.edited_at) - parseTs(a.edited_at))
-    .slice(0, 4)
-    .map(r => r.id);
-  const showcaseSet = new Set(showcaseIds);
-
-  const centsByDeck = new Map<number, number>();
-  const powerByDeck = new Map<number, BracketMapping>();
-  let priceCurrency: Currency | undefined;
-  let priceAsOf: string | null = null;
-  if (showcaseIds.length) {
-    const prices = priceResolver(db, actor);
-    priceCurrency = prices.currency;
-    priceAsOf = prices.as_of;
-    const storeList = prices.stores.map(s => `'${s}'`).join(",");
-    const priceJoin = prices.stores.length === 1
-      ? `LEFT JOIN card_prices cp ON cp.oracle_id = dc.oracle_id AND cp.currency = '${prices.currency}' AND cp.store = '${prices.stores[0]}'`
-      : `LEFT JOIN (SELECT oracle_id, MIN(cents) AS cents FROM card_prices WHERE currency = '${prices.currency}' AND store IN (${storeList}) GROUP BY oracle_id) cp ON cp.oracle_id = dc.oracle_id`;
-    const marks = showcaseIds.map(() => "?").join(",");
-    for (const p of db.prepare(
-      `SELECT dc.deck_id, COALESCE(SUM(CASE WHEN cp.cents IS NOT NULL THEN dc.quantity * cp.cents ELSE 0 END), 0) AS cents
-       FROM deck_cards dc ${priceJoin}
-       WHERE dc.deck_id IN (${marks}) AND dc.maybe = 0
-       GROUP BY dc.deck_id`,
-    ).all(...showcaseIds) as Array<{ deck_id: number; cents: number }>) {
-      centsByDeck.set(p.deck_id, p.cents);
-    }
-
-    const assessments = db.prepare(
-      `SELECT pa.deck_id, pa.profile_json, pa.game_changers_json
-       FROM power_assessments pa
-       JOIN decks d ON d.id = pa.deck_id
-       WHERE d.id IN (${marks}) AND d.user_id = ? AND pa.revision = d.revision
-         AND pa.id = (SELECT MAX(id) FROM power_assessments WHERE deck_id = d.id)`,
-    ).all(...showcaseIds, actor.user_id) as Array<{ deck_id: number; profile_json: string; game_changers_json: string }>;
-    if (assessments.length) {
-      const aIds = assessments.map(a => a.deck_id);
-      const aMarks = aIds.map(() => "?").join(",");
-      const gcByDeck = new Map<number, { count: number; unknown: number }>();
-      for (const r of db.prepare(
-        `SELECT dc.deck_id,
-                SUM(CASE WHEN c.game_changer = 1 THEN dc.quantity ELSE 0 END) AS count,
-                SUM(CASE WHEN c.game_changer IS NULL THEN dc.quantity ELSE 0 END) AS unknown
-         FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-         WHERE dc.deck_id IN (${aMarks}) AND dc.maybe = 0 GROUP BY dc.deck_id`,
-      ).all(...aIds) as Array<{ deck_id: number; count: number; unknown: number }>) {
-        gcByDeck.set(r.deck_id, { count: r.count ?? 0, unknown: r.unknown ?? 0 });
-      }
-      for (const a of assessments) {
-        const profile = PowerProfileSchema.parse(JSON.parse(a.profile_json));
-        const gc = gcByDeck.get(a.deck_id) ?? { count: 0, unknown: 0 };
-        powerByDeck.set(a.deck_id, mapBracket(profile, gc.count, { incompleteGameChangers: gc.unknown > 0 }));
-      }
-    }
-  }
-
   return rows.map((r) => {
     const cards = byDeck.get(r.id) ?? [];
     return {
       ...r,
       commanders: cards.map(c => c.name),
       commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
-      ...(showcaseSet.has(r.id) && priceCurrency ? {
-        cost: { cents: centsByDeck.get(r.id) ?? 0, currency: priceCurrency, as_of: priceAsOf },
-        power_mapping: powerByDeck.get(r.id) ?? null,
-      } : {}),
     };
   });
 }
