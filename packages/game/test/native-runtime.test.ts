@@ -145,6 +145,14 @@ test("a lifecycle child's exit diagnostic carries its exit code and a credential
     await assert.rejects(adapter.ensure(game, AbortSignal.timeout(5_000)));
     await new Promise(resolve => setTimeout(resolve, 300));
     assert.deepEqual(events.find(event => event.source === "adapter" && event.stage === "child"), { source: "adapter", game_id: game.id, stage: "child", cause: "child_exit", exit_code: 3, stderr_tail: ['Error: "native resume(0) failed: Busy" at [redacted]'] });
+    // What the game does by itself (`advance`) is a record but no answer.
+    const worker = join(directory, game.id, "registry", "matches", game.id, "worker");
+    await mkdir(worker, { recursive: true });
+    const saved = new DatabaseSync(join(worker, "match.sqlite3"));
+    saved.exec("CREATE TABLE records(sequence INTEGER PRIMARY KEY,body TEXT NOT NULL)");
+    for (const operation of ["advance", "decision", "advance", "go_on", "concede"]) saved.prepare("INSERT INTO records(body) VALUES(?)").run(JSON.stringify({ record: { action: { action: "core", operation: { operation } } } }));
+    saved.close();
+    assert.equal(await adapter.lastAnswer(game, AbortSignal.timeout(5_000)), 3);
   } finally { await fixture.close(); await rm(directory, { recursive: true, force: true }); }
 });
 // ---- Opt-in real native binary lifecycle witnesses (skipped without MULTIVERSE_TEST_NATIVE_EXECUTABLE) ----
