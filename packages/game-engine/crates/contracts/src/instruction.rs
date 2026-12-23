@@ -108,6 +108,7 @@ impl Instruction {
                 }],
                 tapped: false,
                 attacking: None,
+                counters: vec![],
             },
             source_block,
         )

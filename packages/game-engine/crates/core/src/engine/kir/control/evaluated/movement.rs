@@ -5,7 +5,8 @@
 //! destinations together, including a commander's owner choice.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::Destination;
+use crate::engine::faces::EnteringFace;
+use mtg_contracts::kir::{Destination, EntryFace};
 
 impl RulesTxn {
     /// CR 400.7, 608.2b: the live spell an announced stack slot names.
@@ -582,6 +583,16 @@ fn exiled_present(txn: &RulesTxn, object: ObjectId) -> bool {
 pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
     Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
 }
+/// CR 712.11: the face a battlefield move brings its cards in with.
+fn entering_face(to: &Destination) -> EnteringFace {
+    match to {
+        Destination::Battlefield {
+            face: EntryFace::Transformed,
+            ..
+        } => EnteringFace::Transformed,
+        _ => EnteringFace::Front,
+    }
+}
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
     objects
         .iter()
@@ -632,16 +643,26 @@ fn entry_question(
 ) -> Result<Option<(PlayerId, EntryQuestion)>, String> {
     let entrants = txn.present_entrants(objects);
     let (node, _) = txn.node_at(task)?;
-    let owners = match node.verb() {
-        Some(Verb::Move { what, .. }) => owner_return(txn, task, what)?.is_some(),
-        _ => false,
+    let (owners, entering) = match node.verb() {
+        Some(Verb::Move { what, to }) => {
+            (owner_return(txn, task, what)?.is_some(), entering_face(to))
+        }
+        _ => (false, EnteringFace::Front),
     };
     if !owners {
         if !txn.is_live(mover) {
             return Ok(None);
         }
         return Ok(txn
-            .next_entry_question(mover, &entrants, hosts, paid, revealed, Some(mover))?
+            .next_entry_question(
+                mover,
+                &entrants,
+                hosts,
+                paid,
+                revealed,
+                Some(mover),
+                entering,
+            )?
             .map(|question| (mover, question)));
     }
     let mut asked = None;
@@ -658,7 +679,7 @@ fn entry_question(
             continue;
         }
         asked = txn
-            .next_entry_question(owner, &found, &hosts, &paid, &revealed, None)?
+            .next_entry_question(owner, &found, &hosts, &paid, &revealed, None, entering)?
             .map(|question| (owner, question));
     }
     Ok(asked)
@@ -726,11 +747,19 @@ fn begin_move(
         if matches!(
             to,
             Destination::Battlefield {
-                face_down: Some(_),
+                face: EntryFace::FaceDown(_),
                 ..
             }
         ) || txn
-            .next_entry_question(player, &entrants, &[], &[], &[], Some(player))?
+            .next_entry_question(
+                player,
+                &entrants,
+                &[],
+                &[],
+                &[],
+                Some(player),
+                entering_face(to),
+            )?
             .is_none()
         {
             return txn.commit_moves(&task, &objects, &[], &[], &[], &[], block);
@@ -958,7 +987,7 @@ fn commit_moves(
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if let Destination::Battlefield {
             controller,
-            face_down: Some(entry),
+            face: EntryFace::FaceDown(entry),
             ..
         } = &to
         {
@@ -978,7 +1007,7 @@ fn commit_moves(
                 return Err("owner return outside the battlefield".into());
             };
             let attacking = txn.evaluated_entry_attack(task, attacking.as_ref())?;
-            let entering = txn.search_entrants(&live, hosts, None)?;
+            let entering = txn.search_entrants(&live, hosts, None, entering_face(&to))?;
             if entering.is_empty() {
                 Ok(None)
             } else {
@@ -986,7 +1015,7 @@ fn commit_moves(
                     cause,
                     None,
                     &entering,
-                    (*tapped, attacking),
+                    (*tapped, attacking, entering_face(&to)),
                     &[],
                     None,
                     paid,
@@ -1014,7 +1043,7 @@ fn commit_moves(
                     _ => Err("entry counter amount is unmeasured".to_string()),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let entering = txn.search_entrants(&live, hosts, Some(player))?;
+            let entering = txn.search_entrants(&live, hosts, Some(player), entering_face(&to))?;
             if entering.is_empty() {
                 Ok(None)
             } else {
@@ -1022,7 +1051,7 @@ fn commit_moves(
                     cause,
                     Some(player),
                     &entering,
-                    (tapped, attacking),
+                    (tapped, attacking, entering_face(&to)),
                     &counters,
                     Some(player),
                     paid,
@@ -1503,16 +1532,16 @@ fn move_performable(
     if matches!(
         to,
         Destination::Battlefield {
-            face_down: Some(_),
+            face: EntryFace::FaceDown(_),
             ..
         }
     ) {
         return Ok(!objects.is_empty());
     }
     for object in objects {
-        if txn.may_enter_battlefield(object.card)?
+        if let Some(entrant) = faces::entrant(txn, object, entering_face(to))?
             && txn
-                .entry_hosts(object, Some(player))?
+                .entry_hosts(entrant, Some(player))?
                 .is_none_or(|hosts| !hosts.is_empty())
         {
             return Ok(true);
@@ -1643,6 +1672,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
                     paid,
                     revealed,
                     Some(*controller),
+                    entering_face(to),
                 )?;
             }
         }

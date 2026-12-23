@@ -862,7 +862,7 @@ pub(super) fn validate_receipt(
         if zone != Zone::Battlefield
             || costs.selected.is_empty()
             || owner.oracle_id != costs.oracle_id
-            || face != costs.face
+            || face != costs.face && !(costs.face.is_front() && day_night::may_enter_turned(owner))
         {
             return Err(invalid.into());
         }

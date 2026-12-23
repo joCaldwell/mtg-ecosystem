@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent } from 'react';
 import { FLOW_EASE, FLOW_MS } from './bar-flow.ts';
-import { PlayFaceView, useTextFace } from './PlayCard.tsx';
+import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { stackLine, StackRow } from './PlayStack.tsx';
 import { usePlay } from './play-context.ts';

@@ -34,17 +34,23 @@ pub(super) fn lower(
                     zone: kir::ResultZone::Exile,
                     ..
                 },
-                slot,
+                object,
             )) => {
-                let spells =
-                    slot.and_then(|slot| cx.program.targets.iter().find(|t| t.slot == slot))
-                        .and_then(|target| target.filter.as_ref())
-                        .is_some_and(|filter| {
-                            !filter.types.is_empty()
-                                && filter.types.iter().all(|kind| {
-                                    matches!(kind, CardKind::Instant | CardKind::Sorcery)
-                                })
-                        });
+                let spells = object
+                    .and_then(|object| {
+                        cx.program
+                            .targets
+                            .iter()
+                            .find(|t| object == Ref::Target { slot: t.slot })
+                    })
+                    .and_then(|target| target.filter.as_ref())
+                    .is_some_and(|filter| {
+                        !filter.types.is_empty()
+                            && filter
+                                .types
+                                .iter()
+                                .all(|kind| matches!(kind, CardKind::Instant | CardKind::Sorcery))
+                    });
                 (set, spells)
             }
             _ => return Err(step("copy-card", "what")),

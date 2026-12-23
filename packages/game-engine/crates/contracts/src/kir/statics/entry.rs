@@ -287,6 +287,8 @@ pub(super) fn validate_entry(
             Ok(())
         }
         StaticEffect::EntersDesignated { .. } => invalid("enters-designated"),
+        StaticEffect::DayOnEntry {} if on_battlefield => Ok(()),
+        StaticEffect::DayOnEntry {} => invalid("day-night"),
         StaticEffect::PayLifeOrEnterTapped { amount } => {
             if on_battlefield && kind == CardKind::Land && *amount > Quantity::zero() {
                 Ok(())

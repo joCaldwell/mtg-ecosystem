@@ -212,7 +212,7 @@ pub(super) fn account_step_result(
 pub(super) fn step_result(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
-) -> Result<Option<(SetExpr, Option<u32>)>, Failure> {
+) -> Result<Option<(SetExpr, Option<Ref>)>, Failure> {
     let instructions = &cx.program.instructions;
     let start = cx.floor.instructions;
     let Some((index, previous)) = instructions.iter().enumerate().next_back() else {
@@ -272,7 +272,7 @@ pub(super) fn step_result(
             },
         },
     };
-    Ok(Some((set, produced.slot)))
+    Ok(Some((set, produced.object)))
 }
 
 /// The instruction the account names by `object`, when only the rest of its
@@ -1059,22 +1059,22 @@ enum Read {
 }
 
 /// A producing step: how its objects are read, whether exactly one object
-/// results, the announced slot it acted on, and whether its objects are
+/// results, the target, source or event object it acted on, and whether its objects are
 /// the set it selected.
 struct Produced {
     read: Read,
     single: bool,
-    slot: Option<u32>,
+    object: Option<Ref>,
     selected: bool,
 }
 
 impl Produced {
     fn of(verb: &Verb) -> Option<Self> {
         let one = |what: &SetExpr| matches!(what, SetExpr::One { .. });
-        let slot = |what: &SetExpr| match what {
+        let named = |what: &SetExpr| match what {
             SetExpr::One {
-                object: Ref::Target { slot },
-            } => Some(*slot),
+                object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
+            } => Some(*object),
             _ => None,
         };
         let (read, what) = match verb {
@@ -1089,7 +1089,7 @@ impl Produced {
                 return Some(Self {
                     read: Read::Live(kir::ResultZone::Exile),
                     single,
-                    slot: None,
+                    object: None,
                     selected: false,
                 });
             }
@@ -1100,7 +1100,7 @@ impl Produced {
                 return Some(Self {
                     read: Read::Recorded,
                     single: kir::single_token(parts),
-                    slot: None,
+                    object: None,
                     selected: false,
                 });
             }
@@ -1121,7 +1121,7 @@ impl Produced {
                 return Some(Self {
                     read: Read::Recorded,
                     single: false,
-                    slot: None,
+                    object: None,
                     selected: true,
                 });
             }
@@ -1130,7 +1130,7 @@ impl Produced {
         Some(Self {
             read,
             single: one(what),
-            slot: slot(what),
+            object: named(what),
             selected: false,
         })
     }

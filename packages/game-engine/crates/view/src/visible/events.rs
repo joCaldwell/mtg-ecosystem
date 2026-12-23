@@ -231,6 +231,10 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         change: VisibleScheduleChange,
     },
+    /// CR 732.1: it became day or night, from the other one or from neither.
+    DayNightChanged {
+        to: mtg_contracts::kir::DayNight,
+    },
     /// CR 602.2a, 603.3: the viewer's stack identity at announcement.
     /// Targets and costs may still be undecided.
     Pushed {

@@ -648,6 +648,7 @@ fn facts(
                 }
                 players.insert(*player);
             }
+            ProposedEvent::SetDayNight { .. } => {}
             ProposedEvent::ClearMana { player } => {
                 players.insert(*player);
             }

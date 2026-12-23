@@ -57,6 +57,7 @@ pub(in crate::engine) fn apply(
     };
     skip(txn, turns);
     if !began.is_empty() {
+        txn.rules_mut().previous_turn_owner = Some(previous_owner);
         begin_turn(txn);
         // CR 502.1: the turn begins before anything phases in.
         if let Some(events) = &mut txn.table_events {

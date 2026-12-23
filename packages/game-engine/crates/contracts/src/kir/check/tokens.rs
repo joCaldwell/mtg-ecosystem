@@ -30,9 +30,15 @@ impl VerbDesc for Tokens {
                 controller,
                 parts,
                 attacking,
+                counters,
                 ..
             } => {
                 walk.attack_entry(attacking.as_ref())?;
+                // CR 107.2: as for a stat, an unavailable number is zero.
+                for entry in counters {
+                    walk.partial_operand(|part| part.amount(&entry.amount))?;
+                    walk.amount(&entry.amount)?;
+                }
                 if parts.is_empty()
                     || (parts.len() > 1
                         && parts
@@ -96,16 +102,24 @@ impl VerbDesc for Tokens {
                 controller,
                 parts,
                 attacking,
+                counters,
                 ..
             } => {
                 walk.audit_attack_entry(attacking)?;
+                for entry in counters {
+                    // CR 122.1, 306.5b: loyalty comes from the printed value.
+                    if !entry.counter.admitted() || walk.player_group.is_some() {
+                        return unaudited("token entry counters");
+                    }
+                    walk.audit_quantity(&entry.amount)?;
+                }
                 parts.iter().try_fold(Tiers::ALL, |tiers, part| {
                     walk.audit_quantity(&part.count)?;
                     Ok(tiers.meet(walk.audit_evaluated_tokens(
                         controller,
                         &part.count,
                         &part.token,
-                        attacking.is_none(),
+                        attacking.is_none() && counters.is_empty(),
                     )?))
                 })
             }
@@ -140,7 +154,12 @@ impl VerbDesc for Tokens {
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::CreateTokens { parts, .. } => {
+            Verb::CreateTokens {
+                parts, counters, ..
+            } => {
+                for entry in counters {
+                    super::counters::capabilities(&entry.counter, &entry.amount, out);
+                }
                 for part in parts {
                     capabilities(&part.token, out);
                 }
@@ -487,6 +506,12 @@ pub fn copy_capabilities(targets: &[TargetSpec], node: &Node, out: &mut BTreeSet
 /// tokens, with the reviewed multi-type, hexproof/shroud, indestructible
 /// (CR 702.12) and fixed-colour protection (CR 702.16) surfaces.
 fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
+    if let TokenSpec::Recipe(TokenRecipe {
+        back: Some(back), ..
+    }) = token
+    {
+        capabilities(&TokenSpec::Recipe(back.as_ref().clone()), out);
+    }
     match token {
         TokenSpec::Recipe(spec) if !spec.is_creature() => {
             out.insert(Capability::PredefinedArtifactTokensV1);

@@ -1359,6 +1359,10 @@ pub enum TriggerEventWitness {
     ResolutionPerformed {
         movement: Option<MoveOutcome>,
     },
+    /// CR 732.1a: it became `to`, and was the other one before.
+    DayNightChanged {
+        to: kir::DayNight,
+    },
     StepBegan {
         turn: TurnState,
         owner: PlayerId,
@@ -1602,6 +1606,7 @@ impl TriggerEventWitness {
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
+            | Self::DayNightChanged { .. }
             | Self::SpellCast { .. }
             | Self::SpellCopied { .. }
             | Self::AbilityActivated { .. }
@@ -1731,6 +1736,13 @@ impl TriggerEventWitness {
                     object,
                 },
                 Role::TurnedFaceUp,
+            )
+            | (
+                Self::BecameStatus {
+                    status: kir::ObjectStatus::Transformed,
+                    object,
+                },
+                Role::Transformed,
             ) => object,
             // CR 603.12, 608.2h: the permanent a reflexive payment sacrificed.
             (

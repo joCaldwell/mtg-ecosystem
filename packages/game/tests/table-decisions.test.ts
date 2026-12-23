@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
-import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
+import { markTitle, moveTitle, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
 import { candidateSplit, groupCards } from '../../game-ui/src/play-groups.ts';
@@ -525,12 +525,7 @@ test('one-shot auto-pass, strict stop parsing, v1 migration and per-account pers
   assert.deepEqual(loadRules('1', 'x9', storage), { every: [r], game: [], mutes: [] }, 'a game that ended drops its rules and mutes');
 });
 
-test('the main button names the top of the stack; the hidden tab title marks a move', () => {
-  assert.equal(passLabel(null), 'Pass');
-  assert.equal(passLabel('Lightning Bolt'), 'Resolve Lightning Bolt');
-  assert.equal(passLabel('Impact Tremors: trigger'), 'Resolve Impact Tremors trigger');
-  assert.deepEqual(passParts(passLabel('Elesh Norn, Grand Cenobite: trigger', true)), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger copy' });
-  assert.deepEqual(passParts('Resolve Elesh Norn, Grand Cenobite trigger'), { name: 'Resolve Elesh Norn', title: ', Grand Cenobite', kind: ' trigger' });
+test('trigger names stay distinct and the hidden tab title marks a move', () => {
   // Triggers to order are named by their cards, also once a card has left and core words it by its text, and numbered by the name shown.
   const dies = (index: number, label: string, oracle: string, ordinal?: number) => ({ index, slot: 0, verb: '', label, handle: null, detail: 'Draw.', object: 'o', oracle, ...(ordinal ? { ordinal } : {}) });
   assert.deepEqual([...triggerNames([dies(0, 'A', 'A'), dies(1, 'Draw. · 1', 'A', 1), dies(2, 'Draw. · 2', 'B', 2)], (option) => option.oracle!).values()].map(({ name }) => name), ['A · 1', 'A · 2', 'B']);

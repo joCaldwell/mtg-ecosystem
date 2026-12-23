@@ -169,6 +169,7 @@ impl SampleBuildWork {
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards = Shared::default();
         game.rules_mut().monarch = projection.monarch;
+        game.rules_mut().day_night = view.turn.day_night;
         game.rules_mut().citys_blessing = projection.citys_blessing.clone();
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);

@@ -89,12 +89,12 @@ fn pick_route<'a, S: Space>(node: Option<&'a Node>, reason: &Reason<S>) -> Optio
             controller,
             counters,
             attacking,
-            face_down,
+            face,
             ..
         } => {
             counters.is_empty()
                 && attacking.is_none()
-                && face_down.is_none()
+                && face.is_front()
                 && chooser.is_none_or(|p| p == controller)
         }
         BattlefieldWithEffects { .. } | OwnerLibraryNth { .. } => false,

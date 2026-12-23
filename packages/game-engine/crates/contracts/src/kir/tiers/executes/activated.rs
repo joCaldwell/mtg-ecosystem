@@ -228,36 +228,38 @@ fn try_off_battlefield_activation(
     }
     // CR 113.6m, 110.4, 400.4a: a graveyard ability paying one fixed mana or energy
     // cost, or a hand ability moving its own card, moves that card; only a
-    // permanent card enters the battlefield (CR 702.84a's unearth among them).
+    // permanent card enters the battlefield (CR 702.84a's unearth among
+    // them), with its back face up when the ability says "transformed".
     let moves_own_card = a.moves_own_zone_card();
     if moves_own_card
         || a.functioning_zone == FunctioningZone::Graveyard && a.cost.mana_only().is_some()
     {
-        let to_battlefield =
+        let enters = |turned: bool| {
             a.program
                 .instructions
                 .iter()
                 .any(|Instruction::Kernel { node, .. }| {
                     node.any_verb(&mut |verb| {
-                        matches!(
-                            verb,
-                            kir::Verb::Move {
-                                to: kir::Destination::Battlefield { .. },
-                                ..
-                            }
-                        )
+                        matches!(verb, kir::Verb::Move {
+                            to: kir::Destination::Battlefield { face, .. },
+                            ..
+                        } if (*face == kir::EntryFace::Transformed) == turned)
                     })
-                });
+                })
+        };
+        let permanent = |face: &Definition| {
+            matches!(
+                face.characteristics.kind,
+                CardKind::Land
+                    | CardKind::Creature
+                    | CardKind::Artifact
+                    | CardKind::Enchantment
+                    | CardKind::Planeswalker
+            )
+        };
         if !moves_own_card
-            || (to_battlefield
-                && !matches!(
-                    d.characteristics.kind,
-                    CardKind::Land
-                        | CardKind::Creature
-                        | CardKind::Artifact
-                        | CardKind::Enchantment
-                        | CardKind::Planeswalker
-                ))
+            || (enters(false) && !permanent(d))
+            || (enters(true) && !d.back_face.as_deref().is_some_and(permanent))
             || a.cost.mana_only().is_some_and(|cost| {
                 cost.generic.is_negative()
                     || cost.colored.contains(&Color::C)

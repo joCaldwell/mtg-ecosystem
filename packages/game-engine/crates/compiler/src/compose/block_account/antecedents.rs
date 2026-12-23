@@ -216,6 +216,8 @@ pub(super) fn trigger_object_mentions(
         T::Variant33(turn) if turn.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
             &[("what", Role::TurnedFaceUp)]
         }
+        // The source named as the subject stays the source.
+        T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Transformed)],
         T::Blocks(event) if event.blocking.is_some() => &[("blocking", Role::CombatCounterpart)],
         T::BecomesBlocked(event) if event.by.is_some() => &[("by", Role::CombatCounterpart)],
         // The source named as the subject stays the source.

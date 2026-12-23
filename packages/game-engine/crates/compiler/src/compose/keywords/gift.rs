@@ -50,6 +50,7 @@ pub(in crate::compose) fn gift(
                 token: kir::TokenSpec::Recipe(recipe),
             }],
             tapped,
+            counters: vec![],
             attacking: None,
         },
     };

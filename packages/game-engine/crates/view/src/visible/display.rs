@@ -1117,6 +1117,7 @@ pub fn event_object_role_display(
         R::Chosen => "Chosen",
         R::ZoneChangeSuccessor => "Became",
         R::TurnedFaceUp => "Turned face up",
+        R::Transformed => "Transformed",
         R::Spared => "Not destroyed",
     };
     let saw = match role {
@@ -1130,6 +1131,7 @@ pub fn event_object_role_display(
         R::LeftBattlefield => Some("saw {} leave the battlefield"),
         R::ManaProducer => Some("saw {} tapped for mana"),
         R::TurnedFaceUp => Some("saw {} turned face up"),
+        R::Transformed => Some("saw {} transform"),
         R::Spared => Some("kept {} from being destroyed"),
         R::AbilitySource | R::CombatCounterpart | R::Chosen | R::ZoneChangeSuccessor => None,
     };

@@ -140,6 +140,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         step: config.initial.turn_step,
         lands_played: 0,
         monarch: None,
+        day_night: None,
         battlefield: battlefield.collect(),
         unexplained: vec![],
     }
@@ -1499,6 +1500,37 @@ fn a_token_copy_made_in_a_game_exports_and_is_copied_again() {
         "cast {counterpart}; t T0; finish; settle_stack; act T1; finish; settle_stack; chk pt T1=4/6; recover"
     );
     run(&mut again, &cards, &script);
+}
+
+/// CR 111.10i, 702.145c, 732.1: a kept board keeps that it is night, the
+/// werewolf it turned and an Incubator, front face up and turned.
+#[test]
+fn a_night_with_an_incubator_exports_and_loads() {
+    const BEAST: &str = record!("7fbb9547-a805-4768-8574-e283e64600a4");
+    const RUFFIAN: &str = record!("73a3b9a1-37a0-469a-9557-8c118a1ee78f");
+    const CELESTUS: &str = record!("c0ad2b5f-066b-424b-bddf-d3014731e599");
+    let places = "2H Converter Beast; 2B Tavern Ruffian; 2B The Celestus; libs Island*2";
+    let (cards, mut board) = on_board(&[BEAST, RUFFIAN, CELESTUS], places);
+    player(&mut board, 2).mana = [(Color::G, 20.into())].into();
+    let mut g = start(&cards, &board);
+    run(
+        &mut g,
+        &cards,
+        "cast [Converter Beast]; finish; settle_stack; act [The Celestus]; finish; to_choice; flag n; settle_stack",
+    );
+    let night = "chk pt [Tavern Ruffian]=6/5; chk tok 2:Incubator Token=1";
+    let mut again = start(&cards, &exported(&g).board);
+    run(
+        &mut again,
+        &cards,
+        &format!("{night}; chk ctr T0:+1=5; act T0; finish; settle_stack; chk pt T0=5/5; recover"),
+    );
+    let mut turned = start(&cards, &exported(&again).board);
+    run(
+        &mut turned,
+        &cards,
+        "chk pt [Tavern Ruffian]=6/5; chk pt T0=5/5; chk subtypes T0=Phyrexian; recover",
+    );
 }
 
 /// CR 607.2a, 707.2, 707.8, 707.9a: no card these copy is in the game, and

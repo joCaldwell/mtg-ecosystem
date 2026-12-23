@@ -137,7 +137,7 @@ pub(super) fn validate_replacement(
                     tapped: false,
                     counters,
                     attacking: None,
-                    face_down: None,
+                    face: EntryFace::Front,
                 } => {
                     matches!(cause, Some(MoveCause::Discard { .. }))
                         && *controller == PlayerExpr::static_controller()

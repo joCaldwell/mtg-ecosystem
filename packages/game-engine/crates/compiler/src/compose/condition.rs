@@ -211,6 +211,13 @@ fn lower_clause(
             player: PlayerExpr::active(),
             players: turn_player(site, &format!("{path}/who"), &turn.who)?,
         },
+        C::DayNight(now) => Cond::DayNight {
+            is: match now.state {
+                ast::ConditionDayNightState::Day => kir::DayNight::Day,
+                ast::ConditionDayNightState::Night => kir::DayNight::Night,
+                ast::ConditionDayNightState::Neither => return Err(reject("day_night")),
+            },
+        },
         // CR 500.8, 505.1, 603.4: "if it's [your / the first] combat phase
         // [of the turn]".
         C::CurrentPhase(now) => {

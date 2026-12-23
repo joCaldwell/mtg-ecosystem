@@ -155,8 +155,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             parts,
             tapped,
             attacking,
+            counters: given,
         } = verb
         {
+            if !given.is_empty() {
+                return Err(step("simultaneous", "token_counters"));
+            }
             if action.is_some() || damage.is_some() || counters.is_some() {
                 return Err(step("simultaneous", "mixed_verbs"));
             }
@@ -234,6 +238,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             parts,
             tapped,
             attacking,
+            counters: vec![],
         }));
     }
     if let Some((source, hits)) = damage {

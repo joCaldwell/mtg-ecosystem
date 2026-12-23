@@ -122,6 +122,9 @@ pub enum StaticEffect {
     EntersDesignated {
         designation: ObjectDesignation,
     },
+    /// CR 614.1c, 732.1: as the source enters, it becomes day if the game
+    /// has no designation.
+    DayOnEntry {},
     PayLifeOrEnterTapped {
         amount: Quantity,
     },
@@ -308,6 +311,11 @@ pub enum StaticRule {
     /// it; an untap by an effect or a cost does not.
     UntapStep {
         step: UntapStepRule,
+    },
+    /// CR 701.27a, 101.2: the affected permanents can't turn their other
+    /// printed face up; an effect that would do it skips them.
+    CantTurnOver {
+        affects: Scope,
     },
     /// CR 614.10, 500.11: the game goes past `what` of each of these players
     /// as though it didn't exist. Read only as it would begin, so nothing
@@ -514,6 +522,7 @@ impl StaticRule {
             | Self::PlayPermission { affects, .. }
             | Self::CastAsThoughFlash { affects, .. }
             | Self::Designate { affects, .. }
+            | Self::CantTurnOver { affects }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
@@ -570,6 +579,7 @@ impl StaticEffect {
             Self::ChooseOnEntry { .. }
             | Self::EnterAsCopy { .. }
             | Self::EntersDesignated { .. }
+            | Self::DayOnEntry {}
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
             | Self::GiveToEnter { .. }
@@ -608,6 +618,7 @@ impl StaticEffect {
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersDesignated { .. } => Capability::PreparationV1,
+            Self::DayOnEntry {} => Capability::DayNightV1,
             Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
                 Capability::EntryCountersV1
             }
@@ -788,6 +799,7 @@ impl crate::StaticAbility {
             | StaticEffect::EnterAsCopy { .. }
             | StaticEffect::EntersTapped { .. }
             | StaticEffect::EntersDesignated { .. }
+            | StaticEffect::DayOnEntry {}
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
             | StaticEffect::GiveToEnter { .. }
@@ -868,6 +880,7 @@ fn validate_rule(
         StaticRule::CostContribution { .. }
         | StaticRule::Combat { .. }
         | StaticRule::Designate { .. }
+        | StaticRule::CantTurnOver { .. }
         | StaticRule::UntapStep { .. } => {
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }

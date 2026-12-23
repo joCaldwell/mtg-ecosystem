@@ -68,6 +68,8 @@ pub(in crate::compose) fn proves_complex_keyword(
 
 pub(super) const TABLE: &[(&str, KeywordAbility)] = &[
     ("ascend", KeywordAbility::Ascend),
+    ("daybound", KeywordAbility::Daybound),
+    ("nightbound", KeywordAbility::Nightbound),
     ("flash", KeywordAbility::Flash),
     ("defender", KeywordAbility::Defender),
     ("trample", KeywordAbility::Trample),

@@ -470,6 +470,9 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
     }
     match txn.state.rules.turn.step {
         TurnStep::Untap => {
+            // CR 502.2-502.3, 702.145c: before anything untaps.
+            day_night::check_previous_turn(txn)?;
+            day_night::follow(txn)?;
             return txn.begin_untap_step();
         }
         TurnStep::Draw => {

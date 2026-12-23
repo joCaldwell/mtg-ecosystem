@@ -463,14 +463,6 @@ impl RulesTxn {
         token_copy_view(self, original)
     }
 
-    /// CR 707.8a: a token enters front face up, unless it copies a two-faced
-    /// card whose back face was up. Restore, the state invariants and the
-    /// created-token match all read this one rule.
-    #[inline]
-    pub(super) fn token_face_admitted(&self, id: ObjectId) -> bool {
-        token_face_admitted(self, id)
-    }
-
     #[inline]
     pub fn typed_fault(&self) -> Option<&RuleFault> {
         typed_fault(self)
@@ -538,7 +530,12 @@ impl RulesTxn {
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
-        entry: (CardFace, bool, Option<EntryAttack>),
+        entry: (
+            CardFace,
+            bool,
+            Option<EntryAttack>,
+            &[(mtg_contracts::kir::CounterKind, Quantity)],
+        ),
         paying: &mut Quantity,
     ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
         enter_token(self, arg0, card, controller, identity, entry, paying)
@@ -572,7 +569,7 @@ impl RulesTxn {
         source: ObjectId,
         count: u32,
         spec: &TokenCreationSpec,
-        entry: (bool, Option<EntryAttack>),
+        entry: (bool, Option<EntryAttack>, &[CounterAmount]),
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
         apply_token_creation(self, controller, source, count, spec, entry, common)
@@ -716,16 +713,6 @@ fn insert_token_definition(
     }
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
 }
-fn token_face_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
-    id.face == CardFace::Front
-        || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
-            matches!(token.spec, TokenTemplate::TokenCopy { .. })
-                && matches!(
-                    token.definition.as_ref().map(|d| d.layout),
-                    Some(FaceLayout::Transforming | FaceLayout::ModalDoubleFaced)
-                )
-        })
-}
 
 /// CR 303.4f-g, 119.4, 614.12a, 701.20a: the token's own entry questions,
 /// asked of its controller on the common prior battlefield before it exists,
@@ -819,7 +806,12 @@ fn enter_token(
     card: CardId,
     controller: PlayerId,
     identity: TokenIdentity,
-    (face, tapped, attacking): (CardFace, bool, Option<EntryAttack>),
+    (face, tapped, attacking, counters): (
+        CardFace,
+        bool,
+        Option<EntryAttack>,
+        &[(mtg_contracts::kir::CounterKind, Quantity)],
+    ),
     paying: &mut Quantity,
 ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up
@@ -831,6 +823,7 @@ fn enter_token(
     };
     let mut modifiers = battlefield_entry::EntryModifiers {
         tapped,
+        counters,
         ..Default::default()
     };
     let draft = prior.new_zone_object(
@@ -925,6 +918,9 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
         rooms::settle_doors(txn, id, cast)?;
     }
     let entered = entry != Entry::PhasedIn;
+    if entered {
+        day_night::settle_entry(txn, id)?;
+    }
     if !txn.current(id)?.designations.prepared {
         return Ok(());
     }
@@ -1189,7 +1185,7 @@ fn apply_token_creation(
     source: ObjectId,
     count: u32,
     spec: &TokenCreationSpec,
-    (tapped, attacking): (bool, Option<EntryAttack>),
+    (tapped, attacking, counters): (bool, Option<EntryAttack>, &[CounterAmount]),
     common: Option<&RulesTxn>,
 ) -> Result<EventFacts, String> {
     if !txn.is_live(controller) || count == 0 {
@@ -1236,6 +1232,9 @@ fn apply_token_creation(
         }
         None => (None, CardFace::Front, None, None, None),
     };
+    let counters: Vec<_> = (counters.iter())
+        .map(|given| (given.counter.clone(), given.amount.clone()))
+        .collect();
     let mut objects = Vec::new();
     let mut attackers = Vec::new();
     let mut paying = Quantity::zero();
@@ -1267,7 +1266,7 @@ fn apply_token_creation(
                 replaced_by: None,
                 definition: Some(definition),
             },
-            (face, tapped, attacking),
+            (face, tapped, attacking, &counters),
             &mut paying,
         )? {
             objects.push(object);
@@ -1601,7 +1600,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                                 .rules
                                 .objects
                                 .get(id)
-                                .is_none_or(|object| txn.token_face_admitted(object.id)) =>
+                                .is_none_or(|object| faces::token_admitted(txn, object.id)) =>
                         {
                             copied
                         }

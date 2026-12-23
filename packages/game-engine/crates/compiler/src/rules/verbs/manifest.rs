@@ -21,7 +21,7 @@ fn face_down(controller: PlayerExpr, ward: bool) -> Destination {
         controller,
         tapped: false,
         counters: vec![],
-        face_down: Some(kir::FaceDownEntry {
+        face: kir::EntryFace::FaceDown(kir::FaceDownEntry {
             listing: None,
             ward,
         }),

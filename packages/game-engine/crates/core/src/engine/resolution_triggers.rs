@@ -1052,9 +1052,11 @@ fn start_named_turn_watches(txn: &mut RulesTxn) {
             .begun = Some(begun);
     }
 }
-fn front_successor(movement: &MoveOutcome) -> bool {
+/// CR 712.6a, 712.11a: a card shows its front outside the battlefield; it
+/// can enter with its back face up.
+fn same_card_successor(movement: &MoveOutcome) -> bool {
     movement.successor.card == movement.previous.card
-        && movement.successor.face.is_front()
+        && (movement.successor.face.is_front() || movement.destination == Zone::Battlefield)
         && movement.previous.incarnation.checked_add(1) == Some(movement.successor.incarnation)
 }
 
@@ -1080,7 +1082,7 @@ fn captured_entry(outcome: &InstructionOutcome) -> Result<Option<&MoveOutcome>, 
     if movement.destination != Zone::Battlefield || movement.redirect.is_some() {
         return Ok(None);
     }
-    if !front_successor(movement) {
+    if !same_card_successor(movement) {
         return Err("invalid battlefield-entry movement outcome".into());
     }
     Ok(Some(movement))
@@ -1362,6 +1364,14 @@ fn collect_reflexive_performed(
         return Ok(());
     }
     let key = txn.register_resolution_trigger(&frame, None)?;
+    // Day and night may have turned permanents since (CR 702.145c), so the
+    // row names the batch after its event, not the next one.
+    if let Some(row) = row_mut(&mut txn.rules_mut().resolution_triggers, key) {
+        row.first_batch = event
+            .batch
+            .checked_add(1)
+            .ok_or("batch ID resource limit")?;
+    }
     let witness = TriggerEventWitness::ResolutionPerformed { movement };
     let binding = txn.followup_event_binding(&witness)?;
     txn.fire_resolution_trigger(key, TriggerOccurrenceId::Batch(event), witness, binding)
@@ -1581,7 +1591,7 @@ pub(super) fn created_members_match(
     // with, at its first incarnation.
     created
         .iter()
-        .all(|id| id.incarnation == 0 && txn.token_face_admitted(*id))
+        .all(|id| id.incarnation == 0 && faces::token_admitted(txn, *id))
         && rules
             .tokens
             .iter()
@@ -1975,7 +1985,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .is_none_or(|card| card.owner != facts.owner)
                 || !seated(facts.controller)
                 || !seated(facts.default_controller)
-                // CR 712.15: only a transforming card changes face or count.
+                // CR 712.7: only a double-faced card changes face or count.
                 || (row.source_transforms > 0
                     && !txn.physical_definition(source.card)?.transforms())
                 || rules.objects.get(&source.card).is_some_and(|object| {
@@ -2136,12 +2146,14 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     if !bound
                         || movement.previous != capture_target
                         || movement.destination != landed
-                        || !front_successor(movement)
+                        || !same_card_successor(movement)
                         || txn
                             .physical_definition(capture_target.card)
                             .ok()
-                            .and_then(|card| card.face(capture_target.face))
-                            .is_none()
+                            .is_none_or(|card| {
+                                card.face(capture_target.face).is_none()
+                                    || card.face(movement.successor.face).is_none()
+                            })
                         || txn.current(movement.previous).is_ok()
                         || rules
                             .objects

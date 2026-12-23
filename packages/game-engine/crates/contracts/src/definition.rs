@@ -1,10 +1,10 @@
 use crate::{
-    AcceptedArchive, ActivatedAbility, Capability, CardFace, CardKind, CastForm, CastOption,
-    CastOptionKey, CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost,
-    CostTerm, FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction,
-    KeywordAbility, ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates,
-    SourceLabels, SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility,
-    TriggeredAbility, grant_step_abilities, is_grant_step, kir, step_grants,
+    AcceptedArchive, ActivatedAbility, Capability, CardFace, CastForm, CastOption, CastOptionKey,
+    CastRole, CastZone, Characteristics, ChosenCostAction, ChosenObjectCost, CostTerm,
+    FaceDownCast, FaceLayout, FunctioningZone, HandExileAction, Instruction, KeywordAbility,
+    ManaAbility, ModalSpell, OpeningHandAction, PaidOptions, RoomStates, SourceLabels,
+    SourceProvenance, SpellCostTerm, SpellProgram, StaticAbility, StepAbility, TriggeredAbility,
+    grant_step_abilities, is_grant_step, kir, step_grants,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -315,20 +315,14 @@ impl Definition {
         self.characteristics.is_attachment() || self.becomes_aura()
     }
 
-    /// CR 712.7: only a nonmodal double-faced card's permanent transforms.
+    /// CR 701.27a, 712.1, 712.7: a double-faced card, modal or not; only its
+    /// permanent can turn over.
     pub fn transforms(&self) -> bool {
-        self.layout == FaceLayout::Transforming && self.back_face.is_some()
-    }
-
-    /// CR 506.4, 701.27: the in-place transform executor supports faces
-    /// that agree on creature status. A cast can change the face and type
-    /// together because it creates a new incarnation.
-    pub fn supports_permanent_face_change(&self) -> bool {
-        self.transforms()
-            && self.back_face.as_ref().is_some_and(|back| {
-                self.characteristics.has_type(CardKind::Creature)
-                    == back.characteristics.has_type(CardKind::Creature)
-            })
+        self.back_face.is_some()
+            && matches!(
+                self.layout,
+                FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+            )
     }
 
     /// CR 702.146a: the option that casts this transforming card as its back

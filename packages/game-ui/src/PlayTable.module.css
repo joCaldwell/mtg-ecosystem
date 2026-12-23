@@ -796,6 +796,19 @@
 .mat .row { justify-content: safe center; }
 .mat .lane { flex: none; flex-wrap: nowrap; max-inline-size: none; align-items: center; }
 .mat .lane:only-child { flex-grow: 1; }
+/* Keep a partly tapped stack's selectable edge just before the next card.
+   The lane's plain shift applies even when this stack follows a tapped card. */
+[data-opponent-mat] .lane[data-overlap] {
+  --game-edge-offset: min(0px, var(--game-lane-shift) + .5rem);
+}
+[data-opponent-mat] .lane[data-overlap] > .split:has(~ [data-play-slot]) > [data-play-slot]:not([data-tapped]) {
+  z-index: auto;
+}
+[data-opponent-mat] .lane[data-overlap] > .split:has(~ [data-play-slot]) > [data-tapped] {
+  inset-inline-start: calc(var(--game-split-shift) + var(--game-edge-offset));
+  clip-path: inset(0 0 0 calc(var(--game-card-w) - var(--game-split-shift)));
+  z-index: 2;
+}
 .matLabel, .matChoice { display: flex; align-items: center; gap: .375rem; min-inline-size: 0; }
 .matLabel {
   position: absolute;

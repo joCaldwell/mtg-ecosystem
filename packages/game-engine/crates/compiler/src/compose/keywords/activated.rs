@@ -271,7 +271,7 @@ pub(in crate::compose) fn ninjutsu(
                 object: Ref::Source,
             },
             to: Destination::Battlefield {
-                face_down: None,
+                face: kir::EntryFace::Front,
                 controller: kir::PlayerExpr::you(Context::Activated),
                 tapped: true,
                 counters: vec![],

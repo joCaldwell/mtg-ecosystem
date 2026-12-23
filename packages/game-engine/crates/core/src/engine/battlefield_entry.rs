@@ -24,15 +24,21 @@ impl PendingEntry {
             _ => None,
         }
     }
+
+    /// CR 614.12: the entrant's card, read as the face it enters with.
+    fn entrant(&self) -> ObjectId {
+        ObjectId {
+            face: named_face(self.object, &self.cause),
+            ..self.object
+        }
+    }
 }
 
-fn entry_face(object: ObjectId, cause: &BatchCause) -> ObjectId {
+/// CR 712.9: the face a suspended entry's cause names.
+fn named_face(object: ObjectId, cause: &BatchCause) -> CardFace {
     match cause {
-        BatchCause::LandPlay { face, .. } => ObjectId {
-            face: *face,
-            ..object
-        },
-        _ => object,
+        BatchCause::LandPlay { face, .. } => *face,
+        _ => object.face,
     }
 }
 
@@ -65,8 +71,7 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) resolving_spell: Option<StackId>,
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
-    /// CR 708.3: apply face-down values before entry.
-    pub(super) face_down: Option<FaceDown>,
+    pub(super) face: faces::EnteringFace,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
     /// CR 702.103b: it enters as a bestowed Aura.
@@ -1092,7 +1097,8 @@ fn begin_battlefield_entry(
         BatchCause::LandPlay { player, .. } => player,
         _ => txn.current(object)?.controller,
     };
-    let open = match txn.entry_choice(entry_face(object, &cause))? {
+    let face = named_face(object, &cause);
+    let open = match txn.entry_choice(ObjectId { face, ..object })? {
         Some(choice) => txn.entry_choice_open(controller, object, &choice)?,
         None => false,
     };
@@ -1124,7 +1130,7 @@ pub(super) fn entry_offer(
 ) -> Option<(EntryChoice, bool)> {
     let (face, forced) = match &txn.state.rules.frame {
         Frame::BattlefieldEntry { entry } if entry.object == object => {
-            (entry_face(object, &entry.cause), entry.force_tapped)
+            (entry.entrant(), entry.force_tapped)
         }
         _ => (object, false),
     };
@@ -1155,7 +1161,7 @@ fn battlefield_entry_payment_source(
     }
     // Bind the explanation to the card's current handle and use the
     // prospective face only for its printed name and entry cost.
-    let face = entry_face(entry.object, &entry.cause);
+    let face = entry.entrant();
     let definition = txn.proposal_definition(face, txn.is_face_down(face)).ok()?;
     let consequence = if entry.force_tapped {
         "It enters tapped either way."
@@ -1187,7 +1193,7 @@ fn battlefield_entry_request(
         return Ok(None);
     }
     let choice = txn
-        .entry_choice(entry_face(entry.object, &entry.cause))?
+        .entry_choice(entry.entrant())?
         .ok_or("missing entry choice")?;
     txn.entry_choice_decision(entry.controller, entry.object, &choice)
 }
@@ -1199,7 +1205,7 @@ fn battlefield_entry_step(txn: &mut RulesTxn, entry: PendingEntry) -> Result<(),
         return Ok(());
     }
     let choice = txn
-        .entry_choice(entry_face(entry.object, &entry.cause))?
+        .entry_choice(entry.entrant())?
         .ok_or("missing entry choice")?;
     let payment = if txn.entry_choice_open(entry.controller, entry.object, &choice)? {
         let input = input.ok_or("missing entry decision")?;
@@ -1411,9 +1417,7 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     if let Ok(object) = txn.current(entry.object) {
         if object.zone == Zone::Battlefield
             || entry.land_player().unwrap_or(object.controller) != entry.controller
-            || txn
-                .entry_choice(entry_face(entry.object, &entry.cause))?
-                .is_none()
+            || txn.entry_choice(entry.entrant())?.is_none()
         {
             return Err("invalid suspended battlefield entry".into());
         }

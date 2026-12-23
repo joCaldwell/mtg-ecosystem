@@ -872,17 +872,24 @@ test('pointing at a stack row previews its card, though the row is wider than th
 });
 
 test('another seat\'s trigger stops; Always pass from its menu passes it now and lists it', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   const proof = await host(page, 'trigger');
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
-  await expect(page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pass', exact: true })).toHaveAccessibleDescription('Unidentified card trigger');
   await page.getByRole('button', { name: /^Stack, 1 object/ }).click();
   await page.locator('[data-play-id="synthetic-trigger"]').click({ button: 'right' });
   await expect(page.getByText('Always pass this trigger', { exact: true })).toBeVisible();
   await menuItem(page, 'Always pass').click();
   await expect.poll(() => proof.passed.length).toBe(1);
   expect(proof.commands).toEqual([]);
-  await page.getByRole('button', { name: /^Passed for you/ }).click();
+  const feedback = page.getByText(/Passed on /);
+  await expect(feedback).toBeVisible();
+  await proof.join();
+  const history = page.getByRole('button', { name: /^Passed for you/ });
+  await expect(history).toBeVisible();
+  expect(await feedback.count()).toBe(0);
+  await history.click();
   await expect(page.getByText(/^Always pass, anyone's$/)).toBeVisible();
 });
 test('attackers pair by clicking a creature, then the player it attacks', async ({ page }) => {

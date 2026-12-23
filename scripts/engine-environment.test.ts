@@ -197,6 +197,21 @@ test("launcher rejects a mismatched Node pin without executing the command", t =
   assert.equal(result.stdout, "");
 });
 
+test("engine-cargo quiets pass, prints full failure + log, heartbeats slow runs, and honors MTG_VERBOSE", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "engine-cargo-quiet-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fake = path.join(dir, "fake-cargo");
+  fs.writeFileSync(fake, '#!/usr/bin/env python3\nimport os, sys, time\nif os.environ.get("SLOW"): time.sleep(0.25)\nprint("   Compiling x v0.1.0", file=sys.stderr)\nif os.environ.get("FAIL"): print("test a::ok_one ... ok\\ntest a::bad ... FAILED\\nerror[E0308]: mismatch", file=sys.stderr); sys.exit(101)\nprint("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")\n', { mode: 0o755 });
+  const runCargo = (extra: NodeJS.ProcessEnv = {}) => spawnSync("python3", ["-B", path.join(root, "scripts/engine-cargo.py"), "test", "-p", "x"], { encoding: "utf8", env: { ...process.env, MTG_ENGINE_REAL_CARGO: fake, MTG_ENGINE_BUILD_SLOTS: "0", MTG_ENGINE_JOBSERVER: "0", ENGINE_CACHE_SEED: "0", MTG_VERBOSE: "", MTG_ENGINE_RAW_CARGO: "", ...extra } });
+  assert.match(runCargo().stdout, /^cargo test: ok \(3 passed, /);
+  const bad = runCargo({ FAIL: "1" });
+  assert.equal(bad.status, 101);
+  assert.match(bad.stderr, /test a::bad \.\.\. FAILED[\s\S]*error\[E0308\]: mismatch[\s\S]*full log: .*mtg-command-logs\//);
+  assert.doesNotMatch(bad.stderr, /test a::ok_one \.\.\. ok|Compiling x/);
+  assert.match(runCargo({ SLOW: "1", MTG_HEARTBEAT_SECS: "0.08" }).stderr, /cargo test: running \(\d+s\)\.\.\./);
+  assert.match(runCargo({ MTG_VERBOSE: "1" }).stderr, /Compiling x/);
+});
+
 test("server-release capture cache key ignores non-capture paths and tracks capture inputs", () => {
   const compiler = "rustc 1.99.0 (test)";
   const row = (hash: string, file: string) => `100644 blob ${hash}\t${file}`;

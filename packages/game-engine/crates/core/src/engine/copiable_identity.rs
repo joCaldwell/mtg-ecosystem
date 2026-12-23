@@ -618,12 +618,7 @@ impl<'d> CopiableValues<'d, '_> {
         // face of the card Clone copied. A double-faced copier would
         // instead give the token two faces with the same copied values,
         // a transformable status we do not yet model.
-        if self.copied_face
-            && matches!(
-                definition.layout,
-                FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
-            )
-        {
+        if self.copied_face && definition.transforms() {
             definition.layout = FaceLayout::Single;
             definition.back_face = None;
         }
@@ -644,11 +639,7 @@ pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyExce
         change_face(&mut room.locked, changes);
         change_face(&mut room.unlocked, changes);
     }
-    if (definition.room.is_some()
-        || matches!(
-            definition.layout,
-            FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
-        ))
+    if (definition.room.is_some() || definition.transforms())
         && let Some(back) = definition.back_face.as_deref_mut()
     {
         change_face(back, changes);
@@ -1542,14 +1533,12 @@ fn copiable_values<'txn: 'c, 'c>(
             lock,
         ));
     }
-    let keeps_faces = matches!(
-        root.layout,
-        FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
-    ) && (permanent
-        || selected
-            .spell
-            .as_ref()
-            .is_some_and(|spell| spell.resolution == SpellResolution::Permanent));
+    let keeps_faces = root.transforms()
+        && (permanent
+            || selected
+                .spell
+                .as_ref()
+                .is_some_and(|spell| spell.resolution == SpellResolution::Permanent));
     Ok(if keeps_faces {
         CopiableValues {
             copied_face: false,

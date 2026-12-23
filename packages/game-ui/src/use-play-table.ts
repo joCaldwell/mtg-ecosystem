@@ -5,7 +5,7 @@ import { QUIET_FROM, useDragControl } from './play-drag.tsx';
 import { markGroups, type PlayEffect } from './play-effect-model.ts';
 import { attachmentTree } from './play-groups.ts';
 import type { PlayCard, PlaySeat, PlayTableModel } from './play-model.ts';
-import { preloadFaces } from './PlayCard.tsx';
+import { preloadFaces } from './PlayCardFace.tsx';
 import type { PreviewDock } from './PlayPreview.tsx';
 
 const NO_EFFECTS: readonly PlayEffect[] = [];

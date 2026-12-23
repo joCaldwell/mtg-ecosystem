@@ -42,8 +42,6 @@ interface PassEntry {
   /** The object's picture as it was passed: it has usually left since. */
   readonly image: string | null;
   readonly times: number;
-  /** Passed by a yield: counted while one holds. */
-  readonly yielded: boolean;
   /** A rule's key: Remove drops the rule. */
   readonly rule?: TriggerKey;
   /** A step without a stop: Stop here adds it. */
@@ -61,7 +59,7 @@ interface PassNames {
 
 function passEntry(pass: PilotPass, index: number, names: PassNames): PassEntry {
   const why = pass.why;
-  const base = { id: `${index}`, image: pass.object ? names.image(pass) ?? null : null, times: pass.times, yielded: why.kind === 'yield' };
+  const base = { id: `${index}`, image: pass.object ? names.image(pass) ?? null : null, times: pass.times };
   const source = pass.object ? names.object(pass.object, pass.named) : undefined;
   if (why.kind === 'rule') return { ...base, name: names.name(why.key, source), sub: `Always pass, ${WHOSE_WORDS[why.whose]}`, rule: why.key };
   if (why.kind === 'declare') return { ...base, image: null, name: why.attack ? 'No attacks' : 'No blocks',
@@ -118,7 +116,7 @@ export function useLiveBar({
 }: LiveBarInput) {
   const {
     yields, setYields, ruleList, pilotStatus, verdict, askState, passIndex, forcing, passing, skipping,
-    passes, stackIds, stackKeys, ruleName, passNow, saveRule, removeRule, takeYield, offers, canYield,
+    topCard, stackIds, stackKeys, ruleName, passNow, saveRule, removeRule, takeYield, offers, canYield,
   } = autopilot;
 
   // A stack object's own menu (its ⋯ or right-click): pass until it leaves,
@@ -193,16 +191,14 @@ export function useLiveBar({
     : paymentRunning ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
     : passing || move?.to === 'pass' || askState === 'sent' ? { kind: 'status', busy: true, text: 'Passing' }
-    : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, ...passes, disabled: false, onPass: onHold, offers: [] }
+    : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, disabled: false, onPass: onHold, offers: [] }
       : { kind: 'status', busy: true, text: 'Your move', move: requestKey }
-    : passIndex !== null ? { kind: 'pass', id: requestKey, ...passes, disabled: !current,
+    : passIndex !== null ? { kind: 'pass', id: requestKey, disabled: !current,
       // While what led here plays, a click shows it to its end first.
       onPass: beat.hurried ? beat.skip : () => passNow(), offers }
     : { kind: 'status', busy: !current, text: 'Your move', move: requestKey };
 
-  // Why the host stopped here, in the slot beside the primary: the safety
-  // valve (something targets the viewer or theirs) or the viewer's own stop,
-  // named by its step ("Upkeep stop"). Not while the bots' turns still show.
+  // A target warning or a named step stop waits for the bots’ turns to finish showing.
   const why = beats?.liveDuringCombat ? null : verdict?.verdict === 'stop' ? verdict.why : null;
   // The host's passes run ahead of the bots' turns still to show: the bar tells the newest once those have.
   const told = useRef<readonly PilotPass[]>([]);
@@ -222,36 +218,40 @@ export function useLiveBar({
     && latest?.some((e) => e.kind === 'departed' && e.handle === lastPassed.object) && {
     name: passedName(lastPassed.object!, lastPassed.named) ?? 'Stack object',
     image: passedImage(lastPassed) };
-  // The valve names a yield it paused (the latest), small above "→ what it
-  // targets" (its image goes first on a narrow bar: LiveBar.module.css).
-  const paused = why?.kind === 'valve' ? why.paused.at(-1) : undefined;
-  const head = paused && pausedLabel(paused);
-  const target = why?.kind === 'valve' && why.objects.length ? sourceName(cardAt(why.objects[0]!)?.face.name) ?? 'permanent' : null;
-  // Short of room the notice says less, never cut: a name to its first
-  // part ("Maja"), then none beside its image; its title keeps it whole.
-  const first = target?.split(',')[0];
-  const fewer = (lead: string, last: string) => [...first !== target ? [`${lead}${first}`] : [], last];
+  const valve = why?.kind === 'valve' ? why : null;
+  const paused = valve?.paused.at(-1);
+  const targets = valve && [
+    ...valve.player ? ['you'] : [],
+    ...valve.objects.map((id) => `your ${cardAt(id)?.face.name ?? 'permanent'}`),
+  ];
+  const warning = targets?.length ? { text: `Targets ${targets.join(', ')}`, paused: paused && pausedLabel(paused) } : null;
+  // Keep the kind outside the name: a spell and its trigger can share a source.
+  const stack = primary.kind === 'pass' && topCard ? {
+    name: topCard.onStack?.name ?? topCard.face.name,
+    kind: [topCard.onStack?.kind, topCard.onStack?.copy && 'copy'].filter(Boolean).join(' '),
+  } : null;
   const stopWords = `${stepName(view.turn.step)} stop`;
   const shortStop = SHORT_STOPS[view.turn.step];
   const stopLines = [stopWords, ...shortStop ? [shortStop] : []];
-  const notice = why?.kind === 'valve' ? target
-    ? { media: liveThumb(cardAt, printed, why.objects[0], null), ...head
-      ? { head, text: `→ ${target}`, shorter: fewer('→ ', '→ yours'), title: `${head}: targets your ${target}` }
-      : { text: `Targets your ${target}`, shorter: fewer('Targets your ', 'Targets yours') } }
-    : why.player ? head ? { head, text: '→ you', title: `${head}: targets you` } : { text: 'Targets you' } : null
-    : why?.kind === 'stop' ? { ...stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: stopLines, media: livePicture(stopAfter.image) }
-      : { text: stopWords, shorter: stopLines.slice(1) }, oneLine: stopLines, quiet: true } : null;
+  const notice = why?.kind === 'stop' ? {
+    ...stopAfter ? { text: `${stopWords} · after ${stopAfter.name}`, shorter: stopLines, media: livePicture(stopAfter.image) }
+      : { text: stopWords, shorter: stopLines.slice(1) },
+    oneLine: stopLines,
+  } : null;
   // The bar counts a pass once its object's beat has played; a rule's
   // merged entry keeps its earlier passes meanwhile.
-  const turnLog = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []).map((p, i) => passEntry(p, i, {
+  const shownPasses = turnPasses.flatMap((p) => !p.object || !beat.pending.has(p.object) ? [p] : p.times > 1 ? [{ ...p, times: p.times - 1 }] : []);
+  const turnLog = shownPasses.map((p, i) => passEntry(p, i, {
     name: (key, source) => ruleList.find((r) => sameKey(r.key, key))?.name ?? ruleName(key, undefined, source),
     object: passedName, image: passedImage,
     owner: seatName(view.turn_owner) }));
   const last = turnLog.at(-1);
+  const latestPass = shownPasses.at(-1);
+  const feedback = last && latestPass && !(notice && stopAfter) && !warning && latestPass.why.kind !== 'declare'
+    ? latestPass.object ? `Passed on ${last.name}` : `Passed through ${stepName(latestPass.step)}`
+    : null;
   const passed: LivePassed | null = yields.length || last ? {
-    running: yields.length ? turnLog.reduce((n, e) => n + (e.yielded ? e.times : 0), 0) : null,
     total: turnLog.reduce((n, e) => n + e.times, 0),
-    last: last ? { name: last.name, media: livePicture(last.image), times: last.times, title: last.sub } : null,
     entries: [...turnLog].reverse().map((e) => ({ id: e.id, name: e.times > 1 ? `${e.name} ×${e.times}` : e.name, sub: e.sub,
       media: livePicture(e.image), action: e.rule ? { label: 'Remove', run: () => removeRule(e.rule!) }
         : e.stop && !stops[e.stop.side].includes(e.stop.step) ? { label: 'Stop here', run: () => onStopsChange(toggleStop(stops, e.stop!.side, e.stop!.step)) }
@@ -288,7 +288,7 @@ export function useLiveBar({
     turn.step === 'first_strike_damage' && `${turn.number}:${turn.schedule.begun.filter((p) => p.phase === 'combat').length}` === combatKey))) setFirstStrike(combatKey);
 
   return {
-    primary, holding, yieldPrimary, acting, notice, passed, ownerLabel, next,
+    primary, holding, yieldPrimary, acting, notice, warning, stack, passed, feedback, ownerLabel, next,
     combatNumber, toCome, firstStrike: firstStrike === combatKey,
     stackMenuAdapter,
     stackMenuOpen: stackMenu !== null,

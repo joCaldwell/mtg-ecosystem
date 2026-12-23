@@ -191,6 +191,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Goad(_)
                 | E::AddMana(_)
                 | E::GetEmblem(_)
+                | E::SetDayNight(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
                 | E::Attach(_)
@@ -210,6 +211,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::CreateDelayedTrigger(_)
                 | E::CreateReflexiveTrigger(_)
                 | E::CreateToken(_)
+                | E::Incubate(_)
                 | E::CreatureType(_)
                 | E::Damage(_)
                 | E::DeclareTarget(_)
@@ -441,7 +443,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         // CR 603.8: a state trigger reads only its condition.
         T::State(_) => trigger.first_unread_field(&["condition"]).is_none(),
         T::PutIntoZone(put) => super::super::events::leave_destination(put).is_some(),
-        T::Variant33(_) => true,
+        T::Variant33(_) | T::Transforms(_) => true,
         _ => matches!(
             trigger,
             T::AnyOf(_)
@@ -458,6 +460,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::CreatesToken(_)
                 | T::Cycle(_)
                 | T::DealsDamage(_)
+                | T::DayNightChanges(_)
                 | T::Dies(_)
                 | T::Discards(_)
                 | T::CoinFlip(_)
@@ -506,6 +509,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::ControlsSubset(_)
             | C::Count(_)
             | C::CurrentPhase(_)
+            | C::DayNight(_)
             | C::DamageHistory(_)
             | C::DeclaredAttackers(_)
             | C::RingTempted(_)

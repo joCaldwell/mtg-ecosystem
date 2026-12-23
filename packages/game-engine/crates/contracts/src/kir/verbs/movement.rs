@@ -1,14 +1,5 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FaceChange {
-    /// CR 701.27, 712.15: expose the other printed face on the same object.
-    OtherPrintedFace,
-    /// CR 708.8: reveal the front face of a face-down permanent.
-    RevealFront,
-}
-
 /// A status `Verb::ClearStatus` removes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +15,35 @@ pub enum ClearedStatus {
 pub enum LibraryPartitionDestination {
     Bottom,
     Graveyard,
+}
+
+/// How a permanent enters (CR 616.1): as the face its card shows, with its
+/// other face up, or face down.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryFace {
+    /// CR 712.11: front face up, or as the spell or land it was played as.
+    #[default]
+    Front,
+    /// CR 701.27j, 712.11a: "transformed", with its back face up. A card
+    /// that isn't double-faced stays where it is.
+    Transformed,
+    /// CR 708.2a: face down.
+    FaceDown(FaceDownEntry),
+}
+
+impl EntryFace {
+    /// CR 712.11: no effect names a face.
+    pub fn is_front(&self) -> bool {
+        *self == Self::Front
+    }
+
+    pub fn face_down(&self) -> Option<&FaceDownEntry> {
+        match self {
+            Self::FaceDown(entry) => Some(entry),
+            _ => None,
+        }
+    }
 }
 
 /// CR 708.2a: absent a listing, a face-down entrant is a 2/2 creature.
@@ -108,8 +128,8 @@ pub enum Destination {
         /// CR 508.4: the entrant enters attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<AttackEntry>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        face_down: Option<FaceDownEntry>,
+        #[serde(default, skip_serializing_if = "EntryFace::is_front")]
+        face: EntryFace,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {

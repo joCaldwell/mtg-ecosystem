@@ -130,6 +130,7 @@ fn source_copy(
         }],
         tapped,
         attacking,
+        counters: vec![],
     })
 }
 

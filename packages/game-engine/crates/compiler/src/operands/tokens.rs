@@ -154,6 +154,7 @@ pub(crate) fn lower_token_recipe(
         toughness,
         labels: crate::compose::token_labels(abilities.as_deref().unwrap_or_default()),
         abilities: printed,
+        back: None,
     };
     recipe
         .validate()

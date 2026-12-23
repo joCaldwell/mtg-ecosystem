@@ -228,7 +228,7 @@ pub(super) fn entry_terms<'a>(
         attached_to: entry.attached_to,
         resolving_spell,
         attacking: entry.attacking.or_else(attack),
-        face_down: entry.face_down,
+        face: entry.face,
         exiled_face_down: entry.exiled_face_down,
         bestowed: entry.bestowed,
     };

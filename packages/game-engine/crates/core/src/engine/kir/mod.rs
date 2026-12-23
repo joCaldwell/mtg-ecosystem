@@ -359,6 +359,11 @@ fn execute_kernel(
             txn.add_skips(&players, (what, times, during))?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
+        Verb::SetDayNight { to } => {
+            let cause = txn.instruction_cause(&frame, source_block)?;
+            day_night::set(txn, to, cause)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Verb::EndTurn {} => {
             txn.end_turn(&frame, source_block)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })

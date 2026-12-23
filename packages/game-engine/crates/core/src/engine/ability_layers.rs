@@ -93,9 +93,13 @@ fn grant_effect(txn: &RulesTxn, effect: EffectKey) -> Result<&ResolvedEffect, St
 
 /// CR 113.7a, 113.10a: what granted an ability, as one game shows it: a
 /// static's grantor, or a resolved effect and its installer's handles.
-#[derive(Clone)]
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::engine) enum GrantedBy {
-    Object(ObjectBefore),
+    Object {
+        facts: ObjectBefore,
+    },
     Effect {
         effect: EffectKey,
         installers: Vec<publish::StoredObjectHandle>,
@@ -105,10 +109,12 @@ pub(in crate::engine) enum GrantedBy {
 impl GrantedBy {
     /// What granted `grant` in `game`. A trigger reads the game it matched
     /// in: a look-back trigger's effect can end with its event (CR 603.10a,
-    /// 611.2b).
+    /// 611.2b), and a target trigger's as costs are paid (CR 601.2c, 601.2h).
     pub(in crate::engine) fn read(game: &RulesTxn, grant: GrantKey) -> Result<Self, String> {
         Ok(match grant {
-            GrantKey::Static { grantor, .. } => Self::Object(game.object_before(grantor)?),
+            GrantKey::Static { grantor, .. } => Self::Object {
+                facts: game.object_before(grantor)?,
+            },
             GrantKey::Effect { effect, .. } => Self::Effect {
                 effect,
                 installers: grant_effect(game, effect)?.origin.source_handles.clone(),
@@ -124,12 +130,33 @@ impl GrantedBy {
     /// Whether this is what granted `grant`.
     pub(in crate::engine) fn grants(&self, grant: GrantKey) -> bool {
         match (self, grant) {
-            (Self::Object(facts), GrantKey::Static { grantor, .. }) => facts.object == grantor,
+            (Self::Object { facts }, GrantKey::Static { grantor, .. }) => facts.object == grantor,
             (Self::Effect { effect, .. }, GrantKey::Effect { effect: named, .. }) => {
                 *effect == named
             }
             _ => false,
         }
+    }
+
+    /// CR 113.7a, 113.10a: whether this is a valid saved record of what
+    /// granted `grant`: a static's grantor as it was on the battlefield, or
+    /// an effect with its installer's handle for every seat.
+    pub(in crate::engine) fn valid_for(&self, txn: &RulesTxn, grant: GrantKey) -> bool {
+        self.grants(grant)
+            && match (self, grant) {
+                (Self::Object { facts }, _) => {
+                    facts.zone == Zone::Battlefield && txn.validate_fact_identity(facts).is_ok()
+                }
+                (
+                    Self::Effect { installers, .. },
+                    GrantKey::Effect {
+                        effect,
+                        step,
+                        change,
+                    },
+                ) => installers.len() == 4 && valid_effect_grant(txn, effect, step, change),
+                _ => false,
+            }
     }
 
     /// The record a stack item keeps, with each viewer's handle in the live
@@ -139,7 +166,7 @@ impl GrantedBy {
         txn: &mut RulesTxn,
     ) -> Result<actions::GrantorFacts, String> {
         Ok(match self {
-            Self::Object(facts) => actions::GrantorFacts::Object {
+            Self::Object { facts } => actions::GrantorFacts::Object {
                 handles: txn.capture_trigger_source_handles(facts.object)?,
                 facts,
             },
@@ -189,21 +216,27 @@ pub(in crate::engine) fn valid_grant_record(
         ) => {
             handles.len() == 4
                 && installers.len() == 4
-                && matches!(effect, EffectKey::Resolved { .. })
-                && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
-                    ResolvedEffectKind::Continuous { changes, .. } => matches!(
-                        changes.get(change as usize),
-                        Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
-                    ),
-                    ResolvedEffectKind::SpellRule {
-                        gives: SpellGift::Trigger { step: saved },
-                        ..
-                    } => *saved == step && change == 0,
-                    _ => false,
-                })
+                && valid_effect_grant(txn, effect, step, change)
         }
         _ => false,
     }
+}
+
+/// CR 611.2c: whether a saved effect grant names a resolved effect that has
+/// ended, or one of a live effect's grant changes.
+fn valid_effect_grant(txn: &RulesTxn, effect: EffectKey, step: u32, change: u32) -> bool {
+    matches!(effect, EffectKey::Resolved { .. })
+        && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
+            ResolvedEffectKind::Continuous { changes, .. } => matches!(
+                changes.get(change as usize),
+                Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
+            ),
+            ResolvedEffectKind::SpellRule {
+                gives: SpellGift::Trigger { step: saved },
+                ..
+            } => *saved == step && change == 0,
+            _ => false,
+        })
 }
 
 /// A grant's place among its face's grants, apart from what granted it.
@@ -796,6 +829,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             StaticRule::SpellAbility(_) => s.spell_ability = true,
             StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
             StaticRule::Skip { .. } => s.skips = true,
+            StaticRule::CantTurnOver { .. } => s.holds_faces = true,
             StaticRule::ActivationCost { .. } => s.activation_costs = true,
             StaticRule::PlayPermission { .. } => s.play_permissions = true,
             StaticRule::Replacement { replacement } => {

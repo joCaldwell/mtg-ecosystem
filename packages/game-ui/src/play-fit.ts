@@ -254,30 +254,35 @@ function overlapJoins(lane: FitLane): number {
  * slot then hides the same share of the one before it, down to showing
  * FIT.overlapShown of each card, a tapped card's whole width counted. A row
  * still too wide there wraps its lanes. */
-function laneGaps(rows: FitInput['rows'], width: number, card: number): Pick<FitResult, 'gaps' | 'wraps'> {
+function laneGaps(rows: FitInput['rows'], width: number, card: number, opponent = false): Pick<FitResult, 'gaps' | 'wraps'> {
   const most = -card * (1 - FIT.overlapShown);
   const each = rows.map((row) => {
     const need = across(row, card);
     const joins = row.reduce((sum, lane) => sum + Math.max(0, lane.slots - 1), 0);
-    if (need <= width || !joins) return { gap: FIT.slotGap, wrap: false };
+    if (need <= width) return { gap: FIT.slotGap, wrap: false };
+    // A row of singletons in separate lanes can only fit by shrinking.
+    if (!joins) return { gap: FIT.slotGap, wrap: opponent };
     const touching = need - FIT.slotGap * joins;
     if (touching <= width) return { gap: FIT.slotGap - (need - width) / joins, wrap: false };
     const gap = (width - touching) / row.reduce((sum, lane) => sum + overlapJoins(lane), 0);
-    return gap < most ? { gap: most, wrap: true } : { gap, wrap: false };
+    if (gap >= most) return { gap, wrap: false };
+    // Once scrolling is unavoidable, leave room for a count or compact power/toughness.
+    return { gap: opponent ? Math.max(most, 26 - card) : most, wrap: true };
   });
   return { gaps: rows.map((row, r) => row.map(() => Math.floor(each[r]!.gap))), wraps: each.map(({ wrap }) => wrap) };
 }
 
-/** Fit a single measured mat. Compact mats overlap before wrapping,
- * like focused rows, but can shrink further in a short or narrow window. */
-export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting']) {
+/** Keep opponents at the height their rows allow until overlap runs out.
+ * The viewer keeps full faces down to FIT.min, like the focused board. */
+export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], opponent: boolean) {
   const rows = joinRows(lanes, setting === 3 ? 3 : 2);
   const limit = Math.floor((rowShare(height, rows.length) - FIT.laneBlock) / RATIO);
   const least = 32;
   let card = Math.max(least, limit);
-  while (card > least && (rowsHeight(rows, card) > height || card > FIT.min && rows.some(row => across(row, card) > width))) card--;
-  let gaps = laneGaps(rows, width, card);
-  while (card > least && gaps.wraps.some(Boolean)) gaps = laneGaps(rows, width, --card);
+  while (card > least && rowsHeight(rows, card) > height) card--;
+  if (!opponent) while (card > FIT.min && rows.some(row => across(row, card) > width)) card--;
+  let gaps = laneGaps(rows, width, card, opponent);
+  while (card > least && gaps.wraps.some(Boolean)) gaps = laneGaps(rows, width, --card, opponent);
   return { card, rows: rows.length, ...gaps };
 }
 

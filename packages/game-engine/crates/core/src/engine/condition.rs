@@ -390,6 +390,7 @@ impl Walk<'_, '_, '_> {
             | Cond::Among { .. }
             | Cond::Designated { .. }
             | Cond::Decision { .. }
+            | Cond::DayNight { .. }
             | Cond::CurrentPhase { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
@@ -839,6 +840,7 @@ impl Walk<'_, '_, '_> {
             (_, Cond::DeclaredAttackers { .. }) => {
                 return Err("declared attackers are read with their witness".into());
             }
+            (_, Cond::DayNight { is }) => Some(txn.state.rules.day_night == Some(*is)),
             (_, Cond::CurrentPhase { phase, ordinal }) => Some(txn.in_phase(*phase, *ordinal)),
             (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::Among { player, players }) => {

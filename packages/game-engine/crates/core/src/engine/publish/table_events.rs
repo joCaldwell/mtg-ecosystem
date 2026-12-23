@@ -85,6 +85,8 @@ pub(in crate::engine) enum Beat {
     Control(ObjectId, PlayerId, PlayerId),
     /// CR 708.8, 701.27a.
     Face(ObjectId, mtg_view::VisibleFaceChange),
+    /// CR 732.1.
+    DayNight(mtg_contracts::kir::DayNight),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
     BecameCopy(ObjectId, CopiedValues),
@@ -393,8 +395,10 @@ impl TableEvents {
                     Prepared => {}
                 }
             }
+            if let ProposedEvent::SetDayNight { to } = facts.proposed {
+                push(Beat::DayNight(to));
+            }
             if let ProposedEvent::ChangeFace { object, change } = facts.proposed {
-                use mtg_contracts::kir::FaceChange;
                 push(Beat::Face(
                     object,
                     match change {
@@ -754,6 +758,7 @@ fn visible_cause(
         | BatchCause::SpecialAction { .. }
         | BatchCause::ControlReconciliation
         | BatchCause::RevealAsDrawn { .. }
+        | BatchCause::DayNight
         | BatchCause::Fixture => Cause::Other,
     }
 }
@@ -812,6 +817,7 @@ impl Beat {
                 player,
                 change: change.clone(),
             },
+            Self::DayNight(to) => Event::DayNightChanged { to },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
                 let entry = after.entry(id).ok()?;

@@ -23,6 +23,8 @@ pub struct BoardStart {
     /// By the active player, this turn.
     pub lands_played: u32,
     pub monarch: Option<PlayerId>,
+    /// CR 732.1: neither when absent.
+    pub day_night: Option<mtg_contracts::kir::DayNight>,
     /// Oldest first (CR 613.7).
     pub battlefield: Vec<BoardPermanent>,
     /// Facts of the whole board; a player's or a card's are on its own row.
@@ -244,7 +246,6 @@ pub enum UnexplainedFact {
     Companion,
     Initiative,
     Dungeon,
-    DayNight,
 }
 
 /// What a permanent's controller chose as it entered, with every legal
