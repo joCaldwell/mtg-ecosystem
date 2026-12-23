@@ -6940,7 +6940,7 @@
               "type": "null"
             }
           ],
-          "description": "Absent for a tapped permanent."
+          "description": "Absent for a tapped permanent, and for mana whose color the seat is\nasked for as it is made."
         },
         "from": {
           "$ref": "#/$defs/ManaFrom"
