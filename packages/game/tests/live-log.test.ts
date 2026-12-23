@@ -93,6 +93,20 @@ test('public ballots are visible on resume and logged once as a vote progresses'
   const a = view({ votes: [{ ...vote, ballots: [first] }] }), b = view({ votes: [{ ...vote, ballots: [first, next] }] });
   assert.equal(voteProgress(b, new Map([[seatHandle(0), 'You']])), 'Seat 2 → death · You → torture');
   assert.deepEqual(lines(read(view(), a, a, b)), ['Seat 2: Voted for death on [Zap]', 'You: Voted for torture on [Zap]']);
+  // Ballots that arrive with what they decided still read first, and are counted.
+  const cast = { stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }, [asked, voted, end] = steps(view(cast), view({ ...cast, votes: a.votes! }),
+    view({ votes: [{ ...vote, ballots: [first, next, { voter: 1, choice: 1 }] }] }));
+  const log = observeLog(null, 'match', [asked!, { ...voted!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }] },
+    { ...end!, events: [by('resolution'), { kind: 'life_changed', player: 1, previous: '40', current: '37' }, ended('k')] }]);
+  assert.match(lines(log).join('\n'), /resolved · 2 votes for torture, 1 for death, Seat 2 lost 3 life/);
+});
+
+test('a card revealed, then on top of the library its search shuffled, is said to be put there', () => {
+  const [was, now] = steps(view({ stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ known_library_positions: [{ library_owner: 0, position: 1, oracle_id: 'bear' }] }));
+  const log = (shown: string) => lines(observeLog(null, 'match', [was!, { ...now!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'),
+    { kind: 'revealed', player: 0, from: { zone: 'library', owner: 0 }, cards: [shown], source: null, looked: false }, { kind: 'shuffled', player: 0 }, ended('k')] }])).join('\n');
+  assert.match(log('bear'), /put \[?Bear\]? on top of the library/);
+  assert.doesNotMatch(log('elf'), /on top/);
 });
 
 test('the opening replays from its tally: mulligans, keeps and the kept hand', () => {
@@ -303,7 +317,7 @@ test('a seat chip reads its hand size and life from before each beat until that 
   const on = (id: string) => ({ id, seat: seatHandle(1), onStack: {} }) as unknown as PlayCard;
   const sized = (n: number) => [seat(0), seat(1, { hand_count: n })];
   const at = { view: view({ priority: 0, passed: [], players: sized(5) }), stack: [on('k2'), on('k3')] };
-  const beats = stepBeats('7', at, { view: view({ players: sized(7) }), stack: [] }, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] }, { kind: 'drawn', player: 1, count: '2' },
+  const beats = stepBeats('7', at, { view: view({ players: sized(7) }), stack: [] }, [{ kind: 'resolving', handle: 'k3', passed: [0, 1] }, { kind: 'drawn', player: 1, count: '1' }, { kind: 'drawn', player: 1, count: '1' },
     { kind: 'departed', handle: 'k3', outcome: { result: 'resolved' }, destination: hand(1) }, { kind: 'resolving', handle: 'k2', passed: [0, 1] },
     { kind: 'moved', from: hand(1), to: yard(1), successor: 'g1' }, { kind: 'life_changed', player: 1, previous: '40', current: '37' },
     { kind: 'counters_changed', counter: '+1/+1', holder: { entity: 'object', object: 'b1' }, previous: '1', current: '0' },
@@ -311,6 +325,8 @@ test('a seat chip reads its hand size and life from before each beat until that 
     { kind: 'token_created', creator: 1, object: 't1' },
     { kind: 'moved', from: field, to: yard(1), previous: 't1' },
     { kind: 'departed', handle: 'k2', outcome: { result: 'resolved' }, destination: yard(1) }]);
+  // Cards drawn one at a time read as one total.
+  assert.deepEqual(beats.flatMap((beat) => beat.lands.filter((l) => l.kind === 'drawn')), [{ kind: 'drawn', player: 1, count: 2 }]);
   const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);

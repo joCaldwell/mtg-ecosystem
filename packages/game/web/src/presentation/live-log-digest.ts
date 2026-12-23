@@ -41,7 +41,7 @@ export function hitPhrases(hits: NonNullable<Did['hits']>, view: View, unit: ' d
 }
 
 const LEADS = new Set<Did['what']>(['died', 'graveyard', 'exiled', 'returned', 'library', 'battlefield', 'control', 'command', 'left', 'countered', 'sacrificed']);
-const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'voted', 'accepted', 'declined']);
+const LAST = new Set<Did['what']>(['revealed', 'piles', 'shuffled', 'accepted', 'declined']);
 
 /** What a resolution came to: where cards went first, then the rest in rules order. */
 export function outcome(caused: readonly LogEntry[], by: number, view: View): LogPart[] {
@@ -175,7 +175,12 @@ function phrase(group: readonly LogEntry[], by: number | null, view: View, first
     case 'counters': return countersPhrase(group, did, cards, n, acted);
     case 'day_night': case 'gained': return did.phrase!;
     case 'prevented': return [`${n} damage prevented`];
-    case 'voted': return group.length === 1 ? own() : [`${group.length} players voted`];
+    // The count for each outcome, the most votes first.
+    case 'voted': {
+      const cast = new Map<string, number>();
+      for (const e of group) { const option = String(e.did!.phrase![0]); cast.set(option, (cast.get(option) ?? 0) + 1); }
+      return group.length === 1 ? own() : [[...cast].sort(([, a], [, b]) => b - a).map(([option, n], i) => `${i ? n : plural(n, 'vote')} for ${option}`).join(', ')];
+    }
     case 'keyword': case 'mana': return typeof did.phrase![0] === 'string' ? [who(player), ...did.phrase!] : did.phrase!;
     // Several players' shuffles lead with their own names.
     case 'shuffled': return did.phrase ?? own();

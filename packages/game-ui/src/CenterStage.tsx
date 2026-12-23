@@ -291,7 +291,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     const from = list.slice(0, index).reduce((n, id) => n + copies(id), 1), to = from + copies(list[index]!) - 1;
     return to > from ? `${from}–${to}` : `${from}`;
   };
-  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first ? row.first : `${row.short} ${places(placement[row.id]!, index)}`;
+  const place = (row: LibraryRow, index: number) => !row.ordered ? row.short : index === 0 && row.first && copies(placement[row.id]![0]!) === 1 ? row.first : `${row.short} ${places(placement[row.id]!, index)}`;
   function announce(next: LibraryPlacement, id: string) {
     const row = rows.find((r) => next[r.id]?.includes(id))!, list = next[row.id]!;
     setSaid(`${named(id)}, ${row.ordered ? `${row.short} ${places(list, list.indexOf(id))} of ${list.reduce((n, x) => n + copies(x), 0)}` : row.short}`);
