@@ -41,6 +41,7 @@ import {
   digest,
   engineCheckPlans,
   expectedTestTargets,
+  formatPhaseFailure, heartbeatIntervalMs, isVerboseEnv,
   measuredCommand,
   onCancelSignal,
   ordinaryHarnesses,
@@ -546,10 +547,15 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
   const args = [...(separator < 0 ? testPhase.args : testPhase.args.slice(0, separator)), "--no-run", "--message-format=json-render-diagnostics"];
   const binaries: BuiltArtifact[] = [];
   const unparsed: string[] = [];
+  const quiet = !options.verbose && !isVerboseEnv(options.env);
+  let stderrOutput = "";
+  const hbMs = quiet ? heartbeatIntervalMs(options.env ?? process.env) : 0;
+  const heartbeat = hbMs > 0 ? setInterval(() => { process.stderr.write(`check:engine: workspace-tests-build running (${Math.round((performance.now() - started) / 1000)}s)...\n`); }, hbMs) : undefined;
   const result = await spawnManaged("cargo", args, {
     cwd: options.cwd,
-    env: options.env,
-    stdio: ["inherit", "pipe", "inherit"],
+    env: quiet ? { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" } : options.env,
+    stdio: ["inherit", "pipe", quiet ? "pipe" : "inherit"],
+    onStderr: quiet ? chunk => { stderrOutput += chunk; } : undefined,
     onStdoutLine: line => {
       if (!line.startsWith("{")) return;
       let msg: any;
@@ -569,9 +575,10 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
         manifestPath: msg.manifest_path,
       });
     },
-  });
+  }).finally(() => clearInterval(heartbeat));
   const wallSeconds = (performance.now() - started) / 1000;
   let code = result.code ?? 1;
+  if (quiet && code !== 0 && !result.cancelled && stderrOutput) process.stderr.write(formatPhaseFailure("workspace-tests-build", stderrOutput, code, result.signal));
   if (code === 0 && unparsed.length) {
     console.error(`workspace-tests-build: unrecognized Cargo package ids: ${unparsed.join(", ")}`);
     code = 1;

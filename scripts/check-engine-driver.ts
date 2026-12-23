@@ -9,6 +9,20 @@ import { fileURLToPath } from "node:url";
 
 const wrapper = fileURLToPath(new URL("check-engine-command.py", import.meta.url));
 export const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+export const isVerboseEnv = (env: NodeJS.ProcessEnv | undefined = process.env) => /^(1|true|yes|on)$/i.test(String(env?.MTG_VERBOSE ?? "").trim());
+export const heartbeatIntervalMs = (env: NodeJS.ProcessEnv | undefined = process.env) => { const s = env?.MTG_HEARTBEAT_SECS ? Number(env.MTG_HEARTBEAT_SECS) : 15; return Number.isFinite(s) && s > 0 ? Math.round(s * 1000) : 0; };
+const NOISE_LINE = /^(?:\s*(?:Compiling|Checking|Fresh|Dirty|Updating|Locking|Downloading|Documenting|Blocking|Finished|Running|Doc-tests)\s+|test .+ \.\.\. (?:ok|ignored)\s*$|running \d+ tests?\s*$|✔ )/;
+
+export function formatPhaseFailure(label: string, raw: string, code: number | null, signal: NodeJS.Signals | null): string {
+  const dir = path.join(os.tmpdir(), "mtg-command-logs");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-check-${label.replace(/[^A-Za-z0-9_.-]+/g, "-")}-${process.pid}.log`);
+  fs.writeFileSync(file, raw, "utf8");
+  for (const stale of fs.readdirSync(dir).filter(e => e.endsWith(".log")).sort().reverse().slice(50)) fs.rmSync(path.join(dir, stale), { force: true });
+  const clean = stripVTControlCharacters(raw).replaceAll("\r\n", "\n").split("\n");
+  const body = clean.filter(ln => !NOISE_LINE.test(ln)).join("\n").replace(/\n{3,}/g, "\n\n").trim() || clean.slice(-30).join("\n").trim();
+  return `${body ? `${body}\n` : ""}--- FAILED phase ${label} (${signal ?? `exit ${code ?? 1}`}) — full log: ${file} ---\n`;
+}
 
 // This is a worktree inventory identity, not a claim that a binary contains all
 // these files. Native executable build/source introspection remains required.
@@ -157,16 +171,21 @@ class CargoTestSelection {
 
 // Dedicated groups allow interruption to reach Cargo, test binaries and their
 // descendants. No detached execution survives a normally handled cancellation.
-async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number; selection?: CargoTestSelection }) {
+async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number; selection?: CargoTestSelection; capture?: boolean; label?: string }) {
   const processChild = spawn(command, args, {
     cwd: options.cwd, env: options.env ?? process.env, detached: true,
-    stdio: ["inherit", options.selection ? "pipe" : "inherit", "inherit", ...(options.lockFd === undefined ? [] : [options.lockFd])],
+    stdio: ["inherit", options.selection || options.capture ? "pipe" : "inherit", options.capture ? "pipe" : "inherit", ...(options.lockFd === undefined ? [] : [options.lockFd])],
   });
   const selection = options.selection;
-  if (processChild.stdout && selection) {
-    processChild.stdout.pipe(process.stdout, { end: false });
-    createInterface({ input: processChild.stdout }).on("line", line => selection.line(line));
-  }
+  let captured = "";
+  if (options.capture) {
+    processChild.stdout?.on("data", chunk => { captured += String(chunk); });
+    processChild.stderr?.on("data", chunk => { captured += String(chunk); });
+  } else if (processChild.stdout && selection) processChild.stdout.pipe(process.stdout, { end: false });
+  if (processChild.stdout && selection) createInterface({ input: processChild.stdout }).on("line", line => selection.line(line));
+  const started = performance.now();
+  const hbMs = options.capture && options.label ? heartbeatIntervalMs(options.env ?? process.env) : 0;
+  const heartbeat = hbMs > 0 ? setInterval(() => { process.stderr.write(`check:engine: ${options.label} running (${Math.round((performance.now() - started) / 1000)}s)...\n`); }, hbMs) : undefined;
   let cancelledSignal: NodeJS.Signals | undefined;
   let escalation: NodeJS.Timeout | undefined;
   const killGroup = (signal: NodeJS.Signals) => {
@@ -181,11 +200,12 @@ async function child(command: string, args: string[], options: { cwd: string; en
     escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
   });
   try {
-    return await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    return await new Promise<{ code: number | null; signal: NodeJS.Signals | null; output: string; cancelled: boolean }>((resolve, reject) => {
       processChild.once("error", reject);
-      processChild.once("close", (code, signal) => resolve({ code: cancelledSignal ? 128 + os.constants.signals[cancelledSignal] : code, signal: cancelledSignal ?? signal }));
+      processChild.once("close", (code, signal) => resolve({ code: cancelledSignal ? 128 + os.constants.signals[cancelledSignal] : code, signal: cancelledSignal ?? signal, output: captured, cancelled: cancelledSignal !== undefined }));
     });
   } finally {
+    clearInterval(heartbeat);
     clearTimeout(escalation);
     if (cancelledSignal) killGroup("SIGKILL");
     detachCancel();
@@ -200,6 +220,7 @@ export interface MeasurementOptions {
   lockFd?: number;
   /** Recorded as `driver_command_concurrency`; 1 means the driver ran nothing alongside. */
   concurrency?: number | string;
+  verbose?: boolean;
 }
 
 export interface CheckPhase {
@@ -355,16 +376,18 @@ export function parseCheckArguments(args: string[]) {
   let selected = false;
   let planOnly = false;
   let help = false;
+  let verbose = false;
   for (const arg of args) {
     if (arg === "--plan") planOnly = true;
     else if (arg === "--help") help = true;
+    else if (arg === "--verbose" || arg === "-v") verbose = true;
     else if (arg.startsWith("--") && Object.hasOwn(engineCheckPlans, arg.slice(2))) {
       if (selected) throw new Error("Select exactly one engine check mode.");
       mode = arg.slice(2) as CheckMode;
       selected = true;
     } else throw new Error(`Unknown engine check argument: ${arg}`);
   }
-  return { mode, planOnly, help };
+  return { mode, planOnly, help, verbose };
 }
 
 export async function runCheckPhases(phases: readonly CheckPhase[], options: MeasurementOptions, execute = measuredCommand) {
@@ -395,20 +418,24 @@ export async function measuredCommand(label: string, command: string, args: stri
   const host = { load_average: os.loadavg(), free_memory_bytes: os.freemem(), logical_cpus: os.availableParallelism() };
   let result: Awaited<ReturnType<typeof child>> | undefined;
   let failure: unknown;
+  const quiet = !options.verbose && !isVerboseEnv(options.env);
   try {
     const selection = ["workspace-tests", "doc-tests"].includes(label) ? new CargoTestSelection() : undefined;
     const wrapperArgs = selection ? [wrapper, output, "--cargo-test-output"] : [wrapper, output];
-    result = await child(python.path, [...wrapperArgs, identity.path, ...args], { ...options, selection });
+    const childEnv = quiet ? { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" } : options.env;
+    result = await child(python.path, [...wrapperArgs, identity.path, ...args], { ...options, env: childEnv, selection, capture: quiet, label });
     const missing = selection?.missing(label) ?? [];
     if (result.code === 0 && missing.length) {
       console.error(`${label}: missing passing tests for ${missing.join(", ")}`);
       result.code = 1;
     }
-    return result;
+    if (quiet && result.code !== 0 && !result.cancelled && result.output && !missing.length) process.stderr.write(formatPhaseFailure(label, result.output, result.code, result.signal));
+    return { code: result.code, signal: result.signal };
   } catch (error) { failure = error; throw error; }
   finally {
     try {
-      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: options.concurrency ?? 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...result, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
+      const summary = result ? { code: result.code, signal: result.signal } : undefined;
+      options.record({ kind: "command", label, command: identity.path, args, executable: identity, measurement_drivers: drivers, python, cwd: options.cwd, started_at: new Date(Date.now() - (performance.now() - started)).toISOString(), dispatch_wall_seconds: (performance.now() - started) / 1000, host, driver_command_concurrency: options.concurrency ?? 1, internal_concurrency: "command_default", other_host_concurrency: "not_measured", ...summary, error: failure instanceof Error ? failure.message : undefined, usage: fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, "utf8")) : null });
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   }
 }
