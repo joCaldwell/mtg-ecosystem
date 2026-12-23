@@ -112,8 +112,10 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card,
  * and +: typing keeps the last amount in range, never an error, and the
  * arrow keys step. `up`/`down` false holds a step back, such as + once
  * nothing is left to assign. Its width follows `max`'s digits, so it never
- * changes as the amount does. `children` names it beside its `media`. */
-export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, onChange, children }: {
+ * changes as the amount does. `children` names it beside its `media`.
+ * With `blankable`, typing no amount tells the owner `''`, and the field
+ * stays empty until it holds one, so nothing unseen can be confirmed. */
+export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, blankable, onChange, children }: {
   label: string;
   media?: ReactNode;
   value: string;
@@ -122,6 +124,7 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   up?: boolean | undefined;
   down?: boolean | undefined;
   disabled?: boolean | undefined;
+  blankable?: boolean | undefined;
   onChange: (value: string) => void;
   children?: ReactNode;
 }) {
@@ -138,10 +141,9 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
       onChange={(e) => {
         const typed = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
         setText(typed);
-        if (!typed) return;
-        const n = BigInt(typed);
         // In range, the field shows the value its owner kept, which may cap it lower.
-        if (n >= low) { onChange(clamp(n)); setText(null); }
+        if (typed && BigInt(typed) >= low) { onChange(clamp(BigInt(typed))); setText(null); }
+        else if (blankable) onChange('');
       }}
       onBlur={() => setText(null)}
       onKeyDown={(e) => {

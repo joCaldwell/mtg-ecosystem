@@ -272,24 +272,41 @@ export interface Production {
   plan: PlannedMana;
   mana: ManaColor[];
   ability: ManaOption;
+  /** The source's name, as its effects say it. */
+  name: string;
   effect: string;
+}
+
+type ManaEffect = NonNullable<ManaOption['effects']>[number];
+function effectText(e: ManaEffect, name: string): string {
+  switch (e.effect) {
+    case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
+    case 'life': return e.amount ? `${e.amount} life` : 'life';
+    case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
+    case 'tap_other': return 'tap another';
+    case 'remove_counters': return 'remove counters';
+    case 'other': return 'additional effect';
+  }
 }
 
 export function productions(source: PaymentSource, name: string): Production[] {
   return source.options.flatMap((ability, option) => {
-    const effects = ability.effects?.map((e) => {
-      switch (e.effect) {
-        case 'damage': return e.amount ? `${e.amount} damage` : 'damage';
-        case 'life': return e.amount ? `${e.amount} life` : 'life';
-        case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
-        case 'tap_other': return 'tap another';
-        case 'remove_counters': return 'remove counters';
-        case 'other': return 'additional effect';
-      }
-    });
-    const effect = effects?.join(', ') || (ability.reversible ? '' : 'irreversible');
+    const effect = ability.effects?.map((e) => effectText(e, name)).join(', ') || (ability.reversible ? '' : 'irreversible');
     return (ability.outputs.length ? ability.outputs : [[]]).map((mana, output) => ({
-      plan: { source: source.handle, option, ...(ability.outputs.length && { output }) }, mana, ability, effect,
+      plan: { source: source.handle, option, ...(ability.outputs.length && { output }) }, mana, ability, name, effect,
     }));
   });
+}
+
+/** What a whole plan does besides its mana: one total of the damage and one
+ * of the life its sources name, every other effect source by source. */
+export function planEffects(plan: readonly Production[]): string[] {
+  const totals = new Map<string, bigint>();
+  const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
+    if ((e.effect !== 'damage' && e.effect !== 'life') || !e.amount) return [() => effectText(e, p.name)];
+    const { effect } = e, sum = totals.get(effect);
+    totals.set(effect, (sum ?? 0n) + BigInt(e.amount));
+    return sum === undefined ? [() => effectText({ ...e, amount: String(totals.get(effect)) }, p.name)] : [];
+  }) : [() => p.effect]);
+  return said.map((say) => say());
 }

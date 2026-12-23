@@ -125,7 +125,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;
       const name = reason.reason === 'announce_x' ? 'X' : null;
       return done(<>
-        <TableActionStepper label={control.title} value={draft.quantity || min} min={min} max={max} disabled={disabled}
+        <TableActionStepper label={control.title} value={draft.quantity} min={min} max={max} disabled={disabled} blankable
           onChange={(quantity) => onDraft({ ...draft, quantity })}>{name ?? undefined}</TableActionStepper>
         {cost && <TableActionNote>Costs <PlayManaText text={cost} /></TableActionNote>}
       </>, false, max === null ? null : `up to ${max}`);

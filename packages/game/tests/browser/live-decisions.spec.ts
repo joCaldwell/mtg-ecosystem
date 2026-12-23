@@ -360,7 +360,15 @@ test('a paid cost gives way to the next decision', async ({ page }) => {
   proof.release();
   // The strip's Pay hands the plan to the host; core's X announcement replaces the strip.
   await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
-  await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
+  const x = page.getByRole('textbox', { name: 'Choose', exact: true }), set = page.getByRole('button', { name: 'Pay', exact: true });
+  await expect(x).toHaveValue('1');
+  // Cleared, the box sends nothing: it stays empty, and so held, once left too.
+  await x.fill('');
+  await x.blur();
+  await expect(x).toHaveValue('');
+  await expect(set).toBeDisabled();
+  await x.fill('2');
+  await expect(set).toBeEnabled();
 });
 
 test('a seat that leaves mid-payment drops the payment', async ({ page }) => {

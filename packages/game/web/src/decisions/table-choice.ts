@@ -87,15 +87,19 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
 /** An option's label without the number that tells it from its twins. */
 export const unnumbered = ({ label, ordinal }: Pick<TableOption, 'label' | 'ordinal'>) => (ordinal ? label.replace(` · ${ordinal}`, '') : label);
 
+/** `names`, each that repeats numbered to tell it from its twins. */
+export const numberTwins = (names: readonly string[]): string[] => names.map((name, i) => {
+  const twins = names.flatMap((other, j) => other === name ? [j] : []);
+  return twins.length > 1 ? `${name} · ${twins.indexOf(i) + 1}` : name;
+});
+
 /** Triggers to order by name, `alike` without the number that tells one from
  * its twins. Core words and numbers one whose source has left by its rules
  * text, which its row says already: `source` names that one's card. */
 export function triggerNames(options: readonly TableOption[], source: (option: TableOption, text: string) => string | undefined): ReadonlyMap<number, { readonly name: string; readonly alike: string }> {
   const alike = options.map((option) => { const said = unnumbered(option); return (option.detail.endsWith(said) && source(option, said)) || said; });
-  return new Map(options.map((option, i) => {
-    const same = alike[i]!, twins = alike.flatMap((name, j) => name === same ? [j] : []);
-    return [option.index, { alike: same, name: twins.length > 1 ? `${same} · ${twins.indexOf(i) + 1}` : same }];
-  }));
+  const names = numberTwins(alike);
+  return new Map(options.map((option, i) => [option.index, { alike: alike[i]!, name: names[i]! }]));
 }
 
 export function tablePick(request: Decision, labels: readonly Label[], context: DecisionContext | null | undefined): TablePick | null {
