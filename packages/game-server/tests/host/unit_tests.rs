@@ -2774,13 +2774,15 @@ mod worker {
     #[test]
     fn a_last_stop_offers_nothing_and_keeps_the_last_view() {
         let (temp, mut worker, open) = wastes(3000);
-        go_on(&mut worker, 0, 91, 1024);
-        settle(&mut worker);
+        for (id, to) in [(91, 1024), (92, 2048)] {
+            go_on(&mut worker, 0, id, to);
+            settle(&mut worker);
+        }
         let last = told(&worker, 0).unwrap();
-        assert_eq!((last.number, last.go_on), (Some(1024), None));
+        assert_eq!((last.number, last.go_on), (Some(2048), None));
         drop(worker);
         let worker = open(&temp).unwrap();
-        assert_eq!(told(&worker, 0).unwrap().number, Some(1024));
+        assert_eq!(told(&worker, 0).unwrap().number, Some(2048));
 
         // A view too large to send: the pause is committed in its place.
         let (temp, mut worker) = create();
