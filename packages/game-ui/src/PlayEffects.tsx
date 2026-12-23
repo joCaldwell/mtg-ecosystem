@@ -1,6 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { groupEffects, markGroups, type PlayEffect } from './play-effect-model.ts';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayArrow } from './PlayArrow.tsx';
 import { PlayManaText } from './PlayMana.tsx';
 import { PlayImg, PlayPanel, PlayPanelCard, PlayPanelCount, PlayPanelCounts, PlayPanelFeed, PlayPanelGroup, PlayPanelWords, panelNames, seatTone } from './PlayPanel.tsx';
 import styles from './PlayEffects.module.css';
@@ -61,7 +62,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove 
               {effect.by && <><span className={styles.by} style={seatTone(names?.seats.get(effect.by) ?? 0)}>{effect.by}</span>{' '}</>}
               <PlayManaText text={effect.text} />{count > 1 && ` ×${count}`}{effect.pending && <span className={styles.pending}>Pending</span>}{' '}
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
-              {effect.affects && <>{' '}<span className={styles.affects}>→ <PlayPanelWords text={effect.affects} names={names} /></span></>}
+              {effect.affects && <>{' '}<span className={styles.affects}><PlayArrow />{' '}<PlayPanelWords text={effect.affects} names={names} /></span></>}
               {effect.unmet && <span className={styles.unmet}>{effect.unmet}</span>}
             </button>
             {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"

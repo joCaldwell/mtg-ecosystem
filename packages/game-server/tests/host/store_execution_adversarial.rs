@@ -115,6 +115,7 @@ fn published_transition(store: &MatchStore) -> Transition {
     t.publications[0].push(
         mtg_server::views::Encoded::of(&Publication::Lifecycle {
             status: ExecutionStatus::Waiting,
+            stop: None,
         })
         .unwrap(),
     );

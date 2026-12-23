@@ -179,8 +179,8 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "rampaging growth animates the found land and keeps its land types",
             &[record!("acd81d2c-e438-44db-86eb-32fc9cb3fd8f")],
             "empty; 0H Rampaging Growth; 0B Forest*4; 0L Swamp",
-            "play 0 pay=1..=4 prio; choice; pickc 5; settle; restore",
-            "pt 5=4/3; has_type 5=Land; has_type 5=Creature; subtypes 5=Swamp,Insect; has_kw 5=reach; has_kw 5=haste; no_pt 1=y",
+            "play 0 pay=1..=4 prio; choice; pickc 5; settle; restore; atk 5->1; blk -; to Main2; recover",
+            "life 1=36; pt 5=4/3; has_type 5=Land; has_type 5=Creature; subtypes 5=Swamp,Insect; has_kw 5=reach; has_kw 5=haste; no_pt 1=y",
         ),
         (
             "loyal apprentice grants haste to both replacement-created tokens",

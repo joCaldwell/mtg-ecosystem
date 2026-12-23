@@ -419,6 +419,7 @@ fn public_candidate_order(
             cost,
             any_mana,
             life,
+            damage_due,
             pool,
             step:
                 PayStep::Produce {
@@ -444,6 +445,7 @@ fn public_candidate_order(
                 cost,
                 any_mana,
                 life,
+                damage_due,
                 pool,
                 step: PayStep::Produce {
                     sources,
@@ -963,6 +965,10 @@ fn payment_decision(
         )
     };
     let life = life.filter(|n| *n > Quantity::zero());
+    let damage_due = match source {
+        None if produce => triggers::witness::tap_damage_due(txn, player)?,
+        _ => None,
+    };
     Ok(txn.decision(
         player,
         reason,
@@ -972,6 +978,7 @@ fn payment_decision(
             cost,
             any_mana,
             life,
+            damage_due,
             pool,
             step,
         },

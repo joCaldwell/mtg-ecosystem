@@ -400,6 +400,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         restrictions: _,
         activation_ban: _,
         token: _,
+        mana_text: _,
         plus_one_counters: _,
         loyalty_counters: _,
         loyalty_used_this_turn: _,

@@ -112,6 +112,12 @@ fn activate(
             next = Answer::Pick { picks };
             continue;
         }
+        if let Reason::ManaColor { .. } = d.reason {
+            next = Answer::Pick {
+                picks: vec![vec![0]],
+            };
+            continue;
+        }
         let Shape::Pay { cost, pool, .. } = &d.shape else {
             return view;
         };
@@ -548,6 +554,20 @@ fn payment_advice_pays_what_it_names() {
             "chk tap 1=n",
         ),
         (
+            // CR 605.4a: the enchanted Forest asks for a color as it is tapped.
+            &[record!("cf14d4e5-5965-45ad-97f7-26facf2884b5")][..],
+            "any; 0H Fertile Ground; 0H Grizzly Bears; 0B Forest*2; libs Forest*6",
+            "cast 0; t 2; pay 2,3; settle; to_main 1; to_main 0; cast 1",
+            "",
+        ),
+        (
+            // CR 107.14: one energy, so only one Hub makes {B}.
+            &[hub, record!("feb244f8-bcb1-44cf-9940-2719221a7309")][..],
+            "any; 0H Aether Hub; 0H Vampire Nighthawk; 0B Aether Hub; 0B Swamp",
+            "land 0; settle; cast 1",
+            "",
+        ),
+        (
             &[
                 rite,
                 record!(witness_only "7eadffcb-1e15-44c1-b1db-78c71b8ec1ce"),
@@ -702,6 +722,22 @@ fn payment_advice_pays_what_it_names() {
             "any; 0H Kiora's Follower; 0B Breeding Pool; 0B Hallowed Fountain; 0B Lotus Petal",
             "cast 0",
             "chk tap 1=y; chk tap 2=y; chk zone 3=B",
+        ),
+        (
+            // CR 702.140e: the Adventure card's text under the Heron makes no mana.
+            &[heron, record!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b")][..],
+            "any; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Brazen Borrower; 0B Island*4; 0B Forest*2; \
+             libs Forest*6",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle_order; cast 1",
+            "",
+        ),
+        (
+            // Nor does a token's.
+            &[heron, record!("5b2364d7-a811-4595-a1b4-224c70555ffa")][..],
+            "any; 0H Raise the Alarm; 0H Dreamtail Heron; 0H Grizzly Bears; 0B Plains*2; 0B Island*4; \
+             0B Forest*2; libs Forest*6",
+            "play 0 pay=3,4; cast 1; add_cost mutate; t T0; pay 5..=8; choice; inst 0; settle_order; cast 2",
+            "",
         ),
     ] {
         let mut g = setup(cards, board);
@@ -906,6 +942,31 @@ fn payment_advice_pays_what_it_names() {
             &chosen_tap[..],
             "any; 0H Exterminate!; 0B Woodland Changeling*2; 0B Cryptolith Rite; 0B Swamp*3",
             "cast 0; add_cost replicate,replicate; t 1; mana 1; col B; req",
+        ),
+        // CR 603.3, 704.5a: the damage of an earlier tap still waits for the
+        // spell, or is on the stack.
+        (
+            &[manabarbs][..],
+            "any; life 0=2; 0H Grizzly Bears; 0B Forest*2; 1B Manabarbs",
+            "cast 0; mana 1; req",
+        ),
+        (
+            &[manabarbs, doubled[1]][..],
+            "any; life 0=2; 0H Raise the Alarm; 0B Plains*2; 1B Manabarbs",
+            "mana 1; req; cast 0; req",
+        ),
+        (
+            // CR 707.2: a Clone of the merged Vorinclex shows only the Heron
+            // on top, but taps lands for more all the same.
+            &[
+                heron,
+                record!("42226b87-0746-4ebf-9fd0-108d508462af"),
+                record!("dbf0ad03-ab31-49d2-89b1-05b45948a61f"),
+            ][..],
+            "any; 0H Clone; 0H Grizzly Bears; 0B Island*4; 0B Forest*2; 1H Dreamtail Heron; \
+             1B Vorinclex, Voice of Hunger; 1B Island*4; libs Forest*6",
+            "to_main 1; cast 8; add_cost mutate; t 9; pay 10..=13; choice; inst 0; settle_order; to_main 0; \
+             play 0 pay=2..=5 prio; choice; pickc 9; settle_order; cast 1; req",
         ),
     ] {
         let mut g = setup(cards, board);

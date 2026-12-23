@@ -378,6 +378,25 @@ impl Frame {
         }
     }
 
+    /// The innermost invocation this frame resumes. A failed step's frames
+    /// may be half built, so a link that leads nowhere ends the walk.
+    pub(super) fn innermost(&self, frames: &[Frame]) -> Option<StackId> {
+        let mut frame = self;
+        for _ in 0..=frames.len() {
+            let mut found = None;
+            walk(frame, &mut |held| {
+                if let Held::Invocation(id) = held {
+                    found = Some(id);
+                }
+            });
+            if found.is_some() {
+                return found;
+            }
+            frame = frames.get(frame.parent()?.0)?;
+        }
+        None
+    }
+
     /// Whether this frame will resume the invocation `id`.
     pub fn holds(&self, frames: &[Frame], id: StackId) -> bool {
         let mut found = false;

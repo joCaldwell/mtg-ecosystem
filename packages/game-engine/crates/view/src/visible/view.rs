@@ -128,6 +128,10 @@ pub struct PermittedView<O = ObjectHandle> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Observation {
+    /// CR 510: what the attack under way would do to each player attacked.
+    /// The host fills it; the engine leaves it empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combat_forecast: Vec<CombatForecast>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_context: Option<DecisionContext>,
     pub observation_version: u32,

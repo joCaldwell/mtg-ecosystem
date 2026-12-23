@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
+import { adviceAt, autoPayState, costText, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, planEffects, productions } from '../web/src/decisions/payment.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, cycleStop, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, stopPreset, toggleStop, type PassRule, type PriorityStops } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, passParts, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, askedPrompt, castCosts, hasLeft, modeSlotNames, namedSlots, offerNote, openingTableDraft, offeredPass, onTableHandles, ownTablePicks, playOffers, promptTableOptions, saysName, seatHandle, stepProgress, tableAnswer, tableDraftComplete, tablePick, tableProgress, triggerNames, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { handByName, pairChoose, undeclared, withReasons } from '../web/src/features/live/live-table-model.ts';
@@ -466,6 +466,10 @@ test('stop presets, yields and rules the client keeps, and what the host gets', 
   assert.equal(presetName(STANDARD), 'Standard');
   assert.equal(stopPreset(toggleStop(STANDARD, 'own', 'upkeep')), null);
   assert.equal(presetName(toggleStop(STANDARD, 'own', 'upkeep')), 'Custom');
+  // Presses on one step: your turn, others' turns, both, and back to no stop.
+  const presses = [1, 2, 3, 4].reduce<PriorityStops[]>((all) => [...all, cycleStop(all.at(-1)!, 'upkeep')], [STANDARD]);
+  assert.deepEqual(presses.map((s) => [s.own.includes('upkeep'), s.others.includes('upkeep')]), [[false, false], [true, false], [false, true], [true, true], [false, false]]);
+  assert.deepEqual(presses.at(-1), STANDARD);
   const key = { origin: 'intrinsic', oracle: 'o-tremors', index: 0 } as const;
   const rule = (whose: PassRule['whose']): PassRule => ({ key, name: 'Impact Tremors', whose, stopIfTargeted: true });
   assert.deepEqual(putRule(putRule([], rule('anyone')), rule('mine')), [rule('mine')]);
@@ -608,4 +612,10 @@ test('the felt follows the turn once the viewer is out (the next seat in while i
 test("a board game's hand opens in the order it had in the playtest, identical cards in turn", () => {
   const cards = ['Island', 'Opt', 'Island', 'Delver of Secrets'].map((name, i) => ({ id: `h${i}`, face: { name } }));
   assert.deepEqual(handByName(cards, ['Delver of Secrets // Insectile Aberration', 'Island', 'Opt', 'Island']), ['h3', 'h0', 'h1', 'h2']);
+});
+
+test('Pay totals the damage and the life its sources name, apart', () => {
+  const source = (...effects: object[]) => productions({ handle: 'h', options: [{ outputs: [['R']], effects, reversible: false }] } as never, 'Treasure')[0]!;
+  const damage = { effect: 'damage', amount: '1' }, life = { effect: 'life', amount: '1' };
+  assert.deepEqual(planEffects([source(damage), source(life), source(damage, { effect: 'sacrifice', source: true }), source(life), source(damage)]), ['3 damage', '2 life', 'sacrifice Treasure']);
 });

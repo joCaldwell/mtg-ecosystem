@@ -38,12 +38,12 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   };
   const { key, server } = pair();
   const calls: string[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
-    async board(game) { calls.push(`export:${game.id}`); return { started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
+    async board(game) { calls.push(`export:${game.id}`); return { before: "pause", started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
     async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
     async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.opponents])}`); },
     async status() { return status; },
@@ -105,12 +105,12 @@ test("a board is checked and started on the owner's server over the relay", asyn
     assert.ok(f.calls.includes('board:[{"turn":3},["bot","passive","bot"]]'));
     // The game as a board comes back the same way, or the reason it can't yet.
     const read = (path: string) => f.api(`/api/games/${game.id}/${path}`, {}).then(r => r.json());
-    assert.deepEqual((await read("board")).board, { state: "ready", before_error: false, started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] } });
+    assert.deepEqual((await read("board")).board, { state: "ready", before: "pause", started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] } });
     f.local.board = async () => ({ started: {}, answer: { state: "not_now", reason: "deciding" } }) as never;
     assert.deepEqual([(await read("board")).board, await read("board/ready")], [{ state: "not_now", reason: "deciding" }, { not_now: "deciding" }]);
     f.setStatus({ rule_fault: true }); await until(() => f.record(game.id).state === "paused", "rules error");
-    f.local.board = async stopped => ({ started: {}, answer: { state: "ready", export: stopped.pause } }) as never;
-    assert.partialDeepStrictEqual((await read("board")).board, { before_error: true, export: "rule_fault" }, "a game a rules error stopped still answers");
+    f.local.board = async stopped => ({ before: "error", started: {}, answer: { state: "ready", export: stopped.pause } }) as never;
+    assert.partialDeepStrictEqual((await read("board")).board, { before: "error", export: "rule_fault" }, "a game a rules error stopped still answers");
     await f.api(`/api/games/${game.id}/end`, { method: "POST", body: "{}" });
     assert.deepEqual(await read("board/ready"), { not_now: "game_over" });
   } finally { await f.close(); }

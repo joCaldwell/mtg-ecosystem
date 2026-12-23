@@ -42,7 +42,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   opponents in turn order; chips don't move and count waiting choices. The turn
   player's name, dot and life are amber over an amber pulse on the edge (static under
   reduced motion, paused while unseen); the shown board's chip has a thin seat-colour
-  line above it. The two cues are independent. A picked board holds until the turn
+  line above it. The two cues are independent. During an attack the live table's attacked
+  chips say what core forecasts combat damage will do; the client works nothing out, and
+  shows nothing and no hint where core has no result (Josh, 2026-12-22). A picked board holds until the turn
   changes; unpicked, a player who is out sees the turn player's board and a finished
   game shows the winner's (Josh, 2026-12-14). When full chips need more rows than
   compact cells, the chips become cells (total, name and menu; stacked when narrow),
@@ -114,7 +116,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    eligibility only from core's decision (the playtester's from the recorded
    action), no opponent library, View table/Esc keeps its draft, search and
    scroll. A face-down exiled card shows its face,
-   corner-marked, only to a viewer core lets look. Top bar: Back; steps (clickable stop dots, Combat ▾);
+   corner-marked, only to a viewer core lets look. Top bar: Back; steps (a press cycles the stop: white dot your turn, orange others'; Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
    Cancel, or acting seat; it hugs its words and resizes like the decision bar); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
    steps hold the bar's midline and never move: the turn grows leftward, the

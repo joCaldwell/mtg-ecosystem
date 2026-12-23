@@ -191,6 +191,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
             Ok(())
         }
+        Some("case") if args.len() == 3 || (args.len() == 5 && args[3] == "--before") => {
+            let last = std::num::NonZeroUsize::MAX;
+            let before = args.get(4).map_or(Ok(last), |n| n.to_string_lossy().parse());
+            // A panic's own message could name cards.
+            std::panic::set_hook(Box::new(|_| eprintln!("the replay panicked")));
+            let (game, out) = (Path::new(&args[1]), Path::new(&args[2]));
+            println!("{}", crate::worker::case(game, out, before?.get())?);
+            Ok(())
+        }
         Some("native-info") if args.len() == 1 => native_info(),
         Some("bootstrap-schema") if args.len() == 1 => {
             println!(
@@ -288,6 +297,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     )),
                 ))
         }
-        _ => Err("usage: mtg-server schema | playable | bootstrap-schema | client-config-schema | native-info | export-seat ROOT ID SEAT ORIGIN ISSUED_FILE OUTPUT | create ROOT ID CATALOG CONFIG ISSUED_FILE | serve ROOT LOOPBACK:PORT | serve-client ROOT LOOPBACK:PORT BUNDLE BUNDLE_SHA256 PRESENTATION ARTIFACT_MANIFEST_SHA256 | rotate ROOT ID SEAT ISSUED_FILE | revoke ROOT ID SEAT".into()),
+        _ => Err("usage: mtg-server case GAME_DIR OUT_DIR [--before N] | schema | playable | bootstrap-schema | client-config-schema | native-info | export-seat ROOT ID SEAT ORIGIN ISSUED_FILE OUTPUT | create ROOT ID CATALOG CONFIG ISSUED_FILE | serve ROOT LOOPBACK:PORT | serve-client ROOT LOOPBACK:PORT BUNDLE BUNDLE_SHA256 PRESENTATION ARTIFACT_MANIFEST_SHA256 | rotate ROOT ID SEAT ISSUED_FILE | revoke ROOT ID SEAT".into()),
     }
 }

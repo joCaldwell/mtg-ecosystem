@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
+import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus, Opponents } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
@@ -19,7 +20,7 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(id) as { revision: number }).revision;
   const seats = (r = revision()) => Array.from({ length: 4 }, () => ({ deck_id: id, revision: r }));
   const matches = new Set<string>(), ensured: GameRecord[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, outcome: null, catalog_sha256: "c".repeat(64) };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
   let clock = 500, answers = 40;
@@ -227,6 +228,18 @@ test("native typed completion persists and stops consumers; human clock expiry i
     const game = (await g.coordinator.launch(OWNER, g.seats(), key)).game!;
     assert.equal(game.state, "paused"); assert.equal(game.pause, "identity_mismatch");
   } finally { await g.coordinator.close(); g.db.close(); }
+});
+test("a game at a limit stays active with no think time counted, and every list says it stands still until it goes on", async () => {
+  const f = fixture();
+  try {
+    const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    for (const [limit_stop, words] of [["paused", "Paused"], ["stopped", "Stopped"], [null, "In progress"]] as const) {
+      f.setStatus({ limit_stop }); f.advance(150); await f.coordinator.tick();
+      const game = await f.coordinator.get(OWNER, id);
+      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(game)], ["active", null, limit_stop, words]);
+    }
+    assert.deepEqual(f.stops, []);
+  } finally { await f.coordinator.close(); f.db.close(); }
 });
 test("a reachable host's failed supervision is ridden out, then pauses as absence that the next good sweep resumes", async () => {
   const f = fixture();

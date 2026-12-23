@@ -19,7 +19,7 @@ function gameState(game: GameRecord): string {
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.state === "completed") return "Complete";
   if (game.state === "interrupted") return "Interrupted";
-  if (game.state === "active") return "In progress";
+  if (game.state === "active") return game.limit_stop === "stopped" ? "Stopped" : game.limit_stop === "paused" ? "Paused" : "In progress";
   if (game.state === "provisioning") return "Starting";
   if (game.pause === "owner_paused") return "Paused by you";
   if (game.pause === "rule_fault") return "Stopped · rules error";

@@ -22,6 +22,8 @@ export interface LiveTableModel extends PlayTableModel {
    * decision option naming a card in a pile or a library still has its name
    * and art. A spell's object finds its stack card through `stackAliases`. */
   readonly objects: ReadonlyMap<string, PlayCard>;
+  /** The name each commander's damage goes by on a seat, by designation. */
+  readonly commanders: ReadonlyMap<string, string>;
 }
 
 /** The permitted observation on the shared table, as this viewer sees it.
@@ -42,10 +44,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
   // Commander damage on a player, each commander on its own (CR 903.10a): the
   // viewer's always show on other players; any other once it has dealt some.
+  const damageBy = (c: View['commanders'][number], value: string) => commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value);
   const damage = (player: number): PlayBadge[] => view.commanders.flatMap((c) => {
     const value = c.history.combat_damage[String(player)] ?? '0';
     if (c.history.owner === player || (value === '0' && c.history.owner !== view.viewer)) return [];
-    return [commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value)];
+    return [damageBy(c, value)];
   });
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const graveyards = buildGraveyards(view, byHandle);
@@ -109,6 +112,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
     objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
+    commanders: new Map(view.commanders.map((c) => [c.designation, damageBy(c, '0').short])),
     stack,
     passed: (view.passed ?? []).map(seatHandle),
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
@@ -393,7 +397,7 @@ function createPileBuilder({ view, byHandle, graveyards, printed, images, inZone
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
     return [
-      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
+      { id: `${prefix}library`, label: 'Library', sleeved: !seat, count: player.library_count, ...(known ? { top: known, revealed: true } : {}),
         ...(known && byHandle.has(known.id) ? { ids: [known.id] } : {}), ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ids: yard.map((o) => o.handle), ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: newest ? card(newest) : null, ids: exiled.map((o) => o.handle), ...own },

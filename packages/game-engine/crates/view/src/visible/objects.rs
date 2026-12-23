@@ -223,6 +223,15 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub activation_ban: Option<VisibleActivationBan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<VisibleToken>,
+    /// CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield
+    /// permanent whose text no one card this row names gives: a token
+    /// without a copied card identity, a merged permanent, or a copy of one.
+    /// Proved text also has no trigger on tapping for mana, no mana ability
+    /// that reads power or toughness, takes no abilities or land types away,
+    /// and never reads the colors spent on a spell. Keywords and grants are
+    /// separate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_text: Option<ManaText>,
     #[serde(default, skip_serializing_if = "quantity_is_zero")]
     pub plus_one_counters: Quantity,
     #[serde(default, skip_serializing_if = "quantity_is_zero")]
@@ -336,6 +345,7 @@ impl<H, E> VisibleObject<H, E> {
             restrictions: self.restrictions,
             activation_ban: self.activation_ban,
             token: self.token,
+            mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters,
             loyalty_counters: self.loyalty_counters,
             loyalty_used_this_turn: self.loyalty_used_this_turn,
@@ -388,6 +398,7 @@ impl<H, E> VisibleObject<H, E> {
             restrictions: self.restrictions.clone(),
             activation_ban: self.activation_ban,
             token: self.token.clone(),
+            mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters.clone(),
             loyalty_counters: self.loyalty_counters.clone(),
             loyalty_used_this_turn: self.loyalty_used_this_turn,
@@ -424,15 +435,18 @@ pub struct VisibleEmblem {
     pub abilities: Vec<String>,
 }
 
-/// CR 111.3, 605.3b, 611.3a: what a token's whole recipe text may change
-/// about the mana a payment makes, whether or not that text is active now.
+/// CR 605.3b, 611.3a: what the whole text of a permanent's copiable values
+/// may change about the mana a payment makes, whether or not that text is
+/// active now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum TokenManaText {
+pub enum ManaText {
     /// Nothing, and it moves no power or toughness.
     Quiet,
     /// Only what reads power or toughness, by changing either.
     PowerOnly,
+    /// It may change more, or read it.
+    Unproved,
 }
 
 #[mtg_de::via_value]
@@ -441,13 +455,6 @@ pub enum TokenManaText {
 pub struct VisibleToken {
     pub name: String,
     pub keywords: Vec<String>,
-    /// CR 111.3, 605.4a, 613.1f: proved for a face-up battlefield token
-    /// without a copied card identity. Such text also has no trigger on
-    /// tapping for mana, no mana ability that reads power or toughness, takes
-    /// no abilities or land types away, and never reads the colors spent on a
-    /// spell. Keywords and grants are separate. Absence gives no proof.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mana_text: Option<TokenManaText>,
     /// CR 111.10, 707.2: the token's copiable values match this whole
     /// predefined recipe, including its active printed mana and activated
     /// abilities, with their costs. Omitted means unproved, or a recipe with

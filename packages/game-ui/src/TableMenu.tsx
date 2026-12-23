@@ -15,7 +15,10 @@ export type TableMenuItem =
     /** A small image before the label. */
     media?: ReactNode;
     /** A quiet second line under the label. */
-    sub?: ReactNode; onSelect: () => void }
+    sub?: ReactNode;
+    /** Pressing it again does the next thing, such as a stop's next state:
+     * the menu stays open and the row keeps one height. */
+    stays?: boolean | undefined; onSelect: () => void }
   | { kind: 'check'; id: string; label: ReactNode; checked: boolean; onToggle: () => void }
   /** An on/off setting drawn as a switch at the row's end. */
   | { kind: 'switch'; id: string; label: ReactNode; checked: boolean; disabled?: boolean; sub?: ReactNode; onToggle: () => void }
@@ -122,7 +125,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   className?: string | undefined;
   /** A line of plain text above the items, such as why a save failed. */
   note?: ReactNode;
-  /** Where focus returns on close; the anchor by default. */
+  /** Where focus returns after a keyboard open; where it was by default. */
   restore?: (() => HTMLElement | null) | undefined;
   /** Dismiss by hand, not natively: a menu a right-click opens would close
    * on that button's release (Firefox), as the press began outside it. */
@@ -133,24 +136,30 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
   const id = useId();
   const native = nativeFocusGroup();
   const enabled = () => enabledItems(list.current);
+  /** Where a keyboard open came from; null after a pointer's. */
+  const origin = useRef<Element | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    const to = enter.current;
+    const to = enter.current, page = list.current?.ownerDocument;
     enter.current = null;
+    origin.current = to && page && page.activeElement !== page.body ? page.activeElement : null;
     // A first row of choices is entered at the current one, so a second Space
     // changes nothing.
     const [first] = enabled(), current = first?.role === 'menuitemradio' ? first.parentElement?.querySelector<HTMLElement>('[aria-checked="true"]') : null;
     if (to) (to === 'last' ? enabled().at(-1) : current ?? first)?.focus({ preventScroll: true });
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** A command from a menu off the table returns focus to the table, so a
-   * table key (Space) never presses the menu's button again. */
+  /** Focus returns to where a keyboard open came from. A pointer's menu
+   * leaves none behind, and a command from a menu off the table returns it
+   * to the table, so Space never presses the menu's button again. */
   function finish(reason?: 'outside' | 'escape' | 'command') {
     onClose();
     if (reason === 'outside') return;
     const table = reason === 'command' && anchor && !anchor.closest('[data-play-table]') ? tableNear(anchor) : null;
-    (table ?? restore?.() ?? anchor)?.focus({ preventScroll: true });
+    const back = table ?? (origin.current && (restore?.() ?? origin.current)) as HTMLElement | null;
+    if (back) back.focus({ preventScroll: true });
+    else (anchor?.ownerDocument.activeElement as HTMLElement | null)?.blur();
   }
 
   /** A command whose one key cap is a letter or digit takes that key. */
@@ -227,7 +236,7 @@ export function TableMenu({ label, items, open, anchor, enter, list: shared, onC
             : item.kind === 'heading' ? null
             : item.kind === 'action' ? (
               <button {...itemProps(item.disabled)} role="menuitem" className={styles.menuItem}
-                data-tall={item.sub != null || undefined} onClick={() => { finish('command'); item.onSelect(); }}>
+                data-tall={item.sub != null || undefined} data-stays={item.stays || undefined} onClick={() => { if (!item.stays) finish('command'); item.onSelect(); }}>
                 {item.media != null && <span className={styles.media}>{item.media}</span>}
                 {lines(item.label, item.sub)}
                 {item.detail != null && <span className={styles.detail} data-tone={item.detailTone}>{item.detail}</span>}

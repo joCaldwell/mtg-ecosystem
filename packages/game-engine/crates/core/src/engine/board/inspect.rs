@@ -92,7 +92,7 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         tokens.count() + usize::from(p.prepared)
     });
     out.unless(
-        slots.sum::<usize>() <= capacities::TOKEN_CAPACITY as usize,
+        slots.sum::<usize>() <= capacities::BOARD_TOKENS,
         &At::Board,
         Code::TooManyTokens,
     );
@@ -527,7 +527,9 @@ fn exiled_facts(
         .any(|fact| {
             !matches!(
                 fact,
-                RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile
+                RememberedFact::ExiledUntilItLeaves
+                    | RememberedFact::LinkedExile
+                    | RememberedFact::Effect
             )
         });
     let one_kind = memory.kind().is_some();
@@ -588,11 +590,12 @@ fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> 
     };
     for fact in lasting.iter().flat_map(|face| face.remembered_facts()) {
         let code = match fact {
-            // By `exiled_facts`, for the whole permanent.
-            RememberedFact::ExiledUntilItLeaves | RememberedFact::LinkedExile => continue,
+            // By `exiled_facts` and `status_facts`, for the whole permanent.
+            RememberedFact::ExiledUntilItLeaves
+            | RememberedFact::LinkedExile
+            | RememberedFact::Effect => continue,
             RememberedFact::PaidCost => Code::RemembersPaidCost,
             RememberedFact::X => Code::RemembersX,
-            RememberedFact::Effect => Code::RemembersEffect,
         };
         out.add(at, code);
     }
@@ -644,6 +647,12 @@ fn status_facts(
             let silent = permanent.remembered.is_none() && !permanent.nothing_chosen;
             out.unless(silent, at, Code::BadValue);
         }
+    }
+    let mut lasting = shown.iter().flat_map(|card| &card.lasting);
+    let keeps = lasting.any(|face| face.remembered_facts().contains(&RememberedFact::Effect));
+    match keeps {
+        true => out.unless(permanent.no_effect_running, at, Code::RemembersEffect),
+        false => out.unless(!permanent.no_effect_running, at, Code::BadValue),
     }
 }
 

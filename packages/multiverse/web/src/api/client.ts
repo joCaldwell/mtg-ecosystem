@@ -418,6 +418,7 @@ export const api = {
   clearFocusOnExit: (report: FocusReport) => navigator.sendBeacon("/api/focus", new Blob([JSON.stringify({ deck_id: null, ...report })], { type: "application/json" })),
   agentConnections: () => request<AgentConnection[]>("GET", "/api/agents"),
   getPreferences: () => request<ReturnType<typeof uiPreferences>>("GET", "/api/preferences"),
+  saveTableLook: (look: { mat: string; intensity: number; dice: string; sleeve: string }) => request<ReturnType<typeof uiPreferences>["table_look"]>("PUT", "/api/preferences/table", look),
   saveDeckLayout: (layout: DeckLayout) => request<DeckLayout>("PUT", "/api/preferences/folders", layout),
   getSettings: () => request<Settings>("GET", "/api/settings"),
   updateSettings: (patch: { sidebar_collapsed?: boolean; price_source?: PriceSource; budgets?: { global?: number; deck?: number } }) =>

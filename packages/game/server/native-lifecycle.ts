@@ -294,18 +294,19 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         readStatus: observe => readPrivate(join(root(game), "status.json"), 65_536, observe), diagnostic });
     },
     async board(game, signal) {
-      // The host may be gone, and its match stands where the error left it.
-      if (game.pause === "rule_fault") {
+      const fault = game.pause === "rule_fault", state = running.get(game.id);
+      if (!fault && (!state?.origin || state.stopping || !state.live)) throw unavailable();
+      // After an error the host may be gone, and its match stands where the
+      // error left it; at a limit the host stands still with the same file.
+      if (fault || (JSON.parse(readPrivate(join(root(game), "status.json"), 65_536)) as { limit_stop: unknown }).limit_stop) {
         if (!same(game.identity, options.identity)) throw unavailable();
         const path = join(root(game), "registry", "matches", game.id, "worker", "kept-board.json");
-        return { started: savedBoard(root(game)), answer: existsSync(path) ? { state: "ready", export: JSON.parse(readPrivate(path, MAX_KEPT_BYTES)) as BoardExport } : { state: "not_now", reason: "nothing_kept" } };
+        return { before: fault ? "error" : "pause", started: savedBoard(root(game)), answer: existsSync(path) ? { state: "ready", export: JSON.parse(readPrivate(path, MAX_KEPT_BYTES)) as BoardExport } : { state: "not_now", reason: "nothing_kept" } };
       }
-      const state = running.get(game.id);
-      if (!state?.origin || state.stopping || !state.live) throw unavailable();
       const capability = operatorCapability(readNativeBootstrap(game.identity, options.identity, () => state, () => root(game), undefined, "operator"), game.id);
-      const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
+      const response = await fetch(new URL(`/v1/matches/${game.id}/board`, state!.origin), { headers: { Authorization: `Bearer ${capability}` }, redirect: "error", signal });
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
-      return { started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
+      return { before: null, started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
     },
     async lastAnswer(game, signal) {
       signal.throwIfAborted();

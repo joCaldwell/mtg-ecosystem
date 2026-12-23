@@ -157,6 +157,7 @@ impl Published {
             // revision, no projection does.
             revision: _,
             rule_steps: _,
+            room: _,
             players,
             objects,
             active,

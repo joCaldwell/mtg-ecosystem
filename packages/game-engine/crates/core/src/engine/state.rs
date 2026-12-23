@@ -267,7 +267,6 @@ impl RulesState {
 pub(in crate::engine) struct StaticSummary {
     pub land_type_setters: bool,
     pub ability_removers: bool,
-    pub remove_keywords: bool,
     pub layer_type: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
@@ -441,6 +440,9 @@ state_layout! {
         retained_auxiliary_charge: usize,
         revision: u64,
         rule_steps: u64,
+        /// How many live tokens this game may have, one of `capacities::ROOMS`.
+        /// Only a player raises it (`Game::raise_room`).
+        room: u32,
         players: Shared<Vec<Player>>,
         objects: ObjectTable,
         active: Option<PlayerId>,

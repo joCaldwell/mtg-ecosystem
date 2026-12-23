@@ -210,6 +210,7 @@ pub(super) fn project_or_reuse_stored_object(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
@@ -278,6 +279,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *restrictions == core.restrictions
         && *activation_ban == core.activation_ban
         && *token == core.token
+        && *mana_text == core.mana_text
         && *designations == core.designations
         && characteristics.as_ref() == Some(&core.characteristics)
         && (if identified {
@@ -417,6 +419,7 @@ fn project_exiled_face_down<H, E>(
         names: Some(vec![]),
         mana_ability_used: None,
         token: None,
+        mana_text: None,
         keywords: vec![],
         face_down_abilities: vec![],
         protection_qualities: vec![],
@@ -503,6 +506,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         copied_oracle_id,
         copy_exceptions,
         gained,
@@ -574,6 +578,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         restrictions,
         activation_ban,
         token,
+        mana_text,
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),

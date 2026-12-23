@@ -609,28 +609,12 @@ type Stamp = (u64, Option<u8>);
 type StaticChange<'a, S> = (u64, S, &'a Change, Option<u32>);
 
 // CR 613.7m: simultaneous objects of different controllers go in APNAP
-// order. CR 613.7n puts an entrant's own static effect before a
-// simultaneous resolved setter on it. Conflicting same-controller statics
-// still require a choice.
-fn latest_setter<T: PartialEq>(
-    setters: impl Iterator<Item = (Stamp, T)>,
-) -> Result<Option<T>, String> {
-    let all: Vec<_> = setters.collect();
-    let Some(time) = all.iter().map(|((time, _), _)| *time).max() else {
-        return Ok(None);
-    };
-    let mut latest: Vec<(Option<u8>, T)> = all
-        .into_iter()
-        .filter(|((t, _), _)| *t == time)
-        .map(|((_, rank), value)| (rank, value))
-        .collect();
-    let top = latest.iter().map(|(rank, _)| rank.unwrap_or(u8::MAX)).max();
-    latest.retain(|(rank, _)| Some(rank.unwrap_or(u8::MAX)) == top);
-    let (_, value) = latest.remove(0);
-    if latest.iter().any(|(_, other)| *other != value) {
-        return Err("simultaneous continuous setters require timestamp order".into());
-    }
-    Ok(Some(value))
+// order, one controller's in object-table order. CR 613.7n puts an entrant's
+// own static effect before a simultaneous resolved setter on it.
+fn latest_setter<T>(setters: impl Iterator<Item = (Stamp, T)>) -> Option<T> {
+    setters
+        .max_by_key(|((time, rank), _)| (*time, rank.unwrap_or(u8::MAX)))
+        .map(|(_, value)| value)
 }
 
 /// The duration a resolving instruction gives the effect it creates: its
