@@ -56,8 +56,9 @@ fn declared_attackers(rules: &RulesTables) -> impl Iterator<Item = ObjectId> {
         .map(|row| row.attacker.object)
 }
 
-/// Whether pooled trigger mana, a convoked spell, a declaration or a named
-/// step of an unfinished resolution still names `object`.
+/// Whether pooled trigger mana, a convoked spell, a declaration, a named
+/// step of an unfinished resolution or a created trigger still names
+/// `object`.
 pub(super) fn is_named(rules: &RulesTables, object: ObjectId) -> bool {
     triggers::pools_mana_from(rules, object)
         || convoked_lists(rules)
@@ -66,6 +67,8 @@ pub(super) fn is_named(rules: &RulesTables, object: ObjectId) -> bool {
         || declared_attackers(rules).any(|attacker| attacker == object)
         || (rules.frames.iter().chain([&rules.frame]))
             .any(|frame| matches!(frame, Frame::Resolve { frame } if frame.keeps(object)))
+        || (rules.resolution_triggers.values().flatten())
+            .any(|row| row.taken().iter().any(|taken| taken.names(object)))
 }
 
 /// CR 506.4, 608.2h: whom a declared creature is attacking: its live combat
@@ -108,6 +111,11 @@ pub(super) fn forget_unnamed(rules: &mut RulesTables) {
     let mut ledger = std::mem::take(&mut rules.departed_facts);
     ledger.retain(|fact| is_named(rules, fact.object));
     rules.departed_facts = ledger;
+}
+
+/// CR 734.1: a departure that was undone left nothing to remember.
+pub(super) fn forget_undone(rules: &mut RulesTables, object: ObjectId) {
+    rules.departed_facts.retain(|fact| fact.object != object);
 }
 
 /// The facts of `object` as it left the battlefield, while something names it.

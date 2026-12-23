@@ -68,8 +68,7 @@ pub(super) fn lower(
             }
             None => return Err(step("sacrifice", "subject")),
         };
-        let takes = (cx.taken).is_some_and(|taken| subjects == SetExpr::kept(taken.id));
-        let count = (!takes).then(|| Amount::fixed(1));
+        let count = (subjects.kept_id().is_none()).then(|| Amount::fixed(1));
         return Ok(wrap(
             cx,
             Verb::Sacrifice {

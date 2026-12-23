@@ -1827,15 +1827,14 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
         return None;
     };
     let program = txn.program_for(txn.entry(stack_id).ok()?).ok()?;
-    let producer = program.instructions.get(cursor as usize)?;
-    let name = producer.kept()?;
+    let name = program.instructions.get(cursor as usize)?.kept()?;
     let mut later = program.instructions.iter().skip(cursor as usize + 1);
     let taken = later.any(|instruction| {
         let Instruction::Kernel { node, .. } = instruction;
         matches!(node, mtg_contracts::kir::Node::Delayed { take, .. }
             if take.iter().any(|take| take.kept().is_some_and(|(_, of)| of == name)))
     });
-    if !taken || !producer.battlefield_exile_set(&program.targets) {
+    if !taken {
         return None;
     }
     Some(ExilingInstruction {

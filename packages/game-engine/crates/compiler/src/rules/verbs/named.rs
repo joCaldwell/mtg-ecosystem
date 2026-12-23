@@ -4,31 +4,75 @@
 //! action takes the live objects, a value takes the facts of the one object.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{RefEntry, ResolvedRef, ResolvedRefStepResult, StepResultRole};
 
-/// An earlier instruction whose objects a mention names.
+/// An earlier step whose objects a mention names.
 pub(super) struct Earlier {
-    pub(super) index: usize,
-    pub(super) supply: kir::Supply,
+    at: At,
+    supply: kir::Supply,
+    /// Whether the step put or made its objects where they are.
+    made: bool,
+}
+
+#[derive(Clone, Copy)]
+enum At {
+    /// The instruction of this program at this index.
+    Own(usize),
+    /// CR 603.7c: that of the ability creating this one.
+    Creator(usize),
+}
+
+impl Earlier {
+    /// The step's name, given now if it has none.
+    pub(super) fn name(&self, cx: &mut StepCx<'_>) -> u32 {
+        match self.at {
+            At::Own(index) => card_result::keep(cx, index),
+            At::Creator(index) => cx.vars.takes.take(Source::Step(index)),
+        }
+    }
 }
 
 /// CR 608.2c: the instruction `result` names and what it supplies: one of
-/// this block, in this mode (CR 700.2). A selection names the step that
-/// printed it as its own operand. `None` when it is no instruction of its
-/// own, or records no objects.
+/// this block, in this mode (CR 700.2), or of the ability that creates this
+/// one (CR 603.7c). A selection names the step that printed it as its own
+/// operand. `None` when it is no instruction of its own, or records no
+/// objects.
 pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Earlier> {
-    let index = match result.role {
-        StepResultRole::Objects => references::instruction_of(&result.step)?,
-        StepResultRole::Selection => ["/on", "/what", "/to/ref"]
-            .iter()
+    let selected = ["/on", "/what", "/to/ref"].iter();
+    let steps: Vec<_> = match result.role {
+        StepResultRole::Objects => vec![result.step.as_str()],
+        StepResultRole::Selection => selected
             .filter_map(|field| result.step.strip_suffix(field))
-            .find_map(references::instruction_of)?,
+            .collect(),
         _ => return None,
+    };
+    let find = |step: &&str| references::instruction_of(step);
+    let Some(index) = steps.iter().find_map(find) else {
+        let taken = |step: &&str| cx.vars.takes.step(step);
+        let (index, supply, made) = steps.iter().find_map(taken)?;
+        return Some(Earlier {
+            at: At::Creator(index),
+            supply,
+            made,
+        });
     };
     let index = own(cx, index)?;
     let supply = supply(&cx.program.instructions, index)?;
-    Some(Earlier { index, supply })
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    let creates = matches!(
+        kir::step_producer_verb(node),
+        Some(kir::Producer {
+            verb: Verb::CreateTokens { .. },
+            ..
+        })
+    );
+    Some(Earlier {
+        at: At::Own(index),
+        made: supply.enters() || creates,
+        supply,
+    })
 }
 
 /// CR 608.2c, 700.2: the instruction the archive path `step` lowered to: one
@@ -55,7 +99,7 @@ pub(super) fn acted_target(cx: &StepCx<'_>, id: u32) -> Option<u32> {
 }
 
 /// What the instruction at `index` supplies, given those before it.
-fn supply(instructions: &[Instruction], index: usize) -> Option<kir::Supply> {
+pub(crate) fn supply(instructions: &[Instruction], index: usize) -> Option<kir::Supply> {
     let earlier = &instructions[..index];
     let kept = |id: u32| {
         (earlier.iter())
@@ -147,12 +191,15 @@ fn agreed(found: Earlier, plural: bool) -> Result<Earlier, Failure> {
     Ok(found)
 }
 
-/// CR 400.7j, 608.2c: the live objects of the earlier step `object` names,
-/// for an action on them.
+/// CR 400.7j, 603.7c, 608.2c: the live objects of the earlier step `object`
+/// names, or the one its creator's event or target was, for an action on them.
 pub(super) fn live(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
+    if let Some(set) = referent::taken(cx, object) {
+        return Ok(Some(set));
+    }
     let Some(found) = earlier(cx, object)? else {
         return Ok(None);
     };
@@ -178,7 +225,7 @@ pub(super) fn acted(cx: &mut StepCx<'_>, found: &Earlier) -> Result<SetExpr, Fai
     if found.supply.home == kir::Home::Hidden {
         return Err(operand("object", "step_result_hidden"));
     }
-    let id = card_result::keep(cx, found.index);
+    let id = found.name(cx);
     Ok(found.supply.live(id).expect("found in a public place"))
 }
 
@@ -221,15 +268,13 @@ pub(super) fn facts(
     let Some(found) = step(cx, result) else {
         return Ok(None);
     };
-    let Earlier { index, supply } = agreed(found, false)?;
-    let creates = matches!(&cx.program.instructions[index], Instruction::Kernel { node, .. }
-        if matches!(kir::step_producer_verb(node), Some(kir::Producer { verb: Verb::CreateTokens { .. }, .. })));
-    let side = if supply.enters() || creates || card && supply.home != kir::Home::Hidden {
+    let found = agreed(found, false)?;
+    let side = if found.made || card && found.supply.home != kir::Home::Hidden {
         kir::Side::Became
     } else {
         kir::Side::Was
     };
-    let id = card_result::keep(cx, index);
+    let id = found.name(cx);
     Ok(Some(past(kir::Past::Kept { id }, side)))
 }
 

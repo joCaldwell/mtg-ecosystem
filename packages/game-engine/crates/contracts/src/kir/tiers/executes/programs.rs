@@ -31,78 +31,24 @@ pub(in crate::kir::tiers) fn program(
     )
 }
 
+/// CR 603.7, 603.12: a created trigger's text belongs to the block that
+/// prints it. A reflexive trigger ends the program; what the same words make
+/// last ("If it would leave the battlefield, exile it instead") may follow it
+/// (CR 603.7a).
 fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
-    let followups: Vec<_> = p
-        .instructions
-        .iter()
-        .enumerate()
-        .filter_map(|(offset, i)| match i {
-            Instruction::Kernel { node, source_block } => node
-                .resolution_followup()
-                .map(|(followup, program)| (offset, followup, program, *source_block)),
-        })
-        .collect();
-    if let [(offset, node, body, source_block)] = followups.as_slice() {
-        // CR 400.7, 603.7c: only a plain battlefield move may have
-        // intervening continuous effects. Other producers stay adjacent.
-        if let kir::Node::Delayed { take, .. } = node
-            && let Some((id, of)) = take.iter().find_map(kir::Take::kept)
-        {
-            let earlier = &p.instructions[..*offset];
-            let producer = earlier.iter().position(|i| i.kept() == Some(of));
-            let returns = matches!(body.instructions.as_slice(),
-                [Instruction::Kernel { node, .. }] if node.returns_members_of(id));
-            let admitted = producer.map(|from| &earlier[from..]).is_some_and(|range| {
-                if !returns && Instruction::captures_battlefield_move(range, *source_block) {
-                    return true;
-                }
-                let [instruction @ Instruction::Kernel { node, .. }] = range else {
-                    return false;
-                };
-                instruction.source_block() == *source_block
-                    && (if returns {
-                        instruction.battlefield_exile_set(&p.targets)
-                    } else {
-                        node.controller_creation().is_some()
-                    })
-            });
-            if !admitted {
-                return cell("program", "delayed_capture_requires_preceding_move");
-            }
-        }
-        // CR 603.7a: what the same words make last ("If it would leave the
-        // battlefield, exile it instead") may be printed after the trigger.
-        let only_lasting_after = p.instructions[*offset + 1..].iter().all(|i| {
-            i.source_block() == *source_block
-                && matches!(i.verb(), Some(kir::Verb::InstallReplacement { .. }))
-        });
-        if !only_lasting_after
-            || body
-                .instructions
-                .iter()
-                .any(|i| i.source_block() != *source_block)
+    for (offset, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate() {
+        let Some((followup, body)) = node.resolution_followup() else {
+            continue;
+        };
+        let elsewhere = |i: &Instruction| i.source_block() != *source_block;
+        let more = |i: &Instruction| {
+            elsewhere(i) || !matches!(i.verb(), Some(kir::Verb::InstallReplacement { .. }))
+        };
+        if body.instructions.iter().any(elsewhere)
+            || matches!(followup, kir::Node::Reflexive { .. })
+                && p.instructions[offset + 1..].iter().any(more)
         {
             return cell("program", "resolution_trigger_final_instruction_and_label");
-        }
-    } else if !followups.is_empty() {
-        // CR 603.7a: several delayed triggers, each from its own printed
-        // block, end the program; none takes a move or an event object.
-        let first = p.instructions.len() - followups.len();
-        let admitted =
-            followups
-                .iter()
-                .enumerate()
-                .all(|(index, (offset, node, body, source_block))| {
-                    *offset == first + index
-                        && matches!(node, kir::Node::Delayed { take, .. }
-                            if take.iter().all(|take| matches!(take.from, kir::TakeFrom::Target { .. })))
-                        && body
-                            .instructions
-                            .iter()
-                            .all(|i| i.source_block() == *source_block)
-                });
-        if !admitted {
-            return cell("program", "multiple_resolution_triggers");
         }
     }
     Ok(())

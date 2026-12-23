@@ -246,53 +246,6 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 },
             }));
         }
-        // CR 400.7e, 603.7c: the delayed return of the card a died
-        // permanent became, as its creating trigger saw it, under you
-        // or (one member) under its owner.
-        if let Some(Taken {
-            from: TakenFrom::Event(kir::EventObjectRole::ZoneChangeSuccessor),
-            ..
-        }) = cx.taken
-            && let Some(taken) = referent::taken(cx, what)
-        {
-            if *tapped == Some(true) || attacking.is_some() {
-                return Err(step("move-zone", "battlefield_entry_modifier"));
-            }
-            uncountered()?;
-            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
-                return Ok(owner_return(cx, taken, false, None));
-            }
-            return Ok(cx.act(Verb::Move {
-                what: taken,
-                to: Destination::Battlefield {
-                    face_down: None,
-                    controller: PlayerExpr::you(cx.context),
-                    tapped: false,
-                    counters: vec![],
-                    attacking: None,
-                },
-            }));
-        }
-        if let Some(Taken {
-            id,
-            from: TakenFrom::Instruction(producer),
-        }) = cx.taken
-        {
-            if *controller != Some(ast::EffectMoveZoneController::Owner)
-                || !references::moved_result_owner(what)
-                || references::creator_instruction(what) != Some(producer)
-                || card_result::movement_mention(what, &kir::ZoneExpr::Exile).is_none()
-            {
-                return Err(step("move-zone", "taken_entry_operand"));
-            }
-            uncountered()?;
-            return Ok(owner_return(
-                cx,
-                SetExpr::kept(id),
-                *tapped == Some(true),
-                attacking,
-            ));
-        }
         if let Some(what) = named::live(cx, what)? {
             uncountered()?;
             let target = what.kept_id().and_then(|id| named::acted_target(cx, id));

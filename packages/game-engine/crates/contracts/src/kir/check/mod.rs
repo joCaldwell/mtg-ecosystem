@@ -491,14 +491,15 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
         if self.gathers(node) {
-            return self.gathering(node);
-        }
-        if node.kept().is_some() || self.joins(node) {
-            self.member(node, false, last)
+            self.gathering(node)?;
+        } else if node.kept().is_some() || self.joins(node) {
+            self.member(node, false, last)?;
         } else {
             self.names.latest = None;
-            self.node(node, false)
+            self.node(node, false)?;
         }
+        self.names.begin();
+        Ok(())
     }
 
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {

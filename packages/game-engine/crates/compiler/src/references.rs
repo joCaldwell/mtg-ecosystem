@@ -72,8 +72,6 @@ struct Held {
     answer: Option<Resolved>,
     /// The printed zone owner of a filter or a library prefix.
     zone_owner: Option<Resolved>,
-    /// The enclosing move's printed controller names this result's owner.
-    moved_owner: bool,
     /// CR 115.3: the account slot an "another target" qualifier excludes.
     distinct_target: Option<i64>,
     /// CR 608.2c: what a filter's printed "other" excludes, at `/other`.
@@ -110,9 +108,6 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
-    /// The instructions of the program that creates the one lowering now
-    /// ([`own_program`]).
-    outer: HashMap<String, usize>,
     /// The bound variable of each step lowered to an inspection
     /// (CR 701.20a, 701.20e) or to a choice among inspected cards, the
     /// player whose cards they are, and whether they are a whole hand: a
@@ -297,12 +292,6 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
             _ => (None, None),
         };
-        let moved_owner = matches!(node, Node::Object(_))
-            && path.strip_suffix("/what").is_some_and(|step| {
-                matches!(by_path.get(format!("{step}/controller").as_str()),
-                    Some(RefEntry::Derived(owner)) if answer.as_ref().is_some_and(|object|
-                        owner.owns_objects_result(&object.entry)))
-            });
         let distinct_target = if let Node::Object(ast::ObjectRef::Target(target)) = node
             && target.selection_id.is_some()
             && target.filter.other == Some(true)
@@ -320,7 +309,6 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 path: path.to_owned(),
                 answer,
                 zone_owner,
-                moved_owner,
                 distinct_target,
                 other,
             },
@@ -348,7 +336,6 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 }),
                 path,
                 zone_owner: None,
-                moved_owner: false,
                 distinct_target: None,
                 other: None,
             },
@@ -676,7 +663,6 @@ impl<T> Copied<T> {
                     path: held.path.clone(),
                     answer: held.answer.clone().filter(|_| unchanged),
                     zone_owner: held.zone_owner.clone().filter(|_| unchanged),
-                    moved_owner: unchanged && held.moved_owner,
                     distinct_target: held.distinct_target.filter(|_| unchanged),
                     other: held.other.clone().filter(|_| unchanged),
                 };
@@ -901,21 +887,15 @@ pub(crate) fn name_event_spell(nodes: &[&ast::ObjectRef]) {
 /// CR 603.7, 603.12: lower `body`, steps of this block that make a program
 /// of their own: neither program's instructions answer for the other's.
 pub(crate) fn own_program<R>(body: impl FnOnce() -> R) -> R {
-    type Steps = HashMap<String, usize>;
-    fn swap(enter: impl FnOnce(&mut Table) -> (Steps, Steps)) -> (Steps, Steps) {
-        BLOCK.with(|block| block.borrow_mut().as_mut().map(enter).unwrap_or_default())
+    fn swap(steps: HashMap<String, usize>) -> HashMap<String, usize> {
+        BLOCK.with(|block| match block.borrow_mut().as_mut() {
+            Some(table) => std::mem::replace(&mut table.lowered, steps),
+            None => steps,
+        })
     }
-    let (lowered, outer) = swap(|table| {
-        let lowered = std::mem::take(&mut table.lowered);
-        let outer = std::mem::replace(&mut table.outer, lowered.clone());
-        (lowered, outer)
-    });
+    let lowered = swap(HashMap::new());
     let result = body();
-    swap(|table| {
-        table.lowered = lowered;
-        table.outer = outer;
-        Default::default()
-    });
+    swap(lowered);
     result
 }
 
@@ -1062,16 +1042,12 @@ pub(crate) fn performed_producer(who: &ast::PlayerRef) -> Option<(String, Option
     })
 }
 
-/// CR 608.2c: the account's proved object-result antecedent.
-pub(crate) fn objects_result_instruction(what: &ast::ObjectRef) -> Option<usize> {
-    instruction_of(&objects_step(what)?)
-}
-
-/// CR 603.7c: [`objects_result_instruction`], of the program that creates the
-/// one lowering now.
-pub(crate) fn creator_instruction(what: &ast::ObjectRef) -> Option<usize> {
-    let step = objects_step(what)?;
-    BLOCK.with(|block| block.borrow().as_ref()?.outer.get(&step).copied())
+/// The instruction of each step lowered so far that is one of its own.
+pub(crate) fn lowered_steps() -> HashMap<String, usize> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        (block.as_ref()).map_or_else(HashMap::new, |table| table.lowered.clone())
+    })
 }
 
 /// CR 701.20a, 701.20e: `step`, lowered now, binds the cards of `owner` it
@@ -1261,17 +1237,6 @@ fn inspected_entry(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::Pl
             .borrow()
             .as_ref()
             .and_then(|table| table.inspected.get(&result.step).cloned())
-    })
-}
-
-/// CR 110.2a: the account ties the printed controller to this result's owner.
-pub(crate) fn moved_result_owner(what: &ast::ObjectRef) -> bool {
-    BLOCK.with(|block| {
-        block.borrow().as_ref().is_some_and(|table| {
-            table
-                .held(Node::Object(what))
-                .is_some_and(|held| held.moved_owner)
-        })
     })
 }
 

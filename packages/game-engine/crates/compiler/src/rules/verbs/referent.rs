@@ -10,6 +10,7 @@
 //! or a referent KIR cannot name here, rejects at a located operand code.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
@@ -416,9 +417,6 @@ pub(super) fn pronoun(
     if let Some(set) = inspected(object) {
         return Ok(Some(set));
     }
-    if let Some(set) = taken(cx, object) {
-        return Ok(Some(set));
-    }
     if let Some(set) = named::live(cx, object)? {
         return Ok(Some(set));
     }
@@ -430,38 +428,65 @@ pub(super) fn pronoun(
     }
 }
 
-/// CR 603.7c: the entry this delayed ability takes, when the account names
-/// it by this pronoun.
+/// CR 603.7c: the object of its creator's event, or the creator's permanent
+/// target, that this created trigger's pronoun names, for an action on it.
 pub(super) fn taken(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
-    let Taken { id, from } = cx.taken?;
-    let named = match (object, from) {
-        (
-            ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_),
-            TakenFrom::Instruction(producer),
-        ) => references::creator_instruction(object) == Some(producer),
-        (ast::ObjectRef::It(_) | ast::ObjectRef::That(_), TakenFrom::Event(role)) => {
-            let mention = references::object(object).and_then(|entry| entry.event_object_role());
-            mention == Some(role)
-                // CR 400.7e: the card the dead permanent became.
-                || role == kir::EventObjectRole::ZoneChangeSuccessor
-                    && mention == Some(kir::EventObjectRole::Died)
+    if !matches!(object, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+        return None;
+    }
+    let resolved = references::object(object)?;
+    let id = match referent(&resolved).ok()? {
+        ResolvedRef::Target(target) => {
+            let (id, permanent) = taken_target(cx, target.slot)?;
+            permanent.then_some(id)?
         }
-        (ast::ObjectRef::It(_) | ast::ObjectRef::That(_), TakenFrom::Target(_)) => {
-            references::object(object).is_some_and(|resolved| {
-                matches!(referent(&resolved), Ok(ResolvedRef::Target(target))
-                    if taken_target(cx, target.slot).is_some())
-            })
+        ResolvedRef::EventObject(row) => {
+            let card = matches!(object, ast::ObjectRef::It(_)) || named::names_card(object);
+            taken_event(cx, row, card)?
         }
-        _ => false,
+        _ => return None,
     };
-    named.then(|| SetExpr::kept(id))
+    Some(SetExpr::kept(id))
 }
 
-/// CR 603.7c, 608.2h: the creator's target this delayed ability takes.
-fn taken_target(cx: &StepCx<'_>, slot: i64) -> Option<Ref> {
-    let Taken { id, from } = cx.taken?;
-    matches!(from, TakenFrom::Target(taken) if taken == slot)
-        .then(|| Ref::kept(id, kir::StepRole::Objects))
+/// The entry of an event object this trigger's own event does not supply.
+fn taken_event(
+    cx: &StepCx<'_>,
+    row: &crate::resolution::vocabulary::ResolvedRefEventObject,
+    card: bool,
+) -> Option<u32> {
+    let role = crate::resolution::object_role(&row.role)?;
+    if cx.event.supplies_object(role) {
+        return None;
+    }
+    let role = cx.vars.takes.event(role, departed(role), card)?;
+    Some(cx.vars.takes.take(Source::Event(role)))
+}
+
+/// The entry of the creator's target in the account's slot `slot`, and
+/// whether it is a permanent.
+fn taken_target(cx: &StepCx<'_>, slot: i64) -> Option<(u32, bool)> {
+    let selection = references::selection_of(slot)?;
+    if cx.slots.contains_key(&selection) {
+        return None;
+    }
+    let (slot, permanent) = cx.vars.takes.target(&selection)?;
+    Some((cx.vars.takes.take(Source::Target(slot)), permanent))
+}
+
+/// CR 603.7c, 608.2h: the facts of what the creator's event or target was:
+/// a permanent's as it last was, any other target's as its creator saw them.
+fn taken_facts(cx: &StepCx<'_>, of: &ResolvedRef) -> Option<Ref> {
+    let (id, permanent) = match of {
+        ResolvedRef::Target(target) => taken_target(cx, target.slot)?,
+        ResolvedRef::EventObject(row) => (taken_event(cx, row, false)?, true),
+        _ => return None,
+    };
+    Some(Ref::Past {
+        of: kir::Past::Kept { id },
+        role: kir::StepRole::Objects,
+        side: permanent.then_some(kir::Side::Was),
+    })
 }
 
 /// CR 400.7e: a trigger for an object moving from the battlefield to a
@@ -726,13 +751,13 @@ fn bound_ref(
 
 /// The object a related player's relation reads.
 fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
+    if let Some(taken) = taken_facts(cx, of) {
+        return Ok(taken);
+    }
     Ok(match of {
         ResolvedRef::Source(_) => Ref::Source,
-        ResolvedRef::Target(target) => match taken_target(cx, target.slot) {
-            Some(taken) => taken,
-            None => Ref::Target {
-                slot: slot(cx, target.slot)?,
-            },
+        ResolvedRef::Target(target) => Ref::Target {
+            slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
@@ -763,6 +788,9 @@ fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result
         return Err(operand("object", "unresolved"));
     };
     let reference = referent(&resolved)?;
+    if !acting && let Some(taken) = taken_facts(cx, reference) {
+        return Ok(taken);
+    }
     Ok(match reference {
         // CR 201.5a: the card's name inside a quoted ability.
         ResolvedRef::Source(_) if references::grantor(object) => {
@@ -770,11 +798,8 @@ fn convert(cx: &mut StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result
             Ref::Grantor
         }
         ResolvedRef::Source(_) => Ref::Source,
-        ResolvedRef::Target(target) => match taken_target(cx, target.slot).filter(|_| !acting) {
-            Some(taken) => taken,
-            None => Ref::Target {
-                slot: slot(cx, target.slot)?,
-            },
+        ResolvedRef::Target(target) => Ref::Target {
+            slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,

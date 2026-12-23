@@ -1100,6 +1100,9 @@ fn apply_mana_reversal(
     if let Some(paid) = &r.chosen_sacrifice {
         paid.restore_departure(txn, r)?;
     }
+    if let Some(object) = r.sacrificed_object() {
+        last_known::forget_undone(txn.rules_mut(), object);
+    }
     if let Some(handles) = &r.sacrifice_handles
         && let Some(object) = r.sacrificed_object()
         && txn

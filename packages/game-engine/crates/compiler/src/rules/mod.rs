@@ -18,5 +18,5 @@ pub(crate) use verbs::{
     MoveExile, ObjectChoice, StepCx, acted_operand, append_spell_effects, attach_to_result,
     card_result, cast_keyword_name, cast_keyword_operands, creates_replacement, each_other_player,
     exile_until_cast, gained_keyword, listed_player_group, member_placement, move_exile,
-    object_choice, plain_distribution, reveal, tap_x, unqualified_distribution,
+    object_choice, plain_distribution, reveal, step_supply, tap_x, unqualified_distribution,
 };

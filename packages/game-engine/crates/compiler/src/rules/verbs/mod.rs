@@ -51,6 +51,7 @@ mod manifest;
 mod mill;
 mod move_zone;
 mod named;
+pub(crate) use named::supply as step_supply;
 mod phasing;
 mod piles;
 mod play_card;
@@ -123,8 +124,6 @@ pub(crate) struct StepCx<'a> {
     pub x: Option<kir::Amount>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
-    /// CR 603.7c: the entry this delayed ability takes from its creator.
-    pub taken: Option<Taken>,
     /// CR 113.6m: the ability functions from its card's graveyard or hand,
     /// so its own move "from your graveyard" or "from your hand" lowers.
     pub own_zone_source: bool,
@@ -158,7 +157,6 @@ impl<'a> StepCx<'a> {
             source_block,
             x: None,
             x_consumed: false,
-            taken: scope.taken,
             own_zone_source: scope.own_zone_source,
             vars,
             pick_player: None,

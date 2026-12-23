@@ -19,9 +19,23 @@ pub(crate) struct VarIds {
     chosen_opponents: RefCell<std::collections::BTreeMap<String, u32>>,
     /// The names of its saved results.
     pub(crate) names: super::names::Names,
+    /// CR 603.7c: what a created trigger takes, named before its own steps.
+    pub(crate) takes: super::takes::Takes,
 }
 
 impl VarIds {
+    /// The ids of a created trigger that takes `takes`.
+    pub(crate) fn taking(takes: super::takes::Takes) -> Self {
+        let ids = Self {
+            takes,
+            ..Self::default()
+        };
+        for _ in ids.takes.entries() {
+            ids.names.next();
+        }
+        ids
+    }
+
     /// The next id, held until the returned guard drops. A binder keeps the
     /// guard alive while it lowers its body.
     pub(crate) fn bind(&self) -> BoundId<'_> {

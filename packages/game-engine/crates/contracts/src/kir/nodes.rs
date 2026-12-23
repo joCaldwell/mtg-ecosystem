@@ -985,14 +985,6 @@ impl Node {
         self.called_choice() || self.repeated_flipper().is_some()
     }
 
-    /// CR 110.2a, 400.7j, 603.7c: the body moves each object of the entry
-    /// `id` under its own owner's control. Its producer proves cardinality
-    /// and zone.
-    pub(crate) fn returns_members_of(&self, id: u32) -> bool {
-        self.returned_to_owners()
-            .is_some_and(|(_, set)| *set == SetExpr::kept(id))
-    }
-
     /// CR 111.1, 603.7c: the unique creation by the controller in this
     /// action, including a single batch distributed over a player set.
     pub fn controller_creation(&self) -> Option<(&[u32], &[TokenPart])> {

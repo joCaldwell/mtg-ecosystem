@@ -4,12 +4,13 @@ use super::*;
 use crate::engine::kir::{NamedStep, Taken};
 use mtg_contracts::kir::TakeFrom;
 
-/// What the creator's named step did, by its written form.
+/// What the creator's named step did, by what the checker lets a trigger
+/// take of it (`Walk::provable`).
 enum Producer<'p> {
     /// CR 111.1: the creation at this address, of these recipes. A loop's
     /// passes each made some.
     Created(Vec<u32>, &'p [TokenPart]),
-    /// CR 400.7j: an exile of targeted or matching permanents.
+    /// CR 400.7j: an exile of permanents.
     Exiled { source_block: u32 },
     /// CR 400.7: a move onto the battlefield.
     Entered,
@@ -21,15 +22,14 @@ impl<'p> Producer<'p> {
         let step = NamedStep::find(program, cursor, id)
             .filter(|step| step.cursor < cursor)
             .ok_or("missing taken step")?;
-        let instruction = &program.instructions[step.cursor as usize];
         let producer = if let Some((path, recipe)) = step.node.controller_creation() {
             Self::Created([step.path.as_slice(), path].concat(), recipe)
-        } else if instruction.battlefield_exile_set(&program.targets) {
-            Self::Exiled {
-                source_block: instruction.source_block(),
-            }
-        } else {
+        } else if step.supply(program).is_some_and(|supply| supply.enters()) {
             Self::Entered
+        } else {
+            Self::Exiled {
+                source_block: program.instructions[step.cursor as usize].source_block(),
+            }
         };
         Ok((step.cursor, producer))
     }
@@ -108,14 +108,15 @@ fn step_entry(
     Ok(Some(taken).filter(|taken| !matches!(producer, Producer::Entered) || some(taken)))
 }
 
-/// Everything a trigger created by `frame` now takes, `None` when what it
-/// would be about does not exist (CR 603.7a).
+/// Everything a trigger created by `frame` now takes, `None` when nothing it
+/// would be about exists (CR 603.7a).
 pub(super) fn take_entries(
     txn: &RulesTxn,
     frame: &Resolving,
     take: &[Take],
 ) -> Result<Option<Vec<Taken>>, String> {
     let mut entries = Vec::with_capacity(take.len());
+    let mut found = take.is_empty();
     for &Take { id, from } in take {
         let taken = match from {
             TakeFrom::Target { slot } => target_entry(txn, frame, id, slot)?,
@@ -129,12 +130,10 @@ pub(super) fn take_entries(
             }
             TakeFrom::Became => return Err("only a resolving spell becomes an object".into()),
         };
-        let Some(taken) = taken else {
-            return Ok(None);
-        };
-        entries.push(taken);
+        found |= taken.is_some();
+        entries.push(taken.unwrap_or_else(|| Taken::objects(id, [])));
     }
-    Ok(Some(entries))
+    Ok(found.then_some(entries))
 }
 
 /// CR 400.7j, 603.7c: authenticate membership by the producer's committed
@@ -198,6 +197,10 @@ fn step_holds(
 ) -> Result<bool, String> {
     let program = creator_program(txn, row)?;
     let (cursor, producer) = Producer::find(program, row.cursor, of)?;
+    let empty = taken.members().next().is_none();
+    if empty && row.taken.len() > 1 {
+        return Ok(true);
+    }
     if taken.reached() != producer.reached() {
         return Ok(false);
     }
@@ -222,9 +225,7 @@ fn step_holds(
             exiled.sort();
             !recorded || exiled == recorded_exile(txn, creator, cursor, row, source_block)?
         }
-        Producer::Entered => {
-            taken.members().next().is_some() && (!recorded || recorded_entries(txn, row, taken))
-        }
+        Producer::Entered => !empty && (!recorded || recorded_entries(txn, row, taken)),
     })
 }
 
@@ -266,7 +267,8 @@ pub(super) fn validate_taken(
                 let object = members.next();
                 taken.reached().is_none()
                     && members.next().is_none()
-                    && taken.players().len() == usize::from(object.is_none())
+                    && (taken.players().len() == usize::from(object.is_none())
+                        || object.is_none() && row.taken.len() > 1)
                     && object.is_none_or(|object| {
                         entry.is_none_or(|entry| {
                             txn.bound_object_target(entry, slot as usize) == Some(&object)
@@ -328,6 +330,7 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
                     let program = creator_program(txn, row)?;
                     match Producer::find(program, row.cursor, of)?.1 {
                         Producer::Created(path, _) if !path.is_empty() => true,
+                        _ if taken.members().next().is_none() && row.taken.len() > 1 => true,
                         producer => *taken == Taken::step(take.id, of, producer.reached(), frame),
                     }
                 }

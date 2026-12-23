@@ -950,7 +950,7 @@ impl Walk<'_, '_> {
         // CR 603.7c, 611.2c: a delayed ability can fix control on the
         // battlefield incarnation proved by its creator's event.
         match what {
-            what if self.takes(what) => Ok(()),
+            what if self.earlier_permanents(what) => Ok(()),
             _ => self.audit_continuous_objects(what),
         }
     }

@@ -60,8 +60,9 @@ impl Supply {
 pub struct Producer<'a> {
     pub verb: &'a Verb,
     pub below: Vec<u32>,
-    /// The variable of the pick of at most one object around the verb.
-    picked: Option<u32>,
+    /// The pick around the verb: its variable, the set picked from, and
+    /// whether it is of at most one object.
+    picked: Option<(u32, &'a SetExpr, bool)>,
 }
 
 /// The one action `node` performs: a direct one, or one guarded by a
@@ -75,13 +76,11 @@ pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
             Node::Do(verb) => break verb,
             Node::Choose {
                 var,
-                domain: ChoiceDomain::Objects { maximum, .. },
+                domain: ChoiceDomain::Objects { set, maximum, .. },
                 body,
                 ..
             } => {
-                if maximum.as_fixed() == Some(&Quantity::from(1)) {
-                    picked = Some(*var);
-                }
+                picked = Some((*var, set, maximum.as_fixed() == Some(&Quantity::from(1))));
                 body
             }
             Node::Optional { node, .. }
@@ -132,10 +131,27 @@ impl Producer<'_> {
         }
     }
 
+    /// [`Self::on`], or the set it was picked from.
+    pub fn out_of(&self) -> Option<&SetExpr> {
+        match (self.on()?, self.picked) {
+            (
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { id },
+                }
+                | SetExpr::One {
+                    object: Ref::BoundVar { id },
+                },
+                Some((var, set, _)),
+            ) if *id == var => Some(set),
+            (on, _) => Some(on),
+        }
+    }
+
     /// CR 400.7j, 608.2h: what the step supplies. `None` for a verb whose
     /// step records no objects.
     pub fn supply(&self, singles: Singles<'_>) -> Option<Supply> {
-        let var = |id: u32| self.picked == Some(id) || (singles.var)(id);
+        let var =
+            |id: u32| matches!(self.picked, Some((var, _, true)) if var == id) || (singles.var)(id);
         let singles = Singles {
             var: &var,
             ..singles

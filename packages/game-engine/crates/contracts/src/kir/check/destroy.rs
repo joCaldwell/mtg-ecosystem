@@ -161,7 +161,7 @@ impl Walk<'_, '_> {
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
             _ => {}
         }
-        if count.is_none() && (self.takes(what) || self.earlier_permanents(what)) {
+        if count.is_none() && self.earlier_permanents(what) {
             return Ok(Tiers::EXECUTES);
         }
         let count = count.and_then(Amount::as_fixed);

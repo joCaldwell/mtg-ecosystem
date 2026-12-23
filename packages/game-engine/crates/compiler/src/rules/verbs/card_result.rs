@@ -301,7 +301,7 @@ pub(super) fn excluded_result(
     result: &crate::resolution::vocabulary::ResolvedRefStepResult,
 ) -> Result<Ref, Failure> {
     let found = named::step(cx, result).ok_or_else(|| operand("filter", "other:step_result"))?;
-    Ok(Ref::kept(keep(cx, found.index), kir::StepRole::Objects))
+    Ok(Ref::kept(found.name(cx), kir::StepRole::Objects))
 }
 
 /// The action whose result a printed "this way" names.

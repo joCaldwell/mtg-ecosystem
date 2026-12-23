@@ -100,6 +100,11 @@ impl Taken {
         })
     }
 
+    /// CR 608.2h: whether the trigger can still be asked about `object`.
+    pub(in crate::engine) fn names(&self, object: ObjectId) -> bool {
+        self.members().any(|member| member == object)
+    }
+
     /// The members the trigger still finds, as they are now.
     pub(in crate::engine) fn live<'a>(
         &'a self,

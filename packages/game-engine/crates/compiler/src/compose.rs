@@ -47,6 +47,7 @@ mod quoted;
 pub(super) mod resolution_triggers;
 mod room;
 mod sagas;
+pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
     departure, history_amount, moves_this_turn, player_history, reads_player_history,
