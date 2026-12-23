@@ -1,6 +1,6 @@
 use super::*;
 use mtg_contracts::kir::{
-    ActivationBan, ActivationProhibition, CastOrigin, PlayerAction, PlayerRestriction,
+    ActivationBan, ActivationProhibition, CastOrigin, PlayerAction, PlayerRestriction, TurnPart,
     UntapStepRule,
 };
 
@@ -411,15 +411,14 @@ impl RulesTxn {
         static_hand_size(self, player)
     }
 
-    /// CR 614.10: whether `player` skips this step if their turn proceeds
-    /// into it now.
+    /// CR 614.10: whether `player` skips this if it would begin for them now.
     #[inline]
-    pub(in crate::engine) fn static_step_skip(
+    pub(in crate::engine) fn static_skip(
         &self,
         player: PlayerId,
-        step: BeginningStep,
+        what: TurnPart,
     ) -> Result<bool, String> {
-        static_step_skip(self, player, step)
+        static_skip(self, player, what)
     }
 
     /// The battlefield's static rules plus `target`'s own stack statics,
@@ -2130,13 +2129,17 @@ fn static_land_allowance(
     Ok(false)
 }
 
-fn static_step_skip(txn: &RulesTxn, player: PlayerId, step: BeginningStep) -> Result<bool, String> {
+fn static_skip(txn: &RulesTxn, player: PlayerId, what: TurnPart) -> Result<bool, String> {
+    let summary = txn.static_summary();
+    if !summary.unresolved && !summary.skips {
+        return Ok(false);
+    }
     let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |r| {
-        matches!(r, StaticRule::SkipStep { .. })
+        matches!(r, StaticRule::Skip { .. })
     })?;
     Ok(rules.into_iter().any(|(source, rule)| {
-        matches!(rule, StaticRule::SkipStep { player: who, step: skipped }
-            if *skipped == step && txn.static_player(who, source.controller, player))
+        matches!(rule, StaticRule::Skip { player: who, what: skipped }
+            if *skipped == what && txn.static_player(who, source.controller, player))
     }))
 }
 

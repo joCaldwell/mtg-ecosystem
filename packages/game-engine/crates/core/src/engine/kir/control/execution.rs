@@ -1769,9 +1769,22 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         Node::Do(Verb::Attach { what, to }) => {
             txn.nested_attach(task, *what, *to, block)?;
         }
-        Node::Do(Verb::AddPhases { during, phases }) => {
-            let (during, phases) = (*during, phases.clone());
-            txn.nested_add_phases(task, during, &phases)?;
+        Node::Do(Verb::AddPhases { phases }) => {
+            let phases = phases.clone();
+            txn.nested_add_phases(task, &phases)?;
+        }
+        Node::Do(Verb::AddTurns { player, count }) => {
+            let (player, count) = (player.clone(), *count);
+            txn.nested_add_turns(task, &player, count)?;
+        }
+        Node::Do(Verb::Skip {
+            player,
+            what,
+            times,
+            during,
+        }) => {
+            let (player, skip) = (player.clone(), (*what, *times, *during));
+            txn.nested_add_skips(task, &player, skip)?;
         }
         Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
         // CR 603.12: the enclosing payment already created this trigger

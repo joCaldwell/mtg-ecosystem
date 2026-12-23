@@ -231,10 +231,29 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_add_phases(
         &mut self,
         task: Task,
-        during: Option<mtg_contracts::kir::AddedPhase>,
-        phases: &[mtg_contracts::kir::AddedPhase],
+        phases: &[mtg_contracts::kir::PhaseKind],
     ) -> Result<(), String> {
-        nested_add_phases(self, task, during, phases)
+        nested_add_phases(self, task, phases)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_add_turns(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        count: u32,
+    ) -> Result<(), String> {
+        nested_add_turns(self, task, player, count)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_add_skips(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        skip: turns::NewSkip,
+    ) -> Result<(), String> {
+        nested_add_skips(self, task, player, skip)
     }
 
     #[inline]
@@ -1469,15 +1488,40 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     txn.complete_evaluated(&task, None, outcomes)
 }
 
-/// CR 500.8: "if you do, ... after this phase, there is an additional
-/// combat phase".
+/// CR 500.8: "if you do, ... after this phase" or "after this main phase,
+/// there is an additional combat phase".
 fn nested_add_phases(
     txn: &mut RulesTxn,
     task: Task,
-    during: Option<mtg_contracts::kir::AddedPhase>,
-    phases: &[mtg_contracts::kir::AddedPhase],
+    phases: &[mtg_contracts::kir::PhaseKind],
 ) -> Result<(), String> {
-    txn.add_phases(during, phases);
+    txn.add_phases(phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 500.7: "if you do, take an extra turn after this one".
+fn nested_add_turns(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    count: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_turns(&players, count)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 614.10: "if you do, you skip your next turn".
+fn nested_add_skips(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    skip: turns::NewSkip,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        txn.add_skips(&players, skip)?;
+    }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 

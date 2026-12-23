@@ -339,8 +339,27 @@ fn execute_kernel(
             object,
             stat,
         } => txn.kernel_exchange_life(frame, &player, &object, stat, source_block),
-        Verb::AddPhases { during, phases } => {
-            txn.add_phases(during, &phases);
+        Verb::AddPhases { phases } => {
+            txn.add_phases(&phases);
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::AddTurns { player, count } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            txn.add_turns(&players, count)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::Skip {
+            player,
+            what,
+            times,
+            during,
+        } => {
+            let players = txn.kernel_players(&frame, &player)?;
+            txn.add_skips(&players, (what, times, during))?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
+        Verb::EndTurn {} => {
+            txn.end_turn(&frame, source_block)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
         Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),

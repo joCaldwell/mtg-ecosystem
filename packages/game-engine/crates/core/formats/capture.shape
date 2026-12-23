@@ -126,7 +126,9 @@ $.context.observation.view.turn.schedule {begun,to_come}
 $.context.observation.view.turn.schedule.begun[] {added,phase}
 $.context.observation.view.turn.schedule.begun[].added: bool
 $.context.observation.view.turn.schedule.begun[].phase: string
-$.context.observation.view.turn.schedule.to_come: []
+$.context.observation.view.turn.schedule.to_come[] {added,phase}
+$.context.observation.view.turn.schedule.to_come[].added: bool
+$.context.observation.view.turn.schedule.to_come[].phase: string
 $.context.observation.view.turn.step: string
 $.context.observation.view.turn_owner: number
 $.context.observation.view.viewer: number
@@ -243,6 +245,9 @@ $.context.permitted_history[].turn.schedule.begun[] {added,phase}
 $.context.permitted_history[].turn.schedule.begun[].added: bool
 $.context.permitted_history[].turn.schedule.begun[].phase: string
 $.context.permitted_history[].turn.schedule.to_come: []
+$.context.permitted_history[].turn.schedule.to_come[] {added,phase}
+$.context.permitted_history[].turn.schedule.to_come[].added: bool
+$.context.permitted_history[].turn.schedule.to_come[].phase: string
 $.context.permitted_history[].turn.step: string
 $.context.permitted_history[].turn_owner: number
 $.context.permitted_history[].viewer: number
@@ -431,7 +436,7 @@ $.projection.history[].fact.to.owner: number
 $.projection.history[].fact.to.zone: string
 $.projection.history[].player: number
 $.projection.history[].turn: number
-$.projection.players[] {mana,restricted_mana,upkeeps}
+$.projection.players[] {mana,restricted_mana,steps}
 $.projection.players[].mana {G}
 $.projection.players[].mana {}
 $.projection.players[].mana.G: string
@@ -444,5 +449,5 @@ $.projection.players[].restricted_mana[].restriction.permit[] {battlefield,purch
 $.projection.players[].restricted_mana[].restriction.permit[].battlefield: bool
 $.projection.players[].restricted_mana[].restriction.permit[].purchase: string
 $.projection.players[].restricted_mana[].restriction.permit[].source: []
-$.projection.players[].upkeeps: number
+$.projection.players[].steps[]: number
 $.projection.timestamp_count: number

@@ -112,7 +112,7 @@ pub struct PermittedView<O = ObjectHandle> {
     pub viewer: PlayerId,
     pub active: Option<PlayerId>,
     pub turn_owner: PlayerId,
-    pub turn: TurnState,
+    pub turn: VisibleTurn,
     pub live_turn_order: Vec<PlayerId>,
     pub commanders: Vec<VisibleCommander>,
     pub priority: Option<PlayerId>,

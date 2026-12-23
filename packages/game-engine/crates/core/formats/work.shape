@@ -189,7 +189,9 @@ $.data.task.builder.view.turn.schedule {begun,to_come}
 $.data.task.builder.view.turn.schedule.begun[] {added,phase}
 $.data.task.builder.view.turn.schedule.begun[].added: bool
 $.data.task.builder.view.turn.schedule.begun[].phase: string
-$.data.task.builder.view.turn.schedule.to_come: []
+$.data.task.builder.view.turn.schedule.to_come[] {added,phase}
+$.data.task.builder.view.turn.schedule.to_come[].added: bool
+$.data.task.builder.view.turn.schedule.to_come[].phase: string
 $.data.task.builder.view.turn.step: string
 $.data.task.builder.view.turn_owner: number
 $.data.task.builder.view.viewer: number
@@ -271,7 +273,9 @@ $.data.task.observation.view.turn.schedule {begun,to_come}
 $.data.task.observation.view.turn.schedule.begun[] {added,phase}
 $.data.task.observation.view.turn.schedule.begun[].added: bool
 $.data.task.observation.view.turn.schedule.begun[].phase: string
-$.data.task.observation.view.turn.schedule.to_come: []
+$.data.task.observation.view.turn.schedule.to_come[] {added,phase}
+$.data.task.observation.view.turn.schedule.to_come[].added: bool
+$.data.task.observation.view.turn.schedule.to_come[].phase: string
 $.data.task.observation.view.turn.step: string
 $.data.task.observation.view.turn_owner: number
 $.data.task.observation.view.viewer: number

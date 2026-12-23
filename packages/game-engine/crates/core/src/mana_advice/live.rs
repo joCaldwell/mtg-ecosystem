@@ -947,7 +947,7 @@ impl Planner<'_> {
 }
 
 /// The best plan among `first` and others that leave creatures out. One pass
-/// of the planner never goes back on a source, so whole plans are compared.
+/// of the planner never drops a source it picked, so whole plans are compared.
 /// With no plan that the viewer's life covers, the source that costs the most
 /// life is left out until one is. The others are then tried again without the
 /// options that cost life, and there may be no plan.
