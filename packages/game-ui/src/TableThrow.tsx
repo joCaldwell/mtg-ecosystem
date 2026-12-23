@@ -1,9 +1,13 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { drawThrow } from './draw-throw.ts';
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { TableLookContext } from './TableLook.tsx';
+import { spin } from './throw-solids.ts';
+import { drawThrow, type DieFinish } from './draw-throw.ts';
 import { diceLane, type Lane } from './free-lane.ts';
 import { HZ, sceneSize, simulate, type ThrowResult, type ThrowScene } from './table-throw.ts';
 import { PlayIcon } from './PlayIcon.tsx';
 import styles from './PlayRollNotice.module.css';
+
+export { dieFinishes } from './draw-throw.ts';
 
 interface DiceState {
   current: ThrowResult | null;
@@ -70,6 +74,7 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const initial = useRef(result);
+  const skin = useRef(useContext(TableLookContext).dice);
   const playback = useRef<{ scene: ThrowScene; frame: number; lane?: Lane; unit?: number } | null>(null);
   const laneTo = useRef(onLane);
   const finish = useRef(onFinish);
@@ -106,7 +111,7 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
     let exit = 0, ticket = 0;
     let density = 1;
     const draw = () => drawThrow(ctx, state.scene, state.frame, exit, at && state.unit
-      ? { x: (at.x + at.w / 2) * density, y: (at.y + at.h / 2 + 0.4 * state.unit) * density, unit: state.unit * density } : undefined);
+      ? { x: (at.x + at.w / 2) * density, y: (at.y + at.h / 2 + 0.4 * state.unit) * density, unit: state.unit * density } : undefined, skin.current);
     const resize = () => {
       const lane = state.lane;
       if (lane) {
@@ -140,4 +145,21 @@ export function TableThrow({ result, onFinish, onLane, fading, leaving = false }
     };
   }, [leaving]);
   return <canvas ref={canvas} className={styles.throw} aria-hidden="true" data-toss={result.dice ? 'dice' : 'coin'} data-fading={fading || undefined} />;
+}
+
+// All finish samples show the same settled face, using the table renderer.
+let sample: ThrowScene | undefined;
+export function DieSample({ finish }: { finish: DieFinish }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = canvas.current?.getContext('2d');
+    if (!ctx) return;
+    if (!sample) {
+      sample = simulate({ id: 129, coins: [], dice: [{ sides: 20, value: 20 }] }, 1);
+      const body = sample.bodies[0]!;
+      body.frames = [{ position: [0, 0, .92], rotation: spin(body.frames.at(-1)!.rotation, [-.7, .68, .25], .2) }];
+    }
+    drawThrow(ctx, sample, 0, 0, { unit: 112, x: 118, y: 152 }, finish);
+  }, [finish]);
+  return <canvas ref={canvas} width={256} height={256} aria-hidden="true" />;
 }

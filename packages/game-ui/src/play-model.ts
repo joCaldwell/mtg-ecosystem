@@ -282,6 +282,8 @@ export interface PlayPile {
   readonly id: string;
   readonly label: string;
   readonly count: number;
+  /** Use the viewer’s sleeve for the hidden top of their library. */
+  readonly sleeved?: boolean;
   /** Shown face up when present; otherwise the pile shows a card back. */
   readonly top?: PlayCard | null;
   /** Right-click and the menu key open the top card's own menu, as on any

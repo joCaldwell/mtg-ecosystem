@@ -359,7 +359,7 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
 function LifeTotal({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
   const total = typeof life === 'number' ? life : /^-?\d+$/.test(life) ? Number(life) : NaN;
   const chars = String(life).length;
-  return <span className={styles.life} data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}
+  return <span className={styles.life} data-play-life="" data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}
     data-long={chars > 4 ? '5' : chars > 3 ? '4' : undefined}>
     {children}
   </span>;
