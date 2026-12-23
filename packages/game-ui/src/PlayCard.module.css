@@ -361,8 +361,8 @@
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - 2.1em) * 9999, 100vw);
   overflow-x: clip;
 }
-/* A mark's row of mana symbols shrinks to its card. */
-.badges .badgeShort { --game-mana-size: clamp(.4375rem, (var(--game-mark-room, 100vw) - 2.1em) / var(--game-mark-symbols, 1) - .125rem, 1rem); }
+/* A mark's row of mana symbols shrinks to its card, but in the command zone, where marks may be wider. */
+.slot:not([data-size='mini']) > .badges .badgeShort { --game-mana-size: clamp(.4375rem, (var(--game-mark-room, 100vw) - 2.1em) / var(--game-mark-symbols, 1) - .125rem, 1rem); }
 /* Its stand-in where the name does not show: an attacked planeswalker's
  * symbol, while the arrow and it fit the card's visible share (4em). */
 .badgeWalker {

@@ -20,13 +20,15 @@ const LAND_TYPES = [['Plains', 'W'], ['Island', 'U'], ['Swamp', 'B'], ['Mountain
 /** A land whose basic land types are not those of `line`, the type line its
  * face shows. `replaced` where it lost one of them, or, with none there, its
  * abilities: a type that is set takes both (CR 305.7), an added one neither.
+ * A creature that is still one was only made a land too.
  * Up to two types are named beside their symbols. */
 export function landTypeMark(object: VisibleObject, line: string | null | undefined): { replaced: boolean; mark: PlayBadge } | null {
   const c = object.characteristics;
   if (!c || !line || object.zone.zone !== 'battlefield' || object.face_down || !cardTypes(c).includes('land')) return null;
   const shown = line.split(' — ')[1]?.split(' ') ?? [];
   const printed = LAND_TYPES.filter(([name]) => shown.includes(name)), now = LAND_TYPES.filter(([name]) => c.subtypes.includes(name));
-  const replaced = printed.length ? printed.some((type) => !now.includes(type)) : !!object.printed_abilities_lost;
+  const replaced = printed.length ? printed.some((type) => !now.includes(type))
+    : !!object.printed_abilities_lost && (/\bLand\b/.test(line) || !/\bCreature\b/.test(line) || !cardTypes(c).includes('creature'));
   const said = replaced ? now : now.filter((type) => !printed.includes(type));
   if (!said.length) return null;
   const short = `${replaced ? '' : '+ '}${said.map(([, mana]) => `{${mana}}`).join('')}`;
