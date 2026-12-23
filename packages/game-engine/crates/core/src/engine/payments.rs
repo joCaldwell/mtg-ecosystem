@@ -612,10 +612,12 @@ fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Man
     Ok(mtg_contracts::mana_spend::payable(&owed, spend))
 }
 /// CR 800.4a: a permanent reserved to tap for the mana can leave with its
-/// owner, or what let it pay can. The reservations are made again, and the
-/// mana is paid after them.
+/// owner, or what let it pay can, even while a mana ability or a replacement
+/// asks a question of its own. The reservations are made again, and the mana
+/// is paid after them.
 pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    let (cast, drawn) = match &txn.state.rules.frame {
+    let root = txn.underlying_mana_frame(&txn.state.rules.frame)?;
+    let (cast, drawn) = match root {
         Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::ChosenObjectCost { cast, .. } => {
             (cast, false)
         }
@@ -637,7 +639,16 @@ pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), Stri
         undo_mana: false,
         ..cast.clone()
     };
+    // CR 605.3b: a mana ability under way finishes. Any other question was
+    // about a payment that now starts over.
+    let beneath = matches!(root, Frame::Mana { .. })
+        .then(|| (txn.state.rules.frames.iter()).position(|saved| std::ptr::eq(saved, root)))
+        .flatten();
     let rules = txn.rules_mut();
+    if let Some(index) = beneath {
+        rules.frames[index] = Frame::Mana { cast };
+        return Ok(());
+    }
     rules.pending = None;
     rules.frame = Frame::Mana { cast };
     if drawn && let Some(state) = &mut rules.match_state {
