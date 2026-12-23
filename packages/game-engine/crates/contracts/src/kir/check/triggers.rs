@@ -36,13 +36,7 @@ impl Walk<'_, '_> {
             // CR 601.2c, 603.7c: the enclosing program supplies the
             // announced permanent; the event tests its identity only.
             self.reference(&target.reference())?;
-            if !self.scan
-                && !matches!(
-                    self.domain(target.slot)?,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                )
-            {
+            if !self.scan && !self.permanent_target(target.slot)? {
                 return unaudited("delayed watch needs a permanent target");
             }
             return Ok(Some(event.pattern.clone()));
@@ -209,14 +203,14 @@ impl Walk<'_, '_> {
             }
             TakeFrom::Target { slot, member } => {
                 self.reference(&Ref::Target { slot, member })?;
-                let domain = self.domain(slot)?;
+                let target = self.target(slot)?;
                 // CR 603.7c, 608.2h: a permanent is taken as the incarnation
                 // the creator targeted, any other target as the facts its
                 // frame recorded.
-                Ok(if domain.is_battlefield_permanent() {
+                Ok(if target.permanent().is_some() {
                     TakenEntry::objects(id, true, Home::Stay)
                 } else {
-                    TakenEntry::facts(id, domain.records_controller())
+                    TakenEntry::facts(id, target.records_controller())
                 })
             }
             // Only a keyword's own trigger takes it ([`Node::rebound`],

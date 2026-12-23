@@ -2,6 +2,7 @@
 //! as generated `crates/core/formats/*.shape` files.
 //! Observation's wire is the SDK schema snapshot (`sdk_schema_export`).
 use super::*;
+use mtg_contracts::kir::{Pred, StackPlace, TargetKind};
 use mtg_contracts::{
     CastDeparture, CastForm, CastKeyword, CastOption, CastRole, CastZone, ModeCost, canonical,
 };
@@ -560,16 +561,17 @@ fn stack_target_and_shields() -> Game {
     let i0 = i0.as_str();
     let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
     let sp = [
-        ("Unsummon", TargetDomain::BattlefieldPermanent, i0),
-        ("Giant Growth", TargetDomain::stack_spells(), i1),
+        ("Unsummon", TargetKind::permanent(Pred::creatures()), i0),
+        (
+            "Giant Growth",
+            TargetKind::stack(StackPlace::SPELLS, Pred::default()),
+            i1,
+        ),
     ];
-    for (name, dom, inst) in sp {
+    for (name, kind, inst) in sp {
         patch_def(&mut cat, name, |s| {
             let p = s.spell.as_mut().unwrap();
-            let bf = dom == TargetDomain::BattlefieldPermanent;
-            p.targets[0].filter =
-                bf.then(|| PermanentFilter::any().with_types([CardKind::Creature]));
-            (p.targets[0].domain, p.instructions) = (dom, j(inst));
+            (p.targets[0].things, p.instructions) = (vec![kind.clone()], j(inst));
         });
     }
     let h = "Unsummon;Unsummon;Unsummon;Giant Growth";
@@ -654,7 +656,8 @@ fn registered_move_capture() -> Game {
 fn registered_death_watch() -> Game {
     let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"turn":"this"},"take":[{"id":0,"from":{"take":"target","slot":0}}],"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
-        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+        let any = TargetKind::permanent(Pred::default());
+        (p.targets[0].things, p.instructions) = (vec![any], j(raw));
     });
     let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -684,7 +687,8 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
         r#"[{"node":{"do":{"replacement":{"change":{"instead":"destination","to":{"to":"exile"}},"event":{"event":"move","from":{"zone":"battlefield"},"object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"to":{"zone":"graveyards"}}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
     };
     let cat = edit_sp(W, "Unsummon", |p| {
-        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+        let any = TargetKind::permanent(Pred::default());
+        (p.targets[0].things, p.instructions) = (vec![any], j(raw));
     });
     let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -1637,12 +1641,12 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     out.push(lg.snapshot().unwrap());
 
     // Retarget shapes
-    let sh_d = r#"{"stack":{"classes":["spell"],"target_count":1}}"#;
+    let sh_d = r#"[{"place":{"at":"stack","holds":{"spells":true,"chosen":1}}}]"#;
     let sh_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"retarget_stack_object","what":{"ref":"target","slot":0},"mode":"change_all"}}}]"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000001";
     let cat = clone_def("Lightning Bolt", "Single-target change", oid, |sh| {
         let p = sh.spell.as_mut().unwrap();
-        (p.targets[0].domain, p.instructions) = (j(sh_d), j(sh_i));
+        (p.targets[0].things, p.instructions) = (j(sh_d), j(sh_i));
     });
     let h = "Lightning Bolt;Single-target change";
     let mut rg = g4(cat, h, "0:Mountain;0:Mountain", "Mountain");

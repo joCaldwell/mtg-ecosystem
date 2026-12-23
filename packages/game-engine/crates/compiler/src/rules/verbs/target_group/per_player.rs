@@ -86,11 +86,8 @@ pub(in super::super) fn per_player(
         None => over_group(cx, &leaf, slot).ok_or_else(|| operand("target", "count"))?,
     };
     let slot = &mut cx.program.targets[slot as usize];
-    let picked = slot
-        .filter
-        .as_ref()
-        .and_then(|filter| filter.predicate.as_ref())
-        .is_some_and(|pred| pred.0.contains(&slot.domain.pick_atom()));
+    let pick = slot.pick_atom();
+    let picked = (slot.things.iter()).all(|kind| kind.is.0.contains(&pick));
     if !picked {
         return Err(operand("target_count", "per_player:pick_unbound"));
     }

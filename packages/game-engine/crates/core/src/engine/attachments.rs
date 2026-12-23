@@ -282,7 +282,7 @@ fn aura_may_enter(
         })
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
-    printed_enchant(definition).is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer)
+    printed_enchant(definition).is_some_and(|spec| spec.is_player())
 }
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
@@ -310,24 +310,16 @@ fn enchant_allows(
     candidate: ObjectId,
     you: PlayerId,
 ) -> Result<bool, String> {
-    let Some(spec) = enchant.filter(|spec| {
-        matches!(
-            spec.domain,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-        )
-    }) else {
+    let Some((spec, [kind])) = enchant
+        .filter(|spec| spec.permanent().is_some())
+        .map(|spec| (spec, spec.things.as_slice()))
+    else {
         return Ok(false);
     };
     if !spec.is_enchant_restriction() {
         return Err("unadmitted enchant restriction".into());
     }
-    match txn.permanent_spec_matches(
-        candidate,
-        you,
-        None,
-        spec,
-        removal::TargetBinding::default(),
-    )? {
+    match described::Binder::you(you).is_kind(txn, candidate, kind)? {
         crate::query::Tri::Yes => Ok(true),
         crate::query::Tri::No => Ok(false),
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),

@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use super::*;
-use mtg_contracts::kir::PlayerExpr;
+use mtg_contracts::kir::{Place, PlayerExpr};
 
 /// One announced target and each viewer's handle for it as it was chosen.
 #[mtg_de::via_value]
@@ -291,24 +291,24 @@ impl<'a> Targeting<'a> {
     }
 }
 
-/// Which kinds of target a domain admits.
+/// Which sorts of target a group admits.
+#[derive(Default)]
 struct Admits {
     players: bool,
     objects: bool,
     stack: bool,
 }
 
-fn admits(domain: &TargetDomain) -> Admits {
-    let any = matches!(
-        domain,
-        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-    );
-    let stack = matches!(domain, TargetDomain::Stack { .. });
-    Admits {
-        players: any || domain.is_player(),
-        objects: !stack && !domain.is_player(),
-        stack: stack || matches!(domain, TargetDomain::StackOrBattlefield),
+fn admits(spec: &TargetSpec) -> Admits {
+    let mut admits = Admits::default();
+    for kind in &spec.things {
+        match kind.place {
+            Place::Players { .. } => admits.players = true,
+            Place::Battlefield | Place::Cards { .. } => admits.objects = true,
+            Place::Stack { .. } => admits.stack = true,
+        }
     }
+    admits
 }
 
 impl RulesTxn {
@@ -321,36 +321,21 @@ impl RulesTxn {
         target: &Candidate<Rules>,
         pick: Option<PlayerId>,
     ) -> Result<bool, String> {
-        let admits = admits(&spec.domain);
         match *target {
-            Candidate::Player { player } => Ok(admits.players
+            Candidate::Player { player } => Ok(self.player_target_named(by, spec, player)?
                 && self.is_live(player)
-                && (spec.domain != TargetDomain::OpponentPlayer || player != by.controller)
                 && self.player_targetable_by(player, by.controller)?),
-            Candidate::Object { object } => {
-                let Some(source) = by.characteristics.as_deref().filter(|_| admits.objects) else {
-                    return Ok(false);
-                };
-                self.object_target_legal_by(
-                    object,
-                    by.controller,
-                    source,
-                    by.source,
-                    spec,
-                    by.x,
-                    removal::TargetBinding {
-                        entry: by.entry,
-                        owner: by.owner,
-                        pick,
-                    },
-                )
-            }
-            Candidate::Stack { stack } => Ok(admits.stack
-                && by.itself != Some(stack)
+            Candidate::Object { object } => self.object_target_legal(by, spec, object, pick),
+            Candidate::Stack { stack } => Ok(by.itself != Some(stack)
                 && (self.state.rules.stack.iter())
                     .find(|entry| entry.id == stack)
                     .is_some_and(|entry| {
-                        self.stack_target_legal(entry, by.controller, &spec.domain)
+                        spec.things.iter().any(|kind| match &kind.place {
+                            Place::Stack { holds } => {
+                                self.stack_object_is(entry, by.controller, holds, &kind.is)
+                            }
+                            _ => false,
+                        })
                     })),
             _ => Ok(false),
         }
@@ -366,7 +351,7 @@ impl RulesTxn {
         pick: Option<PlayerId>,
         visit: &mut dyn FnMut(Candidate<Rules>) -> bool,
     ) -> Result<(), String> {
-        let admits = admits(&spec.domain);
+        let admits = admits(spec);
         let rules = &self.state.rules;
         let players = (admits.players.then(|| self.live_players()))
             .into_iter()
@@ -806,7 +791,8 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
             Some(players) => {
                 let mut ranked = vec![];
                 for player in txn.live_players() {
-                    if let Some(rank) = staples::per_player_rank(entry.controller, players, player)?
+                    if let Some(rank) =
+                        described::per_player_rank(entry.controller, players, player)?
                     {
                         ranked.push((rank, player));
                     }
@@ -929,7 +915,7 @@ fn valid_picks(
         return false;
     }
     let known = |spec: &TargetSpec, target: &AnnouncedTarget| {
-        let admits = admits(&spec.domain);
+        let admits = admits(spec);
         match target {
             AnnouncedTarget::Player { player } => admits.players && player.0 < 4,
             AnnouncedTarget::Object { object, handles } => {
@@ -977,7 +963,7 @@ fn valid_pick_players(players: &PlayerExpr, group: &[Pick], original: Option<Pla
             return false;
         };
         let ordered = original.is_none_or(|controller| {
-            let Ok(Some(rank)) = staples::per_player_rank(controller, players, player) else {
+            let Ok(Some(rank)) = described::per_player_rank(controller, players, player) else {
                 return false;
             };
             last.replace(rank).is_none_or(|previous| previous < rank)

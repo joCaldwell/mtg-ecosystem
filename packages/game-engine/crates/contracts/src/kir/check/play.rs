@@ -117,10 +117,7 @@ impl VerbDesc for Play {
                     && match what {
                         SetExpr::One {
                             object: Ref::Target { slot, .. },
-                        } => matches!(
-                            walk.domain(*slot)?,
-                            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-                        ),
+                        } => walk.target(*slot)?.is_own_graveyard(),
                         SetExpr::Matching {
                             zone: ZoneExpr::Graveyard { of },
                             filter,
@@ -146,16 +143,8 @@ impl VerbDesc for Play {
                     let eligible = match what {
                         SetExpr::One {
                             object: Ref::Target { slot, .. },
-                        } => walk.env.targets[*slot as usize]
-                            .filter
-                            .as_ref()
-                            .is_some_and(|filter| {
-                                spell_types(&filter.types)
-                                    || filter
-                                        .predicate
-                                        .as_ref()
-                                        .is_some_and(requires_instant_or_sorcery)
-                            }),
+                        } => (walk.target(*slot)?.graveyard())
+                            .is_some_and(|(_, is)| requires_instant_or_sorcery(is)),
                         SetExpr::Matching { filter, .. } => requires_instant_or_sorcery(filter),
                         _ => false,
                     };

@@ -302,7 +302,7 @@ fn exile_object(
                         cx.program,
                         cx.slots,
                         id,
-                        TargetDomain::AnyPlayer,
+                        vec![kir::TargetKind::player(PlayerExpr::EachPlayer)],
                     )?),
                 }
             }

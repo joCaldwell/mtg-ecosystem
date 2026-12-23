@@ -75,7 +75,9 @@ pub(crate) mod controller_library {
             program,
             &mut BTreeMap::new(),
             selection,
-            TargetDomain::OpponentPlayer,
+            vec![kir::TargetKind::player(PlayerExpr::opponents(
+                Context::Spell,
+            ))],
         )?;
         Ok(Some(Instruction::act(
             Verb::damage(

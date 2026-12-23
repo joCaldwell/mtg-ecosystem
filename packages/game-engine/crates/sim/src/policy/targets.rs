@@ -1,6 +1,6 @@
 //! CR 115.1, 601.2c, 603.3d: answers to a target question.
 use super::{CardKind, Strategy};
-use mtg_contracts::Quantity;
+use mtg_contracts::{Quantity, TargetRoute};
 use mtg_core::{
     Answer, Candidate, Decision, Game, JointRule, Observation, PermittedView, PlayerTargetEntity,
     Slot, Viewer, VisibleObject, greedy,
@@ -54,7 +54,7 @@ impl Strategy<'_> {
                 picks.push(vec![]);
                 continue;
             }
-            if matches!(spec.domain, mtg_contracts::TargetDomain::Stack { .. }) {
+            if spec.route() == Some(TargetRoute::Stack) {
                 let handles = allowed
                     .iter()
                     .map(|&i| match d.candidate(i)? {
@@ -70,7 +70,7 @@ impl Strategy<'_> {
                 picks.push(index.copied().into_iter().collect());
                 continue;
             }
-            if spec.domain == mtg_contracts::TargetDomain::StackOrBattlefield {
+            if spec.route() == Some(TargetRoute::StackOrBattlefield) {
                 let mut spells = Vec::new();
                 let mut permanents = Vec::new();
                 for &index in &allowed {
@@ -122,13 +122,9 @@ impl Strategy<'_> {
                         _ => Err("invalid target candidate".to_owned()),
                     })
                     .collect::<Result<_, _>>()?;
-                let chosen = match spec.domain {
-                    mtg_contracts::TargetDomain::AnyDamageTarget
-                    | mtg_contracts::TargetDomain::PlayerOrPlaneswalker => {
-                        self.damage_target(v, program, &entities)
-                    }
-                    mtg_contracts::TargetDomain::AnyPlayer
-                    | mtg_contracts::TargetDomain::OpponentPlayer => {
+                let chosen = match spec.route() {
+                    Some(TargetRoute::Entity) => self.damage_target(v, program, &entities),
+                    Some(TargetRoute::Player) => {
                         let players = entities
                             .iter()
                             .filter_map(|e| {

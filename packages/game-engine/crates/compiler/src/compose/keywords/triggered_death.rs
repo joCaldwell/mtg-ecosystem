@@ -106,18 +106,18 @@ pub(super) fn lower_death_trigger(
         }
         // CR 702.43a, 608.2h: measure the departed battlefield incarnation.
         "modular" => {
-            program.targets.push(
-                TargetSpec::new(0, "artifact-creature", TargetDomain::BattlefieldPermanent)
-                    .with_filter(
-                        PermanentFilter {
-                            predicate: Some(Pred(vec![Atom::Type {
-                                kind: CardKind::Artifact,
-                            }])),
-                            ..PermanentFilter::any()
-                        }
-                        .with_types([CardKind::Creature]),
-                    ),
-            );
+            program.targets.push(TargetSpec::new(
+                0,
+                "artifact-creature",
+                vec![kir::TargetKind::permanent(Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    Atom::Type {
+                        kind: CardKind::Artifact,
+                    },
+                ]))],
+            ));
             let count = Amount::CountersOn {
                 object: Ref::EventObject {
                     role: kir::EventObjectRole::Died,
@@ -143,22 +143,24 @@ pub(super) fn lower_death_trigger(
         // battlefield, you may return target Spirit card with mana value N
         // or less from your graveyard to your hand."
         "soulshift" => {
-            program.targets.push(
-                TargetSpec::new(0, "soulshift-card", TargetDomain::OwnGraveyardCard).with_filter(
-                    PermanentFilter {
-                        predicate: Some(Pred(vec![
-                            Atom::Subtype {
-                                subtype: "Spirit".into(),
-                            },
-                            Atom::ManaValue {
-                                cmp: kir::Cmp::AtMost,
-                                value: kir::Amount::fixed(i64::from(n)),
-                            },
-                        ])),
-                        ..PermanentFilter::any()
+            program.targets.push(TargetSpec::new(
+                0,
+                "soulshift-card",
+                vec![kir::TargetKind::card(
+                    kir::ZoneExpr::Graveyard {
+                        of: PlayerExpr::you(Context::Triggered),
                     },
-                ),
-            );
+                    Pred(vec![
+                        Atom::Subtype {
+                            subtype: "Spirit".into(),
+                        },
+                        Atom::ManaValue {
+                            cmp: kir::Cmp::AtMost,
+                            value: kir::Amount::fixed(i64::from(n)),
+                        },
+                    ]),
+                )],
+            ));
             program.instructions.push(kernel(
                 Node::Optional {
                     chooser: PlayerExpr::you(Context::Triggered),

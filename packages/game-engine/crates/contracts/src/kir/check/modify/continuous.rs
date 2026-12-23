@@ -8,7 +8,7 @@ use crate::kir::{
     GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, Stat, SubtypeFamily, SubtypesValue, Until,
     ValueKind, ZoneExpr,
 };
-use crate::{Capability, TargetDomain};
+use crate::{Capability, TargetRoute, kir::StackPlace};
 
 use super::grant_capabilities;
 
@@ -262,7 +262,7 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         if *controller != PlayerExpr::you(self.env.context)
             && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot, .. } }
-                if matches!(self.domain(*slot)?, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
+                if self.target(*slot)?.is_player())
             // CR 608.2c: the player an enclosing per-player step binds.
             && !matches!(controller, PlayerExpr::Is { who: Ref::BoundVar { id } }
                 if self.bound_player(*id))
@@ -337,13 +337,10 @@ impl Walk<'_, '_> {
         else {
             return Ok(false);
         };
-        Ok(match self.domain(*slot)? {
-            TargetDomain::Stack {
-                classes,
-                target_count: None,
-                ..
-            } => classes.as_slice() == [crate::StackTargetClass::Spell],
-            domain => *domain == TargetDomain::StackOrBattlefield,
+        let target = self.target(*slot)?;
+        Ok(match target.stack() {
+            Some((holds, _)) => *holds == StackPlace::SPELLS,
+            None => target.route() == Some(TargetRoute::StackOrBattlefield),
         })
     }
 
@@ -370,13 +367,7 @@ impl Walk<'_, '_> {
             } => self.audit_continuous_source(what).map(|()| Tiers::EXECUTES),
             SetExpr::One {
                 object: Ref::Target { slot, .. },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
+            } if self.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
             // CR 301.5f, 303.4m: the source's host.
             SetExpr::One {
                 object: Ref::AttachedTo,
@@ -437,13 +428,7 @@ impl Walk<'_, '_> {
             }
             SetExpr::One {
                 object: Ref::Target { slot, .. },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(())
-            }
+            } if self.permanent_target(*slot)? => Ok(()),
             // CR 608.2b: each announced permanent still legal as the effect
             // begins.
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),

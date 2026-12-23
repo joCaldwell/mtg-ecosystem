@@ -87,12 +87,7 @@ impl VerbDesc for Player {
                     // CR 114.3: only effects on players whose execution
                     // and targeting need no source characteristics or
                     // card identity can resolve from the command zone.
-                    if ability.program.targets.iter().any(|t| {
-                        !matches!(
-                            t.domain,
-                            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                        )
-                    }) {
+                    if ability.program.targets.iter().any(|t| !t.is_player()) {
                         return kind("emblem trigger needs card targeting source");
                     }
                     if ability.program.instructions.iter().any(

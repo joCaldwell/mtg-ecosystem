@@ -1,16 +1,13 @@
 use super::*;
 
-/// CR 601.2c, 608.2b: the permanent criteria of a target. `types` lists
-/// alternatives, whereas `ObjectFilter.types` requires every type.
-/// A printed conjunction keeps one type in the list and adds predicate
-/// atoms for the rest (CR 205.2b). Every other term becomes a
-/// predicate conjunct, rechecked with the rest at resolution (CR 608.2b).
+/// CR 601.2c, 608.2b: what a target permanent must be, every term of it
+/// rechecked at resolution.
 /// "Another" (CR 109.2, 201.5) excludes the targeting source; admission
 /// limits it to a permanent's ability with one target occurrence.
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
     reads: &TargetReads<'_>,
-) -> Result<(TargetDomain, PermanentFilter), Failure> {
+) -> Result<Pred, Failure> {
     let &TargetReads {
         controller,
         context,
@@ -69,8 +66,7 @@ pub(crate) fn lower_target_filter(
     }
     let mut atoms = vec![];
     let mut types = vec![];
-    // CR 205.2b: "artifact creature" requires both types. The alternative
-    // list keeps one of them (creature when printed) and the rest conjoin.
+    // CR 205.2b: "artifact creature" requires both types, creature first.
     let mut conjoined = vec![];
     if filter.types.is_some() {
         let printed = listed(&filter.types, "types")?;
@@ -101,24 +97,29 @@ pub(crate) fn lower_target_filter(
         Some(ast::ObjectFilterCls::Token) => true,
         Some(other) => return Err(operand("target_filter", format!("cls:{}", variant(other)))),
     };
-    let non_types = filter
-        .non_types
-        .iter()
-        .flatten()
-        .map(|kind| card_kind(kind, "target_filter"))
-        .collect::<Result<_, _>>()?;
-    let non_colors = filter.non_colors.iter().flatten().map(color).collect();
+    let mut is = vec![];
+    match types.as_slice() {
+        [] => {}
+        [kind] => is.push(Atom::Type { kind: *kind }),
+        _ => is.push(Atom::AnyType {
+            kinds: types.clone(),
+        }),
+    }
+    for kind in filter.non_types.iter().flatten() {
+        is.push(Atom::NotType {
+            kind: card_kind(kind, "target_filter")?,
+        });
+    }
+    is.extend((filter.non_colors.iter().flatten()).map(|c| Atom::NotColor { color: color(c) }));
     // CR 109.5, 601.2c, 608.2b: the invocation's controller supplies "you"
     // both when announcing a target and when rechecking it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    let (domain, opponent, bound) = match (&filter.control, &filter.controlled_by) {
-        (None, None) => (TargetDomain::BattlefieldPermanent, false, None),
+    let controller = match (&filter.control, &filter.controlled_by) {
+        (None, None) => None,
         (Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou), None) => {
-            (TargetDomain::BattlefieldPermanent, true, None)
+            Some(PlayerExpr::opponents(context))
         }
-        (Some(ast::ObjectFilterControl::You), None) => {
-            (TargetDomain::ControlledBattlefieldPermanent, false, None)
-        }
+        (Some(ast::ObjectFilterControl::You), None) => Some(PlayerExpr::you(context)),
         // CR 603.3d, 608.2b: a player the trigger's event bound is frozen
         // with the binding, so announcement and the resolution recheck
         // read the same player. Other bound players stay refused.
@@ -143,10 +144,7 @@ pub(crate) fn lower_target_filter(
             if !player.is_event_player() && !pick {
                 return Err(operand("target_filter", format!("controller:{kind}")));
             }
-            let bound = Atom::ControlledBy {
-                player: player.clone(),
-            };
-            (TargetDomain::BattlefieldPermanent, false, Some(bound))
+            Some(player.clone())
         }
         (Some(other), _) => {
             return Err(operand(
@@ -155,12 +153,8 @@ pub(crate) fn lower_target_filter(
             ));
         }
     };
-    let mut tapped = false;
     for status in listed(&filter.status, "status")? {
-        match status_atom(status)? {
-            Atom::Tapped => tapped = true,
-            atom => atoms.push(atom),
-        }
+        atoms.push(status_atom(status)?);
     }
     if let Some(defenders) = &filter.attacking {
         atoms.push(Atom::Attacking {
@@ -168,9 +162,9 @@ pub(crate) fn lower_target_filter(
         });
     }
     let mut properties = target_properties(filter, announced, &reads.measured)?;
-    // Stat bounds keep their place at the front of the predicate.
-    properties.append(&mut atoms);
-    let mut atoms = properties;
+    is.append(&mut properties);
+    is.append(&mut atoms);
+    let mut atoms = is;
     target_characteristic_atoms(filter, &mut atoms)?;
     atoms.extend(name_atoms(filter, "target_filter")?);
     lower_color_cardinality(filter, &mut atoms)?;
@@ -207,7 +201,7 @@ pub(crate) fn lower_target_filter(
             player: PlayerExpr::EachPlayer,
         });
     }
-    atoms.extend(bound);
+    atoms.extend(controller.map(|player| Atom::ControlledBy { player }));
     let other = match filter.other_than.as_deref() {
         None => excluded_object(filter)?,
         Some(_) if excludes_this(filter) => Some(kir::Ref::Source),
@@ -231,18 +225,7 @@ pub(crate) fn lower_target_filter(
     {
         return Err(operand("target_filter", "untyped"));
     }
-    Ok((
-        domain,
-        PermanentFilter {
-            power: None,
-            predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
-            types,
-            non_types,
-            non_colors,
-            opponent,
-            tapped,
-        },
-    ))
+    Ok(Pred(atoms))
 }
 
 /// CR 205.2b, 608.2b: the `allOf` groups of a target filter. One group of
@@ -629,7 +612,6 @@ fn target_characteristic_atoms(
                 other => other,
             };
             let keyword = spelled::<KeywordAbility>(name)
-                .filter(|keyword| kir::target_filter_keyword(*keyword))
                 .ok_or_else(|| operand("target_filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
                 Atom::Keyword { keyword }

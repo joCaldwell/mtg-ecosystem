@@ -1,36 +1,44 @@
 use super::*;
+use mtg_contracts::kir::{StackPlace, TargetKind, ZoneExpr};
 use std::borrow::Cow;
 
+/// Announces the target `id` names as one of `things`, or finds it again.
 pub(crate) fn bind_target(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     id: &str,
-    domain: TargetDomain,
+    things: Vec<TargetKind>,
 ) -> Result<u32, Failure> {
-    if program.targets.iter().any(|target| {
-        target.selection_id != id
-            && (domain == TargetDomain::StackOrBattlefield
-                || target.domain == TargetDomain::StackOrBattlefield)
-    }) {
-        return Err(operand("target", "cross_zone:multiple_slots"));
-    }
-    // CR 115.3, 700.2c: only repeated reads of the same occurrence
-    // must agree. Executes checks the complete selected program's routes.
+    bind_target_group(program, slots, id, things, &TargetNumber::default())
+}
+
+fn bind_target_group(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    id: &str,
+    things: Vec<TargetKind>,
+    number: &TargetNumber,
+) -> Result<u32, Failure> {
     if id.is_empty() {
         return Err(unsupported("targets", "empty target selection"));
     }
+    // CR 115.3, 700.2c: only repeated reads of the same occurrence
+    // must agree. Executes checks the complete selected program's routes.
     if let Some(slot) = slots.get(id) {
-        if program.targets[*slot as usize].domain != domain {
-            return Err(unsupported(
-                "targets",
-                "conflicting target occurrence domain",
-            ));
+        let target = &program.targets[*slot as usize];
+        if target.things != things {
+            return Err(operand("target_filter", "conflicting"));
+        }
+        if target.number != *number && target.number.each.is_none() {
+            return Err(operand("target", "up_to:conflicting_occurrence"));
         }
         return Ok(*slot);
     }
     let slot = u32::try_from(program.targets.len())
         .map_err(|_| invalid("targets", "structural slot limit"))?;
-    program.targets.push(TargetSpec::new(slot, id, domain));
+    let mut target = TargetSpec::new(slot, id, things);
+    target.number = number.clone();
+    program.targets.push(target);
     slots.insert(id.into(), slot);
     Ok(slot)
 }
@@ -262,70 +270,36 @@ pub(crate) fn bind_printed_target(
     reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
     let (printed, selection) = target_occurrence(what)?;
-    let grouped = target_together(what, reads.announced)?.is_some();
+    let together = target_together(what, reads.announced)?;
     if let TargetRequirement::SpellOrPermanent = requirement
-        && !grouped
-        && let Some((domain, filter)) = spell_or_permanent_target(printed, reads)?
+        && together.is_none()
+        && let Some(things) = spell_or_permanent_target(printed, reads)?
     {
-        if !reads.number.is_one() {
-            return Err(operand("target", "cross_zone:optional"));
-        }
-        let slot = bind_target(program, slots, selection, domain)?;
-        let target = &mut program.targets[slot as usize];
-        if target.filter.is_some() && target.filter != filter {
-            return Err(operand("target_filter", "conflicting"));
-        }
-        target.filter = filter;
-        return Ok(slot);
+        return bind_target_group(program, slots, selection, things, &reads.number);
     }
+    let damage = requirement == TargetRequirement::DamageRecipient;
     // CR 120.1a, 120.3h: a battle is a damage recipient of its own kind.
     // Battle cards are not admitted, so a printed battle alternative is
     // rejected here rather than dropped from the recipient filter.
-    if requirement == TargetRequirement::DamageRecipient && names_battle(printed) {
+    if damage && names_battle(printed) {
         return Err(operand("damage_recipient", "battle"));
     }
-    // CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
-    if requirement == TargetRequirement::DamageRecipient
-        && reads.number.is_one()
-        && printed.or_player == Some(true)
-        && present_fields(printed) == ["types", "or_player"]
-        && matches!(printed.types.as_deref(), Some([kind]) if kind == "planeswalker")
-    {
-        return bind_target(
-            program,
-            slots,
-            selection,
-            TargetDomain::PlayerOrPlaneswalker,
-        );
+    let (mut printed, distinct_from) = other_target_filter(what, slots, printed)?;
+    // CR 115.1, 120.3: "target player or planeswalker" may name either.
+    let player = damage && printed.or_player == Some(true);
+    if player {
+        printed.to_mut().or_player = None;
     }
-    // CR 120.3c,e: keep the full printed filter for a damage target that
-    // admits planeswalkers. The creature path also reads distinct occurrences.
-    let (domain, filter, distinct_from) = if requirement == TargetRequirement::DamageRecipient
-        && let Ok((domain, filter)) = lower_target_filter(printed, reads)
-        && filter.types.contains(&CardKind::Planeswalker)
-        && filter
-            .types
-            .iter()
-            .all(|kind| matches!(kind, CardKind::Creature | CardKind::Planeswalker))
+    let kind = TargetKind::permanent(lower_target_filter(&printed, reads)?);
+    if !(kind.is.only_creatures() || damage && kind.damageable())
+        && let Some(detail) = requirement.noncreature_rejection()
     {
-        (domain, filter, None)
-    } else {
-        let (printed, distinct_from) = other_target_filter(what, slots, printed)?;
-        let (domain, filter) = lower_target_filter(&printed, reads)?;
-        if !filter.requires_creature()
-            && let Some(detail) = requirement.noncreature_rejection()
-        {
-            return Err(operand("target", detail));
-        }
-        (domain, filter, distinct_from)
-    };
-    let slot = bind_object_target(program, slots, selection, domain, &reads.number)?;
-    let target = &mut program.targets[slot as usize];
-    if target.filter.as_ref().is_some_and(|old| *old != filter) {
-        return Err(operand("target_filter", "conflicting"));
+        return Err(operand("target", detail));
     }
-    target.filter = Some(filter);
-    target.together = target_together(what, reads.announced)?;
+    let mut things = vec![kind];
+    things.extend(player.then(|| TargetKind::player(PlayerExpr::EachPlayer)));
+    let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
+    program.targets[slot as usize].together = together;
     distinguish(program, slot, distinct_from);
     Ok(slot)
 }
@@ -348,34 +322,27 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
 fn spell_or_permanent_target(
     printed: &ast::ObjectFilter,
     reads: &TargetReads<'_>,
-) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
+) -> Result<Option<Vec<TargetKind>>, Failure> {
     use ast::ObjectFilterCls::Spell;
 
     if printed.cls == Some(Spell) && printed.single_target.is_none() {
-        let atoms = lower_stack_spell_filter(printed, &PlayerExpr::you(reads.context))?.0;
-        return Ok(Some((
-            TargetDomain::Stack {
-                classes: vec![StackTargetClass::Spell],
-                predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
-                target_count: None,
-            },
-            None,
-        )));
+        let is = lower_stack_spell_filter(printed, &PlayerExpr::you(reads.context))?;
+        return Ok(Some(vec![TargetKind::stack(StackPlace::SPELLS, is)]));
     }
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);
     };
-    let (domain, filter) = lower_target_filter(
+    let is = lower_target_filter(
         permanent,
         &TargetReads {
             controller: reads.controller,
             ..TargetReads::new(reads.context, false)
         },
     )?;
-    if domain != TargetDomain::BattlefieldPermanent {
-        return Err(operand("target_filter", "cross_zone:permanent_controller"));
-    }
-    Ok(Some((TargetDomain::StackOrBattlefield, Some(filter))))
+    Ok(Some(vec![
+        TargetKind::stack(StackPlace::SPELLS, Pred::default()),
+        TargetKind::permanent(is),
+    ]))
 }
 
 fn cross_zone_qualifier() -> Failure {
@@ -487,26 +454,8 @@ pub(crate) fn bind_any_target(
         return Err(operand("target", "any_target:other"));
     }
     let selection = target.selection_id.as_deref().unwrap_or("");
-    let slot = bind_target(program, slots, selection, TargetDomain::AnyDamageTarget)?;
+    let slot = bind_target(program, slots, selection, TargetKind::any_target())?;
     distinguish(program, slot, prior);
-    Ok(slot)
-}
-
-fn bind_object_target(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    selection: &str,
-    domain: TargetDomain,
-    number: &TargetNumber,
-) -> Result<u32, Failure> {
-    let existing = slots.contains_key(selection);
-    let slot = bind_target(program, slots, selection, domain)?;
-    let target = &mut program.targets[slot as usize];
-    if !existing {
-        target.number = number.clone();
-    } else if target.number != *number && target.number.each.is_none() {
-        return Err(operand("target", "up_to:conflicting_occurrence"));
-    }
     Ok(slot)
 }
 
@@ -616,18 +565,17 @@ pub(crate) fn bind_graveyard_target(
     if printed.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(invalid_filter());
     }
-    let foreign = match zone.owner.as_deref() {
-        Some(Owner::Your) => None,
-        Some(Owner::Any | Owner::AnySingle) if !own_only => Some(TargetDomain::GraveyardCard {
-            opponents_only: false,
-        }),
-        Some(Owner::AnOpponent) if !own_only => Some(TargetDomain::GraveyardCard {
-            opponents_only: true,
-        }),
-        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) if !own_only => {
-            Some(TargetDomain::GraveyardCard {
-                opponents_only: false,
-            })
+    let from = match zone.owner.as_deref() {
+        Some(Owner::Your) => ZoneExpr::Graveyard {
+            of: PlayerExpr::you(reads.context),
+        },
+        Some(Owner::AnOpponent) if !own_only => ZoneExpr::Graveyard {
+            of: PlayerExpr::opponents(reads.context),
+        },
+        Some(Owner::Any | Owner::AnySingle | Owner::ThatPlayer | Owner::PlayerRef(_))
+            if !own_only =>
+        {
+            ZoneExpr::Graveyards
         }
         _ => return Err(invalid_filter()),
     };
@@ -680,6 +628,18 @@ pub(crate) fn bind_graveyard_target(
         }
     }
     let mut predicate = lower_linked_card_filter(&printed)?;
+    // "Instant or sorcery card": one term for the types.
+    if let [Atom::AnyOf { alternatives }] = predicate.0.as_slice() {
+        let kinds = (alternatives.iter())
+            .map(|one| match one.0.as_slice() {
+                [Atom::Type { kind }] => Some(*kind),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(kinds) = kinds {
+            predicate = Pred(vec![Atom::AnyType { kinds }]);
+        }
+    }
     predicate
         .0
         .extend(excluded.map(|object| Atom::IsNot { object }));
@@ -693,49 +653,10 @@ pub(crate) fn bind_graveyard_target(
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());
     }
-    let owned = named.is_some();
     predicate.0.extend(named);
-    let domain = if let Some(domain) = foreign {
-        domain
-    } else if predicate.0.contains(&Atom::Type {
-        kind: CardKind::Creature,
-    }) {
-        TargetDomain::OwnGraveyardCreatureCard
-    } else {
-        TargetDomain::OwnGraveyardCard
-    };
-    // Preserve the existing wire shape for unqualified cards and type-only
-    // alternatives. Everything else keeps its exact conjunction.
-    let simple = if permanent.is_none()
-        && !owned
-        && present_fields(filter)
-            .iter()
-            .all(|field| matches!(*field, "cls" | "zone" | "types" | "all_of"))
-    {
-        match (filter.types.as_deref(), filter.all_of.as_deref()) {
-            (None, None) => Some(vec![]),
-            (Some([kind]), None) => Some(vec![card_kind(kind, "target_filter")?]),
-            (None, Some(group)) => type_alternatives(group, "target_filter").ok(),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let criteria = match simple {
-        Some(kinds) if kinds.is_empty() || domain == TargetDomain::OwnGraveyardCreatureCard => None,
-        Some(kinds) => Some(PermanentFilter::any().with_types(kinds)),
-        None => Some(PermanentFilter {
-            predicate: Some(predicate),
-            ..PermanentFilter::any()
-        }),
-    };
-    let already_bound = slots.contains_key(selection);
-    let slot = bind_object_target(program, slots, selection, domain, &reads.number)?;
+    let things = vec![TargetKind::card(from, predicate)];
+    let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
     let target = &mut program.targets[slot as usize];
-    if already_bound && target.filter != criteria {
-        return Err(operand("target_filter", "conflicting"));
-    }
-    target.filter = criteria;
     target.together = target_together(what, reads.announced)?;
     distinguish(program, slot, distinct_from);
     Ok(slot)

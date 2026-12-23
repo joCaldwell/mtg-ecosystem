@@ -507,9 +507,9 @@ pub(super) fn verify(
                         && *occurrence.r#ref == *reference.r#ref =>
                 {
                     let selection = paths.selection_id(&occurrence.path)?;
-                    targets.iter().find(|t| {
-                        t.selection_id == selection && (!player_owner || t.domain.is_player())
-                    })
+                    targets
+                        .iter()
+                        .find(|t| t.selection_id == selection && (!player_owner || t.is_player()))
                 }
                 _ => None,
             })

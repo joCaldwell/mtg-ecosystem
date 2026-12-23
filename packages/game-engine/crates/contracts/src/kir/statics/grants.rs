@@ -79,14 +79,14 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
             .any(|term| matches!(term, crate::CostTerm::Loyalty { .. }))
         && !conditions.into_iter().any(reads_linked)
         && !a.programs().any(|program| {
-            program.targets.iter().any(|target| {
-                (target.filter.iter())
-                    .filter_map(|filter| filter.predicate.as_ref())
-                    .any(Pred::reads_source_type)
-            }) || program
-                .instructions
+            program
+                .targets
                 .iter()
-                .any(|crate::Instruction::Kernel { node, .. }| super::super::uses_links(node))
+                .any(|target| (target.things.iter()).any(|kind| kind.is.reads_source_type()))
+                || program
+                    .instructions
+                    .iter()
+                    .any(|crate::Instruction::Kernel { node, .. }| super::super::uses_links(node))
         })
 }
 

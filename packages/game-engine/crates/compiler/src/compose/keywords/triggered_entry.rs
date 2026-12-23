@@ -185,7 +185,7 @@ pub(in crate::compose) fn partner_with(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.targets = vec![TargetSpec {
         selection_id: "partner-with-player".into(),
-        ..target(TargetDomain::AnyPlayer, None)
+        ..TargetSpec::enchant(kir::TargetKind::player(PlayerExpr::EachPlayer))
     }];
     program.instructions = vec![kernel(
         Node::Optional {

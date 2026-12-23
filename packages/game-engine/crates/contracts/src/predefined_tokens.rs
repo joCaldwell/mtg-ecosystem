@@ -627,19 +627,11 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             TokenRecipe::of(Artifact, &["Mutagen"]).with(activated(
                 [generic(1), CostTerm::TapSource, sacrifice()],
                 SpellTiming::MainPhase,
-                vec![
-                    TargetSpec::new(0, "line:0:0", TargetDomain::BattlefieldPermanent).with_filter(
-                        PermanentFilter {
-                            types: vec![CardKind::Creature],
-                            non_types: vec![],
-                            non_colors: vec![],
-                            opponent: false,
-                            tapped: false,
-                            power: None,
-                            predicate: None,
-                        },
-                    ),
-                ],
+                vec![TargetSpec::new(
+                    0,
+                    "line:0:0",
+                    vec![kir::TargetKind::permanent(kir::Pred::creatures())],
+                )],
                 [Verb::PutCounters {
                     parts: vec![kir::CounterPart {
                         on: kir::SetExpr::One {

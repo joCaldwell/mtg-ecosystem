@@ -1,8 +1,6 @@
 use super::costs::{cost_conditions, spell_costs, ungated};
-use super::targets::{
-    domain, reject_unannounced_search_x, validate_division, validate_program_targets,
-};
-use super::{ACTIVATED, SPELL, TRIGGERED, cell, name};
+use super::targets::{reject_unannounced_search_x, validate_division, validate_program_targets};
+use super::{cell, name};
 use crate::*;
 
 /// One ordinary instruction program of any context.
@@ -103,17 +101,15 @@ pub(super) fn validate_program(
     {
         return cell("program", "undeclared_cost_condition");
     }
-    let bit = match context {
-        Context::Spell => SPELL,
-        Context::Activated => ACTIVATED,
-        Context::Triggered => TRIGGERED,
-    };
-    if let Some(t) = p.targets.iter().find(|t| {
-        domain(&t.domain).is_none_or(|(_, contexts)| contexts & bit == 0)
-            || t.chooser != Chooser::Controller
-            || t.stage != EvaluationStage::Announcement
-    }) {
-        return cell("target", format!("{}:{}", name(&t.domain), name(&context)));
+    if let Some(t) = p
+        .targets
+        .iter()
+        .find(|t| t.chooser != Chooser::Controller || t.stage != EvaluationStage::Announcement)
+    {
+        return cell(
+            "target",
+            format!("{}:announcement:{}", t.slot, name(&context)),
+        );
     }
     // CR 107.3a, 107.3m: a trigger reading an earlier cast's X has
     // no announcement of its own for these comparisons.

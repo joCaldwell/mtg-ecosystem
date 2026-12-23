@@ -183,7 +183,6 @@ pub enum ProposedEvent {
     CounterStackObject {
         target: StackId,
         countering: StackId,
-        domain: TargetDomain,
     },
     Sacrifice {
         object: ObjectId,

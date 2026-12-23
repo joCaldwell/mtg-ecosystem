@@ -102,7 +102,6 @@ pub trait GameTestkit {
         object: impl std::borrow::Borrow<ObjectId>,
     ) -> Result<&Definition, String>;
     fn cost_lock_charge(&self) -> usize;
-    fn creature_or_planeswalker(&self, id: ObjectId) -> bool;
     fn creatures(&self, player: PlayerId, attacking: bool) -> Vec<ObjectId>;
     fn current(&self, id: ObjectId) -> Result<&Object, String>;
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility>;
@@ -145,12 +144,6 @@ pub trait GameTestkit {
     ) -> Result<(), String>;
     fn finish_committed_player_losses(&mut self, batch: &CommittedBatch) -> Result<bool, String>;
     fn trigger_payload_charge(&self) -> usize;
-    fn graveyard_target_legal(
-        &self,
-        object: &Object,
-        player: PlayerId,
-        domain: TargetDomain,
-    ) -> bool;
     fn stored_handle_for(
         &self,
         viewer: PlayerId,
@@ -179,12 +172,6 @@ pub trait GameTestkit {
     fn main_phase_action(&self, player: PlayerId) -> bool;
     fn mana_ability_used(&self, source: ObjectId) -> bool;
     fn mana_continuation_charge(&self) -> usize;
-    fn matches_permanent_filter(
-        &self,
-        object: ObjectId,
-        controller: PlayerId,
-        f: &PermanentFilter,
-    ) -> bool;
 
     fn mixed_mana_choices(
         &self,
@@ -208,19 +195,12 @@ pub trait GameTestkit {
         player: PlayerId,
         cost: &ManaCost,
     ) -> Result<BTreeMap<Color, Quantity>, payments::PaymentError>;
-    fn permanent_target_legal(
-        &self,
-        object: ObjectId,
-        controller: PlayerId,
-        spec: &TargetSpec,
-    ) -> bool;
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String>;
     fn player_entity(
         &self,
         viewer: PlayerId,
         target: TargetEntity,
     ) -> Result<PlayerTargetEntity, String>;
-    fn player_graveyard_card(&self, object: &Object, player: PlayerId) -> bool;
     fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String>;
     fn prepare_combat_damage(&mut self, damage: Vec<DamageOccurrence>) -> Result<(), String>;
     fn program(&self) -> Result<&SpellProgram, String>;
@@ -612,9 +592,6 @@ impl GameTestkit for Game {
     fn cost_lock_charge(&self) -> usize {
         RulesTxn::cost_lock_charge(self)
     }
-    fn creature_or_planeswalker(&self, id: ObjectId) -> bool {
-        RulesTxn::creature_or_planeswalker(self, id).unwrap()
-    }
     fn creatures(&self, player: PlayerId, attacking: bool) -> Vec<ObjectId> {
         RulesTxn::creatures(self, player, attacking).unwrap()
     }
@@ -706,14 +683,6 @@ impl GameTestkit for Game {
     fn trigger_payload_charge(&self) -> usize {
         RulesTxn::trigger_payload_charge(self)
     }
-    fn graveyard_target_legal(
-        &self,
-        object: &Object,
-        player: PlayerId,
-        domain: TargetDomain,
-    ) -> bool {
-        RulesTxn::graveyard_target_legal(self, object, player, &domain)
-    }
     fn stored_handle_for(
         &self,
         viewer: PlayerId,
@@ -777,17 +746,6 @@ impl GameTestkit for Game {
     fn mana_continuation_charge(&self) -> usize {
         RulesTxn::mana_continuation_charge(self).expect("valid fixture continuation")
     }
-    fn matches_permanent_filter(
-        &self,
-        object: ObjectId,
-        controller: PlayerId,
-        f: &PermanentFilter,
-    ) -> bool {
-        self.current(object).is_ok_and(|current| {
-            crate::query::matches_permanent_filter(&self.object_facts(current), controller, f)
-                .is_yes()
-        })
-    }
 
     fn mixed_mana_choices(
         &self,
@@ -829,22 +787,6 @@ impl GameTestkit for Game {
     ) -> Result<BTreeMap<Color, Quantity>, payments::PaymentError> {
         RulesTxn::payment_pool(self, player, cost)
     }
-    fn permanent_target_legal(
-        &self,
-        object: ObjectId,
-        controller: PlayerId,
-        spec: &TargetSpec,
-    ) -> bool {
-        RulesTxn::permanent_target_legal(
-            self,
-            object,
-            controller,
-            None,
-            spec,
-            crate::engine::removal::TargetBinding::default(),
-        )
-        .unwrap()
-    }
     fn phase_out_permanents(&mut self, objects: &[ObjectId]) -> Result<CommittedBatch, String> {
         RulesTxn::phase_out_permanents(self, objects)
     }
@@ -854,9 +796,6 @@ impl GameTestkit for Game {
         target: TargetEntity,
     ) -> Result<PlayerTargetEntity, String> {
         RulesTxn::player_entity(self, viewer, target)
-    }
-    fn player_graveyard_card(&self, object: &Object, player: PlayerId) -> bool {
-        RulesTxn::player_graveyard_card(self, object, player)
     }
     fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String> {
         RulesTxn::preflight_trigger_emission(self, additional)

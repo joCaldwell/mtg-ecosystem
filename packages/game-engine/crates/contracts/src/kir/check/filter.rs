@@ -151,10 +151,8 @@ fn set_controller(
             Controllers::Resolving(walk) => {
                 walk.you_or_chosen_opponent(player)
                     || walk.supplies_event_player(player)
-                    || matches!(
-                        walk.player_target(player),
-                        Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
-                    )
+                    || (walk.player_target(player))
+                        .is_ok_and(|target| target.is_some_and(TargetSpec::is_player))
             }
             Controllers::Evaluated => Walk::evaluated_singleton(player),
         };
@@ -408,9 +406,9 @@ impl Walk<'_, '_> {
                 }
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
-                Atom::Counters { .. } if *zone == ZoneExpr::Exile => {
-                    battlefield_target_atom(atom, true, None)?
-                }
+                Atom::Counters { counter, value, .. }
+                    if matches!(zone, ZoneExpr::Exile | ZoneExpr::Battlefield)
+                        && counter_test_valid(counter.as_ref(), value) => {}
                 Atom::Designated { .. }
                 | Atom::Tapped
                 | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
@@ -462,9 +460,8 @@ impl Walk<'_, '_> {
                             who: Ref::BoundVar { id },
                         },
                 } if bound_player(bound, *id) => {}
-                Atom::Counters { .. } | Atom::Modified => {
-                    battlefield_target_atom(atom, true, None)?
-                }
+                Atom::Modified => {}
+                Atom::Counters { .. } => return unaudited("set counter comparison"),
                 Atom::History { .. }
                     if *zone == ZoneExpr::Battlefield
                         && candidate_move(atom, CandidateRoute::Entry) =>

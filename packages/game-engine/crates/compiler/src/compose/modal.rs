@@ -353,9 +353,9 @@ fn declaration(
     // selection's slots follow its modes.
     if declared.distinct_players
         && (declared.repeat
-            || modes.iter().any(
-                |mode| !matches!(mode.targets.as_slice(), [target] if target.domain.is_player()),
-            ))
+            || modes
+                .iter()
+                .any(|mode| !matches!(mode.targets.as_slice(), [target] if target.is_player())))
     {
         return Err(unsupported_modal("distinct_players_mode_target"));
     }

@@ -106,7 +106,7 @@ impl VerbDesc for MoveZone {
         if matches!(verb, Verb::Move {
             what: SetExpr::One { object: Ref::Target { slot, .. } },
             to: Destination::OwnerHand,
-        } if walk.domain(*slot)? == &TargetDomain::StackOrBattlefield)
+        } if walk.target(*slot)?.route() == Some(TargetRoute::StackOrBattlefield))
         {
             return unaudited("cross-zone target in nested control");
         }

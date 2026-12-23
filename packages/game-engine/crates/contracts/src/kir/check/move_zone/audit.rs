@@ -5,7 +5,7 @@ use crate::kir::{
     Atom, Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry, Past,
     PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
-use crate::{FunctioningZone, TargetDomain};
+use crate::{FunctioningZone, TargetSpec};
 
 impl Walk<'_, '_> {
     pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
@@ -244,12 +244,9 @@ impl Walk<'_, '_> {
                 Ok(Tiers::EXECUTES)
             }
             (SetExpr::Targets { slots }, Destination::OwnerLibraryShuffled)
-                if slots.iter().all(|slot| {
-                    matches!(
-                        self.domain(*slot),
-                        Ok(TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard)
-                    )
-                }) =>
+                if slots
+                    .iter()
+                    .all(|slot| self.target(*slot).is_ok_and(TargetSpec::is_own_graveyard)) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -262,8 +259,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryShuffled,
             ) if filter.is_empty()
-                && (*of == PlayerExpr::you(self.env.context)
-                    || self.player_target(of)? == Some(&TargetDomain::AnyPlayer)) =>
+                && (*of == PlayerExpr::you(self.env.context) || self.any_player_target(of)?) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -311,12 +307,7 @@ impl Walk<'_, '_> {
             // event, from the battlefield or from graveyards.
             (SetExpr::Targets { slots }, Destination::Exile { .. } | Destination::OwnerHand) => {
                 let graveyard = |slot: &u32| {
-                    matches!(
-                        self.domain(*slot),
-                        Ok(TargetDomain::OwnGraveyardCard
-                            | TargetDomain::OwnGraveyardCreatureCard
-                            | TargetDomain::GraveyardCard { .. })
-                    )
+                    (self.target(*slot)).is_ok_and(|target| target.graveyard().is_some())
                 };
                 if !slots.iter().all(graveyard) {
                     self.battlefield_target_set(slots)?;
@@ -380,10 +371,7 @@ impl Walk<'_, '_> {
             (SetExpr::Targets { slots }, Destination::Battlefield { controller, .. })
                 if *controller == PlayerExpr::you(self.env.context)
                     && slots.iter().all(|slot| {
-                        matches!(
-                            self.domain(*slot),
-                            Ok(TargetDomain::OwnGraveyardCreatureCard)
-                        )
+                        (self.target(*slot)).is_ok_and(|target| target.graveyard().is_some())
                     }) =>
             {
                 Ok(Tiers::EXECUTES)

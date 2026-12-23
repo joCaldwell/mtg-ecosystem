@@ -320,12 +320,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(Instruction::move_target(slot, entry, cx.source_block));
         }
         let slot = graveyard_target(cx, what, false)?;
-        if controller.is_none()
-            && matches!(
-                cx.program.targets[slot as usize].domain,
-                TargetDomain::GraveyardCard { .. }
-            )
-        {
+        if controller.is_none() && !cx.program.targets[slot as usize].is_own_graveyard() {
             return Err(step("move-zone", "battlefield_entry_controller"));
         }
         return Ok(Instruction::move_target(

@@ -701,6 +701,12 @@ impl Pred {
         self.creature_filter(false)
     }
 
+    /// CR 301.7: everything the filter admits is a Vehicle.
+    pub fn only_vehicles(&self) -> bool {
+        (self.0.iter())
+            .any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Vehicle"))
+    }
+
     /// CR 109.2, 308.2: a modifier may name a creature type alone
     /// ("other Goblins") in each alternative of its scope.
     pub(super) fn creature_filter(&self, allow_subtypes: bool) -> bool {

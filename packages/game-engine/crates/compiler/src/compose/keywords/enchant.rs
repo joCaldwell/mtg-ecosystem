@@ -13,18 +13,20 @@ pub(in crate::compose) fn enchant(
             && text == "Enchant player"
             && parameters(keyword) == ["enchantPlayer"]
         {
-            return Ok(target(TargetDomain::AnyPlayer, None));
+            return Ok(TargetSpec::enchant(kir::TargetKind::player(
+                kir::PlayerExpr::EachPlayer,
+            )));
         }
         return Err(unsupported(
             "keyword",
             "keyword:enchant:player-qualification",
         ));
     }
-    let (domain, filter) = enchant_restriction(keyword)?;
-    if enchant_phrase(&domain, &filter).as_deref() != Some(text) {
+    let filter = enchant_restriction(keyword)?;
+    if enchant_phrase(&filter).as_deref() != Some(text) {
         return Err(unsupported("keyword", "keyword:enchant:printed"));
     }
-    let spec = target(domain, Some(filter));
+    let spec = TargetSpec::enchant(kir::TargetKind::permanent(filter));
     if !spec.is_enchant_restriction() {
         return Err(unsupported("keyword", "keyword:enchant:filter"));
     }
@@ -52,9 +54,7 @@ const ENCHANT_TERMS: [&str; 12] = [
 
 /// The lowered restriction of a printed "Enchant [quality]" (CR 702.5a):
 /// the permanent target criteria of [`crate::operands::lower_target_filter`].
-pub(super) fn enchant_restriction(
-    keyword: &ast::KeywordInstance,
-) -> Result<(TargetDomain, PermanentFilter), Failure> {
+pub(super) fn enchant_restriction(keyword: &ast::KeywordInstance) -> Result<kir::Pred, Failure> {
     let reject = |what: &str| unsupported("keyword", format!("keyword:enchant:{what}"));
     let f = keyword.filter.as_deref().ok_or_else(|| reject("filter"))?;
     if parameters(keyword) != ["filter"] {
@@ -78,27 +78,15 @@ pub(super) fn enchant_restriction(
 /// The printed keyword form of a permanent enchant restriction, as the
 /// keyword proof spells it; `None` when it has none.
 pub(in crate::compose) fn enchant_form(keyword: &ast::KeywordInstance) -> Option<String> {
-    let (domain, filter) = enchant_restriction(keyword).ok()?;
-    let phrase = enchant_phrase(&domain, &filter)?;
+    let filter = enchant_restriction(keyword).ok()?;
+    let phrase = enchant_phrase(&filter)?;
     Some(format!("e{}", phrase.strip_prefix('E')?))
 }
 
 /// CR 702.5a: the one printed form of a lowered enchant restriction,
 /// "Enchant [supertype] [color] [non-quality] [type] [nouns] [controller]";
 /// `None` for criteria this rendering doesn't spell.
-fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<String> {
-    let PermanentFilter {
-        types,
-        non_types,
-        non_colors,
-        opponent,
-        tapped: false,
-        power: None,
-        predicate,
-    } = filter
-    else {
-        return None;
-    };
+fn enchant_phrase(filter: &kir::Pred) -> Option<String> {
     let kind = |kind: &CardKind| -> Option<String> {
         Some(
             match kind {
@@ -143,9 +131,10 @@ fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<Str
         _ => None,
     };
     let (mut supertypes, mut colors, mut qualities, mut kinds) = (vec![], vec![], vec![], vec![]);
-    let mut nouns: Vec<String> = types.iter().map(kind).collect::<Option<_>>()?;
+    let mut nouns: Vec<String> = vec![];
     let mut subtypes = vec![];
-    for atom in predicate.iter().flat_map(|p| &p.0) {
+    let mut controller = "";
+    for atom in &filter.0 {
         match atom {
             kir::Atom::Legendary => supertypes.push("legendary".to_owned()),
             kir::Atom::NotLegendary => supertypes.push("nonlegendary".to_owned()),
@@ -153,8 +142,18 @@ fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<Str
             kir::Atom::NotBasic => supertypes.push("nonbasic".to_owned()),
             kir::Atom::Color { color: c } => colors.push(color(c)?),
             kir::Atom::NotSubtype { subtype } => qualities.push(format!("non-{subtype}")),
+            kir::Atom::NotType { kind: k } => qualities.push(format!("non{}", kind(k)?)),
+            kir::Atom::NotColor { color: c } => qualities.push(format!("non{}", color(c)?)),
+            kir::Atom::ControlledBy { player } if player.is_you() => controller = " you control",
+            kir::Atom::ControlledBy { player } if player.is_opponents_of_you() => {
+                controller = " an opponent controls";
+            }
             // CR 205.2b: a second card type conjoins ("artifact creature").
+            kir::Atom::Type { kind: k } if nouns.is_empty() => nouns.push(kind(k)?),
             kir::Atom::Type { kind: k } => kinds.push(kind(k)?),
+            kir::Atom::AnyType { kinds } if nouns.is_empty() => {
+                nouns = kinds.iter().map(kind).collect::<Option<_>>()?;
+            }
             kir::Atom::Subtype { subtype } => subtypes.push(subtype.clone()),
             kir::Atom::AnyOf { alternatives } => {
                 let words: Vec<(String, bool)> = alternatives
@@ -173,18 +172,6 @@ fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<Str
             _ => return None,
         }
     }
-    qualities.extend(
-        non_types
-            .iter()
-            .map(|k| kind(k).map(|k| format!("non{k}")))
-            .collect::<Option<Vec<_>>>()?,
-    );
-    qualities.extend(
-        non_colors
-            .iter()
-            .map(|c| color(c).map(|c| format!("non{c}")))
-            .collect::<Option<Vec<_>>>()?,
-    );
     // CR 109.2, 308.2: “Giant” and “Giant creature” have different scopes.
     match (subtypes.as_slice(), nouns.as_slice()) {
         ([], _) => {}
@@ -198,12 +185,6 @@ fn enchant_phrase(domain: &TargetDomain, filter: &PermanentFilter) -> Option<Str
         "permanent".to_owned()
     } else {
         either(nouns)?
-    };
-    let controller = match (domain, opponent) {
-        (TargetDomain::BattlefieldPermanent, false) => "",
-        (TargetDomain::BattlefieldPermanent, true) => " an opponent controls",
-        (TargetDomain::ControlledBattlefieldPermanent, false) => " you control",
-        _ => return None,
     };
     let adjectives: String = [supertypes, colors, qualities, kinds]
         .concat()

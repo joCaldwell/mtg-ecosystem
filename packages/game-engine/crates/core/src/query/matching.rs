@@ -1,4 +1,4 @@
-//! Predicate, permanent-filter, zone-set, target-domain, and stack-spell evaluators.
+//! Predicate, zone-set, target-kind and stack-spell evaluators.
 
 use std::borrow::Cow;
 use std::convert::Infallible;
@@ -6,87 +6,10 @@ use std::convert::Infallible;
 use super::facts::{InfallibleFacts, ObjectFacts, TryObjectFacts, known, present};
 use super::{PlayerView, Tri, attacking_matches};
 use crate::{PlayerId, Zone};
-use mtg_contracts::kir::{Amount, Atom, ChosenValue, Cmp, PlayerExpr, Pred, Ref, ZoneExpr};
-use mtg_contracts::{
-    CardKind, Characteristics, CreaturePowerFilter, PermanentFilter, Quantity, TargetDomain,
+use mtg_contracts::kir::{
+    Amount, Atom, ChosenValue, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
 };
-
-/// CR 205.2b, 613.1d: a creature can gain or retain other card types.
-/// CR 601.2c/608.2b: whether a battlefield permanent satisfies a finite
-/// filter, relative to `you`. An empty type list admits any permanent type.
-pub fn matches_permanent_filter(
-    object: &impl ObjectFacts,
-    you: PlayerId,
-    filter: &PermanentFilter,
-) -> Tri {
-    matches_permanent_filter_with_source(object, you, filter, None, |_| Ok::<_, Infallible>(None))
-        .unwrap_or_else(|never| match never {})
-}
-
-/// `is_source`: whether the candidate is the targeting object itself
-/// (CR 201.5); without it, "another" is unknown. `invocation` answers an
-/// atom that reads the invocation (history, a bound player), or `None`.
-pub(crate) fn matches_permanent_filter_with_source<E>(
-    object: &impl ObjectFacts,
-    you: PlayerId,
-    filter: &PermanentFilter,
-    is_source: Option<bool>,
-    invocation: impl Fn(&Atom) -> Result<Option<Tri>, E>,
-) -> Result<Tri, E> {
-    if !present(object)
-        || (filter.opponent && object.controller() == you)
-        || (filter.tapped && object.tapped() == Tri::No)
-    {
-        return Ok(Tri::No);
-    }
-    let mut typed = if filter.tapped {
-        object.tapped()
-    } else {
-        Tri::Yes
-    }
-    .and(known(object.current(), |c| {
-        !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-            && (filter.types.is_empty() || filter.types.iter().any(|kind| c.has_type(*kind)))
-            && !filter.non_types.iter().any(|kind| c.has_type(*kind))
-            && !c
-                .colors
-                .iter()
-                .any(|color| filter.non_colors.contains(color))
-    }));
-    if typed != Tri::No
-        && let Some(predicate) = &filter.predicate
-    {
-        typed = typed.and(match_pred(predicate, &|atom| {
-            if let Some(answer) = invocation(atom)? {
-                return Ok(answer);
-            }
-            Ok(match (atom, is_source) {
-                (
-                    Atom::IsNot {
-                        object: Ref::Source,
-                    },
-                    Some(is_source),
-                ) => (!is_source).into(),
-                (Atom::History { .. }, _) => Tri::Unknown,
-                _ => matches_atom(object, you.into(), atom),
-            })
-        })?);
-    }
-    if typed == Tri::No {
-        return Ok(Tri::No);
-    }
-    let Some(bound) = &filter.power else {
-        return Ok(typed);
-    };
-    // CR 208.3: a noncreature permanent has no power, so a power bound matches only creatures.
-    Ok(typed.and(known(object.derived(), |c| {
-        c.has_type(CardKind::Creature)
-            && c.power.as_ref().is_some_and(|power| match bound {
-                CreaturePowerFilter::AtLeast { value } => power >= value,
-                CreaturePowerFilter::AtMost { value } => power <= value,
-            })
-    })))
-}
+use mtg_contracts::{CardKind, Characteristics, Quantity};
 
 /// CR 102.2–102.3, 108.3, 109.5, 303.4m, 800.4a: whether `candidate` satisfies
 /// a player expression read without an invocation. `require_live` checks that
@@ -321,13 +244,7 @@ fn match_alternatives<E>(
 /// CR 110.1, 702.26b, 608.2h: whether a phased-in battlefield permanent
 /// satisfies a kernel predicate.
 pub fn matches_battlefield_pred(object: &impl ObjectFacts, you: PlayerId, pred: &Pred) -> Tri {
-    if !present(object) {
-        return Tri::No;
-    }
-    if object.copiable().is_none() {
-        return Tri::Unknown;
-    }
-    matches_pred(object, you, pred)
+    matches_zone_pred(object, you, &ZoneExpr::Battlefield, pred)
 }
 
 /// CR 903.4f, 702.124c: no commander has undefined identity. Partners
@@ -374,46 +291,69 @@ pub(crate) fn mana_among(
 }
 
 /// CR 608.2h: whether an object belongs to a kernel zone set.
-/// CR 404.1, 111.8: a token is never a graveyard card.
 pub fn matches_zone_pred(
     object: &impl ObjectFacts,
     you: PlayerId,
     zone: &ZoneExpr,
     pred: &Pred,
 ) -> Tri {
-    match zone {
-        ZoneExpr::Anywhere if matches!(pred.0.as_slice(), [Atom::CommanderOf { player }] if player.is_you()) =>
-        {
-            // CR 702.26b, 903.3e: all zones are visible to this comparison,
-            // and a phased-out permanent is treated as absent.
-            if object.phased_out() {
-                Tri::No
+    matches_zone_pred_with(object, you, zone, pred, &|_| Ok::<_, Infallible>(None))
+        .unwrap_or_else(|never| match never {})
+}
+
+/// [`matches_zone_pred`], where `bound` answers an atom that reads more than
+/// the object: its source, the event or the game's history.
+pub(crate) fn matches_zone_pred_with<E>(
+    object: &impl ObjectFacts,
+    you: PlayerId,
+    zone: &ZoneExpr,
+    pred: &Pred,
+    bound: &impl Fn(&Atom) -> Result<Option<Tri>, E>,
+) -> Result<Tri, E> {
+    if let ZoneExpr::Anywhere = zone {
+        // CR 702.26b, 903.3e: all zones are visible to this comparison, and
+        // a phased-out permanent is treated as absent.
+        return Ok(match pred.0.as_slice() {
+            [atom @ Atom::CommanderOf { player }] if player.is_you() => {
+                if object.phased_out() {
+                    Tri::No
+                } else {
+                    matches_atom(object, you.into(), atom)
+                }
+            }
+            _ => Tri::Unknown,
+        });
+    }
+    let there = in_zone(object, you, zone);
+    if there != Tri::Yes {
+        return Ok(there);
+    }
+    match_pred(pred, &|atom| {
+        Ok(match bound(atom)? {
+            Some(answer) => answer,
+            None => matches_atom(object, you.into(), atom),
+        })
+    })
+}
+
+/// CR 404.1, 111.8: whether an object is in a kernel zone. A token is never a
+/// card there.
+fn in_zone(object: &impl ObjectFacts, you: PlayerId, zone: &ZoneExpr) -> Tri {
+    let card = (object.is_token() == Tri::No).into();
+    match (zone, object.zone()) {
+        (ZoneExpr::Battlefield, _) if present(object) => {
+            if object.copiable().is_some() {
+                Tri::Yes
             } else {
-                matches_atom(object, you.into(), &pred.0[0])
+                Tri::Unknown
             }
         }
-        ZoneExpr::Battlefield => matches_battlefield_pred(object, you, pred),
-        ZoneExpr::Graveyard { of } if of.is_you() => {
-            if object.zone() == (Zone::Graveyard { owner: you }) && object.is_token() == Tri::No {
-                matches_pred(object, you, pred)
-            } else {
-                Tri::No
-            }
+        (ZoneExpr::Battlefield, _) => Tri::No,
+        (ZoneExpr::Graveyards, Zone::Graveyard { .. }) | (ZoneExpr::Exile, Zone::Exile) => card,
+        (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner }) => {
+            card.and(matches_player(object, you.into(), of, owner, false))
         }
-        ZoneExpr::Exile => {
-            if object.zone() == Zone::Exile && object.is_token() == Tri::No {
-                matches_pred(object, you, pred)
-            } else {
-                Tri::No
-            }
-        }
-        ZoneExpr::Graveyards => {
-            if matches!(object.zone(), Zone::Graveyard { .. }) && object.is_token() == Tri::No {
-                matches_pred(object, you, pred)
-            } else {
-                Tri::No
-            }
-        }
+        (ZoneExpr::Graveyard { .. } | ZoneExpr::Graveyards | ZoneExpr::Exile, _) => Tri::No,
         _ => Tri::Unknown,
     }
 }
@@ -423,74 +363,13 @@ pub fn is_controlled_permanent(object: &impl ObjectFacts, player: PlayerId) -> b
     present(object) && object.controller() == player
 }
 
-/// Whether an object inhabits a target domain, relative to `you`. Player and
-/// stack domains have no object inhabitants. A `PlayerGraveyardCards` card
-/// must be in the graveyard of the player bound to another slot; that binding
-/// is no object fact, so a graveyard card answers `Unknown` to every reader.
-pub fn matches_target_domain(
-    object: &impl ObjectFacts,
-    you: PlayerId,
-    domain: &TargetDomain,
-) -> Tri {
-    let own_graveyard_card = || {
-        if object.zone() != (Zone::Graveyard { owner: you }) || object.is_token() != Tri::No {
-            return Tri::No;
-        }
-        object
-            .owner()
-            .map_or(Tri::Unknown, |owner| (owner == you).into())
-    };
-    match domain {
-        TargetDomain::GraveyardCard { opponents_only } => match object.zone() {
-            Zone::Graveyard { owner }
-                if object.is_token() == Tri::No && (!*opponents_only || owner != you) =>
-            {
-                object
-                    .owner()
-                    .map_or(Tri::Unknown, |actual| (owner == actual).into())
-            }
-            _ => Tri::No,
-        },
-        TargetDomain::OwnGraveyardCard => own_graveyard_card(),
-        // CR 109.2a: "creature card in your graveyard" is a card of that type in that zone.
-        TargetDomain::OwnGraveyardCreatureCard => {
-            own_graveyard_card().and(known(object.copiable(), |c| c.kind == CardKind::Creature))
-        }
-        // CR 115.4: damage targets may be creatures, players, planeswalkers or battles.
-        TargetDomain::AnyDamageTarget => {
-            if present(object) {
-                known(object.structural(), |c| {
-                    c.has_type(CardKind::Creature) || c.has_type(CardKind::Planeswalker)
-                })
-            } else {
-                Tri::No
-            }
-        }
-        TargetDomain::PlayerOrPlaneswalker => {
-            if present(object) {
-                known(object.structural(), |c| c.has_type(CardKind::Planeswalker))
-            } else {
-                Tri::No
-            }
-        }
-        TargetDomain::BattlefieldPermanent => present(object).into(),
-        TargetDomain::ControlledBattlefieldPermanent => {
-            (present(object) && object.controller() == you).into()
-        }
-        TargetDomain::PlayerGraveyardCards {
-            owner_slot: _,
-            maximum: _,
-        } => {
-            if matches!(object.zone(), Zone::Graveyard { .. }) && object.is_token() == Tri::No {
-                Tri::Unknown
-            } else {
-                Tri::No
-            }
-        }
-        TargetDomain::OpponentPlayer
-        | TargetDomain::Stack { .. }
-        | TargetDomain::StackOrBattlefield
-        | TargetDomain::AnyPlayer => Tri::No,
+/// CR 115.1: whether an object is of a target's kind, relative to `you`. A
+/// player or an object on the stack is asked elsewhere.
+pub fn matches_target_kind(object: &impl ObjectFacts, you: PlayerId, kind: &TargetKind) -> Tri {
+    match &kind.place {
+        Place::Battlefield => matches_battlefield_pred(object, you, &kind.is),
+        Place::Cards { zone } => matches_zone_pred(object, you, zone, &kind.is),
+        Place::Stack { .. } | Place::Players { .. } => Tri::No,
     }
 }
 

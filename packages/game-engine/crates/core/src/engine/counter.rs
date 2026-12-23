@@ -2,7 +2,6 @@
 //! costs and cast history intact. CR 702.34a still applies to stack departure.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::StackTargetClass;
 use mtg_contracts::kir::{Node, Ref, Verb};
 
 impl RulesTxn {
@@ -48,7 +47,6 @@ fn execute_counter(
     let present = txn
         .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
         .is_some();
-    let domain = operand.domain;
     let outcome = if !operand.legal {
         InstructionOutcome::StackTargetIllegal { target }
     } else if !present {
@@ -58,7 +56,6 @@ fn execute_counter(
             ProposedEvent::CounterStackObject {
                 target,
                 countering: frame.stack_id,
-                domain,
             },
             txn.instruction_cause(&frame, source_block)?,
         )? {
@@ -80,12 +77,7 @@ fn execute_counter(
 }
 fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> Result<(), String> {
     let EventGroup::Occurrence {
-        proposed:
-            ProposedEvent::CounterStackObject {
-                target,
-                countering,
-                domain,
-            },
+        proposed: ProposedEvent::CounterStackObject { target, countering },
     } = group
     else {
         return Err("counter requires a resolving instruction and single occurrence".into());
@@ -103,7 +95,6 @@ fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> 
     let operand = txn.stack_operand(frame, *what)?;
     if *countering != frame.stack_id
         || operand.id != *target
-        || operand.domain != *domain
         || txn
             .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
             .is_none()
@@ -238,7 +229,7 @@ fn validate_counter_outcome(
                         .filter(|operand| operand.id == *target && operand.legal)
                 })
                 .ok_or("snapshot counter outcome lacks its stack operand")?;
-            let domain = operand.domain;
+            let holds = operand.holds;
             let rules = &txn.state.rules;
             // CR 701.6a, 707.10: a spell (including a copy) leaves a
             // movement. An ability only leaves the stack. Use the
@@ -274,16 +265,12 @@ fn validate_counter_outcome(
             }
             let class_matches = match movement {
                 Some(m) => {
-                    domain.stack_allows(StackTargetClass::Spell)
+                    holds.spells
                         && spell == Some(m.previous)
                         && m.from == Zone::Stack
                         && matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
                 }
-                None => {
-                    spell.is_none()
-                        && (domain.stack_allows(StackTargetClass::ActivatedAbility)
-                            || domain.stack_allows(StackTargetClass::TriggeredAbility))
-                }
+                None => spell.is_none() && holds.abilities(),
             };
             if *target != operand.id
                 || !operand.legal

@@ -6,7 +6,7 @@ use crate::kir::{
     Ref, RefKind, ReplacedEvent, Replacement, ReplacementUses, Scope, StepRole, TokenChange, Until,
     ZoneExpr, damage_source_pred_valid,
 };
-use crate::{FunctioningZone, Quantity, TargetDomain};
+use crate::{FunctioningZone, Quantity, TargetRoute};
 
 impl Walk<'_, '_> {
     /// What a replacement record or a ban names as its instruction resolves.
@@ -134,10 +134,7 @@ impl Walk<'_, '_> {
             PlayerExpr::EachPlayer => true,
             PlayerExpr::Is {
                 who: Ref::Target { slot, .. },
-            } => matches!(
-                self.domain(*slot)?,
-                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-            ),
+            } => self.target(*slot)?.is_player(),
             PlayerExpr::Is {
                 who: Ref::EventPlayer { .. },
             } => true,
@@ -351,10 +348,9 @@ impl Walk<'_, '_> {
                     && self.env.source_zone == FunctioningZone::Battlefield
             }
             Ref::AttachedTo | Ref::BoundVar { .. } => true,
-            Ref::Target { slot, .. } => match self.domain(*slot)? {
-                TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent => true,
-                TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => entity,
+            Ref::Target { slot, .. } => match self.target(*slot)?.route() {
+                Some(TargetRoute::Object) => self.permanent_target(*slot)?,
+                Some(TargetRoute::Entity) => entity,
                 _ => false,
             },
             Ref::EventObject { role } => {

@@ -113,10 +113,7 @@ impl VerbDesc for Status {
 impl Walk<'_, '_> {
     pub(super) fn battlefield_target_set(&self, slots: &[u32]) -> Result<(), KirError> {
         for slot in slots {
-            if !matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) {
+            if !self.permanent_target(*slot)? {
                 return unaudited("simultaneous battlefield target domain");
             }
         }

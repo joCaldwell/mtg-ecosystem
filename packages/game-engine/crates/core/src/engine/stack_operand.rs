@@ -2,11 +2,12 @@
 //! invocation; a cast event also carries the original spell's frozen facts.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::Ref;
+use mtg_contracts::kir::{Pred, Ref, StackPlace};
 
 pub(super) struct StackOperand<'a> {
     pub id: StackId,
-    pub domain: TargetDomain,
+    pub holds: StackPlace,
+    is: Pred,
     pub legal: bool,
     pub event_cast: Option<&'a CastOccurrence>,
     appearance: Option<ObjectId>,
@@ -55,7 +56,8 @@ fn stack_operand<'txn>(
     match reference {
         Ref::Source if entry.kind.is_spell() => Ok(StackOperand {
             id: entry.id,
-            domain: TargetDomain::stack_spells(),
+            holds: StackPlace::SPELLS,
+            is: Pred::default(),
             legal: true,
             appearance: Some(entry.source_id()?),
             event_cast: None,
@@ -63,13 +65,14 @@ fn stack_operand<'txn>(
         }),
         Ref::Target { slot, member } => {
             let at = TargetUse { slot, member };
-            let spec = (txn.program_for(entry)?.targets.get(slot as usize))
-                .filter(|spec| matches!(spec.domain, TargetDomain::Stack { .. }))
+            let (holds, is) = (txn.program_for(entry)?.targets.get(slot as usize))
+                .and_then(TargetSpec::stack)
                 .ok_or("missing stack operand slot")?;
             let id = (entry.targets.stack(at)).ok_or("missing stack target")?;
             Ok(StackOperand {
                 id,
-                domain: spec.domain.clone(),
+                holds: *holds,
+                is: is.clone(),
                 legal: frame.legal(at),
                 appearance: None,
                 event_cast: None,
@@ -101,7 +104,8 @@ pub(super) fn trigger_stack_operand<'a>(
             TriggerEventWitness::SpellCast { cast },
         ) if *id == cast.stack_id => Ok(StackOperand {
             id: cast.stack_id,
-            domain: TargetDomain::stack_spells(),
+            holds: StackPlace::SPELLS,
+            is: Pred::default(),
             legal: true,
             appearance: Some(cast.spell.object),
             event_cast: Some(cast),
@@ -114,11 +118,12 @@ pub(super) fn trigger_stack_operand<'a>(
             },
         ) => Ok(StackOperand {
             id: occurrence.targeting,
-            domain: if *is_spell {
-                TargetDomain::stack_spells()
+            holds: if *is_spell {
+                StackPlace::SPELLS
             } else {
-                TargetDomain::stack_abilities()
+                StackPlace::ABILITIES
             },
+            is: Pred::default(),
             legal: true,
             appearance: None,
             event_cast: None,
@@ -141,7 +146,7 @@ fn live_stack_operand<'txn>(
                 entry.source == Some(object)
                     && txn.current(object).is_ok_and(|row| row.zone == Zone::Stack)
             })
-            && txn.stack_target_legal(entry, controller, &operand.domain)
+            && txn.stack_object_is(entry, controller, &operand.holds, &operand.is)
     })
 }
 fn event_stack_controller(txn: &RulesTxn, stack_id: StackId) -> Result<PlayerId, String> {

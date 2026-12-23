@@ -6,20 +6,19 @@ use crate::compose::vars::BoundId;
 /// CR 701.41a: support defines its targets at announcement.
 pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
     let count = crate::operands::fixed_count(amount).ok_or_else(|| step("support", "amount"))?;
-    let mut filter = mtg_contracts::PermanentFilter::any().with_types([CardKind::Creature]);
+    let mut filter = Pred::creatures();
     if cx.context != Context::Spell && !cx.spell_source {
-        filter.predicate = Some(Pred(vec![Atom::IsNot {
+        filter.0.push(Atom::IsNot {
             object: Ref::Source,
-        }]));
+        });
     }
     let slot = crate::operands::bind_target(
         cx.program,
         cx.slots,
         "support",
-        TargetDomain::BattlefieldPermanent,
+        vec![kir::TargetKind::permanent(filter)],
     )?;
     let target = &mut cx.program.targets[slot as usize];
-    target.filter = Some(filter);
     target.number = TargetNumber::up_to(count);
     let on = targets::announced_set(cx, slot);
     Ok(cx.act(Verb::put_counters(

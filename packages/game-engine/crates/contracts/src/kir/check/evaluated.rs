@@ -74,10 +74,8 @@ impl Walk<'_, '_> {
             Amount::CountersOn {
                 object: Ref::Target { slot, .. },
                 counter,
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) && counter.as_ref().is_none_or(CounterKind::admitted) =>
+            } if self.permanent_target(*slot)?
+                && counter.as_ref().is_none_or(CounterKind::admitted) =>
             {
                 Ok(())
             }
@@ -315,8 +313,8 @@ impl Walk<'_, '_> {
                 Ref::Grantor if self.env.granted => Ok(()),
                 Ref::Target { slot, .. }
                     if !matches!(
-                        self.domain(*slot)?,
-                        TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                        self.target(*slot)?.route(),
+                        Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield)
                     ) =>
                 {
                     Ok(())
@@ -341,7 +339,7 @@ impl Walk<'_, '_> {
         // CR 121.2: the old lowering emitted two single draws for a fixed
         // count of two. The sequence still commits each attempt on its own.
         if let Some(fixed) = amount.as_fixed() {
-            let target = self.player_target(player)? == Some(&TargetDomain::AnyPlayer);
+            let target = self.any_player_target(player)?;
             match verb {
                 EvaluatedVerb::Draw if amount.is_reviewed_fixed_draw() => {
                     if player.is_you() {

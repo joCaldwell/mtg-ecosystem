@@ -339,8 +339,9 @@ pub(in super::super) fn given_counters(
     let creatures = |set: &SetExpr| match set {
         SetExpr::One {
             object: Ref::Target { slot, .. },
-        } => (cx.program.targets[*slot as usize].filter.as_ref())
-            .is_some_and(|filter| filter.requires_creature()),
+        } => {
+            (cx.program.targets[*slot as usize].things.iter()).all(|kind| kind.is.only_creatures())
+        }
         SetExpr::Matching { filter, .. } => filter.only_creatures(),
         _ => false,
     };

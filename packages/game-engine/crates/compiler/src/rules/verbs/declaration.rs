@@ -46,7 +46,7 @@ pub(super) fn announce<'a>(
                 cx.program,
                 cx.slots,
                 selection,
-                TargetDomain::AnyDamageTarget,
+                kir::TargetKind::any_target(),
             )?;
             cx.program.targets[slot as usize].number = TargetNumber::computed(count, false);
             Some(object.as_ref())

@@ -98,7 +98,7 @@ pub(super) fn pilot_player(
                 cx.program,
                 cx.slots,
                 id,
-                TargetDomain::OpponentPlayer,
+                vec![kir::TargetKind::player(PlayerExpr::opponents(cx.context))],
             )?)),
             _ => Err(operand("player", "target_opponent:qualified")),
         },

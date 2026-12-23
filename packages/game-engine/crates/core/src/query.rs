@@ -1,8 +1,7 @@
 //! Shared object predicates for the rules core and for policies that read a
-//! permitted view. The core evaluates permanent filters, board-wide sets,
+//! permitted view. The core evaluates target kinds, board-wide sets,
 //! chosen-cost predicates and stack-spell filters here, so a policy asking the same
-//! question cannot diverge. `matches_target_domain` states the inhabitants the
-//! core's own target legality selects; the core does not yet call it.
+//! question cannot diverge.
 //!
 //! Pinned CR 109.5, 110.5, 205.2b, 400.7, 506.4, 601.2c, 608.2b and 702.26b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -11,14 +10,14 @@
 //! it privately over derived state; this module implements it over the public
 //! [`VisibleObject`] and [`PermittedView`]. A fact the viewer was not shown
 //! yields [`Tri::Unknown`], never a guess, and nothing here reaches rules
-//! state. Target legality additionally needs hexproof, shroud, protection, a
-//! required filter and per-ability restrictions, which stay with the core.
+//! state. Target legality additionally needs hexproof, shroud, protection
+//! and what the description's references mean, which stay with the core.
 //!
 //! Child modules:
 //! - `face_down`: face-down object definition helper.
 //! - `facts`: `ObjectFacts`/`TryObjectFacts` traits and characteristic/counter adapters.
 //! - `granted`: granted-ability reference and lookup helpers.
-//! - `matching`: atom, predicate, permanent-filter, zone-set, target-domain, and stack evaluators.
+//! - `matching`: atom, predicate, zone-set, target-kind and stack evaluators.
 //! - `production`: mana-production query helpers.
 //! - `view_facts`: `ObjectFacts` readers over public `VisibleObject` and `PermittedView` (`InView`).
 
@@ -35,12 +34,11 @@ pub(crate) use facts::{CharacteristicsFacts, TryObjectFacts, counter_balance};
 pub(crate) use granted::ability_at;
 pub use granted::{GrantedRef, granted_ability};
 pub(crate) use matching::{
-    commander_colors, mana_among, matches_permanent_filter_with_source, try_matches_atom,
-    try_matches_pred,
+    commander_colors, mana_among, matches_zone_pred_with, try_matches_atom, try_matches_pred,
 };
 pub use matching::{
-    is_controlled_permanent, matches_atom, matches_battlefield_pred, matches_permanent_filter,
-    matches_pred, matches_target_domain, matches_zone_pred, stack_object_matches_predicate,
+    is_controlled_permanent, matches_atom, matches_battlefield_pred, matches_pred,
+    matches_target_kind, matches_zone_pred, stack_object_matches_predicate,
 };
 pub use view_facts::{InView, in_view};
 

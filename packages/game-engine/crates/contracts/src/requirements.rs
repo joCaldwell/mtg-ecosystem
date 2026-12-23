@@ -1,11 +1,11 @@
 use crate::{
     Capability, CardKind, CastZone, ChosenCostAction, CostTerm, Definition, FaceLayout,
     FunctioningZone, HandExiled, HybridPayment, Instruction, ObjectCost, OpeningHandAction,
-    PermanentFilter, SpellProgram, StackTargetClass, StaticEffect, TargetDomain, TargetSpec,
-    TriggeredAbility, activated_artifact_draw_ability, cast_subtype, fixed,
-    intrinsic_keyword_capability, kernel, kir, target_object,
+    SpellProgram, StaticEffect, TargetRoute, TargetSpec, TriggeredAbility,
+    activated_artifact_draw_ability, cast_subtype, fixed, intrinsic_keyword_capability, kernel,
+    kir, target_object,
 };
-use kir::{Context, PlayerExpr, Verb};
+use kir::{Atom, Context, Place, PlayerExpr, Pred, Verb};
 use std::collections::BTreeSet;
 
 impl Definition {
@@ -24,12 +24,10 @@ impl Definition {
             set.insert(Capability::AttachmentsV1);
         }
         if self.characteristics.has_supported_aura_subtypes()
-            && self.spell.as_ref().is_some_and(|spell| {
-                spell
-                    .targets
-                    .first()
-                    .is_some_and(|target| target.domain == TargetDomain::AnyPlayer)
-            })
+            && self
+                .spell
+                .as_ref()
+                .is_some_and(|spell| spell.targets.first().is_some_and(TargetSpec::is_player))
         {
             set.insert(Capability::PlayerAttachmentsV1);
         }
@@ -522,17 +520,11 @@ fn target_destroy_capability(
     target: &TargetSpec,
     regeneration_forbidden: bool,
 ) -> Option<Capability> {
-    (target.domain == TargetDomain::BattlefieldPermanent).then(|| {
-        if !regeneration_forbidden
-            && target
-                .filter
-                .as_ref()
-                .is_some_and(PermanentFilter::is_unqualified_creature)
-        {
-            Capability::DestroyCreatureV1
-        } else {
-            Capability::PermanentRemovalV1
-        }
+    let is = target.permanent().filter(|is| !controlled(is))?;
+    Some(if !regeneration_forbidden && *is == Pred::creatures() {
+        Capability::DestroyCreatureV1
+    } else {
+        Capability::PermanentRemovalV1
     })
 }
 
@@ -549,14 +541,128 @@ fn has_destroy_permanent(program: &SpellProgram) -> bool {
     })
 }
 
+/// CR 109.5: "you control" is one of the conjuncts.
+fn controlled(is: &Pred) -> bool {
+    (is.0.iter()).any(|atom| matches!(atom, Atom::ControlledBy { player } if player.is_you()))
+}
+
+/// What a group's kinds need of the build (CR 115.1).
+fn add_target_kinds(set: &mut BTreeSet<Capability>, target: &TargetSpec) {
+    if target.route() == Some(TargetRoute::Entity) {
+        let creatures = (target.things.iter().flat_map(|kind| &kind.is.0)).any(|atom| match atom {
+            Atom::Type { kind } => *kind == CardKind::Creature,
+            Atom::AnyType { kinds } => kinds.contains(&CardKind::Creature),
+            _ => false,
+        });
+        set.insert(if creatures {
+            Capability::AnyDamageTargetV1
+        } else {
+            Capability::PlayerOrPlaneswalkerTargetV1
+        });
+        return;
+    }
+    for kind in &target.things {
+        let is = &kind.is;
+        let described = |plain: fn(&Atom) -> bool| {
+            is.0.iter().any(|atom| !plain(atom) || *atom == Atom::permanent_card())
+                // "Colorless".
+                || (is.0.iter())
+                    .filter(|atom| matches!(atom, Atom::NotColor { .. }))
+                    .count()
+                    == 5
+                || (is.0.iter())
+                    .filter(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }))
+                    .count()
+                    > 1
+        };
+        let creature =
+            is.0.iter()
+                .any(|atom| matches!(atom, Atom::Type { kind } if *kind == CardKind::Creature));
+        let (characteristics, capability) = match &kind.place {
+            Place::Battlefield => {
+                let bare = Pred::creatures();
+                if is
+                    .0
+                    .iter()
+                    .filter(
+                        |atom| !matches!(atom, Atom::ControlledBy { player } if player.is_you()),
+                    )
+                    .ne(&bare.0)
+                {
+                    set.insert(Capability::PermanentRemovalV1);
+                }
+                if is.0.contains(&Atom::Tapped) {
+                    set.insert(Capability::TappedPermanentTargetV1);
+                }
+                let described = described(|atom| match atom {
+                    Atom::Type { .. }
+                    | Atom::AnyType { .. }
+                    | Atom::NotType { .. }
+                    | Atom::NotColor { .. }
+                    | Atom::Tapped => true,
+                    Atom::ControlledBy { player } => {
+                        player.is_you() || player.is_opponents_of_you()
+                    }
+                    _ => false,
+                });
+                let capability = if creature {
+                    Capability::CreatureTargetV1
+                } else {
+                    Capability::PermanentRemovalV1
+                };
+                (described, capability)
+            }
+            Place::Cards { .. } => {
+                if !is.is_empty() && *is != Pred::creatures() {
+                    set.insert(Capability::PermanentRemovalV1);
+                }
+                let described =
+                    described(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }));
+                let capability = if !target.is_own_graveyard() {
+                    Capability::GraveyardCardTargetV1
+                } else if is.only_creatures() {
+                    Capability::GraveyardRecursionV1
+                } else {
+                    Capability::OwnGraveyardCardReturnV1
+                };
+                (described, capability)
+            }
+            Place::Stack { holds } => {
+                if holds.abilities() {
+                    set.insert(Capability::StackAbilityTargetV1);
+                }
+                if holds.spells {
+                    set.insert(Capability::StackSpellTargetV1);
+                }
+                if is
+                    .0
+                    .iter()
+                    .any(|atom| matches!(atom, Atom::ManaValue { .. }))
+                {
+                    set.insert(Capability::TargetCharacteristicsV1);
+                }
+                continue;
+            }
+            Place::Players { who } => (
+                false,
+                if *who == PlayerExpr::EachPlayer {
+                    Capability::AnyPlayerTargetV1
+                } else {
+                    Capability::OpponentTargetV1
+                },
+            ),
+        };
+        if characteristics {
+            set.insert(Capability::TargetCharacteristicsV1);
+        }
+        set.insert(capability);
+    }
+}
+
 fn permanent_owner_hand_target(target: &TargetSpec) -> bool {
-    matches!(
-        target.domain,
-        TargetDomain::BattlefieldPermanent | TargetDomain::StackOrBattlefield
-    ) && !target
-        .filter
-        .as_ref()
-        .is_some_and(PermanentFilter::requires_creature)
+    (target.things.iter()).any(|kind| {
+        kind.place == Place::Battlefield && !controlled(&kind.is) && !kind.is.only_creatures()
+    })
 }
 
 fn has_permanent_owner_hand(program: &SpellProgram) -> bool {
@@ -620,78 +726,7 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
                 Capability::CountedTargetGroupV1
             });
         }
-        if target
-            .filter
-            .as_ref()
-            .is_some_and(|filter| !filter.is_unqualified_creature())
-        {
-            set.insert(Capability::PermanentRemovalV1);
-        }
-        if target
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.power.is_some())
-        {
-            set.insert(Capability::PowerFilteredRemovalV1);
-        }
-        if target
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.predicate.is_some())
-        {
-            set.insert(Capability::TargetCharacteristicsV1);
-        }
-        if target.filter.as_ref().is_some_and(|filter| filter.tapped) {
-            set.insert(Capability::TappedPermanentTargetV1);
-        }
-        if let TargetDomain::Stack {
-            classes, predicate, ..
-        } = &target.domain
-        {
-            for class in classes {
-                set.insert(match class {
-                    StackTargetClass::Spell => Capability::StackSpellTargetV1,
-                    StackTargetClass::ActivatedAbility | StackTargetClass::TriggeredAbility => {
-                        Capability::StackAbilityTargetV1
-                    }
-                });
-            }
-            if predicate.as_ref().is_some_and(|pred| {
-                pred.0
-                    .iter()
-                    .any(|atom| matches!(atom, kir::Atom::ManaValue { .. }))
-            }) {
-                set.insert(Capability::TargetCharacteristicsV1);
-            }
-            continue;
-        }
-        if target.domain == TargetDomain::StackOrBattlefield {
-            set.insert(Capability::StackSpellTargetV1);
-        }
-        set.insert(match target.domain {
-            TargetDomain::BattlefieldPermanent
-            | TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::StackOrBattlefield => {
-                if target
-                    .filter
-                    .as_ref()
-                    .is_some_and(PermanentFilter::requires_creature)
-                {
-                    Capability::CreatureTargetV1
-                } else {
-                    Capability::PermanentRemovalV1
-                }
-            }
-            TargetDomain::OwnGraveyardCreatureCard => Capability::GraveyardRecursionV1,
-            TargetDomain::GraveyardCard { .. } => Capability::GraveyardCardTargetV1,
-            TargetDomain::OwnGraveyardCard => Capability::OwnGraveyardCardReturnV1,
-            TargetDomain::PlayerGraveyardCards { .. } => Capability::PlayerGraveyardShuffleV1,
-            TargetDomain::OpponentPlayer => Capability::OpponentTargetV1,
-            TargetDomain::Stack { .. } => unreachable!("stack requirements handled above"),
-            TargetDomain::AnyDamageTarget => Capability::AnyDamageTargetV1,
-            TargetDomain::PlayerOrPlaneswalker => Capability::PlayerOrPlaneswalkerTargetV1,
-            TargetDomain::AnyPlayer => Capability::AnyPlayerTargetV1,
-        });
+        add_target_kinds(set, target);
     }
     for instruction in &program.instructions {
         let Instruction::Kernel { node, .. } = instruction;

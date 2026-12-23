@@ -1,11 +1,8 @@
 //! Move origin classification, presence checks, stack/linked/manifest sources, and surviving members.
 
-use mtg_contracts::{
-    TargetDomain,
-    kir::{
-        self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Pred, Ref, Resolved,
-        SetExpr, Verb, ZoneExpr,
-    },
+use mtg_contracts::kir::{
+    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Pred, Ref, Resolved, SetExpr,
+    Verb, ZoneExpr,
 };
 
 use super::super::super::{Binding, Task};
@@ -206,12 +203,8 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
             .targets
             .get(slot)
             .ok_or("missing move target")?;
-        Ok(matches!(
-            target.domain,
-            TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-                | TargetDomain::GraveyardCard { .. }
-        ))
+        Ok((target.things.iter())
+            .any(|kind| matches!(kind.place, mtg_contracts::kir::Place::Cards { .. })))
     };
     Ok(match what {
         SetExpr::One {

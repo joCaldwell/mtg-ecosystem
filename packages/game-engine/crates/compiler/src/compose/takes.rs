@@ -48,8 +48,8 @@ impl Creator {
         let targets = (cx.slots.iter())
             .filter(|(_, slot)| **slot as usize >= cx.floor.targets)
             .filter_map(|(selection, &slot)| {
-                let domain = &cx.program.targets.get(slot as usize)?.domain;
-                Some((selection.clone(), (slot, domain.is_battlefield_permanent())))
+                let permanent = cx.program.targets.get(slot as usize)?.permanent();
+                Some((selection.clone(), (slot, permanent.is_some())))
             });
         Self {
             steps: references::lowered_steps(),

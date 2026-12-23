@@ -15,7 +15,7 @@ use super::*;
 use crate::announced::{ability_program, spell_program};
 use mtg_contracts::{
     CardFace, ChosenObjectCost, Definition, FaceLayout, Instruction as I, KeywordAbility,
-    SpellProgram, SpellResolution, SpellTiming, TargetDomain, announced_x, kernel,
+    SpellProgram, SpellResolution, SpellTiming, TargetRoute, announced_x, kernel,
     kir::{self, SetExpr},
     target_object, target_player,
 };
@@ -87,8 +87,8 @@ fn tapped_destroy_program(d: &Definition, p: &SpellProgram) -> bool {
         && !has_required_cost(d)
         && !p.targets.is_empty()
         && p.targets.iter().all(|t| {
-            t.domain == TargetDomain::BattlefieldPermanent
-                && t.filter.as_ref().is_some_and(|f| f.tapped)
+            t.permanent()
+                .is_some_and(|is| is.0.contains(&kir::Atom::Tapped))
         })
         && !p.instructions.is_empty()
         && p.instructions.iter().all(|i| {
@@ -114,14 +114,7 @@ fn defensive_untap_spell(d: &Definition, p: &SpellProgram) -> bool {
             [i] if matches!(i.verb(), kernel!(Untap { what: target_object!(0) }))
         )
         && p.targets.len() == 1
-        && p.targets[0].domain == TargetDomain::BattlefieldPermanent
-        && p.targets[0].filter.as_ref().is_some_and(|f| {
-            f.types.is_empty()
-                && f.non_types.is_empty()
-                && f.non_colors.is_empty()
-                && !f.opponent
-                && !f.tapped
-        })
+        && p.targets[0].permanent().is_some_and(kir::Pred::is_empty)
 }
 
 // Match the complete strict public IR contract, without card/profile identity.
@@ -138,9 +131,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
         && matches!(p.targets.as_slice(), [t] if t.slot == 0
             && !t.selection_id.is_empty() && t.chooser == Chooser::Controller
             && t.stage == EvaluationStage::Announcement
-            && t.domain == TargetDomain::BattlefieldPermanent
-            && t.filter.as_ref().is_some_and(|f| f.types == [CardKind::Creature]
-                && f.non_types.is_empty() && f.non_colors.is_empty() && !f.opponent && !f.tapped))
+            && t.permanent() == Some(&kir::Pred::creatures()))
         && d.activated.iter().any(|a| {
             a.program == *p
                 && a.functioning_zone == FunctioningZone::Battlefield
@@ -361,17 +352,15 @@ impl Strategy<'_> {
         {
             return false;
         }
-        p.targets.iter().all(|t| match t.domain {
-            TargetDomain::PlayerGraveyardCards { .. } => true, // The owning player is mandatory, cards are optional.
-            TargetDomain::Stack { .. } => self.stack_target(v, t, None).is_some(),
-            TargetDomain::StackOrBattlefield => {
+        p.targets.iter().all(|t| match t.route() {
+            Some(TargetRoute::Stack) => self.stack_target(v, t, None).is_some(),
+            Some(TargetRoute::StackOrBattlefield) => {
                 self.stack_target(v, t, None).is_some()
                     || self.object_target(v, d, p, t, None).is_some()
             }
-            TargetDomain::PlayerOrPlaneswalker => !v.live_turn_order.is_empty(),
-            TargetDomain::AnyPlayer
-            | TargetDomain::OpponentPlayer
-            | TargetDomain::AnyDamageTarget => v.live_turn_order.iter().any(|p| *p != v.viewer),
+            Some(TargetRoute::Player | TargetRoute::Entity) => {
+                v.live_turn_order.iter().any(|p| *p != v.viewer)
+            }
             _ => self.object_target(v, d, p, t, None).is_some(),
         })
     }

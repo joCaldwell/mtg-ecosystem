@@ -101,13 +101,10 @@ pub struct EventRecipients {
 
 impl EventRecipients {
     /// CR 115.4, 120.1: the recipient announced for `slot`, whichever of a
-    /// player and a permanent its `domain` lets it be.
-    pub fn target(slot: u32, domain: &crate::TargetDomain) -> Self {
+    /// player and a permanent its group lets it be.
+    pub fn target(slot: u32, spec: &crate::TargetSpec) -> Self {
         let who = Ref::Target { slot, member: None };
-        let player = matches!(
-            domain,
-            crate::TargetDomain::AnyDamageTarget | crate::TargetDomain::PlayerOrPlaneswalker
-        );
+        let player = spec.route() == Some(crate::TargetRoute::Entity);
         Self {
             players: player.then_some(PlayerExpr::Is { who }),
             permanents: Some(Scope::one(who)),

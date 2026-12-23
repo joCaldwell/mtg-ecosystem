@@ -257,7 +257,7 @@ fn gain_controller(
                 cx.program,
                 cx.slots,
                 id,
-                TargetDomain::OpponentPlayer,
+                vec![kir::TargetKind::player(PlayerExpr::opponents(cx.context))],
             )?),
             _ => return Err(step("gain-control", "qualified_player")),
         },

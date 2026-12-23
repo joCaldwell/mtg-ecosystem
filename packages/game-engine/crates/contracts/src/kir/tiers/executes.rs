@@ -26,7 +26,6 @@ mod triggers;
 pub(in crate::kir) use costs::given_cost_admitted;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};
-pub use targets::Route;
 pub(in crate::kir) use targets::validate_resolution_targets;
 
 /// The snake-case name of a variant, for a cell code.
@@ -50,12 +49,6 @@ fn name<T: std::fmt::Debug>(value: &T) -> String {
 fn cell<T>(surface: &str, detail: impl AsRef<str>) -> Result<T, String> {
     Err(format!("cell:{surface}:{}", detail.as_ref()))
 }
-
-const SPELL: u8 = 1;
-const ACTIVATED: u8 = 2;
-const TRIGGERED: u8 = 4;
-/// Uses only the frozen controller, announced targets and its own operands.
-const ANY: u8 = SPELL | ACTIVATED | TRIGGERED;
 
 // CR 301.5c, 303.4: a source attaching itself needs an attachment
 // type. Only Equipment can have a choice among multiplied hosts.

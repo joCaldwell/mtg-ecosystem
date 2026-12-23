@@ -173,7 +173,7 @@ fn any_target(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<u32>,
         cx.program,
         cx.slots,
         target.selection_id.as_deref().unwrap_or_default(),
-        TargetDomain::AnyDamageTarget,
+        kir::TargetKind::any_target(),
     )
     .map(Some)
 }
@@ -309,14 +309,10 @@ pub(super) fn recipients(
             what => any_target(cx, what)?,
         };
         if let Some(slot) = slot {
-            let domain = &cx
-                .program
-                .targets
-                .iter()
-                .find(|spec| spec.slot == slot)
-                .ok_or_else(|| reject("to"))?
-                .domain;
-            return Ok(EventRecipients::target(slot, domain));
+            return Ok(EventRecipients::target(
+                slot,
+                &cx.program.targets[slot as usize],
+            ));
         }
     }
     let mut out = EventRecipients {

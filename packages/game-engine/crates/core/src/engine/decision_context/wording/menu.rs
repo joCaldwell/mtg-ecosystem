@@ -2,7 +2,7 @@
 //! are menu labels only; an optional question keeps its own words.
 
 use super::{PROMPT_LIMIT, choices, colour, counter_name, keyword_name, nouns, offers, title};
-use crate::engine::{CreatureRestriction, Quantity, TargetDomain, TargetSpec};
+use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
     Amount, Atom, Change, ChoiceDomain, ClearedStatus, ColorsValue, CombatAct, CombatObstacle,
     CombatOther, CombatRule, CombatSays, DayNight, EventChange, Fixed, InspectSource,
@@ -162,12 +162,7 @@ fn player_action(
             who: Ref::Target { slot, .. },
         } => {
             let target = targets.get(*slot as usize)?;
-            if !target.number.is_one()
-                || !matches!(
-                    target.domain,
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-                )
-            {
+            if !target.number.is_one() || !target.is_player() {
                 return None;
             }
             let noun = nouns::target_noun(target)?;

@@ -108,7 +108,7 @@ pub(in crate::kir) fn enchants_player(d: &crate::Definition) -> bool {
             spell
                 .targets
                 .first()
-                .is_some_and(|target| target.domain == crate::TargetDomain::AnyPlayer)
+                .is_some_and(|target| target.is_player())
         })
 }
 

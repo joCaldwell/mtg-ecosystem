@@ -327,7 +327,7 @@ impl ResolutionScope for Walk<'_, '_> {
                 PlayerExpr::Is {
                     who: Ref::Target { slot: 0, .. },
                 } => matches!(self.env.targets, [target] if target.number.is_one()
-                    && matches!(target.domain, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)),
+                    && target.is_player()),
                 PlayerExpr::Is {
                     who:
                         Ref::EventPlayer {
@@ -403,14 +403,8 @@ impl ResolutionScope for Walk<'_, '_> {
                 Ok(())
             }
             Ref::Target { slot, .. }
-                if matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                ) && crate::kir::condition::object_facts_pred(filter) =>
+                if self.target(*slot)?.route() == Some(TargetRoute::Object)
+                    && crate::kir::condition::object_facts_pred(filter) =>
             {
                 Ok(())
             }

@@ -8,7 +8,7 @@ use crate::policy::{
 };
 use mtg_contracts::{
     Definition, KeywordAbility, SpellProgram, SpellResolution, SpellTiming, StaticEffect,
-    TargetDomain, TargetSpec, announced_x, fixed, kernel, kir, target_object, target_player,
+    TargetSpec, announced_x, fixed, kernel, kir, target_object, target_player,
 };
 use mtg_core::query::{self, Tri};
 use mtg_core::{PermittedView, StackHandle, VisibleObject};
@@ -25,7 +25,7 @@ fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
         && p.timing == SpellTiming::Instant
         && p.resolution == SpellResolution::Instructions
         && p.targets.len() == 1
-        && p.targets[0].domain == TargetDomain::BattlefieldPermanent
+        && p.targets[0].permanent().is_some()
         && matches!(
             p.instructions.as_slice(),
             [i] if matches!(i.verb(), kernel!(Tap { what: target_object!(0) }))
@@ -203,8 +203,8 @@ impl Strategy<'_> {
         })
     }
 
-    // Core decides legality; this ranks only objects that inhabit the domain
-    // and satisfy the filter under the shared evaluators. An unknown answer is
+    // Core decides legality; this ranks only objects of the kinds described
+    // under the shared evaluators. An unknown answer is
     // settled by core's own candidate list, never by a guess.
     pub(super) fn object_matches(
         &self,
@@ -213,37 +213,18 @@ impl Strategy<'_> {
         t: &TargetSpec,
         authoritative_candidate: bool,
     ) -> bool {
-        // Graveyard-group cards are chosen with their owner, never ranked here.
-        if o.characteristics.is_none()
-            || matches!(t.domain, TargetDomain::PlayerGraveyardCards { .. })
-        {
+        if o.characteristics.is_none() {
             return false;
         }
         let facts = query::in_view(v, o);
-        let settled = |answer: Tri| match answer {
-            Tri::Yes => true,
-            Tri::No => false,
-            Tri::Unknown => authoritative_candidate,
-        };
-        let domain = match &t.domain {
-            TargetDomain::StackOrBattlefield => &TargetDomain::BattlefieldPermanent,
-            pure => pure,
-        };
-        if !settled(query::matches_target_domain(&facts, v.viewer, domain)) {
-            return false;
-        }
-        if matches!(
-            t.domain,
-            TargetDomain::GraveyardCard { .. }
-                | TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-        ) {
-            return true;
-        }
-        self.targetable(v, o)
-            && t.filter
-                .as_ref()
-                .is_none_or(|f| settled(query::matches_permanent_filter(&facts, v.viewer, f)))
+        t.things.iter().any(|kind| {
+            let fits = match query::matches_target_kind(&facts, v.viewer, kind) {
+                Tri::Yes => true,
+                Tri::No => false,
+                Tri::Unknown => authoritative_candidate,
+            };
+            fits && (kind.place != kir::Place::Battlefield || self.targetable(v, o))
+        })
     }
 
     pub(in super::super) fn object_target(
@@ -290,8 +271,8 @@ impl Strategy<'_> {
         t: &'v TargetSpec,
         candidates: Option<&'v [ObjectHandle]>,
     ) -> impl Iterator<Item = &'v VisibleObject> {
-        let own = self.target_beneficial(d, p, t.slot)
-            || t.domain == TargetDomain::OwnGraveyardCreatureCard;
+        let own =
+            self.target_beneficial(d, p, t.slot) || t.is_own_graveyard() && t.graveyard_creature();
         // A paid source-tap activation should change its target's status.
         // Ordinary tap spells may still gain value from their draw follow-up.
         let needs_untapped = activated_permanent_tap_program(d, p);
@@ -364,7 +345,6 @@ impl Strategy<'_> {
                     .get(*target_slot as usize)?
                     .current_object()?;
                 let spec = incoming.targets.get(*target_slot as usize)?;
-                let filter = spec.filter.as_ref()?;
                 v.objects.iter().find(|o| {
                     &o.handle == handle
                     && o.controller == v.viewer && o.tapped
@@ -376,12 +356,10 @@ impl Strategy<'_> {
                     && (o.controller == threat.controller
                         || !o.has_keyword_ability(KeywordAbility::Hexproof))
                     // The incoming filter is relative to its own controller.
-                    && query::matches_permanent_filter(
-                        &query::in_view(v, o),
-                        threat.controller,
-                        filter,
-                    )
-                    .is_yes()
+                    && (spec.things.iter()).any(|kind| {
+                        query::matches_target_kind(&query::in_view(v, o), threat.controller, kind)
+                            .is_yes()
+                    })
                 })
             })
             .max_by_key(|o| (self.value(o), &o.handle))
@@ -426,27 +404,22 @@ impl Strategy<'_> {
                         .is_some_and(|h| candidates.is_none_or(|cs| cs.contains(h)))
             })
             .filter(|s| {
-                use mtg_contracts::StackTargetClass;
-                let (classes, predicate, target_count) = match &t.domain {
-                    TargetDomain::Stack {
-                        classes,
-                        predicate,
-                        target_count,
-                    } => (classes.as_slice(), predicate.as_ref(), *target_count),
-                    TargetDomain::StackOrBattlefield => {
-                        (&[StackTargetClass::Spell][..], None, None)
-                    }
-                    _ => return false,
+                let stack = t.things.iter().find_map(|kind| match &kind.place {
+                    kir::Place::Stack { holds } => Some((holds, &kind.is)),
+                    _ => None,
+                });
+                let Some((holds, is)) = stack else {
+                    return false;
                 };
-                if target_count.is_some_and(|count| s.targets.len() != count as usize) {
+                if (holds.chosen).is_some_and(|count| s.targets.len() != count as usize) {
                     return false;
                 }
-                if s.controller == v.viewer && !predicate.is_some_and(|p| p.names_you()) {
+                if s.controller == v.viewer && !is.names_you() {
                     return false;
                 }
                 if s.spell.is_some() {
-                    classes.contains(&StackTargetClass::Spell)
-                        && predicate.is_none_or(|predicate| {
+                    holds.spells
+                        && (is.is_empty() || {
                             self.entry_program(v, s, None).is_some_and(|(d, _)| {
                                 // CR 611.2c: the published spell carries
                                 // changes to its characteristics.
@@ -467,22 +440,14 @@ impl Strategy<'_> {
                                     Some((characteristics.as_ref(), &mana_value)),
                                     s.controller,
                                     v.viewer,
-                                    predicate,
+                                    is,
                                 )
                             })
                         })
                 } else {
-                    (s.ability.is_some() && classes.contains(&StackTargetClass::ActivatedAbility)
-                        || s.triggered.is_some()
-                            && classes.contains(&StackTargetClass::TriggeredAbility))
-                        && predicate.is_none_or(|predicate| {
-                            query::stack_object_matches_predicate(
-                                None,
-                                s.controller,
-                                v.viewer,
-                                predicate,
-                            )
-                        })
+                    (s.ability.is_some() && holds.activated
+                        || s.triggered.is_some() && holds.triggered)
+                        && query::stack_object_matches_predicate(None, s.controller, v.viewer, is)
                 }
             })
             .max_by_key(|s| {

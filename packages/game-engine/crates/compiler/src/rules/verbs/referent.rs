@@ -43,7 +43,7 @@ pub(super) fn target_group(
     if !target.number.is_several() {
         return Ok(None);
     }
-    if !battlefield(&target.domain) {
+    if target.permanent().is_none() {
         return Err(operand("object", "pronoun:nonpermanent_target"));
     }
     if moved(cx, Ref::target(slot)) {
@@ -281,7 +281,7 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
             .program
             .targets
             .get(slot as usize)
-            .is_some_and(|target| battlefield(&target.domain))
+            .is_some_and(|target| target.permanent().is_some())
     {
         return Err(operand("object", "pronoun:nonpermanent_target"));
     }
@@ -329,14 +329,9 @@ pub(super) fn own_graveyard_card(
     let Ok(Ref::Target { slot, .. }) = convert(cx, object, true) else {
         return Ok(None);
     };
-    match cx
-        .program
-        .targets
-        .get(slot as usize)
-        .map(|target| &target.domain)
-    {
-        Some(TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard) => {}
-        Some(TargetDomain::GraveyardCard { .. } | TargetDomain::PlayerGraveyardCards { .. }) => {
+    match cx.program.targets.get(slot as usize) {
+        Some(target) if target.is_own_graveyard() => {}
+        Some(target) if target.graveyard().is_some() => {
             return Err(operand("object", "pronoun:graveyard_entry_owner"));
         }
         _ => return Err(operand("object", "pronoun:noncard_entry")),
@@ -619,7 +614,7 @@ pub(super) fn damage_source(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Res
                 .program
                 .targets
                 .get(slot as usize)
-                .is_some_and(|target| battlefield(&target.domain))
+                .is_some_and(|target| target.permanent().is_some())
             {
                 return Err(operand("object", "pronoun:nonpermanent_target"));
             }
@@ -944,12 +939,4 @@ fn spell_slot(
         .find(|target| target.selection_id == selection)
         .map(|target| target.slot)
         .ok_or_else(|| operand("object", "target:unbound"))
-}
-
-/// CR 110.1: a target in this domain is a permanent.
-fn battlefield(domain: &TargetDomain) -> bool {
-    matches!(
-        domain,
-        TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-    )
 }

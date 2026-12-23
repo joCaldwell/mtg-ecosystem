@@ -160,12 +160,7 @@ impl Walk<'_, '_> {
     /// CR 115.1: `slot` targets a player, whose library the player searches
     /// and shuffles; an illegal target at resolution does nothing (608.2b).
     pub(super) fn target_player(&self, slot: u32) -> bool {
-        self.env.targets.get(slot as usize).is_some_and(|target| {
-            matches!(
-                target.domain,
-                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-            )
-        })
+        self.target(slot).is_ok_and(TargetSpec::is_player)
     }
 
     /// Every verb of `node` searches or shuffles `player`'s own library.

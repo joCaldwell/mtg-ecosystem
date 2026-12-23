@@ -291,7 +291,7 @@ impl VerbDesc for Counters {
             ) if match to {
                 SetExpr::One {
                     object: Ref::Target { slot, .. },
-                } => walk.domain(*slot)?.is_battlefield_permanent(),
+                } => walk.permanent_target(*slot)?,
                 // CR 608.2d: the division's chosen permanents.
                 SetExpr::Pool {
                     pool: Ref::BoundVar { id },
@@ -313,7 +313,7 @@ impl VerbDesc for Counters {
                     walk.env.context != Context::Spell
                         && walk.env.source_zone == FunctioningZone::Battlefield
                 }
-                Ref::Target { slot: other, .. } => walk.domain(*other)?.is_battlefield_permanent(),
+                Ref::Target { slot: other, .. } => walk.permanent_target(*other)?,
                 _ => false,
             } && match counter {
                 CounterSelection::Named(kind) => kind.admitted(),
@@ -345,7 +345,7 @@ impl VerbDesc for Counters {
                     }
                     SetExpr::One {
                         object: Ref::Target { slot, .. },
-                    } if walk.domain(*slot)?.is_battlefield_permanent() => Ok(Tiers::EXECUTES),
+                    } if walk.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
                     SetExpr::One {
                         object: Ref::BoundVar { .. },
                     } => Ok(Tiers::EXECUTES),
@@ -382,7 +382,7 @@ impl VerbDesc for Counters {
                     Ref::Target { slot, .. }
                         if counter.admitted()
                             && *amount > Quantity::zero()
-                            && walk.domain(*slot)?.is_battlefield_permanent() =>
+                            && walk.permanent_target(*slot)? =>
                     {
                         Ok(Tiers::EXECUTES)
                     }
@@ -530,11 +530,10 @@ impl Walk<'_, '_> {
     /// CR 122.1, 122.1a-b, 208.3: counters can be placed on any permanent the
     /// target domain admits. P/T and keyword counters act while their meaning applies.
     fn audit_counter_target_domain(&self, slot: u32) -> Result<(), KirError> {
-        match self.domain(slot)? {
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
-                Ok(())
-            }
-            _ => unaudited("counter target domain"),
+        if self.permanent_target(slot)? {
+            Ok(())
+        } else {
+            unaudited("counter target domain")
         }
     }
 }

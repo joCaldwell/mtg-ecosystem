@@ -103,19 +103,13 @@ impl Walk<'_, '_> {
             // CR 701.19c: forbidding regeneration is audited for a permanent.
             SetExpr::One {
                 object: Ref::Target { slot, .. },
-            } => match self.domain(*slot)? {
-                // CR 109.5, 701.8: "you control" narrows only which
-                // permanent is announced; destroying it is the same event.
-                TargetDomain::ControlledBattlefieldPermanent => Ok(Tiers::EXECUTES),
-                TargetDomain::BattlefieldPermanent => Ok(
-                    if self.unqualified_creature_target(*slot)? && !regeneration_forbidden {
-                        Tiers::HOSTING
-                    } else {
-                        Tiers::EXECUTES
-                    },
-                ),
-                _ => unaudited("destroy target domain"),
-            },
+            } if self.permanent_target(*slot)? => Ok(
+                if self.unqualified_creature_target(*slot)? && !regeneration_forbidden {
+                    Tiers::HOSTING
+                } else {
+                    Tiers::EXECUTES
+                },
+            ),
             _ if !regeneration_forbidden && self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
             // CR 400.7, 608.2c: what an earlier step acted on or put there.
             what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
@@ -229,14 +223,11 @@ impl Walk<'_, '_> {
                 continue;
             }
             // Top-level source exclusion is evaluated by exact object ID.
-            battlefield_target_atom(atom, true, None)?;
+            TargetSite::default().permanent(atom)?;
         }
         if !measured
             && count == Some(&Quantity::from(1))
-            && matches!(
-                self.player_target(player)?,
-                Some(TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer)
-            )
+            && (self.player_target(player)?).is_some_and(TargetSpec::is_player)
         {
             return Ok(Tiers::ALL);
         }

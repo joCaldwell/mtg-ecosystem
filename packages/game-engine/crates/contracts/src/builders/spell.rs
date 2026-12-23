@@ -1,9 +1,8 @@
 //! Builders and target-set helpers for [`SpellProgram`], delayed [`kir::Node`]s, and [`PermanentCompletion`].
-use crate::kir::Context;
+use crate::kir::{Context, TargetKind};
 use crate::{
-    CardKind, CastKeyword, Chooser, EvaluationStage, FunctioningZone, Instruction, KeywordAbility,
-    PermanentCompletion, PermanentFilter, SpellProgram, SpellResolution, SpellTiming, TargetDomain,
-    TargetNumber, TargetSpec, kir,
+    CardKind, CastKeyword, FunctioningZone, Instruction, KeywordAbility, PermanentCompletion,
+    SpellProgram, SpellResolution, SpellTiming, TargetRoute, TargetSpec, kir,
 };
 
 impl SpellProgram {
@@ -32,11 +31,11 @@ impl SpellProgram {
         );
         kir::target_slots(node).iter().all(|&slot| {
             self.targets.get(slot as usize).is_some_and(|target| {
-                target.domain.is_battlefield_permanent()
-                    || target.domain.is_graveyard() && (!shuffle || target.domain.is_own_graveyard())
+                target.permanent().is_some()
+                    || target.graveyard().is_some() && (!shuffle || target.is_own_graveyard())
                     // CR 115.4, 120.3: only damage acts on players and
                     // permanents alike.
-                    || target.domain == TargetDomain::AnyDamageTarget
+                    || target.route() == Some(TargetRoute::Entity)
                         && matches!(node.verb(), Some(kir::Verb::Damage { .. }))
             })
         }) && node.batches_targets()
@@ -130,35 +129,23 @@ impl SpellProgram {
     pub fn mutating(&self) -> Self {
         self.clone()
             .with_resolution(SpellResolution::Merge)
-            .with_targets([TargetSpec {
-                slot: 0,
-                mode: None,
-                selection_id: CastKeyword::Mutate.wire_name().into(),
-                chooser: Chooser::Controller,
-                stage: EvaluationStage::Announcement,
-                domain: TargetDomain::BattlefieldPermanent,
-                number: TargetNumber::default(),
-                distinct_from: vec![],
-                together: None,
-                filter: Some(PermanentFilter {
-                    types: vec![CardKind::Creature],
-                    non_types: vec![],
-                    non_colors: vec![],
-                    opponent: false,
-                    tapped: false,
-                    power: None,
-                    predicate: Some(kir::Pred(vec![
-                        kir::Atom::NotSubtype {
-                            subtype: "Human".into(),
+            .with_targets([TargetSpec::new(
+                0,
+                CastKeyword::Mutate.wire_name(),
+                vec![TargetKind::permanent(kir::Pred(vec![
+                    kir::Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    kir::Atom::NotSubtype {
+                        subtype: "Human".into(),
+                    },
+                    kir::Atom::OwnedBy {
+                        player: kir::PlayerExpr::OwnerOf {
+                            object: kir::Ref::Source,
                         },
-                        kir::Atom::OwnedBy {
-                            player: kir::PlayerExpr::OwnerOf {
-                                object: kir::Ref::Source,
-                            },
-                        },
-                    ])),
-                }),
-            }])
+                    },
+                ]))],
+            )])
     }
     /// CR 702.103b: this permanent spell cast bestowed.
     pub fn bestowed(&self) -> Self {
@@ -201,9 +188,10 @@ impl SpellProgram {
             .with_targets([TargetSpec::new(
                 slot,
                 CastKeyword::Awaken.wire_name(),
-                TargetDomain::ControlledBattlefieldPermanent,
-            )
-            .with_filter(PermanentFilter::any().with_types([CardKind::Land]))])
+                vec![TargetKind::permanent(kir::Pred::lands_you_control(
+                    Context::Spell,
+                ))],
+            )])
             .with_instructions([
                 Instruction::act(counters, block),
                 Instruction::act(becomes, block),

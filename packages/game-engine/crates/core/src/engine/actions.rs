@@ -63,13 +63,12 @@ impl StackKind {
         }
     }
 
-    pub(super) fn target_class(&self) -> Option<mtg_contracts::StackTargetClass> {
-        use mtg_contracts::StackTargetClass;
+    pub(super) fn is_in(&self, holds: &mtg_contracts::kir::StackPlace) -> bool {
         match self {
-            Self::Spell => Some(StackTargetClass::Spell),
-            Self::Activated { .. } => Some(StackTargetClass::ActivatedAbility),
-            Self::Triggered { .. } => Some(StackTargetClass::TriggeredAbility),
-            Self::Replacement { .. } => None,
+            Self::Spell => holds.spells,
+            Self::Activated { .. } => holds.activated,
+            Self::Triggered { .. } => holds.triggered,
+            Self::Replacement { .. } => false,
         }
     }
 

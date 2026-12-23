@@ -5,8 +5,8 @@ use super::super::{Failure, StepCx, lower_step, operand, pilot_amount, reads_onl
 use super::{divided_total, field, one_member, paid_count, printed_count};
 use crate::ast;
 use mtg_contracts::{
-    Instruction, TargetNumber,
-    kir::{self, Amount, Context, PlayerExpr, TargetRoute, Verb},
+    Instruction, TargetNumber, TargetRoute,
+    kir::{self, Amount, Context, PlayerExpr, Verb},
 };
 
 /// Lower one step whose operand announces a group of several targets, or

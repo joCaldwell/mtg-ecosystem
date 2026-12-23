@@ -51,13 +51,8 @@ fn trig<'a>(targets: &'a [TargetSpec], event: Option<&'a EventPattern>) -> Env<'
     (e.context, e.source_zone, e.event) = (Context::Triggered, FZ::Battlefield, event);
     e
 }
-fn target(dom: TargetDomain, cr: bool) -> Vec<TargetSpec> {
-    let t = TargetSpec::new(0, "line:0:1", dom);
-    vec![if cr {
-        t.with_filter(PermanentFilter::any().with_types([CardKind::Creature]))
-    } else {
-        t
-    }]
+fn target(kind: TargetKind) -> Vec<TargetSpec> {
+    vec![TargetSpec::new(0, "line:0:1", vec![kind])]
 }
 fn run_table(block: &str, env: &Env<'_>) {
     for (want, raw) in lines(block).map(|l| l.split_once('|').unwrap()) {
@@ -122,8 +117,8 @@ err|1|{"event":"becomes_tapped","object":[],"payment":{"keyword":"crew","source"
         r#"{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"target","slot":0}},"amount":{"amount":"fixed","value":"2"}}}"#,
     );
     let (pt, ct) = (
-        target(TargetDomain::AnyPlayer, false),
-        target(TargetDomain::BattlefieldPermanent, true),
+        target(TargetKind::player(PlayerExpr::EachPlayer)),
+        target(TargetKind::permanent(Pred::creatures())),
     );
     assert!(
         matches!(check(&tgain, &e), Err(KirError::Scope(_)))
@@ -247,7 +242,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
         k(r#"{"optional":{"chooser":$YS,"node":{"do":{"verb":"destroy","what":$T0}}}}"#);
     let ch = check(
         &opt_d,
-        &spell(&target(TargetDomain::BattlefieldPermanent, false)),
+        &spell(&target(TargetKind::permanent(Pred::default()))),
     )
     .unwrap();
     assert!(
@@ -295,7 +290,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
             ..trig(&[], None)
         },
     );
-    let ct = target(TargetDomain::BattlefieldPermanent, true);
+    let ct = target(TargetKind::permanent(Pred::creatures()));
     let mut env = spell(&ct);
     (env.context, env.source_zone) = (Context::Triggered, FZ::Graveyard);
     let bf = Env {
@@ -318,7 +313,7 @@ fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
         r#"ua|{"do":{"verb":"continuous","hold":{"what":$T0,"until":"end_of_turn"},"changes":[{"change":"subtypes","op":"add","family":"creature","subtypes":{"value":"listed","subtypes":[]}}]}}"#,
         &spell(&ct),
     );
-    let pt = target(TargetDomain::BattlefieldPermanent, false);
+    let pt = target(TargetKind::permanent(Pred::default()));
     let ab = trig(&pt, None);
     run_table(
         r#"

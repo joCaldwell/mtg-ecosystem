@@ -1,8 +1,9 @@
 //! Bounded strategy candidates from the real root's permitted observation only.
 //! This is an explicitly pruned adapter, never an exhaustive legality oracle.
+use mtg_contracts::kir::Place;
 use mtg_contracts::{
     CardKind, Catalog, Color, Definition, FunctioningZone, ManaCost, Quantity, SpellProgram,
-    TargetDomain, canonical, fixed, kernel, sha256, target_object, target_player,
+    TargetRoute, TargetSpec, canonical, fixed, kernel, sha256, target_object, target_player,
 };
 use mtg_core::{
     Decision, ObjectHandle, Observation, PlayerId, PlayerTargetEntity, Reason, RootHandleMap,
@@ -242,93 +243,67 @@ fn target_plans(
     if program.targets.is_empty() {
         return Ok(vec![TargetPlan::None]);
     }
-    let domain = &program.targets[0].domain;
-    if program.targets.iter().any(|s| &s.domain != domain) {
-        return Err("candidate adapter does not admit mixed target domains".into());
+    let route = program.targets[0].route();
+    if program.targets.iter().any(|target| target.route() != route) {
+        return Err("candidate adapter does not admit mixed targets".into());
     }
     let view = &observation.view;
     let own = beneficial(program);
-    let mut objects = view
-        .objects
-        .iter()
-        .filter(|o| {
-            mtg_core::query::matches_target_domain(
-                &mtg_core::query::in_view(view, o),
-                view.viewer,
-                domain,
-            )
-            .is_yes()
-        })
-        .collect::<Vec<_>>();
-    objects.sort_by(|a, b| {
-        ((a.controller == view.viewer) != own, &a.handle)
-            .cmp(&((b.controller == view.viewer) != own, &b.handle))
-    });
-    let mut players = view
-        .players
-        .iter()
-        .filter(|p| {
-            p.status == mtg_core::PlayerStatus::Live
-                && (domain != &TargetDomain::OpponentPlayer || p.player != view.viewer)
-        })
-        .map(|p| p.player)
-        .collect::<Vec<_>>();
-    players.sort_by_key(|p| ((*p == view.viewer) != own, p.0));
-    let common = match domain {
-        TargetDomain::ControlledBattlefieldPermanent
-        | TargetDomain::OwnGraveyardCreatureCard
-        | TargetDomain::PlayerGraveyardCards { .. }
-        | TargetDomain::GraveyardCard { .. }
-        | TargetDomain::OwnGraveyardCard
-        | TargetDomain::StackOrBattlefield => {
-            return Err("staples target outside foundations search".into());
-        }
-        TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer => players
-            .iter()
-            .map(|p| TargetPlan::Players { players: vec![*p] })
-            .collect(),
-        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => players
-            .iter()
-            .map(|p| TargetPlan::Entities {
-                entities: vec![PlayerTargetEntity::Player { player: *p }],
+    // The permitted view may lack a fact a description needs, so only a
+    // definite match is offered.
+    let objects = |target: &TargetSpec| {
+        let mut found = (view.objects.iter())
+            .filter(|o| {
+                let facts = mtg_core::query::in_view(view, o);
+                (target.things.iter()).any(|kind| {
+                    mtg_core::query::matches_target_kind(&facts, view.viewer, kind).is_yes()
+                })
             })
-            .chain(objects.iter().map(|o| TargetPlan::Entities {
-                entities: vec![PlayerTargetEntity::Object {
-                    object: o.handle.clone(),
-                }],
-            }))
-            .collect(),
-        TargetDomain::BattlefieldPermanent | TargetDomain::Stack { .. } => vec![],
+            .collect::<Vec<_>>();
+        found.sort_by(|a, b| {
+            ((a.controller == view.viewer) != own, &a.handle)
+                .cmp(&((b.controller == view.viewer) != own, &b.handle))
+        });
+        found.into_iter().map(|o| o.handle.clone())
+    };
+    let players = |target: &TargetSpec| {
+        let opponents = (target.things.iter())
+            .any(|kind| matches!(&kind.place, Place::Players { who } if who.is_opponents_of_you()));
+        let mut found = (view.players.iter())
+            .filter(|p| {
+                p.status == mtg_core::PlayerStatus::Live && (!opponents || p.player != view.viewer)
+            })
+            .map(|p| p.player)
+            .collect::<Vec<_>>();
+        found.sort_by_key(|p| ((*p == view.viewer) != own, p.0));
+        found
     };
     let mut plans = vec![TargetPlan::None];
     for target in &program.targets {
-        // Evaluate each slot independently. The permitted view may lack a
-        // fact needed by the filter, so only a definite match is offered.
-        let filtered;
-        let variants = if domain == &TargetDomain::BattlefieldPermanent {
-            filtered = objects
-                .iter()
-                .filter(|o| {
-                    target.filter.as_ref().is_some_and(|filter| {
-                        mtg_core::query::matches_permanent_filter(
-                            &mtg_core::query::in_view(view, o),
-                            view.viewer,
-                            filter,
-                        )
-                        .is_yes()
-                    })
+        let variants: Vec<_> = match route {
+            Some(TargetRoute::Player) => (players(target).into_iter())
+                .map(|player| TargetPlan::Players {
+                    players: vec![player],
                 })
-                .map(|o| TargetPlan::Objects {
-                    objects: vec![o.handle.clone()],
+                .collect(),
+            Some(TargetRoute::Entity) => (players(target).into_iter())
+                .map(|player| PlayerTargetEntity::Player { player })
+                .chain(objects(target).map(|object| PlayerTargetEntity::Object { object }))
+                .map(|entity| TargetPlan::Entities {
+                    entities: vec![entity],
                 })
-                .collect::<Vec<_>>();
-            &filtered
-        } else {
-            &common
+                .collect(),
+            Some(TargetRoute::Object) if target.permanent().is_some() => objects(target)
+                .map(|object| TargetPlan::Objects {
+                    objects: vec![object],
+                })
+                .collect(),
+            Some(TargetRoute::Stack) => vec![],
+            _ => return Err("staples target outside foundations search".into()),
         };
         let mut next = vec![];
         'outer: for prefix in &plans {
-            for choice in variants {
+            for choice in &variants {
                 check()?;
                 let plan = match (prefix, choice) {
                     (TargetPlan::None, choice) => choice.clone(),
@@ -531,7 +506,7 @@ pub fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mtg_contracts::{PermanentFilter, TargetSpec};
+    use mtg_contracts::kir::{Atom, Pred, TargetKind};
 
     #[test]
     fn target_plans_require_a_known_match_for_each_slot() {
@@ -568,9 +543,8 @@ mod tests {
                 TargetSpec::new(
                     s as u32,
                     format!("line:0:{s}"),
-                    TargetDomain::BattlefieldPermanent,
+                    vec![TargetKind::permanent(Pred(vec![Atom::Type { kind: k }]))],
                 )
-                .with_filter(PermanentFilter::any().with_types([k]))
             })
             .collect();
         let want = [TargetPlan::Objects {

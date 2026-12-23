@@ -195,7 +195,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                         cx.program,
                         cx.slots,
                         target.selection_id.as_deref().unwrap_or(""),
-                        TargetDomain::AnyDamageTarget,
+                        kir::TargetKind::any_target(),
                     )?,
                     member: None,
                 },

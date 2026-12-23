@@ -1,125 +1,7 @@
-use crate::{
-    CardKind, Chooser, Color, EvaluationStage, Quantity, is_false, kir, power_filtered_removal,
-};
+use crate::{CardKind, Chooser, EvaluationStage, Quantity, kir};
+use kir::{Atom, Place, PlayerExpr, Pred, StackPlace, TargetKind, ZoneExpr};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-
-/// CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
-/// stack. An activated mana ability never becomes a stack object (CR 605.3b).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum StackTargetClass {
-    Spell,
-    ActivatedAbility,
-    TriggeredAbility,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum TargetDomain {
-    PlayerGraveyardCards {
-        owner_slot: u32,
-        maximum: u8,
-    },
-    BattlefieldPermanent,
-    ControlledBattlefieldPermanent,
-    OwnGraveyardCreatureCard,
-    OwnGraveyardCard,
-    /// CR 404.1: a card in any graveyard, or only an opponent's.
-    GraveyardCard {
-        opponents_only: bool,
-    },
-    OpponentPlayer,
-    Stack {
-        classes: Vec<StackTargetClass>,
-        /// A restriction on the spell alternative (CR 115.1, 202.3).
-        /// Ability alternatives have no spell characteristics.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        predicate: Option<kir::Pred>,
-        /// CR 115.7a: exact number of targets announced by the spell.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        target_count: Option<u32>,
-    },
-    /// CR 109.2–b, 115.2b: one spell on the stack or one permanent
-    /// on the battlefield. A TargetSpec filter describes the permanent arm.
-    StackOrBattlefield,
-    /// CR 115.4: creatures, players, planeswalkers and battles. The closed
-    /// scenario admits creature, player and planeswalker inhabitants.
-    AnyDamageTarget,
-    PlayerOrPlaneswalker,
-    AnyPlayer,
-}
-
-impl TargetDomain {
-    pub fn is_player(&self) -> bool {
-        matches!(self, Self::AnyPlayer | Self::OpponentPlayer)
-    }
-
-    pub fn is_battlefield_permanent(&self) -> bool {
-        matches!(
-            self,
-            Self::BattlefieldPermanent | Self::ControlledBattlefieldPermanent
-        )
-    }
-
-    /// CR 601.2c: how a per-player pick limits this domain to its own
-    /// player: the cards in that player's graveyard, or the permanents they
-    /// control.
-    pub fn pick_atom(&self) -> kir::Atom {
-        let player = kir::PlayerExpr::Is {
-            who: kir::Ref::PickPlayer,
-        };
-        match self {
-            Self::GraveyardCard { .. } => kir::Atom::OwnedBy { player },
-            _ => kir::Atom::ControlledBy { player },
-        }
-    }
-
-    pub fn stack_spells() -> Self {
-        Self::Stack {
-            classes: vec![StackTargetClass::Spell],
-            predicate: None,
-            target_count: None,
-        }
-    }
-
-    pub fn stack_abilities() -> Self {
-        Self::Stack {
-            classes: vec![
-                StackTargetClass::ActivatedAbility,
-                StackTargetClass::TriggeredAbility,
-            ],
-            predicate: None,
-            target_count: None,
-        }
-    }
-
-    /// Cards in graveyards (CR 404).
-    pub fn is_graveyard(&self) -> bool {
-        self.is_own_graveyard() || matches!(self, Self::GraveyardCard { .. })
-    }
-
-    /// Cards in the graveyard of the player who announces the target.
-    pub fn is_own_graveyard(&self) -> bool {
-        matches!(
-            self,
-            Self::OwnGraveyardCard | Self::OwnGraveyardCreatureCard
-        )
-    }
-
-    pub fn stack_allows(&self, class: StackTargetClass) -> bool {
-        matches!(self, Self::Stack { classes, .. } if classes.contains(&class))
-    }
-
-    /// CR 608.2h: a target whose current or last-known controller the
-    /// resolving frame records: a battlefield permanent, or a spell or
-    /// ability on the stack. A stack-or-battlefield target records none.
-    pub fn records_controller(&self) -> bool {
-        self.is_battlefield_permanent() || matches!(self, Self::Stack { .. })
-    }
-}
 
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -133,7 +15,8 @@ pub struct TargetSpec {
     pub selection_id: String,
     pub chooser: Chooser,
     pub stage: EvaluationStage,
-    pub domain: TargetDomain,
+    /// What each pick may be: a thing of any one of these kinds.
+    pub things: Vec<TargetKind>,
     /// How many objects or players this one use of "target" announces.
     #[serde(default, skip_serializing_if = "TargetNumber::is_one")]
     pub number: TargetNumber,
@@ -143,8 +26,6 @@ pub struct TargetSpec {
     /// What the members of this group must satisfy as a whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub together: Option<Together>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<PermanentFilter>,
 }
 
 /// CR 601.2c, 608.2b: a condition on the members of one target group as a
@@ -305,48 +186,137 @@ impl TargetNumber {
     }
 }
 
+/// How the runtime announces a target group, which decides the payment path
+/// of an activated ability (CR 601.2c, 602.2b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetRoute {
+    /// Permanents and cards in graveyards.
+    Object,
+    /// CR 115.4: players and permanents alike.
+    Entity,
+    Player,
+    Stack,
+    StackOrBattlefield,
+}
+
 impl TargetSpec {
+    /// `None` for a mixture of places nothing announces together.
+    pub fn route(&self) -> Option<TargetRoute> {
+        let (mut objects, mut cards, mut players, mut stack) = (false, false, false, false);
+        for kind in &self.things {
+            match kind.place {
+                Place::Battlefield => objects = true,
+                Place::Cards { .. } => cards = true,
+                Place::Players { .. } => players = true,
+                Place::Stack { .. } => stack = true,
+            }
+        }
+        Some(match (objects, cards, players, stack) {
+            (true, _, false, false) | (false, true, false, false) => TargetRoute::Object,
+            (true, false, true, false) => TargetRoute::Entity,
+            (false, false, true, false) => TargetRoute::Player,
+            (false, false, false, true) => TargetRoute::Stack,
+            (true, false, false, true) => TargetRoute::StackOrBattlefield,
+            _ => return None,
+        })
+    }
+
+    /// The group's one kind, when it lists no other.
+    fn only(&self) -> Option<&TargetKind> {
+        match self.things.as_slice() {
+            [kind] => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// CR 109.2: what a permanent of this group must be, when the group
+    /// names nothing else.
+    pub fn permanent(&self) -> Option<&Pred> {
+        self.only()
+            .filter(|kind| kind.place == Place::Battlefield)
+            .map(|kind| &kind.is)
+    }
+
+    /// CR 404.1: the graveyards this group's cards are in and what they must
+    /// be, when the group names nothing else.
+    pub fn graveyard(&self) -> Option<(&ZoneExpr, &Pred)> {
+        match self.only()? {
+            TargetKind {
+                place: Place::Cards { zone },
+                is,
+            } => Some((zone, is)),
+            _ => None,
+        }
+    }
+
+    /// Only cards in the graveyard of the player who announces them.
+    pub fn is_own_graveyard(&self) -> bool {
+        matches!(self.graveyard(), Some((ZoneExpr::Graveyard { of }, _)) if of.is_you())
+    }
+
+    /// CR 112.1: what an object on the stack must be, when the group names
+    /// nothing else.
+    pub fn stack(&self) -> Option<(&StackPlace, &Pred)> {
+        match self.only()? {
+            TargetKind {
+                place: Place::Stack { holds },
+                is,
+            } => Some((holds, is)),
+            _ => None,
+        }
+    }
+
+    /// CR 102.1: the players this group names, when it names nothing else.
+    pub fn players(&self) -> Option<&PlayerExpr> {
+        match &self.only()?.place {
+            Place::Players { who } => Some(who),
+            _ => None,
+        }
+    }
+
+    pub fn is_player(&self) -> bool {
+        self.players().is_some()
+    }
+
+    /// Every pick is a permanent and the description requires a creature.
+    /// A subtype alone may also name a kindred permanent (CR 308.2).
+    pub fn is_creature(&self) -> bool {
+        self.permanent().is_some_and(Pred::only_creatures)
+    }
+
+    /// CR 608.2h: the resolving frame records the current or last-known
+    /// controller of a pick: a permanent, or a spell or ability on the stack.
+    pub fn records_controller(&self) -> bool {
+        self.permanent().is_some() || self.stack().is_some()
+    }
+
+    /// CR 601.2c: how a per-player pick is limited to its own player: the
+    /// cards in that player's graveyard, or the permanents they control.
+    pub fn pick_atom(&self) -> Atom {
+        let player = PlayerExpr::Is {
+            who: kir::Ref::PickPlayer,
+        };
+        if self.graveyard().is_some() {
+            Atom::OwnedBy { player }
+        } else {
+            Atom::ControlledBy { player }
+        }
+    }
+
     /// CR 109.2a, 608.2b: the slot must name a creature card in a graveyard.
     pub fn graveyard_creature(&self) -> bool {
-        self.domain == TargetDomain::OwnGraveyardCreatureCard
-            || (matches!(
-                self.domain,
-                TargetDomain::GraveyardCard { .. } | TargetDomain::OwnGraveyardCard
-            ) && self
-                .filter
-                .as_ref()
-                .is_some_and(PermanentFilter::requires_creature))
+        (self.graveyard()).is_some_and(|(_, is)| is.only_creatures())
     }
 
     /// CR 702.5a: the target of an Aura spell, which is also its enchant
-    /// ability; `None` enchants whatever the domain holds.
-    pub fn enchant(domain: TargetDomain, filter: Option<PermanentFilter>) -> Self {
-        Self {
-            slot: 0,
-            selection_id: "attachment-host".into(),
-            chooser: Chooser::Controller,
-            stage: EvaluationStage::Announcement,
-            domain,
-            number: TargetNumber::default(),
-            distinct_from: vec![],
-            together: None,
-            filter,
-            mode: None,
-        }
+    /// ability.
+    pub fn enchant(host: TargetKind) -> Self {
+        Self::new(0, "attachment-host", vec![host])
     }
 
     /// CR 702.103b: "enchant creature", which a bestowed spell gains.
     pub fn enchant_creature() -> Self {
-        let creature = PermanentFilter {
-            types: vec![CardKind::Creature],
-            non_types: vec![],
-            non_colors: vec![],
-            opponent: false,
-            tapped: false,
-            power: None,
-            predicate: None,
-        };
-        Self::enchant(TargetDomain::BattlefieldPermanent, Some(creature))
+        Self::enchant(TargetKind::permanent(Pred::creatures()))
     }
 
     /// CR 702.5a, 303.4a/c/e: an Aura's enchant restriction. A player, or
@@ -359,101 +329,34 @@ impl TargetSpec {
         fn kind(kind: &CardKind) -> bool {
             !matches!(kind, CardKind::Instant | CardKind::Sorcery)
         }
-        fn term(atom: &kir::Atom) -> bool {
+        fn term(atom: &Atom) -> bool {
             match atom {
-                kir::Atom::Type { kind: k } => kind(k),
-                kir::Atom::Legendary
-                | kir::Atom::NotLegendary
-                | kir::Atom::Basic
-                | kir::Atom::NotBasic
-                | kir::Atom::Color { .. }
-                | kir::Atom::Subtype { .. }
-                | kir::Atom::NotSubtype { .. } => true,
+                Atom::Type { kind: k } | Atom::NotType { kind: k } => kind(k),
+                Atom::AnyType { kinds } => kinds.iter().all(kind),
+                Atom::Legendary
+                | Atom::NotLegendary
+                | Atom::Basic
+                | Atom::NotBasic
+                | Atom::Color { .. }
+                | Atom::NotColor { .. }
+                | Atom::Subtype { .. }
+                | Atom::NotSubtype { .. } => true,
                 _ => false,
             }
         }
-        let permanent = |f: &PermanentFilter, controlled: bool| {
-            f.types.iter().all(kind)
-                && f.non_types.iter().all(kind)
-                && !(controlled && f.opponent)
-                && !f.tapped
-                && f.power.is_none()
-                && f.predicate.iter().flat_map(|p| &p.0).all(|atom| match atom {
-                    kir::Atom::AnyOf { alternatives } => {
-                        alternatives.len() > 1
-                            && alternatives
-                                .iter()
-                                .all(|alternative| matches!(alternative.0.as_slice(), [one] if term(one)))
-                    }
-                    atom => term(atom),
-                })
-        };
-        match (&self.domain, &self.filter) {
-            (TargetDomain::AnyPlayer, None) => true,
-            (TargetDomain::BattlefieldPermanent, Some(filter)) => permanent(filter, false),
-            (TargetDomain::ControlledBattlefieldPermanent, Some(filter)) => permanent(filter, true),
+        match (self.players(), self.permanent()) {
+            (Some(players), _) => *players == PlayerExpr::EachPlayer,
+            (_, Some(is)) => is.0.iter().all(|atom| match atom {
+                Atom::ControlledBy { player } => player.is_you() || player.is_opponents_of_you(),
+                Atom::AnyOf { alternatives } => {
+                    alternatives.len() > 1
+                        && alternatives.iter().all(
+                            |alternative| matches!(alternative.0.as_slice(), [one] if term(one)),
+                        )
+                }
+                atom => term(atom),
+            }),
             _ => false,
         }
     }
-}
-
-/// Finite CR 115 filters; an empty type set means any permanent. Types are
-/// alternatives; exclusions, controller and tapped restrictions are intersections.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PermanentFilter {
-    pub types: Vec<CardKind>,
-    pub non_types: Vec<CardKind>,
-    pub non_colors: Vec<Color>,
-    pub opponent: bool,
-    /// Require the current battlefield incarnation to be tapped (CR 110.5,
-    /// 601.2c, 608.2b). False imposes no tap-status restriction.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub tapped: bool,
-    /// Derived creature power at target selection and resolution (CR 601.2c, 608.2b).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "power_filtered_removal::deserialize_power"
-    )]
-    #[schemars(with = "CreaturePowerFilter")]
-    pub power: Option<CreaturePowerFilter>,
-    /// Additional fixed characteristic tests at announcement and resolution.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub predicate: Option<kir::Pred>,
-}
-
-impl PermanentFilter {
-    /// The explicit type alternatives must require a creature (CR 601.2c).
-    /// A subtype alone may also name a kindred permanent (CR 308.2).
-    pub fn requires_creature(&self) -> bool {
-        self.types == [CardKind::Creature]
-    }
-
-    /// CR 301.7: every permanent the filter admits is a Vehicle.
-    pub(crate) fn requires_vehicle(&self) -> bool {
-        self.predicate
-            .iter()
-            .flat_map(|p| &p.0)
-            .any(|atom| matches!(atom, kir::Atom::Subtype { subtype } if subtype == "Vehicle"))
-    }
-
-    pub(crate) fn is_unqualified_creature(&self) -> bool {
-        self.requires_creature()
-            && self.non_types.is_empty()
-            && self.non_colors.is_empty()
-            && !self.opponent
-            && !self.tapped
-            && self.power.is_none()
-            && self.predicate.is_none()
-    }
-}
-
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "comparison", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CreaturePowerFilter {
-    AtLeast { value: Quantity },
-    AtMost { value: Quantity },
 }

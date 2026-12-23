@@ -102,7 +102,7 @@ impl Walk<'_, '_> {
             DamageTo::Objects {
                 set: SetExpr::Targets { slots },
             } if matches!(slots.as_slice(), [slot]
-                if matches!(self.domain(*slot), Ok(TargetDomain::AnyDamageTarget))) =>
+                if self.target(*slot).is_ok_and(|t| t.route() == Some(TargetRoute::Entity))) =>
             {
                 self.target_group(slots[0], &[RefKind::Entity], "damage recipient")
             }
@@ -232,12 +232,7 @@ impl Walk<'_, '_> {
             // artifact. That artifact deals damage ..."). CR 208.3, 120.8: a
             // noncreature target or entered object has no power, so it
             // deals 0, which is no damage.
-            Ref::Target { slot, .. }
-                if matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                ) => {}
+            Ref::Target { slot, .. } if self.permanent_target(*slot)? => {}
             Ref::EventObject { .. } => {}
             earlier if self.earlier_permanent(earlier) => {}
             _ => return unaudited("damage source"),
@@ -249,29 +244,14 @@ impl Walk<'_, '_> {
     fn reviewed_damage_target(&self, slot: u32) -> Result<bool, KirError> {
         Ok(self.creature_target(slot)?
             || self.creature_or_planeswalker_filter(slot)?
-            || matches!(
-                self.domain(slot)?,
-                TargetDomain::AnyDamageTarget
-                    | TargetDomain::OpponentPlayer
-                    | TargetDomain::PlayerOrPlaneswalker
-            ))
+            || self.target(slot)?.route() == Some(TargetRoute::Entity)
+            || (self.target(slot)?.players()).is_some_and(PlayerExpr::is_opponents_of_you))
     }
 
     /// A filtered permanent target restricted to creatures and planeswalkers.
     fn creature_or_planeswalker_filter(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(matches!(
-            self.domain(slot)?,
-            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-        ) && self.env.targets[slot as usize]
-            .filter
-            .as_ref()
-            .is_some_and(|filter| {
-                filter.types.contains(&CardKind::Planeswalker)
-                    && filter
-                        .types
-                        .iter()
-                        .all(|kind| matches!(kind, CardKind::Creature | CardKind::Planeswalker))
-            }))
+        let target = self.target(slot)?;
+        Ok(target.permanent().is_some() && target.things.iter().all(TargetKind::damageable))
     }
 
     pub(super) fn audit_damage_part(&self, part: &DamageTo) -> Result<(), KirError> {
@@ -312,7 +292,7 @@ impl Walk<'_, '_> {
             Ref::Target { slot, .. } => {
                 if self.reviewed_damage_target(*slot)?
                     || self.creature_target(*slot)?
-                    || self.domain(*slot)? == &TargetDomain::AnyPlayer
+                    || self.target(*slot)?.is_player()
                 {
                     Ok(())
                 } else {

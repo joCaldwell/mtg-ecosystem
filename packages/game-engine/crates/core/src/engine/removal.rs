@@ -65,25 +65,6 @@ impl TargetFacts {
         )
     }
 }
-/// CR 601.2c, 603.3d, 608.2b: what a target's description reads beyond its
-/// source: the targeting spell or ability once it is on the stack (its
-/// event and the source's last known facts) and the player a per-player
-/// pick was made for.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct TargetBinding<'a> {
-    pub(crate) entry: Option<&'a StackInstance>,
-    /// The owner of a spell copy that has no identity yet.
-    pub(crate) owner: Option<PlayerId>,
-    pub(crate) pick: Option<PlayerId>,
-}
-
-impl<'a> TargetBinding<'a> {
-    /// The triggered ability's frozen event.
-    pub(crate) fn event(&self) -> Option<&'a triggers::EventBinding> {
-        self.entry?.kind.event_binding().ok()
-    }
-}
-
 impl RulesTxn {
     /// CR608.2h: read current information when an effect applies, retaining the
     /// last expected-zone appearance before a move/departure. Refresh on every
@@ -92,50 +73,6 @@ impl RulesTxn {
     #[inline]
     pub(super) fn refresh_removal_target_facts(&mut self) -> Result<(), String> {
         refresh_removal_target_facts(self)
-    }
-
-    /// CR 109.2, 201.5, 601.2c, 608.2b: a battlefield target's criteria for
-    /// `controller`. "Another" (`IsNot` the source) excludes `source`, the
-    /// targeting object's own identity.
-    #[inline]
-    pub(crate) fn permanent_target_legal(
-        &self,
-        object: ObjectId,
-        controller: PlayerId,
-        source: Option<ObjectId>,
-        spec: &TargetSpec,
-        binding: TargetBinding<'_>,
-    ) -> Result<bool, String> {
-        permanent_target_legal(self, object, controller, source, spec, binding)
-    }
-
-    /// CR 115.1, 303.4a/c, 601.2c, 608.2b: whether `object` meets the
-    /// battlefield domain and criteria of `spec` for `controller` ("you"),
-    /// apart from targetability. A target and an Aura's enchant restriction
-    /// read the same criteria. `binding` holds the players a bound
-    /// controller term reads (CR 601.2c, 603.3d, 608.2b).
-    #[inline]
-    pub(crate) fn permanent_spec_matches(
-        &self,
-        object: ObjectId,
-        controller: PlayerId,
-        source: Option<ObjectId>,
-        spec: &TargetSpec,
-        binding: TargetBinding<'_>,
-    ) -> Result<crate::query::Tri, String> {
-        permanent_spec_matches(self, object, controller, source, spec, binding)
-    }
-
-    /// CR 115.1, 601.2c, 605.3b, 608.2b: only complete on-stack
-    /// invocations satisfy a stack domain. Spell predicates do not read abilities.
-    #[inline]
-    pub(super) fn stack_target_legal(
-        &self,
-        entry: &StackInstance,
-        chooser: PlayerId,
-        domain: &TargetDomain,
-    ) -> bool {
-        stack_target_legal(self, entry, chooser, domain)
     }
 
     #[inline]
@@ -153,14 +90,10 @@ impl RulesTxn {
     }
 }
 
-fn tracks_target_slot(domain: &TargetDomain) -> bool {
-    domain.records_controller()
-        || matches!(
-            domain,
-            TargetDomain::GraveyardCard { .. }
-                | TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-        )
+/// Only what a group of objects alone names is remembered.
+fn tracks_target_slot(spec: &TargetSpec) -> bool {
+    use mtg_contracts::TargetRoute::{Object, Stack};
+    matches!(spec.route(), Some(Object | Stack))
 }
 fn target_information_frame_ref<'a>(
     mut frame: &'a Frame,
@@ -295,169 +228,13 @@ fn refresh_target_facts(
     }
     Ok(())
 }
-fn permanent_target_legal(
-    txn: &RulesTxn,
-    object: ObjectId,
-    controller: PlayerId,
-    source: Option<ObjectId>,
-    spec: &TargetSpec,
-    binding: TargetBinding<'_>,
-) -> Result<bool, String> {
-    Ok(txn.targetable_by(object, controller)?
-        && txn
-            .permanent_spec_matches(object, controller, source, spec, binding)?
-            .is_yes())
-}
-fn permanent_spec_matches(
-    txn: &RulesTxn,
-    object: ObjectId,
-    controller: PlayerId,
-    source: Option<ObjectId>,
-    spec: &TargetSpec,
-    binding: TargetBinding<'_>,
-) -> Result<crate::query::Tri, String> {
-    use crate::query::Tri;
-    let (Some(filter), Ok(current)) = (&spec.filter, txn.current(object)) else {
-        return Ok(Tri::No);
-    };
-    if spec.domain == TargetDomain::ControlledBattlefieldPermanent
-        && current.controller != controller
-    {
-        return Ok(Tri::No);
-    }
-    crate::query::matches_permanent_filter_with_source(
-        &txn.object_facts(current),
-        controller,
-        filter,
-        Some(source == Some(object)),
-        |atom| match atom {
-            mtg_contracts::kir::Atom::History { query, cmp, value } => {
-                let observed = txn.read_history(
-                    query,
-                    history_query::HistoryContext {
-                        candidate: Some(object),
-                        source,
-                        ..history_query::HistoryContext::for_controller(controller)
-                    },
-                )?;
-                Ok(Some(condition::compare(&observed, *cmp, value).into()))
-            }
-            // CR 702.140a: the same owner as the spell.
-            mtg_contracts::kir::Atom::OwnedBy {
-                player:
-                    mtg_contracts::kir::PlayerExpr::OwnerOf {
-                        object: mtg_contracts::kir::Ref::Source,
-                    },
-            } => {
-                let owner = |id: ObjectId| txn.state.rules.cards.get(&id.card).map(|c| c.owner);
-                let spell = (binding.owner)
-                    .or_else(|| owner(source?))
-                    .ok_or("a target owner without its source")?;
-                Ok(Some((owner(object) == Some(spell)).into()))
-            }
-            // CR 301.5, 303.4: "other than enchanted creature".
-            mtg_contracts::kir::Atom::IsNot {
-                object: mtg_contracts::kir::Ref::AttachedTo,
-            } => {
-                let host = match (binding.entry, source) {
-                    (Some(entry), _) => txn.source_host(entry)?,
-                    (None, Some(source)) => {
-                        let source = txn.current_source_facts(source)?;
-                        source.attached_to.and_then(AttachmentHost::object)
-                    }
-                    (None, None) => None,
-                };
-                Ok(Some((host != Some(object)).into()))
-            }
-            // CR 603.3d, 608.2b: the object the trigger's event named.
-            mtg_contracts::kir::Atom::IsNot {
-                object: mtg_contracts::kir::Ref::EventObject { role },
-            } => {
-                let named = (binding.event())
-                    .and_then(|event| event.named_object(*role))
-                    .ok_or_else(|| format!("excluded {role:?} outside its trigger"))?;
-                Ok(Some((named != object).into()))
-            }
-            // CR 603.3d, 608.2b: the player the trigger bound, frozen with it.
-            mtg_contracts::kir::Atom::ControlledBy {
-                player:
-                    mtg_contracts::kir::PlayerExpr::Is {
-                        who: mtg_contracts::kir::Ref::EventPlayer { role },
-                    },
-            } => {
-                let player = binding
-                    .event()
-                    .and_then(|event| event.role_player(*role))
-                    .ok_or_else(|| format!("target controller {role:?} outside its trigger"))?;
-                Ok(Some((current.controller == player).into()))
-            }
-            // CR 601.2c, 608.2b, 800.4a: the player a per-player pick was
-            // made for, while that player is in the game.
-            mtg_contracts::kir::Atom::ControlledBy {
-                player:
-                    mtg_contracts::kir::PlayerExpr::Is {
-                        who: mtg_contracts::kir::Ref::PickPlayer,
-                    },
-            } => {
-                let player = binding
-                    .pick
-                    .ok_or("pick player outside a per-player pick")?;
-                Ok(Some(
-                    (current.controller == player && txn.is_live(player)).into(),
-                ))
-            }
-            _ => Ok(None),
-        },
-    )
-}
-fn stack_target_legal(
-    txn: &RulesTxn,
-    entry: &StackInstance,
-    chooser: PlayerId,
-    domain: &TargetDomain,
-) -> bool {
-    let (classes, predicate, target_count) = match domain {
-        TargetDomain::Stack {
-            classes,
-            predicate,
-            target_count,
-        } => (classes.as_slice(), predicate.as_ref(), *target_count),
-        TargetDomain::StackOrBattlefield => {
-            (&[mtg_contracts::StackTargetClass::Spell][..], None, None)
-        }
-        _ => return false,
-    };
-    txn.stack_entry_complete(entry)
-        && target_count.is_none_or(|count| entry.targets.count() == count as usize)
-        && (entry.kind.target_class()).is_some_and(|class| classes.contains(&class))
-        && predicate.is_none_or(|predicate| {
-            if !entry.kind.is_spell() {
-                return crate::query::stack_object_matches_predicate(
-                    None,
-                    entry.controller,
-                    chooser,
-                    predicate,
-                );
-            }
-            txn.targeting_characteristics(entry).is_ok_and(|spell| {
-                txn.stack_mana_value(entry).is_ok_and(|mana_value| {
-                    crate::query::stack_object_matches_predicate(
-                        Some((&spell, &mana_value)),
-                        entry.controller,
-                        chooser,
-                        predicate,
-                    )
-                })
-            })
-        })
-}
 fn capture_target_facts(
     txn: &RulesTxn,
     entry: &StackInstance,
     legal: &[Vec<bool>],
 ) -> Result<Vec<Vec<Option<TargetFacts>>>, String> {
     let targets = &txn.program_for(entry)?.targets;
-    if !(targets.iter()).any(|spec| tracks_target_slot(&spec.domain)) {
+    if !(targets.iter()).any(|spec| tracks_target_slot(spec)) {
         return Ok(vec![]);
     }
     let groups = targets.iter().zip(entry.targets.groups()).zip(legal);
@@ -465,7 +242,7 @@ fn capture_target_facts(
         .map(|((spec, group), legal)| {
             (group.iter().zip(legal))
                 .map(|(pick, &legal)| {
-                    if legal && tracks_target_slot(&spec.domain) {
+                    if legal && tracks_target_slot(spec) {
                         pick_facts(txn, &pick.target)
                     } else {
                         Ok(None)
@@ -521,7 +298,7 @@ fn pick_facts(txn: &RulesTxn, target: &AnnouncedTarget) -> Result<Option<TargetF
 fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
     let entry = txn.entry(frame.stack_id)?;
     let targets = &txn.program_for(entry)?.targets;
-    if !(targets.iter()).any(|spec| tracks_target_slot(&spec.domain)) {
+    if !(targets.iter()).any(|spec| tracks_target_slot(spec)) {
         return if frame.target_facts.is_empty() {
             Ok(())
         } else {
@@ -545,8 +322,8 @@ fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String
                 slot,
                 member: Some(member),
             };
-            let tracked = tracks_target_slot(&spec.domain)
-                && !matches!(pick.target, AnnouncedTarget::Player { .. });
+            let tracked =
+                tracks_target_slot(spec) && !matches!(pick.target, AnnouncedTarget::Player { .. });
             match frame.facts(at) {
                 Some(facts) => tracked && frame.legal(at) && valid(&pick.target, facts),
                 None => !(tracked && frame.legal(at)),

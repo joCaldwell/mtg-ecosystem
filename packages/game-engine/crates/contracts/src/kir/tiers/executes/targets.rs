@@ -1,43 +1,5 @@
-use super::{ANY, cell};
+use super::cell;
 use crate::*;
-
-/// How the runtime announces a target, which decides the payment path of an
-/// activated ability (CR 601.2c, 602.2b).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Route {
-    Object,
-    Entity,
-    Player,
-    Stack,
-    StackOrBattlefield,
-}
-
-/// The target row: each domain's announcement route and the contexts whose
-/// announcement, resolution recheck and recovery all support it
-/// (CR 115.1, 603.3d, 608.2b).
-pub(super) fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
-    Some(match domain {
-        TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
-            (Route::Object, ANY)
-        }
-        TargetDomain::AnyDamageTarget => (Route::Entity, ANY),
-        TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => (Route::Player, ANY),
-        TargetDomain::GraveyardCard { .. }
-        | TargetDomain::OwnGraveyardCreatureCard
-        | TargetDomain::OwnGraveyardCard => (Route::Object, ANY),
-        TargetDomain::Stack { .. } => (Route::Stack, ANY),
-        TargetDomain::StackOrBattlefield => (Route::StackOrBattlefield, ANY),
-        TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
-        TargetDomain::PlayerGraveyardCards { .. } => return None,
-    })
-}
-
-impl TargetSpec {
-    /// Announcement column before combining independent occurrences (CR 601.2c).
-    pub fn route(&self) -> Option<Route> {
-        domain(&self.domain).map(|(route, _)| route)
-    }
-}
 
 /// CR 601.2d: a total known as the targets are announced, divided among one
 /// target group of objects or any targets, which holds at most the total
@@ -67,7 +29,10 @@ pub(super) fn validate_division(
     if !bounded {
         return cell("division", "occurrence");
     }
-    if !matches!(target.route(), Some(Route::Entity | Route::Object)) {
+    if !matches!(
+        target.route(),
+        Some(TargetRoute::Entity | TargetRoute::Object)
+    ) {
         return cell("division", "route");
     }
     let share = kir::Amount::Var {
@@ -132,13 +97,9 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
         if !(matches!(players, kir::PlayerExpr::EachPlayer) || players.is_opponents_of_you()) {
             return cell("target", "per_player_set");
         }
-        let pick = target.domain.pick_atom();
+        let pick = target.pick_atom();
         if *number != TargetNumber::one_for_each(players.clone())
-            || !target
-                .filter
-                .as_ref()
-                .and_then(|filter| filter.predicate.as_ref())
-                .is_some_and(|predicate| predicate.0.contains(&pick))
+            || !target.things.iter().all(|kind| kind.is.0.contains(&pick))
         {
             return cell("target", "per_player_pick_unbound");
         }
@@ -166,16 +127,14 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
     let Some(together) = &target.together else {
         return Ok(());
     };
-    let battlefield = target.domain.is_battlefield_permanent();
-    if !target.number.is_optional()
-        || target.number.each.is_some()
-        || !(battlefield || target.domain.is_graveyard())
-    {
+    let battlefield = target.permanent().is_some();
+    let graveyard = target.graveyard().is_some();
+    if !target.number.is_optional() || target.number.each.is_some() || !(battlefield || graveyard) {
         return cell("target", "together:group");
     }
     let valid = match together {
         Together::Same { by } | Together::Different { by } => match by {
-            Compared::Owner => target.domain.is_graveyard(),
+            Compared::Owner => graveyard,
             Compared::Controller => battlefield,
             Compared::Name | Compared::Power | Compared::ManaValue => true,
         },
@@ -229,113 +188,34 @@ fn validate_absent_targets(p: &SpellProgram) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_target_domain_and_filter(
+/// CR 109.2, 601.2c, 608.2b: each kind is another place, and the site that
+/// announces it reads everything its description asks.
+fn validate_things(
     t: &TargetSpec,
     event: Option<&kir::EventPattern>,
     linked_type: bool,
 ) -> Result<(), String> {
-    if let TargetDomain::Stack {
-        classes,
-        predicate,
-        target_count,
-    } = &t.domain
-    {
-        use crate::StackTargetClass::Spell;
-        if classes.is_empty()
-            || target_count.is_some_and(|count| count != 1)
-            || classes.windows(2).any(|pair| pair[0] >= pair[1])
-            || predicate.as_ref().is_some_and(|pred| {
-                // CR 109.5: an ability is read only for who controls it.
-                (!classes.contains(&Spell)
-                    && pred.0.iter().any(|atom| {
-                        !matches!(atom, kir::Atom::ControlledBy { player } if player.is_you())
-                    }))
-                    || pred.0.is_empty()
-                    || pred.0.iter().any(|atom| match atom {
-                        kir::Atom::ControlledBy { player } => !player.is_you(),
-                        atom => !kir::cast_spell_filter_admitted(&kir::Pred(vec![atom.clone()])),
-                    })
-            })
-        {
-            return cell("program", "stack_target_classes_or_predicate");
-        }
+    use kir::Place;
+    if t.route().is_none() {
+        return cell("target", "places");
     }
-    if let Some(f) = &t.filter {
-        if !matches!(
-            t.domain,
-            TargetDomain::BattlefieldPermanent
-                | TargetDomain::StackOrBattlefield
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::GraveyardCard { .. }
-                | TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-        ) || (matches!(
-            t.domain,
-            TargetDomain::GraveyardCard { .. }
-                | TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-        ) && ((f.types.is_empty() && f.predicate.is_none())
-            || !f.non_types.is_empty()
-            || !f.non_colors.is_empty()
-            || f.opponent
-            || f.power.is_some()
-            || f.tapped))
-            || (matches!(t.domain, TargetDomain::OwnGraveyardCreatureCard)
-                && (!f.types.is_empty() || f.predicate.is_none()))
-            || f.predicate.as_ref().is_some_and(|predicate| {
-                f.power.is_some()
-                    || kir::audit_target_predicate(
-                        predicate,
-                        matches!(
-                            t.domain,
-                            TargetDomain::GraveyardCard { .. }
-                                | TargetDomain::OwnGraveyardCard
-                                | TargetDomain::OwnGraveyardCreatureCard
-                        ),
-                        kir::TargetSite {
-                            event,
-                            per_player: t.number.each.is_some(),
-                            linked_type,
-                        },
-                    )
-                    .is_err()
-            })
-            || f.types
-                .iter()
-                .enumerate()
-                .any(|(i, k)| f.types[..i].contains(k))
-            || f.non_types
-                .iter()
-                .enumerate()
-                .any(|(i, k)| f.non_types[..i].contains(k))
-            || f.non_colors.contains(&Color::C)
-            || f.non_colors
-                .iter()
-                .enumerate()
-                .any(|(i, k)| f.non_colors[..i].contains(k))
-            || (t.domain == TargetDomain::ControlledBattlefieldPermanent && f.opponent)
-            || (matches!(
-                t.domain,
-                TargetDomain::BattlefieldPermanent
-                    | TargetDomain::StackOrBattlefield
-                    | TargetDomain::ControlledBattlefieldPermanent
-            ) && f
-                .types
-                .iter()
-                .chain(&f.non_types)
-                .any(|k| matches!(k, CardKind::Instant | CardKind::Sorcery)))
-        {
-            return Err("unsupported permanent/spell target filter".into());
-        }
-    } else if matches!(
-        t.domain,
-        TargetDomain::BattlefieldPermanent
-            | TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::StackOrBattlefield
-    ) {
-        return Err("permanent target requires explicit filter".into());
+    let place = |kind: &kir::TargetKind| std::mem::discriminant::<Place>(&kind.place);
+    if (t.things.iter().enumerate()).any(|(i, kind)| {
+        t.things[..i]
+            .iter()
+            .any(|earlier| place(earlier) == place(kind))
+    }) {
+        return cell("target", "repeated_place");
     }
-    Ok(())
+    let site = kir::TargetSite {
+        event,
+        per_player: t.number.each.is_some(),
+        linked_type,
+    };
+    t.things
+        .iter()
+        .try_for_each(|kind| site.admits(kind))
+        .map_err(|error| format!("target description: {error}"))
 }
 
 pub(super) fn validate_program_targets(
@@ -347,7 +227,7 @@ pub(super) fn validate_program_targets(
 ) -> Result<(), String> {
     if p.targets
         .iter()
-        .any(|target| target.domain == TargetDomain::StackOrBattlefield)
+        .any(|target| target.route() == Some(TargetRoute::StackOrBattlefield))
         && (modal && context == Some(Context::Spell)
             || p.targets.len() != 1
             || !p.targets[0].number.is_one()
@@ -365,12 +245,10 @@ pub(super) fn validate_program_targets(
     validate_absent_targets(p)?;
     // CR 109.2, 201.5: "another" excludes the ability's own source; one that
     // names an earlier target is that slot's `distinct_from`.
-    if p.targets.iter().any(|t| {
-        t.filter
-            .as_ref()
-            .and_then(|f| f.predicate.as_ref())
-            .is_some_and(kir::excludes_source)
-    }) && context == Some(Context::Spell)
+    if p.targets
+        .iter()
+        .any(|t| (t.things.iter()).any(|kind| kir::excludes_source(&kind.is)))
+        && context == Some(Context::Spell)
     {
         return cell("target", "another_requires_one_ability_occurrence");
     }
@@ -388,7 +266,12 @@ pub(super) fn validate_program_targets(
     // distinct pair shares one object or player route, or compares the
     // recipients of "any other target" with it (CR 115.4).
     for target in &p.targets {
-        let entity = |route| matches!(route, Some(Route::Object | Route::Player | Route::Entity));
+        let entity = |route| {
+            matches!(
+                route,
+                Some(TargetRoute::Object | TargetRoute::Player | TargetRoute::Entity)
+            )
+        };
         let route = target.route();
         if target
             .distinct_from
@@ -398,7 +281,8 @@ pub(super) fn validate_program_targets(
                 *slot >= target.slot || !entity(route) || {
                     let earlier = p.targets[*slot as usize].route();
                     earlier != route
-                        && !(entity(earlier) && [earlier, route].contains(&Some(Route::Entity)))
+                        && !(entity(earlier)
+                            && [earlier, route].contains(&Some(TargetRoute::Entity)))
                 }
             })
         {
@@ -406,7 +290,7 @@ pub(super) fn validate_program_targets(
         }
     }
     for t in &p.targets {
-        validate_target_domain_and_filter(t, event, linked_type)?;
+        validate_things(t, event, linked_type)?;
     }
     Ok(())
 }

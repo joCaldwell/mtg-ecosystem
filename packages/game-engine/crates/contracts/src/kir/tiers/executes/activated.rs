@@ -13,8 +13,7 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             && (a.cost.mana_only().is_some() || fixed_sacrifice(&a.cost.0))
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
-                if t.number.is_one() && t.domain == TargetDomain::ControlledBattlefieldPermanent
-                    && t.filter.as_ref().is_some_and(equip_filter))
+                if t.number.is_one() && t.permanent().is_some_and(equip_filter))
             && matches!(
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
@@ -145,8 +144,8 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
             .targets
             .iter()
             .find(|target| target.slot == *slot)
-            .and_then(|target| target.filter.as_ref())
-            .is_some_and(PermanentFilter::requires_vehicle),
+            .and_then(TargetSpec::permanent)
+            .is_some_and(kir::Pred::only_vehicles),
         _ => false,
     };
     let unsupported_animation = a.programs().any(|program| {
@@ -347,24 +346,22 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
 }
 
 /// CR 702.6c: additional equip restrictions apply only while targeting.
-fn equip_filter(filter: &PermanentFilter) -> bool {
-    filter.requires_creature()
-        && filter.non_types.is_empty()
-        && filter.non_colors.is_empty()
-        && !filter.opponent
-        && !filter.tapped
-        && filter.power.is_none()
-        && filter
-            .predicate
-            .as_ref()
-            .is_none_or(|pred| match pred.0.as_slice() {
-                [kir::Atom::Legendary]
-                | [
-                    kir::Atom::CommanderOf {
-                        player: kir::PlayerExpr::EachPlayer,
-                    },
-                ] => true,
-                [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
-                _ => false,
-            })
+fn equip_filter(filter: &kir::Pred) -> bool {
+    let creature = kir::Atom::Type {
+        kind: CardKind::Creature,
+    };
+    let yours =
+        |atom: &kir::Atom| matches!(atom, kir::Atom::ControlledBy { player } if player.is_you());
+    let mut rest = (filter.0.iter()).filter(|atom| **atom != creature && !yours(atom));
+    filter.0.contains(&creature)
+        && filter.0.iter().any(yours)
+        && rest.next().is_none_or(|atom| match atom {
+            kir::Atom::Legendary
+            | kir::Atom::CommanderOf {
+                player: kir::PlayerExpr::EachPlayer,
+            } => true,
+            kir::Atom::Subtype { subtype } => kir::is_creature_subtype(subtype),
+            _ => false,
+        })
+        && rest.next().is_none()
 }

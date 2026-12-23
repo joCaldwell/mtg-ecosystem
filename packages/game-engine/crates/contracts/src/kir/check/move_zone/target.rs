@@ -2,7 +2,8 @@
 
 use super::super::{KirError, Tiers, Walk, unaudited};
 use crate::kir::{Context, Destination, EventPattern, PlayerExpr, Pred, Ref};
-use crate::{PermanentFilter, TargetDomain};
+use crate::kir::{Place, StackPlace, TargetKind, ZoneExpr};
+use crate::{TargetRoute, TargetSpec};
 
 impl Walk<'_, '_> {
     /// CR 607.2a: the plain exile a triggered or activated ability's
@@ -23,8 +24,8 @@ impl Walk<'_, '_> {
             PlayerExpr::OwnerOf {
                 object: Ref::Target { slot, .. },
             } => !matches!(
-                self.domain(*slot)?,
-                TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
+                self.target(*slot)?.route(),
+                Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield)
             ),
             _ => false,
         })
@@ -34,66 +35,52 @@ impl Walk<'_, '_> {
     /// object domain. A card from a graveyard enters under its mover's
     /// control.
     pub(super) fn audit_target_move(&self, slot: u32, to: &Destination) -> Result<Tiers, KirError> {
-        let domain = self.domain(slot)?;
-        if *domain == TargetDomain::StackOrBattlefield {
-            let target = &self.env.targets[slot as usize];
-            if *to != Destination::OwnerHand
+        let target = self.target(slot)?;
+        // CR 400.3: a spell and a permanent go to one zone only by this move.
+        if target.route() == Some(TargetRoute::StackOrBattlefield)
+            && (*to != Destination::OwnerHand
                 || self.env.targets.len() != 1
                 || !target.number.is_one()
-                || !target.distinct_from.is_empty()
-                || target.filter.is_none()
-            {
-                return unaudited("cross-zone move requires one required owner-hand target");
-            }
-            return Ok(self
-                .audit_target_move_arm(slot, &TargetDomain::stack_spells(), to)?
-                .meet(self.audit_target_move_arm(
-                    slot,
-                    &TargetDomain::BattlefieldPermanent,
-                    to,
-                )?));
+                || !target.distinct_from.is_empty())
+        {
+            return unaudited("cross-zone move requires one required owner-hand target");
         }
-        self.audit_target_move_arm(slot, domain, to)
+        let mut tiers = Tiers::ALL;
+        for kind in &target.things {
+            tiers = tiers.meet(self.audit_target_move_arm(target, kind, to)?);
+        }
+        Ok(tiers)
     }
 
     fn audit_target_move_arm(
         &self,
-        slot: u32,
-        domain: &TargetDomain,
+        target: &TargetSpec,
+        kind: &TargetKind,
         to: &Destination,
     ) -> Result<Tiers, KirError> {
         let you = PlayerExpr::you(self.env.context);
-        let graveyard = matches!(
-            domain,
-            TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard
-                | TargetDomain::GraveyardCard { .. }
-        );
-        match (to, domain) {
+        let graveyard = matches!(kind.place, Place::Cards { .. });
+        match (to, &kind.place) {
             (
                 Destination::OwnerHand,
-                TargetDomain::Stack {
-                    classes,
-                    predicate: None,
-                    target_count: None,
+                Place::Stack {
+                    holds: StackPlace::SPELLS,
                 },
-            ) if classes.as_slice() == [crate::StackTargetClass::Spell]
+            ) if kind.is.is_empty()
                 && matches!(self.env.context, Context::Spell | Context::Triggered) =>
             {
                 Ok(Tiers::EXECUTES)
             }
             // CR 610.3a-b: an until-leaves exile stays trigger-only.
-            (
-                Destination::ExileUntilSourceLeaves,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
-            ) if self.env.context == Context::Triggered
-                && self.env.event.is_some_and(|e| {
-                    // CR 610.3b, 715.2b: a counter threshold on the source
-                    // also identifies the battlefield incarnation to watch.
-                    *e == EventPattern::self_enters()
-                        || matches!(e, EventPattern::CounterThreshold { object, .. }
+            (Destination::ExileUntilSourceLeaves, Place::Battlefield)
+                if self.env.context == Context::Triggered
+                    && self.env.event.is_some_and(|e| {
+                        // CR 610.3b, 715.2b: a counter threshold on the source
+                        // also identifies the battlefield incarnation to watch.
+                        *e == EventPattern::self_enters()
+                            || matches!(e, EventPattern::CounterThreshold { object, .. }
                                 if *object == Pred::source())
-                }) =>
+                    }) =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -118,7 +105,8 @@ impl Walk<'_, '_> {
                 _,
             ) if !changes.is_empty()
                 && *controller == you
-                && self.env.targets[slot as usize].graveyard_creature() =>
+                && graveyard
+                && kind.is.only_creatures() =>
             {
                 Ok(Tiers::EXECUTES)
             }
@@ -129,39 +117,31 @@ impl Walk<'_, '_> {
             (Destination::Battlefield { controller, .. }, _) if graveyard && *controller == you => {
                 Ok(Tiers::EXECUTES)
             }
-            (
-                Destination::Exile { .. },
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
-            ) => Ok(Tiers::EXECUTES),
+            (Destination::Exile { .. }, Place::Battlefield) => Ok(Tiers::EXECUTES),
             // The reviewed higher-tier shapes keep their tier labels.
             (Destination::OwnerHand | Destination::OwnerLibraryTop, _)
-                if matches!(
-                    domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::ControlledBattlefieldPermanent
-                ) && self.env.targets[slot as usize]
-                    .filter
-                    .as_ref()
-                    .is_some_and(PermanentFilter::requires_creature) =>
+                if kind.place == Place::Battlefield && kind.is.only_creatures() =>
             {
                 Ok(Tiers::SEARCH_HOSTING)
             }
-            (
-                Destination::OwnerHand,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
-            ) => Ok(Tiers::EXECUTES),
+            (Destination::OwnerHand, Place::Battlefield) => Ok(Tiers::EXECUTES),
             (
                 Destination::OwnerLibraryTop
                 | Destination::OwnerLibraryBottom
                 | Destination::OwnerLibraryNth { .. },
-                TargetDomain::BattlefieldPermanent,
+                Place::Battlefield,
             ) => Ok(Tiers::EXECUTES),
+            (Destination::OwnerLibraryShuffled, Place::Battlefield)
+                if self.env.targets.len() == 1 && target.number.is_one() =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 Destination::OwnerLibraryShuffled,
-                TargetDomain::BattlefieldPermanent
-                | TargetDomain::OwnGraveyardCard
-                | TargetDomain::OwnGraveyardCreatureCard,
-            ) if self.env.targets.len() == 1 && self.env.targets[0].number.is_one() => {
+                Place::Cards {
+                    zone: ZoneExpr::Graveyard { of },
+                },
+            ) if of.is_you() && self.env.targets.len() == 1 && target.number.is_one() => {
                 Ok(Tiers::EXECUTES)
             }
             _ => unaudited("move target destination"),

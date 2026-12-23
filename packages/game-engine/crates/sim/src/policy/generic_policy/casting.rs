@@ -7,7 +7,7 @@ use crate::policy::{
 };
 use mtg_contracts::{
     CardFace, CastOption, CastRole, CastZone, Definition, FaceLayout, SpellProgram, SpellTiming,
-    StaticEffect, TargetDomain, kernel, kir,
+    StaticEffect, TargetRoute, kernel, kir,
 };
 use mtg_core::{Declaration, OptionRef, PermittedView, Proposal, VisibleObject};
 
@@ -197,7 +197,7 @@ impl Strategy<'_> {
         // card needs X of at least its printed mana value (exactly it for
         // "mana value X").
         let wanted = p.targets.first().filter(|t| t.number.is_x()).map(|t| {
-            let opponents = if t.domain == TargetDomain::AnyDamageTarget {
+            let opponents = if t.route() == Some(TargetRoute::Entity) {
                 v.players.iter().filter(|r| r.player != v.viewer).count()
             } else {
                 0

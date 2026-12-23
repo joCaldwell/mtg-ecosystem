@@ -1,0 +1,221 @@
+//! CR 109.2, 115.1: where a described thing is, and which facts it has there.
+use super::*;
+
+/// CR 109.2, 115.1: one kind of thing a target group may name: where it is,
+/// and what it must be there. A group lists at most one kind for each place;
+/// alternatives inside a place are one [`Atom::AnyOf`].
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetKind {
+    pub place: Place,
+    #[serde(default, skip_serializing_if = "Pred::is_empty")]
+    pub is: Pred,
+}
+
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "at", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Place {
+    /// CR 110.1, 702.26b: phased-in permanents.
+    #[serde(deserialize_with = "no_operands")]
+    Battlefield,
+    /// CR 404.1, 109.2a: cards in every graveyard, yours or your opponents'.
+    Cards { zone: ZoneExpr },
+    /// CR 112.1, 113.1c: objects on the stack.
+    Stack { holds: StackPlace },
+    /// CR 102.1: players.
+    Players { who: PlayerExpr },
+}
+
+/// CR 112.1, 113.1c, 115.1: the sorts of objects on the stack that may be
+/// named. An activated mana ability never is one (CR 605.3b).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct StackPlace {
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub spells: bool,
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub activated: bool,
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub triggered: bool,
+    /// CR 115.9a: "with a single target": how many targets were chosen for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<u32>,
+}
+
+impl StackPlace {
+    pub const SPELLS: Self = Self {
+        spells: true,
+        activated: false,
+        triggered: false,
+        chosen: None,
+    };
+    pub const ABILITIES: Self = Self {
+        spells: false,
+        activated: true,
+        triggered: true,
+        chosen: None,
+    };
+    pub const ALL: Self = Self {
+        spells: true,
+        ..Self::ABILITIES
+    };
+
+    pub fn abilities(&self) -> bool {
+        self.activated || self.triggered
+    }
+}
+
+impl TargetKind {
+    pub fn permanent(is: Pred) -> Self {
+        Self {
+            place: Place::Battlefield,
+            is,
+        }
+    }
+    pub fn card(zone: ZoneExpr, is: Pred) -> Self {
+        Self {
+            place: Place::Cards { zone },
+            is,
+        }
+    }
+    pub fn stack(holds: StackPlace, is: Pred) -> Self {
+        Self {
+            place: Place::Stack { holds },
+            is,
+        }
+    }
+    pub fn player(who: PlayerExpr) -> Self {
+        Self {
+            place: Place::Players { who },
+            is: Pred::default(),
+        }
+    }
+    /// CR 115.4: "any target": a creature, player or planeswalker. Battle
+    /// cards are not admitted.
+    pub fn any_target() -> Vec<Self> {
+        vec![
+            Self::permanent(Pred(vec![Atom::AnyType {
+                kinds: vec![CardKind::Creature, CardKind::Planeswalker],
+            }])),
+            Self::player(PlayerExpr::EachPlayer),
+        ]
+    }
+    /// CR 115.4: a creature or planeswalker, whatever else it must be.
+    pub fn damageable(&self) -> bool {
+        let kind = |kind: &CardKind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
+        self.place == Place::Battlefield
+            && self.is.0.iter().any(|atom| match atom {
+                Atom::Type { kind: one } => kind(one),
+                Atom::AnyType { kinds } => kinds.iter().all(kind),
+                _ => false,
+            })
+    }
+}
+
+/// Where the fact an atom tests exists. An atom asked elsewhere has no
+/// answer, so its description is refused when the card compiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::kir) struct FoundOn {
+    pub permanent: bool,
+    pub card: bool,
+    pub spell: bool,
+    pub ability: bool,
+}
+
+impl FoundOn {
+    const ALL: Self = Self {
+        permanent: true,
+        card: true,
+        spell: true,
+        ability: true,
+    };
+    pub(in crate::kir) const CARD: Self = Self {
+        permanent: false,
+        spell: false,
+        ..Self::CHARACTERISTIC
+    };
+    /// What every object but an ability has.
+    const CHARACTERISTIC: Self = Self {
+        ability: false,
+        ..Self::ALL
+    };
+    /// Status, combat, counters and attachments (CR 110.5, 506.4).
+    const PERMANENT: Self = Self {
+        card: false,
+        spell: false,
+        ..Self::CHARACTERISTIC
+    };
+}
+
+impl Atom {
+    pub(in crate::kir) fn found_on(&self) -> FoundOn {
+        match self {
+            Self::Type { .. }
+            | Self::NotType { .. }
+            | Self::AnyType { .. }
+            | Self::Subtype { .. }
+            | Self::NotSubtype { .. }
+            | Self::Legendary
+            | Self::NotLegendary
+            | Self::Basic
+            | Self::NotBasic
+            | Self::ManaCostX {}
+            | Self::Named { .. }
+            | Self::NotNamed { .. }
+            | Self::Color { .. }
+            | Self::NotColor { .. }
+            | Self::SourceChosenColor {}
+            | Self::SourceChosenCreatureType {}
+            | Self::ChosenValue { .. }
+            | Self::SharesValue { .. }
+            | Self::Keyword { .. }
+            | Self::NotKeyword { .. }
+            | Self::Power { .. }
+            | Self::Toughness { .. }
+            | Self::ManaValue { .. }
+            // CR 108.3, 903.3: about the card itself.
+            | Self::OwnedBy { .. }
+            | Self::CommanderOf { .. } => FoundOn::CHARACTERISTIC,
+            // CR 109.4: only an object on the stack or the battlefield has one.
+            Self::ControlledBy { .. } => FoundOn {
+                card: false,
+                ..FoundOn::ALL
+            },
+            Self::ClassLevel { .. }
+            | Self::Designated { .. }
+            | Self::Tapped
+            | Self::Untapped
+            | Self::FaceUp
+            | Self::FaceDown
+            | Self::Attacking { .. }
+            | Self::Blocking
+            | Self::Unblocked
+            | Self::Token
+            | Self::NotToken
+            | Self::Counters { .. }
+            | Self::Modified
+            | Self::Equipped
+            | Self::AttachedTo { .. } => FoundOn::PERMANENT,
+            Self::Is { .. } | Self::IsNot { .. } => FoundOn::ALL,
+            // CR 400.7: the candidate's own events in this game.
+            Self::History { .. } => FoundOn {
+                spell: false,
+                ..FoundOn::CHARACTERISTIC
+            },
+            Self::AnyOf { alternatives } => alternatives
+                .iter()
+                .flat_map(|alternative| &alternative.0)
+                .map(Self::found_on)
+                .fold(FoundOn::ALL, |all, one| FoundOn {
+                    permanent: all.permanent && one.permanent,
+                    card: all.card && one.card,
+                    spell: all.spell && one.spell,
+                    ability: all.ability && one.ability,
+                }),
+        }
+    }
+}

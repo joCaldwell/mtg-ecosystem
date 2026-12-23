@@ -84,10 +84,6 @@ pub(super) use triggered_entry::{
 pub(crate) use ward_grants::Holder;
 pub(super) use ward_grants::{granted, ward, ward_printed};
 
-fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
-    TargetSpec::enchant(domain, filter)
-}
-
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
     trigger_on_if(pattern, None, program)
 }

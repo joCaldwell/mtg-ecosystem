@@ -2,9 +2,10 @@
 //! filter has no words and the caller keeps its plain noun.
 
 use super::{colour, keyword_name, kind_name, title};
-use crate::engine::{CardKind, CreaturePowerFilter, StackTargetClass, TargetDomain, TargetSpec};
+use crate::engine::{CardKind, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, AttackPlayerTest, Cmp, PlayerExpr, Pred, Ref, subtype_plural,
+    Amount, Atom, AttackPlayerTest, Cmp, Place, PlayerExpr, Pred, Ref, TargetKind, ZoneExpr,
+    subtype_plural,
 };
 
 /// A filter's noun with all its qualifiers ("nontoken creature you control"),
@@ -115,7 +116,7 @@ pub(super) fn object_noun(filter: &Pred, base: &'static str) -> Option<Noun> {
     parts.finish()
 }
 
-/// CR 115.1: a target's full description, domain and filter, from the
+/// CR 115.1: a target's full description, each kind it may be, from the
 /// announcing controller's side (`Chooser` has only `Controller`).
 pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
     target_words(spec, Detail::Full)
@@ -140,88 +141,78 @@ enum Detail {
 }
 
 fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
-    use TargetDomain::*;
-    let bare = detail == Detail::Type;
     // A player slot keeps its noun; only object words would mislead.
-    if !bare && !spec.distinct_from.is_empty() && !matches!(spec.domain, OpponentPlayer | AnyPlayer)
-    {
+    if detail != Detail::Type && !spec.distinct_from.is_empty() && !spec.is_player() {
         return None;
     }
-    let mut parts = match &spec.domain {
-        BattlefieldPermanent => Parts::new("permanent"),
-        ControlledBattlefieldPermanent => Parts::new("permanent").tail("you control"),
-        OwnGraveyardCard => Parts::new("card").tail("in your graveyard"),
-        OwnGraveyardCreatureCard => {
-            let mut parts = Parts::new("card").tail("in your graveyard");
-            parts.kinds.push(kind_name(&CardKind::Creature));
-            parts
-        }
-        GraveyardCard { opponents_only } => Parts::new("card").tail(if *opponents_only {
-            "in an opponent's graveyard"
-        } else {
-            "in a graveyard"
+    kinds_noun(spec, detail)
+}
+
+/// The words for every kind a group may name, whatever other groups name.
+pub(super) fn described(spec: &TargetSpec) -> Option<Noun> {
+    kinds_noun(spec, Detail::Full)
+}
+
+/// CR 115.4: "any target" has no noun of its own.
+fn kinds_noun(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
+    if spec.things == TargetKind::any_target() {
+        return None;
+    }
+    // "Player or planeswalker", "spell or permanent".
+    let order = |kind: &&TargetKind| match kind.place {
+        Place::Players { .. } => 0,
+        Place::Stack { .. } => 1,
+        Place::Battlefield | Place::Cards { .. } => 2,
+    };
+    let mut kinds: Vec<&TargetKind> = spec.things.iter().collect();
+    kinds.sort_by_key(order);
+    let nouns =
+        (kinds.into_iter().map(|kind| kind_noun(kind, detail))).collect::<Option<Vec<_>>>()?;
+    nouns.into_iter().reduce(|all, next| Noun {
+        one: format!("{} or {}", all.one, next.one),
+        many: format!("{} or {}", all.many, next.many),
+        another: all.another || next.another,
+    })
+}
+
+fn kind_noun(kind: &TargetKind, detail: Detail) -> Option<Noun> {
+    let bare = detail == Detail::Type;
+    let mut parts = match &kind.place {
+        Place::Battlefield => Parts::new("permanent"),
+        Place::Cards { zone } => Parts::new("card").tail(match zone {
+            ZoneExpr::Graveyard { of } if of.is_you() => "in your graveyard",
+            ZoneExpr::Graveyard { of } if of.is_opponents_of_you() => "in an opponent's graveyard",
+            ZoneExpr::Graveyards => "in a graveyard",
+            _ => return None,
         }),
-        OpponentPlayer => Parts::new("opponent"),
-        AnyPlayer => Parts::new("player"),
-        PlayerOrPlaneswalker => Parts::new("player or planeswalker"),
-        StackOrBattlefield => Parts::new("spell or permanent"),
-        Stack {
-            classes,
-            predicate,
-            target_count,
-        } if !classes.is_empty() && (bare || (predicate.is_none() && target_count.is_none())) => {
-            Parts::new(if classes.iter().all(|c| *c == StackTargetClass::Spell) {
-                "spell"
-            } else if classes.contains(&StackTargetClass::Spell) {
-                "spell or ability"
-            } else {
-                "ability"
+        Place::Players { who } if who.is_opponents_of_you() => Parts::new("opponent"),
+        Place::Players { .. } => Parts::new("player"),
+        Place::Stack { holds } => {
+            if !bare && (!kind.is.is_empty() || holds.chosen.is_some()) {
+                return None;
+            }
+            Parts::new(match (holds.spells, holds.abilities()) {
+                (true, false) => "spell",
+                (true, true) => "spell or ability",
+                _ => "ability",
             })
         }
-        Stack { .. } | AnyDamageTarget | PlayerGraveyardCards { .. } => return None,
     };
     if bare {
         parts.tail.clear();
-        if let Some(filter) = &spec.filter
-            && let [kind] = filter.types.as_slice()
-            && parts.kinds.is_empty()
+        let mut types = kind.is.0.iter().filter_map(|atom| match atom {
+            Atom::Type { kind } => Some(kind),
+            _ => None,
+        });
+        if let (Some(one), None) = (types.next(), types.next())
+            && matches!(kind.place, Place::Battlefield | Place::Cards { .. })
         {
-            parts.kinds.push(kind_name(kind));
+            parts.kind(one);
         }
         return parts.finish();
     }
-    if let Some(filter) = &spec.filter {
-        if parts.base.contains(' ') || !matches!(parts.base, "permanent" | "card") {
-            return None;
-        }
-        match filter.types.as_slice() {
-            [] => {}
-            [kind] => parts.kind(kind),
-            kinds => parts.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect())?,
-        }
-        for kind in &filter.non_types {
-            parts.before.push(format!("non{}", kind_name(kind)));
-        }
-        for color in &filter.non_colors {
-            parts
-                .before
-                .push(format!("non{}", colour(color).to_lowercase()));
-        }
-        if filter.tapped {
-            parts.before.push("tapped".into());
-        }
-        if filter.opponent {
-            parts.tail.push("an opponent controls".into());
-        }
-        if let Some(power) = &filter.power {
-            parts.with.push(match power {
-                CreaturePowerFilter::AtLeast { value } => format!("with power {value} or greater"),
-                CreaturePowerFilter::AtMost { value } => format!("with power {value} or less"),
-            });
-        }
-        for atom in filter.predicate.iter().flat_map(|p| &p.0) {
-            parts.atom(atom)?;
-        }
+    for atom in &kind.is.0 {
+        parts.atom(atom)?;
     }
     if detail == Detail::Before {
         parts.with.clear();
@@ -298,7 +289,7 @@ impl Parts {
         self
     }
 
-    /// A type the target's domain already names is said once.
+    /// A type already named is said once.
     fn kind(&mut self, kind: &CardKind) {
         let kind = kind_name(kind);
         if !self.kinds.contains(&kind) {

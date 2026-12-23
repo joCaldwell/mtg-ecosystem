@@ -62,7 +62,7 @@ pub(in crate::compose) fn equip(
     // Qualified, ability-word and granted equip retain their mana spelling.
     let (filter, cost) = if !matches!(keyword.cost.as_deref(), Some([ast::Cost::Mana(_)])) {
         (
-            PermanentFilter::any().with_types([CardKind::Creature]),
+            kir::Pred::creatures(),
             costs::keyword_activation(keyword, line)?,
         )
     } else {
@@ -76,14 +76,16 @@ pub(in crate::compose) fn equip(
 
 pub(super) fn equip_ability(
     block: u32,
-    filter: PermanentFilter,
+    mut filter: kir::Pred,
     cost: ActivationCost<kir::Amount>,
 ) -> ActivatedAbility {
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
-    program.targets.push(target(
-        TargetDomain::ControlledBattlefieldPermanent,
-        Some(filter),
-    ));
+    filter.0.push(kir::Atom::ControlledBy {
+        player: kir::PlayerExpr::you(Context::Activated),
+    });
+    program
+        .targets
+        .push(TargetSpec::enchant(kir::TargetKind::permanent(filter)));
     program.instructions.push(Instruction::Kernel {
         source_block: block,
         node: kir::Node::Do(kir::Verb::Attach {
@@ -164,7 +166,7 @@ pub(in crate::compose) fn counter_activation(
 pub(super) fn equip_filter(
     keyword: &ast::KeywordInstance,
     text: &str,
-) -> Result<PermanentFilter, Failure> {
+) -> Result<kir::Pred, Failure> {
     let (spelling, filter) = equip_spelling(keyword)?;
     if text != spelling {
         return Err(unsupported("keyword", "keyword:equip:qualification"));
@@ -176,7 +178,7 @@ pub(super) fn equip_filter(
 /// filter its quality puts on the target (CR 702.6a, 702.6c).
 pub(super) fn equip_spelling(
     keyword: &ast::KeywordInstance,
-) -> Result<(String, PermanentFilter), Failure> {
+) -> Result<(String, kir::Pred), Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let [ast::Cost::Mana(mana)] = costs else {
         return Err(unsupported("keyword", "keyword:equip:cost"));
@@ -225,10 +227,7 @@ pub(super) fn equip_spelling(
     };
     Ok((
         format!("{phrase} {}", printed_mana(symbols)),
-        PermanentFilter {
-            predicate: atom.map(|atom| kir::Pred(vec![atom])),
-            ..PermanentFilter::any().with_types([CardKind::Creature])
-        },
+        kir::Pred(kir::Pred::creatures().0.into_iter().chain(atom).collect()),
     ))
 }
 
@@ -458,10 +457,7 @@ fn counters_on_target(timing: SpellTiming, amount: Amount, block: u32) -> SpellP
         ),
         block,
     )]);
-    program.targets.push(target(
-        TargetDomain::BattlefieldPermanent,
-        Some(PermanentFilter::any().with_types([CardKind::Creature])),
-    ));
+    program.targets.push(TargetSpec::enchant_creature());
     program
 }
 

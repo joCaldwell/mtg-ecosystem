@@ -374,11 +374,9 @@ impl Walk<'_, '_> {
             SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot, .. },
-            } if !matches!(
-                self.domain(*slot)?,
-                TargetDomain::AnyDamageTarget
-                    | TargetDomain::Stack { .. }
-                    | TargetDomain::StackOrBattlefield
+            } if matches!(
+                self.target(*slot)?.route(),
+                Some(TargetRoute::Object | TargetRoute::Player)
             ) =>
             {
                 Ok(())
@@ -387,7 +385,7 @@ impl Walk<'_, '_> {
             // which a choice may take from as the instruction resolves.
             SetExpr::Targets { slots }
                 if slots.iter().all(|slot| {
-                    matches!(self.domain(*slot), Ok(TargetDomain::GraveyardCard { .. }))
+                    (self.target(*slot)).is_ok_and(|target| target.graveyard().is_some())
                 }) =>
             {
                 Ok(())

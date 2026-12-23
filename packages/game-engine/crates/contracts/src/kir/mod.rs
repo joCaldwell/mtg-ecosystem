@@ -34,7 +34,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     Capability, CardKind, CastOption, CastOptionKey, Color, KeywordAbility, PaidOptions, Quantity,
-    TargetDomain, TargetSpec, TokenRecipe,
+    TargetRoute, TargetSpec, TokenRecipe,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,7 @@ mod events;
 mod history;
 mod lasting;
 mod nodes;
+mod places;
 mod pred;
 mod refs;
 mod signatures;
@@ -77,6 +78,7 @@ pub use events::*;
 pub use history::*;
 pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
+pub use places::{Place, StackPlace, TargetKind};
 pub use pred::*;
 pub use refs::*;
 pub use signatures::*;
