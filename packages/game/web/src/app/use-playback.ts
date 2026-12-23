@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSkipBeats } from '../features/live/use-stack-beats.ts';
 import type { BeatSpeed } from '../presentation/live-beats.ts';
-import { advance, live, next } from '../presentation/live-playback.ts';
+import { advance, live, next, rowOf } from '../presentation/live-playback.ts';
 import type { TrailStep } from '../session/read-state.ts';
 
 /** The bar's own controls, menus and dialogs keep their clicks. */
@@ -79,6 +79,6 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
   }, [done, stack, until]);
 
   const shown = head ? now.path.findIndex(s => s.cursor === head.step.cursor) : -1;
-  return { step: head?.step, stack, onStackIdle: stack ? done as () => void : undefined, until: stack ? until : undefined,
+  return { step: head?.step, stack, row: rowOf(now), brief: !head && !!now.brief, onStackIdle: stack ? done as () => void : undefined, until: stack ? until : undefined,
     trail: head ? [...now.path.slice(0, Math.max(0, shown)), head.step] : now.path };
 }

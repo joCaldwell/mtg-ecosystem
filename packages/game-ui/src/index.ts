@@ -40,6 +40,7 @@ export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';
 export type { PlayRollOutcome } from './PlayRollNotice.tsx';
 export type { PlayReveal } from './PlayRevealNotice.tsx';
+export type { PlayCast, PlayCasts } from './PlayCasts.tsx';
 export { TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarDayNight, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarPrimaryMinor, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus, TableKeys, TableSteps } from './TableBar.tsx';
 export type { TableBarArt, TableBarIconName, TableStep, TableStepMenu } from './TableBar.tsx';
 export { TableAction, TableActionFind, TableActionGroup, TableActionHeading, TableActionNote, TableActions, TableActionStepper, TableChoiceRow, TableDecisionBar, useClickKeepsNoFocus, useSpaceAction } from './TableActions.tsx';

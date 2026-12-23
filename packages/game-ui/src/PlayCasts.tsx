@@ -1,0 +1,193 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
+import { usePlay } from './play-context.ts';
+import type { PlayCard } from './play-model.ts';
+import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
+import { PlayImg, seatTone } from './PlayPanel.tsx';
+import { TableSleeve } from './TableLook.tsx';
+import { castSpots, laneBlocks, type CastSpots, type Lane } from './free-lane.ts';
+import styles from './PlayCasts.module.css';
+
+/** One spell or ability another player put on the stack, or several of the same. */
+export interface PlayCast {
+  readonly ids: readonly string[];
+  readonly name: string;
+  readonly card: PlayCard;
+  /** How many of `ids` the table has shown; none yet keeps its place in the row. */
+  readonly count: number;
+  /** Triggers it made. */
+  readonly triggers: number;
+  readonly failed: 'countered' | 'fizzled' | null;
+  readonly ability: boolean;
+  /** Its player, when the row is another's. */
+  readonly by?: { readonly name: string; readonly tone: number } | undefined;
+}
+/** What other players cast since the viewer last chose: a readable row while
+ * a player's turn shows, then a list by player beside the hand. */
+export interface PlayCasts {
+  readonly row: {
+    readonly key: string; readonly name: string; readonly tone: number;
+    /** "cast", "used", or both, after the player's name. */
+    readonly did: string;
+    readonly casts: readonly PlayCast[];
+    readonly also: readonly { readonly name: string; readonly art: string | null; readonly count: number }[];
+  } | null;
+  readonly groups: readonly { readonly name: string; readonly tone: number; readonly triggers: number; readonly casts: readonly PlayCast[] }[];
+  /** How long the row's cards travel to the list, in ms; null puts them there at once. */
+  readonly flight: number | null;
+}
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const words = (cast: PlayCast) => [cast.count > 1 && `×${cast.count}`, cast.by?.name, cast.ability && 'Ability', cast.failed && (cast.failed === 'countered' ? 'Countered' : 'Fizzled'),
+  cast.triggers > 0 && count(cast.triggers, 'trigger')].filter((word): word is string => !!word);
+const said = (casts: readonly PlayCast[]) => casts.filter((c) => c.count).map((c) => [c.name, ...words(c)].join(' ')).join(', ');
+const px = (box: Lane) => ({ left: box.x, top: box.y, width: box.w, height: box.h });
+
+function Face({ card }: { card: PlayCard }) {
+  const { textFace, onFail } = useTextFace(card.face.image);
+  if (card.faceDown) return card.sleeved ? <TableSleeve /> : <span className={styles.back}>{card.face.name}</span>;
+  return <PlayFaceView face={card.face} textOnly={textFace(card.face)} priority="high" onFail={onFail} />;
+}
+
+/** The row and the list over the table's layout. */
+export function PlayCastsView({ casts: { row, groups, flight }, layout, onDismiss }: {
+  casts: PlayCasts; layout: RefObject<HTMLDivElement | null>; onDismiss?: (() => void) | undefined;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null), layer = useRef<HTMLDivElement>(null), list = useRef<HTMLElement>(null);
+  const [spots, setSpots] = useState<(CastSpots & { readonly key: string }) | null>(null);
+  const placeKey = row && `${row.key}:${row.casts.length}`;
+  // The row keeps its place while its cards come, unless one of the board's comes under it.
+  useLayoutEffect(() => {
+    const frame = layout.current;
+    if (!frame || !placeKey) return;
+    const blocks = laneBlocks(frame, rowRef.current);
+    if (spots?.key === placeKey && (spots.dim || !blocks.some((b) => b.x < spots.box.x + spots.box.w && b.x + b.w > spots.box.x && b.y < spots.box.y + spots.box.h && b.y + b.h > spots.box.y))) return;
+    const next = castSpots(frame, blocks, row!.casts.length);
+    if (JSON.stringify({ ...next, key: placeKey }) !== JSON.stringify(spots)) setSpots({ ...next, key: placeKey });
+  });
+  // A row that goes leaves its own elements to travel: React is done with them.
+  const shown = useRef<{ readonly key: string; readonly element: HTMLElement } | null>(null);
+  useLayoutEffect(() => {
+    const was = shown.current;
+    shown.current = row && rowRef.current ? { key: row.key, element: rowRef.current } : null;
+    if (was && was.key !== row?.key && flight !== null && layer.current) leave(was.element, layer.current, list.current, flight);
+  });
+  const at = spots?.key === placeKey ? spots : null;
+  return <>
+    {row && <div key={row.key} ref={rowRef} className={styles.row} aria-hidden="true" data-cast-row="" style={at ? undefined : { visibility: 'hidden' }}>
+      {at?.dim && <span className={styles.dim} style={px(at.dim)} />}
+      {at && <>
+        <span className={styles.who} style={{ ...seatTone(row.tone), left: at.box.x + at.box.w / 2, top: at.box.y }}><b>{row.name}</b> {row.did}</span>
+        {row.casts.map((cast, i) => cast.count > 0 && at.cards[i] && <span key={cast.ids[0]} className={styles.card} data-cast={cast.ids[0]} data-failed={cast.failed ?? undefined}
+          style={{ ...px(at.cards[i]), '--game-card-w': `${at.cards[i].w}px` } as CSSProperties}>
+          <Face card={cast.card} />
+          <span className={styles.marks}>{words(cast).map((word) => <small key={word} data-bad={/^(Countered|Fizzled)$/.test(word) || undefined}
+            style={word === cast.by?.name ? seatTone(cast.by.tone) : undefined} data-seat={word === cast.by?.name || undefined}>{word}</small>)}</span>
+        </span>)}
+        {row.also.length > 0 && <span className={styles.also} style={{ left: at.box.x + at.box.w / 2, top: at.foot, maxInlineSize: at.room }}>
+          Also triggered {row.also.slice(0, 4).map(({ name, art, count }) => <span key={name} className={styles.chip}><PlayImg src={art} alt="" />{name}{count > 1 && ` ×${count}`}</span>)}
+          {row.also.length > 4 && `and ${row.also.length - 4} more`}
+        </span>}
+      </>}
+    </div>}
+    <div ref={layer} className={styles.row} aria-hidden="true" />
+    <div className={styles.said} role="status">{groups.map((g) => `${g.name}: ${said(g.casts)}`).join('. ')}</div>
+    {groups.length > 0 && <CastList ref={list} groups={groups} layout={layout} onDismiss={onDismiss} />}
+  </>;
+}
+
+/** Sends a row's cards to their names in the list; without motion they fade where they stand. */
+function leave(row: HTMLElement, layer: HTMLElement, list: HTMLElement | null, ms: number) {
+  const still = row.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  row.dataset.leaving = '';
+  layer.append(row);
+  const cards = [...row.querySelectorAll<HTMLElement>('[data-cast]')];
+  const tiles = new Map([...list?.querySelectorAll<HTMLElement>('[data-cast-ids]') ?? []].flatMap((tile) => tile.dataset.castIds!.split(' ').map((id) => [id, tile] as const)));
+  for (const rest of row.children) if (still || !cards.includes(rest as HTMLElement)) rest.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms * .7, fill: 'forwards' });
+  if (!still) for (const card of cards) {
+    const to = tiles.get(card.dataset.cast!)?.getBoundingClientRect(), from = card.getBoundingClientRect();
+    if (!to) { card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms * .7, fill: 'forwards' }); continue; }
+    // The strip of its picture that the name lies on, as wide as the name's row.
+    const k = to.width / from.width, top = from.height * .16, foot = Math.max(0, from.height - top - to.height / k);
+    card.animate([{ transform: 'none', clipPath: 'inset(0 round .4rem)' },
+      { transform: `translate(${to.left - from.left}px, ${to.top - from.top - top * k}px) scale(${k})`, clipPath: `inset(${top}px 0 ${foot}px round .2rem)` }],
+    { duration: ms, easing: 'cubic-bezier(.2, .7, .3, 1)', fill: 'forwards' });
+    tiles.get(card.dataset.cast!)!.animate([{ opacity: 0 }, { opacity: 0, offset: .8 }, { opacity: 1 }], { duration: ms });
+  }
+  const timer = row.animate([{ opacity: 1 }, { opacity: 1 }], { duration: ms });
+  timer.onfinish = timer.oncancel = () => row.remove();
+}
+
+/** Row heights in the list, in px: a name's largest and smallest, a player's heading, and the gap between players. */
+const LIST = { name: 28, least: 18, head: 20, gap: 8, wide: 230, narrow: 120, side: 14 };
+
+function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
+  const play = usePlay();
+  const [room, setRoom] = useState<{ width: number; height: number; bottom: number } | null>(null);
+  const measure = useRef(() => {});
+  measure.current = () => {
+    const frame = layout.current;
+    if (!frame) return;
+    const next = listRoom(frame);
+    setRoom((was) => JSON.stringify(was) === JSON.stringify(next) ? was : next);
+  };
+  useLayoutEffect(() => measure.current());
+  useLayoutEffect(() => {
+    const frame = layout.current;
+    if (!frame) return;
+    // The hand, the board and the decision bar each move what is free.
+    const observer = new ResizeObserver(() => measure.current());
+    for (const element of [frame, ...frame.querySelectorAll('[data-play-hand], [data-play-field], [data-play-prompt]')]) observer.observe(element);
+    return () => observer.disconnect();
+  }, [layout]);
+  const total = groups.reduce((n, g) => n + g.casts.length, 0);
+  const fixed = groups.length * LIST.head + (groups.length - 1) * LIST.gap;
+  const least = room ? Math.max(1, Math.floor((room.height - fixed) / LIST.least)) : total;
+  // The oldest go first, and the list says so.
+  let hidden = total > least ? total - least + 1 : 0;
+  const line = room ? Math.min(LIST.name, Math.max(LIST.least, Math.floor((room.height - fixed) / (total - hidden + (hidden ? 1 : 0))))) : LIST.name;
+  const more = hidden;
+  const kept = groups.flatMap((g) => { const cut = Math.min(hidden, g.casts.length); hidden -= cut; return cut < g.casts.length ? [{ ...g, casts: g.casts.slice(cut) }] : []; });
+  const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
+  return <section ref={ref} className={styles.list} aria-label="What the others cast" data-cast-list=""
+    style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
+    onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
+    {more > 0 && <p className={styles.more}>{more} earlier, in the log</p>}
+    {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
+      <p className={styles.head}><b>{g.name}</b>{g.triggers > 0 && <small>{count(g.triggers, 'trigger')}</small>}</p>
+      {g.casts.map((cast) => {
+        const { card } = cast, art = play.settings.textCards || card.faceDown ? null : card.face.art ?? card.face.image, all = words(cast);
+        const { name, size, tags } = fitName(cast.name, all, room?.width ?? LIST.wide);
+        return <button key={cast.ids[0]} type="button" className={styles.name} data-cast-ids={cast.ids.join(' ')} data-play-id={card.id} aria-label={[cast.name, ...all].join(', ')} style={{ '--game-cast-name': `${size}px` } as CSSProperties} aria-description="Hides this list"
+          onPointerEnter={(e) => { if (e.pointerType !== 'touch') show(card, e.currentTarget); }} onPointerLeave={() => play.hover(null, null)}
+          onFocus={(e) => show(card, e.currentTarget)} onBlur={() => play.hover(null, null)} onClick={() => { play.hover(null, null); onDismiss?.(); }}>
+          <PlayImg src={art} alt="" data-whole={!card.face.art || undefined} /><b>{name}</b>
+          {tags.map((tag) => <small key={tag} data-bad={/^(Countered|Fizzled)$/.test(tag) || undefined}>{tag}</small>)}
+        </button>;
+      })}
+    </div>)}
+  </section>;
+}
+
+/** A name whole in its row: a legend goes by its short name, then the trigger
+ * count (the heading has them all) and then the size give way. */
+function fitName(full: string, all: readonly string[], width: number) {
+  const name = full.split(',')[0]!, size = (tags: readonly string[]) => (width - 14 - tags.reduce((sum, tag) => sum + tag.length * 6.5 + 14, 0)) / name.length / .54;
+  const tags = size(all) < 12 ? all.filter((tag) => !/ triggers?$/.test(tag)) : all;
+  return { name, tags, size: Math.max(9, Math.min(13, Math.floor(size(tags) * 2) / 2)) };
+}
+
+/** The free column left of the hand, from the table's foot up to the first
+ * thing over it; with no width there, the one over the hand. */
+function listRoom(frame: HTMLElement) {
+  const outer = frame.getBoundingClientRect(), hand = frame.querySelector('[data-play-hand]');
+  const boxes = (root: ParentNode | null | undefined, selector: string) => [...root?.querySelectorAll(selector) ?? []].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0);
+  const cards = boxes(hand, '[data-play-card]'), left = cards.length ? Math.min(...cards.map((b) => b.left)) - outer.left : outer.width / 2;
+  const beside = left - LIST.side - 12, fits = beside >= LIST.narrow, width = Math.min(LIST.wide, fits ? beside : LIST.wide * .75);
+  const floor = fits ? outer.height - LIST.side : (cards.length ? Math.min(...cards.map((b) => b.top)) : hand?.getBoundingClientRect().top ?? outer.bottom) - outer.top - 6;
+  const over = [...boxes(frame, '[data-play-field] [data-play-card], [data-play-seats], [data-play-prompt] > * > *')]
+    .filter((b) => b.left - outer.left < LIST.side + width + 6 && b.top - outer.top < floor);
+  const bottomOf = (b: DOMRect) => b.bottom - outer.top + 6;
+  // A bar over a hand with no room at its side is what the list then stands on.
+  const top = Math.max(0, ...over.map(bottomOf).filter((y) => y < floor - LIST.head - LIST.least));
+  return { width: Math.round(width), height: Math.round(floor - top), bottom: Math.round(outer.height - floor) };
+}

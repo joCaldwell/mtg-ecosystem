@@ -11,6 +11,7 @@ import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { LimitPause } from '../features/live/LimitPause.tsx';
 import { ConcedeDialog } from '../features/live/ConcedeDialog.tsx';
 import { usePlayback } from './use-playback.ts';
+import { useCasts } from './use-casts.ts';
 import { useTokenPrintings } from './use-token-printings.ts';
 import { LiveStartingBar, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionLabel, waitingMessage } from '../session/status.ts';
@@ -47,6 +48,10 @@ export function LiveTableShell({ account, back, status = 'Starting game', busy =
     <section className={styles.waiting} role="status" aria-live="polite" data-busy={busy || undefined}>{body}</section>
   </GameSurface></TableMinWidth>;
 }
+
+/** The steps the table has shown: up to `frame`, or all of them. */
+const upTo = (trail: readonly TrailStep[], frame: { readonly cursor: string } | undefined) =>
+  frame ? trail.slice(0, trail.findIndex((step) => step.cursor === frame.cursor) + 1) : trail;
 
 /** The narrow-window message's way out, the bar's own. */
 const leave = (back: LiveBack | undefined) => back && { label: back.label, href: back.href, onClick: back.go };
@@ -96,7 +101,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Every tab keeps the order its hand was dragged into.
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
   if (coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
-  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const recorded = useRef<string | null>(null);
   useEffect(() => {
     if (!way?.record || !log?.rounds || log.scope !== coinScope) return;
@@ -111,11 +115,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     way.record(batch);
     recorded.current = head.cursor;
   }, [log, coinScope, outcome, snapshot.trail, way?.record]);
-  const latestLog = useRef(log);
+  const latestLog = useRef<(() => LiveLog) | null>(null);
   // Set once shown: a kept log that cannot be drawn is not kept again.
-  useEffect(() => { latestLog.current = account && log?.scope === coinScope ? log : null; });
+  // It is kept whole, whatever the table still has to show.
+  useEffect(() => { latestLog.current = account && coinScope && log?.scope === coinScope ? () => observeLog(log, coinScope, snapshot.trail) : null; });
   useEffect(() => {
-    const save = () => { if (latestLog.current) keepLog(latestLog.current); };
+    const save = () => { if (latestLog.current) keepLog(latestLog.current()); };
     addEventListener('pagehide', save);
     return () => { removeEventListener('pagehide', save); save(); };
   }, []);
@@ -243,6 +248,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const playback = usePlayback(snapshot.trail, speed, !observation || !!limit || (!ended && (!interactive || closed || snapshot.connection !== 'ready')),
     !request || request.player !== view?.viewer ? 'none' : judged?.token !== request.token ? 'unjudged' : judged.host ? 'host' : 'viewer', warmAttack);
   const frame = playback.step;
+  // The log follows the step on screen, never ahead of it.
+  useEffect(() => { if (coinScope) setLog((was) => observeLog(was?.scope === coinScope ? was : kept.current?.log ?? null, coinScope, upTo(snapshot.trail, frame))); }, [snapshot.trail, frame?.cursor, coinScope]);
   // The table reads the outcome before the host's record says so: nothing is
   // left to end then, and what is left to end keeps its question. The way
   // back to the playtest comes once the end itself shows.
@@ -275,8 +282,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return stacks.get(step)!;
     };
   }, [prints, images]);
-  const beats = useMemo(() => ({ trail: playback.trail, recent: snapshot.trail, until: playback.until, onStackIdle: playback.onStackIdle, liveDuringCombat: frame ? observation : null, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
-    [playback.trail.at(-1), snapshot.trail, playback.until, playback.onStackIdle, frame, observation, stackAt, speed, account]);
+  const beats = useMemo(() => ({ trail: playback.trail, recent: snapshot.trail, until: playback.until, onStackIdle: playback.onStackIdle, brief: playback.brief, liveDuringCombat: frame ? observation : null, stackAt, speed, onSpeedChange: (next: typeof speed) => { setSpeed(next); saveResolutionSpeed(account, next); } }),
+    [playback.trail.at(-1), snapshot.trail, playback.until, playback.onStackIdle, playback.brief, frame, observation, stackAt, speed, account]);
+  const { casts, clear: clearCasts } = useCasts(snapshot.trail, coinScope, playback, stackAt, speed, textCards);
   const shownReveal = revealFeed?.scope === coinScope ? revealFeed.queue[0] : undefined;
   const reveal = useMemo(() => {
     if (!shownReveal) return undefined;
@@ -292,8 +300,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       : feed?.queue.length ? { ...feed, queue: [] } : feed);
   }, [displayed, coinScope, coinPrompt, frame]);
   useEffect(() => {
-    const { trail } = snapshot, at = frame ? trail.findIndex((step) => step.cursor === frame.cursor) : trail.length - 1;
-    if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, trail.slice(0, at + 1)));
+    if (coinScope) setRevealFeed((was) => observeReveals(was, coinScope, upTo(snapshot.trail, frame)));
   }, [snapshot.trail, frame?.cursor, coinScope]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);
@@ -340,7 +347,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
         gallery={gallery} onGalleryChange={(next) => { setGallery(next); saveGallery(account, next); }}
         checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} ended={!frame && ended} winner={frame ? undefined : winner}
-        beats={beats} departed={departed}
+        beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[
           { kind: 'disclosure', id: 'connection', label: 'Connection', items: [

@@ -6,7 +6,8 @@ import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, toLand, withArrivals } from '../web/src/presentation/live-beats.ts';
-import { advance, live, next, pace, type Playback } from '../web/src/presentation/live-playback.ts';
+import { castsAt, observeCasts } from '../web/src/presentation/live-casts.ts';
+import { advance, live, next, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
@@ -322,25 +323,34 @@ const shows = (from: Playback) => {
   }
   return seen;
 };
-test('the bots\' turns show once and in order, down to the attack that puts you out, still at the table until it is over', () => {
-  const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3);
-  const trail = story([view()], [view(theirs)], [view(theirs), ended()], [view({ ...theirs, step: 'declare_attackers', combat }), attacks],
+/** What the table lists as cast once it is up to date. */
+const listed = (trail: LogStep[]) => castsAt(observeCasts(null, 'match', trail), null, null, ({ observation: { view: { stack } } }) =>
+  stack.map((e) => ({ id: e.handle, face: { name: e.handle } }) as PlayCard)).groups.map((g) => [g.name, ...g.casts.map((c) => [c.name, c.count, c.failed ?? 'resolved'].join(' '))]);
+test('the bots\' turns show once and in order: their casts in a row, then the attack that puts you out, still at the table until it is over', () => {
+  const theirs = { turn: 4, turn_owner: 1, active: 1 }, combat = attack(0, 3), on = (handle: string, more: object = {}) => view({ ...theirs, stack: [spell(handle, 1, { handle, ...more })] });
+  const failed = (result: string) => ({ outcome: { result } });
+  const trail = story([view()], [on('one')], [view(theirs), ended('one')], [on('back', { cast_complete: false })], [view(theirs), ended('back', failed('withdrawn'))],
+    [on('two')], [view(theirs), ended('two', failed('countered'))], [view({ ...theirs, step: 'declare_attackers', combat }), attacks],
     [view({ ...theirs, step: 'combat_damage', players: [seat(0, { life: '-4', status: 'left' }), seat(1)] })], [view({ ...theirs, turn: 6 }), ended()]);
   const shown = shows(advance(live(trail[0]), trail, { now: 0, speed: 'normal' }));
-  assert.deepEqual(shown.map(({ kind, cursor }) => [kind, trail.findIndex((step) => step.cursor === cursor)]), [['stack', 2], ['art', 2], ['attack', 3], ['damage', 4]]);
+  assert.deepEqual(shown.map(({ kind, cursor }) => [kind, trail.findIndex((step) => step.cursor === cursor)]),
+    [['cast', 1], ['cast', 5], ['stand', 6], ['fly', 6], ['art', 6], ['attack', 7], ['damage', 8]]);
   assert.deepEqual(shown.at(-1)!.view.players[0], seat(0, { life: '-4' }));
-  assert.equal(shown[2]!.ms, 1300);
+  assert.equal(shown.find(({ kind }) => kind === 'attack')!.ms, 1300);
+  assert.deepEqual(listed(trail.slice(0, 8)), [['Seat 2', 'one 1 resolved', 'two 1 countered']]);
   // Once the latest view is on the table, nothing before it shows again.
-  assert.deepEqual(shows(advance(live(trail[4]), trail, { now: 0, speed: 'normal' })), []);
+  assert.deepEqual(shows(advance(live(trail[8]), trail, { now: 0, speed: 'normal' })), []);
 });
-test('more bot turns than fit are shortened, the oldest spells first, and never the attack on you', () => {
+test('a round with more than fits is shortened evenly: every cast still shows and is listed, and the attack on you keeps its time', () => {
+  const cards = Array.from({ length: 12 }, (_, i) => `s${i}`);
   const turn = (n: number, defender: number) => { const at = { turn: n, turn_owner: 1, active: 1 };
-    return [[view(at), ended()], [view(at), ended()], [view({ ...at, step: 'declare_attackers', combat: attack(defender) }), attacks]] as [View, ...Event[]][]; };
+    return [...cards.flatMap((c) => [[view({ ...at, stack: [spell(c, 1, { handle: `${c}-${n}` })] })], [view(at), ended(`${c}-${n}`)]]),
+      [view({ ...at, step: 'declare_attackers', combat: attack(defender) }), attacks]] as [View, ...Event[]][]; };
   const trail = story([view()], ...turn(4, 2), ...turn(5, 2), ...turn(6, 0));
-  const { moments } = advance(live(trail[0]), trail, { now: 0, speed: 'normal' }), times = pace(moments, 3000);
-  const of = (kind: string) => times.filter((_, i) => moments[i]!.kind === kind);
-  assert.equal(Math.round(moments.reduce((sum, m, i) => sum + (m.kept ? 0 : times[i]!), 0)), 3000);
-  assert.deepEqual([of('attack').at(-1), of('stack').toSorted((a, b) => a - b)], [1000, of('stack')]);
+  const shown = shows(advance(live(trail[0]), trail, { now: 0, speed: 'normal' })), casts = shown.filter(({ kind }) => kind === 'cast');
+  assert.equal(Math.round(shown.reduce((sum, { kind, view: { turn, combat }, ms }) => sum + (kind === 'attack' && turn.number === 6 && combat.length ? 0 : ms), 0)), 3000);
+  assert.deepEqual([casts.length, shown.at(-1)!.kind, shown.at(-1)!.ms, listed(trail)[0]!.length], [36, 'attack', 1000, 37]);
+  assert.ok(Math.max(...casts.map(({ ms }) => ms)) - Math.min(...casts.map(({ ms }) => ms)) < 1);
 });
 test('a trigger the host and bots pass in one page arrives and resolves at speed before the viewer\'s next decision', () => {
   const trigger = { id: 'k9', seat: seatHandle(0), onStack: {} } as unknown as PlayCard;

@@ -46,7 +46,7 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, board, manualRevision, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
+export function useStackBeats({ scope, board, manualRevision, trail, stackAt, view, tones, speed, finished, atOnce, onStackIdle, until, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
   readonly board: string | null;
   /** Only explicit layout or seat changes retire old departure copies. */
@@ -58,7 +58,8 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   readonly tones: ReadonlyMap<number, number>;
   readonly speed: BeatSpeed;
   readonly finished: boolean;
-  readonly combat: boolean;
+  /** What the steps did lands in one go: combat, or bots' casts the row shows. */
+  readonly atOnce: boolean;
   /** Release the next combat view once the displayed prefix has played. */
   readonly onStackIdle: (() => void) | undefined;
   readonly until: number | undefined;
@@ -198,7 +199,8 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
     const through = queue.slice(0, count), rest = queue.slice(count);
     const lands = remainingLandings(through, landed);
     const reduced = reducedMotion();
-    const tagged = through.findLast(({ departing }, i) => (i > 0 || !landed)
+    // The row marks its own.
+    const tagged = through.findLast(({ departing, own }, i) => (i > 0 || !landed) && (own || !atOnce)
       && (departing?.outcome === 'countered' || departing?.outcome === 'fizzled'));
     if (tagged) fx.current!.outcome(root, tagged, beatPhases(tagged, latest.current.speed).tag);
     fx.current!.land(root, lands, view.viewer, objects, 310, reduced, true);
@@ -212,7 +214,7 @@ export function useStackBeats({ scope, board, manualRevision, trail, stackAt, vi
   const behind = !!yours && !!topId && !!first && ![first.stack, first.after, first.settled].some((cards) => cards.some((card) => card.id === topId));
   // Damage replaces its forecast in the same paint. Keep any later
   // spells queued unless a decision or the end needs the whole board.
-  const settle = combat && (!onStackIdle || !now.queue.some(b => b.departing || b.top));
+  const settle = atOnce && (!onStackIdle || !now.queue.some(b => b.departing || b.top));
   const immediate = finished || behind || settle ? pending : now.combatThrough ?? 0;
   useLayoutEffect(() => {
     if (!playing || !immediate || speed === 'instant') return;
