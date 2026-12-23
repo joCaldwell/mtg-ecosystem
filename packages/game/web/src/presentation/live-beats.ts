@@ -204,24 +204,51 @@ export function stackDots(view: Pick<View, 'live_turn_order' | 'active' | 'viewe
     ...(hosted && player === view.viewer && passed.includes(player) ? { hosted } : {}) }));
 }
 
+/** Net visible seat changes still to land when a new decision or game end
+ * needs the current board immediately. Never replay an already landed beat. */
+export function remainingLandings(queue: readonly StackBeat[], landed: boolean): BeatLanding[] {
+  const life = new Map<number, number>(), draws = new Map<number, number>();
+  const results = new Map<string, BeatLanding>();
+  for (const beat of landed ? queue.slice(1) : queue) {
+    for (const item of beat.lands) {
+      // Only the most recent visible change to an object still on the board.
+      if (item.kind === 'appear') results.set(item.id, item);
+      if (item.kind === 'left') results.delete(item.id);
+      if (item.kind === 'counter') {
+        const key = JSON.stringify([item.player, item.object, item.counter]);
+        const prior = results.get(key);
+        results.set(key, { ...item, delta: item.delta + (prior?.kind === 'counter' ? prior.delta : 0) });
+      }
+      if (item.kind === 'life') life.set(item.player, (life.get(item.player) ?? 0) + item.delta);
+      if (item.kind === 'drawn') draws.set(item.player, (draws.get(item.player) ?? 0) + item.count);
+    }
+  }
+  return [
+    // Bound board work on a long catch-up. Seat totals always get through.
+    ...[...results.values()].filter(item => item.kind === 'counter' && item.player !== null),
+    ...[...results.values()].filter(item => item.kind === 'appear' || (item.kind === 'counter' && item.object !== null)).slice(-6),
+    ...Array.from(life, ([player, delta]) => ({ kind: 'life' as const, player, delta })),
+    ...Array.from(draws, ([player, count]) => ({ kind: 'drawn' as const, player, count })),
+  ];
+}
+
 /** Resolution speed: Instant plays no beats. */
 export type BeatSpeed = 'instant' | 'normal' | 'slow';
 
-/** A beat's phases in ms at a speed (design E): an arriving object's slide
- * onto the stack (320ms, PlayStack's), dots 80ms apart (200 for a run of
- * host passes), an exception's tag 650ms (400 still with reduced motion),
- * the flight, then the landing. Opponents' beats about 700ms, the viewer's 450. */
+/** Travel and landing are separate. Give simultaneous changes one shared
+ * landing, with more time for visible results than hand bookkeeping. */
 export function beatPhases(beat: StackBeat, speed: BeatSpeed, reduced: boolean) {
   const slow = speed === 'slow' ? 1.75 : 1;
-  const base = (beat.own ? 450 : 700) * slow;
+  const major = beat.lands.some((l) => l.kind === 'life' || l.kind === 'left' || l.kind === 'counter');
+  const landing = major ? 460 : beat.lands.some((l) => l.kind !== 'hand') ? 310 : 0;
   const fresh = beat.fills.filter((p) => !beat.passed.includes(p)).length;
   const tagged = beat.departing?.outcome === 'countered' || beat.departing?.outcome === 'fizzled';
   return {
     arrive: beat.arrives && !reduced ? 320 * slow : 0,
     dot: reduced ? 0 : beat.passes ? 200 : 80, dots: fresh,
     tag: tagged ? reduced ? 400 : 650 * (speed === 'slow' ? 1.5 : 1) : 0,
-    fly: beat.departing && !reduced ? base * .45 : 0,
-    land: beat.lands.length && !reduced ? base * .3 : 0,
+    fly: beat.departing && !reduced ? (beat.own ? 270 : 330) * slow : 0,
+    land: reduced ? 0 : landing * slow,
   };
 }
 export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean): number {
@@ -235,7 +262,7 @@ export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean):
  * bots in one go, was not: at speed, within 1.5s for the first such object
  * and 0.6s for each further one, at most 3s (Slow 1.75 times). A trigger's
  * whole beat at Normal (arrive 320, three host-pass dots 600, flight and
- * landing 525) is about 1.45s; 0.6s still shows a resolution's flight and
+ * landing 580) is about 1.5s; 0.6s still shows a resolution's flight and
  * landing; 3s bounds a long chain. */
 export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed, reduced: boolean): number {
   const unseen = new Set(queue.flatMap((beat) => beat.top !== null && !seen.has(beat.top) ? [beat.top] : []));

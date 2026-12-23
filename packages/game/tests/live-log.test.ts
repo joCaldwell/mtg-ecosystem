@@ -5,7 +5,7 @@ import test from 'node:test';
 import { handBadge } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { decisionBudget, enqueue, heldSeat, overdue, owedBy, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
+import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, stepBeats, withArrivals } from '../web/src/presentation/live-beats.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
@@ -289,6 +289,9 @@ test('a seat chip reads its hand size and life from before each beat until that 
   const chip = { id: seatHandle(1), life: 37, counters: [handBadge('7')] };
   const read = (landed: boolean, queue = beats) => { const seat = heldSeat(chip, owedBy(queue, landed)); return [seat.life, seat.counters[0]!.value]; };
   assert.deepEqual([read(false), read(true), read(true, beats.slice(1)), read(false, [])], [[40, '5'], [40, '8'], [37, '7'], [37, '7']]);
+  // A new decision on another spell or the game ending must not lose
+  // the life change or repeat the draw that already landed.
+  assert.deepEqual(remainingLandings(beats, true), [{ kind: 'life', player: 1, delta: -3 }]);
   // A later step with no beat (a cast from that hidden hand) lands once the beats queued before it have.
   const cast = enqueue(beats, view({ players: sized(7) }), view({ players: sized(6) }), []);
   const held = (landed: boolean, queue = cast) => heldSeat({ ...chip, counters: [handBadge('6')] }, owedBy(queue, landed)).counters[0]!.value;

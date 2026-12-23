@@ -54,7 +54,7 @@ interface Landing {
 const DRAG_FROM = 5, TOUCH_FROM = 10;
 /** A still touch this long opens the card's menu (PlayCard) and starts no drag. */
 export const LONG_PRESS_MS = 500;
-const SETTLE_MS = 165, RETURN_MS = 215, LIFT_MS = 120, EASE = 'cubic-bezier(.2, .8, .25, 1)';
+const SETTLE_MS = 260, RETURN_MS = 300, LIFT_MS = 150, EASE = 'cubic-bezier(.2, .8, .25, 1)';
 /** How long a drop keeps its preview for a host that has not yet moved the card; then it goes home. */
 const WAIT_MS = 1200;
 /** Pointer travel after a release that wakes hover again (the card under a still pointer stays put). */
