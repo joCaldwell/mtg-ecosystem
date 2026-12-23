@@ -44,12 +44,22 @@ impl<'p> Producer<'p> {
     }
 }
 
-/// The enclosing trigger's objects in `role`, with the controller they had.
-fn event_entry(id: u32, binding: &triggers::EventBinding, role: EventObjectRole) -> Option<Taken> {
+/// The enclosing trigger's objects in `role`, with the controller they had
+/// and what is last known of one that has already left (CR 608.2h).
+fn event_entry(
+    txn: &RulesTxn,
+    id: u32,
+    binding: &triggers::EventBinding,
+    role: EventObjectRole,
+) -> Option<Taken> {
     let controller = binding.controller_at_match(role)?;
     let objects = binding.captured_objects_at_match(role);
     let objects = objects.into_iter().map(|object| (object, controller));
-    Some(Taken::objects(id, objects)).filter(|taken| taken.members().next().is_some())
+    let taken = Taken::objects(id, objects).remember(|object| {
+        let gone = txn.current(object).is_err();
+        gone.then(|| binding.last_facts(role, object)).flatten()
+    });
+    Some(taken).filter(|taken| taken.members().next().is_some())
 }
 
 /// The legal target in `slot`: a permanent, or the controller of a spell or
@@ -123,7 +133,7 @@ pub(super) fn take_entries(
             TakeFrom::Target { slot } => target_entry(txn, frame, id, slot)?,
             TakeFrom::Event { role } => {
                 let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
-                Some(event_entry(id, binding, role).ok_or("missing taken event object")?)
+                Some(event_entry(txn, id, binding, role).ok_or("missing taken event object")?)
             }
             TakeFrom::Past { of } => {
                 let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
@@ -330,8 +340,8 @@ pub(super) fn validate_taken(
                 let invocations = (entry.map(|entry| &entry.kind).into_iter()).chain(emblem);
                 let mut held = taken.reached().is_none() && taken.members().next().is_some();
                 for invocation in invocations {
-                    let expected = event_entry(take.id, invocation.event_binding()?, role);
-                    held &= expected.as_ref() == Some(taken);
+                    let source = event_entry(txn, take.id, invocation.event_binding()?, role);
+                    held &= source.is_some_and(|source| taken.was(source));
                 }
                 held
             }

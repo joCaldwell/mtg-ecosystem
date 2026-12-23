@@ -469,7 +469,8 @@ fn validate_kept(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
 }
 
 /// CR 608.2c: a plain named move that happened has an entry with exactly
-/// the cards it moved.
+/// the objects it put where it says; one a replacement effect sent elsewhere
+/// (CR 614.6, 903.9b) was not moved "this way".
 fn validate_performed(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -480,20 +481,25 @@ fn validate_performed(
     let Some(id) = node.kept() else {
         return Ok(());
     };
-    if !matches!(node.verb(), Some(Verb::Move { .. })) {
+    let Some(Verb::Move { to, .. }) = node.verb() else {
+        return Ok(());
+    };
+    if outcome.moves().next().is_none() {
         return Ok(());
     }
-    let moved = (outcome.moves())
-        .map(|movement| (movement.previous, movement.successor))
-        .collect::<BTreeSet<_>>();
+    let mut moved = BTreeSet::new();
+    for movement in outcome.moves() {
+        if txn.move_zone(movement.previous, to)? == movement.destination {
+            moved.insert((movement.previous, Some(movement.successor)));
+        }
+    }
     let entry = frame
         .kept_step(&[], id)
         .and_then(|entry| entry.result.as_ref());
     let kept = (entry.into_iter().flat_map(|result| &result.objects))
-        .flat_map(ResultObject::arrivals)
-        .map(|part| (part.previous, part.successor))
+        .map(|object| (object.prior, object.successor))
         .collect::<BTreeSet<_>>();
-    if !moved.is_empty() && kept != moved {
+    if kept != moved {
         return Err("entry differs from its instruction's movements".into());
     }
     Ok(())

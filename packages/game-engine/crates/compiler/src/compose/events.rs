@@ -2108,8 +2108,8 @@ pub(super) fn intervening(
     // source, including an event pronoun proved to name that source in every
     // alternative, or the permanent the event binds. Past tense can read the
     // accounted object's departure facts.
-    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
-        if previous {
+    let object = |_: &str, what: &ast::ObjectRef, read: condition::Read| {
+        if read == condition::Read::Was {
             return event_role(what)
                 .map(|role| kir::Ref::EventObject { role })
                 .ok_or_else(|| reject("is_filter:event_object"));
@@ -2136,7 +2136,7 @@ pub(super) fn intervening(
         if let ast::Condition::IsFilter(is) = clause
             && let Some(constraint) = condition::counter_comparison(is)
         {
-            let object = object(&format!("{path}/what"), &is.what, is.time.is_some())?;
+            let object = object(&format!("{path}/what"), &is.what, condition::Read::of(is))?;
             let (counter, cmp, value) =
                 crate::operands::lower_counter_comparison(constraint, "intervening_if")
                     .map_err(|_| reject("counter_comparison"))?;
@@ -2172,7 +2172,11 @@ pub(super) fn intervening(
                 _ => return Ok(None),
             };
             return Ok(Some(kir::Cond::Satisfies {
-                object: object(&format!("{path}/of/what"), &is.what, is.time.is_some())?,
+                object: object(
+                    &format!("{path}/of/what"),
+                    &is.what,
+                    condition::Read::of(is),
+                )?,
                 filter: kir::Pred(vec![atom]),
             }));
         }

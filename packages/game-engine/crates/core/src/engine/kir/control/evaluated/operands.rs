@@ -1927,6 +1927,31 @@ fn evaluated_amount(
             }
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
+        // CR 701.17d: when a replacement effect made one card into several,
+        // the value is the sum of their answers.
+        Amount::StatOf {
+            object:
+                Ref::Past {
+                    of: Past::Kept { id },
+                    role: StepRole::Objects,
+                    side,
+                },
+            stat,
+        } => {
+            let Some(result) = txn.kept_result(task, *id)? else {
+                return Ok(Resolved::Absent(AbsentReason::NoEventMember));
+            };
+            let mut sum = None;
+            for member in &result.objects {
+                if let Some(facts) = measured_member(txn, member, *side)? {
+                    (sum.get_or_insert_with(Quantity::zero)).add(&stat_of(txn, &facts, *stat));
+                }
+            }
+            match sum {
+                Some(sum) => sum,
+                None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
+            }
+        }
         Amount::StatOf { object, stat } => {
             let Some(facts) = measured_object(txn, frame, Some(task), object)? else {
                 return Ok(Resolved::Absent(AbsentReason::NoEventMember));

@@ -42,6 +42,28 @@ impl Taken {
         }
     }
 
+    /// CR 608.2h: the facts of each member that was already gone.
+    pub(in crate::engine) fn remember<'a>(
+        mut self,
+        gone: impl Fn(ObjectId) -> Option<&'a ObjectBefore>,
+    ) -> Self {
+        for member in &mut self.result.objects {
+            member.last_known = gone(member.prior).cloned().map(Box::new);
+        }
+        self
+    }
+
+    /// Whether this was `source` when it was taken. A member of `source` may
+    /// have left since; its facts are then in the ledger (`last_known`).
+    pub(in crate::engine) fn was(&self, mut source: Self) -> bool {
+        for (now, then) in source.result.objects.iter_mut().zip(&self.result.objects) {
+            if then.last_known.is_none() {
+                now.last_known = None;
+            }
+        }
+        *self == source
+    }
+
     /// CR 608.2h: a target on the stack, of which only its controller is read.
     pub(in crate::engine) fn controller(id: u32, player: PlayerId) -> Self {
         let mut taken = Self::objects(id, []);
@@ -127,6 +149,9 @@ impl Taken {
             None => EvaluatedVerb::CreateTokens,
         };
         txn.validate_result(&self.result, &(0..next_batch), verb)?;
+        for facts in (self.result.objects.iter()).filter_map(|member| member.last_known.as_ref()) {
+            txn.validate_fact_identity(facts)?;
+        }
         for id in self.members() {
             let current = txn.state.rules.objects.get(&id.card);
             if !resolution_triggers::valid_capture_incarnation(txn, id)

@@ -21,7 +21,7 @@ impl RulesTxn {
 
     /// The destination zone of `object` for this step (CR 400.3).
     #[inline]
-    fn move_zone(&self, object: ObjectId, to: &Destination) -> Result<Zone, String> {
+    pub(super) fn move_zone(&self, object: ObjectId, to: &Destination) -> Result<Zone, String> {
         move_zone(self, object, to)
     }
 

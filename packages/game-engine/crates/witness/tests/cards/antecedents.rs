@@ -120,6 +120,21 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             "life 1=38; dmg 4=1",
         ),
         (
+            "willbreaker takes the creature its controller's spell targeted",
+            &[record!(witness_only "7c365041-806f-42d6-a2ff-40e20dd8e9f0")],
+            "any; 0B Willbreaker; 0H Giant Growth; 1B Grizzly Bears; 0B Forest; libs Island*8",
+            "cast 1; t 2; pay 3; chk stack=2; recover; settle; recover",
+            "ctrl 2=0; pt 2=5/5",
+        ),
+        (
+            // CR 400.7e, 708.2a: the card in the graveyard, not the 2/2.
+            "\"it's an instant card\" asks the card a face-down creature was",
+            &[record!(witness_only "214cfbc8-369e-4035-9b65-80d0e0024889")],
+            "any; 0B Cryptic Pursuit; 0H Lightning Bolt; 0B Mountain; 0H Murder; 0B Swamp*3; libs Murder*8",
+            "play 1 t=p1 pay=2; settle; chk face_down 7=y; play 3 t=7 pay=4,5,6; settle; recover",
+            "zone 7=E",
+        ),
+        (
             // CR 603.7c: the blocker, even after the enchanted creature died.
             "venom destroys the other creature at end of combat",
             &[record!("ee55ca31-73f3-4e9d-8373-0a44009a25bd")],

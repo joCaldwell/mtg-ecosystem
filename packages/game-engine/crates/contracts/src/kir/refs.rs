@@ -70,6 +70,12 @@ pub enum EventObjectRole {
 }
 
 impl EventObjectRole {
+    /// CR 603.10a: the permanent the event moved off the battlefield, as it
+    /// last existed there.
+    pub fn departed(self) -> bool {
+        matches!(self, Self::Died | Self::Sacrificed | Self::LeftBattlefield)
+    }
+
     pub const ALL: [Self; 17] = [
         Self::Entered,
         Self::Died,

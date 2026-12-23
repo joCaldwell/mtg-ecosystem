@@ -62,10 +62,29 @@ pub(super) fn public_set(
 }
 
 /// CR 608.2c, 608.2h: the object a printed mention at a path names, where
-/// the site binds one; any other mention rejects. `previous` is a printed
-/// "was": the object as it last existed, wherever it went since.
+/// the site binds one; any other mention rejects.
 pub(crate) type ObjectAt<'a> =
-    dyn Fn(&str, &ast::ObjectRef, bool) -> Result<kir::Ref, Failure> + 'a;
+    dyn Fn(&str, &ast::ObjectRef, Read) -> Result<kir::Ref, Failure> + 'a;
+
+/// How a condition reads the object it names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Read {
+    Now,
+    /// CR 400.7e: "is an instant card" asks the card a permanent became.
+    CardNow,
+    /// A printed "was": the object as it last existed, wherever it went since.
+    Was,
+}
+
+impl Read {
+    pub(crate) fn of(is: &ast::ConditionIsFilter) -> Self {
+        match is.filter.cls {
+            _ if is.time.is_some() => Self::Was,
+            Some(ast::ObjectFilterCls::Card) => Self::CardNow,
+            _ => Self::Now,
+        }
+    }
+}
 
 /// A printed condition only this site reads, tried at every level before the
 /// shared forms; `None` when the clause is not one of them.
@@ -367,7 +386,7 @@ fn lower_clause(
                         && let Some(object) = site.object
                     {
                         return Ok(Cond::Satisfies {
-                            object: object(&format!("{path}/value/of"), of, false)?,
+                            object: object(&format!("{path}/value/of"), of, Read::Now)?,
                             filter: kir::Pred(vec![match attribute {
                                 ast::PropertyConstraintProperty::Power => {
                                     Atom::Power { cmp, value }
@@ -690,9 +709,9 @@ fn lower_clause(
             )?)
         }
         C::IsFilter(is) => {
-            let ast::ConditionIsFilter { what, filter, time } = is.as_ref();
+            let ast::ConditionIsFilter { what, filter, .. } = is.as_ref();
             let object = site.object.ok_or_else(|| reject("is_filter"))?;
-            let object = object(&format!("{path}/what"), what, time.is_some())?;
+            let object = object(&format!("{path}/what"), what, Read::of(is))?;
             // CR 611.2c: a duration reads a fact only of its [`Ref::Recipient`]
             // (the checker admits which); an announced target binds it only as
             // an attachment host ([`attached`]).
@@ -713,7 +732,7 @@ fn lower_clause(
         {
             strict_extremum(
                 site,
-                object(&format!("{path}/what"), &strict.what, false)?,
+                object(&format!("{path}/what"), &strict.what, Read::Now)?,
                 strict,
             )?
         }
@@ -749,7 +768,7 @@ fn lower_clause(
                 && let Some(object) = site.object =>
         {
             Cond::Satisfies {
-                object: object(&format!("{path}/what"), &status.what, false)?,
+                object: object(&format!("{path}/what"), &status.what, Read::Now)?,
                 filter: kir::Pred(vec![
                     status_atom(&status.status).ok_or_else(|| reject("status"))?,
                 ]),
@@ -1187,7 +1206,7 @@ fn attached(site: &Site<'_>, path: &str, status: &ast::ConditionStatus) -> Resul
     else {
         return Err((site.reject)("status:attached"));
     };
-    let host = object(&format!("{path}/what"), what, false)?;
+    let host = object(&format!("{path}/what"), what, Read::Now)?;
     Ok(Cond::Exists {
         set: kir::SetExpr::battlefield(kir::Pred(vec![
             Atom::Subtype {

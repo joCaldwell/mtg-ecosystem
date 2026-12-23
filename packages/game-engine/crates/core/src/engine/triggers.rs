@@ -814,7 +814,11 @@ impl EventBinding {
     }
 
     /// CR 608.2h: `object` as this role last knew it.
-    fn last_facts(&self, role: EventObjectRole, object: ObjectId) -> Option<&ObjectBefore> {
+    pub(super) fn last_facts(
+        &self,
+        role: EventObjectRole,
+        object: ObjectId,
+    ) -> Option<&ObjectBefore> {
         let row = (self.objects.get(&role)).filter(|row| row.facts.object == object)?;
         Some(row.last_known.as_ref().unwrap_or(&row.facts))
     }
@@ -839,16 +843,28 @@ impl EventBinding {
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Option<ObjectBefore>, String> {
-        let Some(row) = self.objects.get(&role) else {
-            return Ok(None);
-        };
-        row.single()?;
-        Ok(Some(
-            txn.current_source_facts(row.facts.object)
-                .ok()
-                .filter(|facts| facts.zone == row.facts.zone)
-                .unwrap_or_else(|| row.last_known.as_deref().unwrap_or(&row.facts).clone()),
-        ))
+        if let Some(row) = self.objects.get(&role) {
+            row.single()?;
+        }
+        Ok(self.measured_objects(txn, role).next())
+    }
+
+    /// CR 731.3c: every such object, a merged permanent's cards included. Of
+    /// those only the first keeps facts once it has left.
+    pub(super) fn measured_objects<'a>(
+        &'a self,
+        txn: &'a RulesTxn,
+        role: EventObjectRole,
+    ) -> impl Iterator<Item = ObjectBefore> + 'a {
+        let row = self.objects.get(&role);
+        row.into_iter().flat_map(move |row| {
+            row.objects().filter_map(move |object| {
+                txn.current_source_facts(object)
+                    .ok()
+                    .filter(|facts| facts.zone == row.facts.zone)
+                    .or_else(|| self.last_facts(role, object).cloned())
+            })
+        })
     }
 
     /// CR 108.3, 731.3c: the owner of an event object, one for all of a
@@ -871,12 +887,12 @@ impl EventBinding {
         Ok(self.captured_objects_at_match(role).first().copied())
     }
 
-    /// CR 731.3c: every such object, a merged permanent's cards included.
     /// CR 603.2: the one object the event named in `role`.
     pub(super) fn named_object(&self, role: EventObjectRole) -> Option<ObjectId> {
         Some(self.objects.get(&role)?.facts.object)
     }
 
+    /// CR 731.3c: every such object, a merged permanent's cards included.
     pub(super) fn captured_objects_at_match(&self, role: EventObjectRole) -> Vec<ObjectId> {
         let Some(row) = self.objects.get(&role) else {
             return vec![];
@@ -928,6 +944,22 @@ impl EventBinding {
             .values()
             .find(|row| row.facts.object == object && !row.handles.is_empty())
             .map(|row| row.handles.as_slice())
+    }
+
+    /// CR 603.10: every seat's handle for each public object the trigger's
+    /// modifiers name ([`event_object_handle_roles`]).
+    fn capture_handles(
+        &mut self,
+        txn: &mut RulesTxn,
+        roles: BTreeSet<EventObjectRole>,
+    ) -> Result<(), String> {
+        for role in roles {
+            let row = (self.objects.get_mut(&role))
+                .filter(|row| row.facts.zone == Zone::Battlefield)
+                .ok_or("missing public event object binding")?;
+            row.handles = txn.capture_trigger_source_handles(row.facts.object)?;
+        }
+        Ok(())
     }
 
     fn handle_roles(&self) -> BTreeSet<EventObjectRole> {

@@ -988,14 +988,7 @@ fn collect_pass(
                     {
                         return Err("trigger limit already used".into());
                     }
-                    for role in event_object_handle_roles(definition) {
-                        let row = binding
-                            .objects
-                            .get_mut(&role)
-                            .filter(|row| row.facts.zone == Zone::Battlefield)
-                            .ok_or("missing public event object binding")?;
-                        row.handles = txn.capture_trigger_source_handles(row.facts.object)?;
-                    }
+                    binding.capture_handles(txn, event_object_handle_roles(definition))?;
                     // CR 113.7a: what granted it, as the observers read it.
                     let granted_by = ability
                         .granted()

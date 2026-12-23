@@ -363,12 +363,7 @@ impl Walk<'_, '_> {
                     && self.env.source_zone == FunctioningZone::Battlefield
                     && self.env.event.is_some_and(|event| {
                         event.supplies_battlefield_object(*role)
-                            || matches!(
-                                role,
-                                EventObjectRole::Died
-                                    | EventObjectRole::Sacrificed
-                                    | EventObjectRole::LeftBattlefield
-                            ) && event.supplies_object(*role)
+                            || role.departed() && event.supplies_object(*role)
                     }) =>
             {
                 copy_original(OriginalDomain::Reference)

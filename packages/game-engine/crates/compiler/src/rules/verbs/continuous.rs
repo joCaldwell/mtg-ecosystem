@@ -109,12 +109,15 @@ pub(super) fn as_long_as(
             }])),
         });
     }
+    use crate::compose::condition::Read;
+
     let reject = || step("duration", "as_long_as");
     let cx = std::cell::RefCell::new(cx);
-    let object = |_: &str, what: &ast::ObjectRef, previous: bool| {
-        (!previous && recipient.is_some_and(|r| names_recipient(&mut cx.borrow_mut(), what, r)))
-            .then_some(Ref::Recipient)
-            .ok_or_else(reject)
+    let object = |_: &str, what: &ast::ObjectRef, read: Read| {
+        (read != Read::Was
+            && recipient.is_some_and(|r| names_recipient(&mut cx.borrow_mut(), what, r)))
+        .then_some(Ref::Recipient)
+        .ok_or_else(reject)
     };
     let site = crate::compose::condition::Site {
         you: PlayerExpr::you(context),

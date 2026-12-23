@@ -127,6 +127,13 @@ fn delayed_and_reflexive_resolution_triggers() {
             "tap 0=y; life 0=40",
         ),
         (
+            "halana deals the power of the creature that entered and has left since",
+            &[record!("f5aa7385-12ea-4ecb-86eb-e8622ebb6908")],
+            "any; 0B Halana, Kessig Ranger; 0H Grizzly Bears; 1H Murder; 0B Forest*4; 1B Swamp*3; 1B Colossal Dreadmaw; libs Island*6",
+            "play 1 pay=3,4 prio; pass 5; cast 2; t 1; pay 7..=9; pass 5; chk zone 1=G0; to_choice; opt y; pay 5,6; recover; t 10; settle",
+            "dmg 10=2",
+        ),
+        (
             "a land risen reef's controller leaves goes to the hand",
             &[record!("2ae71e86-4400-4a30-9077-4d57a43e7395")],
             "0H Risen Reef; 0B Forest*2; 0B Island; libs Island*6",

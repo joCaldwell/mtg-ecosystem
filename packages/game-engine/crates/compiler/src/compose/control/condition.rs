@@ -1,4 +1,5 @@
 use super::*;
+use crate::compose::condition::Read;
 
 /// A condition reading the announced target its branch acts on, now.
 pub(super) struct OwnRead {
@@ -111,12 +112,26 @@ impl Site<'_> {
         // so "that [object]" there is the announced target as it is now,
         // provided nothing earlier in this resolution may have moved it
         // (CR 400.7). `node` checks what the read may decide (CR 608.2b).
-        let object = |at: &str, what: &ast::ObjectRef, previous: bool| -> Result<Ref, Failure> {
-            if let Some(found) = self.mention_now(at, own, source_moved, unmoved && !previous)?
+        let object = |at: &str, what: &ast::ObjectRef, read: Read| -> Result<Ref, Failure> {
+            let previous = read == Read::Was;
+            if let Some(mut found) =
+                self.mention_now(at, own, source_moved, unmoved && !previous)?
                 && (!previous || matches!(found, Ref::EventObject { .. }))
             {
-                if let Ref::Target { slot } = found {
-                    now_read.set(Some(slot));
+                match &mut found {
+                    Ref::Target { slot } => now_read.set(Some(*slot)),
+                    // CR 400.7e, 708.2a: the card, not the permanent it was.
+                    Ref::EventObject { role }
+                        if read == Read::CardNow
+                            && role.departed()
+                            && self.trigger.is_some_and(|trigger| {
+                                (trigger.roles)
+                                    .supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+                            }) =>
+                    {
+                        *role = kir::EventObjectRole::ZoneChangeSuccessor;
+                    }
+                    _ => {}
                 }
                 return Ok(found);
             }

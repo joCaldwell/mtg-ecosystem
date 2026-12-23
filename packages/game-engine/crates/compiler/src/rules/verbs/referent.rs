@@ -287,7 +287,7 @@ pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<
     // CR 400.7: an object that left the battlefield through the trigger
     // event is gone; only a move finds the object it became ([`successor`]).
     if let Ref::EventObject { role } = resolved
-        && departed(role)
+        && role.departed()
     {
         return Err(operand("object", "pronoun:departed_event"));
     }
@@ -512,7 +512,7 @@ fn taken_event(
     if cx.event.supplies_object(role) {
         return None;
     }
-    let role = cx.vars.takes.event(role, departed(role), card)?;
+    let role = cx.vars.takes.event(role, role.departed(), card)?;
     Some(cx.vars.takes.take(Source::Event(role)))
 }
 
@@ -580,7 +580,7 @@ pub(super) fn successor(
         return Ok(None);
     }
     let role = accounted_event_object(cx, row)?;
-    if !departed(role) {
+    if !role.departed() {
         return Ok(None);
     }
     if !matches!(
@@ -612,16 +612,6 @@ pub(super) fn successor(
         role: kir::EventObjectRole::ZoneChangeSuccessor,
     };
     Ok(Some(successor))
-}
-
-/// CR 603.10a: the event object left the battlefield through the event.
-fn departed(role: kir::EventObjectRole) -> bool {
-    matches!(
-        role,
-        kir::EventObjectRole::Died
-            | kir::EventObjectRole::Sacrificed
-            | kir::EventObjectRole::LeftBattlefield
-    )
 }
 
 /// The source of damage a pronoun names (CR 113.7a, 608.2h). The source,

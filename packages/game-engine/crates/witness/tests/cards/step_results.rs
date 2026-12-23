@@ -124,6 +124,28 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "dmg 6=1; tap 6=y; dmg 7=0; tap 7=n; dmg 8=0; tap 8=n",
         ),
         (
+            // CR 903.9b: the commander was not returned to a hand.
+            "flood of tears counts the permanents that reached a hand",
+            &[
+                record!(witness_only "3d92f2e6-27df-4329-b552-cf905f7616ba"),
+                record!("f5aa7385-12ea-4ecb-86eb-e8622ebb6908"),
+            ],
+            "any; 0H Flood of Tears; 0B! Halana, Kessig Ranger; 0B Grizzly Bears*3; 0B Island*6; libs Island*6",
+            "cast 0; pay 5..=10; to_choice; flag cmd; recover; settle",
+            "zone 1=C0; zone 2=H0; zone 4=H0; stack=0",
+        ),
+        (
+            // CR 701.17d: several answers for one value are summed.
+            "mindshrieker grows by the mana values of both milled cards",
+            &[
+                record!(witness_only "f638ceaf-6b44-4d99-95f3-0aa97b1738fe"),
+                record!("274b999f-f193-48fd-9a4a-0fdaf535e6c3"),
+            ],
+            "any; 0B Mindshrieker; 0B Bruvac the Grandiloquent; 0B Forest*2; libs Grizzly Bears*8",
+            "act 0; t p1; pay 2,3; settle",
+            "gy 1=2; pt 0=5/5",
+        ),
+        (
             "breaching leviathan holds nonblue creatures through one untap step",
             &[record!("7d249b16-33ef-463e-9e5d-0b84d434f093")],
             "any; 0H Breaching Leviathan; 0B Island*9; 1B Grizzly Bears; 1B Storm Crow; 0B Llanowar Elves; libs Island*6",
