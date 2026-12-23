@@ -67,7 +67,7 @@ pub(super) fn turned(txn: &RulesTxn, object: &Object) -> Result<Option<u32>, Str
         .ok_or("face change count limit")?;
     Ok((object.present_on_battlefield()
         && object.face_down.is_none()
-        && card.supports_permanent_face_change()
+        && card.transforms()
         && stays_up(card, state::face_after(object.id.face, turns)))
     .then_some(turns))
 }
@@ -79,7 +79,7 @@ pub(super) fn turns_admitted(txn: &RulesTxn, object: &Object) -> Result<bool, St
         || object.zone == Zone::Battlefield
             && object.exiled_face_down.is_none()
             && arrived_admitted(txn, object.id)?
-            && card.supports_permanent_face_change()
+            && card.transforms()
             && stays_up(card, object.face()))
 }
 
@@ -116,9 +116,6 @@ pub(super) fn token_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
     id.face == CardFace::Front
         || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
             matches!(token.spec, TokenTemplate::TokenCopy { .. })
-                && matches!(
-                    token.definition.as_ref().map(|d| d.layout),
-                    Some(FaceLayout::Transforming | FaceLayout::ModalDoubleFaced)
-                )
+                && token.definition.as_ref().is_some_and(|d| d.transforms())
         })
 }

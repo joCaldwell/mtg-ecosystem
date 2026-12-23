@@ -541,9 +541,7 @@ fn exiled_facts(
 fn part_facts<'a>(out: &mut Refusals, part: &Part<'_>, card: &'a Definition) -> Shown<'a> {
     let at = &At::Card(part.handle.clone());
     let back = card.back_face.as_deref().filter(|_| {
-        part.back_face
-            && part.face_down.is_none()
-            && (enters_back_up(card) || card.supports_permanent_face_change())
+        part.back_face && part.face_down.is_none() && (enters_back_up(card) || card.transforms())
     });
     let printed_down = card.face_down.as_ref().map(|down| down.kind);
     let down_allowed = match part.face_down {

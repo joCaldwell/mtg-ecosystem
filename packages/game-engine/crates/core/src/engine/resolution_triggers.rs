@@ -1972,7 +1972,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                     .is_none_or(|card| card.owner != facts.owner)
                 || !seated(facts.controller)
                 || !seated(facts.default_controller)
-                // CR 712.15: only a transforming card changes face or count.
+                // CR 712.7: only a double-faced card changes face or count.
                 || (row.source_transforms > 0
                     && !txn.physical_definition(source.card)?.transforms())
                 || rules.objects.get(&source.card).is_some_and(|object| {

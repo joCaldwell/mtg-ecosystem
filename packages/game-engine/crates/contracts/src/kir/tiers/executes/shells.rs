@@ -149,19 +149,11 @@ fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(),
         }
         // CR 712.2, 712.6d, 701.27e, 202.3b: both faces of an admitted
         // transforming card are permanents; the back face has no mana cost
-        // and takes its mana value from the front face's mana cost. A
-        // permanent that stops being a creature leaves combat (CR 506.4).
-        // Creature/Aura pairs only enter with a chosen face and have no
-        // in-place transform instruction.
+        // and takes its mana value from the front face's mana cost.
         FaceLayout::Transforming => {
             let c = &back.characteristics;
             permanent(d)
                 && permanent(back)
-                && (d.supports_permanent_face_change()
-                    || (d.transformed_cast().is_some()
-                        && c.is_attachment()
-                        && !d.capabilities.contains(&Capability::TransformSourceV1)
-                        && !back.capabilities.contains(&Capability::TransformSourceV1)))
                 && c.mana_cost.generic == Quantity::zero()
                 && c.mana_cost.colored.is_empty()
                 && c.hybrid_mana.is_empty()
