@@ -137,8 +137,9 @@ export function pileCandidates(piles: readonly PlayPile[] | undefined, adapter: 
   return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet && !c.picked; }).length, 0);
 }
 
-/** A lane's cards as the fit counts them. */
-export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): FitLane {
+/** A lane's cards as the fit counts them. `attackers`: its attackers keep in
+ * view; not on the viewer's own board, where picking one must move no card. */
+export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit, attackers = false): FitLane {
   const groups = groupCards(cards, split);
   return {
     slots: groups.length,
@@ -150,7 +151,7 @@ export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): Fit
     split: groups.filter((group) => tappedParts(group)).length,
     covered: groups.reduce((sum, { card }) => sum + Math.min(FIT.slivers, card.covered?.length ?? 0), 0),
     afterTapped: groups.filter((_, i) => i > 0 && groups[i - 1]!.card.tapped && !tappedParts(groups[i - 1]!)).length,
-    attackerJoins: groups.slice(0, -1).reduce((sum, group) => sum + (!group.card.attack || tappedParts(group) ? 0 : group.card.tapped ? RATIO : 1), 0),
+    attackerJoins: !attackers ? 0 : groups.slice(0, -1).reduce((sum, group) => sum + (!group.card.attack || tappedParts(group) ? 0 : group.card.tapped ? RATIO : 1), 0),
   };
 }
 

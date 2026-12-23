@@ -88,7 +88,9 @@ function zoneMovePhrase(group: readonly LogEntry[], did: Did, cards: readonly Ca
       const deep = group.every((e) => e.did!.words?.[0] === did.words?.[0]) ? /^ was put (.+ from the top)$/.exec(String(did.words?.[0]))?.[1] : undefined;
       return ['put ', some(noun(cards, 'card')), deep ? ` ${deep}` : ' into the library'];
     }
-    case 'battlefield': return ['put ', some(noun(cards, 'permanent')), ' onto the battlefield', ...(cards.length === 1 ? did.words ?? [] : [])];
+    // One that enters as a copy keeps its own name here (CR 707.5).
+    case 'battlefield': return did.words && cards.length === 1 && seen(cards[0]!) ? ['put ', { oracle_id: cards[0].oracle_id! }, ' onto the battlefield', ...did.words]
+      : ['put ', some(noun(cards, 'permanent')), ' onto the battlefield'];
     case 'countered': return ['countered ', cards.length === 1 ? cardPart(cards[0]!) : group.length === 1 ? 'an ability' : plural(group.length, 'spell')];
     default: return null;
   }

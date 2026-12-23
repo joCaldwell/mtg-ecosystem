@@ -291,7 +291,8 @@
   --game-badge-row: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.8 + .1875rem);
   --game-stats-top: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
 }
-.slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row wrap-reverse; align-items: flex-start; }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row nowrap; align-items: flex-end; }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges:has(> [data-choice]) { flex-flow: row wrap-reverse; align-items: flex-start; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
 /* What does not fit folds into the "⋯N" chip (PlayCardView), whose width the fit assumes. */

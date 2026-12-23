@@ -368,7 +368,7 @@ class Effects {
     const root = scope.querySelector<HTMLElement>('[data-play-table]');
     if (!root) return;
     for (const beat of beats) for (const landing of beat.lands) {
-      if (landing.kind !== 'left' || this.captured.has(landing.id) || reducedMotion()) continue;
+      if (landing.kind !== 'left' || this.captured.has(landing.id)) continue;
       const element = boardElement(root, landing.id), box = visible(element);
       if (!element || !box) continue;
       const node = copy(element);

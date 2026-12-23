@@ -71,7 +71,7 @@ function Mat({ seat, rows, opponents, panorama, onHome, dragged }: {
     return () => observer.disconnect();
   }, []);
   const split = candidateSplit(adapter);
-  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split))), box.width, box.height, settings.rows, !!seat, settings.textCards);
+  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split, !!seat))), box.width, box.height, settings.rows, !!seat, settings.textCards);
   const accepts = seat && dragged && dragged !== seat.id;
   return <div className={styles.mat} data-home={!seat || undefined} style={tone(seat)} data-over={!!accepts && over || undefined}
     onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}
