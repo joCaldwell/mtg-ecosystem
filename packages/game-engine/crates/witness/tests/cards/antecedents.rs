@@ -93,6 +93,24 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
             "zone 0=H0; zone 2=G1",
         ),
         (
+            // CR 603.4: checked on entry and again as the ability resolves.
+            "valakut counts the Mountains besides the one that entered, even once that one is gone",
+            &[
+                record!("1bc44216-4e06-4f66-89b7-5c327004604e"),
+                record!("77637eff-2963-4402-88f3-ca346f762fc8"),
+            ],
+            "any; 0H Mountain*2; 0B Valakut, the Molten Pinnacle; 0B Mountain*4; 0H Capsize; 0B Island*3; libs Island*8",
+            "land 0; chk stack=0; to_main 1; to_main 0; land 1; t p1; cast 7; add_cost -; t 1; pay 8,9,10; pass 4; req; chk zone 1=H0; to_choice; opt y; settle",
+            "life 1=37",
+        ),
+        (
+            "\"any other target\" is a player or a permanent besides the first",
+            &[record!("f1c26b25-371e-4fbf-a43d-7fd59a364d3a")],
+            "any; 0H Arc Trail; 0B Mountain*3; 1B Grizzly Bears; libs Island*8",
+            "cast 0; t p1,4; pay 1,2,3; settle",
+            "life 1=38; dmg 4=1",
+        ),
+        (
             "\"otherwise, it\" is the enchanted creature while it isn't white",
             &[
                 record!("1521f26b-9972-4e95-9e14-3ccbb078a1c8"),

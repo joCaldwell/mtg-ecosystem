@@ -286,7 +286,7 @@ fn pool_exclusions(
             }
             pool => {
                 let id = pool.kept_id().ok_or("invalid excluded pool")?;
-                excluded.extend(txn.kept_objects(task, id)?);
+                excluded.extend(txn.kept_incarnations(task, id)?);
             }
         }
     }

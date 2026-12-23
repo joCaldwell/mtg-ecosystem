@@ -128,6 +128,10 @@ struct Table {
     /// [player] pays {X}" reads the sentence's bound X, and that X once its
     /// steps have lowered it ([`payment_reads_x`]).
     payment_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
+    /// CR 608.2c: each printed "other" that excludes an object besides the
+    /// source, by the path of the noun it qualifies, and whether a lowerer
+    /// has read what that is ([`unread_exclusion`]).
+    exclusions: RefCell<HashMap<String, bool>>,
     /// CR 107.3: each "If you do" sentence (an archive path) that reads the
     /// X of its optional payment ([`payment_binds_x`]).
     paid_x: HashMap<String, PaidX>,
@@ -162,6 +166,13 @@ impl Table {
         self.nodes
             .get(&node.address())
             .filter(|held| node.is(&held.node))
+    }
+
+    /// A lowerer read what the "other" of the noun at `path` excludes.
+    fn excluded(&self, path: &str) {
+        if let Some(read) = self.exclusions.borrow_mut().get_mut(path) {
+            *read = true;
+        }
     }
 }
 
@@ -257,6 +268,16 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             tables.set(tables.get() + 1);
             tables.get()
         }),
+        exclusions: RefCell::new(
+            refs.iter()
+                .filter_map(|entry| match entry {
+                    RefEntry::Ref(row) if !matches!(*row.r#ref, ResolvedRef::Source(_)) => {
+                        Some((row.path.strip_suffix("/other")?.to_owned(), false))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        ),
         ..Table::default()
     };
     let mut selections = HashMap::new();
@@ -292,10 +313,21 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
             _ => (None, None),
         };
-        let distinct_target = if let Node::Object(ast::ObjectRef::Target(target)) = node
-            && target.selection_id.is_some()
-            && target.filter.other == Some(true)
-            && let Some(RefEntry::Ref(entry)) = by_path.get(format!("{path}/filter/other").as_str())
+        let other_target = match node {
+            Node::Object(ast::ObjectRef::Target(target))
+                if target.selection_id.is_some() && target.filter.other == Some(true) =>
+            {
+                Some(format!("{path}/filter/other"))
+            }
+            Node::Object(ast::ObjectRef::AnyTarget(target))
+                if target.selection_id.is_some() && target.other.is_some() =>
+            {
+                Some(format!("{path}/other"))
+            }
+            _ => None,
+        };
+        let distinct_target = if let Some(at) = other_target
+            && let Some(RefEntry::Ref(entry)) = by_path.get(at.as_str())
             && let ResolvedRef::Target(prior) = entry.r#ref.as_ref()
         {
             Some(prior.slot)
@@ -527,7 +559,10 @@ pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
         let block = block.borrow();
         let table = block.as_ref()?;
-        let slot = table.held(Node::Object(node))?.distinct_target?;
+        let held = table.held(Node::Object(node))?;
+        let slot = held.distinct_target?;
+        table.excluded(&format!("{}/filter", held.path));
+        table.excluded(&held.path);
         table.selections.get(&slot).cloned()
     })
 }
@@ -593,7 +628,21 @@ pub(crate) fn zone_owner(node: &ast::ObjectFilter) -> Option<Resolved> {
 pub(crate) fn other(node: &ast::ObjectFilter) -> Option<Resolved> {
     BLOCK.with(|block| {
         let block = block.borrow();
-        block.as_ref()?.held(Node::Filter(node))?.other.clone()
+        let table = block.as_ref()?;
+        let held = table.held(Node::Filter(node))?;
+        table.excluded(&held.path);
+        held.other.clone()
+    })
+}
+
+/// Whether the block printed an "other" that excludes an object besides
+/// the source and no lowerer asked which: it would have excluded the source.
+pub(crate) fn unread_exclusion() -> bool {
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()
+            .is_some_and(|table| table.exclusions.borrow().values().any(|read| !read))
     })
 }
 
@@ -699,7 +748,10 @@ impl<T> Copied<T> {
                     answer: held.answer.clone().filter(|_| unchanged),
                     zone_owner: held.zone_owner.clone().filter(|_| unchanged),
                     distinct_target: held.distinct_target.filter(|_| unchanged),
-                    other: held.other.clone().filter(|_| unchanged),
+                    // What "other" excludes does not hang on the other words.
+                    other: held.other.clone().filter(
+                        |_| matches!(at, Node::Filter(filter) if filter.other == Some(true)),
+                    ),
                 };
                 table.nodes.insert(at.address(), held);
                 addresses.push(at.address());

@@ -27,7 +27,8 @@ pub(super) fn public_set(
     controller: Option<PlayerExpr>,
     reject: impl Fn() -> Failure,
 ) -> Result<kir::SetExpr, Failure> {
-    let mut filter = filter.clone();
+    let printed = filter;
+    let mut filter = printed.clone();
     match filter.zone.take() {
         None => {}
         Some(zone) if is_zone(&zone, ast::Zone::Battlefield, false) => {}
@@ -46,6 +47,7 @@ pub(super) fn public_set(
     if controller.is_some() && filter.control.is_some() {
         return Err(reject());
     }
+    let filter = crate::references::copied(printed, filter);
     let mut filter = lower_permanent_filter(&filter, you)?;
     if let Some(player) = controller {
         filter.0.push(Atom::ControlledBy { player });

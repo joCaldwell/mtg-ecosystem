@@ -51,7 +51,7 @@ pub(super) fn board_for_each(
     }
     if filter.characteristic_relations.is_some() {
         pilot_each_filter(cx, filter, factor, None)
-    } else if names_controller(filter) {
+    } else if names_controller(filter) || referent::other_names_antecedent(filter) {
         per_count(factor, named_board_count(cx, filter)?)
     } else {
         lower_for_each(filter, factor, cx.context)

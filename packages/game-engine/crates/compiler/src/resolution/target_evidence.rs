@@ -473,7 +473,9 @@ pub(super) fn verify(
         };
         // CR 115.3: a relative target qualifier is bound through the
         // excluding slot's announcement rule.
-        if let Some(subject) = path.strip_suffix("/filter/other")
+        if let Some(subject) = path
+            .strip_suffix("/filter/other")
+            .or_else(|| path.strip_suffix("/other"))
             && u32::try_from(target.slot).is_ok_and(|prior| {
                 paths
                     .announced(subject, targets)
@@ -500,14 +502,15 @@ pub(super) fn verify(
         let (mode, _) = mode_split(path);
         let modal_anaphor = !mode.is_empty() && paths.target_anaphor(path);
         let player_owner = named_player || (modal_anaphor && paths.their_zone(path));
-        // CR 608.2c: an "all other" set excludes the occurrence the
+        // CR 608.2c: an "all other" set or a "for each other" count excludes the occurrence the
         // account resolved its "other" to.
-        let set_other = path.strip_suffix("/filter/other").is_some_and(|set| {
-            matches!(
-                paths.object(set),
-                Some(ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
-            )
-        });
+        let set_other = path.ends_with("/forEach/other")
+            || path.strip_suffix("/filter/other").is_some_and(|set| {
+                matches!(
+                    paths.object(set),
+                    Some(ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
+                )
+            });
         let occurrence = || {
             (paths.indirect_object(path)
                 || paths.ability_recipient(path)

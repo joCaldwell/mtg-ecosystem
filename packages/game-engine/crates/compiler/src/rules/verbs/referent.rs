@@ -205,6 +205,30 @@ pub(super) fn excluded_other(
     Ok(excluded)
 }
 
+/// Whether `filter`'s "other" leaves out an object besides the source.
+pub(super) fn other_names_antecedent(filter: &ast::ObjectFilter) -> bool {
+    references::other(filter)
+        .is_some_and(|resolved| !matches!(referent(&resolved), Ok(ResolvedRef::Source(_))))
+}
+
+/// What `printed`'s "other" leaves out, taken out of the copy `plain`: the
+/// antecedent the account proved, or the source (CR 109.1, 201.5).
+pub(super) fn other_atom(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    plain: &mut ast::ObjectFilter,
+) -> Result<Option<Atom>, Failure> {
+    let object = match excluded_other(cx, printed, plain)? {
+        Some(object) => Some(object),
+        None => match plain.other.take() {
+            None => None,
+            Some(true) => Some(Ref::Source),
+            Some(false) => return Err(operand("filter", "other:false")),
+        },
+    };
+    Ok(object.map(|object| Atom::IsNot { object }))
+}
+
 /// `printed` answers referent lookups (the account is keyed by the printed
 /// node); `what` is the copy to lower, its measured properties removed.
 fn unmeasured_board_set(
@@ -887,6 +911,7 @@ pub(super) fn other_antecedent(
             role: accounted_event_object(cx, event)?,
         },
         ResolvedRef::StepResult(result) => super::card_result::excluded_result(cx, result)?,
+        ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         _ => return Err(operand("filter", "other:referent")),
     }))
 }

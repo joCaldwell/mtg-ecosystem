@@ -596,21 +596,21 @@ fn has_distinct_targets(
     let Some(spec) = specs.get(selected.len()) else {
         return Ok(true);
     };
-    // The checker pairs distinct slots of one route: objects ("another
-    // target") or players ("each mode must target a different player").
-    let candidates: Vec<TargetEntity> = if spec.route() == Some(TargetRoute::Player) {
-        txn.eligible_players(&spec.domain, player)?
-            .into_iter()
-            .map(|player| TargetEntity::Player { player })
-            .collect()
-    } else {
-        txn.state
-            .rules
-            .objects
-            .values()
-            .map(|object| TargetEntity::Object { object: object.id })
-            .collect()
+    // Distinct slots compare objects ("another target"), players ("each
+    // mode must target a different player") or both ("any other target").
+    let players = match spec.route() {
+        Some(TargetRoute::Player) => txn.eligible_players(&spec.domain, player)?,
+        Some(TargetRoute::Entity) => txn.targetable_players(player)?,
+        _ => vec![],
     };
+    let mut candidates: Vec<TargetEntity> = players
+        .into_iter()
+        .map(|player| TargetEntity::Player { player })
+        .collect();
+    if spec.route() != Some(TargetRoute::Player) {
+        let objects = txn.state.rules.objects.values();
+        candidates.extend(objects.map(|object| TargetEntity::Object { object: object.id }));
+    }
     for candidate in candidates {
         if spec
             .announcement

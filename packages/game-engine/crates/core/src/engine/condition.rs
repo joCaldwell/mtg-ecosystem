@@ -1285,6 +1285,11 @@ impl Walk<'_, '_, '_> {
             Ref::Source => source,
             // CR 301.5a: a battlefield rule names the current host only.
             Ref::AttachedTo => txn.current(source?).ok()?.attached_to?.object(),
+            // CR 603.4: the object the trigger's event named.
+            Ref::EventObject { role } => match self.ctx {
+                CondCtx::Trigger(read) => read.binding.named_object(*role),
+                _ => None,
+            },
             _ => None,
         };
         Ok(txn

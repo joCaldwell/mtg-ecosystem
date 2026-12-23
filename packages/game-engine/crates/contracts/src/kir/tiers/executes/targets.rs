@@ -83,7 +83,7 @@ impl SpellProgram {
         }
         self.variable_target_count().is_none()
             && self.targets.iter().all(|t| {
-                t.announcement.distinct_from.is_empty()
+                (t.announcement.distinct_from.is_empty() || !modal_spell)
                     && !t.selection_id.contains('/')
                     && if modal_spell {
                         !t.announcement.optional
@@ -92,7 +92,9 @@ impl SpellProgram {
                                 Some(Route::Player | Route::Entity | Route::Object | Route::Stack)
                             )
                     } else {
-                        t.domain.is_player() || t.domain.is_battlefield_permanent()
+                        t.domain.is_player()
+                            || t.domain.is_battlefield_permanent()
+                            || t.route() == Some(Route::Entity)
                     }
             })
             && (modal_spell || self.uses_mixed_entity_targets())
@@ -688,16 +690,14 @@ pub(super) fn validate_target_bindings(
     } else if p.has_optional_targets() {
         validate_optional_target(p)?;
     }
-    // CR 109.2, 201.5: "another" excludes the ability's own source. With a
-    // second occurrence it would instead name a different target, so it is
-    // admitted for a permanent's ability with one occurrence or one group.
+    // CR 109.2, 201.5: "another" excludes the ability's own source; one that
+    // names an earlier target is that slot's `distinct_from`.
     if p.targets.iter().any(|t| {
         t.filter
             .as_ref()
             .and_then(|f| f.predicate.as_ref())
             .is_some_and(kir::excludes_source)
-    }) && !(matches!(context, Some(Context::Activated | Context::Triggered))
-        && (p.targets.len() == 1 || p.target_group().is_some()))
+    }) && context == Some(Context::Spell)
     {
         return cell("target", "another_requires_one_ability_occurrence");
     }
@@ -712,18 +712,22 @@ pub(super) fn validate_target_bindings(
     }
     // CR 115.3, 601.2c: "another target" names distinct objects; "each
     // mode must target a different player" names distinct players. A
-    // distinct pair shares one object or player route.
+    // distinct pair shares one object or player route, or compares the
+    // recipients of "any other target" with it (CR 115.4).
     for target in &p.targets {
         let announcement = &target.announcement;
+        let entity = |route| matches!(route, Some(Route::Object | Route::Player | Route::Entity));
         let route = target.route();
         if announcement
             .distinct_from
             .windows(2)
             .any(|pair| pair[0] >= pair[1])
             || announcement.distinct_from.iter().any(|slot| {
-                *slot >= target.slot
-                    || !matches!(route, Some(Route::Object | Route::Player))
-                    || p.targets[*slot as usize].route() != route
+                *slot >= target.slot || !entity(route) || {
+                    let earlier = p.targets[*slot as usize].route();
+                    earlier != route
+                        && !(entity(earlier) && [earlier, route].contains(&Some(Route::Entity)))
+                }
             })
         {
             return cell("target", "distinct_from_requires_earlier_same_route_slots");

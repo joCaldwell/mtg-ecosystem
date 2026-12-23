@@ -781,7 +781,7 @@ impl Site<'_> {
         if filter.control.is_some() || filter.zone.is_some() {
             return reject("control_filter");
         }
-        let mut pred = lower_filter(filter, self.context)?;
+        let mut pred = board_filter(filter, self.context, false)?;
         pred.0.push(kir::Atom::ControlledBy { player });
         Ok(SetExpr::battlefield(pred))
     }

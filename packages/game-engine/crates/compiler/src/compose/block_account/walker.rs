@@ -59,6 +59,9 @@ pub(super) struct Walker<'a> {
     /// The block's typed choices, chosen-value carriers and `{X}` symbols.
     pub(super) evidence: &'a ScalarEvidence<'a>,
     pub(super) permanent: bool,
+    /// The face's type line; `None` for a quoted ability, whose source is
+    /// whatever gains it.
+    pub(super) line: Option<&'a str>,
     /// The block's X is announced with it.
     pub(super) x_announced: bool,
     /// CR 107.3a, 602.2b: the activation cost "Remove X counters" whose
@@ -135,7 +138,7 @@ pub(super) fn refs(
     tree: &Tree<'_>,
     starts: &BTreeMap<String, Option<usize>>,
     permanent: bool,
-    aura: bool,
+    line: Option<&str>,
     x_cost: bool,
     printed: bool,
     linked: &[Choice],
@@ -280,6 +283,7 @@ pub(super) fn refs(
         choices: vec![],
         evidence: &evidence,
         permanent,
+        line,
         x_announced,
         result_x,
         bound_x: None,
@@ -288,7 +292,7 @@ pub(super) fn refs(
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
         left: trigger.is_some_and(object_evidence::departure),
-        host_left: aura && trigger.is_some_and(object_evidence::host_departure),
+        host_left: line.is_some_and(aura) && trigger.is_some_and(object_evidence::host_departure),
         named,
         event_objects,
         selections: vec![],

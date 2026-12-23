@@ -34,8 +34,8 @@ pub(crate) use filters::{
     lower_object_filter, measured_property, one_filter, present_fields, type_alternatives,
 };
 use filters::{
-    filter_property, lower_color_cardinality, lower_control, lower_counter_constraints, name_atoms,
-    only_field,
+    excluded_object, filter_property, lower_color_cardinality, lower_control,
+    lower_counter_constraints, name_atoms, only_field,
 };
 pub(crate) use players::{
     filtered_players, lower_player_count, lower_player_ref, named_player_counter,
@@ -62,9 +62,9 @@ use target_filter::{combat_history, target_properties};
 pub(crate) use target_filter::{lower_target_filter, zone_change_history};
 use targets::cross_zone_arms;
 pub(crate) use targets::{
-    ChosenCards, TargetReads, TargetRequirement, battlefield, bind_graveyard_target,
-    bind_optional_target_group, bind_printed_target, bind_target, chosen_cards,
-    object_target_occurrence, optional_targets, target_occurrence, target_zone,
+    ChosenCards, TargetReads, TargetRequirement, battlefield, bind_any_target,
+    bind_graveyard_target, bind_optional_target_group, bind_printed_target, bind_target,
+    chosen_cards, object_target_occurrence, optional_targets, target_occurrence, target_zone,
 };
 pub(crate) use tokens::lower_token_recipe;
 

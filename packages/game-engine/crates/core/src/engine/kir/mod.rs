@@ -487,6 +487,7 @@ fn resolved_kernel_set(
             other = true;
             match object {
                 Ref::Source => excluded.extend(entry.source),
+                Ref::AttachedTo => excluded.extend(txn.source_host(entry)?),
                 Ref::Target { slot } => {
                     if frame.legal_targets.get(*slot as usize) == Some(&true) {
                         excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());

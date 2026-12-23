@@ -655,6 +655,20 @@ impl Checker<'_> {
             _ => Subject::Board,
         };
         attachment_hosts(filter, subject)?;
+        for atom in &filter.0 {
+            let Atom::IsNot { object } = atom else {
+                continue;
+            };
+            let bound = match (self.site, object) {
+                (_, Ref::Source)
+                | (CondSite::Static | CondSite::Trigger { .. }, Ref::AttachedTo) => true,
+                (CondSite::Trigger { pattern }, Ref::EventObject { role }) => {
+                    pattern.supplies_object(*role)
+                }
+                _ => false,
+            };
+            require(bound, "excluded_object")?;
+        }
         // CR 608.2h: a comparison with the greatest stat among permanents
         // is measured once, before the set is read.
         if subject == Subject::Board {
@@ -1173,8 +1187,12 @@ fn facts_pred(filter: &Pred, depth: usize, subject: Subject) -> bool {
             // player.
             Atom::CommanderOf { player } => player.is_you() || designation_domain(player),
             // "another": a count never names the source itself, which
-            // `Cond::Satisfies` reads.
-            Atom::IsNot { object } => subject != Subject::Source && *object == Ref::Source,
+            // `Cond::Satisfies` reads. Another object is bound by
+            // `Checker::board`.
+            Atom::IsNot { object } => {
+                subject != Subject::Source
+                    && (*object == Ref::Source || (depth == 0 && subject == Subject::Board))
+            }
             // CR 611.2b, 400.7: a duration's set may be the source
             // incarnation itself, "for as long as this remains on the
             // battlefield".

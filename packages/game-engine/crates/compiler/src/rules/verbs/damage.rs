@@ -349,6 +349,9 @@ fn recipient_object(
         ast::ObjectRef::Target(_) => Ref::Target {
             slot: printed_target(cx, object, TargetRequirement::DamageRecipient)?,
         },
+        ast::ObjectRef::AnyTarget(_) => Ref::Target {
+            slot: crate::operands::bind_any_target(cx.program, cx.slots, object)?,
+        },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object)?,
         _ => match attached_host(cx, object, TargetRequirement::Permanent)? {
             Some(host) => host,

@@ -101,15 +101,9 @@ pub(super) fn lower(
     }
     let count = pilot_amount(cx, &selection.count)?;
     let mut source_filter = (*selection.filter).clone();
-    let other = source_filter.other.take();
+    let other = referent::other_atom(cx, &selection.filter, &mut source_filter)?;
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
-    match other {
-        Some(true) => filter.0.push(Atom::IsNot {
-            object: Ref::Source,
-        }),
-        Some(false) => return Err(operand("sacrifice_filter", "other:false")),
-        None => {}
-    }
+    filter.0.extend(other);
     Ok(wrap(
         cx,
         Verb::Sacrifice {
@@ -134,15 +128,9 @@ fn all(
     let mut filter = printed.clone();
     filter.controlled_by = None;
     filter.control = None;
-    let other = filter.other.take();
+    let other = referent::other_atom(cx, printed, &mut filter)?;
     let mut pred = lower_sacrifice_filter(&filter, cx.context)?;
-    match other {
-        Some(true) => pred.0.push(Atom::IsNot {
-            object: Ref::Source,
-        }),
-        Some(false) => return Err(operand("sacrifice_filter", "other:false")),
-        None => {}
-    }
+    pred.0.extend(other);
     Ok(wrap(
         cx,
         Verb::Sacrifice {
@@ -309,7 +297,7 @@ fn member_sacrifice(
     }
     let count = pilot_amount(cx, &selection.count)?;
     let mut source_filter = greatest.rest.clone();
-    let other = source_filter.other.take();
+    let other = referent::other_atom(cx, &selection.filter, &mut source_filter)?;
     own_population(&source_filter, greatest, who)?;
     let property = greatest.property;
     let value = pilot_amount(cx, &property.comparison.value)?;
@@ -332,13 +320,7 @@ fn member_sacrifice(
     filter
         .0
         .push(crate::operands::measured_property(property, value)?);
-    match other {
-        Some(true) => filter.0.push(Atom::IsNot {
-            object: Ref::Source,
-        }),
-        Some(false) => return Err(operand("sacrifice_filter", "other:false")),
-        None => {}
-    }
+    filter.0.extend(other);
     Ok(wrap(
         cx,
         Verb::Sacrifice {

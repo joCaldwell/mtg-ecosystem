@@ -829,6 +829,11 @@ impl EventBinding {
     }
 
     /// CR 731.3c: every such object, a merged permanent's cards included.
+    /// CR 603.2: the one object the event named in `role`.
+    pub(super) fn named_object(&self, role: EventObjectRole) -> Option<ObjectId> {
+        Some(self.objects.get(&role)?.facts.object)
+    }
+
     pub(super) fn captured_objects_at_match(&self, role: EventObjectRole) -> Vec<ObjectId> {
         let Some(row) = self.objects.get(&role) else {
             return vec![];

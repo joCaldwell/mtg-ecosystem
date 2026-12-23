@@ -190,12 +190,7 @@ pub(super) fn pilot_filter_relative(
         let object = referent::resolve(cx, what)?;
         Ok(SetExpr::One { object })
     })?;
-    let excluded = referent::excluded_other(cx, printed, &mut filter)?;
-    let other = match filter.other.take() {
-        Some(false) => return Err(operand("filter", "other:false")),
-        Some(true) => true,
-        None => false,
-    };
+    let other = referent::other_atom(cx, printed, &mut filter)?;
     // CR 400.7: "that entered this turn" is the candidate's own entry.
     let entered = filter
         .zone_change_history
@@ -217,14 +212,7 @@ pub(super) fn pilot_filter_relative(
     if let Some(player) = controller {
         result.0.push(Atom::ControlledBy { player });
     }
-    if other {
-        result.0.push(Atom::IsNot {
-            object: Ref::Source,
-        });
-    }
-    result
-        .0
-        .extend(excluded.map(|object| Atom::IsNot { object }));
+    result.0.extend(other);
     Ok(result)
 }
 

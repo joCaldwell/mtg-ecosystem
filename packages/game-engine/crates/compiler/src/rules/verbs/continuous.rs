@@ -332,6 +332,14 @@ pub(super) fn lower_become(
                 }
             }
         }
+        // CR 115.3: "becomes a copy of another target" names the target
+        // printed before it.
+        if let (ast::ObjectRef::Target(_), ast::ObjectRef::Target(copied)) =
+            (what, original.as_ref())
+            && copied.filter.other.is_some()
+        {
+            printed_target(cx, what, TargetRequirement::Permanent)?;
+        }
         let of = super::tokens::copied_permanent(cx, original, "become", false)?;
         return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
     }

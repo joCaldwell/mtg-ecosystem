@@ -56,7 +56,7 @@ impl Walker<'_> {
     }
 
     /// CR 201.5: whether `at` prints the source, by "this <type>" or by name.
-    pub(super) fn prints_source(&self, at: &str) -> bool {
+    pub(in super::super) fn prints_source(&self, at: &str) -> bool {
         matches!(
             self.paths.object(at),
             Some(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))

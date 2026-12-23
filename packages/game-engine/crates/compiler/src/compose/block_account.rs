@@ -142,6 +142,7 @@ mod nested;
 mod object_choice;
 mod object_evidence;
 mod object_refs;
+mod others;
 mod player_refs;
 mod related;
 mod relations;
@@ -303,7 +304,7 @@ fn face_account(
             &tree,
             &line.node_starts,
             permanent,
-            aura(&source.type_line),
+            Some(&source.type_line),
             x_cost,
             true,
             &linked,

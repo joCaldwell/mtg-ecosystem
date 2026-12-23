@@ -218,6 +218,16 @@ impl RulesTxn {
         kept_objects(self, task, id)
     }
 
+    /// CR 400.7j: those objects and the ones they became.
+    #[inline]
+    pub(in crate::engine::kir::control) fn kept_incarnations(
+        &self,
+        task: &Task,
+        id: u32,
+    ) -> Result<Vec<ObjectId>, String> {
+        kept_incarnations(self, task, id)
+    }
+
     /// CR 400.7j, 603.7c: the one permanent, still there, that the named step
     /// `id` of `frame` left or that its trigger took.
     #[inline]
@@ -311,6 +321,20 @@ fn kept_objects(txn: &RulesTxn, task: &Task, id: u32) -> Result<Vec<ObjectId>, S
     let result = kept_result(txn, task, id)?;
     let objects = result.iter().flat_map(|result| &result.objects);
     Ok(objects.map(|hit| hit.prior).collect())
+}
+
+fn kept_incarnations(txn: &RulesTxn, task: &Task, id: u32) -> Result<Vec<ObjectId>, String> {
+    let result = kept_result(txn, task, id)?;
+    let objects = result.iter().flat_map(|result| &result.objects);
+    Ok(objects
+        .flat_map(|hit| {
+            let became = hit.components.iter().map(|part| part.successor);
+            [Some(hit.prior), hit.successor]
+                .into_iter()
+                .flatten()
+                .chain(became)
+        })
+        .collect())
 }
 
 fn kept_verb<'txn>(

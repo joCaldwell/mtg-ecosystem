@@ -415,6 +415,9 @@ fn lower_block(
             ));
         }
     };
+    if crate::references::unread_exclusion() {
+        return Err(operand("filter", "other:unread"));
+    }
     if finished_early {
         return Ok(());
     }

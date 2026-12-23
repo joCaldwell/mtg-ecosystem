@@ -2130,6 +2130,17 @@ impl Walker<'_> {
     /// CR 115.3: "another target" can exclude an earlier target occurrence.
     /// CR 201.5: in a permanent's ability "another" can exclude the source.
     pub(super) fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
+        match self.proved_other(parent, path) {
+            Err(unproved) => {
+                let excluded = self.excluded(parent, path).map_err(|_| unproved)?;
+                self.refer(path.to_owned(), excluded);
+                Ok(())
+            }
+            proved => proved,
+        }
+    }
+
+    fn proved_other(&mut self, parent: &str, path: &str) -> Proof<()> {
         if parent.ends_with("/forEach")
             && matches!(
                 self.paths.trigger("/trigger"),
