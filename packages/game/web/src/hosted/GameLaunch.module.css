@@ -1,5 +1,7 @@
-.launch { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-3); flex: 1 1 24rem; min-width: 0; }
+.launch { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-3); flex: 1 1 24rem; min-width: 0; }
 .actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-3) var(--s-4); max-width: 100%; }
-.status { color: var(--muted); margin: 0; }
+.status { color: var(--muted); margin: 0 auto 0 0; }
+.actions > :first-child { margin-right: auto; flex: 1 1 12rem; }
+@media (max-width: 600px) { .actions > :first-child { flex-basis: 100%; } }
 .unplayable { align-self: stretch; margin: 0; padding-inline-start: var(--s-4); max-block-size: 16rem; overflow-y: auto; }
 .unplayable span { color: var(--muted); font-size: 0.85em; }

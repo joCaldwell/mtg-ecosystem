@@ -47,7 +47,7 @@ import { ownershipEvidence } from "./deck/sourcing.ts";
 import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.ts";
 import { applyChanges, undo } from "./deck/membership.ts";
 import { knownTokens, tokenPrintings } from "./deck/tokens.ts";
-import { getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
+import { deckBrackets, getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
 import {
   applyReview,
   listProposals,
@@ -338,6 +338,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     cards: (db.prepare("SELECT COUNT(*) n FROM cards").get() as { n: number }).n,
     last_ingest: (db.prepare("SELECT value FROM meta WHERE key = 'last_ingest'").get() as { value: string } | undefined)?.value ?? null,
   }));
+  route("GET", /^\/api\/decks\/brackets$/, actor => deckBrackets(db, actor));
   route("GET", /^\/api\/decks$/, (actor) => listDecks(db, actor));
   route("POST", /^\/api\/decks$/, (actor, _p, body) => withTransaction(db, () => {
     spend(actor, "deck");

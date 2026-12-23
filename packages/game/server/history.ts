@@ -3,6 +3,11 @@ import type { GameHistoryItem, GameRecap, GameRecord, GameRound, RoundSeat } fro
 import { REPLAY_SCHEMA_VERSION } from "../web/src/presentation/replay-format.ts";
 import { isNonLossyReplayUpdate, readVerifiedReplay, validateUploadedReplay, type ExistingReplayMeta } from "./replay.ts";
 
+export function gameTitle(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 100) throw new ServiceError("Use up to 100 characters.");
+  return value.trim() || null;
+}
+
 function invalid(): never { throw new ServiceError("Invalid round summary.", 400); }
 function integer(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max ? value : invalid();
@@ -79,9 +84,9 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
     renameGame: (actor: Actor, id: string, title: unknown) => ports.sql(() => {
       const game = read(actor, id);
       if (game.practice) throw new ServiceError("Practice games can't be renamed.", 409);
-      if (typeof title !== "string" || title.length > 100) throw new ServiceError("Use up to 100 characters.");
-      db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(title.trim() || null, id);
-      return { title: title.trim() || null };
+      const name = gameTitle(title);
+      db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(name, id);
+      return { title: name };
     }),
     recordRounds: (actor: Actor, id: string, input: unknown) => ports.sql(() => {
       const game = read(actor, id);

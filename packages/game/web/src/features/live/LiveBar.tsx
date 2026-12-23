@@ -41,6 +41,7 @@ export interface LiveBack {
   readonly playFromHereBusy?: boolean | undefined;
   /** Initial branched decision token: never auto-passed by saved stops on mount. */
   readonly holdDecisionToken?: string | undefined;
+  readonly rename?: () => void;
   readonly report?: LiveReport | undefined;
 }
 
@@ -418,6 +419,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
             ...(report ? [{ kind: 'action', id: 'report', label: 'Report a problem…', onSelect: report.open } as const] : []),
           ]}
           game={[
+            ...(back?.rename ? [{ kind: 'action', id: 'rename', label: 'Rename game…', onSelect: back.rename } as const] : []),
             ...menu,
             ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End without result…', onSelect: back.end } as const] : []),
             ...(back?.rulesOff ? [{ kind: 'disclosure', id: 'rules-off', label: 'Return to playtest', items: [
