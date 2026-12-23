@@ -3,6 +3,8 @@
 .table:focus { outline: none; }
 .table {
   position: relative;
+  /* Keep the felt behind the board while arrows, menus and overlays share one stack. */
+  isolation: isolate;
   /* Dragging and clicking cards never selects page text. */
   -webkit-user-select: none;
   user-select: none;
@@ -53,14 +55,14 @@
 /* The table is felt: the seats, board and rail sit on it, and it ends in a
    lit rim over a bare shelf, where the hand is held off the table. */
 .felt {
+  position: relative;
+  z-index: -1;
   grid-column: 1 / -1;
   grid-row: 1 / -2;
   /* Out to the table's edges, and down to the shelf's top. */
   margin: -.75rem -.75rem -.5rem;
   border-radius: 0 0 1.125rem 1.125rem;
-  /* Another player's board lies on their mat: the felt takes their colour,
-     dark enough that cards read, and blends in as the board changes. A
-     player's own art can later take this background's place. */
+  /* Other seats retain their colours when the viewer chooses a custom mat. */
   /* Their mat starts from a neutral dark, not the green felt, so every seat
      colour stays its own hue. --game-mat-on runs 0% (the felt) to 100%. */
   --game-mat-seat: var(--game-seat, var(--game-mat-base));
@@ -70,14 +72,14 @@
     radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top-now), var(--game-mat-base-now) 75%),
     var(--game-mat-base-now);
   transition: --game-mat-on var(--game-fast) ease-out, --game-mat-seat var(--game-fast) ease-out;
-  box-shadow: 0 .625rem 1.375rem rgb(0 0 0 / .7);
+  box-shadow: 0 2px 0 #090a09, 0 4px 3px #000c, 0 .625rem 1.375rem rgb(0 0 0 / .7);
   pointer-events: none;
 }
 .felt[data-seat] { --game-mat-on: 100%; }
 @property --game-mat-on { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 @property --game-mat-seat { syntax: '<color>'; inherits: false; initial-value: #121611; }
 /* Choosing an opening hand happens on the felt, which then has no shelf. */
-.layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
+.layout[data-reveal='full'] > .felt { --game-binding: 0px; grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
    breaks them. One unit (FIT.seatGap) insets the band's sides and parts its chips. */
 .seats {
