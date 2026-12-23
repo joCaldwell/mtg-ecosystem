@@ -483,12 +483,18 @@ function StopTrack({ own, stops, onChange, options }: {
         };
       }) });
     }
+    items.push({ kind: 'text', id: 'others-combat', label: 'Combat on others’ turns',
+      sub: stops.attacked ? 'Blocks and damage stop only if you’re attacked' : 'Steps after its beginning stop only if someone attacks' });
   } else {
-    for (const side of SIDES) items.push({
-      kind: 'switch', id: side, stays: true, checked: stops[side].includes(key),
-      label: <span className={styles.sideLabel}>{stopDots(side)}{side === 'own' ? 'Your turns' : 'Other players’ turns'}</span>,
-      onToggle: () => onChange(toggleStop(stops, side, key)),
-    });
+    for (const side of SIDES) {
+      const condition = stopConditionOf(side, key, stops);
+      items.push({
+        kind: 'switch', id: side, stays: true, checked: stops[side].includes(key),
+        label: <span className={styles.sideLabel}>{stopDots(side)}{side === 'own' ? 'Your turns' : 'Other players’ turns'}</span>,
+        ...(condition ? { sub: CONDITION_LABELS[condition] } : {}),
+        onToggle: () => onChange(toggleStop(stops, side, key)),
+      });
+    }
   }
   if (!COMBAT_STEPS.some(s => stops.own.includes(s)) && (grid || COMBAT_STEPS.some(s => s === key))) {
     items.push({ kind: 'text', id: 'no-attacks', label: 'No attacks on your turn', sub: 'Set a stop to declare attackers' });
