@@ -12,6 +12,7 @@ import { GroupHeader } from "./GroupHeader.tsx";
 import styles from "./GroupBlock.module.css";
 import { useDeckList } from "../DeckListStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import { useSharedDeckView } from "../DeckViewContext.ts";
 import { useIsPhone } from "../../../app/breakpoints.ts";
 
 // A group this long would leave the other columns empty if it stayed whole,
@@ -55,8 +56,14 @@ export interface GroupBlockProps {
 }
 
 export function GroupBlock({ cards: allCards, proposedAdds, secondaryCards = [], commandZoneCards = [], filter, marks, bold, empty, ...head }: GroupBlockProps) {
-  const { state: { slots }, viewer } = useDeckList();
-  const showPrimary = useDeckUi().groupBy === "slot";
+  const { state: { slots, deck }, readOnly, viewer } = useDeckList();
+  const ui = useDeckUi();
+  const { reviewCuts } = useSharedDeckView();
+  const showPrimary = ui.groupBy === "slot";
+  const selectable = !readOnly && deck.category !== "archived";
+  const selectedSet = selectable && ui.selected.length > 0 ? new Set(ui.selected) : null;
+  const openId = ui.openCard?.oracleId;
+  const touchSelecting = ui.selected.length > 0;
   const slotName = (id: number) => slots.find(s => s.id === id)?.name ?? "";
   const filtered = filter?.active ? filterGroup(allCards, filter) : undefined;
   const additions = filter?.active ? proposedAdds?.filter(item => filter.proposedIds?.has(item.oracle_id)) : proposedAdds;
@@ -85,16 +92,31 @@ export function GroupBlock({ cards: allCards, proposedAdds, secondaryCards = [],
           quantity={c.quantity}
           mark={marks.get(c.oracle_id)}
           bold={bold}
+          selectable={selectable}
+          selected={selectedSet?.has(c.oracle_id) ?? false}
+          open={openId === c.oracle_id}
+          proposedCut={reviewCuts?.has(c.oracle_id) ?? false}
+          touchSelecting={touchSelecting}
         />
       ))}
       {fold.more}
-      {additions?.map(item => <CardRow key={`add-${item.id}`} card={{ ...item, name: item.card_name }} proposedAdd filterMatch={filter?.active} mark={marks.get(item.oracle_id)} />)}
+      {additions?.map(item => (
+        <CardRow
+          key={`add-${item.id}`}
+          card={{ ...item, name: item.card_name }}
+          proposedAdd
+          filterMatch={filter?.active}
+          mark={marks.get(item.oracle_id)}
+          open={openId === item.oracle_id}
+        />
+      ))}
       {contributors && commandZoneCards.length > 0 && (
         <details className={styles.secondary}>
           <summary>Primary contributors in the command zone</summary>
           {commandZoneCards.map(c => (
             <CardRow key={`command-${c.oracle_id}`} card={c} quantity={c.quantity} purpose="Primary purpose, command zone"
-              mark={marks.get(c.oracle_id)} />
+              mark={marks.get(c.oracle_id)} selectable={selectable} selected={selectedSet?.has(c.oracle_id) ?? false}
+              open={openId === c.oracle_id} proposedCut={reviewCuts?.has(c.oracle_id) ?? false} touchSelecting={touchSelecting} />
           ))}
         </details>
       )}
@@ -104,7 +126,8 @@ export function GroupBlock({ cards: allCards, proposedAdds, secondaryCards = [],
           {secondaryCards.map(c => (
             <CardRow key={`secondary-${c.oracle_id}`} card={c} quantity={c.quantity}
               purpose={c.slot_id == null ? "Secondary purpose, no primary slot" : `Secondary purpose, primary: ${slotName(c.slot_id)}`}
-              mark={marks.get(c.oracle_id)} />
+              mark={marks.get(c.oracle_id)} selectable={selectable} selected={selectedSet?.has(c.oracle_id) ?? false}
+              open={openId === c.oracle_id} proposedCut={reviewCuts?.has(c.oracle_id) ?? false} touchSelecting={touchSelecting} />
           ))}
         </details>
       )}

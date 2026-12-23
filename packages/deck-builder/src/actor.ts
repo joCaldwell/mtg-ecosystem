@@ -1,6 +1,7 @@
 import type { Database } from "./sqlite.ts";
 import { AppError, ServiceError } from "./errors.ts";
 import type { DeckRow } from "./deck/service.ts";
+import { memoRead } from "./read-context.ts";
 
 /** The authenticated principal, independent of the way they act (§17). */
 export type Actor = {
@@ -69,9 +70,11 @@ export interface Attribution {
 }
 /** Human-readable UI attribution; compact MCP author strings remain stable. */
 export function displayAuthor(db: Database, row: Attribution): string {
-  const user = db.prepare("SELECT handle FROM users WHERE id = ?").get(row.author_user_id) as { handle: string };
   if (row.author_via === "ui" && row.author_label === "migration") return "System migration";
-  return row.author_via === "ui" ? user.handle : `${row.author_label} for ${user.handle}`;
+  const handle = memoRead(db, `user_handle:${row.author_user_id}`, () =>
+    (db.prepare("SELECT handle FROM users WHERE id = ?").get(row.author_user_id) as { handle: string }).handle,
+  );
+  return row.author_via === "ui" ? handle : `${row.author_label} for ${handle}`;
 }
 
 /** URL labels are attribution only. Authenticated agents own drafts by their

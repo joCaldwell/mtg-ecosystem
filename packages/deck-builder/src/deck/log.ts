@@ -160,12 +160,24 @@ const ENTRY_SELECT = `SELECT l.id, l.deck_id, (d.category = 'archived') AS read_
        l.reviewed_at, l.ts, l.hidden
   FROM log l LEFT JOIN decks d ON d.id = l.deck_id`;
 
-function withCards(db: Database, actor: Actor, rows: Array<Omit<LogEntry, "cards">>): LogEntry[] {
-  const stmt = db.prepare(
-    `SELECT lc.oracle_id, lc.card_name, lc.action, lc.quantity, lc.item_id, lc.reason, pi.group_id, COALESCE(pi.to_maybe, 0) to_maybe
-       FROM log_cards lc LEFT JOIN proposal_items pi ON pi.id = lc.item_id WHERE lc.log_id = ? ORDER BY lc.id`,
-  );
-  return rows.map((r) => ({ ...r, author_display: displayAuthor(db, r), read_only: !!r.read_only, cards: stmt.all(r.id) as unknown as LogCard[] }));
+function withCards(db: Database, _actor: Actor, rows: Array<Omit<LogEntry, "cards">>): LogEntry[] {
+  if (!rows.length) return [];
+  const byLog = new Map<number, LogCard[]>();
+  const ids = rows.map(r => r.id);
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    const marks = chunk.map(() => "?").join(",");
+    const cards = db.prepare(
+      `SELECT lc.log_id, lc.oracle_id, lc.card_name, lc.action, lc.quantity, lc.item_id, lc.reason, pi.group_id, COALESCE(pi.to_maybe, 0) to_maybe
+         FROM log_cards lc LEFT JOIN proposal_items pi ON pi.id = lc.item_id WHERE lc.log_id IN (${marks}) ORDER BY lc.id`,
+    ).all(...chunk) as unknown as Array<LogCard & { log_id: number }>;
+    for (const { log_id, ...card } of cards) {
+      const list = byLog.get(log_id) ?? [];
+      list.push(card);
+      byLog.set(log_id, list);
+    }
+  }
+  return rows.map((r) => ({ ...r, author_display: displayAuthor(db, r), read_only: !!r.read_only, cards: byLog.get(r.id) ?? [] }));
 }
 
 export interface LogQuery {

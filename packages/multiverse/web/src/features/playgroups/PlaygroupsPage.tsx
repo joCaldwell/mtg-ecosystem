@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { api, errorWords, type PlaygroupInvite } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
@@ -6,9 +6,10 @@ import { useIsPhone } from "../../app/breakpoints.ts";
 import { navigate, parseRoute } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { Button, Dialog, ErrorLine, Field, TextField, ErrorPanel, Icon, Loading, Menu, Page, PageHeader, Text, useLocalStorage, useToast } from "../../ui/index.ts";
-import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
 import { PlaygroupPanel } from "./PlaygroupPanel.tsx";
 import styles from "./Playgroups.module.css";
+
+const PlaygroupDialog = lazy(() => import("./PlaygroupDialog.tsx").then(m => ({ default: m.PlaygroupDialog })));
 
 /** Resolve the landing page to a real group URL so Back restores the previous chat. */
 export function PlaygroupsPage({ id }: { id?: number }) {
@@ -53,8 +54,8 @@ export function PlaygroupsPage({ id }: { id?: number }) {
       <p>Share decks, suggest changes and keep up with friends in a private group.</p>
       {actions}
     </section>}
-    {id && <PlaygroupPanel id={id} />}
-    {dialog === "new" && <PlaygroupDialog onClose={() => setDialog(null)} />}
+    {id && <PlaygroupPanel key={id} id={id} />}
+    {dialog === "new" && <Suspense fallback={null}><PlaygroupDialog onClose={() => setDialog(null)} /></Suspense>}
     {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} />}
   </Page>;
 }

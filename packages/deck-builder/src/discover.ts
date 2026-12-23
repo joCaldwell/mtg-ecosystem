@@ -102,21 +102,58 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     where.push("EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 AND dc.oracle_id = :commander)");
     params.commander = query.commander;
   }
+  const needPrice = sort === "price" || query.max_cents != null;
+  const needCount = sort === "size" || !!query.complete;
+  const needBracket = sort === "bracket" || query.bracket != null;
+
+  const batchDeckPrices = (ids: number[]) => {
+    const out = new Map<number, { cents: number; unpriced: number }>();
+    if (!ids.length) return out;
+    const storeList = prices.stores.map(s => `'${s}'`).join(",");
+    const priceJoin = prices.stores.length === 1
+      ? `LEFT JOIN card_prices cp ON cp.oracle_id = dc.oracle_id AND cp.currency = '${prices.currency}' AND cp.store = '${prices.stores[0]}'`
+      : `LEFT JOIN (SELECT oracle_id, MIN(cents) AS cents FROM card_prices WHERE currency = '${prices.currency}' AND store IN (${storeList}) GROUP BY oracle_id) cp ON cp.oracle_id = dc.oracle_id`;
+    for (let i = 0; i < ids.length; i += 400) {
+      const chunk = ids.slice(i, i + 400);
+      const marks = chunk.map(() => "?").join(",");
+      const stats = db.prepare(
+        `SELECT dc.deck_id,
+                COALESCE(SUM(CASE WHEN cp.cents IS NOT NULL THEN dc.quantity * cp.cents ELSE 0 END), 0) AS cents,
+                SUM(CASE WHEN cp.cents IS NULL THEN 1 ELSE 0 END) AS unpriced
+         FROM deck_cards dc ${priceJoin}
+         WHERE dc.deck_id IN (${marks}) AND dc.maybe = 0
+         GROUP BY dc.deck_id`,
+      ).all(...chunk) as Array<{ deck_id: number; cents: number; unpriced: number }>;
+      for (const s of stats) out.set(s.deck_id, { cents: s.cents, unpriced: s.unpriced });
+    }
+    return out;
+  };
+
   const rows = db.prepare(
     `SELECT d.id, d.slug, d.name, d.category, d.color_identity, u.handle AS owner_handle,
-       s.at AS public_since, ${VIEWS} AS views, ${COPIES} AS copies,
-       (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json,
-       COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count,
-       COALESCE((SELECT SUM(dc.quantity * ${prices.sql("dc.oracle_id")}) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.maybe = 0), 0) AS cents,
-       (SELECT COUNT(*) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.maybe = 0 AND ${prices.sql("dc.oracle_id")} IS NULL) AS unpriced
+       s.at AS public_since, ${VIEWS} AS views, ${COPIES} AS copies${needBracket ? ", (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json" : ""}${needCount ? ", COALESCE((SELECT SUM(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0), 0) AS card_count" : ""}
      FROM decks d JOIN users u ON u.id = d.user_id JOIN public_since s ON s.deck_id = d.id
      WHERE ${where.join(" AND ")}`,
-  ).all(params) as unknown as Array<Omit<PublicDeckTile, "commanders" | "commander_art" | "price" | "bracket"> & { id: number; target_json: string | null; cents: number; unpriced: number }>;
-  const tiles = rows.map(r => {
-    const target = r.target_json ? parseTarget(JSON.parse(r.target_json)) : null;
+  ).all(params) as unknown as Array<Omit<PublicDeckTile, "commanders" | "commander_art" | "price" | "bracket" | "card_count"> & { id: number; target_json?: string | null; card_count?: number }>;
+
+  const allPrices = needPrice ? batchDeckPrices(rows.map(r => r.id)) : null;
+  const parseBracket = (json: string | null | undefined) => {
+    const target = json ? parseTarget(JSON.parse(json)) : null;
     const mapping = target ? mapBracket(target.profile, target.game_changers_max, { target: true }) : null;
-    return { ...r, bracket: mapping?.bracket != null ? { number: mapping.bracket, name: mapping.name! } : null };
+    return mapping?.bracket != null ? { number: mapping.bracket, name: mapping.name! } : null;
+  };
+
+  const tiles = rows.map(r => {
+    const p = allPrices?.get(r.id) ?? { cents: 0, unpriced: 0 };
+    return {
+      ...r,
+      card_count: r.card_count ?? 0,
+      cents: p.cents,
+      unpriced: p.unpriced,
+      bracket: needBracket ? parseBracket(r.target_json) : null,
+    };
   }).filter(r => (!query.complete || r.card_count === 100) && (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
+
   const order = {
     views: ["views", "copies", "public_since"], copies: ["copies", "views", "public_since"], new: ["public_since", "views", "copies"],
     name: [], price: [], size: ["card_count"], bracket: [],
@@ -130,16 +167,55 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     for (const key of order[sort]) if (a[key] !== b[key]) return a[key]! < b[key]! ? 1 : -1;
     return a.slug < b.slug ? -1 : 1;
   });
-  const commanders = db.prepare(
-    `SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-     WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY c.name`,
-  );
+
   const shown = tiles.slice((page - 1) * limit, page * limit);
+  const shownIds = shown.map(t => t.id);
+  const shownPrices = allPrices ?? batchDeckPrices(shownIds);
+  const shownCounts = new Map<number, number>();
+  const shownTargets = new Map<number, string | null>();
+  const shownCommanders = new Map<number, CardArt[]>();
+  if (shownIds.length) {
+    const marks = shownIds.map(() => "?").join(",");
+    if (!needCount) {
+      for (const r of db.prepare(
+        `SELECT deck_id, COALESCE(SUM(quantity), 0) AS card_count FROM deck_cards
+         WHERE deck_id IN (${marks}) AND role != 'companion' AND maybe = 0 GROUP BY deck_id`,
+      ).all(...shownIds) as Array<{ deck_id: number; card_count: number }>) {
+        shownCounts.set(r.deck_id, r.card_count);
+      }
+    }
+    if (!needBracket) {
+      for (const r of db.prepare(
+        `SELECT deck_id, target_json FROM power_targets WHERE deck_id IN (${marks})`,
+      ).all(...shownIds) as Array<{ deck_id: number; target_json: string }>) {
+        shownTargets.set(r.deck_id, r.target_json);
+      }
+    }
+    for (const r of db.prepare(
+      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist
+       FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
+       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
+    ).all(...shownIds) as unknown as Array<CardArt & { deck_id: number }>) {
+      const list = shownCommanders.get(r.deck_id) ?? [];
+      list.push(r);
+      shownCommanders.set(r.deck_id, list);
+    }
+  }
+
   return {
-    decks: shown.map(({ id, target_json: _t, cents, unpriced, ...tile }): PublicDeckTile => {
-      const cards = commanders.all(id) as unknown as CardArt[];
-      return { ...tile, commanders: cards.map(c => c.name), commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
-        price: { cents, currency: prices.currency, unpriced } };
+    decks: shown.map(({ id, target_json: _t, cents: _c, unpriced: _u, ...tile }): PublicDeckTile => {
+      const cards = shownCommanders.get(id) ?? [];
+      const p = shownPrices.get(id) ?? { cents: 0, unpriced: 0 };
+      const card_count = needCount ? tile.card_count : (shownCounts.get(id) ?? 0);
+      const bracket = needBracket ? tile.bracket : parseBracket(shownTargets.get(id));
+      return {
+        ...tile,
+        card_count,
+        bracket,
+        commanders: cards.map(c => c.name),
+        commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
+        price: { cents: p.cents, currency: prices.currency, unpriced: p.unpriced },
+      };
     }),
     total: tiles.length,
     currency: prices.currency,
