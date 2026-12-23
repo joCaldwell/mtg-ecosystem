@@ -877,7 +877,12 @@ test('a divided amount steps on its cards by arrow keys, Esc keeps it, and the b
   await expect(card).toHaveAttribute('aria-valuenow', '2');
   await expect(page.getByRole('button', { name: /^Less: / })).toBeDisabled();
   await expect(page.getByText('0 left', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Deal damage', exact: true }).click();
+  // Emptied, that share can't be sent as the number it held.
+  const share = page.getByRole('textbox'), deal = page.getByRole('button', { name: 'Deal damage', exact: true });
+  await share.fill('');
+  await expect(deal).toBeDisabled();
+  await share.fill('1');
+  await deal.click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'distribute', amounts: ['2', '1', '1'] }]);
 });
 

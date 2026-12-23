@@ -113,8 +113,9 @@ export function TableAction({ tone = 'quiet', keys, keysIdle, badge, busy, card,
  * arrow keys step. `up`/`down` false holds a step back, such as + once
  * nothing is left to assign. Its width follows `max`'s digits, so it never
  * changes as the amount does. `children` names it beside its `media`.
- * With `blankable`, typing no amount tells the owner `''`, and the field
- * stays empty until it holds one, so nothing unseen can be confirmed. */
+ * While what is typed is no amount, `min` counts at once and shows once the
+ * field is left; with `blankable` the owner is told `''` instead, and the
+ * field stays empty until it holds one, so nothing unseen can be confirmed. */
 export function TableActionStepper({ label, media, value, min, max, up = true, down = true, disabled, blankable, onChange, children }: {
   label: string;
   media?: ReactNode;
@@ -129,7 +130,7 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
   children?: ReactNode;
 }) {
   const [text, setText] = useState<string | null>(null);
-  const low = BigInt(min), high = max === null ? null : BigInt(max), now = BigInt(value || min);
+  const low = BigInt(min), high = max === null ? null : BigInt(max), now = BigInt(value || 0);
   const clamp = (n: bigint) => String(high !== null && n > high ? high : n < low ? low : n);
   const less = !disabled && down && now > low, more = !disabled && up && (high === null || now < high);
   const step = (by: 1n | -1n) => { setText(null); if (by > 0 ? more : less) onChange(clamp(now + by)); };
@@ -143,7 +144,7 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
         setText(typed);
         // In range, the field shows the value its owner kept, which may cap it lower.
         if (typed && BigInt(typed) >= low) { onChange(clamp(BigInt(typed))); setText(null); }
-        else if (blankable) onChange('');
+        else onChange(blankable ? '' : min);
       }}
       onBlur={() => setText(null)}
       onKeyDown={(e) => {
