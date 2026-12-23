@@ -4,7 +4,7 @@ use super::*;
 use mtg_contracts::kir::{
     Amount, Change, ClearedStatus, ColorsValue, CombatAct, CombatOther, CombatRule, CombatSays,
     EventChange, Fixed, Lasting, PlayAction, PlayerCounterKind, PlayerExpr, PlayerResult, Ref,
-    SearchSpec, SelectionZone, TurnPart, ZoneExpr,
+    SearchSpec, SelectionZone, TokenPart, TokenSpec, TurnPart, ZoneExpr,
 };
 
 /// CR 606.4: a loyalty cost as printed: "+1", "0", "-3".
@@ -471,4 +471,141 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         | Verb::InstallRule { .. }
         | Verb::PartitionLibraryTop { .. } => return None,
     })
+}
+
+/// CR 111.1, 111.4: "a 1/1 white Soldier token", "2 Treasure tokens".
+fn token_words(part: &TokenPart, tapped: bool) -> Option<String> {
+    let TokenSpec::Recipe(token) = &part.token else {
+        return None;
+    };
+    let name = token.token_name();
+    let size = (token.power.as_ref().zip(token.toughness.as_ref()))
+        .and_then(|(p, t)| Some(format!("{}/{}", p.as_fixed()?, t.as_fixed()?)));
+    let colours: Vec<_> = (token.colors.iter())
+        .map(|color| colour(color).to_lowercase())
+        .collect();
+    let words = [
+        tapped.then(|| "tapped".into()),
+        size,
+        (!colours.is_empty()).then(|| and_list(&colours)),
+        Some(name.strip_suffix("Token").unwrap_or(&name).trim().into()),
+        Some("token".into()),
+    ];
+    let noun = (words.into_iter().flatten())
+        .filter(|word: &String| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let count = part.count.as_fixed()?.to_u32()?;
+    Some(nouns::Noun::plain(&noun).counted(Some(count), false))
+}
+
+/// What an instruction makes, gives or takes, with its number; `None` when
+/// the number or a part of it has no words.
+fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<String> {
+    let number = |amount: &Amount| amount.as_fixed()?.to_u32();
+    let counted = |noun: &str, n: u32| nouns::Noun::plain(noun).counted(Some(n), false);
+    let counters = |kind: &str, n: u32| counted(&format!("{kind} counter"), n);
+    let does = |player: &PlayerExpr, you: &str, other: &str, what: String| {
+        let [you, other] = [you, other].map(|verb| format!("{verb} {what}"));
+        player_action(player, targets, &you, &other)
+    };
+    match verb {
+        Verb::CreateTokens {
+            controller,
+            parts,
+            tapped,
+            ..
+        } => {
+            let tokens = parts.iter().map(|part| token_words(part, *tapped));
+            let tokens = and_list(&tokens.collect::<Option<Vec<_>>>()?);
+            does(controller, "Create", "creates", tokens)
+        }
+        Verb::PutCounters { parts } => {
+            let kinds = parts.iter().map(|part| {
+                Some(counters(
+                    &counter_name(&part.counter),
+                    number(&part.amount)?,
+                ))
+            });
+            let kinds = kinds.collect::<Option<Vec<_>>>()?;
+            Some(format!("Put {}", and_list(&kinds)))
+        }
+        Verb::RemoveCounters {
+            counter: Some(kind),
+            amount,
+            ..
+        } => {
+            let kind = counter_name(kind);
+            Some(match amount {
+                Some(n) => format!("Remove {}", counters(&kind, n.to_u32()?)),
+                None => format!("Remove all {kind} counters"),
+            })
+        }
+        Verb::GiveCounters {
+            player,
+            counter,
+            amount,
+        } => {
+            let what = counters(counter.name(), number(amount)?);
+            does(player, "Get", "gets", what)
+        }
+        Verb::Draw { player, amount } => {
+            does(player, "Draw", "draws", counted("card", number(amount)?))
+        }
+        Verb::Mill { player, amount } => {
+            does(player, "Mill", "mills", counted("card", number(amount)?))
+        }
+        Verb::Discard {
+            player,
+            amount: Some(amount),
+            random: false,
+            what: None,
+        } => {
+            let cards = counted("card", number(amount)?);
+            does(player, "Discard", "discards", cards)
+        }
+        Verb::GainLife { player, amount } => {
+            let life = format!("{} life", amount.as_fixed()?);
+            does(player, "Gain", "gains", life)
+        }
+        Verb::LoseLife { player, amount } => {
+            let life = format!("{} life", amount.as_fixed()?);
+            does(player, "Lose", "loses", life)
+        }
+        Verb::Damage { hits, .. } => match hits.as_slice() {
+            [hit] => Some(format!("Deal {} damage", hit.amount.as_fixed()?)),
+            _ => None,
+        },
+        Verb::AddMana {
+            player,
+            production: mtg_contracts::ManaProduction::Fixed { symbols },
+            ..
+        } => {
+            let mana = symbols.iter().map(|color| format!("{{{color:?}}}"));
+            does(player, "Add", "adds", mana.collect())
+        }
+        _ => None,
+    }
+}
+
+/// CR 608.2d: one option of a choice between instructions, `None` when it
+/// has no words. What an option acts on is named only when two would
+/// otherwise read the same.
+pub(in crate::engine) fn option_words(
+    options: &[Node],
+    targets: &[TargetSpec],
+    index: usize,
+) -> Option<String> {
+    let words = |option: &Node, limit| {
+        let verb = option.verb()?;
+        counted_words(verb, targets)
+            .or_else(|| verb_words(verb, targets, limit))
+            .or_else(|| offers::action_words(option).map(|words| words.1.into()))
+    };
+    let short = words(options.get(index)?, 0)?;
+    let same = |option| words(option, 0).as_ref() == Some(&short);
+    if options.iter().filter(|option| same(option)).count() > 1 {
+        return words(&options[index], PROMPT_LIMIT);
+    }
+    Some(short)
 }

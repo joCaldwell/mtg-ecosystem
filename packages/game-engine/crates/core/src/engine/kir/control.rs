@@ -1059,9 +1059,8 @@ impl RulesTxn {
         instruction_option_objects(self, index)
     }
 
-    /// The pending instruction choice's option, named by its verb; options
-    /// sharing a verb also name the operands that tell them apart ("Move:
-    /// owner library top").
+    /// The pending instruction choice's option in plain words, or `None`
+    /// when no short words are true of it.
     #[inline]
     pub(in crate::engine) fn instruction_option_label(&self, index: u8) -> Option<String> {
         instruction_option_label(self, index)
@@ -1113,14 +1112,14 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         _ => return None,
     };
     let option = options.get(usize::from(index))?.verb();
-    if let Some(verb @ Verb::Continuous(_)) = option {
-        return match txn.nested_continuous_kind(task, verb).ok()?? {
-            ResolvedEffectKind::Continuous { changes, .. } => {
-                let viewer = txn.entry(txn.kernel_root().ok()?.stack_id).ok()?.controller;
-                crate::engine::effects::display::option_text(viewer, &changes)
-            }
-            _ => None,
-        };
+    if let Some(verb @ Verb::Continuous(_)) = option
+        && let Some(ResolvedEffectKind::Continuous { changes, .. }) =
+            txn.nested_continuous_kind(task, verb).ok()?
+    {
+        let viewer = txn.entry(txn.kernel_root().ok()?.stack_id).ok()?.controller;
+        if let Some(text) = crate::engine::effects::display::option_text(viewer, &changes) {
+            return Some(text);
+        }
     }
     if let Some(Verb::Move { to, .. }) = option {
         match to {
@@ -1132,56 +1131,11 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
             _ => {}
         }
     }
-    let values = options
-        .iter()
-        .map(|option| serde_json::to_value(option.verb()?).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let value = values.get(usize::from(index))?;
-    let verb = value.get("verb")?;
-    let mut name = verb.as_str()?.replace('_', " ");
-    if let Some(first) = name.get_mut(0..1) {
-        first.make_ascii_uppercase();
-    }
-    let shared = values
-        .iter()
-        .filter(|other| other.get("verb") == Some(verb))
-        .count()
-        > 1;
-    if shared {
-        let operands: Vec<String> = value
-            .as_object()?
-            .iter()
-            .filter(|(field, operand)| {
-                *field != "verb"
-                    && values
-                        .iter()
-                        .any(|other| other.get(*field) != Some(*operand))
-            })
-            .map(|(_, operand)| operand_words(operand))
-            .collect();
-        if !operands.is_empty() {
-            name = format!("{name}: {}", operands.join(", "));
-        }
-    }
-    Some(name)
-}
-
-/// The scalar leaves of a verb operand, as words.
-fn operand_words(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(text) => text.replace('_', " "),
-        serde_json::Value::Array(items) => items
-            .iter()
-            .map(operand_words)
-            .collect::<Vec<_>>()
-            .join(" "),
-        serde_json::Value::Object(fields) => fields
-            .values()
-            .map(operand_words)
-            .collect::<Vec<_>>()
-            .join(" "),
-        other => other.to_string(),
-    }
+    let targets = &txn
+        .program_for(txn.entry(txn.kernel_root().ok()?.stack_id).ok()?)
+        .ok()?
+        .targets;
+    crate::engine::decision_context::option_words(options, targets, usize::from(index))
 }
 
 /// CR 701.54a: the players whose tempting action, begun by the resolving
