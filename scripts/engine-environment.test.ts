@@ -223,11 +223,10 @@ test("server-release capture cache key ignores non-capture paths and tracks capt
     row("5", "packages/game-engine/crates/sim/src/lib.rs"),
     row("6", "packages/game-server/src/main.rs"),
     row("7", "packages/game-engine/tests/fixtures/cards/a.json"),
-    row("8", "packages/game-engine/tests/fixtures/witness-only/cards/b.json"),
   ];
   const orig = binaryPaths(compiler, base.join("\n"));
-  // Mutating server, sim, witness tests and witness-only card fixtures keeps captureKey identical.
-  const unrelated = base.map(line => /game-server|crates\/sim|witness\/tests|witness-only\/cards/.test(line) ? line.replace("blob ", "blob x") : line);
+  // Mutating server, sim and witness tests keeps captureKey identical.
+  const unrelated = base.map(line => /game-server|crates\/sim|witness\/tests/.test(line) ? line.replace("blob ", "blob x") : line);
   const afterUnrelated = binaryPaths(compiler, unrelated.join("\n"));
   assert.notEqual(afterUnrelated.engineKey, orig.engineKey);
   assert.equal(afterUnrelated.captureKey, orig.captureKey);

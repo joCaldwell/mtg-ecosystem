@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentProps } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useTableVoid } from '@multiverse/game-ui';
 import { stepName } from '../../decisions/priority-stops.ts';
 import { roundOf, type Recording } from '../../presentation/replay.ts';
 import { lineText } from '../../presentation/live-log-panel.ts';
@@ -9,6 +10,13 @@ import styles from './ReplayTable.module.css';
 const speeds = [1, 2, 4, 0.5];
 const roundName = (round: number) => round ? `Round ${round}` : 'Opening';
 const shortRoundName = (round: number) => round ? `R${round}` : 'Open';
+
+function ReplayBar({ barRef, children }: { barRef: RefObject<HTMLElement | null>; children: ReactNode }) {
+  const voided = useTableVoid(barRef, { steady: true });
+  return <section className={styles.controls} aria-label="Replay controls" data-play-keep="" data-void={voided || undefined} ref={barRef}>
+    {children}
+  </section>;
+}
 
 // Playback stays mounted as the controls move from under the opening hand
 // to above the hand in play. No live session or command callbacks reach it.
@@ -125,7 +133,7 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
     for (const item of items) tryAdd(item);
     return chosen.sort((a, b) => a.order - b.order);
   }, [labels, last, round, roundsWidth, compact]);
-  const controls = <section className={styles.controls} aria-label="Replay controls" data-play-keep="" ref={root}>
+  const controls = <ReplayBar barRef={root}>
     <div className={styles.description} aria-live={playing ? 'off' : 'polite'}>
       <b>{actor}</b>
       <span title={caption}>{caption}</span>
@@ -165,7 +173,7 @@ export function ReplayTable({ recording, index, seek, exit, ...table }: {
         <button key={n} aria-label={roundName(n)} title={roundName(n)} aria-current={n === round ? 'step' : undefined}
           style={{ left: roundsWidth ? center : pct(at) }} onClick={() => go(at)}>{text}</button>)}</div>
     </div>
-  </section>;
+  </ReplayBar>;
   return <LivePlayTable {...table} draft={null} request={null} enabled={false} onIntent={() => {}} checkDraft={async () => null}
     command={disabledCommand()} back={{ label: 'Back to recap', go: exit }} over="Replay" replay={controls} />;
 }

@@ -86,18 +86,6 @@ pub struct FixtureProvenance {
     pub rules_edition: String,
     pub rules_sha256: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FixtureRecord {
-    pub file: String,
-    pub oracle_id: String,
-    pub record_sha256: String,
-    pub source_sha256: String,
-    pub ast_sha256: Option<String>,
-    pub archive: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub archive_line: Option<usize>,
-}
 fn relative(base: &Path, name: &str) -> PathBuf {
     let mut out = PathBuf::new();
     for c in base.join(name).components() {
@@ -140,64 +128,73 @@ fn check_fixture_set(
     Ok(())
 }
 
-impl FixtureRecord {
-    fn parse(path: &Path, raw: &str, archive: &AcceptedArchive) -> Result<Self, String> {
-        let row: Self = strict_read(raw)?;
-        let name = format!("{}.json", row.oracle_id);
-        if !bulk_catalog::is_oracle_id(&row.oracle_id)
-            || path.file_name() != Some(name.as_ref())
-            || row.file != format!("cards/{name}")
-            || row.archive != archive.manifest_file
-            || !bulk_catalog::is_sha256(&row.record_sha256)
-        {
-            return Err(format!(
-                "{}: invalid fixture path, origin or hash",
-                path.display()
-            ));
+/// SHA-256 of a card file's row, without its line terminator.
+fn record_sha256(raw: &str) -> String {
+    sha256(raw.strip_suffix('\n').unwrap_or(raw).as_bytes())
+}
+
+/// The Oracle ID a fixture card file is named after.
+fn card_id(path: &Path) -> Result<&str, String> {
+    path.file_name()
+        .and_then(|name| name.to_str()?.strip_suffix(".json"))
+        .filter(|id| bulk_catalog::is_oracle_id(id))
+        .ok_or_else(|| format!("{}: fixture card is not named by Oracle ID", path.display()))
+}
+
+/// Hashes of the reviewed card rows, all taken from the one registered archive.
+#[derive(Clone)]
+pub(crate) struct Reviewed {
+    archive: String,
+    rows: BTreeSet<String>,
+}
+impl Reviewed {
+    fn new(archive: &AcceptedArchive) -> Self {
+        Self {
+            archive: archive.manifest_file.clone(),
+            rows: BTreeSet::new(),
         }
-        Ok(row)
+    }
+    fn add(&mut self, path: &Path, raw: &str) -> Result<(), String> {
+        card_id(path)?;
+        if !self.rows.insert(record_sha256(raw)) {
+            return Err(format!("{}: duplicate fixture row", path.display()));
+        }
+        Ok(())
+    }
+    pub(crate) fn contains(&self, archive: &AcceptedArchive, record_sha256: &str) -> bool {
+        self.archive == archive.manifest_file && self.rows.contains(record_sha256)
     }
 }
 
-pub(crate) type Reviewed = BTreeMap<String, FixtureRecord>;
-
-// Each build embeds the reviewed rows in path order. Disk catalogs cannot
-// grant admission by substituting their own card bytes and matching pin.
-fn embedded_records(base: &str, mut pins: Reviewed) -> Result<Reviewed, String> {
+// Each build embeds the reviewed cards. Disk catalogs cannot grant admission
+// by substituting their own card bytes.
+fn embedded_records(base: &str, mut reviewed: Reviewed) -> Result<Reviewed, String> {
     let base = Path::new(base);
-    let registry = accepted_archives()?;
-    check_fixture_set(&base.join("provenance.json"), &embedded_file, registry)?;
-    let dir = base.join("provenance");
+    check_fixture_set(
+        &base.join("provenance.json"),
+        &embedded_file,
+        accepted_archives()?,
+    )?;
+    let dir = base.join("cards");
     for &(name, raw) in fixtures::FILES.iter() {
         let path = Path::new(name);
         if path.parent() == Some(&dir) {
-            let row = FixtureRecord::parse(path, raw, &registry[0])?;
-            if pins.insert(row.record_sha256.clone(), row).is_some() {
-                return Err(format!("{name}: duplicate fixture hash"));
-            }
+            reviewed.add(path, raw)?;
         }
     }
-    Ok(pins)
+    Ok(reviewed)
 }
 
 pub(crate) static REVIEWED: LazyLock<Result<Reviewed, String>> =
-    LazyLock::new(|| embedded_records("", Reviewed::new()));
+    LazyLock::new(|| embedded_records("", Reviewed::new(&accepted_archives()?[0])));
 
-fn fixture_rows(dir: &Path, archive: &AcceptedArchive) -> Result<Vec<FixtureRecord>, String> {
-    let names = |folder: &str| -> Result<BTreeSet<_>, String> {
-        fs::read_dir(dir.join(folder))
-            .map_err(|e| e.to_string())?
-            .map(|e| e.map(|f| f.file_name()).map_err(|e| e.to_string()))
-            .collect()
-    };
-    let rows = names("provenance")?;
-    if rows != names("cards")? {
-        return Err("fixture cards and provenance filenames differ".into());
-    }
-    rows.into_iter()
-        .map(|name| {
-            let path = dir.join("provenance").join(name);
-            FixtureRecord::parse(&path, &read_file(&path)?, archive)
+/// Every card file of a fixture set on disk, by Oracle ID.
+fn fixture_cards(dir: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
+    fs::read_dir(dir.join("cards"))
+        .map_err(|e| e.to_string())?
+        .map(|entry| {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            Ok((card_id(&path)?.to_owned(), path))
         })
         .collect()
 }
@@ -305,10 +302,11 @@ fn build_with(
     // Registration builds the proposed cut from its freshly verified staging tree.
     let staged;
     let pins = if promotion {
-        staged = fixture_rows(source_dir, &registry[0])?
-            .into_iter()
-            .map(|row| (row.record_sha256.clone(), row))
-            .collect();
+        let mut reviewed = Reviewed::new(&registry[0]);
+        for path in fixture_cards(source_dir)?.values() {
+            reviewed.add(path, &read_file(path)?)?;
+        }
+        staged = reviewed;
         &staged
     } else {
         REVIEWED.as_ref().map_err(Clone::clone)?
@@ -320,23 +318,14 @@ fn build_with(
         if !files.insert(p.clone()) {
             return Err(format!("duplicate catalog record {file}").into());
         }
-        let pin = source_dir
-            .join("provenance")
-            .join(p.file_name().ok_or("missing card filename")?);
-        let row = FixtureRecord::parse(&pin, &read(&pin)?, &registry[0])?;
-        if relative(source_dir, &row.file) != p {
+        if p.parent() != Some(&source_dir.join("cards")) {
             return Err(format!("{file}: wrong fixture path").into());
         }
         let raw = read(&p)?;
-        if sha256(raw.strip_suffix('\n').unwrap_or(&raw).as_bytes()) != row.record_sha256 {
-            return Err(format!("{file}: record hash mismatch").into());
-        }
-        let header = read(&relative(source_dir, &row.archive))?;
+        let header = read(&source_dir.join(&registry[0].manifest_file))?;
         let archive = registered_manifest(&header, &registry)?;
         let definition = compiled(file, archive, &raw, pins)?;
-        if definition.oracle_id != row.oracle_id
-            || definition.provenance.source_sha256 != row.source_sha256
-            || Some(definition.provenance.ast_sha256.as_str()) != row.ast_sha256.as_deref()
+        if definition.oracle_id != card_id(&p)?
             || definition.provenance.archive_manifest_sha256 != archive.manifest_sha256
         {
             return Err(format!("{file}: provenance identity mismatch").into());
@@ -397,8 +386,8 @@ fn generate_with(
     )
 }
 
-/// Verify the full archive pin and compare every provenance row for this origin
-/// to its original line, including whitespace and the line terminator.
+/// Verify the full archive pin and compare every fixture card to its original
+/// line, including whitespace and the line terminator.
 pub fn verify_fixture_archive(
     archive_path: &Path,
     provenance_path: &Path,
@@ -431,17 +420,9 @@ fn verify_archive_with(
         return Err("fixture manifest differs from raw archive header".into());
     }
     check_fixture_set(provenance_path, &read_file, registry)?;
-    let mut rows = BTreeMap::new();
-    for row in fixture_rows(dir, accepted)? {
-        let number = row
-            .archive_line
-            .ok_or_else(|| format!("{}: missing archive_line", row.file))?;
-        if number < 2 || rows.insert(number, row).is_some() {
-            return Err("invalid or duplicate archive_line".into());
-        }
-    }
+    let mut rows = fixture_cards(dir)?;
     if rows.is_empty() {
-        return Err("no provenance records for this archive".into());
+        return Err("no fixture cards for this archive".into());
     }
     let count = rows.len();
     let mut hash = Sha256::new();
@@ -466,29 +447,21 @@ fn verify_archive_with(
             line.len(),
             number,
         )?;
-        if let Some(row) = rows.remove(&number) {
-            let raw = fs::read(dir.join(&row.file)).map_err(|e| format!("{}: {e}", row.file))?;
-            if raw != line {
-                return Err(format!(
-                    "{}: archive line {number} differs from fixture bytes",
-                    row.file
-                ));
-            }
-            let line = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
-            let provenance_agrees = verified.origin.oracle_identity == row.oracle_id
-                && verified.origin.source_sha256 == row.source_sha256
-                && verified.ast_sha256 == row.ast_sha256;
-            if sha256(line.trim_end().as_bytes()) != row.record_sha256 || !provenance_agrees {
-                return Err(format!("{}: provenance identity/hash mismatch", row.file));
-            }
+        if let Some(card) = rows.remove(&verified.origin.oracle_identity)
+            && fs::read(&card).map_err(|e| format!("{}: {e}", card.display()))? != line
+        {
+            return Err(format!(
+                "{}: archive line {number} differs from fixture bytes",
+                card.display()
+            ));
         }
     }
     if format!("{:x}", hash.finalize()) != *expected_hash {
         return Err("archive file SHA-256 mismatch".into());
     }
     evidence.finish()?;
-    if !rows.is_empty() {
-        return Err("archive_line is beyond end of archive".into());
+    if let Some(id) = rows.keys().next() {
+        return Err(format!("{id}: fixture card is not in the archive"));
     }
     Ok(
         serde_json::json!({"archive_sha256":expected_hash,"manifest":accepted.manifest_file,"verified_records":count,"other_origin_records":0}),
@@ -581,16 +554,7 @@ fn extract_verified(
             if !bulk_catalog::is_oracle_id(id) {
                 return Err("invalid Oracle ID filename".into());
             }
-            selected.insert(
-                id.to_owned(),
-                (
-                    number,
-                    name.to_owned(),
-                    line.clone(),
-                    verified.origin.source_sha256,
-                    verified.ast_sha256,
-                ),
-            );
+            selected.insert(id.to_owned(), (number, name.to_owned(), line.clone()));
         }
     }
     if format!("{:x}", hash.finalize()) != *expected_hash {
@@ -606,32 +570,13 @@ fn extract_verified(
     }
     let mut outputs = vec![];
     let mut report = vec![];
-    for (id, (line_number, name, raw, source_sha256, ast_sha256)) in selected {
+    for (id, (line_number, name, raw)) in selected {
         let file = format!("cards/{id}.json");
-        let pin = dir.join("provenance").join(format!("{id}.json"));
-        if dir.join(&file).exists() || pin.exists() {
+        if dir.join(&file).exists() {
             return Err(format!(
-                "fixture/provenance already exists for {id}; no fixtures written"
+                "fixture already exists for {id}; no fixtures written"
             ));
         }
-        let record_hash = sha256(
-            std::str::from_utf8(&raw)
-                .map_err(|e| e.to_string())?
-                .trim_end()
-                .as_bytes(),
-        );
-        let row = FixtureRecord {
-            file: file.to_owned(),
-            oracle_id: id.clone(),
-            record_sha256: record_hash,
-            source_sha256,
-            ast_sha256,
-            archive: accepted.manifest_file.clone(),
-            archive_line: Some(line_number),
-        };
-        let mut bytes = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
-        bytes.push(b'\n');
-        outputs.push((pin, bytes));
         report.push(
             serde_json::json!({"name":name,"oracle_id":id,"archive_line":line_number,"file":file}),
         );
@@ -639,7 +584,6 @@ fn extract_verified(
     }
     // All selectors, identities, hashes and collisions are checked before writes.
     fs::create_dir_all(dir.join("cards")).map_err(|e| e.to_string())?;
-    fs::create_dir_all(dir.join("provenance")).map_err(|e| e.to_string())?;
     for (path, bytes) in outputs {
         fs::write(path, bytes).map_err(|e| e.to_string())?;
     }
@@ -689,8 +633,6 @@ mod guard_tests {
             "duplicate",
             "missing",
             "record",
-            "identity",
-            "archive",
             "header",
             "version",
         ] {
@@ -702,6 +644,13 @@ mod guard_tests {
                     } else {
                         embedded_file(p)?
                     };
+                    let card = "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json";
+                    if p == Path::new(card) && ch == "missing" {
+                        return Err("missing card".into());
+                    }
+                    if p == Path::new(card) && ch == "record" {
+                        return Ok(format!(" {raw}"));
+                    }
                     let mut v: serde_json::Value = strict_read(&raw)?;
                     if p == Path::new("catalogs/compose.json") {
                         if ch == "duplicate" {
@@ -710,16 +659,6 @@ mod guard_tests {
                         }
                         if ch == "version" {
                             v["schema_version"] = 2.into();
-                        }
-                        return Ok(v.to_string());
-                    }
-                    if p == Path::new("provenance/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json") {
-                        match ch {
-                            "missing" => return Err("missing pin".into()),
-                            "record" => v["record_sha256"] = "0".repeat(64).into(),
-                            "identity" => v["oracle_id"] = "wrong".into(),
-                            "archive" => v["archive"] = "unknown.json".into(),
-                            _ => {}
                         }
                         return Ok(v.to_string());
                     }
@@ -783,19 +722,9 @@ mod guard_tests {
             rules_sha256: RULES_SHA256.into(),
         })
         .unwrap();
-        for (i, ch) in [
-            "none",
-            "terminator",
-            "line",
-            "missing_line",
-            "past_end",
-            "identity",
-            "record_hash",
-            "file_hash",
-            "origin",
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, ch) in ["none", "terminator", "absent", "file_hash"]
+            .into_iter()
+            .enumerate()
         {
             let s = std::env::temp_dir().join(format!("mtg-catalog-{}-{i}", std::process::id()));
             let _ = fs::remove_dir_all(&s);
@@ -809,7 +738,7 @@ mod guard_tests {
             .unwrap();
             let path = s.join("provenance.json");
             fs::write(&path, &empty).unwrap();
-            let rep = extract_verified(
+            extract_verified(
                 Cursor::new(&raw),
                 HDR.as_bytes().to_vec(),
                 &acc,
@@ -818,24 +747,17 @@ mod guard_tests {
                 accepted,
             )
             .unwrap();
-            let pin = s.join(format!("provenance/{id}.json"));
-            let mut p: FixtureRecord = strict_read(&read_file(&pin).unwrap()).unwrap();
+            let card = s.join(format!("cards/{id}.json"));
             match ch {
-                "terminator" => fs::write(
-                    s.join(rep["extracted"][0]["file"].as_str().unwrap()),
-                    [raw.as_slice(), b"\n"].concat(),
+                "terminator" => fs::write(&card, [raw.as_slice(), b"\n"].concat()).unwrap(),
+                "absent" => fs::write(
+                    card.with_file_name("d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"),
+                    &raw,
                 )
                 .unwrap(),
-                "line" => p.archive_line = Some(1),
-                "missing_line" => p.archive_line = None,
-                "past_end" => p.archive_line = Some(3),
-                "identity" => p.oracle_id = "wrong".into(),
-                "record_hash" => p.record_sha256 = "0".repeat(64),
                 "file_hash" => acc.file_sha256 = "0".repeat(64),
-                "origin" => p.archive = "archive-manifest-current.json".into(),
                 _ => {}
             }
-            fs::write(&pin, serde_json::to_vec(&p).unwrap()).unwrap();
             let v = verify_archive_with(Cursor::new(&raw), HDR.as_bytes(), &acc, &path, accepted);
             let _ = fs::remove_dir_all(&s);
             assert!(

@@ -24,7 +24,7 @@ export function TableActions({ label, busy, backdrop, className, children }: {
   children: ReactNode;
 }) {
   const row = useRef<HTMLElement>(null);
-  const voided = useTableVoid(row, !!backdrop);
+  const voided = useTableVoid(row, { enabled: !!backdrop });
   useBarFlow(row);
   // A row that scrolls sideways scrolls with a mouse's vertical wheel too.
   useEffect(() => {

@@ -22,7 +22,7 @@ fn json(root: &Path, name: &Path) -> Option<serde_json::Value> {
 }
 fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../tests/fixtures");
-    // Watch directories for new manifests and per-card pins, and the
+    // Watch directories for new manifests and cards, and the
     // referenced inputs individually so repairing one retriggers the build.
     // https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed
     println!("cargo:rerun-if-changed={}", root.join("catalogs").display());
@@ -54,14 +54,10 @@ fn main() {
         let base = provenance.parent().unwrap();
         files.insert(provenance.clone());
         files.insert(base.join("accepted-archives.json"));
-        let rows = base.join("provenance");
-        println!("cargo:rerun-if-changed={}", root.join(&rows).display());
-        for entry in fs::read_dir(root.join(&rows)).expect("read fixture provenance") {
-            let name = entry.expect("read fixture pin").file_name();
-            files.insert(rows.join(&name));
-            if base != Path::new("witness-only") {
-                files.insert(base.join("cards").join(name));
-            }
+        let cards = base.join("cards");
+        println!("cargo:rerun-if-changed={}", root.join(&cards).display());
+        for entry in fs::read_dir(root.join(&cards)).expect("read fixture cards") {
+            files.insert(cards.join(entry.expect("read fixture card").file_name()));
         }
     }
     let registry = json(&root, Path::new("accepted-archives.json")).expect("read archive registry");

@@ -27,12 +27,12 @@ export function TableVoid({ children }: { children: ReactNode }) {
 
 /** Puts the slot's void behind this bar while it shows; true when it does,
  * and the bar then drops its own plate. */
-export function useTableVoid(bar: RefObject<HTMLElement | null>, on = true) {
+export function useTableVoid(bar: RefObject<HTMLElement | null>, { enabled = true, steady = false }: { enabled?: boolean; steady?: boolean } = {}) {
   const engine = useContext(VoidSlot);
   useLayoutEffect(() => {
     const element = bar.current;
-    if (!engine || !on || !element) return;
-    return engine.attach(element);
-  }, [engine, on, bar]);
-  return !!engine && on;
+    if (!engine || !enabled || !element) return;
+    return engine.attach(element, steady);
+  }, [engine, enabled, bar, steady]);
+  return !!engine && enabled;
 }
