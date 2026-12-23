@@ -83,7 +83,7 @@ const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-compiler", "mtg-core"],
   "mtg-witness": ["mtg-compiler", "mtg-contracts", "mtg-core", "mtg-observe", "mtg-sim"],
   "mtg-env": ["mtg-core", "mtg-sim", "mtg-observe", "mtg-contracts"],
-  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id"],
+  "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id", "mtg-sim"],
 };
 const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
   ["packages/game-engine/crates/core/tests/", ["mtg-core-tests"]],
