@@ -879,6 +879,7 @@ impl Strategy<'_> {
                             tap_payers, tapped, ..
                         },
                     pool,
+                    life,
                     ..
                 },
             ) => {
@@ -963,6 +964,11 @@ impl Strategy<'_> {
                     self.memory.payment.announced_cost = Some(cost.clone());
                 }
                 if payable {
+                    // CR 119.4: no plan gains life, so this payment reverses.
+                    let own = v.players.iter().find(|p| p.player == v.viewer);
+                    if outer && own.is_some_and(|own| life.as_ref() > Some(&own.life)) {
+                        self.memory.payment.abandoned(v.viewer);
+                    }
                     Answer::Pay {
                         pay: PayAnswer::Finish {
                             undo_on_failure: true,

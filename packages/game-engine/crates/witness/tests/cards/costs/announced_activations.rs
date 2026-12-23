@@ -245,6 +245,30 @@ fn develop_uses_a_free_ability_once_a_turn() {
     );
 }
 
+/// CR 119.4, 734.1: Develop plans no life gain, so it tries a cast whose life
+/// only a mana ability could gain once a turn.
+#[test]
+fn develop_tries_a_cast_short_of_life_once() {
+    let mut g = setup(
+        &[
+            record!("776341cb-d2ec-423f-9250-92dc8bd8d503"),
+            record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
+        ],
+        "any; life 0=2; 0H Bitter Triumph; 0B Swamp*2; 0B Pristine Talisman; 1B Grizzly Bears; libs Island*8",
+    );
+    let prepared = g.prepared.clone();
+    let mut bot = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    for _ in 0..24 {
+        let d = g.req();
+        if d.player != PlayerId(0) {
+            return;
+        }
+        let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
+        g.reply(&d, answer);
+    }
+    panic!("Develop never passed");
+}
+
 /// CR 712.6d: a transformed permanent has only its back face's abilities.
 #[test]
 fn develop_reads_the_face_that_is_up() {

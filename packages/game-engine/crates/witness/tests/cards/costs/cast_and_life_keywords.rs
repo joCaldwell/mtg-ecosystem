@@ -145,6 +145,7 @@ fn mana_abilities_gain_the_life_a_cost_takes() {
     const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
     const DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
     const TRIUMPH: &str = record!("776341cb-d2ec-423f-9250-92dc8bd8d503");
+    const ELF: &str = record!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e");
     const ANNEX: &str = record!("9a1fbe72-4a17-42be-8e23-d7d30a5e59c1");
     run_cases(&[
         (
@@ -167,6 +168,13 @@ fn mana_abilities_gain_the_life_a_cost_takes() {
             "any; life 0=2; 0H Bitter Triumph; 0B Swamp; 0B Pristine Talisman*2; 1B Grizzly Bears; 0H Island; libs Island*8",
             "cast 0; chk offer_count=2; pick 1; t 4; mana 2; mana 3; mana 1; finish; settle",
             "life 0=1; zone 4=G1; zone 5=H0",
+        ),
+        (
+            "a free cast leaves no time to gain it",
+            &[TRIUMPH, TALISMAN, ELF],
+            "any; life 0=2; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2; 0L Bitter Triumph; 0B Pristine Talisman; 1B Grizzly Bears; 0H Island; libs Island*8",
+            "play 0 pay=1..=4 prio; choice; cast 5; t 7; pickc 8; settle",
+            "life 0=2; zone 7=G1; zone 8=G0",
         ),
         (
             "an attack that also takes mana",

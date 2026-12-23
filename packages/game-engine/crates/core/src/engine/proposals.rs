@@ -521,7 +521,7 @@ pub(super) fn legal_prices(
     let payer = if prices == Prices::Own {
         SpellPayer::new(player, spell, definition, &[])
     } else {
-        proposed_payer(txn, cast, definition)
+        SpellPayer::proposed(txn, cast, definition)
     };
     let unpayable = !payer.pays_owed(txn)? || !pays_a_branch(txn, &payer, definition)?;
     let obstacle = |program: &SpellProgram, values: &Characteristics| {
@@ -643,7 +643,7 @@ fn pays_a_branch(
 fn payable_branches(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>, String> {
     let cast = &way.cast;
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
-    let payer = proposed_payer(txn, cast, definition);
+    let payer = SpellPayer::proposed(txn, cast, definition);
     let mut payable = vec![];
     for (key, option) in definition.keyed_cast_options() {
         if option.branch() && payer.pays(txn, option, true)? {
@@ -651,12 +651,6 @@ fn payable_branches(txn: &RulesTxn, way: &Proposal) -> Result<Vec<CastOptionKey>
         }
     }
     Ok(payable)
-}
-
-/// The payer of a cast from where its card is.
-fn proposed_payer(txn: &RulesTxn, cast: &SpellAnnouncement, definition: &Definition) -> SpellPayer {
-    let route = txn.route_terms(definition, cast.cast_from, cast.play_permission.as_ref());
-    SpellPayer::new(cast.player, cast.original_object, definition, &route)
 }
 
 fn spell_proposal_obstacle(
