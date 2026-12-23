@@ -189,7 +189,31 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
-  const playback = useCombatPlayback(snapshot.trail, speed, !interactive || !!gone || !observation || snapshot.connection !== 'ready');
+  const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
+  const warmAttack = useMemo(() => {
+    const loads = new WeakMap<TrailStep, Promise<void>>();
+    return (step: TrailStep) => {
+      const cached = loads.get(step);
+      if (cached) return cached;
+      const { view } = step.observation;
+      const urls = new Set<string>();
+      if (!textCards) for (const { attacker, defender } of view.combat) {
+        if (defender !== view.viewer) continue;
+        const src = faceOf(view.objects.find(o => o.handle === attacker), prints, images).image;
+        if (src) urls.add(src);
+      }
+      const ready = Promise.allSettled([...urls].map(src => {
+        const image = new Image();
+        image.fetchPriority = 'high';
+        image.referrerPolicy = 'no-referrer';
+        image.src = src;
+        return image.decode();
+      })).then(() => {});
+      loads.set(step, ready);
+      return ready;
+    };
+  }, [prints, images, textCards]);
+  const playback = useCombatPlayback(snapshot.trail, speed, !interactive || !!gone || !observation || snapshot.connection !== 'ready', warmAttack);
   const frame = playback.step;
   const displayed = frame?.observation ?? observation;
   const model = useMemo(() => {
@@ -199,27 +223,6 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       snapshot.metadata, images, tokens);
   }, [snapshot.read, frame, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
-  const prints = useMemo(() => printedCards(snapshot.metadata, tokens), [snapshot.metadata, tokens]);
-  // Load only the visible faces that will enter the viewer's attackers row.
-  // The existing text fallback still handles an unavailable image.
-  useEffect(() => {
-    if (textCards || !playback.frames?.length) return;
-    const urls = new Set<string>();
-    for (const { step, kind } of playback.frames) {
-      if (kind !== 'attack' || step === frame) continue;
-      const { view } = step.observation;
-      for (const { attacker, defender } of view.combat) {
-        if (defender !== view.viewer) continue;
-        const src = faceOf(view.objects.find(o => o.handle === attacker), prints, images).image;
-        if (src) urls.add(src);
-      }
-    }
-    for (const src of urls) {
-      const image = new Image();
-      image.referrerPolicy = 'no-referrer';
-      image.src = src;
-    }
-  }, [playback.frames, frame, prints, images, textCards]);
   const emblems = view?.emblems;
   const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.

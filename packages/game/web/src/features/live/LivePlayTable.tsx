@@ -418,8 +418,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const unseen = useRef(false);
   const hold = () => { unseen.current = catching; setSpaceHeld(requestKey); };
 
+  const barView = beat.playingView?.view ?? view;
   const bar = useLiveBar({
-    model, view, request, asked, draft, binding, current, catching, over, requestKey,
+    model, view: barView, request, asked, draft, binding, current, catching, over, requestKey,
     stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
     beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, onHold: hold,
   });
@@ -442,7 +443,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
     request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, move, payment,
-    acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
+    acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
   const drawers = useLiveDrawers({
@@ -465,9 +466,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   };
 
   return <div ref={scope} className={styles.live}>
-    <LiveBar turn={view.turn.number} round={view.setup || view.players.length < 2 ? null : view.turn.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
+    <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
       owner={bar.ownerLabel} next={bar.next}
-      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={view.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
+      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} back={back}
       rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
       passed={bar.passed} notice={bar.notice} full={autopilot.full || autopilot.fullTurn === view.turn.number}
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
