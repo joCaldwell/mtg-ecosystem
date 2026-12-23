@@ -1,6 +1,5 @@
 //! Static ability loss, type replacement, land type grants, dependencies, and APNAP timestamps.
 //! CR 113.10, 205.1a-b, 205.3d, 205.4b, 302.6, 305.6-7, 604.3a, 613.1d/f, 613.4a-b, 613.6-8, 614.12, 700.5.
-use mtg_core::testkit::GameTestkit;
 use mtg_witness::{exec, record, run_cases, setup};
 
 const KENRITHS_TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
@@ -35,19 +34,17 @@ fn a_permanent_without_its_printed_abilities_says_so() {
         &[KEIGA, KENRITHS_TRANSFORMATION, DISENCHANT],
         "any; 0B Keiga, the Tide Star; 0B Grizzly Bears; 0H Kenrith's Transformation; 0H Disenchant; 0B Forest*2; 0B Plains*2; libs Forest*6",
     );
-    for (script, keiga_lost) in [
-        ("play 2 t=0 pay=4,5; settle", true),
-        ("play 3 t=2 pay=6,7; settle", false),
+    let keiga = ["521b1598-58c6-47a0-a7b3-021d70bf2b05"];
+    for (script, expected) in [
+        ("play 2 t=0 pay=4,5; settle", &keiga[..]),
+        ("play 3 t=2 pay=6,7; settle", &[]),
     ] {
         exec(&mut g, script);
         for seat in [0, 1] {
-            let view = g.observe_seat(seat).view;
-            let lost = [0, 1].map(|card| {
-                let handle = g.handle_for(view.viewer, g.obj(card)).unwrap();
-                let row = view.objects.iter().find(|o| o.handle == handle);
-                row.unwrap().printed_abilities_lost
-            });
-            assert_eq!(lost, [keiga_lost, false], "seat {seat} after {script}");
+            let mut objects = g.observe_seat(seat).view.objects;
+            objects.retain(|o| o.printed_abilities_lost);
+            let lost: Vec<_> = objects.iter().map(|o| o.oracle_id.as_str()).collect();
+            assert_eq!(lost, expected, "seat {seat} after {script}");
         }
     }
 }
