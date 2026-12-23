@@ -217,6 +217,16 @@ test('a departure the host publishes reads its outcome in its controller\'s colo
   assert.deepEqual([resolved.details!.at(-1)!.parts.find((p) => typeof p === 'object' && 'word' in p && p.word === 'countered'), resolved.lights], [{ word: 'countered', seat: 1 }, { cards: ['b2'], seats: [] }]);
 });
 
+test('a cancelled cast leaves no line of what it sacrificed for mana and got back, and one of the life it keeps paying (CR 734.1)', () => {
+  const relic = card('r', 'relic', field), held = [card('h', 'bolt', hand()), relic], cast = { stack: [spell('s', 0, { handle: 'k', cast_complete: false })] }, zap = card('s', 'bolt', stack);
+  const paid = { players: [seat(0, { life: '39' }), seat(1)] }, events: Event[][] = [[], [{ kind: 'pushed', handle: 'k', controller: 0, spell: 's' }],
+    [by('cost'), { kind: 'moved', from: field, to: yard(), previous: 'r', successor: 'x', sacrificed: true } as Event, { kind: 'life_changed', player: 0, previous: '40', current: '39' }],
+    [ended('k', { outcome: { result: 'withdrawn' }, destination: hand() })]];
+  const all = steps(view({ objects: held }), view({ ...cast, objects: [zap, relic] }), view({ ...cast, ...paid, objects: [zap, card('x', 'relic', yard())] }), view({ ...paid, objects: held })).map((step, i) => ({ ...step, events: events[i]! }));
+  assert.deepEqual([3, 4].map((n) => lines(observeLog(null, 'match', all.slice(0, n))).length), [2, 1]);
+  assert.deepEqual(lines(observeLog(null, 'match', all)), ['You: Lost 1 life (39)']);
+});
+
 test('an activation completing between views is named once unless withdrawn', () => {
   const push = { kind: 'pushed', handle: 'k', controller: 1, ability: { handle: 'k', oracle_id: 'relic',
     ability: { ability: 'printed', index: 0 }, source: { announced: 'r', current: 'r' } } } as const;

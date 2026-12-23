@@ -117,6 +117,8 @@ struct Source<'a> {
     hybrid: Vec<mtg_contracts::HybridPayment>,
     /// Pays life or performs a rider (damage, life gain): used last.
     harm: bool,
+    /// It asks for a color or spends energy: used after its equals in `harm`.
+    last: bool,
 }
 /// What one planned activation does to the unrestricted pool.
 struct Flow {
@@ -700,6 +702,7 @@ impl Planner<'_> {
                         !ready(index, source),
                         (
                             source.harm,
+                            source.last,
                             (source.creature.filter(|_| self.by_class))
                                 .map(|creature| creature == CreaturePayer::Other),
                         ),
@@ -2082,6 +2085,7 @@ fn plan_quote(
                         cost,
                         hybrid,
                         harm: !ability.riders.is_empty() || ability.costs.life().is_some(),
+                        last: false,
                     });
                 }
             }
@@ -2118,6 +2122,7 @@ fn plan_quote(
                     cost: None,
                     hybrid: vec![],
                     harm: false,
+                    last: false,
                 });
             }
         }

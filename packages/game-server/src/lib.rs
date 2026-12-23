@@ -9,6 +9,7 @@ pub mod views;
 pub mod auth;
 pub mod autopilot;
 pub mod policy;
+pub mod practice;
 pub mod worker;
 
 pub mod broker;

@@ -199,6 +199,63 @@ pub(in crate::engine) fn tap_damage(
     Ok(found)
 }
 
+/// CR 603.3: the damage that taps already made will deal `player`, by
+/// triggers with a `tap_hit` that wait or are on the stack.
+pub(in crate::engine) fn tap_damage_due(
+    txn: &RulesTxn,
+    player: PlayerId,
+) -> Result<Option<ManaEffect>, String> {
+    let rules = &txn.state.rules;
+    let waiting = (rules.pending_triggers.iter())
+        .map(|t| (t.source, t.source_key, t.ability, t.controller, &t.witness));
+    let stacked = rules.stack.iter().filter_map(|entry| match &entry.kind {
+        StackKind::Triggered {
+            ability, witness, ..
+        } => Some((
+            entry.source,
+            entry.source_key,
+            *ability,
+            entry.controller,
+            witness,
+        )),
+        _ => None,
+    });
+    let mut hits = vec![];
+    for (source, key, ability, controller, witness) in waiting.chain(stacked) {
+        // Delayed and rule triggers have no definition to read, and never
+        // carry these witnesses.
+        let (
+            Some(source),
+            TriggerEventWitness::ManaProduced { .. }
+            | TriggerEventWitness::Tapped {
+                untapped: false, ..
+            },
+        ) = (source, witness)
+        else {
+            continue;
+        };
+        let ability = txn.effective_trigger(key, ability)?;
+        let Some((who, amount)) = tap_hit(&ability) else {
+            continue;
+        };
+        let hurt = match who {
+            Ref::EventPlayer {
+                role: role @ kir::EventPlayerRole::ActivatingPlayer,
+            } => witness.player_for_role(*role, None),
+            Ref::Controller {
+                role: kir::ControllerRole::AbilityController,
+            } => Some(controller),
+            _ => None,
+        };
+        if hurt == Some(player) {
+            // CR 113.7a: the damage rules can't be read for a departed source.
+            let known = txn.current_opt(source).is_some() || txn.static_damage_keys()?.is_empty();
+            hits.push((source, known.then(|| amount.clone())));
+        }
+    }
+    mana_permanents::damage_effect(txn, player, hits)
+}
+
 fn collect_trigger_witness(
     txn: &mut RulesTxn,
     mut before: Option<ActualTriggerContext<'_>>,

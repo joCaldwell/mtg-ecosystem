@@ -2,8 +2,8 @@
 //! DTOs. A candidate is visible only after its state, idempotency and latest-publication commit.
 use crate::codec::exact as strict_read;
 use crate::protocol::{
-    CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus, Publication,
-    RejectionReason, RulesResult, SubmissionResult,
+    CombatDraft, CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus,
+    Publication, RejectionReason, RulesResult, SubmissionResult,
 };
 use crate::recent::{Page, Recent};
 use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
@@ -16,9 +16,9 @@ use crate::store::{
 use crate::views::{Encoded, Staged};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
-    Advance, Answer, Budget, CommittedObservation, CoreInputIdentity, Game, InputProcessingCause,
-    InputProcessingFact, Observation, PlayerId, Prepared, QueryResult, QueryValue, TraceMode,
-    VisibleTableEvent,
+    Advance, Answer, Budget, CombatForecast, CommittedObservation, CoreInputIdentity, Game,
+    InputProcessingCause, InputProcessingFact, Observation, PlayerId, Prepared, QueryResult,
+    QueryValue, TraceMode, VisibleTableEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -438,6 +438,12 @@ fn query(game: &Game, mut result: QueryResult) -> Result<QueryValue, String> {
 }
 #[doc(hidden)]
 pub fn observe(game: &Game, seat: u8) -> Result<Observation, String> {
+    let mut observation = observe_rules(game, seat)?;
+    observation.combat_forecast = std::mem::take(&mut game.combat_forecasts()[usize::from(seat)]);
+    Ok(observation)
+}
+/// `observe` without its combat forecast.
+fn observe_rules(game: &Game, seat: u8) -> Result<Observation, String> {
     match game.observe(PlayerId(seat), Budget::new(QUANTUM * QUERY_LIMIT)) {
         QueryResult::Complete(QueryValue::Observation(value)) => Ok(value),
         QueryResult::Complete(_) => Err("observation query returned wrong value".into()),
@@ -445,12 +451,21 @@ pub fn observe(game: &Game, seat: u8) -> Result<Observation, String> {
         QueryResult::Incomplete { .. } => Err("query resource bound".into()),
     }
 }
-fn observe_committed(game: &Game, seat: u8) -> Result<CommittedObservation, String> {
-    match game.observe_committed_view(PlayerId(seat), Budget::new(QUANTUM * QUERY_LIMIT)) {
-        Ok(Some(view)) => Ok(view),
-        Ok(None) => Ok(CommittedObservation::from_observation(observe(game, seat)?)),
-        Err(reason) => Err(format!("query rejected: {reason:?}")),
-    }
+/// `forecasts` is the game's `combat_forecasts`, run once for all seats.
+fn observe_committed(
+    game: &Game,
+    seat: u8,
+    forecasts: &[Vec<CombatForecast>; 4],
+) -> Result<CommittedObservation, String> {
+    let budget = Budget::new(QUANTUM * QUERY_LIMIT);
+    let mut view = match game.observe_committed_view(PlayerId(seat), budget) {
+        Ok(Some(view)) => view,
+        Ok(None) => CommittedObservation::from_observation(observe_rules(game, seat)?),
+        Err(reason) => return Err(format!("query rejected: {reason:?}")),
+    };
+    view.combat_forecast
+        .clone_from(&forecasts[usize::from(seat)]);
+    Ok(view)
 }
 fn debit(host: &mut HostState, elapsed: u64) {
     if !matches!(host.phase, WorkerPhase::Waiting) {
@@ -669,8 +684,9 @@ fn publications(
     if coherent {
         after.ready = [false; 4];
         let mut buf = Vec::with_capacity(16 * 1024);
+        let forecasts = game.combat_forecasts();
         for seat in 0..4u8 {
-            let committed = observe_committed(game, seat)?;
+            let committed = observe_committed(game, seat, &forecasts)?;
             let index = usize::from(seat);
             after.ready[index] = committed.decision.is_some();
             let decision = committed.decision.as_ref().map(|d| d.id.0.clone());
@@ -982,11 +998,12 @@ impl Worker {
                     return Err("snapshot boundary differs from its record".into());
                 }
                 let mut recent = Recent::default();
+                let forecasts = game.combat_forecasts();
                 for seat in 0..4u8 {
                     let index = usize::from(seat);
                     let mut entries = store.latest_entries(seat)?.1;
                     entries.retain(|entry| entry.cursor.get() <= host.viewer_cursors[index]);
-                    let view = observe_committed(&game, seat)?;
+                    let view = observe_committed(&game, seat, &forecasts)?;
                     recent.seed(index, &entries, view)?;
                 }
                 let cursor = ReplayCursor {
@@ -1187,6 +1204,17 @@ impl Worker {
             Ok(export) => crate::protocol::BoardAnswer::Ready { export },
             Err(reason) => crate::protocol::BoardAnswer::NotNow { reason },
         })
+    }
+    /// What `draft` would do, read from a copy of the game; None once its seat
+    /// has moved on, or without an answer.
+    pub fn combat_draft(&self, draft: &CombatDraft) -> Option<Vec<CombatForecast>> {
+        let cursor = self.host.viewer_cursors.get(usize::from(draft.seat))?;
+        let current = !self.halted
+            && draft.expected_revision == Counter::new(*cursor)
+            && self.open_decision(draft.seat).as_ref() == Some(&draft.token);
+        current
+            .then(|| (self.game).draft_combat_forecast(PlayerId(draft.seat), &draft.picks))?
+            .ok()
     }
     pub fn command_execution(
         &self,
@@ -1694,7 +1722,7 @@ impl Worker {
         {
             return Ok(committed.clone());
         }
-        observe_committed(&self.game, seat)
+        observe_committed(&self.game, seat, &self.game.combat_forecasts())
     }
     fn observe_seat(&self, seat: u8) -> Result<Observation, String> {
         if let Some((seq, ready)) = &self.cached_ready
@@ -1708,11 +1736,13 @@ impl Worker {
     /// Whether every seat's recorded change base equals the state's committed
     /// view, so recovery from a snapshot at this state restores the same base.
     fn views_match_committed(&self) -> bool {
+        let forecasts = self.game.combat_forecasts();
         (0..4u8).all(|seat| {
             let Some(previous) = self.recent.view(usize::from(seat)) else {
                 return false;
             };
-            observe_committed(&self.game, seat).is_ok_and(|committed| previous == &committed)
+            observe_committed(&self.game, seat, &forecasts)
+                .is_ok_and(|committed| previous == &committed)
         })
     }
     fn snapshot_due(&self) -> bool {

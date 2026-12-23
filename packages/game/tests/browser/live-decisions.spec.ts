@@ -361,7 +361,15 @@ test('a paid cost gives way to the next decision', async ({ page }) => {
   proof.release();
   // The strip's Pay hands the plan to the host; core's X announcement replaces the strip.
   await page.getByRole('button', { name: 'Pay', exact: true }).first().click();
-  await expect(page.getByRole('textbox', { name: 'Choose', exact: true })).toHaveValue('1');
+  const x = page.getByRole('textbox', { name: 'Choose', exact: true }), set = page.getByRole('button', { name: 'Pay', exact: true });
+  await expect(x).toHaveValue('1');
+  // Cleared, the box sends nothing: it stays empty, and so held, once left too.
+  await x.fill('');
+  await x.blur();
+  await expect(x).toHaveValue('');
+  await expect(set).toBeDisabled();
+  await x.fill('2');
+  await expect(set).toBeEnabled();
 });
 
 test('a seat that leaves mid-payment drops the payment', async ({ page }) => {
@@ -888,7 +896,12 @@ test('a divided amount steps on its cards by arrow keys, Esc keeps it, and the b
   await expect(card).toHaveAttribute('aria-valuenow', '2');
   await expect(page.getByRole('button', { name: /^Less: / })).toBeDisabled();
   await expect(page.getByText('0 left', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Deal damage', exact: true }).click();
+  // Emptied, that share can't be sent as the number it held.
+  const share = page.getByRole('textbox'), deal = page.getByRole('button', { name: 'Deal damage', exact: true });
+  await share.fill('');
+  await expect(deal).toBeDisabled();
+  await share.fill('1');
+  await deal.click();
   await expect.poll(() => proof.commands).toEqual([{ answer: 'distribute', amounts: ['2', '1', '1'] }]);
 });
 

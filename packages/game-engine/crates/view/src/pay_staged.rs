@@ -526,6 +526,18 @@ impl<'a> Staging<'a> {
             .count()
     }
 
+    /// CR 107.14: the energy that the staged steps spend.
+    pub fn energy(&self) -> Quantity {
+        let mut spent = Quantity::zero();
+        let made = self.staged.iter().filter_map(|step| self.production(step));
+        for effect in made.flat_map(|made| &made.option.effects) {
+            if let ManaEffect::Energy { amount } = effect {
+                spent.add(amount);
+            }
+        }
+        spent
+    }
+
     pub fn by_hand(&self) -> bool {
         self.reserve.is_some()
     }
@@ -1056,7 +1068,9 @@ impl<'a> Staging<'a> {
             self.production(step).is_none_or(|made| {
                 made.gives_up_another()
                     || made.option.effects.contains(&ManaEffect::TapOther)
-                    || made.mana.is_empty() && made.option.effects.contains(&ManaEffect::Other)
+                    || made.mana.is_empty()
+                        && (made.option.effects.iter())
+                            .any(|e| matches!(e, ManaEffect::Energy { .. } | ManaEffect::Other))
             })
         };
         if self.staged.iter().any(chooses) || self.others() > 1 {

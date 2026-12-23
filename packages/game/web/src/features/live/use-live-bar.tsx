@@ -14,6 +14,10 @@ import { livePicture, liveThumb } from './live-media.tsx';
 import { sourceName, type LiveBeats, type Move, type TableRules } from './live-table-model.ts';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 
+const ORDINAL = new Intl.PluralRules('en', { type: 'ordinal' });
+const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'st', two: 'nd', few: 'rd' };
+/** 2 as "2nd". */
+const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
 const NO_TRAIL: readonly TrailStep[] = [];
 /** A stop's chip in fewer words, where its step's name is too long for the bar. */
 const SHORT_STOPS: Partial<Record<TurnStep, string>> = {
@@ -252,22 +256,28 @@ export function useLiveBar({
   } : null;
 
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
-  const turnWord = view.turn.extra ? 'extra turn' : 'turn';
-  const ownerLabel = view.setup ? 'Opening hands' : owner ? `${owner.name}'s ${turnWord}` : view.turn_owner === view.viewer ? `Your ${turnWord}` : `Seat ${view.turn_owner + 1}'s ${turnWord}`;
+  // The phases begun this turn end with the one that is on. A turn can have several combats (CR 500.8).
+  const { begun, to_come: later } = view.turn.schedule;
+  const combats = begun.filter((p) => p.phase === 'combat').length, inCombat = begun.at(-1)?.phase === 'combat';
+  // From the 2nd combat on, the bar says which one is on in place of the turn; its title says both.
+  const turnWord = view.turn.extra ? 'extra turn' : 'turn', nthCombat = inCombat && combats > 1 ? `${nth(combats)} combat` : null;
+  const [whose, own] = view.turn_owner === view.viewer ? ['', 'Your '] : [owner?.name ?? `Seat ${view.turn_owner + 1}`, "'s "];
+  const ownerLabel = view.setup ? { name: '', turn: 'Opening hands', title: 'Opening hands' }
+    : { name: whose, turn: own + (nthCombat ?? turnWord), title: whose + own + turnWord + (nthCombat ? `, ${nthCombat}` : '') };
   // Core lists the coming turns only when they don't just go around the table.
   const coming = (view.turn.coming ?? []).map((t) => ({ name: t.player === view.viewer ? 'You' : seatName(t.player), extra: t.extra }));
   const next = coming[0] ? { name: coming[0].name, title: `Coming turns: ${coming.map((t) => (t.extra ? `${t.name} (extra)` : t.name)).join(', ')}` } : null;
-  // A combat has first-strike damage only once core reaches it (CR 510.4);
-  // a turn can have several combats (CR 500.8), so this keys by combat.
-  const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
+  const toCome = new Set(later.map((p) => p.phase));
+  // The Combat step names the combat that is on, else the next to come, else the last.
+  const combatNumber = !inCombat && toCome.has('combat') ? combats + 1 : combats;
+  // A combat has first-strike damage only once core reaches it (CR 510.4), so this keys by combat.
   const combatKey = `${view.turn.number}:${combats}`;
-  const toCome = new Set(view.turn.schedule.to_come.map((p) => p.phase));
   const [firstStrike, setFirstStrike] = useState<string | null>(null);
   if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
 
   return {
     primary, holding, yieldPrimary, acting, notice, passed, ownerLabel, next,
-    combats, toCome, firstStrike: firstStrike === combatKey,
+    combatNumber, toCome, firstStrike: firstStrike === combatKey,
     stackMenuAdapter,
     stackMenuOpen: stackMenu !== null,
     stackMenuAnchor: stackMenu?.anchor ?? null,

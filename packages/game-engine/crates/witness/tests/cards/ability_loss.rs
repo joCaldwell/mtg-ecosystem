@@ -1,7 +1,6 @@
 //! Static ability loss, type replacement, land type grants, dependencies, and APNAP timestamps.
 //! CR 113.10, 205.1a-b, 205.3d, 205.4b, 302.6, 305.6-7, 604.3a, 613.1d/f, 613.4a-b, 613.6-8, 614.12, 700.5.
-use mtg_core::testkit::*;
-use mtg_witness::{exec, record, run_cases, setup};
+use mtg_witness::{record, run_cases};
 
 const KENRITHS_TRANSFORMATION: &str = record!("a492a323-df8a-40fd-bff0-50091baa7700");
 const MYSTIC_SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
@@ -21,6 +20,9 @@ const CRUMBLING_NECROPOLIS: &str = record!("7190debf-708b-4f41-9714-0d0a5bd5a74e
 const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 const DARU_WARCHIEF: &str = record!("3fce53fb-6914-4f43-b46b-18ca32ab21b2");
 const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
+const OPALESCENCE: &str = record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5");
+const DYNASTORIAN: &str = record!("09b7ea91-2620-4c45-af3c-60bbeab89966");
+const ANGELIC_DESTINY: &str = record!("8ba36878-0816-44c7-b543-8ebfc28c2ecd");
 const LIVING_LANDS: &str = record!("8f0179fe-6d7d-49cc-ab06-d3b402c6fc8d");
 const YAVIMAYA: &str = record!("8dd5f5af-d2d8-4356-8617-8381081b930c");
 
@@ -120,25 +122,26 @@ fn ability_loss_layers_dependencies_and_land_types() {
             "",
             "has_kw 2=double strike; has_kw 2=lifelink; pt 2=1/1",
         ),
+        (
+            "one player's simultaneous Humility goes before True Conviction, listed later",
+            &[HUMILITY, TRUE_CONVICTION],
+            "any; 0B Humility; 0B True Conviction; 0B Grizzly Bears; libs Forest*6",
+            "to PostcombatMain",
+            "has_kw 2=double strike; has_kw 2=lifelink; pt 2=1/1",
+        ),
+        (
+            "one player's simultaneous Opalescence, listed later, sets Humility's size",
+            &[HUMILITY, OPALESCENCE],
+            "0B Humility; 0B Opalescence; libs Forest*6",
+            "",
+            "pt 0=4/4; kind 1=Enchantment",
+        ),
+        (
+            "Auras returned together keep one order in every layer: the later Elk is no Angel and can't fly",
+            &[DYNASTORIAN, ANGELIC_DESTINY, KENRITHS_TRANSFORMATION],
+            "any; 0B Eiganjo Dynastorian; 0B Grizzly Bears; 0B Plains*4; 0G Angelic Destiny; 0G Kenrith's Transformation; libs Forest*6",
+            "atk 0->1,1->1; to PostcombatMain; cast T0; pay 2,3,4,5; to_choice; pick 1; pick 1; settle; recover",
+            "subtypes 1=Elk; kw 1=-; pt 1=7/7",
+        ),
     ]);
-
-    // Same-controller simultaneous Humility + True Conviction faults with 613.7m.
-    let mut g = setup(
-        &[HUMILITY, TRUE_CONVICTION, LIGHTFOOT_TECHNIQUE],
-        "any; 0B Humility; 0B True Conviction; 0B Grizzly Bears; 0H Lightfoot Technique; 0B Plains*2; libs Forest*6",
-    );
-    exec(&mut g, "cast 3; t 2; pay 4,5");
-    let mut result = Driver::settle(&mut g, u64::MAX);
-    for _ in 0..8 {
-        let Advance::AwaitingDecision(r) = &result else {
-            break;
-        };
-        let ans = default_answer(r);
-        g.reply(r, ans);
-        result = Driver::settle(&mut g, u64::MAX);
-    }
-    assert!(
-        matches!(&result, Advance::Fault(reason) if reason.contains("613.7m")),
-        "{result:?}"
-    );
 }

@@ -1,6 +1,7 @@
 //! CR 107.3a, 107.4e–f, 119.4, 601.2b/f–h, 602.2b: activated abilities announcing hybrid, Phyrexian, and X mana.
 use mtg_contracts::ColorHybridSymbol;
 use mtg_core::testkit::*;
+use mtg_sim::policy::{Policy, Strategy};
 use mtg_witness::{exec, outcome, record, run_cases, setup};
 
 const AZORIUS_LOCKET: &str = record!("ca13dda2-fbb0-4b6b-9126-3c8df04dee2b");
@@ -21,7 +22,6 @@ fn announce(g: &mut Game, outcomes: usize, picks: &[HybridPayment]) {
 }
 
 fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
-    use mtg_sim::policy::{Policy, Strategy};
     let prepared = g.prepared.clone();
     let mut strat = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     let (mut hyb, mut x) = (vec![], None);
@@ -208,4 +208,29 @@ fn computed_life_costs_lock_with_the_total() {
             "can_act 0=n",
         ),
     ]);
+}
+
+/// Nothing runs out when an ability costs nothing: Develop uses it once a turn.
+#[test]
+fn develop_uses_a_free_ability_once_a_turn() {
+    let mut g = setup(
+        &[record!(witness_only "45351d9d-453f-4245-84c0-053eb8aca345")],
+        "0B Varchild's Crusader",
+    );
+    let prepared = g.prepared.clone();
+    let mut bot = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    let used = [(); 2].map(|()| {
+        let (d, answer) = (
+            g.req(),
+            bot.choose_with_game(&g.observe_seat(0), &g).unwrap(),
+        );
+        let pass = Candidate::Action {
+            action: Action::Pass,
+        };
+        let used = answer != d.pick_one(&pass).unwrap();
+        g.reply(&d, answer);
+        exec(&mut g, "settle");
+        used
+    });
+    assert_eq!(used, [true, false]);
 }

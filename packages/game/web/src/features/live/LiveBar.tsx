@@ -7,7 +7,7 @@ import {
   COMBAT_STEPS, CONDITION_LABELS, STOP_STEPS, presetName, stepName, stopConditionOf, toggleStop, yieldLabel,
   type PriorityStops, type PriorityYield, type StopStep, type TurnStep,
 } from '../../decisions/priority-stops.ts';
-import type { Observation } from '@multiverse/game-server-sdk';
+import type { View } from '../../presentation/live-printings.ts';
 import { passParts } from '../../presentation/your-move.ts';
 import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
@@ -76,7 +76,7 @@ const TURN: readonly TurnStep[] = ['untap', 'upkeep', 'draw', 'precombat_main', 
 /** The phases of this turn still to come. An added phase can bring back one
  * that was over, such as a second beginning phase (CR 500.8). */
 export type PhasesToCome = ReadonlySet<Phase>;
-type Phase = Observation['view']['turn']['schedule']['to_come'][number]['phase'];
+type Phase = View['turn']['schedule']['to_come'][number]['phase'];
 const phaseOf = (s: StopStep): Phase => s === 'upkeep' || s === 'draw' ? 'beginning' : s === 'precombat_main' || s === 'postcombat_main' ? s
   : s === 'end' ? 'ending' : 'combat';
 const LABELS: Record<StopStep, string> = {
@@ -166,13 +166,15 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * turn and a click toggles it, and Combat ▾ holds combat's stops; the
  * primary command with what was passed; then the stack, Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combats, toCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
   back, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
-  /** Whose turn it is, as the bar says it, such as "Your turn". */
-  readonly owner: string;
+  /** Whose turn it is, as the bar says it, such as "Seat 3" and "'s extra turn"
+   * or "'s 2nd combat": a long name shortens, the words after it never do.
+   * `title` says it all, such as "Seat 3's extra turn, 2nd combat". */
+  readonly owner: { readonly name: string; readonly turn: string; readonly title: string };
   /** Who takes the next turn, when the turns don't just go around the table;
    * `title` lists every coming turn. */
   readonly next?: { readonly name: string; readonly title: string } | null | undefined;
@@ -184,8 +186,8 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** This combat has a first-strike damage step; without one, the step
    * shows struck through once passed. */
   readonly firstStrike: boolean;
-  /** Combat phases begun this turn; added ones follow the first (CR 500.8). */
-  readonly combats: number;
+  /** Which of the turn's combats the Combat step names; added ones follow the first (CR 500.8). */
+  readonly combatNumber: number;
   readonly toCome: PhasesToCome;
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
@@ -247,7 +249,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   const [editing, setEditing] = useState(false);
   const combatStops = useTableMenu();
   const combatMenu = { label: `Combat stops: ${own ? 'your turn' : "others' turns"}`, ...combatStops.trigger };
-  const combatLabel = combats > 1 ? `Combat ${combats}` : 'Combat';
+  const combatLabel = combatNumber > 1 ? `Combat ${combatNumber}` : 'Combat';
   const steps = buildTurnSteps(stops, own, { at, combat, combatLabel, combatMenu, firstStrike, toCome });
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
   const settings = useTableMenu();
@@ -370,8 +372,9 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
           </TableBarChip>}
           {chip}
         </span>
-        <TableBarLabel><span className={styles.turn} title={owner}>
-          <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span><small>{owner}</small>
+        <TableBarLabel><span className={styles.turn} title={owner.title}>
+          <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span>
+          <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
         </span></TableBarLabel>
       </>}
       center={<TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />}
