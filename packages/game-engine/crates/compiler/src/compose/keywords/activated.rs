@@ -477,3 +477,75 @@ pub(super) fn graveyard_copy(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         .with_instructions([kernel(copy, i.block)]);
     made(exile_this(i, program)?)
 }
+
+/// CR 702.167a-b: "[Cost], Exile this permanent, Exile [materials] from among
+/// permanents you control and/or cards in your graveyard: Return this card to
+/// the battlefield transformed under its owner's control. Activate only as a
+/// sorcery."
+pub(super) fn craft(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let (_, filter, count) = materials(i.keyword).ok_or_else(|| i.refuse("materials"))?;
+    let mut paid = i.cost()?;
+    paid.cost.0.extend([
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(ChosenObjectCost {
+                action: ChosenCostAction::EXILE_FROM_EITHER,
+                filter,
+                count: CostQuantity::fixed(count),
+                random: false,
+                minimum_power: None,
+                another: true,
+            }),
+        },
+        CostTerm::Object {
+            cost: ObjectCost::Source {
+                action: ChosenCostAction::EXILE_FROM_BATTLEFIELD,
+            },
+        },
+    ]);
+    let back = kir::Node::Do(kir::Verb::Move {
+        what: SetExpr::One {
+            object: kir::Ref::SourceSuccessor,
+        },
+        to: kir::Destination::Battlefield {
+            controller: PlayerExpr::OwnerOf {
+                object: kir::Ref::Source,
+            },
+            face: kir::EntryFace::Transformed,
+            tapped: false,
+            counters: vec![],
+            attacking: None,
+        },
+    });
+    let program = SpellProgram::instructions(SpellTiming::MainPhase)
+        .with_instructions([kernel(back, i.block)]);
+    made(activation(FunctioningZone::Battlefield, paid, program))
+}
+
+/// The one printed material of a craft ability, a fixed number of one card
+/// type or subtype: its words, what they mean and how many.
+pub(in crate::compose) fn materials(keyword: &ast::KeywordInstance) -> Option<(String, Pred, u32)> {
+    let [
+        ast::CraftMaterial {
+            count,
+            filter,
+            group_constraints: None,
+        },
+    ] = keyword.materials.as_deref()?
+    else {
+        return None;
+    };
+    let count = crate::operands::fixed_count(count).filter(|n| (1..=10).contains(n))?;
+    let [name] = (match present_fields(filter)[..] {
+        ["types"] => strings(&filter.types),
+        ["subtypes"] => strings(&filter.subtypes),
+        _ => return None,
+    }) else {
+        return None;
+    };
+    let words = match count {
+        1 => name.clone(),
+        _ => format!("{} {name}s", NUMBERS[count as usize - 2]),
+    };
+    let filter = crate::operands::lower_card_filter(filter).ok()?;
+    Some((words, filter, count))
+}

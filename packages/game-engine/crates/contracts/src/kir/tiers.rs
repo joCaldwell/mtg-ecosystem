@@ -434,7 +434,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    event: Option<&EventPattern>,
                    announced_x: bool,
                    single_cost_object: bool,
-                   exiles_graveyard_source: bool,
+                   exiles_source: bool,
                    chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool,
@@ -455,7 +455,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             announced_x,
             divided: p.division.is_some(),
             single_cost_object,
-            exiles_graveyard_source,
+            exiles_source,
             chosen_counter_removal,
             granted,
         };
@@ -490,8 +490,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.announces_x(),
                 activation_cost_object(a),
-                a.cost
-                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
+                a.cost.exiles_source(),
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
@@ -528,8 +527,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 None,
                 a.announces_x(),
                 activation_cost_object(a),
-                a.cost
-                    .has_source_object_cost(crate::ChosenCostAction::EXILE_FROM_GRAVEYARD),
+                a.cost.exiles_source(),
                 false,
                 true,
                 a.only_in_combat(),

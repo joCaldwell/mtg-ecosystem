@@ -50,6 +50,10 @@ const INFILTRATOR: &str = record!(witness_only "b2977807-5f46-424a-a6e9-14262f8a
 const VIRULENT: &str = record!(witness_only "767c896d-4ff6-4cd4-b3a4-80179e84e1cd");
 const FRENZY: &str = record!(witness_only "d512d4ae-5db3-4fe5-8017-6a942004712d");
 
+const VISAGE: &str = record!(witness_only "7cad43df-31c9-47b5-bc05-4a0f6544b396");
+const BLADE: &str = record!(witness_only "883a4180-9ede-4249-a4b8-3a29c998fb63");
+const BRICKS: &str = record!(witness_only "90e1bcef-53af-4c08-b713-bf10dfcbd577");
+
 const TOXIC: &str = "any; unstarted; 0B Pestilent Syphoner; 0H Necrogen Communion; 0H Aspirant's Ascent; 0H Tainted Strike; 0B Swamp*3; 0B Island; libs Forest*3";
 
 #[test]
@@ -322,6 +326,33 @@ fn upkeep_and_combat_keywords() {
             "any; unstarted; 0B Benthic Infiltrator; 0B Virulent Sliver; 0B Frenzy Sliver; libs Forest*9",
             "atk 0->1,1->1,2->1; blk -; to Main2",
             "life 1=35; poison 1=2; exile=1",
+        ),
+    ]);
+}
+
+#[test]
+fn craft() {
+    run_cases(&[
+        (
+            "CR 702.167a-b: one creature you control and one creature card in your graveyard",
+            &[VISAGE],
+            "any; 0B Visage of Dread; 0B Grizzly Bears; 0G Grizzly Bears; 1B Grizzly Bears; 0G Swamp; 0B Swamp*6; libs Forest*9",
+            "act 0.0; pay 5,6,7,8,9,10; pickc 1,2; restore; to_choice; opt n; settle",
+            "zone 0=B; zone 1=E; zone 2=E; zone 3=B; pt 0=5/4",
+        ),
+        (
+            "CR 111.7, 702.167a: a token is exiled for it as well, but never the permanent itself",
+            &[BRICKS],
+            "any; 0B Clay-Fired Bricks*2; 0G Clay-Fired Bricks; 0B Plains*14; libs Forest*9",
+            "act 0.0; pay 3,4,5,6,7,8,9; pickc 2; settle; chk tok 0=2; act 1.0; pay 10,11,12,13,14,15,16; pick 1; restore; settle",
+            "zone 0=B; zone 1=B; zone 2=E; tok 0=3",
+        ),
+        (
+            "CR 110.2a: it returns under its owner's control",
+            &[BLADE, OFFERING],
+            "any; 0B Tithing Blade; 0H Harmless Offering; 0B Mountain*3; 1B Grizzly Bears; 1B Swamp*5; libs Forest*9",
+            "play 1 t=p1,0 pay=2,3,4 prio; settle; to_main 1; act 0.0; pay 6,7,8,9,10; pickc 5; settle; chk zone 0=B; to_turn 0; to Draw",
+            "life 0=41; life 1=39",
         ),
     ]);
 }

@@ -308,7 +308,7 @@ fn control_env<'a>(
         // Definition admission decides it, as for X.
         divided: true,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
         granted: false,
     }

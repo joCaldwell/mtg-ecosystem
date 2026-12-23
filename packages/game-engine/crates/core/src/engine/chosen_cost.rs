@@ -586,6 +586,12 @@ fn cost_candidate(
             from: CostCardZone::Graveyard,
         } => object.zone == (Zone::Graveyard { owner: player }),
         Exile {
+            from: CostCardZone::BattlefieldOrGraveyard,
+        } => {
+            object.zone == (Zone::Graveyard { owner: player })
+                || object.present_on_battlefield() && object.controller == player
+        }
+        Exile {
             from: CostCardZone::Hand,
         } => object.zone == (Zone::Hand { owner: player }),
         // CR 601.2h: a permanent reserved to tap for convoke or improvise
@@ -600,7 +606,7 @@ fn cost_candidate(
     // state-based actions make it cease to exist outside the battlefield.
     matches_zone
         && (!receipt
-            || cost.action.takes_permanents()
+            || object.zone == Zone::Battlefield
             || !txn.state.rules.tokens.contains_key(&object.id.card))
         && {
             let facts = txn.object_facts(object);

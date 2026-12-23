@@ -18,6 +18,7 @@
 //! | affinity for a basic land type (CR 702.41a, 205.3i) | "affinity for [type]s" | "Affinity for Islands" |
 //! | affinity for a supported compound quality (CR 702.41a) | "Affinity for [quality]" | "Affinity for tokens" |
 //! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
+//! | craft with a number of one type or subtype (CR 702.167a) | "craft with [materials] [cost]" | "Craft with two creatures {5}{B}" |
 //! | suspend for a number and a mana cost (CR 702.62a) | "Suspend N—[cost]" | "Suspend 2—{G}" |
 //! | impending and awaken for a number and a mana cost (CR 702.113a, 702.176a) | "[name] N—[cost]" | "Impending 4—{2}{W}{W}" |
 //! | reinforce for a number and a mana cost (CR 702.77a) | "Reinforce N—[cost]" | "Reinforce 3—{3}{G}" |
@@ -125,6 +126,12 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     // CR 702.5a: the lowered restriction's one rendering.
     if keyword.keyword == "enchant" && keyword.enchant_player.is_none() {
         return super::keywords::enchant_form(keyword);
+    }
+    // CR 702.167a: "craft with [materials] [cost]".
+    if keyword.keyword == "craft" && keywords::parameters(keyword) == ["cost", "materials"] {
+        let (materials, ..) = keywords::materials(keyword)?;
+        let cost = mana_cost(keyword.cost.as_deref()?)?;
+        return Some(format!("craft with {materials} {cost}"));
     }
     let ast::KeywordInstance {
         keyword: name,

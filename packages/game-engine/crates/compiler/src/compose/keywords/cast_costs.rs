@@ -272,6 +272,11 @@ pub(in crate::compose) fn permanent_cost(
     })
 }
 
+/// The printed numbers from two.
+pub(super) const NUMBERS: [&str; 9] = [
+    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+];
+
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
 /// graveyard.", printed exactly; other escape costs reject.
 pub(in crate::compose) fn escape(
@@ -294,9 +299,6 @@ pub(in crate::compose) fn escape(
     else {
         return Err(reject());
     };
-    let words = [
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-    ];
     let (filter, count) = costs::chosen_objects(what)
         .filter(|(_, n)| (2..=10).contains(n))
         .ok_or_else(reject)?;
@@ -310,7 +312,7 @@ pub(in crate::compose) fn escape(
             != format!(
                 "Escape\u{2014}{}, Exile {} other cards from your graveyard.",
                 printed_mana(symbols),
-                words[count as usize - 2]
+                NUMBERS[count as usize - 2]
             )
     {
         return Err(reject());

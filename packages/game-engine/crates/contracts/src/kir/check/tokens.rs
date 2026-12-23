@@ -348,7 +348,7 @@ impl Walk<'_, '_> {
             Ref::Source
                 if self.env.context == Context::Activated
                     && self.env.source_zone == FunctioningZone::Graveyard
-                    && self.env.exiles_graveyard_source =>
+                    && self.env.exiles_source =>
             {
                 copy_original(OriginalDomain::Reference)
             }

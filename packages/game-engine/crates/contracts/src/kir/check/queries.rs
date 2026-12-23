@@ -212,7 +212,7 @@ pub(super) fn scan_env() -> Env<'static> {
         announced_x: false,
         divided: false,
         single_cost_object: false,
-        exiles_graveyard_source: false,
+        exiles_source: false,
         chosen_counter_removal: false,
     }
 }

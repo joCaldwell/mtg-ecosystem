@@ -354,7 +354,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
                 a.announces_x(),
                 a.modal.is_some(),
                 super::super::activation_cost_object(a),
-                false,
+                a.cost.exiles_source(),
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
                 kir::statics::entry_choice(d, false),

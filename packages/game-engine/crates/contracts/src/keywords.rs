@@ -192,6 +192,7 @@ keywords! {
     /// Boast, exhaust and power-up label one activated ability.
     Boast "boast" card();
     Bushido "bushido" made();
+    Craft "craft" made();
     Crew "crew" made();
     /// CR 702.29f: typecycling abilities are cycling abilities.
     Cycling "cycling" made();

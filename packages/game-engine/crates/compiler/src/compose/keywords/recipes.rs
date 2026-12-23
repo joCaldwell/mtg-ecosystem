@@ -254,6 +254,7 @@ fn row(name: K) -> Option<Row> {
         K::Transmute => any(COST, transmute),
         K::Typecycling => any(&[&["cost", "filter"]], typecycling),
 
+        K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
         K::Equip => permanent(
             &[&["cost"], &["cost", "filter"], &["cost", "restriction"]],

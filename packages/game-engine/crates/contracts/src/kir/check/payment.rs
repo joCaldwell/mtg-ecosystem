@@ -50,7 +50,10 @@ impl Walk<'_, '_> {
             || cost.random
             || !cost_characteristic_predicate(filter, permanents)
             || *another && !permanents
-            || *action == ChosenCostAction::EXILE_FROM_BATTLEFIELD
+            || matches!(
+                *action,
+                ChosenCostAction::EXILE_FROM_BATTLEFIELD | ChosenCostAction::EXILE_FROM_EITHER
+            )
         {
             return unaudited("unsupported resolution object payment");
         }

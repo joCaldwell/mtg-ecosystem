@@ -43,18 +43,18 @@ mod triggered_death;
 mod triggered_entry;
 mod ward_grants;
 
-pub(super) use activated::equip_quality;
 use activated::{
-    counter_activation, crew, cycling, encore, equip, graveyard_copy, ninjutsu, reinforce,
+    counter_activation, craft, crew, cycling, encore, equip, graveyard_copy, ninjutsu, reinforce,
     scavenge, transmute, typecycling, unearth,
 };
+pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
+use cast_costs::{NUMBERS, casualty, suspended};
 pub(super) use cast_costs::{
     alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
     harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, numbered_alternative,
     optional_cost, permanent_cost, plot, suspend,
 };
-use cast_costs::{casualty, suspended};
 pub(crate) use cast_costs::{given_option, printed_mana};
 use catalog::amount;
 pub(crate) use catalog::parameters;

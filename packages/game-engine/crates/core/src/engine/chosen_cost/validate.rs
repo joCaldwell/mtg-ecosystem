@@ -167,6 +167,7 @@ fn valid_copied_payment(
 fn paid_by(cost: &ChosenObjectCost, object: &PaidObject) -> PlayerId {
     match cost.action {
         Sacrifice | Tap | ReturnToHand => object.before.controller,
+        _ if object.before.zone == Zone::Battlefield => object.before.controller,
         Discard | Exile { .. } | Reveal => object.before.owner,
     }
 }
@@ -310,6 +311,12 @@ fn validate_paid_object(
                 Exile {
                     from: CostCardZone::Graveyard,
                 } => (Zone::Graveyard { owner: player }, Zone::Exile),
+                Exile {
+                    from: CostCardZone::BattlefieldOrGraveyard,
+                } if paid.before.zone == Zone::Battlefield => (Zone::Battlefield, Zone::Exile),
+                Exile {
+                    from: CostCardZone::BattlefieldOrGraveyard,
+                } => (Zone::Graveyard { owner: player }, Zone::Exile),
                 // CR 400.3: a permanent you control goes to its owner's hand.
                 _ => (
                     Zone::Battlefield,
@@ -318,7 +325,7 @@ fn validate_paid_object(
                     },
                 ),
             };
-            (if matches!(action, ReturnToHand | Sacrifice) {
+            (if from == Zone::Battlefield {
                 paid.before.controller == player
             } else {
                 paid.before.owner == player
@@ -340,7 +347,7 @@ fn validate_paid_object(
                     None => {
                         !txn.is_live(player)
                             || !movement.components.is_empty()
-                            || matches!(action, Sacrifice | ReturnToHand) && txn.is_rowless(id)
+                            || from == Zone::Battlefield && txn.is_rowless(id)
                     }
                 }
         }

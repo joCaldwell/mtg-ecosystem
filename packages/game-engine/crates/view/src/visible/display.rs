@@ -159,6 +159,7 @@ impl From<mtg_contracts::PickFate> for VisiblePickFate {
 #[serde(rename_all = "snake_case")]
 pub enum CostZone {
     Battlefield,
+    BattlefieldOrGraveyard,
     Graveyard,
     Hand,
 }
@@ -167,6 +168,7 @@ impl From<mtg_contracts::CostCardZone> for CostZone {
     fn from(zone: mtg_contracts::CostCardZone) -> Self {
         match zone {
             mtg_contracts::CostCardZone::Battlefield => Self::Battlefield,
+            mtg_contracts::CostCardZone::BattlefieldOrGraveyard => Self::BattlefieldOrGraveyard,
             mtg_contracts::CostCardZone::Graveyard => Self::Graveyard,
             mtg_contracts::CostCardZone::Hand => Self::Hand,
         }

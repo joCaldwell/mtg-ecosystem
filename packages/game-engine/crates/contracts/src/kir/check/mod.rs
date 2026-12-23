@@ -92,8 +92,8 @@ pub struct Env<'a> {
     /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
     /// object, which `Ref::CostResult` reads.
     pub single_cost_object: bool,
-    /// CR 113.7a, 608.2h: this activation exiles its own graveyard card as a cost.
-    pub exiles_graveyard_source: bool,
+    /// CR 113.7a, 608.2h: this activation exiles its own source as a cost.
+    pub exiles_source: bool,
     /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
     /// counter removal that records the amount paid.
     pub chosen_counter_removal: bool,
@@ -116,7 +116,8 @@ pub struct Env<'a> {
     /// may read it.
     pub linked_type: bool,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
-    /// may read [`Ref::SourceSuccessor`].
+    /// may read [`Ref::SourceSuccessor`]. So may an activated ability whose
+    /// cost exiled its permanent (CR 400.7j).
     pub aura: bool,
 }
 

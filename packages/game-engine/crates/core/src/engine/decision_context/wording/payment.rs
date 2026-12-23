@@ -322,6 +322,9 @@ fn chosen<C: PartialEq>(
             Exile {
                 from: CostZone::Graveyard,
             } => " from graveyard",
+            Exile {
+                from: CostZone::BattlefieldOrGraveyard,
+            } => " you control or from your graveyard",
             _ => "",
         });
         return (prompt, verb, None);
@@ -337,7 +340,7 @@ fn chosen<C: PartialEq>(
             from: CostZone::Graveyard,
         } => ("Exile from graveyard", "Exile"),
         Exile {
-            from: CostZone::Battlefield,
+            from: CostZone::Battlefield | CostZone::BattlefieldOrGraveyard,
         } => ("Exile a permanent", "Exile"),
         Reveal => ("Reveal a card", "Reveal"),
         ReturnToHand => ("Return a permanent to hand", "Return"),
@@ -769,6 +772,9 @@ pub(super) fn cost_term_words<A>(term: &CostTerm<mtg_contracts::ManaCost, A>) ->
             let mut name = object_cost_name(cost);
             match cost.action {
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => name.push_str(" from your graveyard"),
+                ChosenCostAction::EXILE_FROM_EITHER => {
+                    name.push_str(" you control or from your graveyard");
+                }
                 ChosenCostAction::Exile {
                     from: CostCardZone::Hand,
                 } => name.push_str(" from your hand"),
