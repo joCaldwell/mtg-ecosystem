@@ -86,7 +86,8 @@ impl Noun {
 
 pub(super) fn article(item: &str) -> &'static str {
     let item = item.to_ascii_lowercase();
-    if !item.starts_with("unicorn") && item.starts_with(['a', 'e', 'i', 'o', 'u']) {
+    let vowel = item.starts_with(['a', 'e', 'i', 'o', 'u', '8']) || item.starts_with("11/");
+    if vowel && !item.starts_with("unicorn") {
         "an"
     } else {
         "a"

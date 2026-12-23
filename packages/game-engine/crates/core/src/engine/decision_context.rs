@@ -8,8 +8,8 @@ use mtg_contracts::{
 mod wording;
 #[cfg(feature = "testkit")]
 pub use wording::PickRoute;
-pub(in crate::engine) use wording::answer_words;
 pub use wording::refusal_reason;
+pub(in crate::engine) use wording::{answer_words, option_words};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
