@@ -9,7 +9,7 @@ use super::{
 use crate::engine::step_effects;
 use crate::query::production::{
     BoardReads, Holder, damage_moves_counters, given_to_spells, mana_reads_pt, may_change_itself,
-    offer_reads_pt, on_cast, spent_mana_matters, static_interference, tap_stable,
+    offer_reads_pt, on_cast, spent_mana_matters, static_interference, tap_stable, taps_keep,
     triggers_on_mana_tap,
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
@@ -199,7 +199,11 @@ fn advice(
         taps: &taps,
         picked,
     };
-    if !taps.is_empty() && !payment.taps_left(&mut work)? {
+    // CR 601.2h: once mana is spent, no source is left to choose.
+    if !taps.is_empty()
+        && matches!(step, PayStep::Produce { .. })
+        && !payment.taps_left(&mut work)?
+    {
         return None;
     }
     work.charge(1 + cost.colored.len() + pool.0.len())?;
@@ -398,7 +402,7 @@ fn count_made(
         }
     }
     if !counted.is_empty() {
-        let unsteady = unsteady_sources(&taps_for_mana, &offers, false, work)?;
+        let unsteady = unsteady_sources(&taps_for_mana, &offers, false, false, work)?;
         for (_, object, offer) in &offers {
             counted.retain(|(candidate, option, _), _| {
                 *candidate != offer.candidate || !unsteady.contains(&(&object.handle.0, *option))
@@ -477,9 +481,28 @@ impl Payment<'_> {
     }
 
     fn fits(&self, cost: &ChosenObjectCost, object: &VisibleObject) -> Tri {
-        let object = query::in_view(self.view, object);
         let you = self.view.viewer;
-        query::matches_zone_pred(&object, you, &ZoneExpr::Battlefield, &cost.filter)
+        let fits = |filter: &Pred| {
+            let object = query::in_view(self.view, object);
+            query::matches_zone_pred(&object, you, &ZoneExpr::Battlefield, filter)
+        };
+        if !cost.filter.0.iter().any(Atom::shares_source_color) {
+            return fits(&cost.filter);
+        }
+        // CR 702.78a: "that shares a color with it", of the spell being cast.
+        let mut rest = cost.filter.clone();
+        rest.0.retain(|atom| !atom.shares_source_color());
+        let spell = self.view.stack.last().and_then(|top| top.spell.as_ref());
+        let colors = |object: &VisibleObject| Some(object.characteristics.as_ref()?.colors.clone());
+        let shares = spell
+            .and_then(|spell| colors(self.objects.get(&spell.0)?.1))
+            .zip(colors(object))
+            .map(|(spell, own)| spell.iter().any(|color| own.contains(color)));
+        match (fits(&rest), shares) {
+            (Tri::No, _) | (_, Some(false)) => Tri::No,
+            (Tri::Yes, Some(true)) => Tri::Yes,
+            _ => Tri::Unknown,
+        }
     }
 }
 
@@ -519,7 +542,13 @@ pub fn starves_taps(
     }
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
     // Beyond this screen, only a permanent's own static may change what it is.
-    unsteady_sources(&taps_for_mana, &offers, counters, work)?;
+    unsteady_sources(
+        &taps_for_mana,
+        &offers,
+        counters,
+        limit == Limit::Sized,
+        work,
+    )?;
     let (mut gone, mut may_fit) = (BTreeSet::new(), BTreeSet::new());
     for (object, option) in picked {
         if sacrifices_itself(option) || option.taps {
@@ -559,6 +588,15 @@ fn changes_itself(catalog: &Catalog, object: &VisibleObject) -> bool {
             let mut statics = rows.possible().flat_map(|rows| rows.statics);
             statics.any(|row| may_change_itself(&row.effect))
         })
+}
+
+/// The objects a spell or ability being put on the stack targets.
+fn own_targets(entry: &VisibleStackEntry) -> impl Iterator<Item = &ObjectHandle> {
+    let entities = (entry.entity_targets.iter()).filter_map(|target| match target {
+        mtg_view::VisibleEntityTarget::Object { object } => Some(object),
+        mtg_view::VisibleEntityTarget::Player { .. } => None,
+    });
+    (entry.targets.iter().chain(entities)).filter_map(|target| target.current.as_ref())
 }
 
 /// What one pass counts that the first doesn't.
@@ -770,7 +808,7 @@ fn plan(
         }
         proved.retain(|source| !source.sacrifices);
     }
-    if limit == Limit::Plain {
+    if limit >= Limit::Plain {
         proved.retain(|source| !source.sacrifices && !source.harm && Some(source.handle) != own);
     }
     // CR 118.3, 107.14: another cost still due may need the same energy.
@@ -791,7 +829,13 @@ fn plan(
     }
     // Production that taps can change is no steadier once counters move.
     let counters_move = counters || counters_removed || proved.iter().any(|source| source.steps);
-    let unsteady = unsteady_sources(&taps_for_mana, &offers, counters_move, work)?;
+    let unsteady = unsteady_sources(
+        &taps_for_mana,
+        &offers,
+        counters_move,
+        limit == Limit::Sized,
+        work,
+    )?;
     if (offered.picked.iter()).any(|(source, option)| unsteady.contains(&(&source.0, *option))) {
         return None;
     }
@@ -836,6 +880,17 @@ fn plan(
         chosen: vec![],
         careful: false,
         by_class: false,
+        targets: (view.stack.last().into_iter())
+            .filter(|top| !top.cast_complete)
+            .flat_map(own_targets)
+            .filter_map(|target| Some(objects.get(&target.0)?.0))
+            .collect(),
+        colorless_first: !cost.colored.contains(&Color::C)
+            && !view.objects.iter().any(|object| {
+                object.zone == (Zone::Hand { owner: view.viewer })
+                    && (object.characteristics.as_ref())
+                        .is_some_and(|card| card.mana_cost.colored.contains(&Color::C))
+            }),
     };
     let start = planner.save();
     let first = match attempt(&mut planner, payment, &offered, work)? {
@@ -1346,6 +1401,9 @@ enum Limit {
     /// counters from one: `cost_limit` then refuses every other term that
     /// could need them.
     Plain,
+    /// As `Plain`, and what is owed is chosen by its power or toughness,
+    /// which nothing that reads what is tapped may change.
+    Sized,
     /// No plan: the seat pays by hand.
     Refuse,
 }
@@ -1359,12 +1417,16 @@ fn cost_limit<'t, A: 't>(
     taps: &mut Vec<ChosenObjectCost>,
     work: &mut Work,
 ) -> Option<Limit> {
-    let chosen = |filter| {
-        if tap_stable(filter, counters) {
-            Limit::Plain
-        } else {
-            Limit::Refuse
+    let chosen = |filter| match taps_keep(filter) {
+        _ if tap_stable(filter, counters) => Limit::Plain,
+        Some(reads_pt) if !counters => {
+            if reads_pt {
+                Limit::Sized
+            } else {
+                Limit::Plain
+            }
         }
+        _ => Limit::Refuse,
     };
     let mut limit = Limit::Free;
     let (before, mut taps_source) = (taps.len(), false);
@@ -2358,12 +2420,14 @@ fn emblem_rows<'a>(
 
 /// The offered options whose mana may change before the payment ends because
 /// power may, those that read it, or because haste may, all of a source that
-/// needs it. `None` when any other source's may.
+/// needs it. `None` when any other source's may, or a power may that a cost
+/// still due (`owes_size`) reads.
 /// CR 605.3b, 608.2h, 611.3a: each mana ability reads the board as it resolves.
 fn unsteady_sources<'a>(
     taps_for_mana: &ManaTaps<'a>,
     offers: &[Offer<'a>],
     counters: bool,
+    owes_size: bool,
     work: &mut Work,
 ) -> Option<Options<'a>> {
     let ManaTaps { catalog, view, .. } = *taps_for_mana;
@@ -2397,7 +2461,7 @@ fn unsteady_sources<'a>(
             }
             haste_moves = true;
         }
-        if !readers.is_empty() && !power_moves {
+        if (owes_size || !readers.is_empty()) && !power_moves {
             let board = BoardReads {
                 reads_pt: true,
                 ..steady
@@ -2451,6 +2515,8 @@ fn unsteady_sources<'a>(
     }
     if !power_moves {
         readers.clear();
+    } else if owes_size {
+        return None;
     }
     if haste_moves {
         let hasty = offers.iter().filter(|(_, object, _)| hasty(object));

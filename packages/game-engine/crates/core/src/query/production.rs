@@ -328,12 +328,46 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
     }
 }
 
+/// Whether a filter's tests keep their answers while sources only tap and
+/// stay: no permanent leaves, no counter moves. `Some(true)` when one reads
+/// power or toughness, which a static that reads what is tapped can still
+/// change; `None` when an answer may change, or when unsure.
+pub(crate) fn taps_keep(filter: &Pred) -> Option<bool> {
+    let mut reads_pt = false;
+    for atom in &filter.0 {
+        match atom {
+            Atom::Power { value, .. } | Atom::Toughness { value, .. }
+                if value.as_fixed().is_some() =>
+            {
+                reads_pt = true;
+            }
+            Atom::ManaValue { value, .. } if value.as_fixed().is_some() => {}
+            // CR 506.4, 509.1h: a tap ends neither an attack nor a block.
+            Atom::Attacking { .. } | Atom::Blocking | Atom::Unblocked | Atom::Equipped => {}
+            // The colors of the spell being cast.
+            atom if atom.shares_source_color() => {}
+            Atom::AnyOf { alternatives } => {
+                for filter in alternatives {
+                    reads_pt |= taps_keep(filter)?;
+                }
+            }
+            atom if atom_stable(atom, false) => {}
+            _ => return None,
+        }
+    }
+    Some(reads_pt)
+}
+
 /// CR 601.2g–h, 611.3a: these tests keep their answers as sources tap.
 /// A changing type, control or colour effect is itself screened above.
 /// An atom is unstable when a mana activation these callers take, or its
 /// cost, can change its answer; when unsure, unstable.
 pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
-    filter.0.iter().all(|atom| match atom {
+    (filter.0.iter()).all(|atom| atom_stable(atom, counters_move))
+}
+
+fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
+    match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
@@ -397,7 +431,7 @@ pub(crate) fn tap_stable(filter: &Pred, counters_move: bool) -> bool {
         | Atom::Is { .. }
         | Atom::IsNot { .. }
         | Atom::AttachedTo { .. } => false,
-    })
+    }
 }
 
 /// CR 500.1, 601.2g-h, 602.2b: a payment never changes whose turn it is or

@@ -345,6 +345,25 @@ fn payment_advice_pays_what_it_names() {
             "",
         ),
         (
+            // CR 601.2h, 702.153a: the owed creature is chosen by its power,
+            // which no tap changes; one that also makes mana is still there.
+            &[record!("1167fe30-32b8-4381-8067-a05cd345977b")][..],
+            "any; 0H A Little Chat; 0B Island*2; 0B Llanowar Elves; 0B Grizzly Bears",
+            "cast 0; add_cost casualty",
+            "pickc 3",
+        ),
+        (
+            // CR 702.78a: two creatures that share a color with the spell.
+            &[
+                record!("d6b67c7e-3b24-4f60-8e3a-c6ca45229d7f"),
+                record!("05eccdee-84f8-42d5-b79c-36d081656915"),
+                record!("50608184-90d3-43d2-a221-deb186c78323"),
+            ][..],
+            "any; 0H Flame Jab; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain",
+            "cast 0; add_cost 0; t p1",
+            "pickc 2,3",
+        ),
+        (
             // CR 601.2h: a card that asks which mana was spent is paid for too.
             &[record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407")][..],
             "any; 0H Henge Walker; 0B Island*2; 0B Swamp",
@@ -925,6 +944,11 @@ fn payment_advice_pays_what_it_names() {
         record!("00ef1c55-dea1-4564-bd57-66de86cba4df"),
         record!(witness_only "0cd28580-d718-4d0b-96e3-a836c2911c27"),
     ];
+    let stone = [
+        record!("d4c13349-2faa-46ec-bd8e-80a4e59ef407"),
+        record!("c97361b5-af16-4a7b-af85-a429dbaf4ad2"),
+        asked[3],
+    ];
     for (cards, board, steps, tapped) in [
         // Any color pays the generic mana that the Mountain leaves.
         (
@@ -974,6 +998,26 @@ fn payment_advice_pays_what_it_names() {
             "0H Gift of Paradise; 0H Mana Flare; 0B Forest; 0B Mountain; 0B Swamp",
             gift,
             Some((&[2, 3], false)),
+        ),
+        // The land that awaken makes a creature is tapped last.
+        (
+            &[record!("7b4aa101-3c8a-44b3-9d87-91a4fe4fbae4")],
+            "0H Ruinous Path; 0B Swamp*8; 1B Grizzly Bears",
+            "cast 0; add_cost awaken; t 9,1; req",
+            Some((&[2, 3, 4, 5, 6, 7, 8], false)),
+        ),
+        // Generic mana takes {C} first, unless the hand asks for {C}.
+        (
+            &stone[..],
+            "0H Henge Walker; 0B Island*3; 0B Mind Stone",
+            "cast 0; req",
+            Some((&[1, 2, 4], false)),
+        ),
+        (
+            &stone[..],
+            "0H Henge Walker; 0H Matter Reshaper; 0B Island*3; 0B Mind Stone",
+            "cast 0; req",
+            Some((&[2, 3, 4], false)),
         ),
         // Mana Flare gives {G} or {U} for the Chamber's {G}{U}.
         (

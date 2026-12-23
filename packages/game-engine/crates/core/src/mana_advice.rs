@@ -195,6 +195,12 @@ struct Planner<'a> {
     /// Whether noncreatures come first, then creatures with mana of their
     /// own, before what each source pays is compared.
     by_class: bool,
+    /// The view index of each object that what is being paid for targets:
+    /// tapped after its equals.
+    targets: BTreeSet<usize>,
+    /// Whether what makes only {C} pays generic mana before what makes a
+    /// color: nothing else the seat holds asks for {C}.
+    colorless_first: bool,
 }
 pub fn repeated_amount(
     operand: &Amount,
@@ -795,6 +801,7 @@ impl Planner<'_> {
                         !ready(index, source),
                         (
                             source.harm,
+                            self.targets.contains(&source.object_index),
                             source.last,
                             (source.creature.filter(|_| self.by_class))
                                 .map(|creature| creature == CreaturePayer::Other),
@@ -804,7 +811,14 @@ impl Planner<'_> {
                             deficit.is_none().then(|| pays.clone()),
                         ),
                         source.tap_other.is_some(),
-                        source.flex,
+                        // A creature is worth more than a land's color.
+                        (
+                            !(self.colorless_first
+                                && deficit.is_none()
+                                && source.creature.is_none()
+                                && source.colors == [Color::C]),
+                            source.flex,
+                        ),
                         (source.land != self.careful, pays),
                         *index,
                     )
@@ -2356,6 +2370,8 @@ fn plan_quote(
         chosen: vec![],
         careful: false,
         by_class: false,
+        targets: BTreeSet::new(),
+        colorless_first: false,
     };
     planner
         .plan_cost(cost, &mut Work::default())?
