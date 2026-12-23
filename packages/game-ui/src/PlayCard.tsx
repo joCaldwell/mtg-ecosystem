@@ -352,10 +352,11 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     play.hover(null, null);
     if (cardRef.current) play.openCounters(card.id, cardRef.current);
   }
-  // A card under a card just dropped shows nothing until the pointer moves on.
+  // A card under a card just dropped, or under a still pointer while the
+  // keyboard is on another, shows nothing until the pointer moves on.
   const missed = useRef(false);
   function enter(element: HTMLElement) {
-    missed.current = dragQuiet(element);
+    missed.current = dragQuiet(element) || play.yields(element);
     if (missed.current) return;
     // One card looks active at a time: pointing at a card takes focus off
     // another card or its controls, onto the table.
@@ -503,7 +504,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       onClick={click} onDoubleClick={doubleClick} onKeyDown={keyDown}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') enter(e.currentTarget); }}
-      onPointerLeave={() => { missed.current = false; play.hover(null, null); }}
+      onPointerLeave={(e) => { missed.current = false; if (!play.yields(e.currentTarget)) play.hover(null, null); }}
       onFocus={(e) => play.hover(card, e.currentTarget)}
       onBlur={(e) => { if (!e.currentTarget.matches(':hover')) play.hover(null, null); }}
       onPointerDown={(e) => {

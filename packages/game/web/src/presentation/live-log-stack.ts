@@ -2,7 +2,7 @@ import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { ended, eventAt, ZONE_WORDS, type Lines, type ZoneName } from './live-log-drafts.ts';
 import { seatWords, type LogPart, type VisibleObject } from './log-lines.ts';
 import { anonymousTrigger, namedApart, sourceOracle, type View } from './live-printings.ts';
-import { oncePerMove } from './live-stack.ts';
+import { lastSize, oncePerMove } from './live-stack.ts';
 
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
 export type Pushed = Extract<VisibleTableEvent, { kind: 'pushed' }>;
@@ -50,7 +50,7 @@ const reads = (entry: StackIdentity, view: View, find?: (handle: string) => Visi
   // The card its own source became as it died has another handle (CR 400.7), and is not the card it was a copy of.
   const itself = read.role === 'zone_change_successor' && oracle === (find?.(source?.announced ?? '')?.oracle_id || entry.triggered?.oracle_id);
   const object = was ? was.oracle_id ? { oracle_id: was.oracle_id } : was.name : seen && { object: seen };
-  return object && !itself ? [`\u00a0· ${read.label}: `, object] : [];
+  return object && !itself ? [`\u00a0· ${read.label}: `, object, ...read.was && lastSize(read.was) ? [lastSize(read.was)] : []] : [];
 });
 
 function abilityLine(lines: Lines, view: View, entry: StackIdentity, name: LogPart | undefined, find: (handle: string) => VisibleObject | undefined, turn?: number): void {

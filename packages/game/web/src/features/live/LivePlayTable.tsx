@@ -12,7 +12,7 @@ import { fromTop } from '../../presentation/library-words.ts';
 import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { seatTones, sourceOracle, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { stackAliases } from '../../presentation/live-stack.ts';
+import { askedBy, stackAliases } from '../../presentation/live-stack.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import type { CheckDraft } from '../../session/controller.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
@@ -200,7 +200,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   // Join the host's original-target wording to the displayed seat, just
   // as for player candidates. The deciding seat already has a local label.
   const explanation = useMemo(() => {
-    const context = modeSlotNames(draft?.explanation ?? null, asked, modeLabels);
+    const said = modeSlotNames(draft?.explanation ?? null, asked, modeLabels);
+    const context = said && { ...said, name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
     if (!context?.slots?.some(({ original }) => original?.player != null && !original.name)) return context;
     let prompt = context.prompt;
     const slots = context.slots.map((slot) => {
@@ -212,7 +213,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       return { ...slot, name: `${slot.name} ${seat}` };
     });
     return { ...context, prompt, slots };
-  }, [draft?.explanation, asked, modeLabels, chipNames]);
+  }, [draft?.explanation, asked, modeLabels, chipNames, view.stack, model.stack]);
 
   // Library arrangements (scry, surveil, ordering) are answered in the
   // library panel or on the stage, never by table clicks.

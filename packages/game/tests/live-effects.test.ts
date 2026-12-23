@@ -58,7 +58,8 @@ test('liveEffects and playerRules group matching player rules from one source in
     base({ handle: 'r1', kind: 'player_rule', origin, duration, players: [0], text: 'Can’t lose life', affects: 'You', cards: [], mark: { icon: 'shield', tone: 'good' }, player_rule: { does: 'can’t lose life', solo_capital: true } }),
     base({ handle: 'r2', kind: 'player_rule', origin, duration, players: [0], text: 'You have hexproof', cards: [], mark: { icon: 'shield', tone: 'good' }, player_rule: { does: 'have hexproof' } }),
   ];
-  const rows = liveEffects(rules, names);
+  // A change whose one creature died is over; the host still sends it.
+  const rows = liveEffects([...rules, base({ handle: 'r3', cards: [], affects: null })], names);
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0]!.text, rows[0]!.affects, rows[0]!.seats], ['You can’t lose life and have hexproof', null, ['seat:0']]);
   assert.deepEqual(playerRules(rules, names), [{ players: [0], every: false, does: 'can’t lose life and have hexproof', lasts: 'until your next turn' }]);
