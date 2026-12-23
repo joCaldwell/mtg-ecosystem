@@ -267,7 +267,6 @@ impl RulesState {
 pub(in crate::engine) struct StaticSummary {
     pub land_type_setters: bool,
     pub ability_removers: bool,
-    pub remove_keywords: bool,
     pub layer_type: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
@@ -283,6 +282,7 @@ pub(in crate::engine) struct StaticSummary {
     pub player_keywords: bool,
     pub spell_ability: bool,
     pub additional_land_plays: bool,
+    pub skips: bool,
     pub activation_costs: bool,
     pub play_permissions: bool,
     /// The kinds of event a static replacement watches, one bit each.
@@ -460,6 +460,7 @@ state_layout! {
         next_event_sequence: u64,
     }
     cold_rules {
+        turn_order: TurnOrder,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

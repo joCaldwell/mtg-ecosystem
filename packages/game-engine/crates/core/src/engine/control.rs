@@ -197,7 +197,9 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
     // Publish the complete layer-2 view before deriving any layer-6 source
     // facts. Its meaning cannot depend on iteration order among objects.
     for (object, _, controller) in &changed {
-        let upkeeps = txn.state.rules.players[controller.0 as usize].upkeeps;
+        let upkeeps = txn.state.rules.players[controller.0 as usize]
+            .steps
+            .upkeeps();
         let cached = txn.rules_mut().objects.get_mut(&object.card).unwrap();
         // CR 701.54a: regaining control never restores the old selection.
         cached.designations.ring_bearer = false;

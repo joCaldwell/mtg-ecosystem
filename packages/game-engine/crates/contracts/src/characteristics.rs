@@ -442,6 +442,17 @@ pub enum BeginningStep {
 }
 
 impl BeginningStep {
+    pub const ALL: [Self; 8] = [
+        Self::PrecombatMain,
+        Self::Upkeep,
+        Self::Draw,
+        Self::End,
+        Self::BeginningOfCombat,
+        Self::EndOfCombat,
+        Self::PostcombatMain,
+        Self::SecondMain,
+    ];
+
     /// CR 506.1: the step is part of a combat phase.
     pub fn in_combat(self) -> bool {
         match self {

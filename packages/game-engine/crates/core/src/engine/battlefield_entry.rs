@@ -364,7 +364,11 @@ fn new_zone_object(
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
         battlefield_entry_turn: timestamp.map(|_| txn.state.rules.turn.number),
         battlefield_entry_timestamp: timestamp,
-        control_upkeeps: timestamp.map(|_| txn.state.rules.players[controller.0 as usize].upkeeps),
+        control_upkeeps: timestamp.map(|_| {
+            txn.state.rules.players[controller.0 as usize]
+                .steps
+                .upkeeps()
+        }),
         keyword_timestamp: timestamp,
         keyword_rank: txn.apnap_rank(controller),
         exiled_face_down: None,
@@ -415,7 +419,6 @@ pub(super) fn entry_preview(
         .rules_mut()
         .objects
         .insert(entrant.id.card, entrant.clone());
-    preview.reject_simultaneous_timestamp_order()?;
     Ok(preview)
 }
 

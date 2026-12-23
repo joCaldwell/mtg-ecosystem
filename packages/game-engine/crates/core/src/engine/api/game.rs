@@ -239,7 +239,7 @@ impl RulesTxn {
                     .map(|p| Player {
                         temptations: Quantity::zero(),
                         counters: BTreeMap::new(),
-                        upkeeps: 0,
+                        steps: StepCounts::default(),
                         failed_draw: false,
                         life: prepared.config.initial_life(PlayerId(p)),
                         mana: BTreeMap::new(),
@@ -265,6 +265,7 @@ impl RulesTxn {
                 next_batch_id: 0,
                 next_event_sequence: 0,
                 cold: Shared::new(ColdRules {
+                    turn_order: TurnOrder::from_seat(PlayerId(0)),
                     mana_ability_uses: Shared::default(),
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
@@ -362,6 +363,7 @@ impl RulesTxn {
             let rules = game.rules_mut();
             rules.active = Some(starting);
             rules.turn_owner = starting;
+            rules.turn_order = TurnOrder::from_seat(starting);
             rules.priority = starting;
             rules.frame = Frame::Setup;
         }

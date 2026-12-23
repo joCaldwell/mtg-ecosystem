@@ -1,7 +1,6 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::BeginningStep;
 use std::borrow::Cow;
 
 mod amounts;
@@ -308,13 +307,31 @@ pub enum StaticRule {
     UntapStep {
         step: UntapStepRule,
     },
-    /// CR 614.10, 500.11: each of these players' turns proceeds past `step`
-    /// as though it didn't exist. Read only as a turn would proceed into the
-    /// step, so a step that has begun is never skipped.
-    SkipStep {
+    /// CR 614.10, 500.11: the game goes past `what` of each of these players
+    /// as though it didn't exist. Read only as it would begin, so nothing
+    /// that has begun is skipped.
+    Skip {
         player: PlayerExpr,
-        step: BeginningStep,
+        what: TurnPart,
     },
+}
+
+/// What a player can skip (CR 614.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnPart {
+    /// CR 500.7: a turn an effect added.
+    ExtraTurn,
+    /// Any turn, an added one too.
+    Turn,
+    /// CR 506.
+    Combat,
+    /// CR 502.
+    Untap,
+    /// CR 503.
+    Upkeep,
+    /// CR 504.
+    Draw,
 }
 
 /// The member variable of [`PlayerExpr::each_other_than`].
@@ -507,7 +524,7 @@ impl StaticRule {
             | Self::RevealAsDrawn
             | Self::LinkedExileLook
             | Self::AdditionalLandPlays { .. }
-            | Self::SkipStep { .. }
+            | Self::Skip { .. }
             | Self::PlayerRestriction(_)
             | Self::PlayerKeywords { .. }
             | Self::SpellAbility(_) => vec![],
@@ -843,7 +860,7 @@ fn validate_rule(
         | StaticRule::SpellCost { .. }
         | StaticRule::MaximumHandSize { .. }
         | StaticRule::AdditionalLandPlays { .. }
-        | StaticRule::SkipStep { .. }
+        | StaticRule::Skip { .. }
         | StaticRule::AdditionalTriggers { .. }
         | StaticRule::RevealAsDrawn
         | StaticRule::LinkedExileLook
