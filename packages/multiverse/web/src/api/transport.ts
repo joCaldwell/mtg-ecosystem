@@ -1,3 +1,5 @@
+import { guestMode } from "./guest-mode.ts";
+
 let dispatch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
 /** The lazy live-game route installs its scheduler into the shared transport. */
@@ -49,7 +51,7 @@ export async function request<T>(method: string, path: string, body?: unknown, s
   const send = async (): Promise<T> => {
     const res = await dispatch(path, {
       method,
-      credentials: path === "/api/guest/deck" ? "omit" : "same-origin",
+      credentials: path === "/api/guest/deck" || (guestMode && path.startsWith("/api/search?")) ? "omit" : "same-origin",
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,

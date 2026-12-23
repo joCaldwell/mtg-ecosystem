@@ -1,9 +1,9 @@
 import type { Change, GuestAction, GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
 import type { AccountApi, DeckState, DeckSummary, ImportDiff, PublicDeckState, TableCard } from "./client.ts";
-import { ApiError, request } from "./transport.ts";
+import { ApiError, localError, request } from "./transport.ts";
 import {
-  createGuestDeck, deleteGuestDeck, guestLayout, listGuestDecks, readGuestDeck, saveGuestDeck,
-  snapshot, type GuestDeck, type GuestDeckContents,
+  createGuestDeck, deleteGuestDeck, guestLayout, guestLooks, listGuestDecks, readGuestDeck, saveGuestDeck, saveGuestLook,
+  snapshot, type GuestDeck, type GuestDeckContents, type SavedLook,
 } from "./guest-library.ts";
 
 type Reply = { state: DeckState; snapshot: GuestSnapshot; summary: DeckSummary };
@@ -13,7 +13,7 @@ type Pending = { reason: "conflict" | "storage"; edit: GuestDeck; state: DeckSta
 
 // The editor uses numeric IDs. A negative 52-bit key keeps all local links
 // distinct from account links. IndexedDB always compares the full UUID.
-const key = (deck: GuestDeck) => -1 - parseInt(deck.id.replaceAll("-", "").slice(0, 13), 16);
+const key = ({ id }: { id: string }) => -1 - parseInt(id.replaceAll("-", "").slice(0, 13), 16);
 // Roster actions must use the revision the user actually saw, too.
 let roster = new Map<number, GuestDeck>();
 let opened: GuestDeck | undefined;
@@ -25,8 +25,8 @@ const changed = () => window.dispatchEvent(new Event("guest-library"));
 // an account. A channel never hears its own messages, so each tab keeps one.
 let tabs: BroadcastChannel | undefined;
 const channel = () => tabs ??= new BroadcastChannel("multiverse-guest-library");
-export function tellGuestTabs(kind: "deck" | "playtest", id: number) {
-  channel().postMessage({ kind, resources: kind === "deck" ? ["deck", "decks"] : ["playtest"], deck_id: id } satisfies Change);
+export function tellGuestTabs(kind: "deck" | "playtest" | "preferences", id?: number) {
+  channel().postMessage({ kind, resources: kind === "deck" ? ["deck", "decks"] : [kind], deck_id: id } satisfies Change);
 }
 export function followGuestTabs(apply: (changes: Change[]) => void) {
   const heard = (event: MessageEvent<Change>) => apply([event.data]);
@@ -60,6 +60,31 @@ async function find(id: number) {
 }
 /** A local deck's whole ID, for what is saved beside it. */
 export const guestDeckId = async (id: number) => (await find(id)).id;
+export async function guestTableLooks() {
+  const looks = await guestLooks();
+  const deckLooks: Record<number, SavedLook> = {};
+  for (const [id, look] of looks) {
+    // Only public catalog images belong in a signed-out session.
+    if (typeof look.mat === "object" && !look.mat?.image_art_crop?.startsWith("/api/card-images/public/")) {
+      delete look.mat;
+      delete look.intensity;
+    }
+    if (typeof look.sleeve === "object" && !look.sleeve?.image_art_crop?.startsWith("/api/card-images/public/")) delete look.sleeve;
+    if (id) deckLooks[key({ id })] = look;
+  }
+  return { tableLook: looks.get("") ?? null, deckLooks };
+}
+
+export async function saveGuestTableLook(look: SavedLook, deckId?: number) {
+  try {
+    const id = deckId === undefined ? undefined : await guestDeckId(deckId);
+    if (!await saveGuestLook(look, id)) throw missing();
+    tellGuestTabs("preferences", deckId);
+  } catch (error) {
+    throw localError(error, "This browser couldn’t save the table settings. Check site storage and try again.");
+  }
+}
+
 /** The saved deck a playtest deals from, once this tab's edits are in it. */
 export function savedGuestDeck(id: number) {
   return serial(id, async () => {

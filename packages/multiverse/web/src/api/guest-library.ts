@@ -1,5 +1,5 @@
 import type { GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
-import type { DeckLayout, DeckState, DeckSummary } from "./client.ts";
+import type { AccountApi, DeckLayout, DeckState, DeckSummary } from "./client.ts";
 
 type Decision = Pick<DeckState["log"][number], "kind" | "summary" | "ts" | "revision" | "cards">;
 export interface GuestDeckContents extends GuestSnapshot {
@@ -121,7 +121,43 @@ export async function saveGuestDeck(edit: GuestDeck): Promise<GuestDeck | "confl
   });
 }
 
-/** Deletes the deck and its playtest together. */
+export type SavedLook = NonNullable<Awaited<ReturnType<AccountApi["getPreferences"]>>["table_look"]>;
+
+// Layout keys are independent of the transferable deck, its revision and any deal.
+const lookKey = (id = "") => ["table", id];
+
+export function guestLooks() {
+  return transact("readonly", store => {
+    const looks = new Map<string, SavedLook>();
+    const read = store.openCursor();
+    read.onsuccess = () => {
+      const row = read.result;
+      if (!row) return;
+      if (Array.isArray(row.key) && row.key[0] === "table") looks.set(String(row.key[1]), row.value);
+      row.continue();
+    };
+    return () => looks;
+  }, ["layout"]);
+}
+
+export function saveGuestLook(look: SavedLook, id?: string) {
+  return transact("readwrite", (store, tx) => {
+    if (!id) {
+      store.put(look, lookKey());
+      return () => true;
+    }
+    // An autosave from another tab must not recreate a deleted deck's look.
+    const deck = tx.objectStore(STORE).getKey(id);
+    deck.onsuccess = () => {
+      if (deck.result === undefined) return;
+      if (Object.keys(look).length) store.put(look, lookKey(id));
+      else store.delete(lookKey(id));
+    };
+    return () => deck.result !== undefined;
+  }, ["layout", STORE]);
+}
+
+/** Deletes the deck, its look and its playtest together. */
 export function deleteGuestDeck(deck: GuestDeck) {
   return transact("readwrite", (store, tx) => {
     const read = store.get(deck.id);
@@ -130,10 +166,11 @@ export function deleteGuestDeck(deck: GuestDeck) {
       if (read.result?.revision !== deck.revision) return;
       store.delete(deck.id);
       tx.objectStore(PLAYTESTS).delete(deck.id);
+      tx.objectStore("layout").delete(lookKey(deck.id));
       deleted = true;
     };
     return () => deleted;
-  }, [STORE, PLAYTESTS]);
+  }, [STORE, PLAYTESTS, "layout"]);
 }
 
 /** A deck's saved table as JSON, and any it replaced that no longer read. */
