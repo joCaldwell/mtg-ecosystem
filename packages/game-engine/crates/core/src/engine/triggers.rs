@@ -33,7 +33,7 @@ use binding::EventObjectEvidence;
 pub use binding::{EventBinding, PaidResolutionCost};
 use events::AttackDefenderKey;
 pub use events::{AttackDestination, DeclaredAttacker, GroupMember, TriggerEventWitness};
-use history_query::{HistoryFact, HistoryId};
+use history_query::HistoryFact;
 pub use matching::CreatureTypeSet;
 #[cfg(feature = "testkit")]
 pub use matching::damage_matches;
@@ -46,7 +46,7 @@ use matching::{
     counter_pattern_holds, identity_holds, in_turn_window, mana_producer_holds,
     produced_type_holds, spent_on, tap_payment_holds, type_comparison_sets,
 };
-use mtg_contracts::kir::{self, Atom, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
+use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
