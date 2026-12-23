@@ -4,7 +4,7 @@ import { COLOR_WORDS } from './live-faces.ts';
 import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Offer } from './live-log-drafts.ts';
 import { seatHandle, type View } from './live-printings.ts';
 import { madeBy, type Under } from './log-causes.ts';
-import { amount, changeWords, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
+import { amount, changeWords, joined, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
 import { revealsIn } from './reveal-feed.ts';
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
@@ -426,15 +426,23 @@ export function placed(lines: Lines, events: readonly VisibleTableEvent[]): void
 }
 
 /** Permanents an effect or a cost tapped or untapped (CR 701.26a-b), under the
- * controller of what caused it, else of the first permanent. */
+ * controller of what caused it, else of the first permanent. Core sends one event
+ * for each target: what one cause did to several reads as one line. */
 export function tapped(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+  const groups: { readonly at: number; readonly cause: Under | null; readonly verb: 'tapped ' | 'untapped '; readonly cards: VisibleObject[] }[] = [];
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'tap_changed') continue;
-    const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []);
+    const cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), cause = lines.causes[i] ?? null, verb = e.tapped ? 'tapped ' : 'untapped ';
     if (!cards.length) continue;
-    const verb = e.tapped ? 'tapped ' : 'untapped ';
-    lines.at = i;
-    lines.add(causer(lines, before, view, i) ?? cards[0]!.controller, [`${verb[0]!.toUpperCase()}${verb.slice(1)}`, ...list(cards)], { did: { what: 'keyword', cards, phrase: [verb, ...list(cards)] } });
+    // A card already turned since then starts a new line, so the lines keep their order.
+    const same = cause ? groups.filter((g) => g.cause === cause) : [], turned = same.findLastIndex((g) => g.cards.some((c) => cards.some((d) => d.handle === c.handle)));
+    const group = same.slice(turned + 1).find((g) => g.verb === verb);
+    if (group) group.cards.push(...cards);
+    else groups.push({ at: i, cause, verb, cards: [...cards] });
+  }
+  for (const { at, verb, cards } of groups) {
+    lines.at = at;
+    lines.add(causer(lines, before, view, at) ?? cards[0]!.controller, [`${verb[0]!.toUpperCase()}${verb.slice(1)}`, ...list(cards)], { did: { what: 'keyword', cards, phrase: [verb, ...joined(cards)] } });
   }
 }
 
