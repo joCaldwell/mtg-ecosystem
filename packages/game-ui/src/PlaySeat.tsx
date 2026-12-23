@@ -241,8 +241,9 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
   const named = <>{seat.name}{seat.commander && <span className={styles.commander} data-play-commander="">{[seat.commander, commanderShort(seat.commander), ''][brief]}</span>}
     {seat.acting && <span className={tag ? styles.acting : styles.hidden}>Acting</span>}</>;
   // A row of tags, the hand count first so nothing moves it, then the cards
-  // attached to the player and what they are to skip, then the rest; a compact
-  // seat's crowns and poison before the wide skips, as fewer fit (PlaySeatTags).
+  // attached to the player, then the rest; a compact seat's most telling ones
+  // before its counters, as fewer fit (PlaySeatTags). The wide skips come after
+  // poison and crowns on every seat, so they fold first.
   const glyph = form === 'stack' && width! < FIT.seatWords;
   const badgeTag = (badge: PlayBadge): PlaySeatTag => ({ key: badge.key, label: `${badge.label}: ${badge.value}`, view: () => {
     const hand = badge.key === 'hand';
@@ -267,7 +268,7 @@ export function PlaySeatView({ seat, width, cells, plain = false, lit = false, s
     ...seat.counters.filter(isHand).map(badgeTag),
     ...(attached.length ? [{ key: 'attached', label: attachedWords(attached), view: (bare: boolean) => <PlayAttachedMark name={seat.name} cards={attached} bare={bare} /> }] : []),
     ...(form ? [...crowns, ...others.filter(isPoison).map(badgeTag), ...skipTags, ...mana, ...others.filter((badge) => !isPoison(badge)).map(badgeTag)]
-      : [...skipTags, ...others.map(badgeTag), ...mana, ...crowns]),
+      : [...others.map(badgeTag), ...mana, ...crowns, ...skipTags]),
   ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
