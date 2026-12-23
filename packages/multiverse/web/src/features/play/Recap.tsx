@@ -198,6 +198,7 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
       {rounds.length > 1 && <RecapGraph rounds={rounds} />}
       <Players data={data} />
       <DeckAfterGame data={data} name={deck?.name} />
+      {finalBoard === undefined && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}
     </div>
     {editing && <RenameGame item={item} onClose={() => setEditing(false)} onSave={() => { recap.reload(); onRename?.(); }} />}
   </Dialog>;

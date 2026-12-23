@@ -2,7 +2,7 @@ import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { api, type GameRound } from "../../api/client.ts";
 import { Recap } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
 import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost } from "../../app/game-host.ts";
@@ -38,18 +38,31 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();
   const [board, setBoard] = useState<boolean | null>(null);
-  const saves = useRef(Promise.resolve());
-  const recapHost = useMemo(() => ({
-    ...host, onRecap: setBoard,
-    recordRounds(rounds: GameRound[]) {
-      saves.current = saves.current.then(async () => {
-        for (let i = 0; i < rounds.length; i += 32) await api.recordRounds(gameId, rounds.slice(i, i + 32));
-      }).catch(() => { toast("Some rounds couldn’t be saved.", { tone: "error" }); });
-    },
-  }), [host, gameId, toast]);
+  const flush = useMemo(() => {
+    const pending: GameRound[] = [];
+    let writing = Promise.resolve();
+    // Keep the head of the queue until acknowledged. Cursor ordering on
+    // the server makes retries safe even when only the reply was lost.
+    return (rounds: GameRound[] = []) => {
+      writing = writing.then(async () => {
+        pending.push(...rounds);
+        while (pending.length) {
+          const batch = pending.slice(0, 32);
+          try { await api.recordRounds(gameId, batch); }
+          catch {
+            if (!rounds.length) toast("Some rounds couldn’t be saved.", { tone: "error" });
+            return;
+          }
+          pending.splice(0, batch.length);
+        }
+      });
+      return writing;
+    };
+  }, [gameId, userId, toast]);
+  const recapHost = useMemo(() => ({ ...host, onRecap: setBoard, recordRounds: flush }), [host, flush]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} TableAppearance={TableAppearance} />
-    {board !== null && <Recap gameId={gameId} onClose={() => setBoard(null)} finalBoard={board} beforeLoad={() => saves.current} />}
+    {board !== null && <Recap gameId={gameId} onClose={() => setBoard(null)} finalBoard={board} beforeLoad={flush} />}
   </>;
 }
 

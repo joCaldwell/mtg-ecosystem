@@ -82,3 +82,6 @@
   .seat { min-width: 7rem; }
   .seat .image { display: none; }
 }
+
+.details { text-decoration: underline; text-underline-offset: 3px; }
+.details:hover { color: var(--text); }
