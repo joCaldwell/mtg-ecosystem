@@ -28,7 +28,7 @@ export function LimitPause({ stop, running, card, owner, waiting, back, onGoOn }
   const going = running || (!!mine && mine.refused === undefined);
   const offer = stop.go_on;
   const paused = limitWords(stop, card);
-  const words: LimitWords = going && offer ? goingOnWords(stop.limit, offer.next) : paused;
+  const words: LimitWords = going && offer ? goingOnWords(stop.limit, offer) : paused;
   const note = !owner ? `Waiting for ${waiting}.` : !going && mine?.refused || words.note;
   const goOn = () => {
     if (going || !offer) return;

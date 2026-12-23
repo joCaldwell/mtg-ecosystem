@@ -77,7 +77,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const currentContext = session.commandContext();
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
   // A limit holds the game, or the host is making room past it: its bar
-  // stands in for every question until the next view.
+  // stands in for every question until the game moves on.
   const outcome = snapshot.read?.outcome;
   const limit = interactive && !outcome ? snapshot.read?.stop ?? null : null;
   const request = closed || limit ? null : observation?.decision ?? null;

@@ -22,13 +22,13 @@ export function limitWords({ limit, number, go_on }: LimitStop, card: string | n
     view: 'The table has grown too big to send to your screen.', stack: `${it} would put more on the stack than a game can hold.`,
     history: 'This game has grown too long to save.', repeats: `${it} would repeat more times than a game can follow.`,
   }[limit as string] ?? 'This is more than a game can hold.';
-  return go_on ? { label: 'Game paused', prompt, note: `Nothing is lost. If you go on, some moments may take ${slow(go_on.next)}.` }
+  return go_on ? { label: 'Game paused', prompt, note: `Nothing is lost. If you go on, some moments may take ${slow(go_on.to)}.` }
     : { label: 'Game stopped', prompt, note: LAST };
 }
-/** The words while the game makes the room `next`. */
-export function goingOnWords(limit: LimitStop['limit'], next: number): LimitWords {
+/** The words while the game makes the offered room. */
+export function goingOnWords(limit: LimitStop['limit'], { to, next }: NonNullable<LimitStop['go_on']>): LimitWords {
   const n = next.toLocaleString('en-US');
-  return { label: 'Going on', note: `This may take ${slow(next)}. You can look round the table.`,
+  return { label: 'Going on', note: `This may take ${slow(to)}. You can look round the table.`,
     prompt: `Making room for ${n} ${limit === 'damage' ? 'damage events at once' : limit === 'things_at_once' ? 'things at once' : 'tokens and copies'}.` };
 }
 /** How long a move may take with that much room, as measured. */

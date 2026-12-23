@@ -409,5 +409,6 @@ test('the bar at a limit names its cause only when told it, the room Go on makes
     'Game stopped: Krenko would deal damage more than 8,192 times at once, the most a game can hold.',
     'Game stopped: The table has grown too big to send to your screen.', 'Game stopped: This is more than a game can hold.',
   ]);
-  assert.equal(goingOnWords('tokens', 1024).prompt, 'Making room for 1,024 tokens and copies.');
+  assert.partialDeepStrictEqual(goingOnWords('things_at_once', { ...go_on, next: 4096 }),
+    { prompt: 'Making room for 4,096 things at once.', note: 'This may take several seconds. You can look round the table.' }, 'the time goes by the room, not by the limit’s own number');
 });
