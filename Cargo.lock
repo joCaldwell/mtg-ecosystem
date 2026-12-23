@@ -773,6 +773,7 @@ dependencies = [
  "mtg-contracts",
  "mtg-core",
  "mtg-de",
+ "mtg-sim",
  "rusqlite",
  "schemars",
  "serde",

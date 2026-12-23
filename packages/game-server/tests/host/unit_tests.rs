@@ -1252,6 +1252,36 @@ mod policy {
         assert_eq!(picks(json!("destroyed")), json!([2]));
         assert_eq!(picks(json!("kept")).as_array().unwrap().len(), 2);
     }
+    // CR 601.2c, 734.1: no legal target leaves only Cancel; `Scripted` then plays the turn out.
+    #[test]
+    fn practice_cancels_a_targetless_announcement_and_hands_over_the_turn() {
+        use {mtg_server::practice::Practice, serde_json::json};
+        let mut o = serde_json::to_value(super::opening_observation()).unwrap();
+        o["view"]["turn"]["step"] = "precombat_main".into();
+        o["view"]["turn"]["lands_played"] = 1.into();
+        let ability = json!({"action": "activate_ability", "object": o["view"]["objects"][0]["handle"],
+            "ability": {"ability": "printed", "index": 0}});
+        let offers = [json!({"action": "pass"}), ability]
+            .map(|a| json!({"candidate": "action", "action": a}));
+        let bot = Automation::parse("bot,person,person,person@0").unwrap();
+        let mut seats = Practice::seats(bot, &super::fixture_catalog().into());
+        let mut decide = |turn: u64, reason, offers: &[serde_json::Value]| {
+            o["view"]["turn"]["number"] = turn.into();
+            o["decision"]["reason"] = reason;
+            o["decision"]["candidates"] = offers.into();
+            o["decision"]["shape"]["slots"][0]["allowed"] = (0..offers.len()).collect();
+            o["decision"]["cancel"] = offers.is_empty().into();
+            let answer = seats.decide(0, &serde_json::from_value(o.clone()).unwrap(), 0);
+            serde_json::to_value(answer.unwrap()).unwrap()
+        };
+        let priority = json!({"reason": "priority"});
+        let (pass, activate) = (json!([[0]]), json!([[1]]));
+        assert_eq!(decide(1, priority.clone(), &offers)["picks"], pass);
+        let targets = json!({"reason": "targets", "specs": []});
+        assert_eq!(decide(1, targets, &[])["answer"], "cancel");
+        assert_eq!(decide(1, priority.clone(), &offers)["picks"], activate);
+        assert_eq!(decide(2, priority, &offers)["picks"], pass);
+    }
     // Two targets that must differ (CR 115.3): each slot's first candidate
     // collides, so the alternatives start with a distinct pair.
     #[test]
