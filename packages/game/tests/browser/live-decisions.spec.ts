@@ -740,6 +740,9 @@ test('A hand card drags by pointer: Esc cancels, a drop reorders the hand, the l
   await settled(page);
   expect(proof.commands).toHaveLength(0);
   await drag(proof.handle, field, () => page.mouse.up());
+  // Switch the board under the pending land without sending another command.
+  await page.keyboard.press('v');
+  await expect(page.getByRole('button', { name: 'Switch to focused view (V)' })).toBeVisible();
   await expect.poll(() => proof.commands.length).toBe(1);
   await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
 });
@@ -858,7 +861,15 @@ test('attackers pair by clicking a creature, then the player it attacks', async 
   await expect(page.getByRole('button', { name: 'No attacks', exact: true })).toBeEnabled();
   // Two choices: the first click arms the creature, a seat click pairs it.
   await attackers.first().click();
+  await page.keyboard.press('v');
+  await page.getByRole('button', { name: /Choose opponent for left mat/ }).click();
+  await page.getByRole('menuitemradio', { name: /Seat 3/ }).click();
   await page.getByRole('button', { name: /^Attack with .*: Seat 3$/ }).click();
+  await page.getByRole('button', { name: 'Switch to focused view (V)' }).click();
+  await page.keyboard.press('v');
+  await expect(page.getByRole('button', { name: /Choose opponent for left mat, currently Seat 3/ })).toBeVisible();
+  expect(proof.commands).toEqual([]);
+  await page.keyboard.press('v');
   // A draft core finds short stays editable: its reason is the prompt, not an
   // error, Attack waits, and both go with the next pick.
   const reason = page.getByText('Card 1 must attack.', { exact: true });

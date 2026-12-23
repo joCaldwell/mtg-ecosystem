@@ -1,0 +1,101 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { usePlay } from './play-context.ts';
+import { candidateSplit, fitLane } from './play-groups.ts';
+import { FIT, fitMat, joinRows, type FitResult } from './play-fit.ts';
+import type { PlaySeat, PlayTableModel } from './play-model.ts';
+import { Battlefield, laneOrder, LaneView } from './PlayTableZones.tsx';
+import { TableBarIcon } from './TableBar.tsx';
+import { TableMenu, useTableMenu } from './TableMenu.tsx';
+import { Playmat } from './TableLook.tsx';
+import styles from './PlayTable.module.css';
+
+export interface Panorama {
+  readonly seats: readonly string[];
+  readonly swap: (from: string, to: string) => void;
+}
+
+type Rows = PlayTableModel['battlefield'];
+
+/** The same slots, grouping, selection and drop targets at either scale. */
+export function Board({ seat, rows, fit, mat = false }: {
+  seat?: PlaySeat | undefined; rows: Rows; fit: Pick<FitResult, 'rows' | 'gaps' | 'wraps'> | null; mat?: boolean;
+}) {
+  const { adapter, settings } = usePlay();
+  const order = rows.flat().map(lane => `${lane.id}=${laneOrder(lane, candidateSplit(adapter))}`).join('|');
+  return <Battlefield seat={seat} order={order} mat={mat}>
+    {joinRows(rows, fit?.rows ?? (settings.rows === 2 ? 2 : 3)).map((row, r) =>
+      <div key={r} className={styles.row} data-play-row={mat && seat ? r : ''}>
+        {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={seat?.id} gap={fit?.gaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
+      </div>)}
+  </Battlefield>;
+}
+
+function position(index: number, count: number) {
+  return count === 1 ? 'Top' : index === 0 ? 'Left' : index === count - 1 ? 'Right' : 'Middle';
+}
+
+const tone = (seat?: PlaySeat) => ({ '--game-seat': `var(--game-seat-${seat ? seat.tone ?? 1 : 0})` } as CSSProperties);
+
+function OpponentPicker({ seat, opponents, panorama }: { seat: PlaySeat; opponents: readonly PlaySeat[]; panorama: Panorama }) {
+  const picker = useTableMenu();
+  const where = (id: string) => position(panorama.seats.indexOf(id), panorama.seats.length);
+  const label = `Choose opponent for ${where(seat.id).toLowerCase()} mat`;
+  return <>
+    <button type="button" className={styles.matLabel} {...picker.trigger} aria-label={`${label}, currently ${seat.name}`} title={seat.name}>
+      <span>{seat.name}</span><TableBarIcon name="down" />
+    </button>
+    <TableMenu {...picker.menu} align="start" label={label} items={opponents.map(other => ({
+      kind: 'choice', id: other.id, checked: other.id === seat.id,
+      label: <span className={styles.matChoice} style={tone(other)}>{other.name}
+        {other.id !== seat.id && panorama.seats.includes(other.id) && <small>{where(other.id)}</small>}</span>,
+      onSelect: () => panorama.swap(seat.id, other.id),
+    }))} />
+  </>;
+}
+
+/** Measure the space left by the hand, prompt, notices and any drawer.
+ * A crowded neighbour never changes another mat's card size. */
+function Mat({ seat, rows, opponents, panorama, onHome, dragged }: {
+  seat: PlaySeat | undefined; rows: Rows; opponents: readonly PlaySeat[]; panorama: Panorama; onHome: () => void; dragged: string | null;
+}) {
+  const { adapter, settings } = usePlay();
+  const area = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const element = area.current!;
+    const measure = () => setBox({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const split = candidateSplit(adapter);
+  const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split))), box.width, box.height, settings.rows);
+  const accepts = seat && dragged && dragged !== seat.id;
+  return <div className={styles.mat} data-home={!seat || undefined} style={tone(seat)} data-over={!!accepts && over || undefined}
+    onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}
+    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
+    onDrop={e => { if (accepts) { e.preventDefault(); setOver(false); panorama.swap(seat.id, dragged); } }}>
+    <div className={styles.felt} data-seat={seat ? '' : undefined} aria-hidden="true"><Playmat seat={seat ? 'opponent' : 'viewer'} /></div>
+    {seat ? <OpponentPicker seat={seat} opponents={opponents} panorama={panorama} />
+      : <button type="button" className={styles.matLabel} aria-label="Show your board" onClick={onHome}>You <TableBarIcon name="focus" /></button>}
+    <div ref={area} className={styles.matArea} data-compact-mat={fit.card < FIT.min || undefined} style={{ '--game-card-w': `${fit.card}px` } as CSSProperties}>
+      <Board key={seat?.id} seat={seat} rows={rows} fit={fit} mat />
+    </div>
+  </div>;
+}
+
+export function PlayPanorama({ model, panorama, onHome, dragged }: {
+  model: PlayTableModel; panorama: Panorama; onHome: () => void; dragged: string | null;
+}) {
+  const opponents = (model.opponents ?? []).filter(s => !s.out && s.battlefield);
+  const props = { opponents, panorama, onHome, dragged };
+  return <div className={styles.panorama} data-play-field="" style={{ gridTemplateColumns: `repeat(${panorama.seats.length}, minmax(0, 1fr))` }}>
+    {panorama.seats.map((id, i) => {
+      const seat = opponents.find(s => s.id === id);
+      return seat?.battlefield && <Mat key={i} {...props} seat={seat} rows={seat.battlefield} />;
+    })}
+    <Mat {...props} seat={undefined} rows={model.battlefield} />
+  </div>;
+}

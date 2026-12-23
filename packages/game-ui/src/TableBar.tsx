@@ -6,6 +6,8 @@ import styles from './TableBar.module.css';
 type ButtonRef = ((element: HTMLButtonElement | null) => void) | undefined;
 
 const ICONS = {
+  focus: <path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4M6 6h4v4H6z" />,
+  panorama: <><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M1.5 8h13M6 2.5V8m4-5.5V8" /></>,
   left: <path d="M9.5 4 5.5 8l4 4" />,
   down: <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />,
   undo: <path d="M5.5 4 2.5 7l3 3M2.5 7h7a3.25 3.25 0 0 1 0 6.5H7" />,

@@ -45,8 +45,9 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dots lag while a beat plays, and the board's new objects wait hidden for
  * their landing. A decision of the viewer's holds its controls while what
  * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
-export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
+export function useStackBeats({ scope, board, trail, stackAt, view, tones, speed, finished, combat, onStackIdle, until, yours, objects, played }: {
   readonly scope: RefObject<HTMLElement | null>;
+  readonly board: string | null;
   readonly trail: readonly TrailStep[];
   /** The stack zone each committed view shows. */
   readonly stackAt: (step: TrailStep) => readonly PlayCard[] | null;
@@ -125,6 +126,13 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     if (now.dropped) fx.current!.skip();
     else if (scope.current && now.fresh.length) fx.current!.hide(scope.current, now.fresh, view.viewer);
   }, [now.seen]);
+  const previousBoard = useRef(board);
+  useLayoutEffect(() => {
+    if (board !== previousBoard.current && scope.current) {
+      fx.current!.moveBoard(scope.current, now.queue.slice(now.shown?.landed ? 1 : 0));
+    }
+    previousBoard.current = board;
+  }, [board]);
   const toNow = useRef((finish: boolean) => { fx.current!.skip(finish); setState((s) => ({ seen: s.seen, queue: [], shown: null, fresh: [] })); }).current;
   // Instant chosen mid-queue: to now.
   useEffect(() => { if (speed === 'instant') toNow(true); }, [speed]);
@@ -324,7 +332,16 @@ class Effects {
     this.hand = new Set([...root.querySelectorAll<HTMLElement>('[data-play-hand] [data-play-id]')].map((card) => card.dataset.playId!));
   }
 
-  hide(scope: HTMLElement, queue: readonly StackBeat[], viewer: number) {
+  /** The old board's copies and rings have no place on the new board.
+   * Bind queued arrivals to the new slots without restarting a beat. */
+  moveBoard(scope: HTMLElement, queue: readonly StackBeat[]) {
+    for (const node of scope.querySelectorAll(`[data-beat-layer] > :is(.${styles.ghost}, .${styles.ring})`)) node.remove();
+    this.captured.clear();
+    for (const [key, held] of this.hidden) if (!held.elements[0]?.isConnected) this.show(key);
+    this.hide(scope, queue, null);
+  }
+
+  hide(scope: HTMLElement, queue: readonly StackBeat[], viewer: number | null) {
     const root = scope.querySelector<HTMLElement>('[data-play-table]');
     if (!root) return;
     const hold = (key: string, element: HTMLElement | null) => {
@@ -340,6 +357,7 @@ class Effects {
     };
     const arrivals = new Set(queue.flatMap(b => b.lands.flatMap(l => l.kind === 'appear' ? [l.id] : [])));
     for (const beat of queue) for (const landing of beat.lands) {
+      if (viewer === null && landing.kind !== 'appear') continue;
       if (landing.kind === 'left') {
         // The committed board no longer has this card. Keep its copy in
         // place from this paint until its own resolution takes it away.
