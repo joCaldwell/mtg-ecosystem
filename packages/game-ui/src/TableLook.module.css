@@ -1,0 +1,14 @@
+.fill, .shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  object-fit: cover;
+}
+.shade {
+  background: linear-gradient(to left, #080809c9, transparent 13rem),
+    radial-gradient(ellipse at 47% 49%, #05080999, #07080960 46%, #05040409 92%),
+    linear-gradient(#0002, transparent 20%, transparent 79%, #0004);
+}

@@ -13,6 +13,7 @@
   background: var(--game-shelf);
 }
 .layout {
+  isolation: isolate;
   /* First-paint fallbacks. */
   --game-card-w: 9.375rem;
   --game-hand-w: 9.375rem;
@@ -53,14 +54,14 @@
 /* The table is felt: the seats, board and rail sit on it, and it ends in a
    lit rim over a bare shelf, where the hand is held off the table. */
 .felt {
+  position: relative;
+  z-index: -1;
   grid-column: 1 / -1;
   grid-row: 1 / -2;
   /* Out to the table's edges, and down to the shelf's top. */
   margin: -.75rem -.75rem -.5rem;
   border-radius: 0 0 1.125rem 1.125rem;
-  /* Another player's board lies on their mat: the felt takes their colour,
-     dark enough that cards read, and blends in as the board changes. A
-     player's own art can later take this background's place. */
+  /* Other seats retain their colours when the viewer chooses a custom mat. */
   /* Their mat starts from a neutral dark, not the green felt, so every seat
      colour stays its own hue. --game-mat-on runs 0% (the felt) to 100%. */
   --game-mat-seat: var(--game-seat, var(--game-mat-base));

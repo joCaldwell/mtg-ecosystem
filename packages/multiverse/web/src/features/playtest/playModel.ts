@@ -518,7 +518,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       // Graveyard and exile above the library, which sits nearest the hand.
       { id: `graveyard${suffix}`, label: "Graveyard", count: owned("graveyard").length, top: top("graveyard"), ids: owned("graveyard"), topMenu: true },
       { id: `exile${suffix}`, label: "Exile", count: owned("exile").length, top: top("exile"), ids: owned("exile"), topMenu: true },
-      { id: `library${suffix}`, label: "Library", count: library.length,
+      { id: `library${suffix}`, label: "Library", sleeved: seat === 0, count: library.length,
         top: revealed ? card(library[0]!) : null, revealed,
         dragId: !looking ? library[0] ?? null : null },
     ] satisfies PlayPile[]).map((pile) => (seat ? { ...pile, seat: seatId(seat) } : pile));

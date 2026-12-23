@@ -8,7 +8,7 @@ export type { Change } from "./changes.ts";
 import { agentConnections } from "./agent-status.ts";
 import { visitBackdrop } from "./art.ts";
 import { createDemo } from "./demo.ts";
-import { uiPreferences, setSidebarCollapsed } from "./preferences.ts";
+import { uiPreferences, setSidebarCollapsed, saveTableLook } from "./preferences.ts";
 // The app's one HTTP server (contract §10.1): the UI, its JSON API, the live
 // event stream, and the agent endpoint, all in the process that owns the
 // database. Every request resolves a principal and both doors call the same
@@ -651,6 +651,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     };
   };
   route("PUT", /^\/api\/preferences\/folders$/, (actor, _p, body) => saveDeckLayout(db, actor, body));
+  route("PUT", /^\/api\/preferences\/table$/, (actor, _p, body) => saveTableLook(db, actor, body));
   route("GET", /^\/api\/preferences$/, actor => uiPreferences(db, actor));
   route("GET", /^\/api\/agents$/, actor => agentConnections(db, actor));
   route("GET", /^\/api\/settings$/, settings);
@@ -1068,7 +1069,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         const result = outcome ? { ...(outcome.value as object), command: outcome.command } : await r.handler(r.anonymous ? actor : actor!, m.slice(1), body, url, req);
         // Showing or hiding UI controls changes no data any view displays, so it
         // must not make every open view refetch (a price-source change still does).
-        const preferenceOnly = url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
+        const preferenceOnly = url.pathname === "/api/preferences/table" || url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
         if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !quiet.has(url.pathname)) notify(actor!.user_id, {
           kind: url.pathname.split("/")[2] ?? "change",
           resources: preferenceOnly ? ["preferences"] : outcome?.command.resources ?? commandResources(operation),

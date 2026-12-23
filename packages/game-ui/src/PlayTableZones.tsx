@@ -1,3 +1,4 @@
+import { TableSleeve } from './TableLook.tsx';
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { usePlay, type PlayContextValue } from './play-context.ts';
 import { dragQuiet, useDrop } from './play-drag.tsx';
@@ -353,7 +354,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         // unless the viewer may look at it.
         : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} />
         : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text || !seenFaceDown(top)!.image} /><FaceDownMark /></>
-        : <span className={styles.back} aria-hidden="true" />}
+        : <span className={styles.back} aria-hidden="true">{pile.sleeved && <TableSleeve />}</span>}
       {choices > 0 && <span className={styles.pileChoices} aria-hidden="true"><PlayIcon name="target" />{choices}</span>}
     </button>
   </div>;

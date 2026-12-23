@@ -8,6 +8,8 @@ const Context = createContext({
   hasAgent: false, hasAgentActivity: false, hasMemories: false,
   sidebarCollapsed: false, sidebarBusy: false,
   setSidebarCollapsed: (_collapsed: boolean) => {},
+  tableLook: null as Awaited<ReturnType<typeof api.getPreferences>>["table_look"],
+  reloadPreferences: () => {},
   loaded: false,
 });
 export function PreferencesProvider({ children }: { children: ReactNode }) {
@@ -26,7 +28,12 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       toast(`Couldn't save the sidebar setting. ${errorWords(e)}`, { tone: "error" });
     } finally { setSidebarBusy(false); }
   }
-  return <Context.Provider value={{ sidebarCollapsed: sidebarSaved ?? settings.data?.sidebar_collapsed ?? false, sidebarBusy, setSidebarCollapsed, hasAgent: settings.data?.has_agent ?? false, hasAgentActivity: settings.data?.has_agent_activity ?? false, hasMemories: settings.data?.has_memories ?? false, loaded: sidebarSaved !== null || settings.data !== null || settings.error !== null }}>
+  return <Context.Provider value={{
+    tableLook: settings.data?.table_look ?? null, reloadPreferences: settings.reload,
+    sidebarCollapsed: sidebarSaved ?? settings.data?.sidebar_collapsed ?? false, sidebarBusy, setSidebarCollapsed,
+    hasAgent: settings.data?.has_agent ?? false, hasAgentActivity: settings.data?.has_agent_activity ?? false, hasMemories: settings.data?.has_memories ?? false,
+    loaded: sidebarSaved !== null || settings.data !== null || settings.error !== null,
+  }}>
     <FolderProvider layout={settings.data?.deck_layout} reload={settings.reload}>{children}</FolderProvider>
   </Context.Provider>;
 }
