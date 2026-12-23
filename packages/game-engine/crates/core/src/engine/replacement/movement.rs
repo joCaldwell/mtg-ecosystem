@@ -209,10 +209,18 @@ pub(super) fn commander_consent(
     }
 }
 
+/// CR 614.1d, 614.12: another permanent's "enters with an additional
+/// counter", a replacement effect of its own.
+pub(in crate::engine) struct EntryGiver {
+    pub key: ReplacementKey,
+    pub kind: CounterKind,
+    pub amount: Quantity,
+}
+
 #[derive(Default)]
 pub(in crate::engine) struct EntryRules {
     pub tapped: bool,
-    pub additions: BTreeMap<CounterKind, Quantity>,
+    pub givers: Vec<EntryGiver>,
     /// CR 723.3a: settled once the entrant is live (`tokens::settle_entry`).
     pub prepared: bool,
 }
@@ -238,7 +246,7 @@ pub(in crate::engine) fn entry_rules(
     for source in sources {
         let (source, definition) = source?;
         let self_entry = source.id == draft.id;
-        for ability in &definition.static_abilities {
+        for (index, ability) in definition.static_abilities.iter().enumerate() {
             let affects = match &ability.effect {
                 StaticEffect::EntersTapped { affects, .. } if !draft.tapped && !rules.tapped => {
                     affects
@@ -285,7 +293,11 @@ pub(in crate::engine) fn entry_rules(
                         let count = amount
                             .as_fixed()
                             .ok_or("nonfixed external entry addition")?;
-                        rules.additions.entry(kind.clone()).or_default().add(count);
+                        rules.givers.push(EntryGiver {
+                            key: ReplacementKey::static_ability(source.id, index as u32),
+                            kind: kind.clone(),
+                            amount: count.clone(),
+                        });
                     }
                 }
                 StaticEffect::EntersDesignated { designation } => {

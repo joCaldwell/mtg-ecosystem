@@ -40,7 +40,7 @@ pub(super) use matching::{
 };
 pub(super) use merged::settle_merged;
 pub use movement::MoveOffer;
-pub(super) use movement::{entry_rules, paid_move_destination, settle_move};
+pub(super) use movement::{EntryGiver, entry_rules, paid_move_destination, settle_move};
 pub(super) use tokens::{TokenRow, token_quantities};
 
 /// Choose one of the effects eligible for this member of the event (CR
@@ -407,7 +407,7 @@ impl RulesTxn {
         original: &Quantity,
         produced_by_effect: bool,
     ) -> Result<QuantityApplication, RuleError> {
-        replace_quantity(self, member, original, produced_by_effect, None)
+        replace_quantity(self, member, original, produced_by_effect, &[])
     }
 
     /// CR 119.10: settle one source's positive gain against the prior and
@@ -610,9 +610,16 @@ pub(super) fn replace_quantity(
     member: QuantityMember<'_>,
     original: &Quantity,
     produced_by_effect: bool,
-    entry_addition: Option<&Quantity>,
+    givers: &[&EntryGiver],
 ) -> Result<QuantityApplication, RuleError> {
-    let settled = settle_quantity(txn, member, original, produced_by_effect, entry_addition)?;
+    let mut given = Quantity::zero();
+    for giver in givers {
+        given.add(&giver.amount);
+    }
+    let mut total = original.clone();
+    total.add(&given);
+    let addition = (!givers.is_empty()).then_some(&given);
+    let settled = settle_quantity(txn, member, &total, produced_by_effect, addition)?;
     match settled.body {
         None => Ok(settled.application),
         Some(_) => Err("this event cannot be replaced by instructions".into()),
