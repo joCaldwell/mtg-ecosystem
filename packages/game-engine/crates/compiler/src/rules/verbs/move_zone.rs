@@ -144,6 +144,8 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         }
     };
     let what = what.as_ref();
+    let you = PlayerExpr::you(cx.context);
+    let own_entry = |attacking| moving::entry(you.clone(), *tapped == Some(true), attacking);
     // CR 110.2a and 614.1c: a permanent card from your graveyard enters
     // under your control, tapped when the move specifies it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -198,13 +200,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             unmodified()?;
             return Ok(cx.act(Verb::Move {
                 what: set,
-                to: Destination::Battlefield {
-                    face: kir::EntryFace::Front,
-                    controller: PlayerExpr::you(cx.context),
-                    tapped: *tapped == Some(true),
-                    counters: vec![],
-                    attacking,
-                },
+                to: own_entry(attacking),
             }));
         }
         if let Some(set) = card_result::counted_group(cx, what) {
@@ -213,13 +209,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             }
             return Ok(cx.act(Verb::Move {
                 what: set,
-                to: Destination::Battlefield {
-                    face: kir::EntryFace::Front,
-                    controller: PlayerExpr::you(cx.context),
-                    tapped: false,
-                    counters: vec![],
-                    attacking: None,
-                },
+                to: moving::entry(you, false, None),
             }));
         }
         if crate::compose::linked_exile::read(what) {
@@ -282,13 +272,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if *controller == Some(ast::EffectMoveZoneController::Owner) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
-        let entry = Destination::Battlefield {
-            face: kir::EntryFace::Front,
-            controller: PlayerExpr::you(cx.context),
-            tapped: *tapped == Some(true),
-            counters: vec![],
-            attacking,
-        };
+        let entry = own_entry(attacking);
         if let Some(set) = graveyard_set(cx, what)? {
             // CR 110.2a: your graveyard's cards, or every graveyard's.
             if !matches!(&set, SetExpr::Matching { zone, .. }
@@ -374,18 +358,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if own && place.owner.as_deref() == Some(&Owner::Your) {
             place.owner = Some(Box::new(Owner::ItsOwner));
         }
-        use ast::EffectMoveZoneOrder as Order;
-        let to = match (lower_zone_destination(&place)?, order) {
-            (to, None) => to,
-            (Destination::OwnerLibraryBottom, Some(Order::Random)) => {
-                Destination::OwnerLibraryBottomRandom
-            }
-            (
-                to @ (Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom),
-                Some(Order::Any),
-            ) => to,
-            _ => return Err(step("move-zone", "entry_modifier")),
-        };
+        let to = owners_place(&place, *order)?;
         return Ok(cx.act(Verb::Move { what, to }));
     }
     // CR 401.4: the owner orders cards put together in one library
@@ -417,24 +390,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         // only when the target is restricted to your graveyard, and "their
         // library" only when it is restricted to an opponent's.
         let graveyard_owner = from.owner.as_deref();
-        let (destination, own_library) = match to.as_ref() {
-            ast::ZoneRef {
-                zone: ast::Zone::Library,
-                position: Some(position),
-                depth: None,
-                owner,
-            } if owner.as_deref() == Some(&Owner::Your)
-                || (owner.as_deref() == Some(&Owner::Their)
-                    && graveyard_owner == Some(&Owner::AnOpponent)) =>
-            {
-                let destination = match position {
-                    Position::Top => Destination::OwnerLibraryTop,
-                    Position::Bottom => Destination::OwnerLibraryBottom,
-                };
-                (destination, owner.as_deref() == Some(&Owner::Your))
-            }
-            _ => (lower_zone_destination(to)?, false),
-        };
+        let own_library = to.owner.as_deref() == Some(&Owner::Your);
+        let destination = moving::place(to, None, |owner| match owner {
+            Owner::Your | Owner::ItsOwner => true,
+            Owner::Their => graveyard_owner == Some(&Owner::AnOpponent),
+            _ => false,
+        })
+        .ok_or_else(|| operand("destination", variant(&to.zone)))?;
         if !matches!(
             destination,
             Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom
@@ -451,35 +413,22 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if yours && cx.event.your_dead() {
         place.owner = Some(Box::new(Owner::ItsOwner));
     }
-    let to = lower_zone_destination(&place)?;
-    if let Some(object) = referent::successor(cx, what, &to)? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to,
-        }));
-    }
-    if yours {
+    let to = owners_place(&place, None)?;
+    if yours && referent::successor(cx, what, &to)?.is_none() {
         return Err(operand("destination", "library"));
     }
-    // CR 700.7: the account binds "this <noun>" to the source; a source that
-    // left through its trigger is the event object, read above.
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::source(),
-            to,
-        }));
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to,
-        }));
-    }
-    if let Some(what) = referent::pronoun(cx, what)? {
-        return Ok(cx.act(Verb::Move { what, to }));
-    }
-    let what = printed_set(cx, what, TargetRequirement::Permanent)?;
+    let what = moving::which(cx, what, &to, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Move { what, to }))
+}
+
+/// A place of the moved card's owner, by the words "its owner's".
+fn owners_place(
+    to: &ast::ZoneRef,
+    order: Option<ast::EffectMoveZoneOrder>,
+) -> Result<Destination, Failure> {
+    moving::place(to, order, |owner| *owner == Owner::ItsOwner)
+        .filter(|to| *to != Destination::OwnerHand)
+        .ok_or_else(|| operand("destination", variant(&to.zone)))
 }
 
 /// CR 110.2a, 608.2f: the cards of every graveyard, or the ones "each
@@ -550,30 +499,15 @@ fn own_card_destination(
     entry: Option<&ast::BattlefieldEntryModifiers>,
 ) -> Result<Destination, Failure> {
     if library::zone_is(to, ast::Zone::Battlefield, None, None) {
-        let (counters, attacking, face) = entry_modifiers(cx, entry)?;
-        return Ok(Destination::Battlefield {
-            face,
-            controller: PlayerExpr::you(cx.context),
-            tapped,
-            counters,
-            attacking,
-        });
+        return moving::arrival(cx, PlayerExpr::you(cx.context), tapped, entry);
     }
     if tapped || entry.is_some() {
         return Err(step("move-zone", "entry_modifier"));
     }
-    for (position, destination) in [
-        (Position::Top, Destination::OwnerLibraryTop),
-        (Position::Bottom, Destination::OwnerLibraryBottom),
-    ] {
-        if library::zone_is(to, ast::Zone::Library, Some(&Owner::Your), Some(position)) {
-            return Ok(destination);
-        }
-    }
-    if library::zone_is(to, ast::Zone::Hand, Some(&Owner::Your), None) {
-        return Ok(Destination::OwnerHand);
-    }
-    lower_zone_destination(to)
+    moving::place(to, None, |owner| {
+        matches!(owner, Owner::Your | Owner::ItsOwner)
+    })
+    .ok_or_else(|| operand("destination", variant(&to.zone)))
 }
 
 /// CR 113.6m, 400.7, 603.5: an ability functioning from its card's
@@ -587,10 +521,10 @@ pub(super) fn own_zone_card(
     to: Destination,
     verb: &'static str,
 ) -> Result<Instruction, Failure> {
-    let graveyard = crate::compose::costs::your_graveyard(from);
-    if !graveyard && !crate::compose::costs::your_hand(from) {
-        return Err(step(verb, "from"));
-    }
+    let graveyard = match moving::from(from) {
+        Some(zone) => zone == ast::Zone::Graveyard,
+        None => return Err(step(verb, "from")),
+    };
     // CR 400.7f, 603.6e: an Aura's host-departure trigger moves the card
     // the Aura became in its owner's graveyard.
     let what = match referent::successor(cx, what, &to)? {

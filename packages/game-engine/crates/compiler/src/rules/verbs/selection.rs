@@ -40,7 +40,6 @@
 use super::*;
 use crate::references::PrefixPick;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
 
 fn reject(detail: &str) -> Failure {
     step("look-at", detail)
@@ -566,13 +565,11 @@ fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destin
         {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
-        return Ok(Destination::Battlefield {
-            face: kir::EntryFace::Front,
-            controller: PlayerExpr::you(cx.context),
-            tapped: *tapped == Some(true),
-            counters: vec![],
-            attacking: None,
-        });
+        return Ok(moving::entry(
+            PlayerExpr::you(cx.context),
+            *tapped == Some(true),
+            None,
+        ));
     }
     if tapped.is_some() {
         return Err(step("move-zone", "entry_modifier"));
@@ -595,37 +592,23 @@ pub(super) fn inspected_destination(
     owner: &PlayerExpr,
     library: bool,
 ) -> Result<Destination, Failure> {
-    use ast::EffectMoveZoneOrder as Order;
-    let ast::ZoneRef {
-        zone,
-        position,
-        depth: None,
-        owner: Some(printed),
-    } = to
-    else {
-        return Err(operand("destination", "inspected_zone"));
-    };
-    if !match printed.as_ref() {
-        Owner::Your => owner.is_you(),
-        Owner::Their | Owner::ThatPlayer => !owner.is_you(),
-        _ => false,
-    } {
-        return Err(operand("destination", "inspected_owner"));
+    let own = owner.is_you();
+    let rejected = |detail| Err(operand("destination", detail));
+    if !matches!(to.owner.as_deref(), Some(Owner::Your) if own)
+        && !matches!(to.owner.as_deref(), Some(Owner::Their | Owner::ThatPlayer) if !own)
+    {
+        return rejected("inspected_owner");
     }
-    match (zone, position, order) {
-        (ast::Zone::Hand, None, None) => Ok(Destination::OwnerHand),
-        (ast::Zone::Graveyard, None, None) => Ok(Destination::OwnerGraveyard),
-        (ast::Zone::Library, Some(Position::Bottom), Some(Order::Random)) if library => {
-            Ok(Destination::OwnerLibraryBottomRandom)
+    match moving::place(to, order, |_| true) {
+        Some(to @ (Destination::OwnerHand | Destination::OwnerGraveyard)) => Ok(to),
+        Some(to @ Destination::OwnerLibraryBottomRandom) if library => Ok(to),
+        _ if to.zone == ast::Zone::Library && to.position.is_some() && !own => {
+            Err(reject("library_owner"))
         }
-        (ast::Zone::Library, Some(_), _) if !owner.is_you() => Err(reject("library_owner")),
-        (ast::Zone::Library, Some(Position::Top), None | Some(Order::Any)) if library => {
-            Ok(Destination::OwnerLibraryTop)
+        Some(to @ (Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom)) if library => {
+            Ok(to)
         }
-        (ast::Zone::Library, Some(Position::Bottom), None | Some(Order::Any)) if library => {
-            Ok(Destination::OwnerLibraryBottom)
-        }
-        _ => Err(operand("destination", "inspected_zone")),
+        _ => rejected("inspected_zone"),
     }
 }
 

@@ -192,35 +192,7 @@ pub(super) fn lower(
             to: Destination::OwnerHand,
         }));
     }
-    if let Some(object) = referent::successor(cx, what, &Destination::OwnerHand)? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to: Destination::OwnerHand,
-        }));
-    }
-    // CR 700.7: the account binds "this <noun>" to the source; a source that
-    // left through its trigger is the event object, read above.
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::source(),
-            to: Destination::OwnerHand,
-        }));
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::One { object },
-            to: Destination::OwnerHand,
-        }));
-    }
-    if let Some(what) = referent::pronoun(cx, what)? {
-        return Ok(cx.act(Verb::Move {
-            what,
-            to: Destination::OwnerHand,
-        }));
-    }
-    let what = zoned_target(cx, what, TargetRequirement::SpellOrPermanent)?;
-    Ok(cx.act(Verb::Move {
-        what,
-        to: Destination::OwnerHand,
-    }))
+    let to = Destination::OwnerHand;
+    let what = moving::which(cx, what, &to, TargetRequirement::SpellOrPermanent)?;
+    Ok(cx.act(Verb::Move { what, to }))
 }

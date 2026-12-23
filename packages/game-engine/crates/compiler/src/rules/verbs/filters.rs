@@ -281,21 +281,12 @@ pub(super) fn graveyard_filter(
         Some(Owner::Their | Owner::ThatPlayer) if let Some(of) = mover => {
             kir::ZoneExpr::Graveyard { of }
         }
-        Some(Owner::Your) => kir::ZoneExpr::Graveyard {
-            of: PlayerExpr::you(cx.context),
+        Some(Owner::Any) => kir::ZoneExpr::Graveyards,
+        owner => match moving::whose(cx, owner, None)? {
+            Some(PlayerExpr::EachPlayer) => kir::ZoneExpr::Graveyards,
+            Some(of) if of.is_you() || of.is_target() => kir::ZoneExpr::Graveyard { of },
+            _ => return Err(operand("set", "graveyard_owner")),
         },
-        Some(Owner::AllPlayers | Owner::Any | Owner::EachPlayer) => kir::ZoneExpr::Graveyards,
-        Some(Owner::PlayerRef(player))
-            if matches!(
-                &**player,
-                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-            ) =>
-        {
-            kir::ZoneExpr::Graveyard {
-                of: pilot_player(cx, player)?,
-            }
-        }
-        _ => return Err(operand("set", "graveyard_owner")),
     };
     let mut filter = filter.clone();
     let printed = filter.zone.take();

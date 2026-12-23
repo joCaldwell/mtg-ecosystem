@@ -466,10 +466,7 @@ fn shuffle_part(
                     .zip(crate::references::player_path(who))
                     .is_some_and(|(owner, who)| owner.names_member(&who)) =>
         {
-            SetExpr::Matching {
-                zone: kir::ZoneExpr::Graveyards,
-                filter: Pred::default(),
-            }
+            moving::whole_graveyard(PlayerExpr::EachPlayer)
         }
         (_, ast::ObjectRef::ZoneCards(cards))
             if cards.zone == ast::ObjectRefZoneCardsZone::Graveyard =>
@@ -490,10 +487,7 @@ fn shuffle_part(
                 }
                 _ => return Err(reject()),
             };
-            SetExpr::Matching {
-                zone: kir::ZoneExpr::Graveyard { of: player },
-                filter: Pred::default(),
-            }
+            moving::whole_graveyard(player)
         }
         _ => return Err(reject()),
     })
@@ -656,24 +650,11 @@ fn destination(
     tapped: bool,
 ) -> Result<kir::Destination, Failure> {
     if zone_is(to, ast::Zone::Battlefield, None, None) {
-        return Ok(kir::Destination::Battlefield {
-            face: kir::EntryFace::Front,
-            controller: player.clone(),
-            tapped,
-            counters: vec![],
-            attacking: None,
-        });
+        return Ok(moving::entry(player.clone(), tapped, None));
     }
-    if tapped {
-        return Err(search_error("destination"));
-    }
-    if zone_is(to, ast::Zone::Hand, Some(owner), None) {
-        Ok(kir::Destination::OwnerHand)
-    } else if zone_is(to, ast::Zone::Graveyard, Some(owner), None) {
-        Ok(kir::Destination::OwnerGraveyard)
-    } else {
-        Err(search_error("destination"))
-    }
+    moving::place(to, None, |printed| printed == owner)
+        .filter(|to| !tapped && matches!(to, Destination::OwnerHand | Destination::OwnerGraveyard))
+        .ok_or_else(|| search_error("destination"))
 }
 
 /// An exact printed zone, with no depth or other placement.

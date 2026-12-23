@@ -9,11 +9,7 @@
 //! `accepts` says whether they may go to a place.
 
 mod accepts;
-#[cfg(debug_assertions)]
-mod audit;
 mod origin;
-#[cfg(debug_assertions)]
-mod target;
 
 use super::*;
 
@@ -89,16 +85,7 @@ impl VerbDesc for MoveZone {
         _evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match verb {
-            Verb::Move { what, to } => {
-                let tiers = walk.admits(what, to);
-                #[cfg(debug_assertions)]
-                super::GRID.lock().unwrap().push((
-                    format!("{what:?} -> {to:?}"),
-                    tiers.clone(),
-                    walk.audit_move(what, to),
-                ));
-                tiers
-            }
+            Verb::Move { what, to } => walk.admits(what, to),
             Verb::ReturnFromLinkedExile
                 if walk.env.context == Context::Triggered
                     && walk.env.event.is_some_and(|event| {
