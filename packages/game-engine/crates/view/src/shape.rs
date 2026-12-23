@@ -519,6 +519,10 @@ pub enum ManaEffect {
     /// CR 118.3, 122.1: removes a fixed number of counters from the source
     /// itself.
     RemoveCounters,
+    /// CR 107.14: pays energy counters.
+    Energy {
+        amount: Quantity,
+    },
     Other,
 }
 

@@ -285,6 +285,7 @@ function effectText(e: ManaEffect, name: string): string {
     case 'sacrifice': return e.source ? `sacrifice ${name}` : 'sacrifice';
     case 'tap_other': return 'tap another';
     case 'remove_counters': return 'remove counters';
+    case 'energy': return `${e.amount} energy`;
     case 'other': return 'additional effect';
   }
 }
@@ -298,12 +299,12 @@ export function productions(source: PaymentSource, name: string): Production[] {
   });
 }
 
-/** What a whole plan does besides its mana: one total of the damage and one
- * of the life its sources name, every other effect source by source. */
+/** What a whole plan does besides its mana: one total each of the damage,
+ * life and energy its sources name, every other effect source by source. */
 export function planEffects(plan: readonly Production[]): string[] {
   const totals = new Map<string, bigint>();
   const said = plan.flatMap((p) => p.ability.effects?.length ? p.ability.effects.flatMap((e) => {
-    if ((e.effect !== 'damage' && e.effect !== 'life') || !e.amount) return [() => effectText(e, p.name)];
+    if ((e.effect !== 'damage' && e.effect !== 'life' && e.effect !== 'energy') || !e.amount) return [() => effectText(e, p.name)];
     const { effect } = e, sum = totals.get(effect);
     totals.set(effect, (sum ?? 0n) + BigInt(e.amount));
     return sum === undefined ? [() => effectText({ ...e, amount: String(totals.get(effect)) }, p.name)] : [];

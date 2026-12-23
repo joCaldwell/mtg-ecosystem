@@ -6068,6 +6068,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 107.14: pays energy counters.",
+          "properties": {
+            "amount": {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            "effect": {
+              "const": "energy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "effect",
+            "amount"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "effect": {
               "const": "other",
