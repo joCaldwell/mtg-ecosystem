@@ -29,9 +29,12 @@ export function DeckPanel() {
   // once an agent is connected or they hold something. The open tab stays.
   const { hasAgent, hasMemories } = usePreferences();
   const filled = state.cards.some(card => card.role !== "commander");
-  const shown = PANEL_VIEWS.filter(item => item.id === ui.tab || (
-    item.id === "checks" || item.id === "power" || item.id === "history" ? filled
-      : item.id === "memories" ? hasAgent || hasMemories : true));
+  const shown = PANEL_VIEWS.filter(({ id }) => {
+    if (state.deck.id < 0 && (id === "power" || id === "memories")) return false;
+    if (id === ui.tab) return true;
+    if (id === "checks" || id === "power" || id === "history") return filled;
+    return id !== "memories" || hasAgent || hasMemories;
+  });
   const showTabs = !ui.openCard && !ui.reviewing;
   const showReview = !ui.openCard && ui.reviewing;
   const [briefVisited, setBriefVisited] = useState(ui.tab === "brief");

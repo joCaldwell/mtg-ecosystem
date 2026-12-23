@@ -1,3 +1,4 @@
+import { GuestRecovery } from "./GuestSave.tsx";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 // The deck view. The list stays in place beside the side panel, including
@@ -74,7 +75,7 @@ function DeckScreen() {
     }
   }, [ui.openDialog, state.deck.id]);
   // Only this deck's and the global memories can mark its rows (contract §7).
-  const memories = useQuery(() => api.deckMemories(state.deck.id), [state.deck.id], { resources: ["memories"], deckId: state.deck.id });
+  const memories = useQuery(() => state.deck.id < 0 ? Promise.resolve(null) : api.deckMemories(state.deck.id), [state.deck.id], { resources: ["memories"], deckId: state.deck.id });
   const waitingChanges = useMemo(() => waitingDeckChanges(state), [state]);
   const reviewAdds = useMemo(() => ui.reviewing ? waitingChanges.flatMap(change => change.adds) : undefined, [ui.reviewing, waitingChanges]);
   const reviewCuts = useMemo(() => ui.reviewing
@@ -139,6 +140,7 @@ function DeckScreen() {
           <div data-deck-compact className={styles.compact}><DeckHeader compact review={review} /></div>
           <div ref={hero} data-deck-hero><DeckHeader review={review} /></div>
           <div data-deck-workspace className={styles.workspace}>
+            {state.deck.id < 0 && <GuestRecovery />}
             <DeckBody
               toolbar={<DeckToolbar />}
               list={
@@ -155,7 +157,7 @@ function DeckScreen() {
                           target="_blank" rel="noopener noreferrer" aria-label={`View on EDHREC for ${leader.name} (opens in a new tab)`}>
                           View on EDHREC
                         </ButtonLink>
-                        <ButtonLink icon={<Icon name="bot" />} href={`${href({ page: "settings" })}#connections`}>Work with an AI agent</ButtonLink>
+                        {state.deck.id > 0 && <ButtonLink icon={<Icon name="bot" />} href={`${href({ page: "settings" })}#connections`}>Work with an AI agent</ButtonLink>}
                       </>}
                     </>} />
                   {editable && <SelectionBar />}

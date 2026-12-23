@@ -1,3 +1,5 @@
+import { addCard, patchCard, removeCard } from "./deck/card-edit.ts";
+import { guestDeck } from "./guest.ts";
 import { saveDeckLayout } from "./folders.ts";
 import { applicationPorts, SERVER_RELAY_PATH, type ApplicationFactory } from "./application.ts";
 import { approvePairing, createPairing, listServers, pairingDetails, pairingPending, pairingState, removeServer, renameServer, verifyServerKey } from "./servers.ts";
@@ -32,7 +34,7 @@ import { clientIp, ipBucket, securityHeaders } from "./mode.ts";
 import { allowedRequest, getMode, localActor, publicOrigin, type Mode } from "./mode.ts";
 import { createToken, listTokens, revokeToken } from "./tokens.ts";
 import { activityPage, latestActivity } from "./activity.ts";
-import { cardsNamed, requireCardById, suggestNames } from "./cards.ts";
+import { cardsNamed, suggestNames } from "./cards.ts";
 import { PKG_ROOT, SCHEMA_VERSION, withTransaction } from "./db.ts";
 import { AppError, ServiceError } from "./errors.ts";
 import { getFocus, setFocus } from "./focus.ts";
@@ -41,7 +43,7 @@ import { compareDecks, forkDeck } from "./deck/fork.ts";
 import { applyImport, diffImport, exportDeck, exportPublicDeck, previewNewImport } from "./deck/interop.ts";
 import { ownershipEvidence } from "./deck/sourcing.ts";
 import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.ts";
-import { applyChanges, setQuantity, undo } from "./deck/membership.ts";
+import { applyChanges, undo } from "./deck/membership.ts";
 import { knownTokens, tokenPrintings } from "./deck/tokens.ts";
 import { getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
 import {
@@ -58,17 +60,13 @@ import {
   deleteDeck,
   deleteSlot,
   deleteTag,
-  findDeckCard,
   listDecks,
-  organizeCard,
   renameDeck,
   requireDeck,
   requireViewableDeck,
   renameTag,
   setDeckCategory,
   setDeckParent,
-  shortlistCard,
-  unshortlistCard,
   updateSlot,
 } from "./deck/service.ts";
 import { getProfile, getDocumentEdit, listDocumentEdits, ruleDocumentEdit, setProfile } from "./documents.ts";
@@ -412,43 +410,17 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("POST", /^\/api\/decks\/(\d+)\/cards$/, (actor, [id], body) => withTransaction(db, () => {
     const deckId = num(id);
     const oracleId = String(body.oracle_id);
-    if (body.maybe) {
-      shortlistCard(db, actor, deckId, oracleId, String(body.maybe_note ?? ""));
-      organizeCard(db, actor, deckId, oracleId, { slotId: body.slot_id, secondarySlotIds: body.secondary_slot_ids });
-    }
-    else
-      applyChanges(
-        db,
-        actor,
-        deckId,
-        [{ action: "add", oracle_id: oracleId, slot_id: body.slot_id ?? undefined, secondary_slot_ids: body.secondary_slot_ids, role: body.role, quantity: body.quantity }],
-        { kind: "edit" },
-      );
+    addCard(db, actor, deckId, oracleId, body);
     return { state: state(actor, deckId) };
   }));
   route("PATCH", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)$/, (actor, [id, oid], body) => withTransaction(db, () => {
     const deckId = num(id);
-    if (body.maybe !== undefined) {
-      const row = findDeckCard(db, actor, deckId, oid);
-      if (!row) throw new ServiceError(`${requireCardById(db, oid).name} is not in this deck`, 404);
-      if (body.maybe && !row.maybe)
-        applyChanges(db, actor, deckId, [{ action: "cut", oracle_id: oid, park: true }], { kind: "edit" });
-      if (!body.maybe && row.maybe)
-        applyChanges(db, actor, deckId, [{ action: "add", oracle_id: oid }], { kind: "edit" });
-    }
-    if (body.maybe_note !== undefined) shortlistCard(db, actor, deckId, oid, String(body.maybe_note));
-    if (body.role !== undefined)
-      applyChanges(db, actor, deckId, [{ action: "role", oracle_id: oid, role: body.role }], { kind: "edit" });
-    if (body.quantity !== undefined) setQuantity(db, actor, deckId, oid, num(body.quantity));
-    if (body.slot_id !== undefined || body.secondary_slot_ids !== undefined || body.tag_ids !== undefined)
-      organizeCard(db, actor, deckId, oid, { slotId: body.slot_id, secondarySlotIds: body.secondary_slot_ids, tagIds: body.tag_ids });
+    patchCard(db, actor, deckId, oid, body.quantity === undefined ? body : { ...body, quantity: num(body.quantity) });
     return { state: state(actor, deckId) };
   }));
   route("DELETE", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)$/, (actor, [id, oid]) => {
     const deckId = num(id);
-    const row = findDeckCard(db, actor, deckId, oid);
-    if (row?.maybe) unshortlistCard(db, actor, deckId, oid);
-    else applyChanges(db, actor, deckId, [{ action: "cut", oracle_id: oid, quantity: "all" }], { kind: "edit" });
+    removeCard(db, actor, deckId, oid);
     return { state: state(actor, deckId) };
   });
   route("GET", /^\/api\/decks\/(\d+)\/cards\/([0-9a-z-]+)\/history$/, (actor, [id, oid]) => ({
@@ -994,6 +966,17 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       }
       if (mode === "hosted" && req.method === "GET" && url.pathname === "/consent.js") {
         res.writeHead(200,{"Content-Type":"text/javascript"}); return void res.end(consentScript);
+      }
+      // Guest edits have no account dispatch, command receipts or change notifications.
+      if (req.method === "POST" && url.pathname === "/api/guest/deck") {
+        if (mode !== "hosted") return json(404, { error: "Guest decks require hosted mode" });
+        if (req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
+        rateLimit("unauthenticated", clientIp(req));
+        rateLimit("guest", clientIp(req));
+        if ((await readRequestBody(req)).length > 640000) throw new ServiceError("Browser deck request too large", 413);
+        const body = await readJson(req);
+        if (body.action?.kind === "search") rateLimit("anonymous_search", clientIp(req));
+        return json(200, guestDeck(db, body), true);
       }
       // Health contains shared facts only; every other API/event request needs a principal.
       const actor = url.pathname === "/api/health" ? localActor() :

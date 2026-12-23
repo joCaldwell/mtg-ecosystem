@@ -1,33 +1,42 @@
-// Isolated origin with real IndexedDB, no account, seed or backend.
+// A browser-only library on serve.ts. Use the same origin and storage in both tabs.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 import { chromium } from "playwright-core";
-import { closeBrowser } from "./lib/browser.mjs";
+import { closeBrowser, originArg, stubExternal } from "./lib/browser.mjs";
 
-const source = new URL("../../multiverse/web/src/api/guest-library.ts", import.meta.url);
-const body = stripTypeScriptTypes(readFileSync(source, "utf8"));
+const origin = originArg();
 const browser = await chromium.launch();
 try {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ baseURL: origin, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+  await stubExternal(context, origin);
+  const unexpected = [];
+  context.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/") && !/^\/api\/(session$|guest\/deck$|card-images\/public\/|resolve$|search$|public\/)/.test(path)) unexpected.push(path);
+  });
   const page = await context.newPage(), other = await context.newPage();
-  await context.route("**/*", route => route.abort());
-  await context.route("https://guest.invalid/", route => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
-  await context.route("https://guest.invalid/library.js", route => route.fulfill({ contentType: "text/javascript", body }));
-  await page.goto("https://guest.invalid/");
-  const card = { oracle_id: "fixture", role: "commander", quantity: 1, maybe: 0, maybe_note: "" };
-  const first = await page.evaluate(async card => (await import("/library.js")).createGuestDeck({
-    name: "Draft", cards: [{ ...card, cents: 999 }], slug: "private",
-  }), card);
-  await Promise.all([page.reload(), other.goto(page.url())]);
-  const restored = await page.evaluate(async id => (await import("/library.js")).readGuestDeck(id), first.id);
-  assert.deepEqual(restored, { id: first.id, revision: 1, name: "Draft", cards: [card] });
-  const results = await Promise.all([page, other].map((tab, i) => tab.evaluate(async edit =>
-    (await import("/library.js")).saveGuestDeck(edit), { ...restored, name: i ? "Second" : "First" })));
-  assert.equal(results.filter(r => r === "conflict").length, 1);
-  const winner = results.find(r => r !== "conflict");
-  assert.equal(winner.revision, 2);
-  assert.deepEqual(await page.evaluate(async () => (await import("/library.js")).listGuestDecks()), [winner]);
+  const button = (tab, name) => tab.getByRole("button", { name, exact: true }).first();
+  await page.goto("/decks");
+  await button(page, "Import deck").click();
+  await page.locator("dialog textarea").fill("1 Sol Ring\n1 Forest");
+  await button(page, "Preview").click();
+  await button(page, "Apply the import").click();
+  await button(page, "Saved in this browser").waitFor();
+  const url = page.url();
+  await other.goto(url);
+  for (const tab of [page, other]) await button(tab, "Edit the thesis").click();
+  await page.locator("textarea").fill("First edit");
+  await other.locator("textarea").fill("Second edit");
+  await button(page, "Save").click();
+  await button(page, "Edit the thesis").waitFor();
+  await button(other, "Save").click();
+  await button(other, "Keep both").click();
+  await other.waitForURL(next => next.href !== url);
+  for (const [tab, value] of [[page, "First edit"], [other, "Second edit"]]) {
+    await tab.reload();
+    await tab.getByText(value, { exact: true }).first().waitFor();
+    await tab.getByText("Sol Ring", { exact: true }).first().waitFor();
+  }
+  assert.deepEqual(unexpected, []);
 } finally {
   await closeBrowser(browser);
 }

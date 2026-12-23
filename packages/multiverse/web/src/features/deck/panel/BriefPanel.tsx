@@ -83,7 +83,7 @@ export function BriefPanel() {
         {pending(["constraints"])}
       </BriefField>
 
-      <section className={styles.engines} ref={engines}>
+      {deckId > 0 && <section className={styles.engines} ref={engines}>
         <div className={styles.head}>
           <Eyebrow as="h2">Engines</Eyebrow>
           {!form && !readOnly && (
@@ -115,7 +115,7 @@ export function BriefPanel() {
         )}
         {form && !form.engine && <EngineEditor onClose={closeForm} />}
         {pending(["engine_set", "engine_remove"])}
-      </section>
+      </section>}
 
       {readOnly && <Text tone="faint" size="xs" as="p">This archived brief is read-only.</Text>}
 

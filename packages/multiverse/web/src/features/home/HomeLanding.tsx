@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "../../api/useQuery.ts";
-import { requestSignIn } from "../../app/routes.ts";
+import { navigate } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { Button, Loading, Page } from "../../ui/index.ts";
 import { LegalFooter } from "../auth/LegalFooter.tsx";
@@ -18,9 +18,9 @@ export function HomeLanding() {
   return <Page width="full" footer={<LegalFooter />}>
     {loading ? <Loading /> : selected ?
       <HomeShowcase selected={selected} decks={decks} onSelect={select}
-        onNew={() => requestSignIn("Sign in to build a deck")} onImport={() => requestSignIn("Sign in to import a deck")} /> :
+        onNew={() => navigate({ page: "decks" }, { hash: "new" })} onImport={() => navigate({ page: "decks" }, { hash: "import" })} /> :
       <HomeBanner art={session.backdrop ? [session.backdrop] : null} title="Build Commander decks. Play them with your playgroup.">
-        <Button variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn()}>Sign in</Button>
+        <Button variant="primary" aria-haspopup="dialog" onClick={() => navigate({ page: "decks" }, { hash: "new" })}>New deck</Button>
       </HomeBanner>}
     {!loading && <RecentlyShared exclude={decks} />}
   </Page>;

@@ -30,6 +30,18 @@ test("hosted HTTP session cookies scope UI data; metadata, headers, invite gate 
     const id=enroll(f.db,"second",createInvite(f.db,OWNER).code).user_id;
     const cookie=await f.session("second");createDeck(f.db,{user_id:id,via:"ui",label:"ui"},"Second deck");
     assert.equal((await f.call("/api/decks")).status,401);
+    // A browser deck is independent even with a valid cookie and the same name.
+    const deck = { name: "Second deck", category: "paper", cards: [], slots: [], tags: [], brief: { thesis: "", constraints_md: "" } };
+    const guest = (action: object, fields = {}) => f.call("/api/guest/deck", {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ deck: { ...deck, ...fields }, action }),
+    });
+    const saved = await (await guest({ kind: "add", oid: "id-atraxa", patch: { role: "commander" } })).json() as any;
+    assert.equal(saved.state.computed.card_count, 1);
+    assert.equal(saved.state.log.length, 1);
+    assert.equal((await guest({ kind: "read" }, { user_id: id })).status, 400);
+    assert.equal((await guest({ kind: "patch", oid: "id-atraxa", patch: { slot_id: 1 } }, saved.snapshot)).status, 400);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM decks WHERE name='Second deck'").get()!.n, 1);
     const response=await f.call("/api/decks",{headers:{Cookie:cookie}});
     assert.equal(response.status,200);assert.deepEqual((await response.json() as any[]).map(d=>d.name),["Second deck"]);
     assert.match(response.headers.get("content-security-policy")!,/img-src \x27self\x27 data:;/);

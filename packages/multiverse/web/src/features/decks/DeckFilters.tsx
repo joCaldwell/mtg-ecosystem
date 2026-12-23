@@ -1,3 +1,4 @@
+import { guestMode } from "../../api/guest-mode.ts";
 import { useDeckView } from "../../mtg/index.ts";
 import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../../api/client.ts";
@@ -21,7 +22,7 @@ export function useRosterFilters() {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [playableOnly, setPlayableOnly] = useState(false);
-  const listed = useQuery(() => api.playableDecks(), [], "decks");
+  const listed = useQuery(() => guestMode ? Promise.resolve(null) : api.playableDecks(), [], "decks");
   const playable = useMemo(() => listed.data ? new Set(listed.data.deck_ids) : null, [listed.data]);
   const { visibleGroups } = useFolders();
   const folder = useFolderFilter();
