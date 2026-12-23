@@ -88,15 +88,12 @@ export const filterReleaseTree = listing => listing.split('\n').filter(line => {
 
 // Exact compile inputs of `mtg-witness --bin scenario-capture`: excludes
 // packages/game-server, crates outside its normal dep closure (sim, env,
-// build-id, core-tests), test/example/bench sources, and witness-only card
-// fixtures that compiler/build.rs skips.
+// build-id, core-tests) and test/example/bench sources.
 export const filterCaptureTree = listing => listing.split('\n').filter(line => {
   const file = line.split('\t')[1];
   if (!file) return false;
   if (file === 'Cargo.toml' || file === 'Cargo.lock' || file === 'rust-toolchain.toml') return true;
-  if (file.startsWith('packages/game-engine/tests/fixtures/')) {
-    return !file.startsWith('packages/game-engine/tests/fixtures/witness-only/cards/');
-  }
+  if (file.startsWith('packages/game-engine/tests/fixtures/')) return true;
   if (file.startsWith('packages/game-engine/crates/')) {
     const crate = file.slice('packages/game-engine/crates/'.length).split('/', 1)[0];
     if (!CAPTURE_CRATES.has(crate)) return false;

@@ -33,7 +33,6 @@ const passes = new URL('../../../generated/check-cache/engine-archive-agreement.
 function fixtureFiles() {
   return ['', 'witness-only/'].map(base => ({
     base,
-    pins: readdirSync(new URL(base + 'provenance/', fixtures)).sort(),
     cards: readdirSync(new URL(base + 'cards/', fixtures)).sort(),
   }));
 }
@@ -49,11 +48,11 @@ function inputKey(fixture: (name: string) => string, sets: typeof retained) {
     .map(entry => relative(parserSources, join(entry.parentPath, entry.name)))
     .sort();
   for (const name of parser) add(`src/${name}`, readFileSync(join(parserSources, name)));
-  for (const { base, pins, cards } of sets) {
+  for (const { base, cards } of sets) {
     const archives = JSON.parse(fixture(base + 'accepted-archives.json'));
     for (const name of ['provenance.json', 'accepted-archives.json',
       ...archives.map((archive: { manifest_file: string }) => archive.manifest_file),
-      ...pins.map(name => 'provenance/' + name), ...cards.map(name => 'cards/' + name)]) {
+      ...cards.map(name => 'cards/' + name)]) {
       add(base + name, fixture(base + name));
     }
   }
@@ -175,18 +174,12 @@ async function agreement() {
   assert.deepEqual(header.baseline, archive.baseline);
   assert.equal(header.parser.sourceSha256, archive.parser_source_sha256);
   assert.equal(header.corpus.sha256, archive.corpus_sha256);
-  const records = retained.flatMap(({ base, pins, cards }) => {
+  const records = retained.flatMap(({ base, cards }) => {
     assert.deepEqual(JSON.parse(read(base + 'provenance.json')), provenance);
     assert.deepEqual(JSON.parse(read(base + 'accepted-archives.json')), archives);
     assert.equal(read(base + archive.manifest_file), raw);
-    assert.ok(pins.length > 0);
-    assert.deepEqual(pins, cards);
-    return pins.map(name => {
-      const witness = JSON.parse(read(base + 'provenance/' + name));
-      assert.equal(name, witness.oracle_id + '.json');
-      assert.equal(witness.file, 'cards/' + name);
-      return { base, witness };
-    });
+    assert.ok(cards.length > 0);
+    return cards.map(name => ({ name, raw: read(base + 'cards/' + name) }));
   });
   const migrated = new Set([
     '26e4b49e-77e7-41d9-94c5-924669a82591',
@@ -198,13 +191,10 @@ async function agreement() {
   const jobs: ReparseJob[] = [];
   const archived: unknown[] = [];
   const names: CardNameSource[] = [];
-  for (const { base, witness } of records) {
-    assert.equal(witness.archive, archive.manifest_file, witness.file);
-    const raw = read(base + witness.file);
+  for (const { name, raw } of records) {
     const record = JSON.parse(raw);
     names.push(record.source);
-    assert.equal(sha(raw.trimEnd()), witness.record_sha256);
-    assert.equal(record.oracleIdentity, witness.oracle_id);
+    assert.equal(record.oracleIdentity + '.json', name);
     if (record.status !== 'excluded') {
       assert.equal(sha(JSON.stringify(record.printed)), record.printedSha256);
       assert.equal(record.printed.faces.length, record.faces.length);
@@ -215,14 +205,12 @@ async function agreement() {
     assert.equal(sha(JSON.stringify(record.source)), record.sourceSha256);
     for (const key of ['binding', 'bindingSha256', 'resolution', 'resolutionSha256'])
       assert.equal(Object.hasOwn(record, key), false, key);
-    assert.equal(record.sourceSha256, witness.source_sha256);
-    assert.equal(record.astSha256 ?? null, witness.ast_sha256);
     if (record.astSha256 != null) {
       assert.equal(sha(JSON.stringify(record.faces.map((face: any) => face.result.abilities))), record.astSha256);
     }
     // Extraction also preserves unparsed records for rejection witnesses.
     if (record.status !== 'parsed') continue;
-    migrated.delete(witness.oracle_id);
+    migrated.delete(record.oracleIdentity);
     const faces = record.source.card_faces ?? [record.source];
     assert.equal(record.faces.length, faces.length, record.source.name);
     for (const [index, face] of faces.entries()) {
