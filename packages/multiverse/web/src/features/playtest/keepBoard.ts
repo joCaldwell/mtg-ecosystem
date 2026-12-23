@@ -365,7 +365,7 @@ export function keepBoard({ session, started, kept: { board, dropped }, round, c
   if (!numbered) rows.push({ title: "Turn number", reason: "A player left, or a turn was added or skipped, so it may be off.", source: null, count: 1 });
   const phase = step === "postcombat_main" ? "second main phase" : "first main phase";
   return {
-    moment: { turn: `${whose(now.seat)} turn${numbered ? ` ${turn}` : ""}`, phase },
+    moment: { turn: `${board.active ? `Seat ${board.active + 1}'s` : "your"} turn${numbered ? ` ${turn}` : ""}`, phase },
     rows,
     action: { type: "board", made: [...made.values()], frame: {
       objects, life, player, opponents, turn, active: now.seat,
