@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { existsSync, rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { timingSafeEqual } from "node:crypto";
 import * as sqlite from "node:sqlite";
 import { producePresentationFromCatalogBytes } from "@multiverse/game-server-sdk/presentation-producer";
@@ -308,7 +309,9 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
     },
     async lastAnswer(game, signal) {
       signal.throwIfAborted();
-      return lastAnswer(join(root(game), "registry", "matches", game.id, "worker", "match.sqlite3"));
+      const path = join(root(game), "registry", "matches", game.id, "worker", "match.sqlite3");
+      // Beside a busy writer a read now and then fails; the next one doesn't.
+      try { return lastAnswer(path); } catch { await delay(25, undefined, { signal }); return lastAnswer(path); }
     },
     async stop(game, reason, signal) {
       let cause: NativeDiagnosticCause = "private_file";
