@@ -1295,7 +1295,8 @@ fn apply_occurrence_leaf(
             object,
             destination,
         } => {
-            let (intended, entry) = entry_gift::entry_terms(authority, *object, *destination);
+            let (intended, entry) =
+                entry_gift::entry_terms(_txn, authority, *object, *destination)?;
             let (attached_to, attacking) = (entry.attached_to, entry.attacking);
             let face_down = matches!(
                 authority,

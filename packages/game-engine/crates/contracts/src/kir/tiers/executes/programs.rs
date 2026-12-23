@@ -303,11 +303,11 @@ pub(super) fn check_spell_programs(
     Ok(())
 }
 
-/// CR 607.2i, 702.33d: `paid` names additional costs the spell's caster may
+/// CR 607.2i, 702.33d: `paid` names optional costs the spell's caster may
 /// announce, of a card with these cast options.
 fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
     matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
-    && keys.iter().all(|key| key.of(own).is_some_and(CastOption::optional)))
+    && keys.iter().all(|key| key.of(own).is_some_and(|option| !option.required())))
 }
 
 /// CR 601.2b, 700.2a: a modal spell takes additional costs only as one

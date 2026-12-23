@@ -82,22 +82,33 @@ pub(super) fn lower_keywords_block(
         [one]
             if matches!(
                 one.keyword.as_str(),
-                "overload" | "mutate" | "spectacle" | "disturb"
+                "overload"
+                    | "mutate"
+                    | "spectacle"
+                    | "disturb"
+                    | "prowl"
+                    | "surge"
+                    | "freerunning"
+                    | "web-slinging"
+                    | "sneak"
+                    | "mayhem"
             ) =>
         {
             let source = match one.keyword.as_str() {
                 "overload" => face.spell_kind,
                 "mutate" => definition.characteristics.kind == CardKind::Creature,
                 "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
+                // CR 702.187c: a land's mayhem has no cost and plays it.
+                "mayhem" => definition.spell.is_some() && !definition.can_cast_from_graveyard(),
                 _ => true,
             };
-            if !source || cast_options::has_alternative(definition) {
+            if !source || one.keyword != "mayhem" && cast_options::has_alternative(definition) {
                 return Err(unsupported(
                     "keyword",
                     format!("keyword:{}:source", one.keyword),
                 ));
             }
-            let option = keywords::alternative_mana(one, text)?;
+            let option = keywords::alternative_cost(one, line, !face.spell_kind)?;
             definition.cast_options.push(option);
             return Ok(());
         }
@@ -259,37 +270,28 @@ fn lower_casting_keyword(
                 labels.triggered.push(label);
             }
         }
-        // CR 702.74a: evoke is an alternative cost of a
-        // permanent spell plus the entering sacrifice trigger.
-        "evoke" => {
-            let keys = cast_options::own(CastKeyword::Evoke);
-            let ([key], false, Some(_), false) = (
-                keys.as_slice(),
-                spell_kind,
-                &definition.spell,
-                cast_options::has_alternative(definition),
-            ) else {
-                return Err(unsupported("keyword", "keyword:evoke:source"));
-            };
-            definition.cast_options.push(keywords::evoke(one, line)?);
-            definition
-                .triggered
-                .push(TriggeredAbility::evoke_sacrifice(label, *key));
-            labels.triggered.push(label);
-        }
-        // CR 702.109a: dash is an alternative cost of a
-        // creature spell with a captured end-step return.
-        "dash" => {
+        // CR 702.74a, 702.109a, 702.152a: an alternative cost of a
+        // permanent spell and what the permanent does if it was paid.
+        "evoke" | "dash" | "blitz" => {
+            let name = one.keyword.as_str();
+            let refuse = || unsupported("keyword", format!("keyword:{name}:source"));
             if spell_kind
                 || definition.spell.is_none()
                 || cast_options::has_alternative(definition)
-                || definition.characteristics.kind != CardKind::Creature
+                || name != "evoke" && definition.characteristics.kind != CardKind::Creature
             {
-                return Err(unsupported("keyword", "keyword:dash:source"));
+                return Err(refuse());
             }
-            definition
-                .cast_options
-                .push(keywords::dash(one, label, text)?);
+            let key = |keyword| match cast_options::own(keyword).as_slice() {
+                [key] => Ok(*key),
+                _ => Err(refuse()),
+            };
+            let (option, trigger) = keywords::permanent_cost(one, label, line, key)?;
+            definition.cast_options.push(option);
+            if let Some(trigger) = trigger {
+                definition.triggered.push(trigger);
+                labels.triggered.push(label);
+            }
         }
         // CR 702.138a: escape casts the card from its owner's
         // graveyard for an alternative cost.

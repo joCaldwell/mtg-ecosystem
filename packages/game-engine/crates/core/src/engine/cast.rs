@@ -236,6 +236,10 @@ pub struct CastFacts {
     /// as the cast began; later reads use this record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) option_condition: Option<ConditionEvidence>,
+    /// CR 601.3b: it was begun at a time only its option with a timing of its
+    /// own allows, so it must announce that one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) late: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_uncounterable: bool,
     /// CR 106.6, 106.6a: the entry-counter riders of the mana that paid
@@ -294,6 +298,7 @@ impl CastFacts {
             permission,
             base,
             option_condition: None,
+            late: false,
             mana_uncounterable: false,
             mana_entry_counters: vec![],
         }

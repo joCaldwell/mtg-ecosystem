@@ -35,6 +35,13 @@ pub enum CastKeyword {
     Escape,
     Foretell,
     Conspire,
+    Prowl,
+    Surge,
+    Freerunning,
+    Blitz,
+    WebSlinging,
+    Sneak,
+    Mayhem,
 }
 
 impl CastKeyword {
@@ -59,6 +66,13 @@ impl CastKeyword {
             Self::Escape => ("escape", "Escape"),
             Self::Foretell => ("foretell", "Foretell"),
             Self::Conspire => ("conspire", "Conspire"),
+            Self::Prowl => ("prowl", "Prowl"),
+            Self::Surge => ("surge", "Surge"),
+            Self::Freerunning => ("freerunning", "Freerunning"),
+            Self::Blitz => ("blitz", "Blitz"),
+            Self::WebSlinging => ("web_slinging", "Web-slinging"),
+            Self::Sneak => ("sneak", "Sneak"),
+            Self::Mayhem => ("mayhem", "Mayhem"),
         }
     }
 
@@ -172,8 +186,27 @@ pub enum CastDeparture {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PermanentCompletion {
+    #[serde(default, skip_serializing_if = "crate::is_false")]
     pub grant_haste: bool,
-    pub delayed: kir::Node,
+    /// CR 702.190b: it enters tapped and attacking what the creature returned
+    /// for the option's cost attacked.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub attacking: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delayed: Option<kir::Node>,
+}
+
+/// CR 601.3b, 702.8a: when an option lets a spell be cast that its card's own
+/// timing doesn't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CastTiming {
+    /// As though the card had flash. The option is offered only to a cast
+    /// that needs it.
+    Flash,
+    /// CR 702.190a: during the caster's own declare blockers step, the only
+    /// time the option is offered.
+    DeclareBlockers,
 }
 
 /// CR 601.2f: what the objects chosen for an option take off the generic
@@ -208,6 +241,8 @@ pub struct CastOption {
     /// at [`kir::CondSite::SpellAnnouncement`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<kir::Cond>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<CastTiming>,
     /// CR 118.5: absent for an option that pays no mana, present for {0}.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana: Option<ManaCost>,
@@ -236,6 +271,7 @@ impl CastOption {
             opens: vec![],
             usable_from: vec![],
             when: None,
+            timing: None,
             mana: None,
             terms: vec![],
             less: None,

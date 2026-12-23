@@ -19,9 +19,9 @@
 //!   payments into spell copies with independent optional retargeting.
 //! - Splice (702.47) needs a private hand reveal during announcement and
 //!   rules-text composition before targets and the cost lock.
-//! - Nonmana flashback beyond fixed life payment or sacrificing a fixed
-//!   number of creatures or lands of one basic land type needs a broader
-//!   graveyard-cast payment contract.
+//! - Nonmana flashback beyond fixed life payment, tapping a fixed number of
+//!   permanents, or sacrificing a fixed number of creatures or lands of one
+//!   basic land type needs a broader graveyard-cast payment contract.
 //! - Enchant player (702.5d) needs an attachment host that can retain a
 //!   player through entry, state-based actions and multiplayer departure.
 //! - Unproved enchant qualities need proof of the same predicate in the
@@ -51,9 +51,9 @@ use activated::{equip_ability, equip_filter, equip_spelling};
 use affinity::only;
 pub(super) use affinity::{affinity, affinity_atoms, undaunted};
 pub(super) use cast_costs::{
-    alternative_mana, announced_zones, cast_option, dash, discard_to_cast, escape, evoke,
-    face_down, flashback, foretell, keyword_mana, madness, miracle, mode_cost, mode_cost_instance,
-    optional_cost, suspend,
+    alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
+    keyword_mana, madness, miracle, mode_cost, mode_cost_instance, optional_cost, permanent_cost,
+    suspend,
 };
 use cast_costs::{casualty, single_mana, spelled_keyword_mana};
 pub(crate) use cast_costs::{given_option, printed_mana};

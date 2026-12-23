@@ -1209,7 +1209,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","usable_from":["hand","command"],"mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
+    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(dash)));
     let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
     Driver::cast(&mut g, CardId(0));

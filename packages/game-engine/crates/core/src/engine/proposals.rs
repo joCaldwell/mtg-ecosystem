@@ -174,28 +174,53 @@ impl RulesTxn {
     }
 }
 
-/// CR 118.8-9, 601.2b: the options a cast of this face from `from` may
+/// What a cast's options depend on besides its card.
+pub(super) struct CastPlace<'a> {
+    pub player: PlayerId,
+    pub from: Zone,
+    pub permission: Option<&'a PlayPermissionId>,
+    /// [`SpellAnnouncement::late`].
+    pub late: bool,
+}
+
+/// CR 118.8-9, 601.2b: the options a cast of this face from `place` may
 /// announce: its optional additional costs, then the alternatives usable
 /// there whose printed condition `holds`. An option that opens a zone is its
 /// own cast there, never an answer.
 pub(super) fn options_for<'d>(
     txn: &RulesTxn,
     definition: &'d Definition,
-    from: Zone,
-    permission: Option<&PlayPermissionId>,
+    place: &CastPlace<'_>,
     holds: impl Fn(&mtg_contracts::kir::Cond) -> Result<bool, String>,
 ) -> Result<Vec<KeyedOption<'d>>, String> {
+    let turn = &txn.state.rules;
+    // CR 702.190a: the declare blockers step of the caster's own turn.
+    let blocks = turn.turn.step == TurnStep::DeclareBlockers && turn.active == Some(place.player);
+    let now = |option: &CastOption| match option.timing {
+        None => true,
+        Some(CastTiming::Flash) => place.late,
+        Some(CastTiming::DeclareBlockers) => blocks,
+    };
     let mut options: Vec<_> = (definition.keyed_cast_options())
-        .filter(|(_, option)| option.announced_extra())
+        .filter(|(_, option)| option.announced_extra() && now(option))
         .map(printed)
         .collect();
     if let Some((key, option)) =
-        optional_costs::alternative_cost_in_zone(txn, definition, from, permission)
+        optional_costs::alternative_cost_in_zone(txn, definition, place.from, place.permission)
+        && now(option)
         && (option.when.as_ref()).map_or(Ok(true), holds)?
     {
         options.push(printed((key, option)));
     }
     Ok(options)
+}
+
+/// CR 601.3b: the option with a timing of its own, which a cast begun outside
+/// the usual time must announce.
+pub(super) fn timed_option(definition: &Definition) -> Option<optional_costs::PrintedOption<'_>> {
+    definition
+        .keyed_cast_options()
+        .find(|(_, option)| option.timing.is_some())
 }
 
 /// [`options_for`] a cast not yet begun: its conditions are read now.
@@ -205,23 +230,29 @@ fn live_options<'d>(
     definition: &'d Definition,
 ) -> Result<Vec<KeyedOption<'d>>, String> {
     let permission = cast.play_permission.as_ref();
-    let mut options = options_for(txn, definition, cast.cast_from, permission, |condition| {
-        txn.evaluate_condition(&modal::announcement_context(cast.player), condition)
+    let values = || {
+        let (face, face_down) = (cast.face, cast.face_down);
+        let object = txn.current(cast.original_object)?;
+        let printed = &definition.characteristics;
+        casting::proposal_values(txn, object, face, face_down, cast.player, printed)
+    };
+    let place = CastPlace {
+        player: cast.player,
+        from: cast.cast_from,
+        permission,
+        late: cast.late,
+    };
+    let mut options = options_for(txn, definition, &place, |condition| {
+        let values = values()?;
+        let context = modal::announcement_context(cast.player, Some(&*values));
+        txn.evaluate_condition(&context, condition)
     })?;
     if spell_gifts::any_static(txn) {
         let (source, from) = (cast.source(), cast.cast_from);
-        let object = txn.current(cast.original_object)?;
         let reads = spell_gifts::SpellCast {
             caster: cast.player,
             from,
-            characteristics: casting::proposal_values(
-                txn,
-                object,
-                cast.face,
-                cast.face_down,
-                cast.player,
-                &definition.characteristics,
-            )?,
+            characteristics: values()?,
             entry: None,
         };
         // CR 118.9a: beside no other alternative.
@@ -271,9 +302,13 @@ fn quote(txn: &RulesTxn, proposal: &Proposal, declared: &Declaration) -> Result<
     let cast = &proposal.cast;
     let source = cast.source();
     let mut declared = std::borrow::Cow::Borrowed(declared);
-    if let Some(option) = &proposal.instead {
-        (declared.to_mut().options.get_or_insert_default())
-            .push(ChosenOption::once(option.clone()));
+    let timed = (cast.late)
+        .then(|| timed_option(txn.proposal_definition(source, cast.face_down).ok()?))
+        .flatten()
+        .filter(|(key, option)| option.announced_extra() && !declared.chose(*key))
+        .map(|(key, _)| OptionRef::Printed(key));
+    for option in proposal.instead.iter().cloned().chain(timed) {
+        (declared.to_mut().options.get_or_insert_default()).push(ChosenOption::once(option));
     }
     if !casting::graveyard_life_payable(txn, cast)? {
         return Err("insufficient life for graveyard cast".into());
@@ -371,6 +406,12 @@ fn propose_by(
     } else {
         face_up_route(txn, player, object, action)?
     };
+    let face = (action.face, action.face_down);
+    let values = casting::begin_cast_values(txn, player, object, face, definition)?;
+    let late = !casting::in_time(txn, player, object, face, definition)?;
+    if late && timed_option(definition).is_none() {
+        return Err(RuleError::illegal(casting::OUT_OF_TIME));
+    }
     let cast = SpellAnnouncement {
         player,
         original_object: object.id,
@@ -378,10 +419,7 @@ fn propose_by(
         face: action.face,
         face_down: action.face_down,
         play_permission,
-    };
-    let values = {
-        let face = (cast.face, cast.face_down);
-        casting::begin_cast_values(txn, player, object, face, definition, true)?
+        late,
     };
     let prices = legal_prices(txn, &cast, definition, &values, prices)?;
     Ok((cast, prices))
@@ -412,24 +450,34 @@ pub(super) fn legal_prices(
         txn.spell_proposal_obstacle(program, player, values, spell)
     };
     let own = obstacle(definition.spell.as_ref().ok_or("missing cast program")?)?;
+    // CR 601.3b: out of time, a price needs the option that allows it now.
+    let timed = !cast.late
+        || match timed_option(definition).filter(|(_, option)| option.announced_extra()) {
+            Some((_, option)) => payer.pays(txn, option, true)?,
+            None => false,
+        };
     let mut legal = vec![];
-    if own.is_none() {
+    if timed && own.is_none() {
         legal.push(None);
     }
-    if prices == Prices::All || own.is_some() && prices == Prices::First {
+    if prices == Prices::All || legal.is_empty() && prices == Prices::First {
         for (key, option) in live_options(txn, cast, definition)? {
             // CR 601.3e: another program has its own targets.
             let blocked = match option.program() {
                 Some(program) => obstacle(program)?.is_some(),
                 None => own.is_some(),
             };
-            if option.alternative() && !blocked && payer.pays(txn, &option, true)? {
+            if option.alternative()
+                && (timed || option.timing.is_some())
+                && !blocked
+                && payer.pays(txn, &option, true)?
+            {
                 legal.push(Some(key));
             }
         }
     }
-    if let (Some(reason), true) = (own, legal.is_empty()) {
-        return Err(RuleError::illegal(reason));
+    if legal.is_empty() {
+        return Err(RuleError::illegal(own.unwrap_or(casting::OUT_OF_TIME)));
     }
     if let Some(modal) = &definition.modal_spell {
         let source = &definition.characteristics;
@@ -573,7 +621,7 @@ fn face_up_route<'t>(
                 && txn.state.rules.commanders.history(card).is_some())
             || (object.zone == (Zone::Graveyard { owner: player })
                 && (ordinary_graveyard
-                    || definition.can_cast_from_graveyard()
+                    || casting::opens_graveyard(txn, player, object.id, definition)?
                     || transformed_cast))
             || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
                 && play_permission.is_some()))

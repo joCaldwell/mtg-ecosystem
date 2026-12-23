@@ -88,6 +88,8 @@ struct ProjectedAppearance {
     /// CR 111.1, 731.2d: whether it was a token, which is public.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     token: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    commander: bool,
     zone: Zone,
     controller: PlayerId,
     characteristics: Characteristics,
@@ -174,6 +176,7 @@ impl ProjectedAppearance {
             copy: install_copy(self.copy.as_ref(), objects)?,
             merged: Vec::new(),
             token: self.token,
+            commander: self.commander,
             characteristics: self.characteristics.clone(),
         }))
     }
@@ -199,6 +202,8 @@ enum ProjectedHistoryFact {
     Drew {},
     Discarded {
         cycled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<String>,
     },
     CreatedToken {},
     KeywordAction {
@@ -275,9 +280,15 @@ impl SampledWorldProjection {
                     action: *action,
                     completion: None,
                 },
-                ProjectedHistoryFact::Discarded { cycled } => {
-                    HistoryFact::Discarded { cycled: *cycled }
-                }
+                ProjectedHistoryFact::Discarded { cycled, card } => HistoryFact::Discarded {
+                    cycled: *cycled,
+                    card: (card.as_ref())
+                        .map(|handle| {
+                            (objects.get(handle).copied())
+                                .ok_or_else(|| invariant("discarded card missing from map"))
+                        })
+                        .transpose()?,
+                },
                 ProjectedHistoryFact::CreatedToken {} => HistoryFact::CreatedToken {},
                 ProjectedHistoryFact::Activated { from } => HistoryFact::Activated {
                     from: *from,
@@ -782,6 +793,7 @@ fn project_sampled_world(
                 predecessor_of,
                 copy,
                 token: fact.token || txn.is_token_card(fact.components()),
+                commander: fact.commander || txn.commander_of(fact.components()).is_some(),
                 controller: fact.controller,
                 zone: fact.zone,
                 characteristics: fact.characteristics.clone(),
@@ -805,9 +817,12 @@ fn project_sampled_world(
             HistoryFact::KeywordAction { action, .. } => {
                 ProjectedHistoryFact::KeywordAction { action: *action }
             }
-            HistoryFact::Discarded { cycled } => {
-                ProjectedHistoryFact::Discarded { cycled: *cycled }
-            }
+            HistoryFact::Discarded { cycled, card } => ProjectedHistoryFact::Discarded {
+                cycled: *cycled,
+                card: card
+                    .and_then(|id| known_objects.get(&id))
+                    .map(|row| row.handle.0.clone()),
+            },
             HistoryFact::CreatedToken {} => ProjectedHistoryFact::CreatedToken {},
             // Sampled worlds restore no live trigger from these receipts, and
             // a condition reading a counter placement or a sacrifice never

@@ -85,6 +85,22 @@ fn optional_extra(d: &Definition, option: &CastOption) -> bool {
         }
 }
 
+/// CR 601.3b: "you may cast this spell as though it had flash if you pay
+/// [cost] more": announced exactly when the cast needs it, so the spell has
+/// nothing else its announcement can't do without.
+fn flash_extra(d: &Definition, option: &CastOption) -> bool {
+    option.timing == Some(CastTiming::Flash)
+        && option.optional()
+        && option.keyword.is_none()
+        && !option.repeats()
+        && option.less.is_none()
+        && !(option.chosen_object()).is_some_and(ChosenObjectCost::any_number)
+        && d.hand_exile.is_none()
+        && d.cast_options.iter().filter(|o| o.timing.is_some()).count() == 1
+        && !d.cast_options.iter().any(|o| o.becomes.is_some())
+        && !(d.modal_spell.as_ref()).is_some_and(|modal| modal.conditional_count.is_some())
+}
+
 /// CR 601.2h: a term of an additional cost of every cast.
 fn required_term(term: &SpellCostTerm) -> bool {
     term.life().is_some_and(|life| match life {
@@ -145,6 +161,7 @@ pub(super) fn spell_costs(d: &Definition) -> bool {
                 && option.when.is_none()
                 && option.becomes.is_none()
                 && option.completion.is_none()
+                && (option.timing.is_none() || flash_extra(d, option))
                 && if option.optional() {
                     optional_extra(d, option)
                 } else {
@@ -175,12 +192,9 @@ pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> 
     terms.len() == option.terms.len()
         && terms.iter().all(|term| match term {
             CostTerm::PayLife { amount } => *amount > Quantity::zero(),
-            _ => term.chosen_object().is_some_and(|cost| {
-                cost.action != ChosenCostAction::Tap
-                    && !cost.random
-                    && !cost.any_number()
-                    && cohort(cost)
-            }),
+            _ => term
+                .chosen_object()
+                .is_some_and(|cost| !cost.random && !cost.any_number() && cohort(cost)),
         })
         && option.mana.as_ref().is_none_or(fixed_mana)
         && option.less.is_none()

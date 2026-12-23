@@ -95,7 +95,8 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
         } else {
             // CR 702.88a: a rebound static may exile the departing card.
             let completion = match destination {
-                Zone::Battlefield => txn.paid_permanent_completion(stack)?.is_some(),
+                Zone::Battlefield => (txn.paid_permanent_completion(stack)?)
+                    .is_some_and(|completion| completion.delayed.is_some()),
                 _ => resolved && txn.stack_definition(stack)?.rebound.is_some(),
             };
             let facts = completion.then(|| txn.object_before(source)).transpose()?;

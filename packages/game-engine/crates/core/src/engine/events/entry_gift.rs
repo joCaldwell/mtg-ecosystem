@@ -151,7 +151,7 @@ pub(super) fn settle_moves(
     for object in entrants {
         let current = txn.current(object)?.clone();
         let owner = txn.state.rules.cards[&object.card].owner;
-        let (intended, modifiers) = entry_terms(authority, object, Zone::Battlefield);
+        let (intended, modifiers) = entry_terms(txn, authority, object, Zone::Battlefield)?;
         let to = Zone::Battlefield;
         let mut entrant =
             move_draft::move_draft(txn, &current, owner, to, (intended, false), &modifiers)?;
@@ -184,12 +184,13 @@ pub(in crate::engine) fn give(txn: &mut RulesTxn, cause: &BatchCause) -> Result<
 }
 
 /// CR 110.2a, 712.8: who a moved object enters under, with which face, and
-/// how its batch changes the entry.
-pub(super) fn entry_terms(
-    authority: BatchAuthority<'_>,
+/// how its batch or its spell's paid option changes the entry.
+pub(super) fn entry_terms<'a>(
+    txn: &RulesTxn,
+    authority: BatchAuthority<'a>,
     object: ObjectId,
     destination: Zone,
-) -> (Option<(PlayerId, CardFace)>, EntryModifiers<'_>) {
+) -> Result<(Option<(PlayerId, CardFace)>, EntryModifiers<'a>), String> {
     let intended = match authority {
         BatchAuthority::SpellToStack { player, face, .. } => Some((player, face)),
         BatchAuthority::BattlefieldEntry {
@@ -207,15 +208,28 @@ pub(super) fn entry_terms(
         .controller
         .map(|player| (player, object.face))
         .or(intended);
+    let resolving_spell = authority.resolving_spell(object);
+    let spell = resolving_spell.map(|spell| txn.entry(spell)).transpose()?;
+    // CR 702.190b: tapped, and attacking what the returned creature did.
+    let sneaked = match spell {
+        Some(spell) => (txn.paid_permanent_completion(spell)?)
+            .is_some_and(|completion| completion.attacking)
+            .then_some(spell),
+        None => None,
+    };
+    let attack = || {
+        let defender = txn.paid_cost_attack(sneaked?)?;
+        Some(EntryAttack::Defender { defender })
+    };
     let modifiers = EntryModifiers {
-        tapped: entry.tapped,
+        tapped: entry.tapped || sneaked.is_some(),
         counters: entry.counters,
         accepted: entry.accepted,
         attached_to: entry.attached_to,
-        resolving_spell: authority.resolving_spell(object),
-        attacking: entry.attacking,
+        resolving_spell,
+        attacking: entry.attacking.or_else(attack),
         face_down: entry.face_down,
         exiled_face_down: entry.exiled_face_down,
     };
-    (intended, modifiers)
+    Ok((intended, modifiers))
 }

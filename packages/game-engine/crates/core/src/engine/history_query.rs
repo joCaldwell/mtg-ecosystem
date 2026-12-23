@@ -54,6 +54,9 @@ pub struct HistoryAppearance {
     /// live one reads from [`Self::components`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub token: bool,
+    /// CR 903.3: the same for a commander.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commander: bool,
     pub characteristics: Characteristics,
 }
 
@@ -68,6 +71,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             copy: facts.copy.clone(),
             merged: facts.merged.clone(),
             token: false,
+            commander: false,
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -128,6 +132,9 @@ pub enum HistoryFact {
     Drew {},
     Discarded {
         cycled: bool,
+        /// CR 400.7: the object the card became in a graveyard.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<ObjectId>,
     },
     CreatedToken {},
     CountersPlaced {
@@ -564,6 +571,8 @@ impl HistoryLedger {
 pub struct HistoryContext<'a> {
     pub controller: PlayerId,
     pub source: Option<ObjectId>,
+    /// CR 601.2b: the spell being announced.
+    pub spell: Option<&'a Characteristics>,
     pub candidate: Option<ObjectId>,
     pub candidate_controller: Option<PlayerId>,
     pub event_player: Option<PlayerId>,
@@ -583,6 +592,7 @@ impl HistoryContext<'_> {
         Self {
             controller,
             source: None,
+            spell: None,
             candidate: None,
             candidate_controller: None,
             event_player: None,
@@ -1885,12 +1895,42 @@ fn history_matches(
                 combat: actual_combat,
                 ..
             },
-        ) => (!combat || *actual_combat) && appearance_holds(source, facts),
+        ) => {
+            (!combat || *actual_combat)
+                && triggers::predicate_holds(
+                    source,
+                    facts.object.map(same_incarnation),
+                    &identity,
+                    // CR 702.76a, 702.173a: as it dealt the damage.
+                    &|atom| match atom {
+                        Atom::ControlledBy { .. } => facts.controller == context.controller,
+                        Atom::CommanderOf { .. } => {
+                            facts.commander || txn.commander_of(facts.components()).is_some()
+                        }
+                        Atom::SharesValue { .. } => context.spell.is_some_and(|spell| {
+                            let mut types = triggers::CreatureTypeSet::default();
+                            types.add(spell);
+                            types.shared_by(&facts.characteristics)
+                        }),
+                        atom => characteristic(atom, &facts.characteristics),
+                    },
+                )
+        }
         (HistoryEvent::Life { gain }, HistoryFact::Life { gain: actual, .. }) => gain == actual,
         (HistoryEvent::Draw {}, HistoryFact::Drew {})
         | (HistoryEvent::CreateToken {}, HistoryFact::CreatedToken {}) => true,
-        (HistoryEvent::Discard { cycled }, HistoryFact::Discarded { cycled: actual }) => {
-            !cycled || *actual
+        (
+            HistoryEvent::Discard { cycled, card },
+            HistoryFact::Discarded {
+                cycled: actual,
+                card: became,
+            },
+        ) => {
+            (!cycled || *actual)
+                && (card.is_empty()
+                    || became.is_some_and(|card| {
+                        Some(same_incarnation(card)) == context.source.map(same_incarnation)
+                    }))
         }
         (
             HistoryEvent::KeywordAction { action },

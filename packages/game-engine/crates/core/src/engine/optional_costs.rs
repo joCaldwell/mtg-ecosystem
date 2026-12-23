@@ -288,8 +288,9 @@ fn record_alternative_condition(txn: &mut RulesTxn) -> Result<(), String> {
     let Some(condition) = announced_condition(txn, entry)? else {
         return Ok(());
     };
-    let evidence =
-        txn.condition_evidence(&modal::announcement_context(entry.controller), condition)?;
+    let values = txn.targeting_characteristics(entry)?;
+    let context = modal::announcement_context(entry.controller, Some(&values));
+    let evidence = txn.condition_evidence(&context, condition)?;
     txn.rules_mut()
         .stack
         .last_mut()
@@ -307,7 +308,8 @@ fn validate_alternative_condition(txn: &RulesTxn, entry: &StackInstance) -> Resu
         (Some(condition), Some(evidence)) => (condition, evidence),
         _ => return Err("alternative condition receipt presence invariant".into()),
     };
-    let context = modal::announcement_context(entry.controller);
+    let values = txn.targeting_characteristics(entry)?;
+    let context = modal::announcement_context(entry.controller, Some(&values));
     txn.validate_condition_evidence(&context, condition, evidence)?;
     let definition = txn.stack_definition(entry)?;
     if !evidence.passed
@@ -334,6 +336,9 @@ fn offers_alternative(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, Str
 }
 fn required_option(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<CastOptionKey>, String> {
     let definition = txn.stack_definition(entry)?;
+    if let Some(key) = late_option(definition, entry) {
+        return Ok(Some(key));
+    }
     let (player, source) = (entry.controller, entry.source_id()?);
     if has_other_program(definition) {
         let base = definition.spell.as_ref().ok_or("missing spell program")?;
@@ -359,6 +364,11 @@ fn required_option(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<CastO
         }
     }
     Ok(None)
+}
+/// CR 601.3b: the option that lets a spell begun out of time be cast.
+fn late_option(definition: &Definition, entry: &StackInstance) -> Option<CastOptionKey> {
+    let late = entry.cast.as_ref().is_some_and(|cast| cast.late);
+    Some(late.then(|| proposals::timed_option(definition))??.0)
 }
 /// CR 700.2, 702.33d: the one option that changes how many modes are chosen.
 pub(super) fn mode_count_option(modal: &mtg_contracts::ModalSpell) -> Option<CastOptionKey> {
@@ -404,7 +414,13 @@ fn optional_cost_declarations<'a>(
             read.map(|evidence| evidence.passed)
                 .ok_or_else(|| "alternative condition receipt presence invariant".into())
         };
-        proposals::options_for(txn, definition, cast.from, cast.permission.as_ref(), holds)?
+        let place = proposals::CastPlace {
+            player: entry.controller,
+            from: cast.from,
+            permission: cast.permission.as_ref(),
+            late: cast.late,
+        };
+        proposals::options_for(txn, definition, &place, holds)?
     };
     if !spell_gifts::options_ahead(txn, entry) {
         options.extend(taken_gifts(chosen));
@@ -642,6 +658,10 @@ fn validate_additional_cost_entry(txn: &RulesTxn, entry: &StackInstance) -> Resu
         return Err("optional cost declaration/selection/locked total invariant".into());
     }
     validate_picks(txn, entry)?;
-    validate_gifts(txn, txn.stack_definition(entry)?, selected)?;
+    let definition = txn.stack_definition(entry)?;
+    validate_gifts(txn, definition, selected)?;
+    if late_option(definition, entry).is_some_and(|key| !entry.declaration.chose(key)) {
+        return Err("a spell cast out of time lacks the option that allows it".into());
+    }
     validate_announced_options(&declarations, selected)
 }

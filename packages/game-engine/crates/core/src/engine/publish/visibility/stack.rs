@@ -614,12 +614,14 @@ fn project_stack_entry<
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         mode_targets,
         declared: decision_context::declared_options(txn, instance)?,
-        // CR 708.4: nothing its hidden face asks for is told.
+        // CR 708.4: a face-down spell asks for nothing its hidden face prints.
         terms: (instance.kind.is_spell()
-            && !txn.is_face_down(instance.source_id()?)
             && instance.payment.lock.is_some()
             && !txn.stack_entry_complete(instance))
-        .then(|| txn.spell_cost_terms(instance))
+        .then(|| match txn.is_face_down(instance.source_id()?) {
+            true => Ok(vec![]),
+            false => txn.spell_cost_terms(instance),
+        })
         .transpose()?,
         x: instance.declaration.x.clone(),
         divided: instance.declaration.divided.clone(),

@@ -268,6 +268,7 @@ fn activation_condition_check(
     let ctx = CondCtx::Activation {
         player,
         source: Some(source),
+        spell: None,
     };
     let evidence = txn.condition_evidence(&ctx, condition)?;
     if !evidence.passed {
@@ -292,6 +293,7 @@ fn validate_activation_condition_check(
     let ctx = CondCtx::Activation {
         player,
         source: Some(source),
+        spell: None,
     };
     if !check.passed
         || txn

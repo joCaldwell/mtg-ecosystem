@@ -94,10 +94,12 @@ pub(super) enum CondCtx<'a> {
     },
     /// An activation (CR 602.5) or a mana replacement read with the
     /// activation's state (CR 605.3a, 614.15). `source` is `None` when the
-    /// condition can't name the source.
+    /// condition can't name the source; `spell` is the one announcing its
+    /// own condition (CR 601.2b).
     Activation {
         player: PlayerId,
         source: Option<ObjectId>,
+        spell: Option<&'a Characteristics>,
     },
     /// CR 604.1, 611.3a: a static rule's condition, read on the current,
     /// fully layered game as the rule applies, with the static's controller
@@ -947,6 +949,7 @@ impl Walk<'_, '_, '_> {
                 CondCtx::Activation {
                     player,
                     source: Some(source),
+                    ..
                 }
                 | CondCtx::Rule {
                     controller: player,
@@ -1105,10 +1108,15 @@ impl Walk<'_, '_, '_> {
             CondCtx::Trigger(read) => (read.witness.history_id(), read.witness.event_player()),
             _ => (None, None),
         };
+        let spell = match self.ctx {
+            CondCtx::Activation { spell, .. } => *spell,
+            _ => None,
+        };
         self.txn.read_history(
             query,
             HistoryContext {
                 source: self.source(),
+                spell,
                 cast,
                 event: event.as_ref(),
                 event_player,
@@ -1165,7 +1173,9 @@ fn entry_paid_cost(
     read: &TriggerRead<'_>,
     options: &[CastOptionKey],
 ) -> Result<Quantity, String> {
-    if !matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. } if change.successor == read.source)
+    // CR 603.10a: a dying permanent's ability looks back at it.
+    if !matches!(read.witness, TriggerEventWitness::ZoneChange { change, .. }
+        if [change.successor, change.previous].contains(&read.source))
     {
         return Ok(Quantity::zero());
     }
@@ -1573,7 +1583,7 @@ impl Walk<'_, '_, '_> {
     fn measured(&self, measure: &Measure) -> Result<Option<Quantity>, String> {
         let txn = self.txn;
         let (player, source) = match self.ctx {
-            CondCtx::Activation { player, source }
+            CondCtx::Activation { player, source, .. }
             | CondCtx::Rule {
                 controller: player,
                 source,

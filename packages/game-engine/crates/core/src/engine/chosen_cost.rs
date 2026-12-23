@@ -1246,8 +1246,9 @@ fn chosen_cost_attacks(txn: &RulesTxn, selected: &[ObjectId]) -> Vec<(ObjectId, 
         .collect()
 }
 fn paid_cost_attack(txn: &RulesTxn, entry: &StackInstance) -> Option<AttackDefender> {
-    paid_object(txn, entry)?
-        .attack
+    let paid = txn.chosen_paid_objects(entry).ok()?;
+    let returned = (paid.iter()).find(|(cost, _)| cost.action == ChosenCostAction::ReturnToHand)?;
+    (returned.1.first()?.attack.as_ref())
         .filter(|attack| !attack.defender_removed)
         .map(|attack| attack.defender)
 }

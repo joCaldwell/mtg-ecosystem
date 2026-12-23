@@ -1,5 +1,5 @@
-//! Alternative-cost & graveyard keywords: evoke, unearth, retrace, dash, graveyard abilities/triggers.
-//! CR 113.6m, 118.9, 400.7, 601.2b/f-h, 603.4, 603.7, 614.1a, 702.74a, 702.81a, 702.84a, 702.109a, 903.9b.
+//! Alternative-cost & graveyard keywords: evoke, unearth, retrace, dash, prowl, surge, freerunning, blitz, sneak, mayhem, graveyard abilities/triggers.
+//! CR 113.6m, 118.9, 400.7, 601.2b/f-h, 603.4, 603.7, 614.1a, 702.74a, 702.81a, 702.84a, 702.109a, 702.117a, 702.152a, 702.173a, 702.187b, 702.190a, 903.9b.
 use super::*;
 use mtg_witness::run_cases;
 
@@ -17,6 +17,15 @@ const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
 const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 const DEMONIC_EMBRACE: &str = record!("d185c829-ef12-403a-a071-7520a0293d4a");
+const SOLITUDE: &str = record!("dcb9c2a7-ae54-4ddc-a567-640bf4bf4366");
+const THIEF: &str = record!("d39a1e12-bb6b-4e7a-96a4-5dab98084716");
+const CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a");
+const DETECTION: &str = record!("e16c5516-f73c-40c4-9ffa-39c6b2e92ab7");
+const CRUSH: &str = record!("4ede153c-89cb-4121-bf23-a1d213d6f238");
+const GUARDIAN: &str = record!("fd55d686-510e-4b6c-b8eb-458ee7c19fff");
+const LEONARDO: &str = record!("348c7e22-2179-41b8-a5d2-8dd488e7e66d");
+const ELECTRO: &str = record!("e9222f89-e495-4502-bb0c-f5e802686b01");
+const COOKBOOK: &str = record!("37d5c720-d090-44bc-91df-0a7bab79a03e");
 
 #[test]
 fn alternative_cost_and_graveyard_scenarios() {
@@ -153,6 +162,55 @@ fn alternative_cost_and_graveyard_scenarios() {
             "0H Mardu Scout; 0B Mountain; 0B Forest",
             "cast 0; chk reason=0:AdditionalCosts; chk offer_cost=dash=1+R; add_cost dash; req; restore; pay 1,2; settle_order; to Attackers; chk has_offer=0; atk 0->1; to End; settle_order",
             "zone 0=H0; life 1=37",
+        ),
+        (
+            "evoke by exiling a white card",
+            &[SOLITUDE],
+            "any; 0H Solitude; 0H Isamaru, Hound of Konda; 1B Grizzly Bears",
+            "cast 0; add_cost evoke; pickc 1; choice; order 0,1; t 2; settle",
+            "zone 0=G0; zone 1=E; zone 2=E; life 1=42",
+        ),
+        (
+            "prowl once a Rogue you controlled dealt combat damage",
+            &[THIEF, CUTTHROAT],
+            "any; 0H Enigma Thief; 0B Zulaport Cutthroat; 0B Island*4; 1B Grizzly Bears; 2B Grizzly Bears; 3B Grizzly Bears",
+            "cast 0; req; chk cost=5+U,U; cancel; atk 1->1; to PostcombatMain; cast 0; add_cost prowl; pay 2..=5; to_choice; t 6,7,8; settle",
+            "zone 0=B; life 1=39; zone 8=H3",
+        ),
+        (
+            "freerunning for a commander's combat damage returns a creature",
+            &[DETECTION],
+            "any; 0H Escape Detection; 0B! Isamaru, Hound of Konda; 0B Storm Crow; 1B Grizzly Bears",
+            "atk 1->1; to PostcombatMain; cast 0; add_cost freerunning; t 3; pickc 2; settle",
+            "zone 2=H0; zone 3=H1",
+        ),
+        (
+            "a spell whose surge cost was paid makes its Octopus",
+            &[CRUSH],
+            "any; 0H Crush of Tentacles; 0H Lightning Bolt; 0B Island*5; 0B Mountain",
+            "cast 0; req; chk cost=4+U,U; cancel; play 1 t=p1 pay=7; cast 0; add_cost surge; pay 2..=6; settle",
+            "tok 0:Octopus Token=1",
+        ),
+        (
+            "blitz gives haste, sacrifices at the end step and draws",
+            &[GUARDIAN],
+            "any; 0H Caldaia Guardian; 0B Forest*3",
+            "cast 0; add_cost blitz; pay 1..=3; settle; atk 0->1; to End; settle_order",
+            "zone 0=G0; life 1=36; hand 0=1; tok 0:Citizen Token=2",
+        ),
+        (
+            "sneak returns an unblocked attacker and enters attacking",
+            &[LEONARDO],
+            "any; 0H Leonardo, Leader in Blue; 0B Grizzly Bears; 0B Plains*5",
+            "atk 1->1; chk can_cast 0=n; blk -; cast 0; pay 2..=6; pickc 1; settle; chk tap 0=y; to PostcombatMain",
+            "zone 1=H0; life 1=36",
+        ),
+        (
+            "mayhem casts a card discarded this turn, once",
+            &[ELECTRO, COOKBOOK],
+            "any; 0H Electro's Bolt; 0G Electro's Bolt; 0B The Underworld Cookbook; 0B Mountain*2; 1B Grizzly Bears",
+            "act 2; pickc 0; settle; chk can_cast 1=n; cast 0; t 5; pay 3,4; settle",
+            "zone 5=G1; zone 0=G0; can_cast 0=n",
         ),
     ]);
 }

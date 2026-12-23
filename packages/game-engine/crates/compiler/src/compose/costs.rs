@@ -421,7 +421,7 @@ pub(super) fn keyword(
     k: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<Vec<CostTerm>, Failure> {
-    use ast::Cost::{Discard, Energy, Exile, Mana, PayLife, Sacrifice, TapObjects};
+    use ast::Cost::{Discard, Energy, Exile, Mana, PayLife, Return, Sacrifice, TapObjects};
     let reject = || unsupported("keyword", format!("keyword:{}:cost", k.keyword));
     if keywords::parameters(k) != ["cost"] {
         return Err(reject());
@@ -447,7 +447,12 @@ pub(super) fn keyword(
         | ("ward", [PayLife(_) | Sacrifice(_) | Discard(_)])
         | ("unearth", [Energy(_)])
         | ("entwine" | "escalate", [Sacrifice(_) | TapObjects(_)])
-        | ("flashback", [PayLife(_) | Sacrifice(_)] | [Mana(_), PayLife(_) | Sacrifice(_)]) => {}
+        | ("evoke", [Exile(_)])
+        | ("freerunning", [Return(_)])
+        | (
+            "flashback",
+            [PayLife(_) | Sacrifice(_) | TapObjects(_)] | [Mana(_), PayLife(_) | Sacrifice(_)],
+        ) => {}
         _ => return Err(reject()),
     }
     let prefix = format!("{name}—");

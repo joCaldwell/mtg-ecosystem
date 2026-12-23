@@ -32,11 +32,12 @@ pub(super) fn lower_static_block(
         definition.characteristics.all_creature_types = true;
         return Ok(true);
     } else if let Some(cost) = printed_alternative::lower(effect) {
+        let cost = cost?;
         // CR 118.9a: one alternative cost per card.
-        if cast_options::has_alternative(definition) {
+        if cost.alternative() && cast_options::has_alternative(definition) {
             return Err(unsupported("static", "static:alternative-cost:second"));
         }
-        definition.cast_options.push(cost?);
+        definition.cast_options.push(cost);
     } else if let ast::StaticEffect::BeginOnBattlefield(action) = &**effect {
         definition.opening_hand_action = Some(opening_hand::begin(action, definition)?);
     } else if let ast::StaticEffect::Reveal(reveal) = &**effect {

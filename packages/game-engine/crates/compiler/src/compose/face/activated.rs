@@ -21,7 +21,8 @@ pub(super) fn lower_spell_block(
     ])?;
     ability_word(word, &face.result.lines[block.block].text)?;
     slots.clear();
-    let mut extras = definition.cast_options.iter().filter(|o| o.optional());
+    let mut extras =
+        (definition.cast_options.iter()).filter(|o| o.optional() && o.timing.is_none());
     let optional_sentence =
         extras.next().is_some_and(|cost| cost.keyword.is_none()) && extras.next().is_none();
     let site = control::Site {

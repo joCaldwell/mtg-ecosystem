@@ -860,7 +860,17 @@ impl Checker<'_> {
                     !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}),
                     "history",
                 )?;
-                self.turn_history(query, super::HistoryReader::Activation)
+                let names_source = matches!(&query.event,
+                    HistoryEvent::Discard { card, .. } if !card.is_empty());
+                require(
+                    !names_source || matches!(self.site, CondSite::Activation { source: true }),
+                    "history",
+                )?;
+                let reader = match self.site {
+                    CondSite::SpellAnnouncement => super::HistoryReader::Announcement,
+                    _ => super::HistoryReader::Activation,
+                };
+                self.turn_history(query, reader)
             }
         }
     }
@@ -905,11 +915,11 @@ impl Checker<'_> {
             && (*query == HistoryQuery::own_cast()
                 || (!negated
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || paid
                 || query.entry_mana_test(Cmp::AtLeast, value));
+        let own_paid = pattern.reads_own_payment() && paid;
         let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
         require(
-            *value == Quantity::from(1) && (own_entry || event_paid),
+            *value == Quantity::from(1) && (own_entry || own_paid || event_paid),
             "committed_cast",
         )?;
         query.check_at(super::HistoryReader::Trigger)

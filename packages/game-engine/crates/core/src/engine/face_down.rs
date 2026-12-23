@@ -558,8 +558,11 @@ fn special_action_cost(
                     HandExileTiming::CouldBeginToCast => {
                         txn.validate_cast_permission(player)?;
                         let face = (CardFace::Front, false);
-                        casting::begin_cast_values(txn, player, o, face, definition, true)
+                        casting::begin_cast_values(txn, player, o, face, definition)
                             .map_err(|error| error.to_string())?;
+                        if !casting::in_time(txn, player, o, face, definition)? {
+                            return Err(casting::OUT_OF_TIME.into());
+                        }
                     }
                 }
             }

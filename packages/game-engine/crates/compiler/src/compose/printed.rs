@@ -506,6 +506,15 @@ impl Carriers {
                 clauses
                     .retain(|(at, clause)| !matches!(clause, PrintedClause::May) || *at != printed);
             }
+            // CR 601.3b: "as though it had flash if you pay {2} more to cast
+            // it" prints the price as an "if"; other costs print "by".
+            if let ast::AbilityNode::StaticEffect(_) = node
+                && let Some(costs) = permission.and_then(|x| x.additional_costs.as_deref())
+                && matches!(costs, [ast::Cost::Mana(_)])
+            {
+                let price = format!("{path}/permission/additionalCosts");
+                clauses.push((price, PrintedClause::Condition));
+            }
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
                 clauses.push((payment, PrintedClause::May));

@@ -305,9 +305,10 @@ fn counted_action(action: &ast::PlayerHistoryAction) -> Result<HistoryEvent, Str
             HistoryEvent::Draw {}
         }
         Action::Variant0(action) => match action.action {
-            Discard if unqualified(&action.what, Class::Card) => {
-                HistoryEvent::Discard { cycled: false }
-            }
+            Discard if unqualified(&action.what, Class::Card) => HistoryEvent::Discard {
+                cycled: false,
+                card: Pred::default(),
+            },
             CreateToken if unqualified(&action.what, Class::Token) => HistoryEvent::CreateToken {},
             Discard | CreateToken => return Err("subject".into()),
             other => return Err(other.as_str().into()),
@@ -850,17 +851,15 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
         }
         Who::AllPlayersCombined => (HistoryPlayer::Any, HistoryAggregate::Count {}),
         Who::PlayerRef(who)
-            if matches!(who.as_ref(), PlayerRef::APlayer(_))
-                && matches!(comparison.op, ast::ComparisonOp::Ge | ast::ComparisonOp::Gt) =>
+            if matches!(comparison.op, ast::ComparisonOp::Ge | ast::ComparisonOp::Gt)
+                && let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) =
+                    actor(who) =>
         {
-            (
-                HistoryPlayer::Any,
-                HistoryAggregate::MaxPerPlayer { field: None },
-            )
+            (player, HistoryAggregate::MaxPerPlayer { field: None })
         }
         _ => return None,
     };
-    let filter = Filter::of(what)?;
+    let filter = Filter::of(what).unwrap_or_default();
     let cast = match from.as_deref() {
         Some(ast::ZoneRef {
             zone: ast::Zone::Hand,
@@ -904,6 +903,22 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 spell: Pred(vec![kir::Atom::AnyType {
                     kinds: vec![CardKind::Instant, CardKind::Sorcery],
                 }]),
+                ..HistoryCast::default()
+            }
+        }
+        // "A blue spell", "a red instant or sorcery spell".
+        None if what.colors.is_some()
+            && what.cls == Some(Spell)
+            && (present_fields(what).iter()).all(|field| {
+                matches!(*field, "cls" | "colors" | "types" | "all_of" | "any_of")
+            }) =>
+        {
+            let printed = ast::ObjectFilter {
+                cls: None,
+                ..what.as_ref().clone()
+            };
+            HistoryCast {
+                spell: crate::operands::lower_event_filter(&printed).ok()?,
                 ..HistoryCast::default()
             }
         }
@@ -1370,12 +1385,23 @@ pub(crate) fn paid_cost_read(
             kicked_cost(kicked).map(|c| (Some(&*kicked.what), c.query))
         }
         ast::Condition::KeywordChoice(k) => {
+            use ast::LinkedChoiceKeyword as Linked;
             let keyword = match k.keyword {
-                ast::LinkedChoiceKeyword::Escape => CastKeyword::Escape,
-                ast::LinkedChoiceKeyword::Spectacle => CastKeyword::Spectacle,
+                Linked::Escape => CastKeyword::Escape,
+                Linked::Spectacle => CastKeyword::Spectacle,
+                Linked::Prowl => CastKeyword::Prowl,
+                Linked::Surge => CastKeyword::Surge,
+                Linked::Freerunning => CastKeyword::Freerunning,
+                Linked::Sneak => CastKeyword::Sneak,
+                Linked::Mayhem => CastKeyword::Mayhem,
                 _ => return None,
             };
             Some((k.what.as_deref(), own_paid(keyword)))
+        }
+        // "If the {1}{B} cost was paid": the one alternative cost printed.
+        ast::Condition::AlternativeCostPaid(_) => {
+            let paid = PaidOptions::Own(cast_options::own_alternative());
+            Some((None, HistoryQuery::paid_cost(paid)))
         }
         _ => None,
     }

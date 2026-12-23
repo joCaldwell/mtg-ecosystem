@@ -148,7 +148,7 @@ fn lower_clause(
         return Ok(cond);
     }
     let history = match site.at {
-        ReadAt::Source => turn_facts::lower(clause, site.reject)?,
+        ReadAt::Source | ReadAt::SpellAnnouncement => turn_facts::lower(clause, site.reject)?,
         ReadAt::Resolution => turn_facts::resolving(clause, || {
             site.resolved
                 .map(|resolved| resolved(&format!("{path}/who")))
@@ -157,7 +157,7 @@ fn lower_clause(
                 .map(|player| player.is_you())
                 .ok_or_else(|| unsupported("compose.control", "unbound_player"))
         })?,
-        ReadAt::Duration | ReadAt::SpellAnnouncement => None,
+        ReadAt::Duration => None,
     };
     if let Some(turn_facts::Check { query, cmp, value }) = history {
         if site.at == ReadAt::Source
@@ -681,6 +681,26 @@ fn lower_clause(
                     status_atom(&status.status).ok_or_else(|| reject("status"))?,
                 ]),
             }
+        }
+        // CR 506.4: "if a white creature is attacking".
+        C::Status(status)
+            if status.time.is_none()
+                && let ast::ObjectRef::Filter(what) = &*status.what
+                && what.up_to.is_none()
+                && what.group_constraints.is_none()
+                && what.random.is_none()
+                && fixed(&what.count) == Some(1) =>
+        {
+            let mut set = (site.set)(&what.filter, None)?;
+            let kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield {},
+                filter,
+            } = &mut set
+            else {
+                return Err(reject("status"));
+            };
+            (filter.0).push(status_atom(&status.status).ok_or_else(|| reject("status"))?);
+            Cond::Exists { set }
         }
         // CR 110.5, 506.4: the source's tap or combat status.
         C::Status(status) => source(kir::Pred(vec![

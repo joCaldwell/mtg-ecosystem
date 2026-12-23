@@ -109,6 +109,8 @@ pub(super) struct SpellAnnouncement {
     /// CR 702.37c: cast face down using its morph ability.
     pub face_down: bool,
     pub play_permission: Option<PlayPermissionId>,
+    /// CR 601.3b: only an option with a timing of its own allows it now.
+    pub late: bool,
 }
 
 impl SpellAnnouncement {
@@ -371,17 +373,16 @@ fn announcement_mana_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, S
     Ok(Frame::Mana { cast })
 }
 /// CR 601.3, 702.62c: permission to start casting precedes the
-/// proposal's targets, mode choices and payment (CR 601.2b-h).
-/// `at_priority` asks for the time a player may cast it themselves.
+/// proposal's targets, mode choices and payment (CR 601.2b-h). When a player
+/// may cast it themselves is for [`in_time`].
 pub(super) fn begin_cast_values<'a>(
     txn: &RulesTxn,
     player: PlayerId,
     object: &Object,
     (face, face_down): (CardFace, bool),
     definition: &'a Definition,
-    at_priority: bool,
 ) -> Result<std::borrow::Cow<'a, Characteristics>, RuleError> {
-    let program = definition.spell.as_ref().ok_or("missing cast program")?;
+    definition.spell.as_ref().ok_or("missing cast program")?;
     let printed = &definition.characteristics;
     let values = proposal_values(txn, object, face, face_down, player, printed)?;
     if txn.cast_prohibited(player, &values)? {
@@ -389,19 +390,46 @@ pub(super) fn begin_cast_values<'a>(
             "a rule says this player can't cast this spell",
         ));
     }
-    // CR 601.2/702.8a: only the permission authority supplies timing/zone
-    // access. Global prohibitions still apply to every eventual authority.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    if at_priority
-        && program.timing == SpellTiming::MainPhase
-        && !txn.main_phase_action(player)
-        && !txn.has_flash_permission(object, face, face_down, player)?
-    {
-        return Err(RuleError::illegal(
-            "main-phase spell casting requires active-player main-phase priority and empty stack",
-        ));
-    }
     Ok(values)
+}
+
+pub(super) const OUT_OF_TIME: &str =
+    "main-phase spell casting requires active-player main-phase priority and empty stack";
+
+/// CR 117.1a, 601.3b, 702.8a: whether the rules let `player` begin to cast
+/// this spell now, apart from what an option of its own allows.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+pub(super) fn in_time(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    (face, face_down): (CardFace, bool),
+    definition: &Definition,
+) -> Result<bool, String> {
+    let program = definition.spell.as_ref().ok_or("missing cast program")?;
+    Ok(program.timing != SpellTiming::MainPhase
+        || txn.main_phase_action(player)
+        || txn.has_flash_permission(object, face, face_down, player)?)
+}
+
+/// CR 702.187b: whether the card's own option to cast it from the graveyard
+/// is open to `player` now.
+pub(super) fn opens_graveyard(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: ObjectId,
+    definition: &Definition,
+) -> Result<bool, String> {
+    let when = definition
+        .opening(CastZone::Graveyard)
+        .and_then(|(_, option)| option.when.as_ref());
+    let context = condition::CondCtx::Activation {
+        player,
+        source: Some(object),
+        spell: None,
+    };
+    Ok(definition.can_cast_from_graveyard()
+        && when.map_or(Ok(true), |when| txn.evaluate_condition(&context, when))?)
 }
 
 /// CR 702.127a, 709.3a: the chosen half's prohibition applies under
@@ -528,10 +556,11 @@ fn resolution_spell_announcement(
         face,
         face_down: false,
         play_permission: Some(permission.id),
+        late: false,
     };
     // CR 101.2, 608.2g, 702.85a: a cast an instruction permits is still
     // one a rule can prohibit; the card stays where it is.
-    let legal = begin_cast_values(txn, player, current, (face, false), definition, false)
+    let legal = begin_cast_values(txn, player, current, (face, false), definition)
         .and_then(|values| proposals::legal_prices(txn, &cast, definition, &values, Prices::Own));
     match legal {
         Ok(_) => Ok(Some(cast)),
@@ -572,6 +601,7 @@ fn begin_spell_announcement(
         face,
         face_down,
         play_permission,
+        late,
     } = announcement;
     let card = original_object.card;
     txn.check_stack_capacity(1)?;
@@ -646,7 +676,10 @@ fn begin_spell_announcement(
     spend_next_spell_rules(txn, id, player, cast_from, &source_facts);
     let mut entry = StackInstance {
         payment: cast::Payment::owed(total),
-        cast: Some(cast::CastFacts::new(cast_from, play_permission, base)),
+        cast: Some(cast::CastFacts {
+            late,
+            ..cast::CastFacts::new(cast_from, play_permission, base)
+        }),
         effect_source_handles,
         source_facts: Some(source_facts),
         ..StackInstance::ability(id, player, Some(source), StackKind::Spell)

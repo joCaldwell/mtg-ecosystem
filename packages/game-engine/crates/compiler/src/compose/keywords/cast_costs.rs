@@ -31,11 +31,6 @@ fn alternative(
     Ok(option)
 }
 
-/// The zones a card that needs no permission is cast from.
-pub(in crate::compose) fn announced_zones() -> Vec<CastZone> {
-    vec![CastZone::Hand, CastZone::Command]
-}
-
 /// CR 601.3b: the option also lets its card be cast from this zone, and is
 /// used only there.
 fn opening(mut option: CastOption, zone: CastZone) -> CastOption {
@@ -167,40 +162,51 @@ pub(super) fn single_mana(keyword: &ast::KeywordInstance) -> Option<String> {
     }
 }
 
-/// CR 702.74a: "Evoke [cost]" is an alternative cost of this permanent
-/// spell; its sacrifice trigger is [`TriggeredAbility::evoke_sacrifice`].
-pub(in crate::compose) fn evoke(
+/// CR 118.9: an alternative cost of this keyword, paying what its line prints
+/// and any object the keyword itself names.
+fn instead(
     keyword: &ast::KeywordInstance,
+    as_option: CastKeyword,
     line: &SourceLine,
+    returned: Option<Vec<Atom>>,
 ) -> Result<CastOption, Failure> {
-    let terms = costs::keyword(keyword, line)?;
-    let mut option = cast_option(Some(CastKeyword::Evoke), CastRole::Instead, &terms);
-    option.usable_from = announced_zones();
-    Ok(option)
+    let mut terms = costs::keyword(keyword, line)?;
+    terms.extend(
+        returned.map(|filter| chosen_objects(ChosenCostAction::ReturnToHand, Pred(filter), 1)),
+    );
+    Ok(cast_option(Some(as_option), CastRole::Instead, &terms))
 }
 
-/// CR 702.109a: "Dash [cost]" is an alternative cost of this creature
-/// spell; its haste and end-step return follow from paying it.
-pub(in crate::compose) fn dash(
+/// CR 702.74a, 702.109a, 702.152a: evoke, dash and blitz, alternative costs
+/// of a permanent spell with what follows from paying them. The keyword's own
+/// triggered ability reads the option at `key`.
+pub(in crate::compose) fn permanent_cost(
     keyword: &ast::KeywordInstance,
     block: u32,
-    text: &str,
-) -> Result<CastOption, Failure> {
-    let mut option = alternative(keyword, CastKeyword::Dash, text)?;
-    option.usable_from = announced_zones();
-    option.completion = Some(mtg_contracts::PermanentCompletion {
-        grant_haste: true,
-        delayed: mtg_contracts::kir::Node::delayed_permanent_move(
-            block,
-            mtg_contracts::kir::DelayedEvent::step(
-                mtg_contracts::BeginningStep::End,
-                mtg_contracts::kir::PlayerExpr::EachPlayer,
-                false,
-            ),
-            mtg_contracts::kir::Destination::OwnerHand,
+    line: &SourceLine,
+    key: impl Fn(CastKeyword) -> Result<CastOptionKey, Failure>,
+) -> Result<(CastOption, Option<TriggeredAbility>), Failure> {
+    use mtg_contracts::PermanentCompletion;
+    Ok(match keyword.keyword.as_str() {
+        "evoke" => (
+            instead(keyword, CastKeyword::Evoke, line, None)?,
+            Some(TriggeredAbility::evoke_sacrifice(
+                block,
+                key(CastKeyword::Evoke)?,
+            )),
         ),
-    });
-    Ok(option)
+        "dash" => {
+            let mut option = instead(keyword, CastKeyword::Dash, line, None)?;
+            option.completion = Some(PermanentCompletion::dash(block));
+            (option, None)
+        }
+        _ => {
+            let mut option = instead(keyword, CastKeyword::Blitz, line, None)?;
+            option.completion = Some(PermanentCompletion::blitz(block));
+            let draw = TriggeredAbility::blitz_draw(block, key(CastKeyword::Blitz)?);
+            (option, Some(draw))
+        }
+    })
 }
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
@@ -300,9 +306,11 @@ pub(in crate::compose) fn flashback(
         [] | [CostTerm::PayLife { .. }] => {}
         // Keep the existing graveyard route's fixed sacrifice domain.
         [term] if term.chosen_object().is_some_and(|cost| {
-            cost.action == ChosenCostAction::Sacrifice && !cost.another
+            matches!(cost.action, ChosenCostAction::Sacrifice | ChosenCostAction::Tap)
+                && !cost.another
                 && cost.minimum_power.is_none() && matches!(cost.fixed_count(), Some(1..=10))
-                && (cost.filter == Pred::creatures()
+                && (cost.action == ChosenCostAction::Tap
+                    || cost.filter == Pred::creatures()
                     || matches!(cost.filter.0.as_slice(), [Atom::Subtype { subtype }] if kir::is_basic_land_type(subtype)))
         }) => {}
         _ => return Err(reject()),
@@ -335,41 +343,111 @@ pub(in crate::compose) fn discard_to_cast(keyword: CastKeyword, discarded: Pred)
     )
 }
 
-/// CR 702.96a, 702.137a, 702.140a, 702.146a: a keyword that is one mana
-/// alternative cost. The face gives overload and mutate their changed
+/// CR 702.96a, 702.140a, 702.146a and the keywords below: a keyword that is
+/// one alternative cost. The face gives overload and mutate their changed
 /// program once its own is complete.
-pub(in crate::compose) fn alternative_mana(
+pub(in crate::compose) fn alternative_cost(
     keyword: &ast::KeywordInstance,
-    text: &str,
+    line: &SourceLine,
+    permanent: bool,
 ) -> Result<CastOption, Failure> {
-    use mtg_contracts::kir::{
-        Cmp, HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow,
+    use kir::{
+        HistoryAggregate, HistoryCast, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow,
     };
-    match keyword.keyword.as_str() {
-        "overload" => alternative(keyword, CastKeyword::Overload, text),
-        "mutate" => alternative(keyword, CastKeyword::Mutate, text),
+    let turn = |event, player| {
+        let history = HistoryQuery {
+            aggregate: HistoryAggregate::Exists {},
+            ..HistoryQuery::count(HistoryWindow::Turn, event, player)
+        };
+        Some(history.compare(kir::Cmp::AtLeast, 1.into()))
+    };
+    // CR 702.76a, 702.173a: "if a player was dealt combat damage this turn by
+    // a source that, at the time it dealt that damage, was under your control
+    // and" had one of these.
+    let struck = |quality: Atom| {
+        let yours = Atom::ControlledBy {
+            player: PlayerExpr::you(Context::Spell),
+        };
+        let event = HistoryEvent::Damage {
+            source: Pred(vec![yours, quality]),
+            combat: true,
+        };
+        turn(event, HistoryPlayer::Any)
+    };
+    let creature = Atom::Type {
+        kind: CardKind::Creature,
+    };
+    let mut option = match keyword.keyword.as_str() {
+        "overload" => alternative(keyword, CastKeyword::Overload, &line.text)?,
+        "mutate" => alternative(keyword, CastKeyword::Mutate, &line.text)?,
+        "disturb" => {
+            let mut option = alternative(keyword, CastKeyword::Disturb, &line.text)?;
+            option.becomes = Some(CastForm::Face(CardFace::Back));
+            return Ok(opening(option, CastZone::Graveyard));
+        }
+        "spectacle" => instead(keyword, CastKeyword::Spectacle, line, None)?,
+        "prowl" => instead(keyword, CastKeyword::Prowl, line, None)?,
+        "surge" => instead(keyword, CastKeyword::Surge, line, None)?,
+        "freerunning" => instead(keyword, CastKeyword::Freerunning, line, None)?,
+        // CR 702.188a: "returning a tapped creature you control".
+        "web-slinging" => {
+            let tapped = vec![creature, Atom::Tapped];
+            instead(keyword, CastKeyword::WebSlinging, line, Some(tapped))?
+        }
+        // CR 702.190a: "any time you could cast an instant during your
+        // declare blockers step", returning "an unblocked creature you
+        // control".
+        "sneak" => {
+            let unblocked = vec![
+                creature,
+                Atom::Attacking { defender: None },
+                Atom::Unblocked,
+            ];
+            let mut option = instead(keyword, CastKeyword::Sneak, line, Some(unblocked))?;
+            option.timing = Some(mtg_contracts::CastTiming::DeclareBlockers);
+            option.completion = permanent.then(mtg_contracts::PermanentCompletion::sneak);
+            option
+        }
+        // CR 702.187b: "from your graveyard if you discarded it this turn".
+        "mayhem" => {
+            let mut option = instead(keyword, CastKeyword::Mayhem, line, None)?;
+            option.when = Some(HistoryQuery::own_discard().compare(kir::Cmp::AtLeast, 1.into()));
+            return Ok(opening(option, CastZone::Graveyard));
+        }
+        _ => return Err(invalid("keyword", "missing alternative cost keyword name")),
+    };
+    option.when = match option.keyword {
         // CR 702.137a: "if an opponent lost life this turn", counting an
         // opponent who has since left the game (CR 800.4).
-        "spectacle" => {
-            let mut option = alternative(keyword, CastKeyword::Spectacle, text)?;
-            let lost = HistoryQuery {
-                aggregate: HistoryAggregate::Exists {},
-                ..HistoryQuery::count(
-                    HistoryWindow::Turn,
-                    HistoryEvent::Life { gain: false },
-                    HistoryPlayer::Opponents,
-                )
+        Some(CastKeyword::Spectacle) => {
+            turn(HistoryEvent::Life { gain: false }, HistoryPlayer::Opponents)
+        }
+        Some(CastKeyword::Prowl) => struck(Atom::SharesValue {
+            characteristic: kir::SharedCharacteristic::CreatureType,
+            set: kir::SetExpr::source(),
+        }),
+        Some(CastKeyword::Freerunning) => struck(Atom::AnyOf {
+            alternatives: vec![
+                Pred(vec![Atom::Subtype {
+                    subtype: "Assassin".into(),
+                }]),
+                Pred(vec![Atom::CommanderOf {
+                    player: PlayerExpr::EachPlayer,
+                }]),
+            ],
+        }),
+        // CR 702.117a: "if you or one of your teammates has cast another
+        // spell this turn"; Commander has no teams.
+        Some(CastKeyword::Surge) => {
+            let filter = HistoryCast {
+                exclude_invocation: true,
+                ..HistoryCast::default()
             };
-            option.when = Some(lost.compare(Cmp::AtLeast, 1.into()));
-            Ok(option)
+            turn(HistoryEvent::Cast { filter }, HistoryPlayer::Controller)
         }
-        "disturb" => {
-            let mut option = alternative(keyword, CastKeyword::Disturb, text)?;
-            option.becomes = Some(CastForm::Face(CardFace::Back));
-            Ok(opening(option, CastZone::Graveyard))
-        }
-        _ => Err(invalid("keyword", "missing alternative mana keyword name")),
-    }
+        _ => None,
+    };
+    Ok(option)
 }
 
 /// CR 702.42a, 702.120a: one qualified cost applies to the selected modes.

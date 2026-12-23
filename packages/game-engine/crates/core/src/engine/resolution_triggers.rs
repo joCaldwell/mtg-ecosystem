@@ -805,7 +805,10 @@ fn resolution_trigger_root<'a>(
     row: &'a ResolutionTrigger,
 ) -> Result<&'a Node, String> {
     if row.creator_program == CreatorProgram::PermanentCompletion {
-        return Ok(&permanent_completion(creator_definition(txn, row)?)?.delayed);
+        return (permanent_completion(creator_definition(txn, row)?)?
+            .delayed
+            .as_ref())
+        .ok_or_else(|| "missing completion delayed trigger".into());
     }
     if row.creator_program == CreatorProgram::SpellStatic {
         return creator_definition(txn, row)?

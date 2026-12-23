@@ -264,7 +264,7 @@ impl Walker<'_> {
                     // condition's printed `who`, once its anaphors resolve.
                     _ => self.payer = Some(Payer::As(format!("{path}/who"))),
                 },
-                Some(ast::Condition::AlternativeCostPaid(_) | ast::Condition::Variant27(_)) => {
+                Some(ast::Condition::Variant27(_)) => {
                     return Err(no("payer:condition"));
                 }
                 _ => {}

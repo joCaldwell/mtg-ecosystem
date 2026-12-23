@@ -91,14 +91,14 @@ impl Definition {
         {
             set.insert(Capability::ModalChoiceV1);
         }
-        for completion in self
+        for delayed in self
             .cast_options
             .iter()
-            .filter_map(|option| option.completion.as_ref())
+            .filter_map(|option| option.completion.as_ref()?.delayed.as_ref())
         {
-            set.extend(kir::node_capabilities(&completion.delayed));
+            set.extend(kir::node_capabilities(delayed));
             // The delayed node announces no targets of its own.
-            kir::copy_capabilities(&[], &completion.delayed, set);
+            kir::copy_capabilities(&[], delayed, set);
         }
         if let Some(node) = &self.rebound {
             set.extend(kir::node_capabilities(node));

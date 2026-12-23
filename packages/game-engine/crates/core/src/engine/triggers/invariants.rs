@@ -1766,7 +1766,7 @@ fn check_trigger_occurrence(
                 id,
                 member,
                 *player,
-                |fact| matches!(fact, HistoryFact::Discarded { cycled: recorded } if recorded == cycled),
+                |fact| matches!(fact, HistoryFact::Discarded { cycled: recorded, .. } if recorded == cycled),
             );
         }
         (

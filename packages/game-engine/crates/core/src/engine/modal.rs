@@ -194,10 +194,15 @@ pub(super) fn announcement_unchanged(txn: &RulesTxn, entry: &StackInstance) -> b
             .iter()
             .any(|p| p.status == PlayerStatus::Left)
 }
-pub(super) fn announcement_context(player: PlayerId) -> CondCtx<'static> {
+/// `spell`: the values the spell being announced has.
+pub(super) fn announcement_context(
+    player: PlayerId,
+    spell: Option<&Characteristics>,
+) -> CondCtx<'_> {
     CondCtx::Activation {
         player,
         source: None,
+        spell,
     }
 }
 
@@ -212,7 +217,7 @@ fn mode_condition(
         .as_ref()
         .map(|range| match &range.condition {
             mtg_contracts::ModalCountCondition::Board(condition) => {
-                txn.condition_evidence(&announcement_context(player), condition)
+                txn.condition_evidence(&announcement_context(player, None), condition)
             }
             mtg_contracts::ModalCountCondition::ChosenOption { chosen_options } => {
                 Ok(ConditionEvidence {
@@ -710,7 +715,7 @@ fn validate_modes(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
                     Err("mode condition differs from the announced optional cost".into())
                 };
             };
-            let context = announcement_context(entry.controller);
+            let context = announcement_context(entry.controller, None);
             txn.validate_condition_evidence(&context, condition, evidence)?;
             if announcement_unchanged(txn, entry)
                 && txn.condition_evidence(&context, condition)? != *evidence

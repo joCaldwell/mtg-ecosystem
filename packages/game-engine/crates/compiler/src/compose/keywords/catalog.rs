@@ -139,6 +139,13 @@ const NAMED: &[&str] = &[
     "mutate",
     "spectacle",
     "disturb",
+    "prowl",
+    "surge",
+    "freerunning",
+    "blitz",
+    "web-slinging",
+    "sneak",
+    "mayhem",
     "split second",
     "outlast",
     "level up",
@@ -332,7 +339,8 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         | "echo" | "entwine" | "escalate" | "overload" | "mutate" | "unearth" | "encore"
         | "embalm" | "eternalize" | "dash" | "escape" | "cycling" | "ninjutsu" | "flashback"
         | "morph" | "megamorph" | "disguise" | "outlast" | "level up" | "spectacle" | "disturb"
-        | "foretell" | "madness" | "miracle" | "transmute" | "scavenge" => &["cost"],
+        | "foretell" | "madness" | "miracle" | "transmute" | "scavenge" | "prowl" | "surge"
+        | "freerunning" | "blitz" | "web-slinging" | "sneak" | "mayhem" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],

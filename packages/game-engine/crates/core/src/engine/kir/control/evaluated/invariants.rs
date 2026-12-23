@@ -1142,10 +1142,11 @@ fn validate_reported_players(
                 }
                 let proved = match (verb, &row.fact) {
                     (EvaluatedVerb::Draw, HistoryFact::Drew {}) => true,
-                    (EvaluatedVerb::Discard, HistoryFact::Discarded { cycled: false }) => object
-                        .is_some_and(|object| {
+                    (EvaluatedVerb::Discard, HistoryFact::Discarded { cycled: false, .. }) => {
+                        object.is_some_and(|object| {
                             txn.state.rules.cards[&object.prior.card].owner == row.player
-                        }),
+                        })
+                    }
                     (
                         EvaluatedVerb::Sacrifice,
                         HistoryFact::Moved {
@@ -1222,7 +1223,7 @@ fn validate_member_discard(
             !txn.state.rules.history.records.iter().rev().any(|row| {
                 row.player == player
                     && matches!(&row.id, HistoryId::Actual(id) if id.occurrence == *event)
-                    && matches!(row.fact, HistoryFact::Discarded { cycled: false })
+                    && matches!(row.fact, HistoryFact::Discarded { cycled: false, .. })
             })
         })
     {

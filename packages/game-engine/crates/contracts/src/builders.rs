@@ -339,13 +339,15 @@ impl kir::Node {
         event: kir::DelayedEvent,
         to: kir::Destination,
     ) -> Self {
+        let what = kir::SetExpr::Captured {};
+        Self::delayed_act(block, event, kir::Verb::Move { what, to })
+    }
+
+    fn delayed_act(block: u32, event: kir::DelayedEvent, verb: kir::Verb) -> Self {
         let mut body = SpellProgram::instructions(SpellTiming::Instant);
         body.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(kir::Verb::Move {
-                what: kir::SetExpr::Captured {},
-                to,
-            }),
+            node: kir::Node::Do(verb),
         });
         kir::Node::Delayed {
             capture_target: event.watched_target(),
@@ -386,6 +388,49 @@ impl kir::Node {
     }
 }
 
+impl crate::PermanentCompletion {
+    /// CR 702.109a: haste, and back to its owner's hand at the beginning of
+    /// the next end step.
+    pub fn dash(block: u32) -> Self {
+        let to = kir::Destination::OwnerHand;
+        let what = kir::SetExpr::Captured {};
+        Self::hasty(block, kir::Verb::Move { what, to })
+    }
+
+    /// CR 702.152a: haste, and sacrificed at the beginning of the next end
+    /// step.
+    pub fn blitz(block: u32) -> Self {
+        let sacrifice = kir::Verb::Sacrifice {
+            player: kir::PlayerExpr::you(Context::Triggered),
+            count: None,
+            what: kir::SetExpr::Captured {},
+        };
+        Self::hasty(block, sacrifice)
+    }
+
+    fn hasty(block: u32, verb: kir::Verb) -> Self {
+        let end = kir::DelayedEvent::step(
+            crate::BeginningStep::End,
+            kir::PlayerExpr::EachPlayer,
+            false,
+        );
+        Self {
+            grant_haste: true,
+            attacking: false,
+            delayed: Some(kir::Node::delayed_act(block, end, verb)),
+        }
+    }
+
+    /// CR 702.190b: tapped and attacking.
+    pub fn sneak() -> Self {
+        Self {
+            grant_haste: false,
+            attacking: true,
+            delayed: None,
+        }
+    }
+}
+
 impl TriggeredAbility {
     /// CR 702.21a: ward, whether printed, granted or part of face-down values.
     pub fn ward(payment: kir::ResolutionCost, block: u32) -> Self {
@@ -419,25 +464,47 @@ impl TriggeredAbility {
     /// CR 702.74a: "When this permanent enters, if its evoke cost was paid,
     /// its controller sacrifices it." The keyword line `block` prints it.
     pub fn evoke_sacrifice(block: u32, evoke: CastOptionKey) -> Self {
+        let sacrifice = kir::Verb::Sacrifice {
+            player: kir::PlayerExpr::ControllerOf {
+                object: kir::Ref::Source,
+            },
+            count: Some(kir::Amount::fixed(1)),
+            what: kir::SetExpr::source(),
+        };
+        Self::if_paid(block, kir::EventPattern::self_enters(), evoke, sacrifice)
+    }
+
+    /// CR 702.152a: "When this permanent is put into a graveyard from the
+    /// battlefield, draw a card," which it has if its blitz cost was paid.
+    pub fn blitz_draw(block: u32, blitz: CastOptionKey) -> Self {
+        let draw = kir::Verb::Draw {
+            player: kir::PlayerExpr::you(Context::Triggered),
+            amount: kir::Amount::fixed(1),
+        };
+        Self::if_paid(block, kir::EventPattern::self_dies(), blitz, draw)
+    }
+
+    /// CR 603.4, 607.2i: `verb` when `pattern` happens to this permanent, if
+    /// its option `paid` was.
+    fn if_paid(
+        block: u32,
+        pattern: kir::EventPattern,
+        paid: CastOptionKey,
+        verb: kir::Verb,
+    ) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(kir::Verb::Sacrifice {
-                player: kir::PlayerExpr::ControllerOf {
-                    object: kir::Ref::Source,
-                },
-                count: Some(kir::Amount::fixed(1)),
-                what: kir::SetExpr::source(),
-            }),
+            node: kir::Node::Do(verb),
         });
         Self {
             chapter: None,
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::Event {
-                pattern: kir::EventPattern::self_enters(),
+                pattern,
                 intervening_if: Some(
-                    kir::HistoryQuery::paid_cost(PaidOptions::Own(vec![evoke]))
+                    kir::HistoryQuery::paid_cost(PaidOptions::Own(vec![paid]))
                         .compare(kir::Cmp::AtLeast, 1.into()),
                 ),
                 match_if: None,
