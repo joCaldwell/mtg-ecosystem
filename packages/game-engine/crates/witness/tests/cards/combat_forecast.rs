@@ -1,0 +1,158 @@
+//! CR 510, 702.4, 702.19, 702.90, 708.5, 903.10a: what an attack would do is what it then does.
+use mtg_contracts::kir::PlayerCounterKind;
+use mtg_core::testkit::*;
+use mtg_witness::{exec, record, setup};
+
+const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
+const DREADMAW: &str = record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2");
+const GLISTENER_ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
+const DICTATE: &str = record!("3d960d33-623a-4415-ae00-f8cffbc15f5a");
+const URZAS_ARMOR: &str = record!("e5fa232a-c8f2-4532-88bf-60d1223181b0");
+const EMPERION: &str = record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
+const ANGEL: &str = record!("b148578c-c0bf-4785-b97c-4b6f83028008");
+const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
+
+/// `seat`'s rows, each as `player: damage life poison commander totals loss`.
+fn told(rows: &[CombatForecast]) -> String {
+    let row = |row: &CombatForecast| {
+        let result = row.result.as_ref().map_or(" ?".to_owned(), |r| {
+            let commanders: String = (r.commanders.iter())
+                .map(|c| format!(" c{}", c.damage))
+                .collect();
+            let loses = r.loses.map_or(String::new(), |why| format!(" {why:?}"));
+            format!(" {} {} {}{commanders}{loses}", r.damage, r.life, r.poison)
+        });
+        format!("{}:{result}", row.player.0)
+    };
+    rows.iter().map(row).collect::<Vec<_>>().join("; ")
+}
+
+/// Cards, board, attacks, the block, and the rows told after each declaration.
+type Case<'a> = (
+    &'a [&'a str],
+    &'a str,
+    &'a [(u32, u8)],
+    Option<(u32, u32)>,
+    [&'a str; 2],
+);
+
+/// Attack, then block, each drafted first: a draft reads as the declaration it
+/// becomes. `want` tells seat 0's rows after each, and then they come true.
+fn foretell((cards, board, attacks, block, want): Case, opening: &str) {
+    let mut g = setup(cards, &format!("any; {board}; libs Forest*8"));
+    exec(&mut g, opening);
+    for history in g.state.rules.commanders.records.values_mut() {
+        history.combat_damage.insert(PlayerId(1), 19.into());
+    }
+    let mut rows = vec![];
+    for (step, want) in ["to DeclareAttackers", "to DeclareBlockers"]
+        .iter()
+        .zip(want)
+    {
+        exec(&mut g, step);
+        let d = g.req();
+        let answer = if d.reason == Reason::Attackers {
+            let on = |&(card, seat): &(u32, u8)| (g.obj(card), PlayerId(seat));
+            d.attack(attacks.iter().map(on).collect())
+        } else {
+            d.block(block.iter().map(|&(a, b)| (g.obj(a), g.obj(b))).collect())
+        };
+        let Answer::Pick { picks } = &answer else {
+            panic!("{d:?}")
+        };
+        let before = g.state_digest();
+        let draft = g.draft_combat_forecast(d.player, picks).unwrap();
+        assert_eq!(g.state_digest(), before, "a forecast changes nothing");
+        assert_eq!(
+            draft[0].blocks,
+            d.reason == Reason::Blockers && block.is_some()
+        );
+        g.reply(&d, answer);
+        g.req();
+        let seats = g.combat_forecasts();
+        assert_eq!(told(&draft), told(&seats[d.player.0 as usize]), "{board}");
+        rows = seats[0].clone();
+        assert_eq!(told(&rows), want, "{board}");
+        assert_eq!(rows[0].blocks, d.reason == Reason::Blockers);
+        if !opening.is_empty() {
+            assert_eq!(told(&seats[3]), "1: 4 36 0", "CR 708.5: {board}");
+            // As while the spell that killed it still asks: its death would show it.
+            let mut dying = g.fork();
+            let card = dying.state.rules.objects.get_mut(&g.obj(0).card).unwrap();
+            card.marked_damage = 2.into();
+            assert_eq!(told(&dying.combat_forecasts()[3]), "1: ?", "CR 708.9");
+        }
+    }
+    if rows.iter().all(|row| row.result.is_some()) {
+        exec(&mut g, "to Main2");
+    }
+    for row in &rows {
+        let Some(result) = &row.result else { continue };
+        let alive = g.live_players().contains(&row.player);
+        assert_eq!(alive, result.loses.is_none(), "{board}");
+        if alive {
+            let player = &g.state.rules.players[row.player.0 as usize];
+            let poison = player.counters.get(&PlayerCounterKind::Poison);
+            assert_eq!(player.life, result.life, "{board}");
+            assert_eq!(poison.cloned().unwrap_or_default(), result.poison);
+        }
+    }
+}
+
+#[test]
+fn a_forecast_says_what_the_attack_then_does() {
+    let lethal = "1: 2 38 0 c21 CommanderDamage";
+    let cases: [Case; 6] = [
+        // A double striking trampler kills its blocker first, then hits in full.
+        (
+            &[TRUE_CONVICTION, DREADMAW],
+            "0B Colossal Dreadmaw; 0B Grizzly Bears; 0B True Conviction; 1B Grizzly Bears",
+            &[(0, 1), (1, 2)],
+            Some((3, 0)),
+            ["1: 12 28 0; 2: 4 36 0", "1: 10 30 0; 2: 4 36 0"],
+        ),
+        (
+            &[GLISTENER_ELF, DICTATE],
+            "0B Glistener Elf; 0B Grizzly Bears; 0B Dictate of the Twin Gods",
+            &[(0, 1), (1, 1)],
+            None,
+            ["1: 4 36 2"; 2],
+        ),
+        (
+            &[EMPERION],
+            "0B Grizzly Bears; 1B Platinum Emperion",
+            &[(0, 1)],
+            None,
+            ["1: 2 40 0"; 2],
+        ),
+        (&[], "0B! Grizzly Bears", &[(0, 1)], None, [lethal; 2]),
+        // CR 704.3: the next check finds the loss once the Angel has died blocking.
+        (
+            &[ANGEL, DREADMAW],
+            "0B! Grizzly Bears; 0B Colossal Dreadmaw; 1B Platinum Angel",
+            &[(0, 1), (1, 1)],
+            Some((2, 1)),
+            ["1: 8 32 0 c21", "1: 4 36 0 c21 CommanderDamage"],
+        ),
+        // CR 616.1: the player attacked orders the two.
+        (
+            &[DICTATE, URZAS_ARMOR],
+            "0B Grizzly Bears; 0B Dictate of the Twin Gods; 1B Urza's Armor",
+            &[(0, 1)],
+            None,
+            ["1: ?"; 2],
+        ),
+    ];
+    for case in cases {
+        foretell(case, "");
+    }
+    // Only its controller learns that the face-down first striker is lethal.
+    let hidden: Case = (
+        &[TRUE_CONVICTION, HERMIT],
+        "0C! Thelonite Hermit; 0B Forest*3; 0B True Conviction",
+        &[(0, 1)],
+        None,
+        ["1: 4 36 0 c23 CommanderDamage"; 2],
+    );
+    foretell(hidden, "cast_down 0; pay 1,2,3; settle_stack; to_turn 0");
+}
