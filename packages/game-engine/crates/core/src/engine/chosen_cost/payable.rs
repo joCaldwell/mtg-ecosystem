@@ -3,6 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
+/// The objects a cost can be paid with, and the rules for picking them.
+type EarlyPicks = (Vec<ObjectId>, Vec<JointRule>);
+
 /// The player paying for a spell, and what every cast of it from there gives
 /// up, whatever else is announced.
 #[derive(Clone)]
@@ -103,7 +106,7 @@ impl SpellPayer {
         txn: &RulesTxn,
         entry: &StackInstance,
         slot: &optional_costs::PickSlot<'_>,
-    ) -> Result<Option<(Vec<ObjectId>, Vec<JointRule>)>, String> {
+    ) -> Result<Option<EarlyPicks>, String> {
         let cost = slot.cost;
         let mut own = self.eligible(txn, cost)?;
         let mut beside = vec![];

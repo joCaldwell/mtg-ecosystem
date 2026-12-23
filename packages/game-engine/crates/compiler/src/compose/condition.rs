@@ -751,7 +751,7 @@ fn lower_clause(
         {
             let mut set = (site.set)(&what.filter, None)?;
             let kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Battlefield {},
+                zone: kir::ZoneExpr::Battlefield,
                 filter,
             } = &mut set
             else {

@@ -268,7 +268,7 @@ fn target_payments(
     };
     let Some(count) = count
         .per_payment()
-        .filter(|count| key.is_any(&count.options) && !program.has_optional_targets())
+        .filter(|count| key.is_any(count.options) && !program.has_optional_targets())
     else {
         return Ok(None);
     };

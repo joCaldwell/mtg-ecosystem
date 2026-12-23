@@ -1931,15 +1931,15 @@ impl Strategy<'_> {
             let (game, way) = quote?;
             let mut payable = game.payable_branches(way).ok()?;
             payable.sort_by_key(|key| d.cast_option(*key).is_none_or(|o| o.mana.is_none()));
-            branch = Some(payable.into_iter().find(|key| {
+            let branched = payable.into_iter().find(|key| {
                 let declared = Declaration::announcing([OptionRef::Printed(*key)], x.as_ref(), &[]);
                 game.quote(way, &declared).is_ok_and(|cost| {
                     let quote = Some((game, way, &declared));
                     self.casting_mana_plan(v, d, Some(&o.handle), base, cost, quote)
                         .is_some()
                 })
-            })?)
-            .map(OptionRef::Printed);
+            })?;
+            branch = Some(OptionRef::Printed(branched));
         }
         let declared = Declaration::announcing(branch.clone(), x.as_ref(), &[]);
         let ordinary_cost = match game {

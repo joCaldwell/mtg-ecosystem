@@ -192,7 +192,7 @@ export function useLivePayment({
   const planned = staging?.projected && owed ? paidRows(staging.projected, owed) : rows;
   const hint = asked?.mana_hint?.kind;
   // Core's proposed taps not yet reserved, by the symbol core assigned: marked like a suggested mana source until a run pays.
-  const tapSuggest = new Map<string, string[]>(), tapVia = new Map<string, string>();
+  const tapSuggest = new Map<string, string[]>(), tapVia = new Map<string, keyof typeof TAP_VERB>();
   for (const { candidate, pay: tapPay } of useFill && !running ? staging?.taps ?? [] : []) {
     const id = objectAt(candidate);
     if (id && tapPay && !tapReserved.has(id)) {
