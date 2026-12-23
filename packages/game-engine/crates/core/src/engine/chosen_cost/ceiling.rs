@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::production::{
-    BoardReads, moves_no_counter, pred_reads_pt, set_reads_pt, tap_stable,
+    BoardReads, admits_noncreature, moves_no_counter, pred_reads_pt, set_reads_pt, tap_stable,
 };
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
@@ -737,7 +737,9 @@ fn production_bound(
         ManaProduction::EachColorAmong { set } => {
             let steady =
                 matches!(set, SetExpr::Matching { filter, .. } if tap_stable(filter, true));
-            if reads.counters_move && !steady || set_reads_pt(set) {
+            let may_grow = reads.creatures_stop
+                && !matches!(set, SetExpr::Matching { filter, .. } if !admits_noncreature(filter));
+            if reads.counters_move && !steady || may_grow || set_reads_pt(set) {
                 return Bound::fixed(&WUBRG, 1);
             }
             Bound::fixed(&txn.mana_colors(player, production, Some(source)).ok()?, 1)?
@@ -774,7 +776,11 @@ fn lowers_only(amount: &Amount, board: BoardReads) -> bool {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-        } => tap_stable(filter, board.counters_move) && !pred_reads_pt(filter),
+        } => {
+            tap_stable(filter, board.counters_move)
+                && !pred_reads_pt(filter)
+                && !(board.creatures_stop && admits_noncreature(filter))
+        }
         Amount::CountersOn {
             object: Ref::Source,
             ..
