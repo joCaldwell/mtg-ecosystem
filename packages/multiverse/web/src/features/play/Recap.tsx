@@ -3,7 +3,7 @@ import { api, errorWords, type GameHistoryItem, type GameRecap, type GameRound, 
 import { useQuery } from "../../api/useQuery.ts";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useFolders } from "../../app/Folders.tsx";
-import { gameBrowserHost } from "../../app/game-host.ts";
+import { gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, Dialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, TextArea, TextField, Toolbar, useToast } from "../../ui/index.ts";
@@ -135,8 +135,8 @@ function finish(rounds: GameRound[]) {
   }).filter(Boolean).join(" ");
 }
 
-export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
-  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; beforeLoad?: () => Promise<void>;
+export function Recap({ gameId, onClose, onRename, finalBoard, replay, beforeLoad }: {
+  gameId: string; onClose(): void; onRename?(): void; finalBoard?: GameHistoryItem["outcome"]; replay?: ReplayLink; beforeLoad?: () => Promise<void>;
 }) {
   const recap = useQuery(async () => { await beforeLoad?.(); return api.recap(gameId); }, [gameId], { resources: [] });
   const { decks } = useFolders();
@@ -165,6 +165,10 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
   const lineup = game.bots ? [game.deck, ...game.bots] : [];
   const same = !!lineup.length && lineup.every(s => "precon" in s || decks.data?.some(d => d.id === s.deck_id && d.revision === s.revision));
   const exchange = item.outcome && finish(rounds);
+  function watch(round?: number) {
+    onClose();
+    replay?.watch(round);
+  }
   async function rematch() {
     setBusy(true); setError("");
     request.current ??= crypto.randomUUID();
@@ -185,21 +189,22 @@ export function Recap({ gameId, onClose, onRename, finalBoard, beforeLoad }: {
         <div className={styles.verdict}>{verdict(data)}{!!item.round && rounds.at(-1)?.final && <span>Round {item.round}</span>}</div>
         <div className={styles.title}><h2>{title}</h2><IconButton label="Rename game" onClick={() => setEditing(true)}><Icon name="pencil" /></IconButton></div>
         {exchange && <p>{exchange}</p>}
-        {deck && <Toolbar label="Play again" className={styles.play}>
-          {same && <Button variant="primary" disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
-          <Button variant="ghost" disabled={busy} onClick={() => {
+        {(deck || replay) && <Toolbar label="Game actions" className={styles.play}>
+          {replay && <Button variant="glass" disabled={busy} onClick={() => watch()}><Icon name="play" />{replay.partial ? "Watch partial replay" : "Watch replay"}</Button>}
+          {deck && same && <Button variant="primary" disabled={busy || !!pending} onClick={() => void rematch()}><Icon name="retry" />{busy ? "Starting…" : "Rematch"}</Button>}
+          {deck && <Button variant="ghost" disabled={busy} onClick={() => {
             onClose();
             setBots(["self", "self", "self"]);
             chooseSeat(1);
             navigate({ page: "play", deckId: deck.id, server: game.server });
-          }}>{same ? "New opponents" : "Set up new game"}</Button>
+          }}>{same ? "New opponents" : "Set up new game"}</Button>}
         </Toolbar>}
       </div>
     </DeckArt>
     <div className={styles.inside}>
       {(error || recap.error) && <ErrorLine>{error || recap.error}</ErrorLine>}
       {!!lineup.length && !same && deck && <small>The original lineup changed. Set up a new game with your current decks.</small>}
-      {rounds.length > 1 && <RecapGraph rounds={rounds} />}
+      {rounds.length > 1 && <RecapGraph rounds={rounds} replay={busy || !replay ? undefined : { ...replay, watch }} />}
       <Players data={data} />
       <DeckAfterGame data={data} name={deck?.name} />
       {finalBoard === undefined && <small><a className={styles.details} href={gameBrowserHost.gameHref(gameId)}>Game details and reporting</a></small>}

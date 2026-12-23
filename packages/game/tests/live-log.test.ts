@@ -9,6 +9,7 @@ import { decisionBudget, enqueue, heldSeat, overdue, owedBy, remainingLandings, 
 import { advance, live, next, pace, type Playback } from '../web/src/presentation/live-playback.ts';
 import { dismissReveal, observeReveals } from '../web/src/presentation/reveal-feed.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
+import { Recording } from '../web/src/presentation/replay.ts';
 import { observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
@@ -598,7 +599,14 @@ test('a gap (a resume or a skipped stretch: no events) names no move, says once 
   const players = (cards: number, life = '40') => [seat(0), seat(1, { hand_count: cards, life })];
   const [a, b] = steps(view({ active: 1, players: players(3) }), view({ active: 1, players: players(2, '37'), objects: [card('g1', 'bear', yard(1), 1)] }));
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { cursor: b!.cursor, observation: b!.observation }])), ['Seat 2: Some plays aren\'t listed', 'Seat 2: Lost 3 life (37)']);
-  assert.deepEqual(lines(observeLog(null, 'match', [a!, b!])), ['Seat 2: Discarded [Bear]', 'Seat 2: Lost 3 life (37)']);
+  const replay = new Recording();
+  replay.append([a!]);
+  replay.remember(observeLog(null, 'match', [a!]));
+  replay.append([a!, b!]);
+  assert.deepEqual(lines(replay.at(1).log), ['Seat 2: Discarded [Bear]', 'Seat 2: Lost 3 life (37)']);
+  // Rewinding must also remove the later card identity and damage from the log.
+  assert.deepEqual(lines(replay.at(0).log), []);
+  assert.equal(replay.at(0).step.observation.view.players[1]!.life, '40');
 });
 
 test('a resolution says the library end core proves, the cards put there it names, and what it tapped', () => {

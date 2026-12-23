@@ -5,7 +5,7 @@ import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
 import { LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
-import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost } from "../../app/game-host.ts";
+import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
 
 function useHostedGameHost() {
@@ -37,7 +37,7 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
   const { userId, host } = useHostedGameHost();
   useEffect(() => () => clearPendingLaunches(), [userId]);
   const { toast } = useToast();
-  const [board, setBoard] = useState<GameHistoryItem["outcome"]>();
+  const [recap, setRecap] = useState<{ board: GameHistoryItem["outcome"]; replay?: ReplayLink }>();
   const flush = useMemo(() => {
     const pending: GameRound[] = [];
     let writing = Promise.resolve();
@@ -59,10 +59,10 @@ export function LiveGamePage({ gameId }: { gameId: string }) {
       return writing;
     };
   }, [gameId, userId, toast]);
-  const recapHost = useMemo(() => ({ ...host, onRecap: setBoard, recordRounds: flush }), [host, flush]);
+  const recapHost = useMemo(() => ({ ...host, onRecap: (board: GameHistoryItem["outcome"], replay?: ReplayLink) => setRecap({ board, replay }), recordRounds: flush }), [host, flush]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} TableAppearance={TableAppearance} />
-    {board !== undefined && <Recap gameId={gameId} onClose={() => setBoard(undefined)} finalBoard={board} beforeLoad={flush} />}
+    {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={flush} />}
   </>;
 }
 
