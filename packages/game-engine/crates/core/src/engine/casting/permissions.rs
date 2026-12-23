@@ -120,13 +120,15 @@ pub(super) fn play_permission_matches(
             .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation)
     };
     let admits = |filter| {
-        txn.card_definition(object.id.card)
-            .ok()
-            .and_then(|root| root.face(face))
-            .is_some_and(|def| {
-                crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
-                    .is_yes()
-            })
+        // CR 702.37c: a card cast face down is asked about as the face-down one.
+        let spell = match object.face_down {
+            Some(_) => txn.proposal_definition(object.id, true).ok(),
+            None => (txn.card_definition(object.id.card).ok()).and_then(|root| root.face(face)),
+        };
+        spell.is_some_and(|def| {
+            crate::query::matches_pred(&txn.proposed_face_facts(object, def), player, filter)
+                .is_yes()
+        })
     };
     let rule_admits = |filter: &Pred| {
         let PlayPermissionId::Static {
@@ -597,6 +599,35 @@ pub(in crate::engine) fn designates(
         }
     }
 }
+/// CR 118.9a, 702.37c, 702.168b: whether `object` may be cast face down with
+/// `permission`, or with none where it needs none. Paying {3} is an alternative
+/// cost, so the permission can't have one of its own.
+pub(in crate::engine) fn casts_face_down(
+    txn: &RulesTxn,
+    object: &Object,
+    permission: Option<&PlayPermissionId>,
+) -> bool {
+    let mana_cost = permission.is_none_or(|id| match id {
+        PlayPermissionId::Static { .. }
+        | PlayPermissionId::Resolved(_)
+        | PlayPermissionId::Exile(ExileDesignation::Adventure | ExileDesignation::Warped) => {
+            (txn.permission_cost(id)).is_none_or(|cost| cost.alternative.is_none())
+        }
+        // The foretell cost, no cost, or what the resolving instruction says.
+        PlayPermissionId::Exile(ExileDesignation::Foretold | ExileDesignation::Plotted)
+        | PlayPermissionId::Prepare
+        | PlayPermissionId::Resolution(_) => false,
+    });
+    // CR 708.5, 903.10a: commander combat damage is tracked publicly by
+    // physical card, so its tally would identify a commander cast face down
+    // from a hidden zone. From a public one everybody saw which card left.
+    let public = match object.zone {
+        Zone::Command { .. } | Zone::Graveyard { .. } => true,
+        Zone::Exile => object.exiled_face_down.is_none(),
+        _ => false,
+    };
+    mana_cost && (public || txn.state.rules.commanders.history(object.id.card).is_none())
+}
 pub(super) fn valid_stack_play_permission(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -621,10 +652,7 @@ pub(super) fn valid_stack_play_permission(
     };
     if !entry.kind.is_spell()
         || txn.is_spell_copy(entry)
-        || (prior.face_down.is_some()
-            && (!matches!(from, Zone::Library { .. })
-                || !matches!(id, PlayPermissionId::Static { .. })
-                || txn.state.rules.commanders.history(source.card).is_some()))
+        || (prior.face_down.is_some() && !casts_face_down(txn, &prior, Some(&id)))
     {
         return Ok(false);
     }

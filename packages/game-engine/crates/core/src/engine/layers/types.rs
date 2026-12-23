@@ -596,7 +596,7 @@ fn proposal_types<'a>(
     object: &Object,
     printed: &'a Characteristics,
 ) -> Result<Cow<'a, Characteristics>, String> {
-    if !txn.global_types()?.zoned && !object.bestowed {
+    if !txn.global_types()?.zoned && !attachments::bestowed(txn, object) {
         return Ok(Cow::Borrowed(printed));
     }
     let spell = Object {
