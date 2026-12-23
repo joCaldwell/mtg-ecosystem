@@ -96,10 +96,19 @@ impl RulesTxn {
     }
 }
 
+/// Whom the damage of a `tap_hit` is dealt to.
+#[derive(Clone, Copy)]
+enum TapStruck {
+    Activator,
+    You,
+    /// The tapped permanent's controller.
+    Controller,
+}
+
 /// Whom a trigger on a tap hits, when it has no condition, limit or choice
 /// and only deals one fixed amount. No static makes it trigger again
 /// (`kir::check_additional_trigger_cause`).
-fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(&Ref, &Quantity)> {
+fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(TapStruck, &Quantity)> {
     let condition = &ability.condition;
     let plain = condition.intervening_if().is_none()
         && condition.match_if().is_none()
@@ -122,10 +131,37 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<(&Ref, &Quantity
     let ([kir::DamageHit { to, amount }], Ref::Source) = (hits.as_slice(), source) else {
         return None;
     };
-    match to.as_slice() {
-        [kir::DamageTo::Ref { who }] if plain => Some((who, amount.as_fixed()?)),
-        _ => None,
-    }
+    let struck = match to.as_slice() {
+        [
+            kir::DamageTo::Ref {
+                who:
+                    Ref::EventPlayer {
+                        role: kir::EventPlayerRole::ActivatingPlayer,
+                    },
+            },
+        ] => TapStruck::Activator,
+        [
+            kir::DamageTo::Ref {
+                who:
+                    Ref::Controller {
+                        role: kir::ControllerRole::AbilityController,
+                    },
+            },
+        ] => TapStruck::You,
+        [
+            kir::DamageTo::Players {
+                players:
+                    kir::PlayerExpr::ControllerOf {
+                        object:
+                            Ref::EventObject {
+                                role: EventObjectRole::Subject,
+                            },
+                    },
+            },
+        ] => TapStruck::Controller,
+        _ => return None,
+    };
+    plain.then_some((struck, amount.as_fixed()?))
 }
 
 /// CR 603.2, 106.12a: the damage battlefield triggers surely deal `player`,
@@ -186,11 +222,9 @@ pub(in crate::engine) fn tap_damage(
                 continue;
             };
             let hurts = match who {
-                Ref::EventPlayer { role } => *role == kir::EventPlayerRole::ActivatingPlayer,
-                Ref::Controller { role } => {
-                    *role == kir::ControllerRole::AbilityController && object.controller == player
-                }
-                _ => false,
+                TapStruck::Activator => true,
+                TapStruck::You => object.controller == player,
+                TapStruck::Controller => facts.controller == player,
             };
             if hurts && held.definition.condition.event_alternatives().any(fires) {
                 found.push((holder, Some(amount.clone())));
@@ -240,13 +274,22 @@ pub(in crate::engine) fn tap_damage_due(
             continue;
         };
         let hurt = match who {
-            Ref::EventPlayer {
-                role: role @ kir::EventPlayerRole::ActivatingPlayer,
-            } => witness.player_for_role(*role, None),
-            Ref::Controller {
-                role: kir::ControllerRole::AbilityController,
-            } => Some(controller),
-            _ => None,
+            TapStruck::Activator => {
+                witness.player_for_role(kir::EventPlayerRole::ActivatingPlayer, None)
+            }
+            TapStruck::You => Some(controller),
+            // CR 608.2h: as it is now, or as it was tapped.
+            TapStruck::Controller => {
+                let (id, was) = match witness {
+                    TriggerEventWitness::Tapped { object, .. } => (object.object, Some(object)),
+                    TriggerEventWitness::ManaProduced { production, .. } => {
+                        (production.source, production.producer_at_tap.as_ref())
+                    }
+                    _ => continue,
+                };
+                let now = txn.current_opt(id).map(|object| object.controller);
+                now.or(was.map(|was| was.controller))
+            }
         };
         if hurt == Some(player) {
             // CR 113.7a: the damage rules can't be read for a departed source.
