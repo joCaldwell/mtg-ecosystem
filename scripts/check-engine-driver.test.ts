@@ -509,3 +509,91 @@ process.exit(0);
     assert.match(shown.join(""), /FAILED harness mtg-core-tests\/recovery \(SIGTERM\)[\s\S]*stack overflow/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("finish mode selects area checks, protects main and unnamed files, logs failures, and retries idempotently", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-finish-test-"));
+  const root = path.join(dir, "repo"), remote = path.join(dir, "origin.git"), bin = path.join(dir, "bin");
+  const prState = path.join(dir, "pr.json"), ghLog = path.join(dir, "gh.jsonl"), body = path.join(dir, "body.md");
+  const git = (args: string[], cwd = root) => { const r = spawnSync("git", args, { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  try {
+    fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+    fs.mkdirSync(bin);
+    for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts"]) {
+      fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(root, "scripts", name));
+    }
+    git(["init", "--bare", "--quiet", remote], dir);
+    git(["init", "--quiet", "-b", "main"]);
+    git(["add", "."]);
+    git([...commitArgs]);
+    git(["remote", "add", "origin", remote]);
+    git(["push", "--quiet", "-u", "origin", "main"]);
+    fs.writeFileSync(body, "PR body\n");
+    const stub = `#!${process.execPath}\n` + String.raw`
+const fs = require("node:fs"), path = require("node:path");
+const cmd = path.basename(process.argv[1]), args = process.argv.slice(2);
+if (cmd === "gh") {
+  fs.appendFileSync(process.env.GH_LOG, JSON.stringify(args) + "\n");
+  if (args[1] === "view") { if (!fs.existsSync(process.env.PR_STATE)) process.exit(1); console.log(fs.readFileSync(process.env.PR_STATE, "utf8")); process.exit(0); }
+  if (args[1] === "create") {
+    if (process.env.FAIL_GH === "create") { console.error("error: transient gh failure"); process.exit(1); }
+    fs.writeFileSync(process.env.PR_STATE, JSON.stringify({ number: 42, url: "https://example.invalid/pr/42", state: "OPEN" }));
+    console.log("https://example.invalid/pr/42"); process.exit(0);
+  }
+  if (args[1] === "edit") { console.log("https://example.invalid/pr/42"); process.exit(0); }
+  process.exit(9);
+}
+if (process.env.FAIL_ARG && args.some(a => a.includes(process.env.FAIL_ARG))) { console.log("noise\n".repeat(30) + "error: check broke here\n  --> detail"); process.exit(3); }
+console.log("ok " + cmd);
+`;
+    for (const name of ["python3", "gh", "rustfmt"]) fs.writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
+    const run = (args: string[], extra: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, [path.join(root, "scripts/check-engine.ts"), "--finish", ...args], {
+      cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, PR_STATE: prState, GH_LOG: ghLog, ...extra },
+    });
+
+    // 1. Refuses main.
+    const onMain = run(["--plan"]);
+    assert.notEqual(onMain.status, 0);
+    assert.match(onMain.stderr, /protected or detached branch: main/);
+
+    // 2. Plan picks checks from changed files (docs-only vs Rust vs --gate).
+    git(["checkout", "--quiet", "-b", "feat/sample"]);
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(root, "docs/note.md"), "hello\n");
+    fs.writeFileSync(path.join(root, "unnamed.txt"), "do not stage\n");
+    const docsPlan = JSON.parse(run(["--plan", "-m", "Add note", "--", "docs/note.md"]).stdout);
+    assert.deepEqual(docsPlan.checks, ["diff-check", "docs", "test-budget", "format"]);
+    fs.mkdirSync(path.join(root, "packages/game-engine/crates/core/src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "packages/game-engine/crates/core/src/lib.rs"), "fn main() {}\n");
+    const rustPlan = JSON.parse(run(["--plan", "-m", "Edit rust", "--", "packages/game-engine/crates/core/src/lib.rs"]).stdout);
+    assert.deepEqual(rustPlan.checks, ["diff-check", "engine-check"]);
+    const gatePlan = JSON.parse(run(["--plan", "--gate", "-m", "Edit rust", "--", "packages/game-engine/crates/core/src/lib.rs"]).stdout);
+    assert.deepEqual(gatePlan.checks, ["diff-check", "engine-gate"]);
+    fs.rmSync(path.join(root, "packages"), { recursive: true, force: true });
+
+    // 3. Failed check stops before commit/push/PR, prints only first error, saves full log.
+    const log1 = path.join(dir, "run1.log");
+    const failRun = run(["-m", "Add note", "-b", body, "--log", log1, "--", "docs/note.md"], { FAIL_ARG: "check-docs.py" });
+    assert.notEqual(failRun.status, 0);
+    assert.match(failRun.stderr, /FAIL docs[\s\S]*error: check broke here/);
+    assert.ok(!failRun.stderr.includes("noise\nnoise\nnoise"), "failure output must omit noise");
+    assert.match(fs.readFileSync(log1, "utf8"), /noise/);
+    assert.equal(git(["rev-list", "--count", "origin/main..HEAD"]), "0");
+
+    // 4. Commit only named file, push without force, fail on gh create, then retry idempotently + update PR.
+    const args = ["-m", "Add note", "-b", body, "--log", path.join(dir, "run2.log"), "--", "docs/note.md"];
+    assert.notEqual(run(args, { FAIL_GH: "create" }).status, 0);
+    assert.deepEqual(git(["show", "--name-only", "--pretty=", "HEAD"]).split("\n").filter(Boolean), ["docs/note.md"]);
+    assert.match(git(["status", "--porcelain"]), /\?\? unnamed\.txt/);
+    const retry = run(args);
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.match(retry.stdout, /ok\s+commit \([^)]+\) .*already committed/);
+    assert.match(retry.stdout, /ok\s+pr \([^)]+\) https:\/\/example\.invalid\/pr\/42 \(created draft\)/);
+    const update = run(["-b", body, "--log", path.join(dir, "run3.log")]);
+    assert.equal(update.status, 0, update.stderr);
+    assert.match(update.stdout, /ok\s+pr \([^)]+\) #42 https:\/\/example\.invalid\/pr\/42 \(updated\)/);
+    const ghCalls = fs.readFileSync(ghLog, "utf8").trim().split("\n").map(l => JSON.parse(l) as string[]);
+    assert.ok(ghCalls.some(c => c[0] === "pr" && c[1] === "create" && c.includes("--draft")));
+    assert.ok(ghCalls.some(c => c[0] === "pr" && c[1] === "edit" && c[2] === "42"));
+    assert.ok(!ghCalls.some(c => c[1] === "merge" || c[1] === "ready"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
