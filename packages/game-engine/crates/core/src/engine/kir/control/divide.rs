@@ -161,6 +161,8 @@ fn answer_division(txn: &mut RulesTxn, mut task: Task, node: &Node) -> Result<()
         if value.is_negative() || *value > total {
             return Err("division total out of range".into());
         }
+        let some = *value > Quantity::zero();
+        optional_answered(txn, &task, node, chooser, some, Some(value))?;
         if *value == Quantity::zero() {
             return txn.return_kernel(task.resume);
         }

@@ -367,6 +367,21 @@ impl Definition {
         self.walk_programs().0
     }
 
+    /// Visits every node this face's text performs: its programs, those of
+    /// the triggers they create, its opening-hand reveal, rebound and the
+    /// replacement bodies.
+    pub fn each_text_node<'a>(&'a self, visit: &mut impl FnMut(&'a kir::Node)) {
+        let mut programs = self.face_programs();
+        if let Some(OpeningHandAction::Reveal { program }) = &self.opening_hand_action {
+            programs.push(program);
+        }
+        let steps = (programs.into_iter()).flat_map(|program| &program.instructions);
+        let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
+        for node in nodes.chain(&self.rebound).chain(self.replacement_bodies()) {
+            node.each_node(visit);
+        }
+    }
+
     /// CR 614.6, 615.5: the instructions that go with this face's replacement
     /// effects, of its statics and then of its resolving instructions.
     pub fn replacement_bodies(&self) -> Vec<&kir::Node> {

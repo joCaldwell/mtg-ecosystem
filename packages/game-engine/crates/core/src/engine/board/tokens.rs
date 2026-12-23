@@ -342,25 +342,15 @@ fn at_size(given: &Option<Quantity>, printed: &Option<Amount>) -> Option<Option<
 fn recipes_of(card: &Definition, out: &mut Vec<TokenRecipe>) {
     let faces = [Some(card), card.back_face.as_deref(), card.fused.as_deref()];
     for face in faces.into_iter().flatten() {
-        let mut programs = face.face_programs();
-        if let Some(OpeningHandAction::Reveal { program }) = &face.opening_hand_action {
-            programs.push(program);
-        }
-        let steps = programs
-            .into_iter()
-            .flat_map(|program| &program.instructions);
-        let nodes = steps.map(|Instruction::Kernel { node, .. }| node);
         let mut found = vec![];
-        for node in nodes.chain(&face.rebound).chain(face.replacement_bodies()) {
-            node.each_node(&mut |node| {
-                if let Node::Do(Verb::CreateTokens { parts, .. }) = node {
-                    found.extend(parts.iter().filter_map(|part| match &part.token {
-                        TokenSpec::Recipe(recipe) => Some(recipe),
-                        TokenSpec::Copy { .. } => None,
-                    }));
-                }
-            });
-        }
+        face.each_text_node(&mut |node| {
+            if let Node::Do(Verb::CreateTokens { parts, .. }) = node {
+                found.extend(parts.iter().filter_map(|part| match &part.token {
+                    TokenSpec::Recipe(recipe) => Some(recipe),
+                    TokenSpec::Copy { .. } => None,
+                }));
+            }
+        });
         for ability in face.static_abilities.iter().chain(face.emblem_statics()) {
             if let StaticEffect::Rule {
                 rule:

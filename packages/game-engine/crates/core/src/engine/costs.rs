@@ -16,7 +16,9 @@ pub(crate) use spell::price_cast;
 pub(super) use spell::{
     base_price, entry_object_targets, opened_or_transformed, opening_option, stack_base_cost,
 };
-pub(super) use validate::{base_symbols, copied_hybrid, entry_symbols, most_symbol_payments};
+pub(super) use validate::{
+    PriceSymbols, base_symbols, copied_hybrid, entry_symbols, most_symbol_payments,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -172,13 +174,15 @@ fn apply_static_cost_changes(cost: &mut ManaCost, changes: &[LockedChange]) -> R
     Ok(())
 }
 
-/// CR 601.2b-c, 601.2f: what a reduction that waits on a later choice can
-/// still take off a quoted total.
+/// CR 601.2b-c, 601.2f: what a change that waits on a later choice can still
+/// do to a quoted total.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum OpenCut {
     #[default]
     None,
-    /// Generic mana alone (CR 118.7a).
+    /// Only raise it.
+    Rise,
+    /// Take off generic mana alone (CR 118.7a).
     Generic,
     /// Colored mana too.
     Any,
@@ -189,14 +193,14 @@ impl OpenCut {
         match change {
             SpellCostChange::Reduce { mana, .. } if mana.colored.is_empty() => Self::Generic,
             SpellCostChange::Reduce { .. } => Self::Any,
-            SpellCostChange::Increase { .. } => Self::None,
+            SpellCostChange::Increase { .. } => Self::Rise,
         }
     }
 
     /// A total no later choice can go below; none when no such total is known.
     pub fn least(self, mut total: ManaCost) -> Option<ManaCost> {
         match self {
-            Self::None => {}
+            Self::None | Self::Rise => {}
             Self::Generic => total.generic = Quantity::zero(),
             Self::Any => return None,
         }
@@ -451,7 +455,7 @@ fn cast_cost_reduced_by_targets(
         zone => zone,
     };
     let cut = txn.open_target_cut(ObjectId { face, ..object }, viewer, from)?;
-    Ok(cut != OpenCut::None)
+    Ok(cut > OpenCut::Rise)
 }
 
 fn cost_lock_charge(txn: &RulesTxn) -> usize {

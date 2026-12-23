@@ -37,8 +37,8 @@ mod targets;
 mod turn;
 
 pub(in crate::engine::decision_context) use casting::{
-    activation, given_option_source, land_permission_oracle_id, mode, offered_owner, picked_less,
-    zone_cast_offer,
+    activation, alternative_total, given_option_source, land_permission_oracle_id, mode,
+    offered_owner, picked_less, zone_cast_offer,
 };
 pub(in crate::engine) use casting::{declared_options, option_offer, plain_mana};
 pub use declaration::refusal_reason;
