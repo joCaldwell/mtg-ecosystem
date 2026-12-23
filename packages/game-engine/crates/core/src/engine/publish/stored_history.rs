@@ -919,6 +919,7 @@ fn sync_visible_object_in_place(
         face_down_abilities,
         protection_qualities,
         keyword_changes,
+        printed_abilities_lost,
         granted_abilities,
         statics,
         gained_abilities,
@@ -948,6 +949,7 @@ fn sync_visible_object_in_place(
     target.exiled_until_it_leaves = *exiled_until_it_leaves;
     target.exile_permission = *exile_permission;
     target.phased_out = *phased_out;
+    target.printed_abilities_lost = *printed_abilities_lost;
     target.entered_this_turn = *entered_this_turn;
     target.mana_ability_used = *mana_ability_used;
     target.mana_text = *mana_text;

@@ -395,6 +395,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         keywords: _,
         protection_qualities: _,
         keyword_changes: _,
+        printed_abilities_lost: _,
         statics: _,
         gained_abilities: _,
         copy_exceptions: _,
