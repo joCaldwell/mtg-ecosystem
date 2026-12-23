@@ -27,7 +27,11 @@ impl RulesTxn {
 
     /// The destination zone of `object` for this step (CR 400.3).
     #[inline]
-    pub(super) fn move_zone(&self, object: ObjectId, to: &Destination) -> Result<Zone, String> {
+    pub(in crate::engine::kir::control::evaluated) fn move_zone(
+        &self,
+        object: ObjectId,
+        to: &Destination,
+    ) -> Result<Zone, String> {
         move_zone(self, object, to)
     }
 

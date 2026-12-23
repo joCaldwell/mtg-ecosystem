@@ -5,7 +5,7 @@ use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
 use super::players::{measured, player};
 use super::{
-    ReadAt, Site, compared, fixed, fixed_compare, is_zone, not, public_set, require, source,
+    Read, ReadAt, Site, compared, fixed, fixed_compare, is_zone, not, public_set, require, source,
 };
 use crate::ast;
 use crate::compose::{Failure, present_fields};
@@ -30,7 +30,7 @@ pub(super) fn compare(
                 && let Some(object) = site.object
             {
                 return Ok(Cond::Satisfies {
-                    object: object(&format!("{path}/value/of"), of, false)?,
+                    object: object(&format!("{path}/value/of"), of, Read::Now)?,
                     filter: kir::Pred(vec![match attribute {
                         ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
                         ast::PropertyConstraintProperty::Toughness => {
@@ -129,9 +129,9 @@ pub(super) fn is_filter(
             site.you.clone(),
         )?));
     }
-    let ast::ConditionIsFilter { what, filter, time } = is;
+    let ast::ConditionIsFilter { what, filter, .. } = is;
     let object = site.object.ok_or_else(|| reject("is_filter"))?;
-    let object = object(&format!("{path}/what"), what, time.is_some())?;
+    let object = object(&format!("{path}/what"), what, Read::of(is))?;
     // CR 611.2c: a duration reads a fact only of its [`Ref::Recipient`]
     // (the checker admits which); an announced target binds it only as
     // an attachment host ([`attached`]).
@@ -165,7 +165,7 @@ pub(super) fn status_clause(
         && let Some(object) = site.object
     {
         return Ok(Cond::Satisfies {
-            object: object(&format!("{path}/what"), &status.what, false)?,
+            object: object(&format!("{path}/what"), &status.what, Read::Now)?,
             filter: kir::Pred(vec![
                 status_atom(&status.status).ok_or_else(|| reject("status"))?,
             ]),
@@ -524,7 +524,7 @@ fn attached(site: &Site<'_>, path: &str, status: &ast::ConditionStatus) -> Resul
     else {
         return Err((site.reject)("status:attached"));
     };
-    let host = object(&format!("{path}/what"), what, false)?;
+    let host = object(&format!("{path}/what"), what, Read::Now)?;
     Ok(Cond::Exists {
         set: kir::SetExpr::battlefield(kir::Pred(vec![
             Atom::Subtype {

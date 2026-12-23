@@ -92,7 +92,7 @@ pub(super) fn validate_discarded(
     Ok(controller_at_match == controller
         && txn.state.rules.original_seating.contains(&player)
         && movement.from == (Zone::Hand { owner: player })
-        && matches!(movement.destination, Zone::Graveyard { .. })
+        // CR 614.6, 701.9a: discarded wherever a replacement sent it.
         && matches!(pattern, EventPattern::Discards { player: expected, card: pred, cycled: cycle, .. }
         if player_in(expected, Some(player), players)
             && (!*cycle || cycled)

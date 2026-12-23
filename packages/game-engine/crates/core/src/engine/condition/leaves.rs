@@ -514,8 +514,8 @@ fn resolution_event_object_satisfies(
     filter: &Pred,
 ) -> Result<Option<bool>, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let facts = entry.kind.event_binding()?.measured_object(txn, role)?;
-    Ok(facts
+    let binding = entry.kind.event_binding()?;
+    Ok((binding.measured_objects(txn, role))
         .filter(|facts| {
             facts.exiled_face_down.is_none()
                 && !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
@@ -523,7 +523,8 @@ fn resolution_event_object_satisfies(
         .map(|facts| {
             query::matches_pred(&txn.frozen_event_fact(&facts), entry.controller, filter)
                 == Tri::Yes
-        }))
+        })
+        .reduce(|any, holds| any || holds))
 }
 
 // CR 301.5, 303.4, 608.2h: the source's host as it is now; no
