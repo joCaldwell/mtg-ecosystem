@@ -37,13 +37,13 @@ export interface CastFeed {
 }
 
 /** Adds the steps after the feed's last. A first view, or a gap (no events), brings nothing. */
-export function observeCasts(feed: CastFeed | null, scope: string | null, trail: readonly LogStep[]): CastFeed {
+export function observeCasts(feed: CastFeed | null, scope: string | null, trail: readonly LogStep[], replay = false): CastFeed {
   let next: CastFeed = feed && feed.scope === scope ? feed : { scope, last: null, casts: [], triggers: [] };
   const from = next.last ? trail.findLastIndex((s) => s.cursor === next.last!.cursor) + 1 : 0;
   for (const step of trail.slice(from)) {
     const before = next.last?.observation.view, { view } = step.observation;
     let { casts, triggers } = next;
-    if (before && step.events && !view.players.some((p) => p.player === view.viewer && p.status === 'left')) {
+    if (before && step.events && (replay || !view.players.some((p) => p.player === view.viewer && p.status === 'left'))) {
       const added = newCasts(before, view), known = new Set(before.stack.map(stackId));
       const triggered = view.turn_owner === view.viewer ? [] : view.stack.filter((e) => e.triggered && !known.has(stackId(e)));
       if (added.length) casts = [...casts, ...added.map((entry) => ({ id: stackId(entry), step, entry }))];
@@ -116,4 +116,22 @@ export function castsAt(feed: CastFeed, at: string | null, row: CastRow | null, 
   const abilities = lined.filter((c) => !c.entry.spell).length;
   return { groups, row: { key: row.from, ...seat(owner), did: !abilities ? 'cast' : abilities === lined.length ? 'used' : 'cast and used',
     casts: entries(lined).map(({ player, ...cast }) => player === owner ? cast : { ...cast, by: seat(player) }), also: [...also.values()] } };
+}
+
+/** Rebuild only the visible stretch, so seeking backwards cannot reveal a
+ * later cast or its outcome. A viewer who is out can still watch the bots. */
+export function replayCasts(steps: readonly LogStep[], index: number, decisions: readonly number[], dismissed: number,
+  cardsAt: Parameters<typeof castsAt>[3]): Pick<PlayCasts, 'row' | 'groups'> {
+  const step = steps[index]!, { cursor } = step;
+  const round = step.observation.view.turn.round;
+  let start = Math.max(decisions.findLast(i => i < index) ?? 0, dismissed <= index ? dismissed : 0);
+  for (let i = index; i > start; i--) {
+    if (!steps[i]!.events || steps[i - 1]!.observation.view.turn.round !== round) {
+      // The prior view establishes which spells are new at a round boundary.
+      start = steps[i]!.events ? i - 1 : i;
+      break;
+    }
+  }
+  const feed = observeCasts(null, 'replay', steps.slice(start, index + 1), true);
+  return castsAt(feed, cursor, { from: cursor, to: cursor }, cardsAt);
 }
