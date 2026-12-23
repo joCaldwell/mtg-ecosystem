@@ -631,23 +631,18 @@ fn latest_setter<T: PartialEq>(
 
 /// The duration a resolving instruction gives the effect it creates: its
 /// verb's own `until`, otherwise this turn (CR 514.2).
-fn instruction_until(instruction: &Instruction) -> Until {
-    match instruction {
-        Instruction::Kernel {
-            node:
-                Node::Do(
-                    Verb::Continuous { until, .. }
-                    | Verb::InstallReplacement { until, .. }
-                    | Verb::InstallRule { until, .. }
-                    | Verb::SetCombatRules { until, .. }
-                    | Verb::GrantPlay { until, .. },
-                ),
-            ..
-        } => until.clone(),
-        Instruction::Kernel {
-            node: Node::Do(verb),
-            ..
-        } if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) => {
+fn instruction_until(verb: Option<&Verb>) -> Until {
+    match verb {
+        Some(
+            Verb::Continuous { until, .. }
+            | Verb::InstallReplacement { until, .. }
+            | Verb::InstallRule { until, .. }
+            | Verb::SetCombatRules { until, .. }
+            | Verb::GrantPlay { until, .. },
+        ) => until.clone(),
+        Some(verb)
+            if verb.entry_changes().is_some() || matches!(verb, Verb::ExchangeLife { .. }) =>
+        {
             Until::Indefinite
         }
         _ => Until::EndOfTurn,

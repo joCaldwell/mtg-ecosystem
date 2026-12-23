@@ -1,0 +1,342 @@
+//! CR 603.7c: what a delayed trigger takes from its creator as it is created
+//! ([`kir::Take`]), and the restore proof that it took exactly that.
+use super::*;
+use crate::engine::kir::{NamedStep, Taken};
+use mtg_contracts::kir::TakeFrom;
+
+/// What the creator's named step did, by its written form.
+enum Producer<'p> {
+    /// CR 111.1: the creation at this address, of these recipes. A loop's
+    /// passes each made some.
+    Created(Vec<u32>, &'p [TokenPart]),
+    /// CR 400.7j: an exile of targeted or matching permanents.
+    Exiled { source_block: u32 },
+    /// CR 400.7: a move onto the battlefield.
+    Entered,
+}
+
+impl<'p> Producer<'p> {
+    /// The step `id` of `program` that its instruction at `cursor` takes.
+    fn find(program: &'p SpellProgram, cursor: u32, id: u32) -> Result<(u32, Self), String> {
+        let step = NamedStep::find(program, cursor, id)
+            .filter(|step| step.cursor < cursor)
+            .ok_or("missing taken step")?;
+        let instruction = &program.instructions[step.cursor as usize];
+        let producer = if let Some((path, recipe)) = step.node.controller_creation() {
+            Self::Created([step.path.as_slice(), path].concat(), recipe)
+        } else if instruction.battlefield_exile_set(&program.targets) {
+            Self::Exiled {
+                source_block: instruction.source_block(),
+            }
+        } else {
+            Self::Entered
+        };
+        Ok((step.cursor, producer))
+    }
+
+    fn reached(&self) -> Option<Zone> {
+        match self {
+            Self::Created(..) => None,
+            Self::Exiled { .. } => Some(Zone::Exile),
+            Self::Entered => Some(Zone::Battlefield),
+        }
+    }
+}
+
+/// The enclosing trigger's objects in `role`, with the controller they had.
+fn event_entry(id: u32, binding: &triggers::EventBinding, role: EventObjectRole) -> Option<Taken> {
+    let controller = binding.controller_at_match(role)?;
+    let objects = binding.captured_objects_at_match(role);
+    let objects = objects.into_iter().map(|object| (object, controller));
+    Some(Taken::objects(id, objects)).filter(|taken| taken.members().next().is_some())
+}
+
+/// The legal target in `slot`: a permanent, or the controller of a spell or
+/// ability (CR 608.2h).
+fn target_entry(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    id: u32,
+    slot: u32,
+) -> Result<Option<Taken>, String> {
+    if let Some(&object) = txn.legal_kernel_object_targets(frame, &[slot])?.first()
+        && txn.is_battlefield_object(object)
+    {
+        let controller = txn.current(object)?.controller;
+        return Ok(Some(Taken::objects(id, [(object, controller)])));
+    }
+    // Accepted gap: a spell whose control changes after registration keeps
+    // the controller taken here.
+    Ok(stack_target_controller(frame, slot).map(|player| Taken::controller(id, player)))
+}
+
+fn stack_target_controller(frame: &Resolving, slot: u32) -> Option<PlayerId> {
+    let slot = slot as usize;
+    let facts = frame.target_facts.get(slot)?.as_ref()?;
+    (frame.legal_targets.get(slot) == Some(&true)).then(|| facts.controller())
+}
+
+/// What the step `of` left for a trigger created now, `None` when there is
+/// nothing the trigger could be about.
+fn step_entry(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    id: u32,
+    of: u32,
+) -> Result<Option<Taken>, String> {
+    let entry = txn.entry(frame.stack_id)?;
+    let (cursor, producer) = Producer::find(txn.program_for(entry)?, frame.cursor, of)?;
+    let some = |taken: &Taken| taken.members().next().is_some();
+    if matches!(&producer, Producer::Created(path, _) if !path.is_empty()) {
+        // CR 111.1, 603.7c: every pass's creation, even tokens already gone.
+        let outcome = (frame.outcomes.get(cursor as usize)).ok_or("missing taken outcome")?;
+        let outcomes = match outcome {
+            InstructionOutcome::Kernel { outcomes } => outcomes.as_slice(),
+            _ => std::slice::from_ref(outcome),
+        };
+        let created = outcomes.iter().filter_map(|outcome| match outcome {
+            InstructionOutcome::Effect { actual } => created_by(actual.as_ref()?),
+            _ => None,
+        });
+        let created = created.flat_map(|creation| {
+            let objects = creation.objects.iter();
+            objects.map(|&object| (object, creation.controller))
+        });
+        return Ok(Some(Taken::objects(id, created)).filter(some));
+    }
+    let taken = Taken::step(id, of, producer.reached(), frame);
+    Ok(Some(taken).filter(|taken| !matches!(producer, Producer::Entered) || some(taken)))
+}
+
+/// Everything a trigger created by `frame` now takes, `None` when what it
+/// would be about does not exist (CR 603.7a).
+pub(super) fn take_entries(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    take: &[Take],
+) -> Result<Option<Vec<Taken>>, String> {
+    let mut entries = Vec::with_capacity(take.len());
+    for &Take { id, from } in take {
+        let taken = match from {
+            TakeFrom::Target { slot } => target_entry(txn, frame, id, slot)?,
+            TakeFrom::Event { role } => {
+                let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
+                Some(event_entry(id, binding, role).ok_or("missing taken event object")?)
+            }
+            TakeFrom::Past { of } => {
+                let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
+                step_entry(txn, frame, id, of)?
+            }
+            TakeFrom::Became => return Err("only a resolving spell becomes an object".into()),
+        };
+        let Some(taken) = taken else {
+            return Ok(None);
+        };
+        entries.push(taken);
+    }
+    Ok(Some(entries))
+}
+
+/// CR 400.7j, 603.7c: authenticate membership by the producer's committed
+/// departures, including an empty result, without depending on trace output.
+fn recorded_exile(
+    txn: &RulesTxn,
+    creator: StackId,
+    producer: u32,
+    row: &ResolutionTrigger,
+    block: u32,
+) -> Result<Vec<ObjectId>, String> {
+    let source = row.card_source()?;
+    let mut found = Vec::new();
+    for record in txn.state.rules.history.records.iter().rev() {
+        if record.turn < row.turn {
+            break;
+        }
+        let HistoryFact::Moved {
+            exiling_instruction: Some(receipt),
+            ..
+        } = &record.fact
+        else {
+            continue;
+        };
+        if receipt.stack_id != creator || receipt.cursor != producer {
+            continue;
+        }
+        if receipt.source != source
+            || receipt.source_block != block
+            || record.turn != row.turn
+            || !matches!(&record.id, HistoryId::Actual(id) if id.occurrence.batch < row.first_batch)
+        {
+            return Err("invalid committed exile origin".into());
+        }
+        found.extend_from_slice(&receipt.successors);
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// CR 400.7: the ledger holds the entry of every member onto the battlefield.
+fn recorded_entries(txn: &RulesTxn, row: &ResolutionTrigger, taken: &Taken) -> bool {
+    let records = &txn.state.rules.history.records;
+    taken.members().all(|member| {
+        records.iter().rev().any(|record| {
+            record.turn == row.turn
+                && matches!(&record.fact, HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }
+                    if appearance.object == Some(member))
+        })
+    })
+}
+
+/// Whether `taken` is what the creator's step `of` did, as far as the ledger
+/// and the tokens' identities still tell.
+fn step_holds(
+    txn: &RulesTxn,
+    creator: StackId,
+    row: &ResolutionTrigger,
+    taken: &Taken,
+    of: u32,
+) -> Result<bool, String> {
+    let program = creator_program(txn, row)?;
+    let (cursor, producer) = Producer::find(program, row.cursor, of)?;
+    if taken.reached() != producer.reached() {
+        return Ok(false);
+    }
+    // A retired row can outlive the ledger's two turns; the accepted-input
+    // replay still proves its original committed movement.
+    let recorded = row.turn >= txn.state.rules.turn.number.saturating_sub(1);
+    Ok(match producer {
+        Producer::Created(path, recipe) => {
+            let created: Vec<_> = taken.members().collect();
+            // CR 603.7e: tokens carry the key of their creator's source.
+            let origin = TokenOrigin {
+                stack_id: creator,
+                key: row.source_key()?,
+                instruction: cursor,
+                path,
+            };
+            let source = row.card_source()?;
+            created_members_match(txn, &origin, source, row.controller, recipe, &created)
+        }
+        Producer::Exiled { source_block } => {
+            let mut exiled: Vec<_> = taken.members().collect();
+            exiled.sort();
+            !recorded || exiled == recorded_exile(txn, creator, cursor, row, source_block)?
+        }
+        Producer::Entered => {
+            taken.members().next().is_some() && (!recorded || recorded_entries(txn, row, taken))
+        }
+    })
+}
+
+/// CR 603.7c: a row holds exactly the entries its trigger takes, each still
+/// what its creator left.
+pub(super) fn validate_taken(
+    txn: &RulesTxn,
+    creator: StackId,
+    row: &ResolutionTrigger,
+    take: &[Take],
+) -> Result<(), String> {
+    if !(row.taken.iter().map(Taken::id)).eq(take.iter().map(|take| take.id)) {
+        return Err("delayed trigger took other entries".into());
+    }
+    let entry = txn.entry(creator).ok();
+    for (taken, take) in row.taken.iter().zip(take) {
+        taken.validate(txn, row.first_batch)?;
+        let holds = match take.from {
+            // CR 400.7a, 702.88a: the resolved spell's next object.
+            TakeFrom::Became => {
+                let reached = match row.creator_program {
+                    CreatorProgram::SpellStatic => Zone::Exile,
+                    CreatorProgram::PermanentCompletion => Zone::Battlefield,
+                    _ => return Err("a spell's object outside its departure".into()),
+                };
+                let source = row.card_source()?;
+                let mut members = taken.members();
+                taken.reached() == Some(reached)
+                    && members.next().is_some_and(|next| {
+                        next.card == source.card
+                            && source.incarnation.checked_add(1) == Some(next.incarnation)
+                            && next.face.is_front()
+                    })
+                    && members.next().is_none()
+            }
+            // CR 603.7c: the bound target while the creator is on the stack.
+            TakeFrom::Target { slot } => {
+                let mut members = taken.members();
+                let object = members.next();
+                taken.reached().is_none()
+                    && members.next().is_none()
+                    && taken.players().len() == usize::from(object.is_none())
+                    && object.is_none_or(|object| {
+                        entry.is_none_or(|entry| {
+                            txn.bound_object_target(entry, slot as usize) == Some(&object)
+                        })
+                    })
+            }
+            // The creator's binding is available on the stack or while
+            // detached. After its release, accepted-input replay proves the
+            // registration.
+            TakeFrom::Event { role } => {
+                let emblem = match &row.origin {
+                    Origin::Emblem(invocation) => Some(&**invocation),
+                    Origin::Card(_) => None,
+                };
+                let invocations = (entry.map(|entry| &entry.kind).into_iter()).chain(emblem);
+                let mut held = taken.reached().is_none() && taken.members().next().is_some();
+                for invocation in invocations {
+                    let expected = event_entry(take.id, invocation.event_binding()?, role);
+                    held &= expected.as_ref() == Some(taken);
+                }
+                held
+            }
+            TakeFrom::Past { of } => {
+                let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
+                step_holds(txn, creator, row, taken, of)?
+            }
+        };
+        if !holds {
+            return Err("delayed trigger taken entry invariant".into());
+        }
+    }
+    Ok(())
+}
+
+impl RulesTxn {
+    /// CR 603.7c, 608.2h: what the triggers `frame`'s resolution created took
+    /// equals what the frame still holds.
+    #[inline]
+    pub(in crate::engine) fn validate_taken_from(&self, frame: &Resolving) -> Result<(), String> {
+        validate_taken_from(self, frame)
+    }
+}
+
+fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
+    let Some(rows) = txn.state.rules.resolution_triggers.get(&frame.stack_id) else {
+        return Ok(());
+    };
+    for row in rows {
+        let Node::Delayed { take, .. } = txn.resolution_trigger_node(row)? else {
+            continue;
+        };
+        for (taken, take) in row.taken.iter().zip(take) {
+            let holds = match take.from {
+                TakeFrom::Target { slot } if !taken.players().is_empty() => {
+                    stack_target_controller(frame, slot).as_ref() == taken.players().first()
+                }
+                TakeFrom::Past { of } => {
+                    let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
+                    let program = creator_program(txn, row)?;
+                    match Producer::find(program, row.cursor, of)?.1 {
+                        Producer::Created(path, _) if !path.is_empty() => true,
+                        producer => *taken == Taken::step(take.id, of, producer.reached(), frame),
+                    }
+                }
+                _ => true,
+            };
+            if !holds {
+                return Err("delayed trigger took another entry".into());
+            }
+        }
+    }
+    Ok(())
+}

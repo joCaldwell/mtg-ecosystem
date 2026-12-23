@@ -489,10 +489,19 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
         } => {
             vec![txn.event_stack_controller(frame.stack_id)?]
         }
-        // CR 603.7c, 608.2h: the departed target's captured controller.
+        // CR 603.7c, 608.2h: a taken stack target is read only as the
+        // controller it had.
         PlayerExpr::ControllerOf {
-            object: Ref::Captured,
-        } => vec![txn.captured_controller(frame)?],
+            object:
+                Ref::Past {
+                    of: Past::Kept { id },
+                    ..
+                },
+        } if let Some(taken) = txn.taken_entry(frame, *id)?
+            && taken.members().next().is_none() =>
+        {
+            taken.players().to_vec()
+        }
         PlayerExpr::OwnerOf {
             object: Ref::BoundVar { id },
         } => {
@@ -897,7 +906,6 @@ fn evaluated_objects(
             };
             witness.live_event_members(txn, *role)?
         }
-        SetExpr::Captured {} => txn.resolution_capture_members(txn.kernel_root()?)?,
         // CR 400.7, 702.26b: those still on the battlefield, and creatures.
         SetExpr::TappedFor { .. } => {
             let mut members = txn.tapped_for()?;
@@ -1269,6 +1277,21 @@ fn live_result(
         return Ok(Resolved::Present(vec![]));
     };
     let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    let matches = |object: &Object| {
+        filter.is_empty()
+            || crate::query::matches_pred(&txn.object_facts(object), you, &filter).is_yes()
+    };
+    // CR 603.7c: a trigger finds what it took only where it was put, in any
+    // zone.
+    if let Some(taken) = txn.taken_entry(txn.kernel_root()?, id)? {
+        let mut live: Vec<_> = taken.live(txn).collect();
+        live.retain(|id| {
+            txn.current(*id).is_ok_and(|object| {
+                reached.is_none_or(|zone| in_result_zone(Some(zone), object)) && matches(object)
+            })
+        });
+        return Ok(Resolved::Present(live));
+    }
     Ok(Resolved::Present(
         result
             .objects
@@ -1300,9 +1323,7 @@ fn live_result(
                         && (moved.is_none()
                             || matches!(object.zone, Zone::Battlefield | Zone::Stack)
                             || !txn.state.rules.tokens.contains_key(&id.card))
-                        && (filter.is_empty()
-                            || crate::query::matches_pred(&txn.object_facts(object), you, &filter)
-                                .is_yes())
+                        && matches(object)
                 })
             })
             .map(|(id, _)| id)
@@ -2283,22 +2304,32 @@ pub(super) fn battlefield_result(
     txn: &RulesTxn,
     targets: &[ObjectId],
 ) -> Result<StepResult, String> {
-    let mut result = StepResult {
-        amount: Some(Quantity::from(targets.len() as i64)),
-        ..StepResult::default()
-    };
-    for &object in targets {
-        result.objects.push(ResultObject {
-            components: Vec::new(),
-            prior: object,
-            successor: None,
-            controller_before: txn.current(object)?.controller,
-            destination: None,
-            public_card: None,
-            last_known: None,
-        });
+    let objects = (targets.iter())
+        .map(|&object| Ok((object, txn.current(object)?.controller)))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(StepResult::acted_on(objects))
+}
+
+impl StepResult {
+    /// A step that moved nothing: each object, with its controller then.
+    pub(super) fn acted_on(objects: impl IntoIterator<Item = (ObjectId, PlayerId)>) -> Self {
+        let objects: Vec<_> = (objects.into_iter())
+            .map(|(prior, controller_before)| ResultObject {
+                components: Vec::new(),
+                prior,
+                successor: None,
+                controller_before,
+                destination: None,
+                public_card: None,
+                last_known: None,
+            })
+            .collect();
+        Self {
+            amount: Some(Quantity::from(objects.len() as i64)),
+            objects,
+            ..Self::default()
+        }
     }
-    Ok(result)
 }
 
 fn kernel_tap_objects(

@@ -976,7 +976,6 @@ fn validate_resolving_children(
     txn.validate_additional_cost_entry(txn.entry(frame.stack_id)?)?;
     txn.validate_condition_cache(frame)?;
     txn.validate_target_facts(frame)?;
-    txn.validate_departed_captures(frame)?;
     // The step being performed proves its own resolution's entries.
     if !(txn.kernel_root()).is_ok_and(|root| root.stack_id == frame.stack_id) {
         txn.validate_kept(frame)?;

@@ -652,7 +652,7 @@ fn registered_move_capture() -> Game {
 }
 
 fn registered_death_watch() -> Game {
-    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"capture_target":0,"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"take":[{"id":0,"from":{"take":"target","slot":0}}],"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
         (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
     });
@@ -664,20 +664,13 @@ fn registered_death_watch() -> Game {
 }
 
 #[test]
-fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() {
-    let c0 = (
-        registered_death_watch(),
-        "delayed watch is missing its target capture",
-    );
-    let c1 = (
-        registered_move_capture(),
-        "resolution trigger has no capture producer",
-    );
-    for (g, exp) in [c0, c1] {
+fn delayed_trigger_rejects_a_lost_taken_entry() {
+    let exp = "delayed trigger took other entries";
+    for g in [registered_death_watch(), registered_move_capture()] {
         let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
             let mut rows = json!(&f.state.rules.resolution_triggers);
             let row = &mut rows.as_object_mut().unwrap().values_mut().next().unwrap()[0];
-            row["capture"] = json!({"event_objects": [g.obj(1)]});
+            row["taken"] = json!([]);
             f.state.rules.resolution_triggers = jval(rows);
         });
         chk_err(Game::restore(g.prepared.as_ref().clone(), &forged), exp);
@@ -1208,7 +1201,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","usable_from":["hand","command"],"mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
+    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","usable_from":["hand","command"],"mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"take":[{"id":0,"from":{"take":"became"}}],"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(dash)));
     let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
     Driver::cast(&mut g, CardId(0));
@@ -1226,7 +1219,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     out.push(g);
 
     // Exile capture + event capture + copied mode cost + token copy entry
-    let ex_i = r#"[{"node":{"do":{"to":{"to":"exile"},"verb":"move","what":{"object":{"ref":"target","slot":0},"set":"one"}}},"op":"kernel","source_block":0},{"node":{"delayed":{"capture_from":0,"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"for_each":{"body":{"do":{"to":{"controller":{"object":{"id":0,"ref":"bound_var"},"player":"owner_of"},"to":"battlefield"},"verb":"move","what":{"object":{"id":0,"ref":"bound_var"},"set":"one"}}},"over":{"over":"objects","set":{"set":"captured"}},"var":0}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let ex_i = r#"[{"node":{"keep":{"id":0,"node":{"do":{"to":{"to":"exile"},"verb":"move","what":{"object":{"ref":"target","slot":0},"set":"one"}}}}},"op":"kernel","source_block":0},{"node":{"delayed":{"take":[{"id":0,"from":{"take":"past","of":{"past":"kept","id":0}}}],"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"for_each":{"body":{"do":{"to":{"controller":{"object":{"id":0,"ref":"bound_var"},"player":"owner_of"},"to":"battlefield"},"verb":"move","what":{"object":{"id":0,"ref":"bound_var"},"set":"one"}}},"over":{"over":"objects","set":{"set":"past","of":{"past":"kept","id":0}}},"var":0}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| p.instructions = j(ex_i));
     let mut g = g4(cat, "Unsummon", "1:Grizzly Bears;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -1234,7 +1227,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile));
     out.push(g);
 
-    let ev_t = r#"{"condition":{"event":{"pattern":{"combat":true,"event":"deals_damage","permanent_recipient":[{"atom":"type","kind":"creature"}],"source":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"delayed":{"capture_event_object":"damaged","event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end_of_combat"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"destroy","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
+    let ev_t = r#"{"condition":{"event":{"pattern":{"combat":true,"event":"deals_damage","permanent_recipient":[{"atom":"type","kind":"creature"}],"source":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"delayed":{"take":[{"id":0,"from":{"take":"event","role":"damaged"}}],"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end_of_combat"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"destroy","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
     let cat = edit_def(W, "Grizzly Bears", |s| s.triggered.push(j(ev_t)));
     let bf = "0:Grizzly Bears;1:Colossal Dreadmaw";
     let p = step_p(cat, TurnStep::BeginningCombat, bf, Some(("Island", 4)));

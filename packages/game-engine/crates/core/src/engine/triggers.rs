@@ -843,6 +843,11 @@ impl EventBinding {
         }
     }
 
+    /// Who controlled the event's object then.
+    pub(super) fn controller_at_match(&self, role: EventObjectRole) -> Option<PlayerId> {
+        self.objects.get(&role).map(|row| row.facts.controller)
+    }
+
     /// CR 400.7: acting on an event object requires the same incarnation
     /// in its expected zone, even when the card has since returned.
     pub(super) fn live_object(

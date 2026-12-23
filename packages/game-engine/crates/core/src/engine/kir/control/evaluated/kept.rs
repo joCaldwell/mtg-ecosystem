@@ -15,7 +15,7 @@ pub(in crate::engine) struct KeptStep {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     iterations: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    result: Option<StepResult>,
+    pub(super) result: Option<StepResult>,
     /// CR 118.12: does, doesn't or can't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     decision: Option<StepDecision>,
@@ -58,7 +58,7 @@ fn result_below(named: &Node) -> Option<Vec<u32>> {
 impl Resolving {
     /// The newest entry `id` a reader in these loop passes sees: a later
     /// pass never reads an earlier pass's.
-    fn kept_step(&self, iterations: &[u32], id: u32) -> Option<&KeptStep> {
+    pub(super) fn kept_step(&self, iterations: &[u32], id: u32) -> Option<&KeptStep> {
         (self.kept.iter().rev())
             .find(|entry| entry.id == id && iterations.starts_with(&entry.iterations))
     }
@@ -190,8 +190,12 @@ fn kept_result<'txn>(
     task: &Task,
     id: u32,
 ) -> Result<Option<&'txn StepResult>, String> {
-    let entry = txn.kernel_root()?.kept_step(&task.iterations, id);
-    Ok(entry.and_then(|entry| entry.result.as_ref()))
+    let frame = txn.kernel_root()?;
+    if let Some(entry) = frame.kept_step(&task.iterations, id) {
+        return Ok(entry.result.as_ref());
+    }
+    // CR 603.7c: a delayed trigger's text reads what the trigger took.
+    Ok(txn.taken_entry(frame, id)?.map(Taken::result))
 }
 
 fn kept_decision(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<StepDecision>, String> {
@@ -333,7 +337,7 @@ fn validate_kept(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> {
     for (cursor, outcome) in frame.outcomes.iter().enumerate() {
         validate_performed(txn, frame, cursor as u32, outcome)?;
     }
-    Ok(())
+    txn.validate_taken_from(frame)
 }
 
 /// CR 608.2c: a plain named move that happened has an entry with exactly

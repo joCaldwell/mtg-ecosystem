@@ -18,34 +18,29 @@ pub enum Instruction {
 
 impl Instruction {
     /// CR 400.7j, 603.7c: the delayed body follows one battlefield
-    /// move and any effects created on the way, joined or separate.
+    /// move and any effects created on the way.
     pub fn captures_battlefield_move(range: &[Self], block: u32) -> bool {
-        use kir::{Node, Verb};
-        let Some((Self::Kernel { node, source_block }, later)) = range.split_first() else {
+        use kir::Verb;
+        let Some((first, later)) = range.split_first() else {
             return false;
         };
-        let lasting = |verb: &Verb| {
-            matches!(
-                verb,
-                Verb::Continuous { .. } | Verb::InstallReplacement { .. }
-            )
-        };
-        let nodes = match node.unnamed() {
-            Node::Seq(nodes) => nodes.as_slice(),
-            _ => std::slice::from_ref(node),
-        };
-        let Some((first, rest)) = nodes.split_first() else {
-            return false;
-        };
-        let Some(verb @ Verb::Move { .. }) = first.verb() else {
-            return false;
-        };
-        *source_block == block
-            && kir::battlefield_producer(verb, &|_| false)
-            && rest
-                .iter()
-                .all(|node| matches!(node, Node::Do(verb) if lasting(verb)))
-            && (later.iter()).all(|i| i.source_block() == block && i.verb().is_some_and(lasting))
+        first.source_block() == block
+            && first.verb().is_some_and(|verb| {
+                matches!(verb, Verb::Move { .. }) && kir::battlefield_producer(verb, &|_| false)
+            })
+            && later.iter().all(|i| {
+                i.source_block() == block
+                    && matches!(
+                        i.verb(),
+                        Some(Verb::Continuous { .. } | Verb::InstallReplacement { .. })
+                    )
+            })
+    }
+
+    /// The entry this instruction saves, when it is named.
+    pub fn kept(&self) -> Option<u32> {
+        let Self::Kernel { node, .. } = self;
+        node.kept()
     }
 
     /// CR 111.1, 707.2: the recipes at the token's recorded node.
@@ -60,30 +55,6 @@ impl Instruction {
             || node.performed_once_at(path).is_some()
             || node.repeated_recipe_at(path).is_some())
         .then_some(parts)
-    }
-
-    /// CR 111.1, 603.7c: the unique creation by the controller in this
-    /// action, including a single batch distributed over a player set.
-    pub fn controller_creation(&self) -> Option<(&[u32], &[kir::TokenPart])> {
-        use kir::Node;
-        let Self::Kernel { node, .. } = self;
-        let path: &[u32] = match node.unnamed() {
-            Node::Do(_) => &[],
-            _ if node.distributes_selection() => &[0, 0],
-            Node::ForEach {
-                over: kir::Domain::Players { .. },
-                body,
-                ..
-            } if matches!(**body, Node::Seq(_)) => &[0, 0],
-            _ if node.distributes_tokens() => &[0],
-            _ => return None,
-        };
-        match node.performed_once_at(path)?.verb()? {
-            kir::Verb::CreateTokens {
-                controller, parts, ..
-            } if controller.is_you() => Some((path, parts)),
-            _ => None,
-        }
     }
 
     /// One kernel verb as an instruction.
@@ -138,18 +109,18 @@ impl Instruction {
 
     /// The set, power and toughness of a kernel end-of-turn pump.
     pub fn pumped(&self) -> Option<(&kir::SetExpr, &Quantity, &Quantity, u32)> {
-        match self {
+        match self.verb() {
             kernel!(Continuous {
                 what,
                 changes,
                 until: kir::Until::EndOfTurn,
-            } @ block) => match changes.as_slice() {
+            }) => match changes.as_slice() {
                 [
                     kir::Change::PowerToughness {
                         power: fixed!(power),
                         toughness: fixed!(toughness),
                     },
-                ] => Some((what, power, toughness, *block)),
+                ] => Some((what, power, toughness, self.source_block())),
                 _ => None,
             },
             _ => None,

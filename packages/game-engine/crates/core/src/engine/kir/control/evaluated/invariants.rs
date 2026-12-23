@@ -387,7 +387,7 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     if let Some((var, players)) = txn.player_action_scope(task)? {
         match (task.iterations.as_slice(), task.bindings.get(&var)) {
             ([], None) => {
-                let (root, _) = txn.resolving_node(txn.kernel_root()?)?;
+                let root = txn.resolving_node(txn.kernel_root()?)?.0.unnamed();
                 if let Node::Choose {
                     var,
                     domain: ChoiceDomain::Players { players, .. },
@@ -464,20 +464,14 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 }
             }
             Node::ForEach { var, over, .. } => {
-                if matches!(
-                    over,
-                    Domain::Objects {
-                        set: SetExpr::Captured {}
-                    }
-                ) {
-                    let members = txn.resolution_capture(txn.kernel_root()?)?;
-                    if task.iterations.as_slice() != [0]
-                        || !matches!(task.bindings.get(var), Some(Binding::Objects(bound))
-                            if matches!((bound.as_slice(), members), ([bound], [member])
-                                if bound.card == member.card && bound.incarnation == member.incarnation))
-                    {
-                        return Err("invalid captured object iteration binding".into());
-                    }
+                if let Domain::Objects { set } = over
+                    && let Some(id) = set.kept_id()
+                    && let Some(taken) = txn.taken_entry(txn.kernel_root()?, id)?
+                    && !matches!(task.bindings.get(var), Some(Binding::Objects(bound))
+                        if matches!(bound.as_slice(), [bound] if taken.members().any(|member|
+                            bound.card == member.card && bound.incarnation == member.incarnation)))
+                {
+                    return Err("invalid taken object iteration binding".into());
                 }
                 if matches!(
                     over,

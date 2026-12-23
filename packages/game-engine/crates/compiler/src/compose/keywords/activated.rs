@@ -561,16 +561,17 @@ pub(in crate::compose) fn encore(
     let delayed = delayed_created(
         block,
         BeginningStep::End,
+        1,
         Verb::Sacrifice {
             player: PlayerExpr::you(Context::Triggered),
-            what: SetExpr::Captured {},
+            what: SetExpr::kept(0),
             count: None,
         },
     );
     Ok(exile_this(
         keyword_mana(keyword, "Encore", text)?,
         SpellProgram::instructions(SpellTiming::MainPhase)
-            .with_instructions([kernel(copies, block), delayed]),
+            .with_instructions([kernel(copies.keep(1), block), delayed]),
     ))
 }
 

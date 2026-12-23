@@ -106,7 +106,6 @@ pub(in crate::kir) fn condition_set(set: &SetExpr) -> bool {
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
         | SetExpr::Past { .. }
-        | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }

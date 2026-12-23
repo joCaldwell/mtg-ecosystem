@@ -955,7 +955,7 @@ impl Walk<'_, '_> {
         // CR 603.7c, 611.2c: a delayed ability can fix control on the
         // battlefield incarnation proved by its creator's event.
         match what {
-            SetExpr::Captured {} => self.audit_control_set(what),
+            what if self.takes(what) => Ok(()),
             _ => self.audit_continuous_objects(what),
         }
     }

@@ -48,12 +48,13 @@ fn myriad(block: u32) -> TriggeredAbility {
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions = vec![
-        kernel(choose, block),
+        kernel(choose.keep(0), block),
         delayed_created(
             block,
             BeginningStep::EndOfCombat,
+            0,
             Verb::Move {
-                what: SetExpr::Captured {},
+                what: SetExpr::kept(0),
                 to: Destination::exile(),
             },
         ),

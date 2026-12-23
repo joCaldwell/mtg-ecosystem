@@ -234,7 +234,6 @@ impl VerbDesc for Play {
                         filter.is_empty() && except.is_none()
                     }
                     SetExpr::Matching { .. }
-                    | SetExpr::Captured {}
                     | SetExpr::EventMembers { .. }
                     | SetExpr::DamageSources { .. }
                     | SetExpr::TappedFor { .. }

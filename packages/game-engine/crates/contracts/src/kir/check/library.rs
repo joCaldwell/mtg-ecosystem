@@ -155,10 +155,8 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } => self.target_records_controller(*slot),
-            // CR 603.7c, 608.2h: a departed target's captured controller.
-            PlayerExpr::ControllerOf {
-                object: Ref::Captured,
-            } => self.captured_facts == Some(true),
+            // CR 603.7c, 608.2h: the controller a departed target had.
+            PlayerExpr::ControllerOf { object } => self.took_controller(object),
             _ => false,
         }
     }

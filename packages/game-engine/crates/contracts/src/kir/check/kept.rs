@@ -13,6 +13,18 @@ pub struct Names {
     pub(super) given: BTreeSet<u32>,
     /// CR 603.12: the name of the step just before the reader.
     pub(super) latest: Option<u32>,
+    /// CR 603.7c: the entry a created trigger took ([`Take`]).
+    taken: Option<(u32, Taken)>,
+}
+
+/// CR 603.7c: what a created trigger's text may read of the entry it took.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// The incarnations.
+    Objects,
+    /// A departed target's facts, which name its controller when its domain
+    /// records one (CR 608.2h).
+    Facts { records_controller: bool },
 }
 
 /// What one named step saves.
@@ -73,10 +85,24 @@ pub fn check_next(
     names: &mut Names,
     last: bool,
 ) -> Result<DerivedRequirements, KirError> {
-    check_captured(node, env, None, names, last)
+    check_step(node, env, false, names, last)
 }
 
 impl Names {
+    /// The names of a created trigger's text, which starts with `taken`.
+    pub(super) fn taking(taken: Option<(u32, Taken)>) -> Self {
+        Self {
+            given: taken.iter().map(|(id, _)| *id).collect(),
+            taken,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the entry `id` is in scope.
+    pub(super) fn saved(&self, id: u32) -> bool {
+        self.kept.iter().any(|step| step.id == id)
+    }
+
     /// How many entries are in scope, for [`Self::leave`].
     pub(super) fn kept(&self) -> usize {
         self.kept.len()
@@ -142,6 +168,65 @@ impl StepProducer {
 }
 
 impl Walk<'_, '_> {
+    /// CR 603.7c: whether `set` is the objects this created trigger took.
+    pub(super) fn takes(&self, set: &SetExpr) -> bool {
+        matches!(self.names.taken, Some((id, Taken::Objects)) if *set == SetExpr::kept(id))
+    }
+
+    /// CR 603.7c, 608.2h: whether `object` is the target this created
+    /// trigger took, with the controller it had.
+    pub(super) fn took_controller(&self, object: &Ref) -> bool {
+        matches!(
+            self.names.taken,
+            Some((id, Taken::Facts { records_controller: true }))
+                if *object == Ref::kept(id, StepRole::Objects)
+        )
+    }
+
+    /// CR 608.2c: whether an instruction reads an entry an earlier one of its
+    /// own program saved. A created trigger takes one instead.
+    pub(super) fn joins(&self, node: &Node) -> bool {
+        !matches!(node, Node::Delayed { .. })
+            && past_reads(node).is_none_or(|reads| {
+                (reads.iter()).any(|of| of.kept_id() != self.names.taken.map(|(id, _)| id))
+            })
+    }
+
+    /// CR 111.1, 603.7c: whether `node` names every pass of a token creation
+    /// distributed over players, which only a created trigger takes.
+    pub(super) fn gathers(&self, node: &Node) -> bool {
+        node.kept().is_some() && node.verb().is_none() && node.controller_creation().is_some()
+    }
+
+    pub(super) fn gathering(&mut self, node: &Node) -> Result<(), KirError> {
+        let id = self.give(node)?;
+        self.names.latest = None;
+        if self.joins(node) {
+            self.member(node.unnamed(), false, false)?;
+        } else {
+            self.node(node.unnamed(), false)?;
+        }
+        self.names.kept.extend(id.map(|id| KeptStep {
+            id,
+            producer: None,
+            decision: None,
+            until: None,
+        }));
+        Ok(())
+    }
+
+    /// Gives `node`'s name, once.
+    fn give(&mut self, node: &Node) -> Result<Option<u32>, KirError> {
+        let id = node.kept();
+        if let Some(id) = id
+            && !self.names.given.insert(id)
+            && !self.scan
+        {
+            return scope(format!("name {id} is given twice"));
+        }
+        Ok(id)
+    }
+
     fn kept_step(&self, id: u32) -> Option<&KeptStep> {
         self.names.kept.iter().rev().find(|step| step.id == id)
     }
@@ -277,13 +362,7 @@ impl Walk<'_, '_> {
         in_control: bool,
         last: bool,
     ) -> Result<(), KirError> {
-        if let Some(id) = node.kept()
-            && !self.names.given.insert(id)
-            && !self.scan
-        {
-            return scope(format!("name {id} is given twice"));
-        }
-        let kept = node.kept();
+        let kept = self.give(node)?;
         let node = node.unnamed();
         let final_followup = !in_control
             && last

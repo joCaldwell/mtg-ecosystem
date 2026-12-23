@@ -216,9 +216,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
             PlayerExpr::EachPlayer,
             false,
         ),
-        capture_from: None,
-        capture_event_object: None,
-        capture_target: None,
+        take: vec![],
         program: blank(),
     };
     let rfl = Node::Reflexive {

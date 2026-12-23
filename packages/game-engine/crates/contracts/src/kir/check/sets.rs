@@ -70,12 +70,8 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            SetExpr::Captured {} if self.scan => {
-                self.reads_capture = true;
-                Ok(())
-            }
-            SetExpr::Captured {} if self.capture => Ok(()),
-            SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
+            // CR 603.7c: a created trigger reads what it took as it is.
+            set if self.takes(set) => Ok(()),
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
             // is not one of the pair.
@@ -334,7 +330,7 @@ impl Walk<'_, '_> {
             | SetExpr::Pool {
                 pool: Ref::BoundVar { .. },
             } => Ok(()),
-            SetExpr::Captured {} if self.capture => Ok(()),
+            set if self.takes(set) => Ok(()),
             SetExpr::Revealed { .. } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },

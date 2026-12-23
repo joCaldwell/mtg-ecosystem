@@ -477,6 +477,7 @@ fn alternative(
                                             kir::PlayerExpr::EachPlayer,
                                             false,
                                         ),
+                                        kir::TakeFrom::Became,
                                         kir::Destination::OwnerHand,
                                     )
                             }))

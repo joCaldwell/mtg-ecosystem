@@ -102,7 +102,7 @@ impl VerbDesc for Player {
                                         | Verb::Discard { .. }
                                         | Verb::Sacrifice {
                                             player: PlayerExpr::EachPlayer,
-                                            what: SetExpr::Captured {},
+                                            what: SetExpr::Past { reached: None, .. },
                                             count: None,
                                         }
                                         | Verb::SetDesignation { .. }

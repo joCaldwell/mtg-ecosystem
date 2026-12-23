@@ -82,7 +82,6 @@ impl OperandClass {
             Ref::Source => Self::Source,
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
-            Ref::Captured => Self::StepResult,
             Ref::Controller { .. } => Self::Controller,
             Ref::AttachedPlayer | Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => {
                 return None;
@@ -140,10 +139,9 @@ impl OperandClass {
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
             SetExpr::EventMembers { .. } => Some(Self::EventObject),
-            SetExpr::Past { .. }
-            | SetExpr::Captured {}
-            | SetExpr::LinkedExile { .. }
-            | SetExpr::TappedFor { .. } => Some(Self::StepResult),
+            SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::TappedFor { .. } => {
+                Some(Self::StepResult)
+            }
             SetExpr::Revealed { .. } => Some(Self::Bound),
             // Each part is classified on its own (`sets`).
             SetExpr::Union { .. } => None,

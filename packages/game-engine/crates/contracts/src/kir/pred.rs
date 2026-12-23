@@ -605,9 +605,6 @@ pub enum SetExpr {
     /// CR 400.7, 603.2c, 608.2c: the matched members in this event role,
     /// restricted to their original incarnations still on the battlefield.
     EventMembers { role: EventObjectRole },
-    /// CR 400.7, 603.7c: the incarnations captured when this ability was
-    /// created, restricted to members still in the producer's expected zone.
-    Captured {},
     /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
     /// exile instruction of this object put there, read by the invocation's
     /// source incarnation; every such card, and none of an earlier object.

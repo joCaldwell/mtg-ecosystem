@@ -29,7 +29,7 @@ pub(in crate::engine) use queries::places_own_choice;
 mod procedure;
 use super::capacities::REPEAT_LIMIT;
 use evaluated::StepProgress;
-pub(in crate::engine) use evaluated::{KeptSteps, NamedStep, nothing_kept, result_zone};
+pub(in crate::engine) use evaluated::{KeptSteps, NamedStep, Taken, nothing_kept, result_zone};
 
 /// One announced pick of an APNAP choice: the player it is for and the object.
 type Pick = (PlayerId, ObjectId);

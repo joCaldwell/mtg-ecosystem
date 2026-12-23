@@ -195,15 +195,21 @@ fn visible_trigger_ability<
                 _ => return Err("missing announced installer".into()),
             },
         },
-        EffectiveTriggerAbility::Followup { creator, cursor } => match txn
-            .resolution_trigger_row(ResolutionTriggerKey { creator, cursor })
-            .and_then(|row| row.emblem())
-        {
-            Some((grant, index)) => VisibleTriggerAbility::Emblem {
-                label: txn.emblem_line(&grant, index)?.into(),
-            },
-            None => VisibleTriggerAbility::Followup {},
-        },
+        EffectiveTriggerAbility::Followup { creator, cursor } => {
+            let row = txn.resolution_trigger_row(ResolutionTriggerKey { creator, cursor });
+            if let Some((grant, index)) = row.and_then(|row| row.emblem()) {
+                return Ok(VisibleTriggerAbility::Emblem {
+                    label: txn.emblem_line(&grant, index)?.into(),
+                });
+            }
+            let taken = row.into_iter().flat_map(|row| row.taken());
+            let about = taken
+                .flat_map(|taken| taken.live(txn))
+                .filter_map(|object| txn.object_handle_id(viewer, object).ok())
+                .map(O::from)
+                .collect();
+            VisibleTriggerAbility::Followup { about }
+        }
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
             label: ability.label().into(),
         },

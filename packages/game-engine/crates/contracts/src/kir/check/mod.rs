@@ -53,7 +53,7 @@ pub use mana::{immediate_mana_payment_supported, mana_ability_tiers, mana_rider}
 use queries::scan_env;
 pub use queries::{
     amount_reads_past, bound_reads, member_amount, needs_target, node_capabilities, past_reads,
-    reads_capture, reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
+    reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
     reads_linked_cards, requires_target, source_free_condition, target_free_condition,
@@ -67,7 +67,7 @@ use target::{BoundReads, battlefield_target_atom, target_bound};
 pub(super) use target::{TargetSite, audit_target_predicate};
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
-use triggers::{Captured, resolution_trigger_instructions};
+use triggers::resolution_trigger_instructions;
 use union::union_shape;
 
 // ---------------------------------------------------------------------------
@@ -209,22 +209,17 @@ pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError
     check_next(node, env, &mut Names::default(), true)
 }
 
-/// `nested` is `Some(capture)` for a delayed or reflexive program's body.
-fn check_captured(
+/// `nested` for a delayed or reflexive program's body.
+fn check_step(
     node: &Node,
     env: &Env<'_>,
-    nested: Option<Captured>,
+    nested: bool,
     names: &mut Names,
     last: bool,
 ) -> Result<DerivedRequirements, KirError> {
     let mut walk = Walk::new(env);
     walk.names = std::mem::take(names);
-    walk.capture = nested == Some(Captured::Objects);
-    walk.captured_facts = match nested {
-        Some(Captured::Facts { records_controller }) => Some(records_controller),
-        _ => None,
-    };
-    walk.nested_trigger = nested.is_some();
+    walk.nested_trigger = nested;
     walk.instruction(node, last)?;
     *names = std::mem::take(&mut walk.names);
     if node.uses_continuation() {
@@ -240,13 +235,6 @@ struct Walk<'a, 'e> {
     scan: bool,
     /// While proving a whole action, reject partial reads of this slot.
     required_target: Option<u32>,
-    /// CR 603.7c: the enclosing delayed ability supplies a captured result.
-    capture: bool,
-    /// CR 603.7c: it supplies a departed target's facts; whether they
-    /// record its controller.
-    captured_facts: Option<bool>,
-    /// Scan only: a body read [`SetExpr::Captured`] or [`Ref::Captured`].
-    reads_capture: bool,
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
@@ -438,13 +426,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             env,
             scan: false,
             required_target: None,
-            capture: false,
-            reads_capture: false,
             reads_links: false,
             linked_cards: false,
             reads_declaration: false,
             returned_member: None,
-            captured_facts: None,
             nested_trigger: false,
             event_subject: None,
             event_reads: None,
@@ -504,7 +489,10 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
-        if node.kept().is_some() || reads_past(node) {
+        if self.gathers(node) {
+            return self.gathering(node);
+        }
+        if node.kept().is_some() || self.joins(node) {
             self.member(node, false, last)
         } else {
             self.names.latest = None;
@@ -600,18 +588,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => self.payment(node, payer, payment, body, in_control),
             Node::Delayed {
                 event,
-                capture_from,
-                capture_event_object,
-                capture_target,
+                take,
                 program,
-            } => self.delayed_node(
-                event,
-                *capture_from,
-                *capture_event_object,
-                *capture_target,
-                program,
-                in_control,
-            ),
+            } => self.delayed_node(event, take, program, in_control),
             Node::Reflexive { when, program } => self.reflexive_node(when, program, in_control),
         }
     }

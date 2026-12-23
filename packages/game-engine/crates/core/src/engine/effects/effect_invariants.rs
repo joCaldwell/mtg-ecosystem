@@ -1331,9 +1331,15 @@ fn valid_continuous_capture(
                     || matches!(targets, [spell, permanent]
                         if spell.card == permanent.card && spell.incarnation < permanent.incarnation)
             }
-            // CR 603.7c, 611.2c: the admitted delayed continuous effect
-            // captures one event object. Replay proves its exact identity.
-            SetExpr::Captured {} => targets.len() == 1,
+            // CR 603.7c, 611.2c: a delayed trigger's effect on the one object
+            // it took, no step of its own. Replay proves its exact identity.
+            SetExpr::Past {
+                of: Past::Kept { id },
+                reached: None,
+                ..
+            } if NamedStep::find(program, effect.origin.cursor, *id).is_none() => {
+                targets.len() == 1
+            }
             SetExpr::Past { .. } if exiled => true,
             SetExpr::Past {
                 reached: Some(ZoneExpr::Battlefield),

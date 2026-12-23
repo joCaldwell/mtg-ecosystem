@@ -895,19 +895,21 @@ fn entry_effect(
         _ => return Ok(None),
     };
     let entry = txn.entry(frame.stack_id)?;
-    let Some(
-        kernel!(Move {
-        what: SetExpr::One { object: Ref::Target { slot } },
+    let instructions = &txn.program_for(entry)?.instructions;
+    let Some(instruction) = instructions.get(frame.cursor as usize) else {
+        return Ok(None);
+    };
+    let kernel!(Move {
+        what: SetExpr::One {
+            object: Ref::Target { slot },
+        },
         to: Destination::BattlefieldWithEffects { .. },
-    } @ block),
-    ) = txn
-        .program_for(entry)?
-        .instructions
-        .get(frame.cursor as usize)
+    }) = instruction.verb()
     else {
         return Ok(None);
     };
-    if *cause != txn.instruction_cause(frame, *block)? {
+    let block = instruction.source_block();
+    if *cause != txn.instruction_cause(frame, block)? {
         return Err("unbound entry effects".into());
     }
     let from = txn.current(*object)?.zone;
@@ -917,7 +919,7 @@ fn entry_effect(
     {
         return Err("entry effects require the resolving move's card".into());
     }
-    Ok(Some((*object, *block)))
+    Ok(Some((*object, block)))
 }
 
 fn commit_batch_inner(

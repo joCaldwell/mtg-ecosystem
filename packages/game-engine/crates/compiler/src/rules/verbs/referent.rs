@@ -407,7 +407,7 @@ pub(super) fn damaged_members(
     Ok(Some(members))
 }
 
-/// CR 608.2c, 603.7c: the permanent or captured set a pronoun names.
+/// CR 608.2c, 603.7c: the permanent or set a pronoun names.
 pub(super) fn pronoun(
     cx: &StepCx<'_>,
     object: &ast::ObjectRef,
@@ -415,19 +415,10 @@ pub(super) fn pronoun(
     if let Some(set) = inspected(object) {
         return Ok(Some(set));
     }
+    if let Some(set) = taken(cx, object) {
+        return Ok(Some(set));
+    }
     match object {
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
-            if captured_event_object(cx, object) || captured_target(cx, object) =>
-        {
-            Ok(Some(SetExpr::Captured {}))
-        }
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
-            if cx.captured_result.is_some_and(|producer| {
-                references::objects_result_instruction(object) == Some(producer as usize)
-            }) =>
-        {
-            Ok(Some(SetExpr::Captured {}))
-        }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => Ok(Some(SetExpr::One {
             object: permanent(cx, object)?,
         })),
@@ -435,24 +426,38 @@ pub(super) fn pronoun(
     }
 }
 
-/// CR 603.7c: whether the account names the creator's target this delayed
-/// ability captured.
-fn captured_target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
-    references::object(object).is_some_and(|resolved| {
-        matches!(referent(&resolved), Ok(ResolvedRef::Target(target))
-            if cx.captured_target == Some(target.slot))
-    })
+/// CR 603.7c: the entry this delayed ability takes, when the account names
+/// it by this pronoun.
+pub(super) fn taken(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    let Taken { id, from } = cx.taken?;
+    let named = match (object, from) {
+        (
+            ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_),
+            TakenFrom::Instruction(producer),
+        ) => references::objects_result_instruction(object) == Some(producer),
+        (ast::ObjectRef::It(_) | ast::ObjectRef::That(_), TakenFrom::Event(role)) => {
+            let mention = references::object(object).and_then(|entry| entry.event_object_role());
+            mention == Some(role)
+                // CR 400.7e: the card the dead permanent became.
+                || role == kir::EventObjectRole::ZoneChangeSuccessor
+                    && mention == Some(kir::EventObjectRole::Died)
+        }
+        (ast::ObjectRef::It(_) | ast::ObjectRef::That(_), TakenFrom::Target(_)) => {
+            references::object(object).is_some_and(|resolved| {
+                matches!(referent(&resolved), Ok(ResolvedRef::Target(target))
+                    if taken_target(cx, target.slot).is_some())
+            })
+        }
+        _ => false,
+    };
+    named.then(|| SetExpr::kept(id))
 }
 
-/// Whether the account identifies this mention as the delayed capture (CR 603.7c).
-pub(super) fn captured_event_object(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
-    let mention = references::object(object).and_then(|entry| entry.event_object_role());
-    cx.captured_event_object.is_some_and(|role| {
-        mention == Some(role)
-            // CR 400.7e: the captured card the dead permanent became.
-            || role == kir::EventObjectRole::ZoneChangeSuccessor
-                && mention == Some(kir::EventObjectRole::Died)
-    })
+/// CR 603.7c, 608.2h: the creator's target this delayed ability takes.
+fn taken_target(cx: &StepCx<'_>, slot: i64) -> Option<Ref> {
+    let Taken { id, from } = cx.taken?;
+    matches!(from, TakenFrom::Target(taken) if taken == slot)
+        .then(|| Ref::kept(id, kir::StepRole::Objects))
 }
 
 /// CR 400.7e: a trigger for an object moving from the battlefield to a
@@ -488,8 +493,8 @@ pub(super) fn successor(
     let Ok(ResolvedRef::EventObject(row)) = referent(&resolved) else {
         return Ok(None);
     };
-    // CR 603.7c: a delayed ability reads the successor it captured.
-    if captured_event_object(cx, object) {
+    // CR 603.7c: a delayed ability reads the successor it took.
+    if taken(cx, object).is_some() {
         return Ok(None);
     }
     let role = accounted_event_object(cx, row)?;
@@ -716,10 +721,11 @@ fn bound_ref(
 fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
     Ok(match of {
         ResolvedRef::Source(_) => Ref::Source,
-        // CR 603.7c, 608.2h: the creator's target this delayed ability captured.
-        ResolvedRef::Target(target) if cx.captured_target == Some(target.slot) => Ref::Captured,
-        ResolvedRef::Target(target) => Ref::Target {
-            slot: slot(cx, target.slot)?,
+        ResolvedRef::Target(target) => match taken_target(cx, target.slot) {
+            Some(taken) => taken,
+            None => Ref::Target {
+                slot: slot(cx, target.slot)?,
+            },
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,
@@ -756,11 +762,11 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             Ref::Grantor
         }
         ResolvedRef::Source(_) => Ref::Source,
-        ResolvedRef::Target(target) if !acting && cx.captured_target == Some(target.slot) => {
-            Ref::Captured
-        }
-        ResolvedRef::Target(target) => Ref::Target {
-            slot: slot(cx, target.slot)?,
+        ResolvedRef::Target(target) => match taken_target(cx, target.slot).filter(|_| !acting) {
+            Some(taken) => taken,
+            None => Ref::Target {
+                slot: slot(cx, target.slot)?,
+            },
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
             slot: spell_slot(cx, target)?,

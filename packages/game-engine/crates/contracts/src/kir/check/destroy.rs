@@ -73,9 +73,9 @@ impl Walk<'_, '_> {
         regeneration_forbidden: bool,
     ) -> Result<Tiers, KirError> {
         match what {
-            // CR 603.7c, 701.8: the checked delayed capture supplies the
-            // original battlefield incarnation if it is still present.
-            SetExpr::Captured {} if self.capture && !regeneration_forbidden => Ok(Tiers::EXECUTES),
+            // CR 603.7c, 701.8: the permanent the trigger took, if that
+            // incarnation is still present.
+            what if self.takes(what) && !regeneration_forbidden => Ok(Tiers::EXECUTES),
             // CR 400.7, 603.7e, 701.8: a battlefield ability can destroy
             // its own source if that incarnation is still a permanent.
             SetExpr::One {
@@ -159,7 +159,7 @@ impl Walk<'_, '_> {
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
             _ => {}
         }
-        if matches!(what, SetExpr::Captured {}) && count.is_none() {
+        if self.takes(what) && count.is_none() {
             return Ok(Tiers::EXECUTES);
         }
         let count = count.and_then(Amount::as_fixed);
@@ -257,7 +257,6 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         SetExpr::One { .. }
         | SetExpr::Pool { .. }
         | SetExpr::Past { .. }
-        | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }

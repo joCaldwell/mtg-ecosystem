@@ -299,12 +299,7 @@ impl Walk<'_, '_> {
                     }),
                     _ => None,
                 };
-                self.resolution_trigger_children(
-                    program,
-                    &children,
-                    Captured::Nothing,
-                    event.as_ref(),
-                )?;
+                self.resolution_trigger_children(program, &children, None, event.as_ref())?;
                 self.resolution_trigger();
                 Ok(())
             }

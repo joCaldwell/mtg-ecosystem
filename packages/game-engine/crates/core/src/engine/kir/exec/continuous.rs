@@ -250,8 +250,15 @@ fn continuous_kind(
             object: Ref::AttachedTo,
         } => txn.source_host(entry)?.into_iter().collect(),
         // CR 603.7c, 611.2c: fix the layer-2 recipient from the delayed
-        // invocation's live captured incarnation as the effect begins.
-        SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
+        // invocation's live taken incarnation as the effect begins.
+        SetExpr::Past {
+            of: Past::Kept { id },
+            reached: None,
+            ..
+        } => match txn.taken_entry(frame, *id)? {
+            Some(taken) => taken.live(txn).collect(),
+            None => return Err("continuous effect over an untaken entry".into()),
+        },
         SetExpr::Matching { zone, filter } => txn.kernel_set(frame, zone, filter)?.0,
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.

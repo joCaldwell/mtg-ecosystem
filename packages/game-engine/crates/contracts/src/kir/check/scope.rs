@@ -124,7 +124,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ref::BoundVar { id } => {
                     self.bound_reads.insert(*id);
                 }
-                Ref::Captured => self.reads_capture = true,
                 _ => {}
             }
             if let Some(reads) = &mut self.absent_reads {
@@ -304,8 +303,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             Ref::AttachedTo => RefKind::Object,
             Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
-            // CR 603.7c: a departed target is read only as its controller.
-            Ref::Captured => return scope("captured target outside its controller"),
             // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
             // finds the card the Aura became in its owner's graveyard.
             Ref::SourceSuccessor
@@ -400,9 +397,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::Is { who } => self
                 .expect(who, &[RefKind::Player, RefKind::Players], "player")
                 .map(drop),
-            PlayerExpr::ControllerOf {
-                object: Ref::Captured,
-            } if self.captured_facts == Some(true) => Ok(()),
+            PlayerExpr::ControllerOf { object } if self.took_controller(object) => Ok(()),
             PlayerExpr::ControllerOf { object } => self
                 .expect(
                     object,

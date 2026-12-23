@@ -29,22 +29,29 @@ pub fn activated_artifact_draw_ability(ability: &ActivatedAbility) -> bool {
 fn draw_program(instructions: &[Instruction]) -> bool {
     match instructions.split_last() {
         Some((last, [])) => draw_count(last) == Some(1),
-        Some((
-            kernel!(Discard { player: you!(), amount: Some(fixed!(count)), random: false, what: None } @ 0),
-            draws,
-        )) if *count == Quantity::from(1) => match draws {
-            // A two-card draw used to lower to two separate draw instructions.
-            [draw] => matches!(draw_count(draw), Some(1..=2)),
-            [first, second] => draw_count(first) == Some(1) && draw_count(second) == Some(1),
-            _ => false,
-        },
+        Some((first, draws))
+            if first.source_block() == 0
+                && matches!(first.verb(), kernel!(Discard {
+                    player: you!(), amount: Some(fixed!(count)), random: false, what: None
+                }) if *count == Quantity::from(1)) =>
+        {
+            match draws {
+                // A two-card draw used to lower to two separate draw instructions.
+                [draw] => matches!(draw_count(draw), Some(1..=2)),
+                [first, second] => draw_count(first) == Some(1) && draw_count(second) == Some(1),
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
 
 fn draw_count(instruction: &Instruction) -> Option<u32> {
-    match instruction {
-        kernel!(Draw { player: you!(), amount: fixed!(count) } @ 0) => count.to_u32(),
+    match instruction.verb() {
+        kernel!(Draw {
+            player: you!(),
+            amount: fixed!(count)
+        }) if instruction.source_block() == 0 => count.to_u32(),
         _ => None,
     }
 }

@@ -695,19 +695,10 @@ pub enum Node {
     /// CR 603.7: perform `node` when the delayed event next occurs.
     Delayed {
         event: DelayedEvent,
-        /// Index of the preceding instruction whose actual result supplies
-        /// the captured incarnations: the source its entry move returned, or
-        /// each token its creation made (CR 111.1, 400.7, 603.7c).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        capture_from: Option<u32>,
-        /// CR 603.7c: the enclosing trigger's battlefield object in this role.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        capture_event_object: Option<EventObjectRole>,
-        /// CR 603.7c: the creator's announced target in this slot, as its
-        /// battlefield incarnation at registration, which the body reads as
-        /// `SetExpr::Captured`. A death watch names its watched slot here.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        capture_target: Option<u32>,
+        /// CR 603.7c: what `program` starts with. A death watch takes the
+        /// target it watches.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        take: Vec<Take>,
         program: Box<SpellProgram>,
     },
     /// CR 603.12: create a separate trigger upon performing an action.
@@ -731,6 +722,43 @@ pub enum Node {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<Amount>,
     },
+}
+
+/// CR 603.7c: one entry a created trigger takes as it is created. Its text
+/// reads the entry like one of its own steps', as `Past::Kept { id }`.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Take {
+    pub id: u32,
+    pub from: TakeFrom,
+}
+
+/// Where the creator finds what the trigger takes.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "take", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TakeFrom {
+    /// The objects an earlier step made or moved (CR 400.7j), those of every
+    /// pass of a loop (CR 111.1).
+    Past { of: Past },
+    /// The enclosing trigger's object in this role.
+    Event { role: EventObjectRole },
+    /// The creator's announced target in this slot.
+    Target { slot: u32 },
+    /// The object this resolving spell becomes (CR 400.7a, 608.3a).
+    #[serde(deserialize_with = "no_operands")]
+    Became,
+}
+
+impl Take {
+    /// The entry, and the creator's name of the step that saved it.
+    pub fn kept(&self) -> Option<(u32, u32)> {
+        match self.from {
+            TakeFrom::Past { of } => Some((self.id, of.kept_id()?)),
+            _ => None,
+        }
+    }
 }
 
 #[mtg_de::via_value(crate)]
@@ -957,11 +985,34 @@ impl Node {
         self.called_choice() || self.repeated_flipper().is_some()
     }
 
-    /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
-    /// under its own owner's control. The producer proves cardinality and zone.
-    pub(crate) fn returns_captured_members(&self) -> bool {
+    /// CR 110.2a, 400.7j, 603.7c: the body moves each object of the entry
+    /// `id` under its own owner's control. Its producer proves cardinality
+    /// and zone.
+    pub(crate) fn returns_members_of(&self, id: u32) -> bool {
         self.returned_to_owners()
-            .is_some_and(|(_, set)| *set == SetExpr::Captured {})
+            .is_some_and(|(_, set)| *set == SetExpr::kept(id))
+    }
+
+    /// CR 111.1, 603.7c: the unique creation by the controller in this
+    /// action, including a single batch distributed over a player set.
+    pub fn controller_creation(&self) -> Option<(&[u32], &[TokenPart])> {
+        let path: &[u32] = match self.unnamed() {
+            Self::Do(_) => &[],
+            _ if self.distributes_selection() => &[0, 0],
+            Self::ForEach {
+                over: Domain::Players { .. },
+                body,
+                ..
+            } if matches!(**body, Self::Seq(_)) => &[0, 0],
+            _ if self.distributes_tokens() => &[0],
+            _ => return None,
+        };
+        match self.performed_once_at(path)?.verb()? {
+            Verb::CreateTokens {
+                controller, parts, ..
+            } if controller.is_you() => Some((path, parts)),
+            _ => None,
+        }
     }
 
     /// CR 110.2a, 608.2f: the owner return, which moves every member of its

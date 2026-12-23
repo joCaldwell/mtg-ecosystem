@@ -24,7 +24,7 @@ mod control;
 mod exec;
 pub use control::Task;
 pub(super) use control::{
-    KeptSteps, NamedStep, Shown, nothing_kept, places_own_choice, result_zone,
+    KeptSteps, NamedStep, Shown, Taken, nothing_kept, places_own_choice, result_zone,
     unfinished_temptations,
 };
 pub(super) use exec::exchange_life::exchanged;
@@ -259,19 +259,8 @@ fn execute_kernel(
     if matches!(node, Node::Do(Verb::RetargetStackObject { .. })) {
         return txn.begin_retarget(frame);
     }
-    if let Node::Delayed {
-        capture_from,
-        capture_event_object,
-        capture_target,
-        ..
-    } = &node
-    {
-        return txn.execute_delayed_trigger(
-            frame,
-            *capture_from,
-            *capture_event_object,
-            *capture_target,
-        );
+    if let Node::Delayed { take, .. } = &node {
+        return txn.execute_delayed_trigger(frame, take);
     }
     // CR 608.2n: a spell's own departure is not an evaluated movement; a
     // permanent's "exile this" is evaluated below.

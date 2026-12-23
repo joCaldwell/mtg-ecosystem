@@ -74,7 +74,6 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
         SetExpr::Union { parts } => parts.iter().any(|part| set_names(part, named)),
         // The compact indices carry no explicit Ref operand.
         SetExpr::Targets { .. }
-        | SetExpr::Captured {}
         | SetExpr::LinkedExile { .. }
         | SetExpr::TappedFor { .. }
         | SetExpr::EventMembers { .. } => false,

@@ -44,27 +44,26 @@ fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
         .collect();
     if let [(offset, node, body, source_block)] = followups.as_slice() {
         // CR 400.7, 603.7c: only a plain battlefield move may have
-        // intervening continuous effects. Other captures stay adjacent.
-        if let kir::Node::Delayed {
-            capture_from: Some(producer),
-            ..
-        } = node
+        // intervening continuous effects. Other producers stay adjacent.
+        if let kir::Node::Delayed { take, .. } = node
+            && let Some((id, of)) = take.iter().find_map(kir::Take::kept)
         {
-            let producer = *producer as usize;
+            let earlier = &p.instructions[..*offset];
+            let producer = earlier.iter().position(|i| i.kept() == Some(of));
             let returns = matches!(body.instructions.as_slice(),
-                [Instruction::Kernel { node, .. }] if node.returns_captured_members());
-            let admitted = p.instructions.get(producer..*offset).is_some_and(|range| {
+                [Instruction::Kernel { node, .. }] if node.returns_members_of(id));
+            let admitted = producer.map(|from| &earlier[from..]).is_some_and(|range| {
                 if !returns && Instruction::captures_battlefield_move(range, *source_block) {
                     return true;
                 }
-                let [instruction] = range else {
+                let [instruction @ Instruction::Kernel { node, .. }] = range else {
                     return false;
                 };
                 instruction.source_block() == *source_block
                     && (if returns {
                         instruction.battlefield_exile_set(&p.targets)
                     } else {
-                        instruction.controller_creation().is_some()
+                        node.controller_creation().is_some()
                     })
             });
             if !admitted {
@@ -87,7 +86,7 @@ fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
         }
     } else if !followups.is_empty() {
         // CR 603.7a: several delayed triggers, each from its own printed
-        // block, end the program; none captures a move or an event object.
+        // block, end the program; none takes a move or an event object.
         let first = p.instructions.len() - followups.len();
         let admitted =
             followups
@@ -95,14 +94,8 @@ fn validate_resolution_followups(p: &SpellProgram) -> Result<(), String> {
                 .enumerate()
                 .all(|(index, (offset, node, body, source_block))| {
                     *offset == first + index
-                        && matches!(
-                            node,
-                            kir::Node::Delayed {
-                                capture_from: None,
-                                capture_event_object: None,
-                                ..
-                            }
-                        )
+                        && matches!(node, kir::Node::Delayed { take, .. }
+                            if take.iter().all(|take| matches!(take.from, kir::TakeFrom::Target { .. })))
                         && body
                             .instructions
                             .iter()

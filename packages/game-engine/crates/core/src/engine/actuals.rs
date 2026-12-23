@@ -1809,7 +1809,7 @@ fn reduce_history<'a>(
     Ok(delta)
 }
 
-/// CR 400.7j, 603.7c: the capture joins the committing instruction's
+/// CR 400.7j, 603.7c: the receipt joins the committing instruction's
 /// cause to this actual departure, independent of the configured trace.
 fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruction> {
     let movement = actual.zone_change()?;
@@ -1828,20 +1828,14 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
     };
     let program = txn.program_for(txn.entry(stack_id).ok()?).ok()?;
     let producer = program.instructions.get(cursor as usize)?;
-    let Instruction::Kernel {
-        node:
-            mtg_contracts::kir::Node::Delayed {
-                capture_from: Some(from),
-                ..
-            },
-        ..
-    } = program
-        .instructions
-        .get(usize::try_from(cursor.checked_add(1)?).ok()?)?
-    else {
-        return None;
-    };
-    if *from != cursor || !producer.battlefield_exile_set(&program.targets) {
+    let name = producer.kept()?;
+    let mut later = program.instructions.iter().skip(cursor as usize + 1);
+    let taken = later.any(|instruction| {
+        let Instruction::Kernel { node, .. } = instruction;
+        matches!(node, mtg_contracts::kir::Node::Delayed { take, .. }
+            if take.iter().any(|take| take.kept().is_some_and(|(_, of)| of == name)))
+    });
+    if !taken || !producer.battlefield_exile_set(&program.targets) {
         return None;
     }
     Some(ExilingInstruction {

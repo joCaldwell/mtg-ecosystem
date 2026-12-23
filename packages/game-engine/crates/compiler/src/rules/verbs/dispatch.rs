@@ -222,14 +222,7 @@ fn lower_delayed_trigger(
         }
         _ => None,
     };
-    compose::resolution_triggers::delayed(
-        e,
-        cx.context,
-        cx.source_block,
-        cx.program,
-        watched_target,
-        cx.event,
-    )
+    compose::resolution_triggers::delayed(cx, e, watched_target)
 }
 
 /// CR 106.4, 605.5a, 608.2h: mana from a spell or ability that uses the

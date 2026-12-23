@@ -283,12 +283,11 @@ impl Walk<'_, '_> {
                     }
                 }
                 // CR 603.7c, 608.2h: as for the creator's target slot.
-                Ref::Captured if matches!(player, PlayerExpr::ControllerOf { .. }) => {
-                    if self.captured_facts == Some(true) {
-                        Ok(())
-                    } else {
-                        unaudited("player relation without object facts")
-                    }
+                object
+                    if matches!(player, PlayerExpr::ControllerOf { .. })
+                        && self.took_controller(object) =>
+                {
+                    Ok(())
                 }
                 Ref::Source
                 | Ref::EventObject { .. }

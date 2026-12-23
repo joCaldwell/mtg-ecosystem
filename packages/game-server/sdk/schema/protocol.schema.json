@@ -15469,7 +15469,15 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 603.7c, 603.12: a trigger a resolving spell or ability created.",
           "properties": {
+            "about": {
+              "description": "The objects it was created about that it would still find now, by\nthe handles their viewer already has.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "origin": {
               "const": "followup",
               "type": "string"

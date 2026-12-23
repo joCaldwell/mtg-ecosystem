@@ -51,7 +51,7 @@ pub struct Definition {
     /// CR 702.88a: rebound's stack-functioning static ability. When this
     /// spell, cast from its controller's hand, would go to the graveyard as
     /// it resolves, it is exiled instead and creates this delayed trigger,
-    /// which captures the exiled card ([`kir::Node::rebound`]).
+    /// which takes the exiled card ([`kir::Node::rebound`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebound: Option<kir::Node>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

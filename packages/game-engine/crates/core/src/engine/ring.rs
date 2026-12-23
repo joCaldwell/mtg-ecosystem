@@ -6,8 +6,8 @@ use super::*;
 use mtg_contracts::kir::{
     Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
     Context, DelayedEvent, EventObjectRole, EventPattern, HistoryQuery, Node, ObjectDesignation,
-    PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Verb,
-    ZoneExpr,
+    PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Take,
+    TakeFrom, Verb, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -137,13 +137,16 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                     PlayerExpr::EachPlayer,
                     false,
                 ),
-                capture_from: None,
-                capture_event_object: Some(EventObjectRole::CombatCounterpart),
-                capture_target: None,
+                take: vec![Take {
+                    id: 0,
+                    from: TakeFrom::Event {
+                        role: EventObjectRole::CombatCounterpart,
+                    },
+                }],
                 program: Box::new(program(vec![Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::EachPlayer,
                     count: None,
-                    what: SetExpr::Captured {},
+                    what: SetExpr::kept(0),
                 })])),
             }],
         ),

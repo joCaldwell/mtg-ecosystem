@@ -23,6 +23,8 @@ use play::PlayProgress;
 mod random_choice;
 mod search;
 pub(super) use search::SearchProgress;
+mod taken;
+pub(in crate::engine) use taken::Taken;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

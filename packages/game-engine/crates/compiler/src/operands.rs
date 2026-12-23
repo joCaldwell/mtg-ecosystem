@@ -50,7 +50,7 @@ pub(crate) use printed::{
 };
 use scope::chosen_type_atom;
 pub(crate) use scope::{
-    Chosen, ChosenObjects, EventRoles, Floor, Scope, bind_chosen, chosen_objects,
+    Chosen, ChosenObjects, EventRoles, Floor, Scope, Taken, TakenFrom, bind_chosen, chosen_objects,
     chosen_value_bound, counters_put_set, each_of, is_set, kept_rest, names_chosen, picked_rest,
     read_chosen_color, read_chosen_value, read_die_result, read_vote_count, reads_chosen,
 };

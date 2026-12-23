@@ -757,77 +757,72 @@ fn apply_effect_event(
                 .instructions
                 .get(frame.cursor as usize)
                 .ok_or("effect instruction absent")?;
-            let nested = nested.map(|(node, source_block)| Instruction::Kernel {
-                node: node.clone(),
-                source_block,
-            });
-            let instruction = nested.as_ref().unwrap_or(instruction);
-            if effect.duration.until != instruction_until(instruction) {
+            let (verb, source_block) = nested.map_or_else(
+                || (instruction.verb(), instruction.source_block()),
+                |(node, source_block)| (node.verb(), source_block),
+            );
+            if effect.duration.until != instruction_until(verb) {
                 return Err("invalid continuous effect facts".into());
             }
-            let produced = matches!(instruction,
-                Instruction::Kernel { node: Node::Do(verb), .. } if effect.kind.produced_by(verb));
-            let valid = match (instruction, &effect.kind) {
-                (
-                    Instruction::Kernel {
-                        node: Node::Do(verb @ Verb::Move { .. }),
-                        source_block,
-                    },
-                    kind,
-                ) => {
+            if source_block != effect.origin.source_block {
+                return Err("unbound continuous effect".into());
+            }
+            let produced = verb.is_some_and(|verb| effect.kind.produced_by(verb));
+            let valid = match (verb, &effect.kind) {
+                (Some(verb @ Verb::Move { .. }), kind) => {
                     if let (Some(id), Some(changes)) = (entrant, verb.entry_changes()) {
-                        *source_block == effect.origin.source_block
-                            && effect.origin.path.is_empty()
+                        effect.origin.path.is_empty()
                             && txn.current(id)?.zone == Zone::Battlefield
                             && characteristics::entry_kind(changes, id)? == *kind
                     } else {
                         false
                     }
                 }
-                (kernel!(ExchangeLife { player, object, stat } @ source_block), kind) => {
-                    *source_block == effect.origin.source_block
-                        && exchanged(txn, frame, player, object, *stat)?
-                            .is_some_and(|(exchange, _)| exchange == *kind)
-                }
                 (
-                    Instruction::Kernel {
-                        node: Node::Do(verb),
-                        source_block,
-                    },
+                    kernel!(ExchangeLife {
+                        player,
+                        object,
+                        stat
+                    }),
+                    kind,
+                ) => exchanged(txn, frame, player, object, *stat)?
+                    .is_some_and(|(exchange, _)| exchange == *kind),
+                (
+                    Some(verb),
                     kind
                     @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) if let Some(task) = member => {
                     verb.continuous_admits_until() == Some(true)
-                        && *source_block == effect.origin.source_block
                         && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(InstallReplacement { replacement: rule, .. } @ source_block),
+                    kernel!(InstallReplacement {
+                        replacement: rule,
+                        ..
+                    }),
                     kind @ ResolvedEffectKind::Replacement { .. },
-                ) => {
-                    *source_block == effect.origin.source_block
-                        && replacement::installed(txn, frame, member, rule)?.contains(kind)
-                }
+                ) => replacement::installed(txn, frame, member, rule)?.contains(kind),
                 (
-                    Instruction::Kernel {
-                        node: Node::Do(verb),
-                        source_block,
-                    },
+                    Some(verb),
                     kind
                     @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) => {
                     verb.continuous_admits_until() == Some(true)
-                        && *source_block == effect.origin.source_block
                         && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                 }
                 (
-                    kernel!(GrantPlay { what, action, cost, spend, until } @ source_block),
+                    kernel!(GrantPlay {
+                        what,
+                        action,
+                        cost,
+                        spend,
+                        until
+                    }),
                     ResolvedEffectKind::PlayPermission {
                         action: granted, ..
                     },
                 ) => {
                     txn.is_live(effect.origin.controller)
-                        && *source_block == effect.origin.source_block
                         && action == granted
                         && *until == effect.duration.until
                         && txn.valid_play_scope(
@@ -840,25 +835,21 @@ fn apply_effect_event(
                         )
                 }
                 (
-                    kernel!(AdditionalLandPlays { amount, .. } @ source_block),
+                    kernel!(AdditionalLandPlays { amount, .. }),
                     ResolvedEffectKind::AdditionalLandPlays { count },
                 ) => {
                     txn.is_live(effect.origin.controller)
-                        && *source_block == effect.origin.source_block
                         && amount.as_fixed() == Some(count)
                         && *count > Quantity::zero()
                 }
                 (
-                    kernel!(SetCombatRules { affects, rules, .. } @ source_block),
+                    kernel!(SetCombatRules { affects, rules, .. }),
                     kind @ ResolvedEffectKind::Combat { .. },
-                ) => {
-                    *source_block == effect.origin.source_block
-                        && txn
-                            .combat_rule_kinds(frame, member, affects, rules)?
-                            .contains(kind)
-                }
+                ) => txn
+                    .combat_rule_kinds(frame, member, affects, rules)?
+                    .contains(kind),
                 (
-                    kernel!(InstallRule { rule, until } @ source_block),
+                    kernel!(InstallRule { rule, until }),
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
                     | ResolvedEffectKind::PlayerKeywords { .. }
                     | ResolvedEffectKind::MaximumHandSize { .. }
@@ -869,7 +860,6 @@ fn apply_effect_event(
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)
-                        && *source_block == effect.origin.source_block
                         && txn
                             .installed_rule_kinds(frame, member, rule)?
                             .contains(kind)

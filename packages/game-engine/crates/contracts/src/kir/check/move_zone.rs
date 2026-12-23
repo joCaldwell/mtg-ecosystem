@@ -237,7 +237,7 @@ impl Walk<'_, '_> {
     }
 
     /// CR 110.2a, 608.2f: every member of `set` enters in one event, each
-    /// under its owner's control. The set is the captured cards, matching
+    /// under its owner's control. The set is the cards a trigger took, matching
     /// cards of the graveyards, an earlier step's exiled cards, or the cards
     /// linked to the source (CR 607.2a).
     pub(super) fn owner_return(
@@ -249,7 +249,7 @@ impl Walk<'_, '_> {
         self.set(set)?;
         if !self.scan {
             match set {
-                SetExpr::Captured {} => self.audit_control_set(set)?,
+                set if self.takes(set) => {}
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,
                     filter,
@@ -574,14 +574,15 @@ impl Walk<'_, '_> {
                     Ok(tiers.meet(self.audit_target_move(*slot, to)?))
                 })
             }
-            // CR 400.3, 603.7c: move the captured permanents still on the battlefield.
-            (SetExpr::Captured {}, Destination::Exile { .. } | Destination::OwnerHand) => {
+            // CR 400.3, 603.7c: move the objects the trigger took that are
+            // still where they were.
+            (what, Destination::Exile { .. } | Destination::OwnerHand) if self.takes(what) => {
                 Ok(Tiers::EXECUTES)
             }
-            // CR 110.2a, 400.7e, 603.7c: the captured card a death left,
-            // onto the battlefield under the trigger's controller.
+            // CR 110.2a, 400.7e, 603.7c: the card a death left, onto the
+            // battlefield under the trigger's controller.
             (
-                SetExpr::Captured {},
+                what,
                 Destination::Battlefield {
                     face_down: None,
                     controller,
@@ -589,7 +590,9 @@ impl Walk<'_, '_> {
                     counters,
                     attacking: None,
                 },
-            ) if controller.is_you() && counters.is_empty() => Ok(Tiers::EXECUTES),
+            ) if self.takes(what) && controller.is_you() && counters.is_empty() => {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 400.3, 400.7: return the live battlefield object of the
             // event to its owner's hand.
             (
@@ -1076,7 +1079,6 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
         | SetExpr::Past { .. }
-        | SetExpr::Captured {}
         | SetExpr::EventMembers { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }

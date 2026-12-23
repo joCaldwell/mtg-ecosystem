@@ -122,10 +122,8 @@ pub(crate) struct StepCx<'a> {
     pub x: Option<kir::Amount>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
-    pub captured_result: Option<u32>,
-    pub captured_event_object: Option<kir::EventObjectRole>,
-    /// CR 603.7c: the account slot of the creator's captured target.
-    pub captured_target: Option<i64>,
+    /// CR 603.7c: the entry this delayed ability takes from its creator.
+    pub taken: Option<Taken>,
     /// CR 113.6m: the ability functions from its card's graveyard or hand,
     /// so its own move "from your graveyard" or "from your hand" lowers.
     pub own_zone_source: bool,
@@ -159,9 +157,7 @@ impl<'a> StepCx<'a> {
             source_block,
             x: None,
             x_consumed: false,
-            captured_result: scope.captured_result,
-            captured_event_object: scope.captured_event_object,
-            captured_target: scope.captured_target,
+            taken: scope.taken,
             own_zone_source: scope.own_zone_source,
             vars,
             pick_player: None,

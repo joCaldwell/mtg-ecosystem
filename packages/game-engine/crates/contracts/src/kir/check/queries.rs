@@ -13,14 +13,6 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
-/// CR 603.7c: whether a delayed body reads its creator's capture.
-pub fn reads_capture(node: &Node) -> bool {
-    let env = scan_env();
-    let mut walk = Walk::scan(&env, None);
-    let _ = walk.node(node, false);
-    walk.reads_capture
-}
-
 /// CR 607.1, 607.3: whether a body is one of its card's linked abilities:
 /// it exiles cards for another to read, or reads such cards, the source's
 /// entry choice (CR 607.2d) or a cost paid for it (CR 702.33f).
@@ -102,7 +94,6 @@ pub(crate) fn source_free_condition(condition: &Cond) -> bool {
     let mut walk = Walk::scan(&env, None);
     walk.condition(condition).is_ok()
         && !walk.reads_links
-        && !walk.reads_capture
         && walk.reads.iter().all(|reference| {
             matches!(
                 reference,

@@ -333,38 +333,37 @@ impl SpellProgram {
 }
 
 impl kir::Node {
-    /// CR 603.7: register a movement of the captured battlefield object.
+    /// CR 603.7: register a movement of the permanent `from` supplies.
     pub fn delayed_permanent_move(
         block: u32,
         event: kir::DelayedEvent,
+        from: kir::TakeFrom,
         to: kir::Destination,
     ) -> Self {
         let mut body = SpellProgram::instructions(SpellTiming::Instant);
         body.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Move {
-                what: kir::SetExpr::Captured {},
+                what: kir::SetExpr::kept(0),
                 to,
             }),
         });
         kir::Node::Delayed {
-            capture_target: event.watched_target(),
             event,
-            capture_from: None,
-            capture_event_object: None,
+            take: vec![kir::Take { id: 0, from }],
             program: Box::new(body),
         }
     }
 
     /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
     /// card from exile without paying its mana cost." The keyword line
-    /// `block` prints it; the captured card is the exiled one (CR 400.7).
+    /// `block` prints it; the card it takes is the exiled one (CR 400.7).
     pub fn rebound(block: u32) -> Self {
         let mut body = SpellProgram::instructions(SpellTiming::Instant);
         body.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::Captured {},
+                what: kir::SetExpr::kept(0),
                 action: kir::PlayAction::Cast,
                 spell: kir::Pred::default(),
                 cost: kir::PlayCost::Free,
@@ -378,9 +377,10 @@ impl kir::Node {
                 kir::PlayerExpr::you(kir::Context::Triggered),
                 false,
             ),
-            capture_from: None,
-            capture_event_object: None,
-            capture_target: None,
+            take: vec![kir::Take {
+                id: 0,
+                from: kir::TakeFrom::Became,
+            }],
             program: Box::new(body),
         }
     }
@@ -777,19 +777,18 @@ impl ActivatedAbility {
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
     pub fn unearth(block: u32, cost: ActivationCost<kir::Amount>) -> Self {
-        let mut delayed = kir::Node::delayed_permanent_move(
+        let delayed = kir::Node::delayed_permanent_move(
             block,
             kir::DelayedEvent::step(
                 crate::BeginningStep::End,
                 kir::PlayerExpr::EachPlayer,
                 false,
             ),
+            kir::TakeFrom::Past {
+                of: kir::Past::Kept { id: 0 },
+            },
             kir::Destination::exile(),
         );
-        let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
-            unreachable!();
-        };
-        *capture_from = Some(0);
         let returned = kir::Scope::one(kir::Ref::kept(0, kir::StepRole::Objects));
         let program = SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
             Instruction::Kernel {
@@ -878,17 +877,16 @@ impl ActivatedAbility {
                 [
                     range @ ..,
                     Instruction::Kernel {
-                        node:
-                            kir::Node::Delayed {
-                                capture_from: Some(0),
-                                ..
-                            },
+                        node: kir::Node::Delayed { take, .. },
                         ..
                     },
                 ] => range
                     .first()
                     .is_some_and(|Instruction::Kernel { node, source_block }| {
                         moves_source(node)
+                            && matches!(take.as_slice(), [take]
+                                if take.kept().map(|(_, of)| of) == node.kept())
+                            && node.kept().is_some()
                             && Instruction::captures_battlefield_move(range, *source_block)
                     }),
                 _ => false,
@@ -1026,7 +1024,7 @@ impl TriggeredAbility {
             kir::Verb::Sacrifice {
                 player: kir::PlayerExpr::EachPlayer,
                 count: None,
-                what: kir::SetExpr::Captured {},
+                what: kir::SetExpr::kept(0),
             },
             block,
         );
@@ -1036,9 +1034,12 @@ impl TriggeredAbility {
                 kir::PlayerExpr::EachPlayer,
                 false,
             ),
-            capture_event_object: Some(kir::EventObjectRole::Attacked),
-            capture_from: None,
-            capture_target: None,
+            take: vec![kir::Take {
+                id: 0,
+                from: kir::TakeFrom::Event {
+                    role: kir::EventObjectRole::Attacked,
+                },
+            }],
             program: Box::new(
                 SpellProgram::instructions(SpellTiming::Instant).with_instructions([sacrifice]),
             ),

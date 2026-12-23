@@ -197,6 +197,7 @@ pub(in crate::compose) fn dash(
                 mtg_contracts::kir::PlayerExpr::EachPlayer,
                 false,
             ),
+            mtg_contracts::kir::TakeFrom::Became,
             mtg_contracts::kir::Destination::OwnerHand,
         ),
     });

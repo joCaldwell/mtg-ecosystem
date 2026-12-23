@@ -165,12 +165,12 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     cx.subject = None;
     let amount = amount?;
     if let ast::DamageTarget::Object(to) = to.as_ref()
-        && referent::captured_event_object(cx, &to.r#ref)
+        && let Some(set) = referent::taken(cx, &to.r#ref)
     {
         if optional.is_some() {
-            return Err(step("damage", "optional_captured_recipient"));
+            return Err(step("damage", "optional_taken_recipient"));
         }
-        // CR 120.1, 603.7c: the captured incarnation supplies at most one
+        // CR 120.1, 603.7c: the incarnation it took supplies at most one
         // recipient. The directed damage checks its current eligibility.
         let member = cx.vars.bind();
         let var = member.id();
@@ -180,9 +180,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         return Ok(Instruction::Kernel {
             node: kir::Node::ForEach {
                 var,
-                over: kir::Domain::Objects {
-                    set: SetExpr::Captured {},
-                },
+                over: kir::Domain::Objects { set },
                 body: Box::new(kir::Node::Do(Verb::damage(source, to, amount))),
             },
             source_block: cx.source_block,

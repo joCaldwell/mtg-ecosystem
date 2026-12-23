@@ -10,18 +10,30 @@ pub(crate) struct Scope {
     /// CR 603.7d: a delayed trigger created by a spell has that spell as its source.
     pub(crate) spell_source: bool,
     pub(crate) floor: Floor,
-    /// CR 603.7c: the enclosing instruction whose result this ability captured.
-    pub(crate) captured_result: Option<u32>,
-    /// CR 603.7c: the enclosing event role captured by this delayed ability.
-    pub(crate) captured_event_object: Option<kir::EventObjectRole>,
-    /// CR 603.7c: the account's slot of the creator's target this delayed
-    /// ability captured (`Node::Delayed::capture_target`).
-    pub(crate) captured_target: Option<i64>,
+    /// CR 603.7c: the entry this delayed ability takes from its creator.
+    pub(crate) taken: Option<Taken>,
     /// CR 113.6m: the ability functions from its card's graveyard or hand.
     pub(crate) own_zone_source: bool,
     /// CR 107.3a, 602.2b: the activation's X is the number of counters its
     /// "Remove X counters" cost removed.
     pub(crate) counter_x: bool,
+}
+
+/// The entry a delayed ability takes, and what of its creator the account
+/// names it by ([`kir::Take`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Taken {
+    pub(crate) id: u32,
+    pub(crate) from: TakenFrom,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TakenFrom {
+    /// The program instruction at this index.
+    Instruction(usize),
+    Event(kir::EventObjectRole),
+    /// The account's slot of an announced target.
+    Target(i64),
 }
 
 /// CR 603.2: the roles a trigger's lowered event pattern supplies to its
