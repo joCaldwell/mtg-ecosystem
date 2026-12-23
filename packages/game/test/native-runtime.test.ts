@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -136,7 +136,7 @@ process.stdin.setEncoding("utf8").on("data", chunk => {
     await rm(dir, { recursive: true, force: true });
   }
 });
-test("a lifecycle child's exit diagnostic carries its exit code and a credential-screened stderr tail", async () => {
+test("a lifecycle child's exit diagnostic carries its exit code and a credential-screened stderr tail; its saved answers still count", async () => {
   const fixture = await admissionFixture(`process.stdin.resume();console.error('GET http://127.0.0.1:9/v1?token=x\\nError: "native resume(0) failed: Busy" at 0123456789abcdef0123456789abcdef');process.exit(3)`);
   const events: GameDiagnosticEvent[] = [], directory = await mkdtemp(join(tmpdir(), "native-exit-"));
   const adapter = createNativeLifecycle({ executable: fixture.executable, identity, directory, humanOrigin: "http://127.0.0.1:8787", diagnostic: event => { events.push(event); } });
@@ -145,6 +145,14 @@ test("a lifecycle child's exit diagnostic carries its exit code and a credential
     await assert.rejects(adapter.ensure(game, AbortSignal.timeout(5_000)));
     await new Promise(resolve => setTimeout(resolve, 300));
     assert.deepEqual(events.find(event => event.source === "adapter" && event.stage === "child"), { source: "adapter", game_id: game.id, stage: "child", cause: "child_exit", exit_code: 3, stderr_tail: ['Error: "native resume(0) failed: Busy" at [redacted]'] });
+    // What the game does by itself (`advance`) is a record but no answer.
+    const worker = join(directory, game.id, "registry", "matches", game.id, "worker");
+    await mkdir(worker, { recursive: true });
+    const saved = new DatabaseSync(join(worker, "match.sqlite3"));
+    saved.exec("CREATE TABLE records(sequence INTEGER PRIMARY KEY,body TEXT NOT NULL)");
+    for (const operation of ["advance", "decision", "advance", "go_on", "concede"]) saved.prepare("INSERT INTO records(body) VALUES(?)").run(JSON.stringify({ record: { action: { action: "core", operation: { operation } } } }));
+    saved.close();
+    assert.equal(await adapter.lastAnswer(game, AbortSignal.timeout(5_000)), 3);
   } finally { await fixture.close(); await rm(directory, { recursive: true, force: true }); }
 });
 // ---- Opt-in real native binary lifecycle witnesses (skipped without MULTIVERSE_TEST_NATIVE_EXECUTABLE) ----

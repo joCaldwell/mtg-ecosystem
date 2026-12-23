@@ -1,0 +1,12 @@
+/* The report's form on the Float surface: under the bar's ⋯ on the table
+   (LiveBar's corner), in the flow of a page without one. */
+.form { inline-size: min(22rem, 100%); padding: var(--game-float-inset); text-align: start; }
+.note { display: grid; gap: .375rem; }
+.note label { padding-inline: .375rem; color: #d4d4d4; }
+.note label span { color: var(--game-muted, #b0b0b0); }
+.note textarea { inline-size: 100%; block-size: 4.75rem; padding: .5rem .625rem; resize: none; line-height: 1.45; scrollbar-width: thin; }
+.note textarea:focus { background: rgb(255 255 255 / .1); outline: none; }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .375rem 0; }
+.foot p { margin: 0; color: var(--game-muted, #b0b0b0); line-height: 1.4; text-wrap: pretty; }
+.foot:nth-child(2) { padding-block: 0 .375rem; }
+.foot p[data-tone='bad'] { color: #f27d78; }

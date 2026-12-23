@@ -1,5 +1,9 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
+/** Whether a longer text, such as a report's note, is being written on the
+ * page: what opens by itself then leaves the keys there. */
+export const writing = (page: Document | undefined): boolean => !!page?.activeElement?.matches('textarea');
+
 interface DismissEvent {
   readonly type: string;
   readonly key?: string;

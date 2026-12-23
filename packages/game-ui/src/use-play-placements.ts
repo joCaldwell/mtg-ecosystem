@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { settledBox } from './bar-flow.ts';
 import { FIT, RATIO } from './play-fit.ts';
+import { writing } from './play-dismiss.ts';
 import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlayTableModel, PlayZone } from './play-model.ts';
 import type { PreviewDock } from './PlayPreview.tsx';
@@ -276,7 +277,7 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
   const stageOpen = stage?.open;
   const wasOpen = useRef(stageOpen);
   useEffect(() => {
-    if (stageOpen && wasOpen.current === false)
+    if (stageOpen && wasOpen.current === false && !writing(stageRef.current?.ownerDocument))
       (stageRef.current?.querySelector<HTMLElement>('[data-search]:not([inert] *)') ?? stageRef.current?.querySelector<HTMLElement>('[data-face]') ?? stageRef.current?.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     wasOpen.current = stageOpen;
   }, [stageOpen]);

@@ -50,7 +50,7 @@ export function SavedGames({ host, query, decks, decksLoading }: {
     </ul>}
     {removing && <ConfirmDialog title="Remove this game?" tone="danger" confirmLabel="Remove game" busy={removing.busy}
       onClose={() => setRemoving(null)} onConfirm={() => void remove(removing.id)}>
-      It is deleted from your games and from the machine that hosted it.
+      It is deleted from your games and from the machine that hosted it. If you reported a problem with it, that machine keeps a copy.
       {removing.error && <ErrorLine>{removing.error}</ErrorLine>}
     </ConfirmDialog>}
   </section>;
