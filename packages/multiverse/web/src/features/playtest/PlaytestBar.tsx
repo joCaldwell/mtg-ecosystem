@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import {
-  TableAction, TableBar, TableBarBack, TableBarButton, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableBarStack, TableMenu, TableSettingsMenu, TableSteps,
+  TableAction, TableBar, TableBarBack, TableBarButton, TableBarDayNight, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarRule, TableBarStack, TableMenu, TableSettingsMenu, TableSteps,
   useTableMenu, type TableMenuItem,
 } from "@multiverse/game-ui";
 import type { DeckCard, Mode, PlaytestAction, PlaytestView } from "../../api/client.ts";
@@ -164,7 +164,7 @@ function useTrack(p: TableBarProps & { seat: number }) {
   return {
     lead: <div className={styles.turnRow} onContextMenu={openMenu}>
       {p.seat > 0 && <><span className={styles.who}>{seatName(p.view, p.seat)}</span><TableBarRule /></>}
-      <DayNightMark value={(f.day_night ?? "neither") as DayNight} />
+      <TableBarDayNight value={!f.day_night || f.day_night === "neither" ? null : f.day_night} />
       <TableBarLabel>{f.turn ? <>Turn <b>{f.turn}</b></> : <b>Opening hand</b>}</TableBarLabel>
     </div>,
     center: <div className={styles.turnRow} onContextMenu={openMenu}>
@@ -184,12 +184,6 @@ function useTrack(p: TableBarProps & { seat: number }) {
         { kind: "separator", id: "steps" }, ...items]} />
     </div>,
   };
-}
-
-/** The game's day or night (CR 732.1), named beside the turn once set. */
-function DayNightMark({ value }: { value: DayNight }) {
-  if (value === "neither") return null;
-  return <span className={styles.dayNight} data-state={value}><TableBarIcon name={value === "day" ? "sun" : "moon"} />{value === "day" ? "Day" : "Night"}</span>;
 }
 
 /** Silent while saved. "Saving…" only once a save is slow; a failed save is a

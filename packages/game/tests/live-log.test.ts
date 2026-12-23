@@ -648,6 +648,13 @@ test('turning face up and transforming read once, a transformed card by both its
   assert.deepEqual([lines(cast('bear', 0)), lines(cast('', 1))], [['You: Cast [Bear (face down)]'], ['Seat 2: Cast [Face-down]']]);
 });
 
+test('day and night read under the turn they came in, whoever it is, or under what made it so (CR 732)', () => {
+  const [a, b, c] = steps(view({ stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }), view({ objects: [card('g', 'bolt', yard())] }), view({ turn: 4, turn_owner: 1, active: 1, objects: [card('g', 'bolt', yard())] }));
+  const became = (to: 'day' | 'night') => ({ kind: 'day_night_changed', to }) as Event;
+  assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, by('resolution'), became('day'), ended()] },
+    { ...c!, events: [{ kind: 'turn_began', player: 1, number: 4, round: 1 }, by('turn'), became('night')] }])), ['You: [Zap] resolved · it became day', '  It became day', ': It became night'], 'the first run of a player’s own turn is unnamed');
+});
+
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {
   const merged = [{ oracle_id: 'alpha', name: 'Alpha' }, { oracle_id: 'bear', name: 'Bear' }], aim = { announced: 'b', current: 'b', legal: true, role: null };
   const host = card('b', 'bear', field), cast = [card('s', 'alpha', stack)], pile = card('b', 'alpha', field, 0, { merged });

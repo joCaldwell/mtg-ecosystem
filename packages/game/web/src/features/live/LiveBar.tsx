@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
+  TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarDayNight, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStack, TableBarStatus,
   TableMenu, TableSettingsMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep, type TableStepMenu,
 } from '@multiverse/game-ui';
 import {
@@ -173,11 +173,13 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * others', and Combat ▾ with combat's steps; the
  * primary command with its stack context; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, warning, stack, full, onCancelFull,
+export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passed, notice, warning, stack, full, onCancelFull,
   back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
+  /** Nothing while it is neither (CR 732.1). */
+  readonly dayNight?: 'day' | 'night' | null | undefined;
   /** Whose turn it is, as the bar says it, such as "Seat 3" and "'s extra turn"
    * or "'s 2nd combat": a long name shortens, the words after it never do.
    * `title` says it all, such as "Seat 3's extra turn, 2nd combat". */
@@ -337,6 +339,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
           </TableBarChip>}
           {chip}
         </span>
+        <TableBarDayNight value={dayNight} />
         <TableBarLabel><span className={styles.turn} role="group" title={owner.title}>
           <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span>
           <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>

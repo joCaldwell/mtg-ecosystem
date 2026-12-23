@@ -22,7 +22,7 @@ export type ScheduleChange = Extract<VisibleTableEvent, { kind: 'schedule_change
 export interface Did {
   readonly what: 'died' | 'graveyard' | 'exiled' | 'returned' | 'library' | 'battlefield' | 'control' | 'command' | 'left' | 'countered' | 'phased' | 'copied' | 'created'
     | 'counters' | 'damage' | 'life' | 'drew' | 'discarded' | 'sacrificed' | 'milled' | 'binned' | 'hand' | 'keyword' | 'piles' | 'revealed' | 'shuffled' | 'voted' | 'accepted' | 'declined' | 'targeted'
-    | 'prevented' | 'kept' | 'turned' | 'mana' | 'scheduled';
+    | 'prevented' | 'kept' | 'turned' | 'mana' | 'scheduled' | 'day_night';
   /** The cards it happened to. */
   readonly cards?: readonly Card[];
   /** How many cards, unnamed ones included, the life gained (lost: below 0), or the counters got in all. */
