@@ -156,14 +156,17 @@ function pickRange(request: Decision): string | null {
   return slot.min === 0 ? all ? 'any number' : `up to ${slot.max}` : !all ? `${slot.min} to ${slot.max}` : slot.min === 1 ? 'one or more' : `at least ${slot.min}`;
 }
 
+/** The numbers core spells out (decision_context/wording/nouns.rs `number`). */
+const SPELLED: Readonly<Record<string, number>> = { two: 2, three: 3 };
+
 /** The bar's question. A cost core words at length ("Sacrifice a creature with
  * power 3 or greater") moves to its `detail`, under a prompt that only says
  * something is due, so the cost itself is asked. One worded by the most it
  * takes ("Sacrifice 15 lands") says what it allows. */
 export function askedPrompt(request: Decision, { prompt, detail }: Pick<DecisionContext, 'prompt' | 'detail'>): string {
   const said = TAKES.has(request.reason.reason) && detail && STAND_INS.has(prompt) ? detail : prompt;
-  const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
-  return range && request.shape.shape === 'pick' && most === String(request.shape.slots[0]!.max) ? `${verb} ${range}${range === 'any number' ? ' of' : ''} ${what}` : said;
+  const range = pickRange(request), [, verb, most, what] = (range && /^(\p{L}+) (two|three|\d+) (?!.*\bcounters?\b)(.+)$/u.exec(said)) || [];
+  return range && request.shape.shape === 'pick' && (SPELLED[most!] ?? Number(most)) === request.shape.slots[0]!.max ? `${verb} ${range}${range === 'any number' ? ' of' : ''} ${what}` : said;
 }
 
 /** The draft's progress, and how many may be picked where the question doesn't say: "2 chosen, up to 3". */

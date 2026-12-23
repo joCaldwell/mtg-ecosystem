@@ -302,11 +302,11 @@ test('a cost core words at length is asked in those words', () => {
   assert.equal(askedPrompt(cost('sacrifice_cost'), { prompt: 'Choose cards', detail: casualty }), casualty);
   assert.equal(askedPrompt(cost('sacrifice_cost'), { prompt: short, detail: 'At most one may be one the spell still needs' }), short);
   // Scapeshift, Sylvan Scrying's kin: core words a range by its most.
-  const asks = (min: number, max: number, prompt = 'Sacrifice 3 lands') => {
+  const asks = (min: number, max: number, prompt = 'Sacrifice three lands') => {
     const asked = { ...cost('resolution'), shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min, max, repeat: false }], rules: [] } } as unknown as Decision;
     return [askedPrompt(asked, { prompt }), pickProgress(asked, [[]], askedPrompt(asked, { prompt }))];
   };
-  assert.deepEqual([asks(0, 3), asks(1, 3), asks(3, 3)].map(([asked]) => asked), ['Sacrifice any number of lands', 'Sacrifice one or more lands', 'Sacrifice 3 lands']);
+  assert.deepEqual([asks(0, 3), asks(1, 3), asks(3, 3)].map(([asked]) => asked), ['Sacrifice any number of lands', 'Sacrifice one or more lands', 'Sacrifice three lands']);
   assert.match(asks(0, 2, 'Choose creatures')[1]!, /up to 2/);
 });
 

@@ -79,6 +79,11 @@ test('a reload keeps the lines this tab read, and the log goes on', () => {
     const after = observeLog(takeLog('match'), 'match', steps(played, view({ lands: 1, objects: [card('l', 'land', field)], players: [seat(0, { life: '38' }), seat(1)] })));
     assert.ok(lines(before).length);
     assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
+    // A target that was gone while the page was away keeps the name it had.
+    const aim = (current: string | null, ...on: VisibleObject[]) => view({ objects: [...on, card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k', targets: [{ announced: 'b', current }] })] });
+    keepLog(read(aim('b', card('b', 'bear', field))));
+    const [away, end] = steps(aim(null), view());
+    assert.ok(lines(observeLog(takeLog('match'), 'match', [away!, { ...end!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, ended('k', { outcome: { result: 'fizzled' } })] }])).some((line) => line.endsWith('its target, Bear, is gone')));
   } finally { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else Reflect.deleteProperty(globalThis, 'sessionStorage'); }
 });
 
@@ -741,7 +746,7 @@ test('a token made and gone between two views is counted and its end is said', (
   const [a, b] = steps(view({ objects: [card('s', 'bolt', stack)], stack: [spell('s', 0, { handle: 'k' })] }), view({ objects: [card('g', 'bolt', yard()), card('t1', '', field, 0, { names: ['Servo'], token: { creator_oracle_id: 'bolt', name: 'Servo', keywords: [] } as never })] }));
   const made = (object: string) => ({ kind: 'token_created', creator: 0, object }) as Event;
   assert.deepEqual(lines(observeLog(null, 'match', [a!, { ...b!, events: [by('resolution'), made('t1'), made('t2'), ended(), by('state_based'), { kind: 'moved', from: field, to: yard(), previous: 't2', successor: 't3' }] }])),
-    ['You: [Zap] resolved · created 2 tokens, a token went to the graveyard', '  Created [Servo]', '  Created a token', '  A token went to the graveyard']);
+    ['You: [Zap] resolved · created 2 tokens, lost a token to the graveyard', '  Created [Servo]', '  Created a token', '  Lost a token to the graveyard']);
 });
 
 test('a mutating spell says what it merged with or that it entered alone, and a merged creature says where each card went (CR 702.140, 731.3)', () => {

@@ -418,11 +418,12 @@ export function emitMoves(lines: Lines, before: View, view: View, was: ReadonlyM
     if (at >= 0) count(at, e.creator, events[at] as Moved);
   }
   for (const { at, player, gone, n } of brief.values()) {
-    const some = n === 1 ? 'a token' : `${n} tokens`, [Some, were] = n === 1 ? ['A token', 'was'] : [some, 'were'];
+    const some = n === 1 ? 'a token' : `${n} tokens`;
     lines.at = at;
     if (!gone) lines.add(player, [`Created ${some}`], { did: { what: 'created', n } });
     else if (gone.sacrificed) lines.add(player, [`Sacrificed ${some}`]);
-    else lines.add(player, [Some!, gone.to.zone === 'exile' ? ` ${were} exiled` : ` went to ${ZONE_WORDS[gone.to.zone]}`]);
+    // Its player acts here: a digest and another player's detail put their name before it.
+    else lines.add(player, [`Lost ${some} to ${ZONE_WORDS[gone.to.zone]}`]);
   }
   // A spell whose casting finished in this view; one pushed in an earlier view comes before this one's events.
   for (const entry of view.stack) {
