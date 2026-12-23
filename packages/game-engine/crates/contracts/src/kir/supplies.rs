@@ -64,7 +64,7 @@ pub struct Producer<'a> {
     bound: Vec<Bound<'a>>,
     /// CR 608.2c: whether the verb is performed for each of several players
     /// or passes. The entry gathers what all of them did.
-    repeats: bool,
+    pub repeats: bool,
     /// The sets it is performed for each member of.
     loops: Vec<&'a SetExpr>,
 }
@@ -312,6 +312,7 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
             player,
             count,
             what,
+            ..
         } => graveyard(!player.is_group() && count.as_ref().map_or_else(|| one(what), &fixed_one)),
         Verb::Discard {
             player,

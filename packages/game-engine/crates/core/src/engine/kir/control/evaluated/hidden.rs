@@ -137,7 +137,7 @@ impl RulesTxn {
         remaining: &[PlayerId],
         chosen: &[(PlayerId, ObjectId)],
         count: &Quantity,
-        amount: &Amount,
+        amount: (Option<&Amount>, bool),
     ) -> Result<(), String> {
         validate_private_choices(self, task, player, remaining, chosen, count, amount)
     }
@@ -420,6 +420,11 @@ fn result_members(
     }
     Ok(Resolved::Present(matching))
 }
+/// CR 107.1c: no bound beyond what the player has.
+pub(super) fn any_number() -> Quantity {
+    i64::from(u32::MAX).into()
+}
+
 fn begin_discard(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -505,6 +510,7 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
         Evaluated::Discard {
             player,
             amount: Some(amount),
+            up_to: false,
             random: true,
             what: None,
         },
@@ -512,7 +518,14 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
     else {
         return Err("missing random discard signature".into());
     };
-    txn.validate_private_choices(task, player, remaining, chosen, count, amount)?;
+    txn.validate_private_choices(
+        task,
+        player,
+        remaining,
+        chosen,
+        count,
+        (Some(amount), false),
+    )?;
     if let Some(progress) = progress {
         let p = *remaining.first().ok_or("random selection without a seat")?;
         if txn.is_live(p) {
@@ -528,7 +541,7 @@ fn validate_private_choices(
     remaining: &[PlayerId],
     chosen: &[(PlayerId, ObjectId)],
     count: &Quantity,
-    amount: &Amount,
+    (amount, up_to): (Option<&Amount>, bool),
 ) -> Result<(), String> {
     let live_remaining: Vec<_> = remaining
         .iter()
@@ -543,23 +556,25 @@ fn validate_private_choices(
     };
     if !players.ends_with(&live_remaining)
         || *count <= Quantity::zero()
-        || (matches!(
-            amount,
-            Amount::Fixed { .. }
+        || match amount {
+            Some(
+                amount @ (Amount::Fixed { .. }
                 | Amount::Var {
-                    of: Ref::AnnouncedX
-                }
-        ) && txn.evaluated_amount(task, amount)? != Resolved::Present(count.clone()))
+                    of: Ref::AnnouncedX,
+                }),
+            ) => txn.evaluated_amount(task, amount)? != Resolved::Present(count.clone()),
+            Some(_) => false,
+            None => *count != any_number(),
+        }
     {
         return Err("invalid hidden choice progress".into());
     }
     let processed = &players[..players.len() - live_remaining.len()];
+    let most = count.to_u32().unwrap_or(u32::MAX) as usize;
+    let took = |p: PlayerId| chosen.iter().filter(|(q, _)| *q == p).count();
     let expected = processed.iter().copied().flat_map(|p| {
-        let wanted = txn
-            .action_hand(p)
-            .len()
-            .min(count.to_u32().unwrap_or(u32::MAX) as usize);
-        std::iter::repeat_n(p, wanted)
+        let wanted = txn.action_hand(p).len().min(most);
+        std::iter::repeat_n(p, if up_to { took(p).min(wanted) } else { wanted })
     });
     if !chosen
         .iter()

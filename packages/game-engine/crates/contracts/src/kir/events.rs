@@ -1277,6 +1277,10 @@ impl EventPattern {
                             by: EventGroupBy::Source,
                             ..
                         }
+                        | Self::AttackDeclaration {
+                            including: None,
+                            ..
+                        }
                         | Self::IsDealtDamage { .. }
                         | Self::DamagePrevented { .. }
                         | Self::GainsLife { .. }
@@ -1284,9 +1288,16 @@ impl EventPattern {
                             counter: Some(_),
                             ..
                         }
-                )
+                ) || event.counts_members()
             }),
         }
+    }
+
+    /// CR 603.2c: "one or more" cards or permanents, whose number is "that
+    /// many".
+    fn counts_members(&self) -> bool {
+        matches!(self, Self::Grouped { pattern, by: EventGroupBy::Event }
+            if !pattern.alternatives().any(|leaf| matches!(leaf, Self::DealsDamage { .. })))
     }
 
     pub fn attack_defender(&self) -> Option<&AttackDefenderTest> {
@@ -1752,7 +1763,11 @@ fn check_event_branches(
                 && matches!(pattern.as_ref(), EventPattern::Moves {
                     object, from, not_from: None, to,
                 } if from.is_some() != to.is_some() && object.0.contains(&Atom::NotToken));
-            return if damage || entry || moved {
+            // CR 701.9a: one player's discards.
+            let discarded = *by == EventGroupBy::Event
+                && matches!(pattern.as_ref(), EventPattern::Discards { player, cycled: false, .. }
+                    if player.is_you());
+            return if damage || entry || moved || discarded {
                 Ok(())
             } else {
                 Err(KirError::Scope(

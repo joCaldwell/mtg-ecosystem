@@ -2,6 +2,7 @@
 //! transaction (CR 120), counter placement (CR 122.6) and the graveyard group
 //! that performs a sacrifice (CR 701.21a). Each transaction resumes the saved
 //! task with its actual result.
+use super::hidden::any_number;
 use super::*;
 use mtg_contracts::kir::VerbSignature;
 
@@ -420,6 +421,7 @@ fn perform_step(
                 amount,
                 random,
                 what: Some(what),
+                ..
             },
         ) => {
             if amount.is_some() || random {
@@ -450,6 +452,7 @@ fn perform_step(
             Evaluated::Discard {
                 player,
                 amount: mode,
+                up_to,
                 random,
                 what: None,
             },
@@ -461,16 +464,24 @@ fn perform_step(
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
-            txn.begin_discard(task, players, mode.map(|_| amount), random, block)
+            let most = match mode {
+                None if up_to => Some(any_number()),
+                mode => mode.map(|_| amount),
+            };
+            txn.begin_discard(task, players, most, random, block)
         }
-        (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, .. }) => {
+        (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, up_to, .. }) => {
             let recipient = &signature.slots[0];
             let Some(players) =
                 RulesTxn::present_operand(recipient, txn.evaluated_players(&task, player)?)?
             else {
                 return txn.complete_evaluated(&task, None, [empty]);
             };
-            if operands.amount().is_none() {
+            let amount = match operands.amount() {
+                None if up_to => any_number(),
+                _ => amount,
+            };
+            if operands.amount().is_none() && !up_to {
                 // CR 701.21a: "sacrifices all ... they control": every
                 // qualifying permanent each player controls, without a
                 // choice, in one event.
@@ -1920,6 +1931,14 @@ fn collect_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>
     };
     // CR 608.2d: a player with exactly as many legal objects as the count
     // has no choice to make; `step_collect` takes them all.
+    if operands.up_to() {
+        return Ok((count != 0).then(|| {
+            let candidates = options
+                .into_iter()
+                .map(|object| Candidate::Object { object });
+            txn.pick(player, reason, candidates.collect(), 0, count as u32)
+        }));
+    }
     Ok((count != 0 && count < options.len())
         .then(|| txn.pick_objects(player, reason, options, count)))
 }
@@ -1970,10 +1989,11 @@ fn step_collect(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     if !options.is_empty() {
         let wanted = (count.to_u32().unwrap_or(u32::MAX) as usize).min(options.len());
         let objects = match input {
-            None if wanted == options.len() => options.clone(),
+            None if wanted == options.len() && !operands.up_to() => options.clone(),
             input => input.ok_or("missing object choice")?.objects()?,
         };
-        if objects.len() != wanted
+        if objects.len() > wanted
+            || objects.len() != wanted && !operands.up_to()
             || objects.iter().any(|o| !options.contains(o))
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
         {
@@ -2136,11 +2156,13 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         }
         Evaluated::Discard {
             player,
-            amount: Some(amount),
+            amount,
+            up_to,
             random: false,
             what: None,
-        } if shown.is_none() => {
-            return txn.validate_private_choices(task, player, remaining, chosen, count, amount);
+        } if shown.is_none() && (amount.is_some() || up_to) => {
+            let bound = (amount, up_to);
+            return txn.validate_private_choices(task, player, remaining, chosen, count, bound);
         }
         _ => return Err("invalid object collection mode".into()),
     };

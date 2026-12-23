@@ -503,6 +503,7 @@ pub(super) fn connive(
         Node::Do(Verb::Discard {
             player,
             amount: Some(amount.clone()),
+            up_to: false,
             random: false,
             what: None,
         })

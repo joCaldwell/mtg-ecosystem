@@ -74,12 +74,17 @@ pub(super) fn lower(
             Verb::Sacrifice {
                 player,
                 count,
+                up_to: false,
                 what: subjects,
             },
             optional.is_some(),
         ));
     };
-    if selection.up_to.is_some()
+    // CR 107.1c, 608.2d: "any number of" is up to all of them. A "may" around
+    // it is a second way to take none.
+    let any = counters::any_number(&selection.count);
+    let up_to = any || selection.up_to.is_some();
+    if up_to && optional.is_some()
         || selection.group_constraints.is_some()
         || selection.random.is_some()
     {
@@ -90,7 +95,7 @@ pub(super) fn lower(
         // permanents it controls with the greatest stat, measured once as
         // the sacrifice is performed; the choices come in APNAP order and
         // the permanents leave together.
-        if !player.is_group() {
+        if !player.is_group() || up_to {
             return Err(operand("sacrifice_filter", "greatest:player"));
         }
         let path = crate::references::player_path(who)
@@ -99,7 +104,9 @@ pub(super) fn lower(
             member_sacrifice(cx, sacrifice, selection, &greatest, var)
         });
     }
-    let count = pilot_amount(cx, &selection.count)?;
+    let count = (!any)
+        .then(|| pilot_amount(cx, &selection.count))
+        .transpose()?;
     let mut source_filter = (*selection.filter).clone();
     let other = referent::other_atom(cx, &selection.filter, &mut source_filter)?;
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
@@ -108,7 +115,8 @@ pub(super) fn lower(
         cx,
         Verb::Sacrifice {
             player,
-            count: Some(count),
+            count,
+            up_to,
             what: SetExpr::battlefield(filter),
         },
         optional.is_some(),
@@ -136,6 +144,7 @@ fn all(
         Verb::Sacrifice {
             player,
             count: None,
+            up_to: false,
             what: SetExpr::battlefield(pred),
         },
         false,
@@ -197,6 +206,7 @@ fn kept_rest(
         Verb::Sacrifice {
             player: player.clone(),
             count: None,
+            up_to: false,
             what,
         },
         false,
@@ -326,6 +336,7 @@ fn member_sacrifice(
         Verb::Sacrifice {
             player,
             count: Some(count),
+            up_to: false,
             what: SetExpr::battlefield(filter),
         },
         sacrifice.optional.is_some(),

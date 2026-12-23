@@ -98,6 +98,7 @@ struct Action<'a> {
     verb: ActionVerb,
     who: &'a ast::PlayerRef,
     quantity: Quantity<'a>,
+    up_to: bool,
     random: bool,
     for_each: Option<&'a ast::ObjectFilter>,
 }
@@ -147,6 +148,9 @@ impl<'a> Action<'a> {
             verb,
             who,
             quantity,
+            up_to: matches!(effect, ast::Effect::Discard(step)
+                if matches!(&*step.what, ast::CostDiscardWhat::ObjectRef(cards)
+                    if matches!(&**cards, ast::ObjectRef::Filter(cards) if cards.up_to == Some(true)))),
             random: matches!(effect, ast::Effect::Discard(step) if step.random == Some(true)),
             for_each: for_each.as_deref(),
         })
@@ -363,6 +367,9 @@ fn related_recipient(head: &[&str], role: &str, of: &ast::ObjectRef) -> bool {
             if *actual == role && object.plural.is_none() =>
         {
             match object.filter.types.as_deref() {
+                None => {
+                    *noun == "source's" && object.filter.cls == Some(ast::ObjectFilterCls::Source)
+                }
                 Some([kind]) => noun.strip_suffix("'s") == Some(kind.as_str()),
                 _ => false,
             }
@@ -496,6 +503,13 @@ fn counter_multiplier<'a>(tail: &'a [&'a str]) -> Option<&'a [&'a str]> {
 }
 
 fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
+    if action.up_to {
+        let exact = Action {
+            up_to: false,
+            ..*action
+        };
+        return Some(2 + proved_quantity(&exact, tail.strip_prefix(&["up", "to"])?)?);
+    }
     let (printed, count) = printed_quantity(action, tail);
     let after = &tail[count..];
     let counter = counter_multiplier(after);
@@ -648,6 +662,7 @@ fn imperative_prefix(words: &[&str]) -> bool {
                 | "exile"
                 | "get"
                 | "look"
+                | "prevent"
                 | "put"
                 | "return"
                 | "reveal"

@@ -566,6 +566,7 @@ pub(in crate::compose) fn encore(
             player: PlayerExpr::you(Context::Triggered),
             what: SetExpr::kept(0),
             count: None,
+            up_to: false,
         },
     );
     Ok(exile_this(

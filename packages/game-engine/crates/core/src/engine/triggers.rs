@@ -114,8 +114,10 @@ impl TriggerInstance<'_> {
         }) {
             return Err("invalid enchanted player evidence".into());
         }
-        let definition = if matches!(self.witness, TriggerEventWitness::Grouped { .. })
-            || self.witness.shared_counter_change().is_some()
+        let definition = if matches!(
+            self.witness,
+            TriggerEventWitness::Grouped { .. } | TriggerEventWitness::AttackDeclared { .. }
+        ) || self.witness.shared_counter_change().is_some()
         {
             Some(txn.effective_trigger(self.key, self.ability)?)
         } else {
@@ -737,6 +739,18 @@ impl EventBinding {
         pattern: Option<&EventPattern>,
         controller: PlayerView,
     ) -> bool {
+        // CR 603.2c: the attackers that matched are some of those declared.
+        // Accepted-input replay re-derives which.
+        if let (TriggerEventWitness::AttackDeclared { attackers, .. }, Some(pattern)) =
+            (witness, pattern)
+        {
+            return match self.role_amount(EventAmountRole::Occurrence) {
+                Some(count) => {
+                    (count.to_usize()).is_some_and(|count| (1..=attackers.len()).contains(&count))
+                }
+                None => !pattern.supplies_amount(EventAmountRole::Occurrence),
+            };
+        }
         let (Some(change), Some(pattern)) = (witness.shared_counter_change(), pattern) else {
             return self.amounts == witness.amount_bindings();
         };
@@ -1953,16 +1967,16 @@ impl TriggerEventWitness {
             | Self::DamagePrevented { amount, .. }
             | Self::LifeGained { amount, .. } => Some(amount.clone()),
             // CR 120.9: sum the positive damage the occurrence grouped.
+            // CR 603.2c: any other group is counted.
             Self::Grouped { members, .. } => {
-                members
-                    .iter()
-                    .try_fold(Quantity::zero(), |mut total, member| {
-                        let Self::DamageDealt { damage, .. } = &member.witness else {
-                            return None;
-                        };
-                        total.add(&damage.amount);
-                        Some(total)
-                    })
+                let mut total = Quantity::zero();
+                for member in members {
+                    match &member.witness {
+                        Self::DamageDealt { damage, .. } => total.add(&damage.amount),
+                        _ => total.add(&1.into()),
+                    }
+                }
+                Some(total)
             }
             _ => None,
         }
@@ -2498,6 +2512,16 @@ fn attack_declaration_holds<'a>(
     players: PlayerView,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
 ) -> bool {
+    attack_count(pattern, witness, players, facts).is_some()
+}
+
+/// How many attackers of a declaration that `pattern` holds for it counts.
+fn attack_count<'a>(
+    pattern: &EventPattern,
+    witness: &'a TriggerEventWitness,
+    players: PlayerView,
+    facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
+) -> Option<usize> {
     let EventPattern::AttackDeclaration {
         player,
         attackers: pred,
@@ -2508,7 +2532,7 @@ fn attack_declaration_holds<'a>(
         per_defender,
     } = pattern
     else {
-        return false;
+        return None;
     };
     let TriggerEventWitness::AttackDeclared {
         player: active,
@@ -2517,15 +2541,15 @@ fn attack_declaration_holds<'a>(
         ..
     } = witness
     else {
-        return false;
+        return None;
     };
     if per_defender != grouped || !player_in(player, Some(*active), players) {
-        return false;
+        return None;
     }
     if let Some(required) = including
         && !attackers.iter().any(|row| facts(&row.attacker, required))
     {
-        return false;
+        return None;
     }
     let matches = attackers
         .iter()
@@ -2534,11 +2558,12 @@ fn attack_declaration_holds<'a>(
                 && facts(&row.attacker, pred)
         })
         .count();
-    match cmp {
+    let holds = match cmp {
         mtg_contracts::kir::Cmp::AtLeast => matches >= *count as usize,
         mtg_contracts::kir::Cmp::Exactly => matches == *count as usize,
         mtg_contracts::kir::Cmp::AtMost => false,
-    }
+    };
+    holds.then_some(matches)
 }
 
 pub(super) fn beginning_step(step: BeginningStep) -> TurnStep {

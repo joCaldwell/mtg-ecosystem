@@ -43,9 +43,16 @@ impl VerbDesc for Destroy {
                 operands @ Evaluated::Sacrifice {
                     player,
                     count,
+                    up_to,
                     what,
                 },
-            )) => walk.audit_evaluated_sacrifice(&operands, player, count, what),
+            )) => {
+                // CR 608.2d: fewer than the count is a choice among several.
+                if up_to && !matches!(what, SetExpr::Matching { .. }) {
+                    return kind("up to a number of named permanents");
+                }
+                walk.audit_evaluated_sacrifice(&operands, player, count, what)
+            }
             Some((
                 _,
                 Evaluated::Destroy {

@@ -587,7 +587,7 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
+        .any(|i| matches!(i.verb(), Some(Verb::Discard { player, amount: Some(amount), up_to: false, random: false, what: None }) if player.is_you() && amount.as_fixed().is_some()))
 }
 
 // One primitive mapping for targeted and set grants, including schema closure.

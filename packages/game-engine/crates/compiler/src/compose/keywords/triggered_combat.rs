@@ -291,6 +291,7 @@ pub(super) fn lower_combat_trigger(
                 Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
                     count: Some(kir::Amount::fixed(i64::from(n))),
+                    up_to: false,
                     what: SetExpr::battlefield(Pred::default()),
                 }),
                 block,

@@ -32,7 +32,7 @@ fn draw_program(instructions: &[Instruction]) -> bool {
         Some((first, draws))
             if first.source_block() == 0
                 && matches!(first.verb(), kernel!(Discard {
-                    player: you!(), amount: Some(fixed!(count)), random: false, what: None
+                    player: you!(), amount: Some(fixed!(count)), up_to: false, random: false, what: None
                 }) if *count == Quantity::from(1)) =>
         {
             match draws {

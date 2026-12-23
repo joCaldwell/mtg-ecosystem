@@ -427,6 +427,7 @@ impl TriggeredAbility {
                     object: kir::Ref::Source,
                 },
                 count: Some(kir::Amount::fixed(1)),
+                up_to: false,
                 what: kir::SetExpr::source(),
             }),
         });
@@ -466,6 +467,7 @@ impl TriggeredAbility {
                 node: Box::new(kir::Node::Do(kir::Verb::Sacrifice {
                     player: you,
                     count: Some(kir::Amount::fixed(1)),
+                    up_to: false,
                     what: kir::SetExpr::source(),
                 })),
             },
@@ -537,6 +539,7 @@ impl TriggeredAbility {
                 kir::Verb::Sacrifice {
                     player: kir::PlayerExpr::you(Context::Triggered),
                     count: Some(kir::Amount::fixed(1)),
+                    up_to: false,
                     what: kir::SetExpr::source(),
                 },
                 block,
@@ -1024,6 +1027,7 @@ impl TriggeredAbility {
             kir::Verb::Sacrifice {
                 player: kir::PlayerExpr::EachPlayer,
                 count: None,
+                up_to: false,
                 what: kir::SetExpr::kept(0),
             },
             block,

@@ -746,9 +746,8 @@ pub(super) fn greatest_discarded(
     })
 }
 
-/// CR 603.2, 608.2c: lower the account's quantity producer. A local
-/// discard or sacrifice yields its actual count in the same sequence
-/// (CR 701.9, 701.21).
+/// CR 603.2, 608.2c: lower the account's quantity producer. A local step
+/// yields what it actually did in the same sequence.
 pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amount, Failure> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
 
@@ -768,7 +767,7 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
     // CR 113.10, 603.2c: a granted ability reads its own occurrence.
     // The innermost quote excludes both the granting trigger and outer quotes.
     let quoted = references::in_quoted();
-    if quoted || producer.step == "/trigger" {
+    if quoted || producer.step.ends_with("/trigger") {
         if quoted {
             let (grant, _) = row.path.rsplit_once("/ability/").ok_or_else(unproved)?;
             if producer.step.strip_suffix("/ability/trigger") != Some(grant) {
@@ -799,13 +798,24 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
     }
 
     let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
-    let verb = cx.program.instructions[from].verb();
-    if !verb.is_some_and(|verb| {
-        ResultFamily::Discard.produces(verb) || ResultFamily::Sacrifice.produces(verb)
-    }) {
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
+    // What each of several players did is no one number.
+    let verb = kir::step_producer_verb(node)
+        .filter(|step| !step.repeats)
+        .ok_or_else(unproved)?
+        .verb;
+    if !kir::producer_signature(verb)
+        .is_some_and(|signature| signature.projections.contains(&kir::StepRole::Amount))
+    {
         return Err(unproved());
     }
-    if matches!(verb, Some(Verb::Discard { player, .. } | Verb::Sacrifice { player, .. }) if player.is_group())
+    if let Verb::Discard { player, .. }
+    | Verb::Sacrifice { player, .. }
+    | Verb::Draw { player, .. }
+    | Verb::Mill { player, .. }
+    | Verb::GainLife { player, .. }
+    | Verb::LoseLife { player, .. } = verb
+        && player.is_group()
     {
         return Err(operand("amount", "quantity_per_member"));
     }
@@ -832,6 +842,13 @@ pub(super) fn member_quantity_sequence(
             discard.who.as_ref(),
             ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
         ) {
+            continue;
+        }
+        // CR 101.4, 608.2f: every player chooses how many before any draws.
+        if matches!(&*discard.what, ast::CostDiscardWhat::ObjectRef(cards)
+            if matches!(&**cards, ast::ObjectRef::Filter(cards)
+                if cards.up_to == Some(true) || matches!(&*cards.count, ast::Amount::Chosen(_))))
+        {
             continue;
         }
         let path = references::step_path(action)?;

@@ -100,6 +100,7 @@ impl Site<'_> {
             return Ok(Some(Node::Do(Verb::Discard {
                 player: payer.clone(),
                 amount: Some(kir::Amount::Fixed { value: count }),
+                up_to: false,
                 random,
                 what: None,
             })));
@@ -126,6 +127,7 @@ impl Site<'_> {
             mtg_contracts::ChosenCostAction::Sacrifice => Some(Node::Do(Verb::Sacrifice {
                 player: payer.clone(),
                 count: Some(count),
+                up_to: false,
                 what: SetExpr::battlefield(cost.filter),
             })),
             mtg_contracts::ChosenCostAction::ReturnToHand => {

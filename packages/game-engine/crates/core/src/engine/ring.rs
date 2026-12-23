@@ -119,6 +119,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 Node::Do(Verb::Discard {
                     player: you.clone(),
                     amount: Some(Amount::fixed(1)),
+                    up_to: false,
                     random: false,
                     what: None,
                 }),
@@ -146,6 +147,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 program: Box::new(program(vec![Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::EachPlayer,
                     count: None,
+                    up_to: false,
                     what: SetExpr::kept(0),
                 })])),
             }],

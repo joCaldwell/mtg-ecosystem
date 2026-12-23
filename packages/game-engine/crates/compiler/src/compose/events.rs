@@ -1424,12 +1424,13 @@ pub(super) fn pattern(
             sacrifices(card, sacrificed, only(trigger, &["who", "what"]))
         }),
         T::Discards(discard) => tiers(None, Err(unbound()), &|| {
-            discard_event(
+            let event = discard_event(
                 false,
                 &discard.who,
                 discard.what.as_deref(),
-                trigger.first_unread_field(&["who", "what"]),
-            )
+                trigger.first_unread_field(&["who", "what", "grouping"]),
+            )?;
+            Ok(event.map(|event| group_if_needed(event, discard.grouping.is_some())))
         }),
         T::Cycle(cycle) => tiers(None, Err(unbound()), &|| {
             discard_event(

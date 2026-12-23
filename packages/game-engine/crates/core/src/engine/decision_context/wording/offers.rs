@@ -1406,6 +1406,7 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         Verb::Discard {
             player,
             amount,
+            up_to: false,
             what: None,
             random,
         } if player == payer => match amount {
@@ -1420,6 +1421,7 @@ fn unless_decline(payer: &PlayerExpr, body: &Node) -> Option<(&'static str, Stri
         Verb::Sacrifice {
             player,
             count: Some(count),
+            up_to: false,
             what: SetExpr::Matching { filter, .. },
         } if player == payer => sacrifice(count.as_fixed()?.to_u32()?, Some(filter), false),
         Verb::LoseLife { player, amount } if player == payer => amount

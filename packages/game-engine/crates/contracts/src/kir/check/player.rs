@@ -12,10 +12,14 @@ impl VerbDesc for Player {
             Verb::Discard {
                 player,
                 amount,
+                up_to,
                 random,
                 what,
             } => {
                 walk.player(player)?;
+                if *up_to && (*random || what.is_some()) {
+                    return kind("up to a number of named or random cards");
+                }
                 if let Some(amount) = amount {
                     walk.amount(amount)?;
                 }
@@ -104,6 +108,7 @@ impl VerbDesc for Player {
                                             player: PlayerExpr::EachPlayer,
                                             what: SetExpr::Past { reached: None, .. },
                                             count: None,
+                                            up_to: false,
                                         }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
@@ -144,6 +149,7 @@ impl VerbDesc for Player {
                     amount,
                     random,
                     what,
+                    ..
                 },
             )) => {
                 walk.audit_evaluated_player(player)?;
@@ -227,6 +233,7 @@ impl VerbDesc for Player {
                 amount,
                 random,
                 what: None,
+                ..
             } => {
                 if *random {
                     out.insert(Capability::RandomPlayerDiscardV1);

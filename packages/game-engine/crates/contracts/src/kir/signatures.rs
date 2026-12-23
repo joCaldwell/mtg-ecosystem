@@ -794,6 +794,7 @@ pub enum Evaluated<'a> {
     Discard {
         player: &'a PlayerExpr,
         amount: Option<&'a Amount>,
+        up_to: bool,
         random: bool,
         what: Option<&'a SetExpr>,
     },
@@ -801,6 +802,7 @@ pub enum Evaluated<'a> {
         player: &'a PlayerExpr,
         /// `None`: every qualifying permanent, without a choice.
         count: Option<&'a Amount>,
+        up_to: bool,
         what: &'a SetExpr,
     },
     Tokens {
@@ -894,6 +896,14 @@ impl<'a> Evaluated<'a> {
             | Self::Tokens { .. }
             | Self::Play { .. } => None,
         }
+    }
+
+    /// CR 107.1c, 608.2d: whether the player may take fewer than the amount.
+    pub fn up_to(&self) -> bool {
+        matches!(
+            self,
+            Self::Discard { up_to: true, .. } | Self::Sacrifice { up_to: true, .. }
+        )
     }
 
     /// CR 701.21a: "sacrifice it" names one exact permanent instead of a
@@ -1184,6 +1194,7 @@ impl Verb {
             Self::Discard {
                 player,
                 amount,
+                up_to,
                 random,
                 what,
             } => Some((
@@ -1191,6 +1202,7 @@ impl Verb {
                 Evaluated::Discard {
                     player,
                     amount: amount.as_ref(),
+                    up_to: *up_to,
                     random: *random,
                     what: what.as_ref(),
                 },
@@ -1224,12 +1236,14 @@ impl Verb {
             Self::Sacrifice {
                 player,
                 count,
+                up_to,
                 what,
             } => Some((
                 &SACRIFICE,
                 Evaluated::Sacrifice {
                     player,
                     count: count.as_ref(),
+                    up_to: *up_to,
                     what,
                 },
             )),
@@ -1264,12 +1278,14 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
         Verb::Discard {
             player,
             amount,
+            up_to: false,
             random: false,
             what: None,
         } => (player, amount),
         Verb::Sacrifice {
             player,
             count,
+            up_to: false,
             what:
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
@@ -1754,6 +1770,8 @@ pub fn optional_feasible(node: &Node) -> bool {
         Node::Do(verb) => verb.evaluated().is_some_and(|(signature, operands)| {
             use EvaluatedVerb as V;
             match (signature.verb, operands) {
+                // CR 608.2d: taking none is already part of that choice.
+                _ if operands.up_to() => false,
                 (V::Search, Evaluated::Search { search, .. }) => {
                     search.from == SelectionZone::Library
                 }
@@ -1764,6 +1782,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                     Evaluated::Sacrifice {
                         player,
                         count: Some(count),
+                        up_to: false,
                         what:
                             SetExpr::One { .. }
                             | SetExpr::Matching {

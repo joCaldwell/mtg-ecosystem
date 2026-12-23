@@ -533,10 +533,14 @@ impl Walker<'_> {
     /// the counters placed).
     pub(super) fn quantity_antecedent(&self, path: &str) -> Proof<String> {
         // This proves the lexical producer. The lowered event pattern must
-        // supply its amount before the body can read it.
-        let event = self.kind == "triggered" && self.trigger.is_some() && !self.grouped;
-        if event && step_of(path).is_some_and(first_instruction) {
-            return Ok("/trigger".to_owned());
+        // supply its amount before the body can read it. CR 603.7: a delayed
+        // trigger's text reads its own event.
+        let (body, triggered) = match self.delayed_body(path) {
+            Some((at, _)) => (at, true),
+            None => ("", self.kind == "triggered" && self.trigger.is_some()),
+        };
+        if triggered && step_of(&path[body.len()..]).is_some_and(first_instruction) {
+            return Ok(format!("{body}/trigger"));
         }
         let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {
             // CR 601.2h, 602.2b: a chosen removal in the activation's
@@ -549,11 +553,13 @@ impl Walker<'_> {
                     let ast::AbilityNode::Cost(ast::Cost::RemoveCounters(remove)) = node else {
                         return None;
                     };
-                    let ast::CostRemoveCountersCount::Amount(count) = remove.count.as_ref() else {
-                        return None;
+                    let open = match remove.count.as_ref() {
+                        ast::CostRemoveCountersCount::Amount(count) => {
+                            matches!(count.as_ref(), ast::Amount::Chosen(_))
+                        }
+                        ast::CostRemoveCountersCount::All => true,
                     };
-                    (rest.is_empty() && matches!(count.as_ref(), ast::Amount::Chosen(_)))
-                        .then_some(at)
+                    (rest.is_empty() && open).then_some(at)
                 });
                 if let Some(cost) = removals.next() {
                     return if removals.next().is_none() {
@@ -602,15 +608,17 @@ impl Walker<'_> {
             return Ok(producer.to_owned());
         }
 
-        // CR 608.2c: the quantity is the number of objects the discard or
-        // sacrifice actually acted on. An optional one is read only under
-        // its own "if you do".
+        // CR 608.2c: the quantity is what the step actually did: the objects
+        // it acted on, the cards drawn, the life lost or the counters
+        // removed. An optional one is read only under its own "if you do".
+        // A printed number could be the one the word repeats, so its step is
+        // refused.
         macro_rules! head {
-            ($e:ident) => {
+            ($e:ident, $who:expr, $stated:expr) => {
                 (
-                    $e.who.as_ref(),
-                    $e.starting_with.is_some()
-                        || $e.for_each.is_some()
+                    $who,
+                    $stated
+                        || $e.starting_with.is_some()
                         || $e.for_each_beyond.is_some()
                         || $e.for_each_vote.is_some(),
                     $e.decided_by.is_some()
@@ -619,24 +627,39 @@ impl Walker<'_> {
                 )
             };
         }
+        use ast::{Effect as E, PlayerRef as P};
+        let stated = |amount: &ast::Amount, each: &Option<Box<ast::ObjectFilter>>| {
+            each.is_none() && matches!(amount, ast::Amount::Fixed(_))
+        };
         let (who, iterated, conditional) = match effect {
-            ast::Effect::Discard(discard) => head!(discard),
-            ast::Effect::Sacrifice(sacrifice) => head!(sacrifice),
+            E::Discard(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
+            E::Sacrifice(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
+            E::Draw(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::Mill(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::Variant99(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::ShuffleIntoLibrary(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
+            E::MoveZone(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
+            E::ReturnToHand(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
+            E::Exile(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
+            E::Destroy(e) => head!(e, None, e.for_each.is_some()),
+            E::RemoveCounters(e) => head!(e, None, e.for_each.is_some()),
             _ => return Err(no("amount:quantity:unsupported-producer")),
         };
-        use ast::PlayerRef as P;
         if iterated {
             return Err(no("amount:quantity:unsupported-producer"));
         }
         self.quantity_member_scope(&prior, path)?;
         if !(matches!(
             who,
-            P::You(_)
-                | P::TargetPlayer(_)
-                | P::TargetOpponent(_)
-                | P::ThatPlayer(_)
-                | P::EachPlayer(_)
-                | P::EachOpponent(_)
+            None | Some(
+                P::You(_)
+                    | P::TargetPlayer(_)
+                    | P::TargetOpponent(_)
+                    | P::ThatPlayer(_)
+                    | P::DefendingPlayer(_)
+                    | P::EachPlayer(_)
+                    | P::EachOpponent(_)
+            )
         )) || conditional
         {
             return Err(no("amount:quantity:unproved"));
@@ -682,7 +705,11 @@ impl Walker<'_> {
         ) {
             return Ok(());
         }
-        let to = step_of(reader).and_then(|step| self.paths.player(&format!("{step}/who")));
+        // The innermost step, inside a mode too.
+        let to = reader.rsplit_once("/steps/").and_then(|(list, rest)| {
+            let at = rest.split('/').next()?;
+            self.paths.player(&format!("{list}/steps/{at}/who"))
+        });
         if matches!(
             (from, to),
             (Some(P::EachPlayer(_)), Some(P::EachPlayer(_)))

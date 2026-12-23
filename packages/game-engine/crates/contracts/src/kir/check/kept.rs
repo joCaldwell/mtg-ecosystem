@@ -602,6 +602,15 @@ impl Walk<'_, '_> {
         let tokens = !in_control && node.distributes_tokens();
         // CR 106.4, 608.2c: mana joins the actions of its sequence.
         let mana = !in_control && matches!(node, Node::Do(Verb::AddMana { .. }));
+        // CR 701.24c: so does a shuffle of cards into a library.
+        let shuffled = !in_control
+            && matches!(
+                node,
+                Node::Do(Verb::Move {
+                    to: Destination::OwnerLibraryShuffled,
+                    ..
+                })
+            );
         let direct = std::mem::replace(&mut self.direct_sequence_member, direct);
         let checked = self.node(
             node,
@@ -612,7 +621,8 @@ impl Walk<'_, '_> {
                 || repeat
                 || tokens
                 || owners
-                || mana),
+                || mana
+                || shuffled),
         );
         self.direct_sequence_member = direct;
         checked?;

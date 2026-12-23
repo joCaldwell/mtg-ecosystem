@@ -313,6 +313,9 @@ pub enum Verb {
         /// Omitting the count discards the entire hand without a choice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         amount: Option<Amount>,
+        /// CR 107.1c, 608.2d: at most `amount`, or without one any number.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         random: bool,
         /// CR 701.9a-b, 609.3: the cards to discard, with no count and no
@@ -329,6 +332,9 @@ pub enum Verb {
         player: PlayerExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<Amount>,
+        /// CR 107.1c, 608.2d: at most `count`, or without one any number.
+        #[serde(default, skip_serializing_if = "is_false")]
+        up_to: bool,
         what: SetExpr,
     },
     /// CR 106.4.

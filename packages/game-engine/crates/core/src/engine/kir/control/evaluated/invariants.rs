@@ -221,7 +221,10 @@ fn validate_sequence(
                 != Some(total))
         || attempts != Quantity::from(result.events.len() as i64)
         || (last.is_none() != (attempts == Quantity::zero() && *at == 0))
-        || result.amount.as_ref() != Some(&Quantity::from(result.objects.len() as i64))
+        || result.amount.as_ref().is_none_or(|amount| {
+            *amount < Quantity::from(result.objects.len() as i64)
+                || *amount > cards_drawn(txn, result)
+        })
     {
         return Err("invalid draw sequence progress".into());
     }
@@ -1095,6 +1098,24 @@ fn validate_captured_result(
     Ok(())
 }
 
+/// CR 121.6b: the cards drawn since the first attempt of a draw sequence
+/// that is still going on: its own, those a replaced draw drew instead, and
+/// any another replacement effect's own instruction drew.
+fn cards_drawn(txn: &RulesTxn, result: &StepResult) -> Quantity {
+    use history_query::{HistoryFact, HistoryId};
+
+    let Some(first) = result.events.first() else {
+        return Quantity::zero();
+    };
+    let drawn = (txn.state.rules.history.records.iter().rev())
+        .filter(|row| {
+            matches!(row.fact, HistoryFact::Drew {})
+                && matches!(&row.id, HistoryId::Actual(id) if id.occurrence.batch >= first.batch)
+        })
+        .count();
+    Quantity::from(drawn as i64)
+}
+
 /// CR 121.2, 701.9a, 701.21a: the player projection is derived from
 /// settled actions. A failed draw has no Drew row. A sacrifice's public
 /// departure retains its prior object and controller, even on a redirect.
@@ -1163,7 +1184,11 @@ fn validate_reported_players(
         }
     }
     if objects.next().is_some()
-        || result.amount != Some(Quantity::from(result.objects.len() as i64))
+        // CR 121.6c: a replaced draw's own cards are counted, not named.
+        || result.amount.as_ref().is_none_or(|amount| {
+            let named = Quantity::from(result.objects.len() as i64);
+            *amount < named || (verb != EvaluatedVerb::Draw && *amount != named)
+        })
         || result.players != actual
     {
         return Err(invalid());
