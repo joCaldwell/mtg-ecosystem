@@ -46,5 +46,6 @@
  {"variant": "Ref::PickPlayer", "item": "CAP-337"},
  {"variant": "Verb::AddTurns", "item": "AMB-3"},
  {"variant": "Verb::Skip", "item": "AMB-3"},
- {"variant": "Verb::EndTurn", "item": "AMB-3"}
+ {"variant": "Verb::EndTurn", "item": "AMB-3"},
+ {"variant": "StaticRule::CantTurnOver", "item": "AMB-8"}
 ]

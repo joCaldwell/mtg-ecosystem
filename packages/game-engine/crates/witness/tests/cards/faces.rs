@@ -206,7 +206,7 @@ fn a_rule_holds_one_of_two_turned_permanents() {
 #[test]
 fn a_human_that_turns_into_a_planeswalker_dies() {
     let card = crate::pair_faces(
-        FaceLayout::Transforming,
+        FaceLayout::ModalDoubleFaced,
         mtg_witness::lower(WAXING),
         mtg_witness::lower(JACE),
     );
@@ -214,6 +214,7 @@ fn a_human_that_turns_into_a_planeswalker_dies() {
         .battlefield(0, "Cult of the Waxing Moon")
         .hand(0, "Moonmist")
         .battlefield_n(0, "Forest", 2)
+        .libraries("Forest", 2)
         .start();
     exec(&mut g, "cast 1; pay 2,3; settle_stack");
     check(&g, "zone 0=G0");
