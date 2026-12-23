@@ -7,7 +7,7 @@ interface Setup {
   bots: BotSeat[];
   setBots(choices: BotSeat[]): void;
   title: string;
-  setTitle(title: string): void;
+  setTitle: React.Dispatch<React.SetStateAction<string>>;
   strength: Strength;
   setStrength(strength: Strength): void;
   resetLineup(): void;

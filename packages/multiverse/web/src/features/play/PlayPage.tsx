@@ -120,7 +120,7 @@ export function PlayPage({ deckId: requested, server }: { deckId?: number; serve
       {decks.error && !decks.data ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0
         ? <EmptyState icon="decks" title={deckId ? "Deck unavailable" : "You have no decks to play yet"} action={<ButtonLink variant="primary" href={href({ page: "decks" })}>Start a deck</ButtonLink>} />
         : <>
-          <Lobby deckId={deckId} decks={decks.data} playable={playable} host={games.loading ? null : runOn}
+          <Lobby deckId={deckId} decks={decks.data} playable={listedDecks.loading ? undefined : playable} host={games.loading ? null : runOn}
             gameOpen={!!open} onConflict={games.reload}
             onLaunching={on => {
               if (on) void preloadLiveGameModule();

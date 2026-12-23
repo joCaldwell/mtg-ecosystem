@@ -114,7 +114,7 @@ async function launchGameWithPause(seats: SeatChoice[], requestId: string, serve
   }
 }
 
-function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, title?: string): boolean {
+function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
   markStartingCancelled?.();
   const id = ++startingSeq;
@@ -126,10 +126,14 @@ function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, ti
   // If the user leaves the starting shell before launch completes, refresh
   // Saved games once the server settles so any created open game surfaces.
   void promise.then(
-    result => { if (cancelled && gen === sessionGen && result.game) bumpSavedGames(); },
+    result => {
+      if (gen !== sessionGen || !result.game) return;
+      onCreated?.();
+      if (cancelled) bumpSavedGames();
+    },
     () => {},
   );
-  setStartingLaunch({ id, seats, server, title, requestId, promise });
+  setStartingLaunch({ id, seats, server, title, onCreated, requestId, promise });
   return true;
 }
 

@@ -18,8 +18,8 @@ const CHECK_FAILED = "Couldn't check these decks. Check your connection and try 
  * meanwhile. The page shows `OpenGame` instead of this while a game is open; a
  * launch that still meets one (opened elsewhere), or that leaves its game
  * paused, calls `onConflict` so the page shows it. */
-export function GameLaunch({ seats, server, title, options, host, onLaunching, onConflict }: {
-  title?: string; options?: ReactNode; seats: SeatChoice[]; server?: string; host: GameBrowserHost;
+export function GameLaunch({ seats, server, title, onCreated, options, host, onLaunching, onConflict }: {
+  title?: string; onCreated?(): void; options?: ReactNode; seats: SeatChoice[]; server?: string; host: GameBrowserHost;
   onLaunching?(launching: boolean): void; onConflict?(): void;
 }) {
   const { api } = host;
@@ -72,13 +72,14 @@ export function GameLaunch({ seats, server, title, options, host, onLaunching, o
   async function start() {
     if (launchInFlight.current) return;
     requestId.current ??= crypto.randomUUID();
-    if (host.beginLaunch?.(seats, requestId.current, server, title)) return;
+    if (host.beginLaunch?.(seats, requestId.current, server, title, onCreated)) return;
     launchInFlight.current = true;
     setLaunchBusy(true);
     try {
       launchingRef.current = true;
       setLaunching(true);
       const result: { admission: GameAdmission; game?: GameRecord; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server, title);
+      if (result.game) onCreated?.();
       if (!mounted.current) return;
       setCheckError(null);
       setAdmission(result.admission);

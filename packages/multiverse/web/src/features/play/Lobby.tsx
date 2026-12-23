@@ -108,7 +108,7 @@ function DeckPicker({ index, decks, current, precons, excluded, onClose, onPick,
 }
 
 export function Lobby({ deckId, decks, playable, host, gameOpen, onDeck, onImport, onLaunching, onConflict }: {
-  deckId?: number; decks: DeckSummary[]; playable: Set<number> | null; host: { server?: string } | null; gameOpen: boolean;
+  deckId?: number; decks: DeckSummary[]; playable: Set<number> | null | undefined; host: { server?: string } | null; gameOpen: boolean;
   onDeck(id: number): void; onImport(): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
   const precons = useQuery(api.listPrecons, [], { resources: [] });
@@ -129,7 +129,9 @@ export function Lobby({ deckId, decks, playable, host, gameOpen, onDeck, onImpor
     }
     return result;
   }, [brackets.data, library, playable]);
-  const loading = precons.loading || brackets.loading;
+  // An explicit deck URL can arrive before the playable list. Wait to deal once,
+  // then keep the user's seats, even if they unlock a manually chosen opponent.
+  const loading = playable === undefined || precons.loading || brackets.loading;
   useEffect(() => {
     if (!player || frozen || loading) return;
     const next = dealBots(player, bots, library, ratings, strength, false);
@@ -188,7 +190,8 @@ export function Lobby({ deckId, decks, playable, host, gameOpen, onDeck, onImpor
         <span role="status">{gameOpen ? "End the current game to start another." : loading ? "Preparing opponents…" :
           !player ? deckId ? "Deck unavailable" : "Choose your deck." : !ready ? "Choose a deck for each open seat." : ""}</span>
         {options}
-      </> : <GameLaunch seats={lineup.map(choice)} title={title.trim() || undefined} options={options} server={host.server} onConflict={onConflict}
+      </> : <GameLaunch seats={lineup.map(choice)} title={title.trim() || undefined} options={options}
+        onCreated={() => setTitle(current => current === title ? "" : current)} server={host.server} onConflict={onConflict}
         onLaunching={on => { setFrozen(on ? { player, lineup } : null); onLaunching(on); }} />}
     </div>
     {editing !== null && <DeckPicker index={editing} decks={decks} precons={precons}

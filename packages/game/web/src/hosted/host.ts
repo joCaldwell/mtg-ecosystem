@@ -17,6 +17,7 @@ export interface StartingLaunch {
   readonly seats: SeatChoice[];
   readonly server?: string | undefined;
   readonly title?: string | undefined;
+  readonly onCreated?: (() => void) | undefined;
   readonly requestId: string;
   readonly promise: Promise<GameLaunchResult>;
 }
@@ -60,7 +61,7 @@ export interface GameBrowserHost {
   gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
-  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string, title?: string): boolean;
+  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
   navigateGame(id: string, opening?: GameOpening, game?: GameRecord, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
