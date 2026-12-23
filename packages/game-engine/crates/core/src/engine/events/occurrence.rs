@@ -365,12 +365,13 @@ fn apply_occurrence_leaf(
             spec,
             tapped,
             attacking,
+            counters,
         } => _txn.apply_token_creation(
             *controller,
             *source,
             *count,
             spec,
-            (*tapped, *attacking),
+            (*tapped, *attacking, counters),
             entry_state,
         )?,
         event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {

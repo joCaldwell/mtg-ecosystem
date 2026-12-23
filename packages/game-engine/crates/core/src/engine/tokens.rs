@@ -530,7 +530,12 @@ impl RulesTxn {
         card: CardId,
         controller: PlayerId,
         identity: TokenIdentity,
-        entry: (CardFace, bool, Option<EntryAttack>),
+        entry: (
+            CardFace,
+            bool,
+            Option<EntryAttack>,
+            &[(mtg_contracts::kir::CounterKind, Quantity)],
+        ),
         paying: &mut Quantity,
     ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
         enter_token(self, arg0, card, controller, identity, entry, paying)
@@ -564,7 +569,7 @@ impl RulesTxn {
         source: ObjectId,
         count: u32,
         spec: &TokenCreationSpec,
-        entry: (bool, Option<EntryAttack>),
+        entry: (bool, Option<EntryAttack>, &[CounterAmount]),
         common: Option<&Self>,
     ) -> Result<EventFacts, String> {
         apply_token_creation(self, controller, source, count, spec, entry, common)
@@ -801,7 +806,12 @@ fn enter_token(
     card: CardId,
     controller: PlayerId,
     identity: TokenIdentity,
-    (face, tapped, attacking): (CardFace, bool, Option<EntryAttack>),
+    (face, tapped, attacking, counters): (
+        CardFace,
+        bool,
+        Option<EntryAttack>,
+        &[(mtg_contracts::kir::CounterKind, Quantity)],
+    ),
     paying: &mut Quantity,
 ) -> Result<Option<(ObjectId, Option<AttackDefender>)>, String> {
     // CR 707.8a: a copy of a double-faced permanent with its back face up
@@ -813,6 +823,7 @@ fn enter_token(
     };
     let mut modifiers = battlefield_entry::EntryModifiers {
         tapped,
+        counters,
         ..Default::default()
     };
     let draft = prior.new_zone_object(
@@ -1171,7 +1182,7 @@ fn apply_token_creation(
     source: ObjectId,
     count: u32,
     spec: &TokenCreationSpec,
-    (tapped, attacking): (bool, Option<EntryAttack>),
+    (tapped, attacking, counters): (bool, Option<EntryAttack>, &[CounterAmount]),
     common: Option<&RulesTxn>,
 ) -> Result<EventFacts, String> {
     if !txn.is_live(controller) || count == 0 {
@@ -1218,6 +1229,9 @@ fn apply_token_creation(
         }
         None => (None, CardFace::Front, None, None, None),
     };
+    let counters: Vec<_> = (counters.iter())
+        .map(|given| (given.counter.clone(), given.amount.clone()))
+        .collect();
     let mut objects = Vec::new();
     let mut attackers = Vec::new();
     let mut paying = Quantity::zero();
@@ -1249,7 +1263,7 @@ fn apply_token_creation(
                 replaced_by: None,
                 definition: Some(definition),
             },
-            (face, tapped, attacking),
+            (face, tapped, attacking, &counters),
             &mut paying,
         )? {
             objects.push(object);

@@ -274,6 +274,9 @@ pub enum Verb {
         /// CR 508.4: the tokens enter attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<AttackEntry>,
+        /// CR 122.6, 614.1c: each token enters with these counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 701.17.
     Mill {

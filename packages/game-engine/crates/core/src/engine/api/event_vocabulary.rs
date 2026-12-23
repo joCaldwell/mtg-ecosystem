@@ -123,6 +123,9 @@ pub enum ProposedEvent {
         /// CR 508.4: the tokens enter attacking.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attacking: Option<EntryAttack>,
+        /// CR 122.6, 614.1c: each token enters with these counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<CounterAmount>,
     },
     RemovePlayerCounters {
         player: PlayerId,

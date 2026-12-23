@@ -9,6 +9,9 @@ const CATHAR: &str = record!("bf28a2ed-cad7-48a7-9dec-06e43af73e9c");
 const AWAKE: &str = record!("99d42ae8-8cee-449b-812b-98a81a593077");
 const JILL: &str = record!("c6655e05-9e31-4a74-a97d-1eeb473fe900");
 const CLONE: &str = record!("42226b87-0746-4ebf-9fd0-108d508462af");
+const BEAST: &str = record!("7fbb9547-a805-4768-8574-e283e64600a4");
+const EXCISE: &str = record!("d3264482-2a5a-45e8-987f-593b8aceac12");
+const SKETCH: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
 /// CR 506.4, 712.3, 712.15: a modal card's attacker that turns into an
@@ -126,4 +129,49 @@ fn a_delayed_return_turns_its_card_unless_the_owner_left() {
         &g,
         "zone 0=B; ctrl 0=0; subtypes 0=Zombie,Soldier; zone 1=gone",
     );
+}
+
+/// CR 111.10i, 701.27f, 707.8a: two activations turn an Incubator once, and a
+/// copy of the turned token is a turned Incubator without the counters.
+#[test]
+fn an_incubator_turns_once_and_its_copy_is_turned_too() {
+    let mut g = setup(
+        &[BEAST, SKETCH],
+        "any; empty; 0H Converter Beast; 0H Relm's Sketching; 0B Forest*6; 0B Island*8",
+    );
+    exec(&mut g, "cast 0; pay 2,3,4,5; settle_stack");
+    check(
+        &g,
+        "tok 0:Incubator Token=1; kind T0=Artifact; ctr T0:+1=5; transforms T0=0",
+    );
+    exec(
+        &mut g,
+        "act T0; pay 6,7; act T0; pay 8,9; settle_stack; recover",
+    );
+    check(
+        &g,
+        "transforms T0=1; has_type T0=Creature; pt T0=5/5; subtypes T0=Phyrexian",
+    );
+    exec(&mut g, "cast 1; t T0; pay 10,11,12,13; settle_stack");
+    check(&g, "zone T1=gone; pt T0=5/5");
+}
+
+/// CR 701.53a, 800.4b: "its controller incubates X" makes that player's
+/// token with X counters, or none once they have left.
+#[test]
+fn the_exiled_permanents_controller_incubates() {
+    for (concede, tokens) in [("", 1), ("concede 1; ", 0)] {
+        let mut g = setup(
+            &[EXCISE],
+            "any; 0H Excise the Imperfect; 1>1B Grizzly Bears; 0B Plains*4",
+        );
+        exec(
+            &mut g,
+            &format!("cast 0; t 1; pay 2,3,4,5; {concede}settle_stack"),
+        );
+        check(&g, &format!("tok 1:Incubator Token={tokens}; tok 0=0"));
+        if tokens == 1 {
+            check(&g, "ctr T0:+1=2; zone 1=E");
+        }
+    }
 }

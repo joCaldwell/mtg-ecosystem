@@ -52,6 +52,7 @@ pub(super) fn lower_death_trigger(
                     }],
                     tapped: false,
                     attacking: None,
+                    counters: vec![],
                 }),
                 block,
             ));

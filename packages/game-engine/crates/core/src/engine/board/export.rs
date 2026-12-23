@@ -681,6 +681,11 @@ impl Export<'_> {
                 };
                 // A copying card's text says what its exceptions changed.
                 let mut values = *values;
+                // CR 712.2: a double-faced token is told by its front face,
+                // beside which face is up.
+                if values.definition.transforms() {
+                    values.face = CardFace::Front;
+                }
                 if own.is_some() {
                     values.changes = &[];
                 }

@@ -105,6 +105,40 @@ pub(super) fn lower(
     if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("keyword-action", &format!("{action}:actor")));
     }
+    repeated(cx, action, times, once)
+}
+
+/// CR 701.53a: "create an Incubator token that enters the battlefield with N
+/// +1/+1 counters on it", N read as each is created.
+pub(super) fn incubate(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectIncubate,
+) -> Result<Instruction, Failure> {
+    let controller = pilot_player(cx, &e.who)?;
+    let amount = pilot_amount(cx, &e.amount)?;
+    repeated(cx, "incubate", e.times.as_deref(), |_| {
+        kir::Node::Do(Verb::CreateTokens {
+            controller: controller.clone(),
+            parts: vec![kir::TokenPart {
+                count: Amount::fixed(1),
+                token: kir::TokenSpec::Recipe(PredefinedToken::Incubator.recipe().clone()),
+            }],
+            tapped: false,
+            attacking: None,
+            counters: vec![kir::EntryCounter {
+                counter: kir::CounterKind::PlusOnePlusOne,
+                amount: amount.clone(),
+            }],
+        })
+    })
+}
+
+fn repeated(
+    cx: &mut StepCx<'_>,
+    action: &str,
+    times: Option<&ast::Amount>,
+    once: impl Fn(&mut StepCx<'_>) -> kir::Node,
+) -> Result<Instruction, Failure> {
     // CR 608.2c: a printed fixed count ("investigate twice", "proliferate
     // twice") performs the action that many times in the printed order, each
     // its own whole performance: a sequence of that many separate lowerings,
@@ -233,6 +267,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
             }],
             tapped: false,
             attacking: None,
+            counters: vec![],
         }),
         // CR 701.36a-b, 608.2d: choose a creature token you control, then
         // create a token that's a copy of it; with none, nothing happens.
@@ -265,6 +300,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     }],
                     tapped: false,
                     attacking: None,
+                    counters: vec![],
                 })),
             }
         }

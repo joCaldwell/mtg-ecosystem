@@ -65,6 +65,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::RemoveFromCombat(_)
         | E::Destroy(_)
         | E::CreateToken(_)
+        | E::Incubate(_)
         | E::Goad(_)
         | E::Explore(_)
         | E::Connive(_)
@@ -151,7 +152,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Behold(_)
         | E::CollectEvidence(_)
         | E::Venture(_)
-        | E::Incubate(_)
         | E::Earthbend(_)
         | E::Airbend(_)
         | E::UnlockDoor(_)
@@ -600,6 +600,10 @@ fn dispatch_combat_and_counters(
                 &e.token,
                 e.for_each.as_deref(),
             )
+        }
+        E::Incubate(e) => {
+            reads_only(s, &["who", "amount", "times"])?;
+            keyword_actions::incubate(cx, e)
         }
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             reads_only(s, &["what"])?;

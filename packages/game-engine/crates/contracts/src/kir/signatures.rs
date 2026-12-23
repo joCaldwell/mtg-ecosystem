@@ -809,6 +809,7 @@ pub enum Evaluated<'a> {
         parts: &'a [TokenPart],
         tapped: bool,
         attacking: Option<&'a AttackEntry>,
+        counters: &'a [EntryCounter],
     },
     Move {
         what: &'a SetExpr,
@@ -989,12 +990,15 @@ impl<'a> Evaluated<'a> {
                 slots
             }
             Self::Tokens {
-                controller, parts, ..
+                controller,
+                parts,
+                counters,
+                ..
             } => std::iter::once((slot(0), OperandClass::player(controller)))
                 .chain(
-                    parts
-                        .iter()
-                        .map(|part| (slot(1), OperandClass::amount(&part.count))),
+                    (parts.iter().map(|part| &part.count))
+                        .chain(counters.iter().map(|entry| &entry.amount))
+                        .map(|amount| (slot(1), OperandClass::amount(amount))),
                 )
                 .collect(),
             Self::Move { what, to } => {
@@ -1257,6 +1261,7 @@ impl Verb {
                 parts,
                 tapped,
                 attacking,
+                counters,
             } => Some((
                 &TOKENS,
                 Evaluated::Tokens {
@@ -1264,6 +1269,7 @@ impl Verb {
                     parts,
                     tapped: *tapped,
                     attacking: attacking.as_ref(),
+                    counters,
                 },
             )),
             _ => None,
@@ -1426,8 +1432,10 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
             parts,
             tapped: false,
             attacking: None,
+            counters,
         }) => {
             controller.is_you()
+                && counters.is_empty()
                 && matches!(parts.as_slice(), [TokenPart { count, token: TokenSpec::Copy { original, .. } }]
                     if count.as_fixed().is_some() && member(original))
         }
