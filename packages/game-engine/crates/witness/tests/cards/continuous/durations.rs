@@ -7,6 +7,7 @@ const MASTER_THIEF: &str = mtg_witness::record!("a32b8502-7427-48a5-a880-14516ff
 const THRULL_CHAMPION: &str = mtg_witness::record!("728f0a3f-722d-4936-ade8-31883499f56d");
 const ACT_OF_AGGRESSION: &str = mtg_witness::record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 const ROOTWATER_MATRIARCH: &str = mtg_witness::record!("1d260526-db57-486d-b0bc-d523139a0148");
+const MATHAS: &str = mtg_witness::record!(witness_only "1e8d9d0c-185b-4149-9ec9-74a2f2fe8764");
 const PACIFISM: &str = mtg_witness::record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 
 fn as_long_as(g: &Game) -> Vec<&ResolvedEffect> {
@@ -95,6 +96,17 @@ fn master_thief_and_rootwater_as_long_as_durations() {
     exec(
         &mut g,
         "play 6 t=1 pay=15,16 check; chk attach 6=1; chk ctrl 1=1",
+    );
+}
+
+/// CR 603.10a, 611.2b: the bounty ends as its creature dies, and still pays.
+#[test]
+fn a_trigger_lent_for_as_long_as_looks_back_from_the_death_that_ends_it() {
+    mtg_witness::run(
+        &[MATHAS],
+        "any; 0B Mathas, Fiend Seeker; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Forest*8",
+        "to_choice; t 1; settle; chk ctr 1:bounty=1; cast 2; t 1; pay 3..=5; settle; recover",
+        "zone 1=G1; life 0=42; life 1=40; life 2=42; life 3=42; hand 0=1; hand 1=0; hand 2=1; hand 3=1",
     );
 }
 
