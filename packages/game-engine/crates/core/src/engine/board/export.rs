@@ -170,7 +170,7 @@ impl Export<'_> {
             activation_uses,
             trigger_uses,
             action_uses,
-            play_permission_uses,
+            cast_uses,
             emblems,
             effects,
             pending_effects,
@@ -280,10 +280,7 @@ impl Export<'_> {
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
-        used.extend(play_permission_uses.iter().flatten().filter_map(|used| {
-            // The others count uses of a permission dropped by its own kind.
-            used.static_source()
-        }));
+        used.extend((cast_uses.iter().flatten()).map(|used| used.limited.source));
         for id in used {
             if let Some(at) = self.row(id) {
                 let source = self.oracle_id(id.card)?;
@@ -448,6 +445,8 @@ impl Export<'_> {
             loyalty_used_turn: _,
             // `RememberedPayment` stands for it.
             completion_costs: _,
+            // `attached_to` tells it (CR 702.103f).
+            bestowed: _,
             // By `component_face_down` and `components`.
             face_down: _,
             merged: _,
@@ -561,7 +560,9 @@ impl Export<'_> {
         let no_doors = withheld(!unlocked.is_empty(), allowed.unlocked);
         let not_prepared = withheld(prepared, allowed.prepared);
         let not_monstrous = withheld(*monstrous, allowed.monstrous);
-        if no_level || no_doors || not_prepared || not_monstrous {
+        // CR 702.103b: a bestowed Aura can be a copy of what never attaches.
+        let not_attached = withheld(attached_to.is_some(), shown[0].face.attaches());
+        if no_level || no_doors || not_prepared || not_monstrous || not_attached {
             inexact = inexact.or(Some(None));
         }
         if let Some(source) = inexact {
@@ -583,7 +584,7 @@ impl Export<'_> {
             self.drop_fact(at, None, DropKind::TemporaryEffect);
         }
         let attached_to = match attached_to {
-            Some(_) if txn.lost_host(object) => None,
+            Some(_) if not_attached || txn.lost_host(object) => None,
             None => None,
             Some(AttachmentHost::Player { player }) => Some(BoardHost::Player(*player)),
             Some(AttachmentHost::Object(host)) => match self.row(*host) {
@@ -885,6 +886,7 @@ impl Export<'_> {
         for object in state.objects.values_mut() {
             if txn.lost_host(object) {
                 object.attached_to = None;
+                object.bestowed = false;
             }
         }
         load::load_held(&mut loaded, &held)?;
@@ -1032,6 +1034,22 @@ fn exile_status(txn: &RulesTxn, object: &Object, owner: PlayerId) -> Option<Boar
             after_turn,
             action: _,
         }) if *player == owner => BoardExile::Foretold {
+            this_turn: *after_turn == Some(turn),
+        },
+        Some(ExilePermission {
+            player,
+            designation: ExileDesignation::Plotted,
+            after_turn,
+            action: _,
+        }) if *player == owner => BoardExile::Plotted {
+            this_turn: *after_turn == Some(turn),
+        },
+        Some(ExilePermission {
+            player,
+            designation: ExileDesignation::Warped,
+            after_turn,
+            action: _,
+        }) if *player == owner => BoardExile::Warped {
             this_turn: *after_turn == Some(turn),
         },
         _ if object.exiled_face_down.is_some() => BoardExile::FaceDown,

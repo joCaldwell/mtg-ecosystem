@@ -62,7 +62,7 @@ fn stack_mana_value(txn: &RulesTxn, entry: &StackInstance) -> Result<Quantity, S
     Ok(txn
         .stack_definition(entry)?
         .characteristics
-        .stack_mana_value(entry.x.as_ref()))
+        .stack_mana_value(entry.declaration.x.as_ref()))
 }
 fn spell_x_on_stack(txn: &RulesTxn, object: ObjectId) -> Option<&Quantity> {
     let rules = &txn.state.rules;
@@ -71,7 +71,7 @@ fn spell_x_on_stack(txn: &RulesTxn, object: ObjectId) -> Option<&Quantity> {
         .iter()
         .chain(rules.detached.values())
         .find(|entry| entry.kind.is_spell() && entry.source == Some(object))
-        .and_then(|entry| entry.x.as_ref())
+        .and_then(|entry| entry.declaration.x.as_ref())
 }
 fn x_target_selection_minimum(txn: &RulesTxn) -> Result<Quantity, String> {
     let program = txn.program()?;
@@ -118,10 +118,10 @@ fn bind_x(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
         return Err("X response invariant".into());
     };
     let top = txn.rules_mut().stack.last_mut().ok_or("missing X spell")?;
-    if top.x.is_some() {
+    if top.declaration.x.is_some() {
         return Err("X already announced".into());
     }
-    top.x = Some(value.clone());
+    top.declaration.x = Some(value.clone());
 
     let stack_id = top.id;
     txn.record_event(Event::XAnnounced {

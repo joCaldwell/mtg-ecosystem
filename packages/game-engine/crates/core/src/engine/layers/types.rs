@@ -57,6 +57,12 @@ fn family_contains(family: SubtypeFamily, subtype: &str) -> bool {
     }
 }
 
+/// CR 702.103b: it becomes an Aura enchantment and loses its other card types.
+pub(in crate::engine) fn become_aura(facts: &mut Characteristics, printed: &Characteristics) {
+    set_card_types(facts, &[CardKind::Enchantment], printed);
+    facts.subtypes.push("Aura".into());
+}
+
 /// CR 205.1a: canonical primary type, then the others in order.
 pub(in crate::engine) fn set_card_types(
     facts: &mut Characteristics,
@@ -269,7 +275,7 @@ fn apply_layer4(
     txn: &RulesTxn,
     defining: &[Eff<'_>],
     mut effects: Vec<Eff<'_>>,
-    state: &mut Layer4,
+    state: &mut Layer4<'_>,
 ) -> Result<(), String> {
     for effect in defining {
         let to = txn.layer4_application(effect, state)?;
@@ -302,6 +308,10 @@ pub(in crate::engine) enum EffKind<'a> {
         affects: &'a Scope,
         condition: Option<&'a Cond>,
     },
+    /// CR 702.103b: it is bestowed.
+    Bestowed {
+        object: ObjectId,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -314,11 +324,13 @@ pub(in crate::engine) struct Entry {
 /// Layer-4 state while effects apply; an absent object has its copiable
 /// values.
 #[derive(Clone)]
-pub(in crate::engine) struct Layer4 {
+pub(in crate::engine) struct Layer4<'p> {
     entries: BTreeMap<ObjectId, Entry>,
     /// The one object off the battlefield whose layer 4 is read (a live
     /// object, or a proposed spell); `None` for the battlefield.
     off: Option<Object>,
+    /// The proposed spell's printed values: `off` has no present object.
+    proposed: Option<&'p Characteristics>,
 }
 
 /// The layer-4 result of every battlefield object a layer-4 effect reached.
@@ -388,7 +400,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn layer4_facts<'s>(
         &'s self,
-        state: &'s Layer4,
+        state: &'s Layer4<'_>,
         target: ObjectId,
     ) -> Result<Cow<'s, Characteristics>, String> {
         layer4_facts(self, state, target)
@@ -406,7 +418,7 @@ impl RulesTxn {
     pub(in crate::engine) fn layer4_application(
         &self,
         effect: &Eff<'_>,
-        state: &Layer4,
+        state: &Layer4<'_>,
     ) -> Result<Application, String> {
         layer4_application(self, effect, state)
     }
@@ -416,7 +428,7 @@ impl RulesTxn {
         &self,
         effect: &Eff<'_>,
         members: &[ObjectId],
-        state: &mut Layer4,
+        state: &mut Layer4<'_>,
     ) -> Result<(), String> {
         apply_layer4_effect(self, effect, members, state)
     }
@@ -428,7 +440,7 @@ fn type_layer(txn: &RulesTxn, object: ObjectId) -> Result<TypeLayer<'_>, String>
     let global = txn.global_types()?;
     let entry = if live.present_on_battlefield() {
         global.entries.get(&object).map(Cow::Borrowed)
-    } else if global.zoned && live.id == object {
+    } else if live.id == object && (global.zoned || attachments::bestowed(txn, live)) {
         off_battlefield_types(txn, live, None)?.map(Cow::Owned)
     } else {
         None
@@ -473,6 +485,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         && txn.state.rules.emblems.is_empty()
         && !summary.unresolved
         && !summary.layer_type
+        && !summary.bestowed
         && !summary.zoned_continuous
     {
         return Ok(GlobalTypes {
@@ -526,6 +539,21 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
             });
         }
     }
+    if summary.bestowed {
+        for card in txn.static_source_index() {
+            let Some(aura) = (txn.state.rules.objects.get(card))
+                .filter(|o| o.bestowed && o.present_on_battlefield())
+            else {
+                continue;
+            };
+            let since = aura.battlefield_entry_timestamp.unwrap_or(0);
+            effects.push(Eff {
+                order: (since, 0, 0, effects.len()),
+                changes: vec![],
+                kind: EffKind::Bestowed { object: aura.id },
+            });
+        }
+    }
     let mut zoned = false;
     let mut defining = vec![];
     for (source, key, effect) in txn.indexed_battlefield_statics(None) {
@@ -551,6 +579,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
     let mut state = Layer4 {
         entries: BTreeMap::new(),
         off: None,
+        proposed: None,
     };
     apply_layer4(txn, &defining, effects, &mut state)?;
     Ok(GlobalTypes {
@@ -567,7 +596,7 @@ fn proposal_types<'a>(
     object: &Object,
     printed: &'a Characteristics,
 ) -> Result<Cow<'a, Characteristics>, String> {
-    if !txn.global_types()?.zoned {
+    if !txn.global_types()?.zoned && !object.bestowed {
         return Ok(Cow::Borrowed(printed));
     }
     let spell = Object {
@@ -602,6 +631,14 @@ fn off_battlefield_types(
             effects.push(static_effect(source, key, lasting, effects.len()));
         }
     }
+    // It became an Aura as it became a spell, after every permanent.
+    if attachments::bestowed(txn, target) {
+        effects.push(Eff {
+            order: (u64::MAX, 0, 0, effects.len()),
+            changes: vec![],
+            kind: EffKind::Bestowed { object: target.id },
+        });
+    }
     if effects.is_empty() {
         return Ok(None);
     }
@@ -620,13 +657,26 @@ fn off_battlefield_types(
             .into_iter()
             .collect(),
         off: Some(target.clone()),
+        proposed: seed,
     };
     apply_layer4(txn, &[], effects, &mut state)?;
     Ok(state.entries.remove(&target.id))
 }
+/// The values `object` has before layer 4: a proposed spell's are its own.
+fn layer4_printed<'s>(
+    txn: &'s RulesTxn,
+    state: &Layer4<'s>,
+    object: ObjectId,
+) -> Result<Cow<'s, Characteristics>, String> {
+    match state.proposed {
+        Some(printed) => Ok(Cow::Borrowed(printed)),
+        // CR 707.9b: the copiable values, copy exceptions applied.
+        None => (txn.copiable_values(CopiableView::Live(object))?).characteristics(),
+    }
+}
 fn layer4_facts<'s>(
     txn: &'s RulesTxn,
-    state: &'s Layer4,
+    state: &'s Layer4<'_>,
     target: ObjectId,
 ) -> Result<Cow<'s, Characteristics>, String> {
     Ok(match state.entries.get(&target) {
@@ -640,12 +690,13 @@ fn layer4_facts<'s>(
 fn layer4_application(
     txn: &RulesTxn,
     effect: &Eff<'_>,
-    state: &Layer4,
+    state: &Layer4<'_>,
 ) -> Result<Application, String> {
     let facts = |target: ObjectId| txn.layer4_facts(state, target);
     let recipients = match &effect.kind {
         // CR 611.2c: fixed as the effect began.
         EffKind::Resolved { targets } => targets.clone(),
+        EffKind::Bestowed { object } => vec![*object],
         // CR 114.4, 613.8: the checked scope is re-read with the other
         // layer-4 effects, with the emblem's owner as "you" (CR 109.5).
         EffKind::Emblem {
@@ -714,10 +765,7 @@ fn layer4_application(
     };
     let mut out = vec![];
     for object in recipients {
-        let printed = txn
-            .copiable_values(CopiableView::Live(object))?
-            .characteristics()?;
-        let printed = &*printed;
+        let printed = &*layer4_printed(txn, state, object)?;
         let mut now = facts(object)?.into_owned();
         let effective = (effect.changes.iter())
             .map(|change| {
@@ -735,7 +783,7 @@ fn layer4_application(
 /// the battlefield whose layer 4 is read.
 fn in_zone(
     txn: &RulesTxn,
-    state: &Layer4,
+    state: &Layer4<'_>,
     zone: &ZoneExpr,
     matches: impl Fn(&Object) -> Result<bool, String>,
 ) -> Result<Vec<ObjectId>, String> {
@@ -756,13 +804,10 @@ fn apply_layer4_effect(
     txn: &RulesTxn,
     effect: &Eff<'_>,
     members: &[ObjectId],
-    state: &mut Layer4,
+    state: &mut Layer4<'_>,
 ) -> Result<(), String> {
     for object in members {
-        let printed = txn
-            .copiable_values(CopiableView::Live(*object))?
-            .characteristics()?;
-        let printed = &*printed;
+        let printed = &*layer4_printed(txn, state, *object)?;
         let entry = state.entries.entry(*object).or_insert_with(|| Entry {
             facts: printed.clone(),
             removed: false,
@@ -773,6 +818,7 @@ fn apply_layer4_effect(
         }
         match &effect.kind {
             EffKind::Resolved { .. } => {}
+            EffKind::Bestowed { .. } => become_aura(&mut entry.facts, printed),
             EffKind::Emblem { key, .. } | EffKind::Static { key, .. } => entry.applied.push(*key),
         }
     }

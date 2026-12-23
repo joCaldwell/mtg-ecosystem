@@ -38,8 +38,10 @@ fn layer_free_condition(condition: &Cond) -> bool {
     match condition {
         Cond::Compare { left, right, .. } => [left, right].iter().all(|a| match a {
             Amount::Fixed { .. } | Amount::Devotion { .. } => true,
-            // CR 122.1: counters are no characteristic.
+            // CR 122.1, 607.2i: the source's own counters and what was
+            // paid for it are no characteristics.
             Amount::CountersOn { object, .. } => *object == Ref::Source,
+            Amount::History { query } => query.paid_options().is_some(),
             _ => false,
         }),
         Cond::Among { player, players } => {
@@ -206,7 +208,7 @@ pub(super) fn validate_continuous(
     // the CR 303.4c/704.5m state-based action enforces, not a filter.
     if first_layer == Layer::Control {
         let aura = on_battlefield
-            && (definition.characteristics.subtypes.iter()).any(|s| s == "Aura")
+            && definition.becomes_aura()
             && affects
                 .attachment()
                 .is_some_and(|f| f.iter().all(|a| matches!(a, Atom::Type { .. })));
@@ -246,6 +248,14 @@ pub(super) fn validate_continuous(
     // CR 613.8: a layer-4 condition may read only what no layer
     // changes (devotion reads mana costs and control), or count
     // permanents by what layer 4 itself settles (`layer4_gate`).
+    if condition.is_some_and(|c| {
+        c.any_cond(&mut |c| {
+            matches!(c, Cond::Compare { left: Amount::History { query }, .. }
+                if query.paid_options().is_some_and(|paid| !definition.declares_paid(paid)))
+        })
+    }) {
+        return invalid("undeclared_cost_condition");
+    }
     let gate = match condition {
         Some(c) if first_layer == Layer::Type && !removes => layer4_gate(c)?,
         _ => false,

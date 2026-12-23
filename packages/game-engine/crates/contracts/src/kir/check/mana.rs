@@ -608,6 +608,7 @@ fn counted_mana(
     let env = Env {
         in_combat: false,
         cast_options: &[],
+        given: None,
         linked_type: false,
         aura: false,
         granted: false,

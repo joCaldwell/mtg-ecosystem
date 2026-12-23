@@ -20,20 +20,41 @@ pub(in crate::compose) fn cast_option(
     option
 }
 
+/// CR 107.3a, 107.4e-f, 118.9: an alternative cost paying this mana and these
+/// terms.
+fn alternative_paying(
+    as_option: CastKeyword,
+    mana: crate::ingest::ActivationMana,
+    terms: &[CostTerm],
+) -> CastOption {
+    let mut option = cast_option(Some(as_option), CastRole::Instead, terms);
+    option.mana = Some(mana.base);
+    option.hybrid = mana.hybrid;
+    option.x = mana.x;
+    option
+}
+
 /// CR 118.9: an alternative cost of this keyword paying only mana.
 fn alternative(
     keyword: &ast::KeywordInstance,
     as_option: CastKeyword,
     text: &str,
 ) -> Result<CastOption, Failure> {
-    let mut option = CastOption::new(Some(as_option), CastRole::Instead);
-    option.mana = Some(keyword_mana(keyword, as_option.label(false), text)?);
-    Ok(option)
+    let mana = printed_keyword_mana(keyword, &format!("{} ", as_option.label(false)), text)?;
+    Ok(alternative_paying(as_option, mana, &[]))
 }
 
-/// The zones a card that needs no permission is cast from.
-pub(in crate::compose) fn announced_zones() -> Vec<CastZone> {
-    vec![CastZone::Hand, CastZone::Command]
+/// CR 702.113a, 702.176a: "[Keyword] N—[cost]": the alternative cost and N.
+pub(in crate::compose) fn numbered_alternative(
+    keyword: &ast::KeywordInstance,
+    as_option: CastKeyword,
+    text: &str,
+) -> Result<(CastOption, u32), Failure> {
+    let count = amount(keyword)
+        .ok_or_else(|| unsupported("keyword", format!("keyword:{}:amount", keyword.keyword)))?;
+    let prefix = format!("{} {count}—", as_option.label(false));
+    let mana = printed_keyword_mana(keyword, &prefix, text)?;
+    Ok((alternative_paying(as_option, mana, &[]), count))
 }
 
 /// CR 601.3b: the option also lets its card be cast from this zone, and is
@@ -45,7 +66,7 @@ fn opening(mut option: CastOption, zone: CastZone) -> CastOption {
 }
 
 /// The printed mana symbols of a keyword cost, as written.
-pub(super) fn printed_mana(symbols: &[String]) -> String {
+pub(crate) fn printed_mana(symbols: &[String]) -> String {
     symbols.iter().map(|s| format!("{{{s}}}")).collect()
 }
 
@@ -66,6 +87,23 @@ pub(super) fn spelled_keyword_mana(
     prefix: &str,
     text: &str,
 ) -> Result<ManaCost, Failure> {
+    let mana = printed_keyword_mana(keyword, prefix, text)?;
+    if mana.x > 0 || !mana.hybrid.is_empty() || mana.base.colored.contains(&Color::C) {
+        return Err(unsupported(
+            "keyword",
+            format!("keyword:{}:cost", keyword.keyword),
+        ));
+    }
+    Ok(mana.base)
+}
+
+/// The keyword's one mana cost with the symbols its payer announces, printed
+/// as `text` = `prefix` + cost.
+fn printed_keyword_mana(
+    keyword: &ast::KeywordInstance,
+    prefix: &str,
+    text: &str,
+) -> Result<crate::ingest::ActivationMana, Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let reject = || unsupported("keyword", format!("keyword:{}:cost", keyword.keyword));
     let [ast::Cost::Mana(mana)] = costs else {
@@ -79,19 +117,11 @@ pub(super) fn spelled_keyword_mana(
         return Err(reject());
     };
     if (keyword.keyword != "typecycling" && keyword.filter.is_some())
-        || symbols.is_empty()
-        || symbols
-            .iter()
-            .any(|s| s.is_empty() || s.contains(['{', '}']))
         || text != format!("{prefix}{}", printed_mana(symbols))
     {
         return Err(reject());
     }
-    let mana = mana_cost(&printed_mana(symbols)).map_err(|_| reject())?;
-    if mana.colored.contains(&Color::C) {
-        return Err(reject());
-    }
-    Ok(mana)
+    crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())
 }
 
 /// CR 702.35a: "Madness [cost]"'s one fixed mana cost.
@@ -133,6 +163,19 @@ pub(in crate::compose) fn foretell(
     ))
 }
 
+/// CR 702.170a: "Plot [cost]" exiles this card from its owner's hand face up
+/// and plotted.
+pub(in crate::compose) fn plot(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<HandExileAction, Failure> {
+    Ok(HandExileAction {
+        cost: keyword_mana(keyword, "Plot", text)?,
+        timing: HandExileTiming::OwnersMainPhase,
+        exiled: HandExiled::Plotted {},
+    })
+}
+
 /// CR 702.62a: "Suspend N—[cost]" exiles this card from its owner's hand
 /// face up with N time counters ([`HandExileTiming::CouldBeginToCast`]),
 /// and is the two exile triggers counting them down to a free play.
@@ -167,40 +210,66 @@ pub(super) fn single_mana(keyword: &ast::KeywordInstance) -> Option<String> {
     }
 }
 
-/// CR 702.74a: "Evoke [cost]" is an alternative cost of this permanent
-/// spell; its sacrifice trigger is [`TriggeredAbility::evoke_sacrifice`].
-pub(in crate::compose) fn evoke(
+/// CR 118.9: an alternative cost of this keyword, paying what its line prints
+/// and any object the keyword itself names.
+fn instead(
     keyword: &ast::KeywordInstance,
+    as_option: CastKeyword,
     line: &SourceLine,
+    returned: Option<Vec<Atom>>,
 ) -> Result<CastOption, Failure> {
-    let terms = costs::keyword(keyword, line)?;
-    let mut option = cast_option(Some(CastKeyword::Evoke), CastRole::Instead, &terms);
-    option.usable_from = announced_zones();
+    let mut option = if single_mana(keyword).is_some() {
+        alternative(keyword, as_option, &line.text)?
+    } else {
+        cast_option(
+            Some(as_option),
+            CastRole::Instead,
+            &costs::keyword(keyword, line)?,
+        )
+    };
+    option.terms.extend(returned.map(|filter| {
+        let returned = chosen_objects(ChosenCostAction::ReturnToHand, Pred(filter), 1);
+        mtg_contracts::SpellCostTerm::from_fixed(&returned)
+    }));
     Ok(option)
 }
 
-/// CR 702.109a: "Dash [cost]" is an alternative cost of this creature
-/// spell; its haste and end-step return follow from paying it.
-pub(in crate::compose) fn dash(
+/// CR 702.74a, 702.109a, 702.152a, 702.185a: evoke, dash, blitz and warp, alternative costs
+/// of a permanent spell with what follows from paying them. The keyword's own
+/// triggered ability reads the option at `key`.
+pub(in crate::compose) fn permanent_cost(
     keyword: &ast::KeywordInstance,
     block: u32,
-    text: &str,
-) -> Result<CastOption, Failure> {
-    let mut option = alternative(keyword, CastKeyword::Dash, text)?;
-    option.usable_from = announced_zones();
-    option.completion = Some(mtg_contracts::PermanentCompletion {
-        grant_haste: true,
-        delayed: mtg_contracts::kir::Node::delayed_permanent_move(
-            block,
-            mtg_contracts::kir::DelayedEvent::step(
-                mtg_contracts::BeginningStep::End,
-                mtg_contracts::kir::PlayerExpr::EachPlayer,
-                None,
-            ),
-            mtg_contracts::kir::Destination::OwnerHand,
+    line: &SourceLine,
+    key: impl Fn(CastKeyword) -> Result<CastOptionKey, Failure>,
+) -> Result<(CastOption, Option<TriggeredAbility>), Failure> {
+    use mtg_contracts::PermanentCompletion;
+    Ok(match keyword.keyword.as_str() {
+        "evoke" => (
+            instead(keyword, CastKeyword::Evoke, line, None)?,
+            Some(TriggeredAbility::evoke_sacrifice(
+                block,
+                key(CastKeyword::Evoke)?,
+            )),
         ),
-    });
-    Ok(option)
+        "warp" => {
+            let mut option = instead(keyword, CastKeyword::Warp, line, None)?;
+            option.usable_from = vec![CastZone::Hand];
+            option.completion = Some(PermanentCompletion::warp(block));
+            (option, None)
+        }
+        "dash" => {
+            let mut option = instead(keyword, CastKeyword::Dash, line, None)?;
+            option.completion = Some(PermanentCompletion::dash(block));
+            (option, None)
+        }
+        _ => {
+            let mut option = instead(keyword, CastKeyword::Blitz, line, None)?;
+            option.completion = Some(PermanentCompletion::blitz(block));
+            let draw = TriggeredAbility::blitz_draw(block, key(CastKeyword::Blitz)?);
+            (option, Some(draw))
+        }
+    })
 }
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
@@ -237,10 +306,6 @@ pub(in crate::compose) fn escape(
         || filter.other != Some(true)
         || !filter.zone.as_deref().is_some_and(costs::your_graveyard)
         || keyword.filter.is_some()
-        || symbols.is_empty()
-        || symbols
-            .iter()
-            .any(|s| s.is_empty() || s.contains(['{', '}']))
         || text
             != format!(
                 "Escape\u{2014}{}, Exile {} other cards from your graveyard.",
@@ -250,25 +315,19 @@ pub(in crate::compose) fn escape(
     {
         return Err(reject());
     }
-    let mana = mana_cost(&printed_mana(symbols)).map_err(|_| reject())?;
-    if mana.colored.contains(&Color::C) {
-        return Err(reject());
-    }
+    let mana = crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())?;
     let exiled = CostTerm::Object {
         cost: ObjectCost::Chosen(ChosenObjectCost {
             action: ChosenCostAction::EXILE_FROM_GRAVEYARD,
             filter: Pred::default(),
             count: CostQuantity::fixed(count),
+            random: false,
             minimum_power: None,
             another: true,
         }),
     };
     Ok(opening(
-        cast_option(
-            Some(CastKeyword::Escape),
-            CastRole::Instead,
-            &[CostTerm::Mana { cost: mana }, exiled],
-        ),
+        alternative_paying(CastKeyword::Escape, mana, &[exiled]),
         CastZone::Graveyard,
     ))
 }
@@ -278,19 +337,18 @@ pub(in crate::compose) fn flashback(
     keyword: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<CastOption, Failure> {
+    if single_mana(keyword).is_some() {
+        let mut option = alternative(keyword, CastKeyword::Flashback, &line.text)?;
+        option.then = Some(CastDeparture::Exile);
+        return Ok(opening(option, CastZone::Graveyard));
+    }
     let reject = || {
         unsupported(
             "keyword",
             "keyword:flashback:compound-graveyard-cast-payment",
         )
     };
-    let terms = costs::keyword(keyword, line).map_err(|error| {
-        if matches!(keyword.cost.as_deref(), Some([ast::Cost::Mana(_)])) {
-            error
-        } else {
-            reject()
-        }
-    })?;
+    let terms = costs::keyword(keyword, line).map_err(|_| reject())?;
     let rest = match terms.as_slice() {
         [CostTerm::Mana { .. }, rest @ ..] => rest,
         rest => rest,
@@ -299,14 +357,39 @@ pub(in crate::compose) fn flashback(
         [] | [CostTerm::PayLife { .. }] => {}
         // Keep the existing graveyard route's fixed sacrifice domain.
         [term] if term.chosen_object().is_some_and(|cost| {
-            cost.action == ChosenCostAction::Sacrifice && !cost.another
+            matches!(cost.action, ChosenCostAction::Sacrifice | ChosenCostAction::Tap)
+                && !cost.another
                 && cost.minimum_power.is_none() && matches!(cost.fixed_count(), Some(1..=10))
-                && (cost.filter == Pred::creatures()
+                && (cost.action == ChosenCostAction::Tap
+                    || cost.filter == Pred::creatures()
                     || matches!(cost.filter.0.as_slice(), [Atom::Subtype { subtype }] if kir::is_basic_land_type(subtype)))
         }) => {}
         _ => return Err(reject()),
     }
     let mut option = cast_option(Some(CastKeyword::Flashback), CastRole::Instead, &terms);
+    option.then = Some(CastDeparture::Exile);
+    Ok(opening(option, CastZone::Graveyard))
+}
+
+/// CR 702.180a: "Harmonize [cost]" casts the card from its owner's graveyard,
+/// tapping up to one untapped creature whose power the cost is reduced by.
+pub(in crate::compose) fn harmonize(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<CastOption, Failure> {
+    let mut option = alternative(keyword, CastKeyword::Harmonize, text)?;
+    let tapped = ChosenObjectCost {
+        action: ChosenCostAction::Tap,
+        filter: Pred::creatures(),
+        count: CostQuantity::UpTo(1),
+        random: false,
+        minimum_power: None,
+        another: false,
+    };
+    option.terms.push(CostTerm::Object {
+        cost: ObjectCost::Chosen(tapped),
+    });
+    option.less = Some(mtg_contracts::PaidReduction::Power);
     option.then = Some(CastDeparture::Exile);
     Ok(opening(option, CastZone::Graveyard))
 }
@@ -319,6 +402,7 @@ pub(in crate::compose) fn discard_to_cast(keyword: CastKeyword, discarded: Pred)
             action: ChosenCostAction::Discard,
             filter: discarded,
             count: CostQuantity::fixed(1),
+            random: false,
             minimum_power: None,
             another: false,
         }),
@@ -333,41 +417,121 @@ pub(in crate::compose) fn discard_to_cast(keyword: CastKeyword, discarded: Pred)
     )
 }
 
-/// CR 702.96a, 702.137a, 702.140a, 702.146a: a keyword that is one mana
-/// alternative cost. The face gives overload and mutate their changed
+/// CR 702.96a, 702.140a, 702.146a and the keywords below: a keyword that is
+/// one alternative cost. The face gives overload, mutate and bestow their changed
 /// program once its own is complete.
-pub(in crate::compose) fn alternative_mana(
+pub(in crate::compose) fn alternative_cost(
     keyword: &ast::KeywordInstance,
-    text: &str,
+    line: &SourceLine,
+    permanent: bool,
 ) -> Result<CastOption, Failure> {
-    use mtg_contracts::kir::{
-        Cmp, HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow,
+    use kir::{
+        HistoryAggregate, HistoryCast, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow,
     };
-    match keyword.keyword.as_str() {
-        "overload" => alternative(keyword, CastKeyword::Overload, text),
-        "mutate" => alternative(keyword, CastKeyword::Mutate, text),
+    let turn = |event, player| {
+        let history = HistoryQuery {
+            aggregate: HistoryAggregate::Exists {},
+            ..HistoryQuery::count(HistoryWindow::Turn, event, player)
+        };
+        Some(history.compare(kir::Cmp::AtLeast, 1.into()))
+    };
+    // CR 702.76a, 702.173a: "if a player was dealt combat damage this turn by
+    // a source that, at the time it dealt that damage, was under your control
+    // and" had one of these.
+    let struck = |quality: Atom| {
+        let yours = Atom::ControlledBy {
+            player: PlayerExpr::you(Context::Spell),
+        };
+        let event = HistoryEvent::Damage {
+            source: Pred(vec![yours, quality]),
+            combat: true,
+        };
+        turn(event, HistoryPlayer::Any)
+    };
+    let creature = Atom::Type {
+        kind: CardKind::Creature,
+    };
+    let mut option = match keyword.keyword.as_str() {
+        "overload" => alternative(keyword, CastKeyword::Overload, &line.text)?,
+        "mutate" => alternative(keyword, CastKeyword::Mutate, &line.text)?,
+        "bestow" => alternative(keyword, CastKeyword::Bestow, &line.text)?,
+        "cleave" => alternative(keyword, CastKeyword::Cleave, &line.text)?,
+        "disturb" => {
+            let mut option = alternative(keyword, CastKeyword::Disturb, &line.text)?;
+            option.becomes = Some(CastForm::Face(CardFace::Back));
+            return Ok(opening(option, CastZone::Graveyard));
+        }
+        // CR 702.119a: "sacrificing a creature", less its mana value.
+        "emerge" => {
+            let sacrificed = chosen_objects(ChosenCostAction::Sacrifice, Pred::creatures(), 1);
+            let mut option = alternative(keyword, CastKeyword::Emerge, &line.text)?;
+            option.terms = vec![mtg_contracts::SpellCostTerm::from_fixed(&sacrificed)];
+            option.less = Some(mtg_contracts::PaidReduction::ManaValue);
+            option
+        }
+        "spectacle" => instead(keyword, CastKeyword::Spectacle, line, None)?,
+        "prowl" => instead(keyword, CastKeyword::Prowl, line, None)?,
+        "surge" => instead(keyword, CastKeyword::Surge, line, None)?,
+        "freerunning" => instead(keyword, CastKeyword::Freerunning, line, None)?,
+        // CR 702.188a: "returning a tapped creature you control".
+        "web-slinging" => {
+            let tapped = vec![creature, Atom::Tapped];
+            instead(keyword, CastKeyword::WebSlinging, line, Some(tapped))?
+        }
+        // CR 702.190a: "any time you could cast an instant during your
+        // declare blockers step", returning "an unblocked creature you
+        // control".
+        "sneak" => {
+            let unblocked = vec![
+                creature,
+                Atom::Attacking { defender: None },
+                Atom::Unblocked,
+            ];
+            let mut option = instead(keyword, CastKeyword::Sneak, line, Some(unblocked))?;
+            option.timing = Some(mtg_contracts::CastTiming::DeclareBlockers);
+            option.completion = permanent.then(mtg_contracts::PermanentCompletion::sneak);
+            option
+        }
+        // CR 702.187b: "from your graveyard if you discarded it this turn".
+        "mayhem" => {
+            let mut option = instead(keyword, CastKeyword::Mayhem, line, None)?;
+            option.when = Some(HistoryQuery::own_discard().compare(kir::Cmp::AtLeast, 1.into()));
+            return Ok(opening(option, CastZone::Graveyard));
+        }
+        _ => return Err(invalid("keyword", "missing alternative cost keyword name")),
+    };
+    option.when = match option.keyword {
         // CR 702.137a: "if an opponent lost life this turn", counting an
         // opponent who has since left the game (CR 800.4).
-        "spectacle" => {
-            let mut option = alternative(keyword, CastKeyword::Spectacle, text)?;
-            let lost = HistoryQuery {
-                aggregate: HistoryAggregate::Exists {},
-                ..HistoryQuery::count(
-                    HistoryWindow::Turn,
-                    HistoryEvent::Life { gain: false },
-                    HistoryPlayer::Opponents,
-                )
+        Some(CastKeyword::Spectacle) => {
+            turn(HistoryEvent::Life { gain: false }, HistoryPlayer::Opponents)
+        }
+        Some(CastKeyword::Prowl) => struck(Atom::SharesValue {
+            characteristic: kir::SharedCharacteristic::CreatureType,
+            set: kir::SetExpr::source(),
+        }),
+        Some(CastKeyword::Freerunning) => struck(Atom::AnyOf {
+            alternatives: vec![
+                Pred(vec![Atom::Subtype {
+                    subtype: "Assassin".into(),
+                }]),
+                Pred(vec![Atom::CommanderOf {
+                    player: PlayerExpr::EachPlayer,
+                }]),
+            ],
+        }),
+        // CR 702.117a: "if you or one of your teammates has cast another
+        // spell this turn"; Commander has no teams.
+        Some(CastKeyword::Surge) => {
+            let filter = HistoryCast {
+                exclude_invocation: true,
+                ..HistoryCast::default()
             };
-            option.when = Some(lost.compare(Cmp::AtLeast, 1.into()));
-            Ok(option)
+            turn(HistoryEvent::Cast { filter }, HistoryPlayer::Controller)
         }
-        "disturb" => {
-            let mut option = alternative(keyword, CastKeyword::Disturb, text)?;
-            option.becomes = Some(CastForm::Face(CardFace::Back));
-            Ok(opening(option, CastZone::Graveyard))
-        }
-        _ => Err(invalid("keyword", "missing alternative mana keyword name")),
-    }
+        _ => None,
+    };
+    Ok(option)
 }
 
 /// CR 702.42a, 702.120a: one qualified cost applies to the selected modes.
@@ -491,7 +655,7 @@ pub(in crate::compose) fn optional_cost(
     keyword: &ast::KeywordInstance,
     line: &SourceLine,
 ) -> Result<(CastKeyword, CastOption), Failure> {
-    use CastKeyword::{Buyback, Casualty, Kicker, Offspring, Replicate, Squad};
+    use CastKeyword::{Buyback, Casualty, Conspire, Kicker, Offspring, Replicate, Squad};
     let (named, repeat) = match keyword.keyword.as_str() {
         "buyback" => (Buyback, false),
         "kicker" => (Kicker, false),
@@ -500,12 +664,14 @@ pub(in crate::compose) fn optional_cost(
         "replicate" => (Replicate, true),
         "offspring" => (Offspring, false),
         "casualty" => (Casualty, false),
+        "conspire" => (Conspire, false),
         other => return Err(unsupported("keyword", format!("keyword:{other}"))),
     };
-    let terms = if named == Casualty {
-        vec![casualty(keyword, &line.text)?]
-    } else {
-        costs::keyword(keyword, line)?
+    let terms = match named {
+        Casualty => vec![casualty(keyword, &line.text)?],
+        Conspire if line.text == "Conspire" => vec![conspire()],
+        Conspire => return Err(unsupported("keyword", "keyword:conspire:printed")),
+        _ => costs::keyword(keyword, line)?,
     };
     let role = CastRole::Extra {
         required: false,
@@ -516,23 +682,91 @@ pub(in crate::compose) fn optional_cost(
     Ok((named, option))
 }
 
+/// CR 113.10, 702.56a, 702.78a, 702.153a: conspire, casualty or replicate as
+/// a permanent gives it to a spell, with the keyword's own trigger. With
+/// `own_mana` "the replicate cost is equal to its mana cost". `None` for any
+/// other keyword.
+pub(crate) fn given_option(
+    keyword: &ast::KeywordInstance,
+    own_mana: bool,
+    block: u32,
+) -> Option<Result<kir::SpellOptionGift, Failure>> {
+    let (named, repeat) = match keyword.keyword.as_str() {
+        "replicate" => (CastKeyword::Replicate, true),
+        "casualty" => (CastKeyword::Casualty, false),
+        "conspire" => (CastKeyword::Conspire, false),
+        _ => return None,
+    };
+    let refuse = || unsupported("keyword", format!("keyword:{}:given", named.wire_name()));
+    let terms = || match (named, parameters(keyword).as_slice()) {
+        (CastKeyword::Conspire, []) => Ok(vec![conspire()]),
+        (CastKeyword::Casualty, ["amount"]) => {
+            Ok(vec![sacrifice_power(amount(keyword).ok_or_else(refuse)?)])
+        }
+        (CastKeyword::Replicate, []) if own_mana => Ok(vec![]),
+        (CastKeyword::Replicate, ["cost"]) => match keyword.cost.as_deref() {
+            Some([ast::Cost::Mana(mana)]) => Ok(vec![CostTerm::Mana {
+                cost: mana_cost(&printed_mana(&mana.symbols)).map_err(|_| refuse())?,
+            }]),
+            _ => Err(refuse()),
+        },
+        _ => Err(refuse()),
+    };
+    let role = CastRole::Extra {
+        required: false,
+        repeat,
+    };
+    Some(terms().map(|terms| {
+        let option = cast_option(Some(named), role, &terms);
+        kir::SpellOptionGift {
+            trigger: Some(triggered_cast::given_copies(&option, block)),
+            option: Box::new(option),
+            own_mana,
+            limit: None,
+        }
+    }))
+}
+
+/// CR 702.78a: "tap two untapped creatures you control that each share a
+/// color with it".
+fn conspire() -> CostTerm {
+    let shares_color = kir::Atom::SharesValue {
+        characteristic: kir::SharedCharacteristic::Color,
+        set: kir::SetExpr::One {
+            object: kir::Ref::Source,
+        },
+    };
+    let mut filter = Pred::creatures();
+    filter.0.push(shares_color);
+    chosen_objects(ChosenCostAction::Tap, filter, 2)
+}
+
+fn chosen_objects(action: ChosenCostAction, filter: Pred, count: u32) -> CostTerm {
+    CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action,
+            filter,
+            count: CostQuantity::fixed(count),
+            random: false,
+            minimum_power: None,
+            another: false,
+        }),
+    }
+}
+
 /// CR 702.153a: "Casualty N" sacrifices a creature with power N or greater.
 pub(super) fn casualty(keyword: &ast::KeywordInstance, text: &str) -> Result<CostTerm, Failure> {
     let power = amount(keyword)
         .filter(|n| parameters(keyword) == ["amount"] && text == format!("Casualty {n}"))
         .ok_or_else(|| unsupported("keyword", "keyword:casualty:printed"))?;
+    Ok(sacrifice_power(power))
+}
+
+fn sacrifice_power(power: u32) -> CostTerm {
     let mut filter = Pred::creatures();
     filter.0.push(kir::Atom::Power {
         cmp: kir::Cmp::AtLeast,
         value: Amount::fixed(i64::from(power)),
     });
-    Ok(CostTerm::Object {
-        cost: ObjectCost::Chosen(ChosenObjectCost {
-            action: ChosenCostAction::Sacrifice,
-            filter,
-            count: CostQuantity::fixed(1),
-            minimum_power: None,
-            another: false,
-        }),
-    })
+    chosen_objects(ChosenCostAction::Sacrifice, filter, 1)
 }

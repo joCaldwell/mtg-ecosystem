@@ -326,7 +326,7 @@ pub enum ManaActivationRestriction {
 #[serde(deny_unknown_fields)]
 pub struct ActivationRestriction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window: Option<ActivationWindow>,
+    pub window: Option<crate::PlayWindow>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub once_each_turn: bool,
     /// CR 602.5b: "Activate no more than [N] times each turn", N of at
@@ -338,34 +338,6 @@ pub struct ActivationRestriction {
     /// [`kir::check_cond`] at the activation site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ActivationWindow {
-    YourTurn,
-    YourUpkeep,
-    YourTurnBeforeAttackers,
-    /// CR 506.1: any turn's combat phase, beginning of combat through end
-    /// of combat.
-    Combat,
-    /// CR 511: any turn's end of combat step.
-    EndOfCombat,
-    /// CR 102.1: a turn whose active player is another player.
-    NotYourTurn,
-}
-
-impl ActivationWindow {
-    /// CR 506.1, 602.1b: the activation window lies inside a combat phase.
-    pub fn only_in_combat(self) -> bool {
-        match self {
-            Self::Combat | Self::EndOfCombat => true,
-            Self::YourTurn
-            | Self::YourUpkeep
-            | Self::YourTurnBeforeAttackers
-            | Self::NotYourTurn => false,
-        }
-    }
 }
 
 #[mtg_de::via_value(crate)]
@@ -383,6 +355,10 @@ pub struct ActivatedAbility {
     /// its alternatives before targets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    /// CR 701.67a-b: untapped artifacts and creatures may tap for the
+    /// generic mana of this cost.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub tap_generic: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restriction: Option<ActivationRestriction>,
     pub cost: ActivationCost<kir::Amount>,
@@ -463,8 +439,8 @@ impl ActivatedAbility {
     pub fn only_in_combat(&self) -> bool {
         self.restriction
             .as_ref()
-            .and_then(|r| r.window)
-            .is_some_and(ActivationWindow::only_in_combat)
+            .and_then(|r| r.window.as_ref())
+            .is_some_and(crate::PlayWindow::only_in_combat)
     }
 
     /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the total mana cost of an

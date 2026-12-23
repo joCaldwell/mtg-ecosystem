@@ -226,7 +226,7 @@ fn continue_mana_children(
         mana.receipts.push(mana.receipt);
         txn.resume_mana(resume, mana.receipts)
     } else {
-        super::resolve::abandon_mana_resume(txn, &resume)
+        super::resolve::abandon_mana_resume(txn, resume)
     }
 }
 fn child_units(

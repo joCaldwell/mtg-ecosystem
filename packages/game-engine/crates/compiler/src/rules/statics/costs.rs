@@ -367,23 +367,10 @@ fn bound_cost_change(
             cost_change(change)?,
             multiplier.map(cost_amount).transpose()?,
         )),
-        (Some([binding]), None) if change.symbols == ["X"] => {
-            let mana = ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            };
-            let change = match change.direction {
-                ast::CostModificationChangeDirection::Increase => {
-                    SpellCostChange::Increase { mana }
-                }
-                ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce {
-                    mana,
-                    floor: false,
-                    colored_only: false,
-                },
-            };
-            Ok((change, Some(cost_amount(&binding.value)?)))
-        }
+        (Some([binding]), None) if change.symbols == ["X"] => Ok((
+            changed(change.direction, one_generic()),
+            Some(cost_amount(&binding.value)?),
+        )),
         _ => Err(gap("cost-modification:qualifier")),
     }
 }
@@ -469,7 +456,9 @@ fn all_hands(filter: &ast::ObjectFilter) -> bool {
         }) if matches!(**owner, Owner::AllPlayers | Owner::EachPlayer))
 }
 
-fn cost_change(change: &ast::CostModificationChange) -> Result<SpellCostChange, Failure> {
+pub(in crate::rules) fn cost_change(
+    change: &ast::CostModificationChange,
+) -> Result<SpellCostChange, Failure> {
     if change.symbols.is_empty() || change.symbols.iter().any(|s| s.contains(['{', '}'])) {
         return Err(gap("cost-modification:symbols"));
     }
@@ -479,12 +468,27 @@ fn cost_change(change: &ast::CostModificationChange) -> Result<SpellCostChange, 
         .map(|symbol| format!("{{{symbol}}}"))
         .collect::<String>();
     let mana = mana_cost(&text).map_err(|_| gap("cost-modification:symbols"))?;
-    Ok(match change.direction {
+    Ok(changed(change.direction, mana))
+}
+
+pub(in crate::rules) fn changed(
+    direction: ast::CostModificationChangeDirection,
+    mana: ManaCost,
+) -> SpellCostChange {
+    match direction {
         ast::CostModificationChangeDirection::Increase => SpellCostChange::Increase { mana },
         ast::CostModificationChangeDirection::Reduce => SpellCostChange::Reduce {
             mana,
             floor: false,
             colored_only: false,
         },
-    })
+    }
+}
+
+/// The {1} a cost change by {X} multiplies.
+pub(in crate::rules) fn one_generic() -> ManaCost {
+    ManaCost {
+        generic: 1.into(),
+        colored: vec![],
+    }
 }

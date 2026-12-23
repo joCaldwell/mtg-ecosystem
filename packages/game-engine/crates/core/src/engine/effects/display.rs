@@ -742,9 +742,16 @@ fn player_action_text(
     controller: PlayerId,
 ) -> Option<String> {
     match action {
-        PlayerAction::Cast { spells } => {
+        PlayerAction::Cast { spells, after } => {
             let noun = noun_phrase(spells, NounBase::Spells, Some(viewer), controller)?;
-            Some(format!("can\u{2019}t cast {noun}"))
+            Some(match after {
+                0 => format!("can\u{2019}t cast {noun}"),
+                1 => {
+                    let noun = noun.replacen("spells", "spell", 1);
+                    format!("can\u{2019}t cast more than one {noun} each turn")
+                }
+                n => format!("can\u{2019}t cast more than {n} {noun} each turn"),
+            })
         }
         PlayerAction::Activate { abilities, sources } => {
             let except = match abilities {
@@ -2017,8 +2024,8 @@ where
             };
             let zone = cast_zone(*from, *caster, viewer);
             // The printed line that gives the ability, as the effect's own.
-            let line = match *gives {
-                SpellGift::Trigger { step } => txn.granted_line(
+            let line = match gives {
+                &SpellGift::Trigger { step } => txn.granted_line(
                     ability_layers::GrantKey::Effect {
                         effect: EffectKey::Resolved { id: effect.id },
                         step,
@@ -2036,22 +2043,58 @@ where
                 } else {
                     format!("{}: {line}", player_name(viewer, *caster))
                 };
-            } else if !*next {
-                text = format!("Spells {casts}{zone} gain an ability from {source_name}");
             } else {
-                match noun_phrase(spells, NounBase::Spell, Some(viewer), controller) {
+                let noun = |base| match noun_phrase(spells, base, Some(viewer), controller) {
+                    None if !spells.is_empty() => None,
+                    noun => Some(noun.unwrap_or_else(|| "spells".into())),
+                };
+                let base = if *next {
+                    NounBase::Spell
+                } else {
+                    NounBase::Spells
+                };
+                match noun(base) {
                     None => text = fallback("Rule", &source_name),
                     Some(noun) => {
+                        let one =
+                            |single: &str, many: &str| if *next { single } else { many }.to_owned();
                         let gift = match gives {
                             SpellGift::CantBeCountered => "can't be countered".into(),
-                            SpellGift::TapPayment { keyword } => {
-                                format!("has {}", mtg_view::TapPayKind::from(*keyword).as_str())
-                            }
+                            SpellGift::TapPayment { keyword } => format!(
+                                "{} {}",
+                                one("has", "have"),
+                                mtg_view::TapPayKind::from(*keyword).as_str()
+                            ),
                             SpellGift::Trigger { .. } => {
-                                format!("gains an ability from {source_name}")
+                                format!("{} an ability from {source_name}", one("gains", "gain"))
+                            }
+                            SpellGift::AsThoughFlash => {
+                                format!("can be cast as though {} flash", one("it had", "they had"))
+                            }
+                            SpellGift::Cost { change, times } => {
+                                let mana = change.mana();
+                                let mana = match times {
+                                    Some(times) => mana.times(times).ok(),
+                                    None => Some(mana.clone()),
+                                };
+                                format!(
+                                    "{} {} {} to cast",
+                                    one("costs", "cost"),
+                                    mana.map(|mana| decision_context::mana_symbols(&mana))
+                                        .unwrap_or_default(),
+                                    match change {
+                                        SpellCostChange::Reduce { .. } => "less",
+                                        SpellCostChange::Increase { .. } => "more",
+                                    }
+                                )
                             }
                         };
-                        text = format!("The next {noun} {casts}{zone} {gift}");
+                        let noun = if *next {
+                            format!("The next {noun}")
+                        } else {
+                            capital(&noun)
+                        };
+                        text = format!("{noun} {casts}{zone} {gift}");
                     }
                 }
             }

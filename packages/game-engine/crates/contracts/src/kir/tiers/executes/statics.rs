@@ -1,32 +1,6 @@
 use super::cell;
 use crate::*;
 
-/// Static grants share a source key. Only independent, unlimited
-/// permissions from the library top can share it without a use ledger.
-pub(super) fn check_static_play_permissions(d: &Definition) -> Result<(), String> {
-    let mut permissions = d
-        .static_abilities
-        .iter()
-        .filter_map(|ability| match &ability.effect {
-            kir::StaticEffect::Rule {
-                rule:
-                    kir::StaticRule::PlayPermission {
-                        zone, use_limit, ..
-                    },
-                condition,
-            } => Some((*zone, use_limit, condition)),
-            _ => None,
-        });
-    if permissions.clone().nth(1).is_some()
-        && !permissions.all(|(zone, limit, condition)| {
-            zone == kir::PlayZone::OwnLibraryTop && limit.is_none() && condition.is_none()
-        })
-    {
-        return cell("static", "multiple_static_play_permissions");
-    }
-    Ok(())
-}
-
 /// Validates the face's own static abilities (including entry-choice uniqueness)
 /// and any emblem statics it creates (CR 114.4).
 pub(super) fn check_face_statics(d: &Definition) -> Result<(), String> {

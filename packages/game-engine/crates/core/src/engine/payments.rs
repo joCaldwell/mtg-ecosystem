@@ -4,7 +4,8 @@ use mtg_contracts::kir::PlayerAction;
 
 mod tap_keywords;
 pub(in crate::engine) use tap_keywords::{
-    TapKeywords, proposed_tap_keywords, spell_tap_keywords, tap_candidates_for,
+    TapKeywords, activation_tap_keywords, entry_tap_keywords, open_tap_keywords,
+    proposed_tap_keywords, tap_candidates_for,
 };
 
 /// CR 106.6: the purchase that owns this exact payment window. `x_cost`:
@@ -338,7 +339,7 @@ impl RulesTxn {
     pub(super) fn stack_spell_payment(
         &self,
         cast: &Casting,
-        selected: &[ObjectId],
+        selected: &[Vec<ObjectId>],
     ) -> Result<Option<BoundPayment>, String> {
         stack_spell_payment(self, cast, selected)
     }
@@ -367,7 +368,7 @@ impl RulesTxn {
 }
 
 fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quantity, String> {
-    let mut life = phyrexian_life(&stack.hybrid_colors);
+    let mut life = phyrexian_life(&stack.declaration.hybrid);
     // CR 601.2f–h, 602.2b: read the same terms as BoundPayment. In
     // particular, producing mana cannot reprice a locked life payment.
     let terms = if stack.kind.is_spell() {
@@ -487,10 +488,8 @@ fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, 
     Ok(if stack.kind.is_spell() {
         ManaUse::Spell {
             spell: txn.derived_characteristics_with_sources(stack.source_id()?, None)?,
-            // CR 107.3b: only the printed mana cost carries the spell's {X};
-            // additional and alternative costs with {X} do not compile.
-            x_cost: txn.stack_definition(stack)?.announces_x()
-                && !casting::replaces_mana_cost(txn, stack),
+            x_cost: costs::entry_symbols(txn, stack)?.x > 0
+                || txn.stack_definition(stack)?.required_mana_x(),
         }
     } else {
         activation_mana_use(
@@ -568,7 +567,7 @@ fn validate_spending(
 fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
     if !entry.kind.is_spell()
         || !txn.stack_definition(entry)?.delve
-        || entry.total_cost.generic == Quantity::zero()
+        || entry.payment.total.generic == Quantity::zero()
     {
         return Ok(vec![]);
     }
@@ -590,17 +589,66 @@ fn tap_payment_candidates(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
-    tap_candidates_for(txn, entry.controller, spell_tap_keywords(txn, entry)?)
+    let keywords = entry_tap_keywords(txn, entry)?;
+    let mut candidates = tap_candidates_for(txn, entry.controller, keywords)?;
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    // CR 118.3: the source an activation taps for {T} can't also tap for this.
+    if entry.kind.activated().is_some() && txn.entry_activated(entry)?.cost.taps_source() {
+        candidates.retain(|(id, _)| Some(*id) != entry.source);
+    }
+    // CR 601.2h: a creature tapped for another cost can't also tap for this.
+    let taps: Vec<ObjectId> = (chosen_cost::early_picks(txn, entry)?.into_iter())
+        .filter_map(|(action, id)| (action == ChosenCostAction::Tap).then_some(id))
+        .collect();
+    candidates.retain(|(id, _)| !taps.contains(id));
+    Ok(candidates)
 }
 /// CR 609.4b: what mana still has to pay, as its permission lets mana pay it.
 fn mana_due(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let owed = mana_owed(txn, entry, cast)?;
-    let spend = txn.permission_spend(entry.play_permission.as_ref());
+    let spend = txn.permission_spend(entry.permission());
     Ok(mtg_contracts::mana_spend::payable(&owed, spend))
 }
-/// CR 702.51a, 702.66a, 702.126a: the symbols left after delve and taps.
+/// CR 800.4a: a permanent reserved to tap for the mana can leave with its
+/// owner, or what let it pay can. The reservations are made again, and the
+/// mana is paid after them.
+pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let (cast, drawn) = match &txn.state.rules.frame {
+        Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::ChosenObjectCost { cast, .. } => {
+            (cast, false)
+        }
+        Frame::Payment {
+            cast,
+            order: Some(selection),
+        } => (cast, selection.draw.is_some()),
+        _ => return Ok(()),
+    };
+    if cast.tap_payment.is_none() || txn.mana_due(txn.top()?, cast).is_ok() {
+        return Ok(());
+    }
+    let cast = Casting {
+        tap_payment: None,
+        delve: None,
+        spending: None,
+        spending_restricted: vec![],
+        picks: vec![],
+        undo_mana: false,
+        ..cast.clone()
+    };
+    let rules = txn.rules_mut();
+    rules.pending = None;
+    rules.frame = Frame::Mana { cast };
+    if drawn && let Some(state) = &mut rules.match_state {
+        state.random.open = None;
+    }
+    Ok(())
+}
+/// CR 701.67a, 702.51a, 702.66a, 702.126a: the symbols left after delve and
+/// taps.
 fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
-    let mut cost = entry.total_cost.clone();
+    let mut cost = entry.payment.total.clone();
     if let Some(selected) = &cast.delve {
         let eligible = txn.delve_candidates(entry)?;
         let count = Quantity::from(selected.len() as i64);
@@ -615,6 +663,8 @@ fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Ma
     if let Some(selected) = &cast.tap_payment {
         let eligible: BTreeMap<_, _> = txn.tap_payment_candidates(entry)?.into_iter().collect();
         let mut used = BTreeSet::new();
+        // CR 701.67b: only the mana of the waterbend cost.
+        let mut waterbend = entry_tap_keywords(txn, entry)?.waterbend;
         for (object, pay) in selected {
             let pays = eligible
                 .get(object)
@@ -624,6 +674,9 @@ fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Ma
             }
             if !pays.contains(pay) {
                 return Err("invalid tap payment".into());
+            }
+            if pay.via == mtg_view::TapPayKind::Waterbend {
+                waterbend = (waterbend.checked_sub(1)).ok_or("no waterbend mana left")?;
             }
             pay.symbol.deduct(&mut cost)?;
         }
@@ -639,12 +692,13 @@ fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rule
     if candidates.is_empty() {
         return Ok(None);
     }
-    let max = (candidates.len() as u32).min(entry.total_cost.generic.to_u32().unwrap_or(u32::MAX));
+    let max =
+        (candidates.len() as u32).min(entry.payment.total.generic.to_u32().unwrap_or(u32::MAX));
     // CR 609.4b, 702.66a: delve pays only generic mana the spell owes, while
     // the mana still missing depends on how freely the pool may be spent.
     let mut colored = mtg_contracts::mana_spend::payable(
-        &entry.total_cost,
-        txn.permission_spend(entry.play_permission.as_ref()),
+        &entry.payment.total,
+        txn.permission_spend(entry.permission()),
     );
     let mut deficit = std::mem::take(&mut colored.generic);
     let pool = txn.mana_payment_pool(entry.controller, txn.announced_mana_use(entry)?)?;
@@ -684,7 +738,7 @@ fn quote_finish_spell_mana(txn: &RulesTxn, viewer: PlayerId) -> Result<bool, Str
     let Frame::Mana { cast } = &txn.state.rules.frame else {
         return Ok(false);
     };
-    if !cast.origin.is_spell() || txn.top()?.controller != viewer {
+    if txn.top()?.controller != viewer {
         return Ok(false);
     }
     Ok(matches!(
@@ -698,7 +752,7 @@ fn finish_mana_frame(txn: &RulesTxn, mut cast: Casting) -> Result<Frame, String>
         if txn
             .mode_payment_objects(stack)?
             .is_none_or(|(cost, eligible)| eligible.len() >= cost.least_count())
-            && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.hybrid_colors))?
+            && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.declaration.hybrid))?
             && (txn.delve_decision(&cast)?.is_some()
                 || txn.can_pay_announced(stack, &txn.mana_due(stack, &cast)?)?)
         {
@@ -756,20 +810,6 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
     cast.spending_restricted = resolved;
     enter_spent_stage(txn, cast)
 }
-/// The cost stage after the mana spend is chosen.
-fn spent_frame(txn: &RulesTxn, cast: Casting) -> Result<Frame, String> {
-    Ok(
-        if txn.invocation_chosen_cost(txn.top()?)?.is_some()
-            || txn.invocation_counter_term(txn.top()?)?.is_some()
-        {
-            RulesTxn::chosen_cost_frame(cast)
-        } else if txn.invocation_sacrifice(txn.top()?).is_some() {
-            Frame::SacrificeCost { cast }
-        } else {
-            Frame::Payment { cast, order: None }
-        },
-    )
-}
 /// CR 601.2g-h: a {0} total with no card alternatives has nothing to
 /// produce or spend, so its mana window offers no decision.
 fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
@@ -786,17 +826,13 @@ fn spend_free_mana(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
     cast.spending = Some(BTreeMap::new());
     enter_spent_stage(txn, cast)
 }
+/// The cost stage after the mana spend is chosen.
 fn enter_spent_stage(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    match spent_frame(txn, cast)? {
-        Frame::Payment { cast, order: None } => txn.payment_step(cast),
-        frame => {
-            txn.rules_mut().frame = frame;
-            Ok(())
-        }
-    }
+    chosen_cost::pay_chosen_costs(txn, cast, None)
 }
 fn payment_step(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
-    txn.payment_step_with_objects(cast, &PaymentBinding::default())
+    let binding = chosen_cost::settled_binding(txn, txn.top()?)?;
+    txn.payment_step_with_objects(cast, &binding)
 }
 fn payment_step_with_objects(
     txn: &mut RulesTxn,
@@ -852,12 +888,12 @@ fn finish_announcement_payment(
 fn stack_spell_payment(
     txn: &RulesTxn,
     cast: &Casting,
-    selected: &[ObjectId],
+    selected: &[Vec<ObjectId>],
 ) -> Result<Option<BoundPayment>, String> {
     let stack = txn.top()?;
     txn.validate_cost_lock(stack)?;
     txn.validate_additional_cost_entry(stack)?;
-    if stack.id != cast.stack_id || stack.paid.is_some() || !stack.kind.is_spell() {
+    if stack.id != cast.stack_id || stack.payment.paid.is_some() || !stack.kind.is_spell() {
         return Err("announcement payment binding invariant".into());
     }
 
@@ -873,26 +909,11 @@ fn stack_spell_payment(
     {
         return Ok(None);
     }
-    if !txn.sacrifice_payable(stack, cast) {
+    let choosing = txn.choosing_terms(stack)?;
+    if !chosen_cost::picks_payable(txn, stack, &choosing, selected, None)? {
         return Ok(None);
     }
     let terms = txn.spell_cost_terms(stack)?;
-    let subjects = if let Some(chosen) = txn.invocation_chosen_cost(stack)? {
-        if !txn.chosen_cost_payable(player, source, &chosen, false, selected)? {
-            return Ok(None);
-        }
-        selected
-    } else if let Some((filter, ..)) = terms.iter().find_map(CostTerm::chosen_counter_placement) {
-        if !matches!(selected, [id] if txn.counter_cost_recipient(player, *id, Some(filter))) {
-            return Ok(None);
-        }
-        selected
-    } else if selected.is_empty() {
-        &cast.sacrifices
-    } else {
-        return Err("unexpected cast cost selection".into());
-    };
-
     let spending = cast
         .spending
         .clone()
@@ -931,8 +952,11 @@ fn stack_spell_payment(
             player,
         },
         fixed,
-        phyrexian_life(&stack.hybrid_colors),
-        PaymentBinding::objects(subjects.to_vec()),
+        phyrexian_life(&stack.declaration.hybrid),
+        PaymentBinding {
+            selected: selected.to_vec(),
+            counter: None,
+        },
     )))
 }
 /// CR 106.6: what the units spent on a cast spell do to it.
@@ -978,11 +1002,13 @@ fn finish_paid_cast(
     cast: &Casting,
     riders: SpentRiders,
 ) -> Result<(), String> {
-    let entry = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
-    entry.mana_uncounterable = riders.uncounterable;
-    entry.mana_entry_counters = riders.entry_counters;
+    let paid = (txn.rules_mut().stack.last_mut())
+        .and_then(|entry| entry.cast.as_mut())
+        .ok_or("missing stack")?;
+    paid.mana_uncounterable = riders.uncounterable;
+    paid.mana_entry_counters = riders.entry_counters;
     // CR 723.3c, 601.2i: an abandoned proposal never reaches this point.
-    if stack.play_permission == Some(casting::PlayPermissionId::Prepare) {
+    if stack.permission() == Some(&casting::PlayPermissionId::Prepare) {
         let source = txn.state.rules.tokens[&stack.source_id()?.card].source;
         if let Some(permanent) = txn.rules_mut().objects.get_mut(&source.card)
             && permanent.id == source
@@ -1000,11 +1026,15 @@ fn finish_paid_cast(
         &cast.spending_restricted,
     )?;
     txn.collect_cast_triggers(stack)?;
-    txn.consume_play_permission(stack)?;
+    cast_uses::spend(txn, stack)?;
+    if let Some(ability) = (stack.permission()).and_then(cast_uses::StaticPlace::of_permission) {
+        let (player, spell) = (stack.controller, stack.source_id()?);
+        permission_riders::give(txn, ability, player, spell, stack.id)?;
+    }
     txn.rules_mut().commanders.record_cast(
         stack.source_id()?.card,
         stack.controller,
-        stack.cast_from,
+        stack.cast_facts()?.from,
     )?;
     Ok(())
 }

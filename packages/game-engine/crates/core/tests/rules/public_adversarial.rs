@@ -352,10 +352,10 @@ fn command_tax_freeze_and_departure_invalidating_accepted_return_receipts() {
             let ann = g.snapshot().unwrap();
             assert!(Game::restore(prep.clone(), &ann).is_ok());
             reject_forged(&prep, &ann, |v| {
-                v["state"]["stack"][0]["total_cost"]["generic"] = "2".into()
+                v["state"]["stack"][0]["payment"]["total"]["generic"] = "2".into()
             });
             let fh = json!({"zone": "hand", "owner": 0});
-            reject_forged(&prep, &ann, |v| v["state"]["stack"][0]["cast_from"] = fh);
+            reject_forged(&prep, &ann, |v| v["state"]["stack"][0]["cast"]["from"] = fh);
             tap_land(&mut g, 0);
             input(&mut g, finish_pay(false));
             assert!(request(&g).1.reason == Reason::Priority && tax(&g, 0, 0) == q(2));
@@ -363,10 +363,12 @@ fn command_tax_freeze_and_departure_invalidating_accepted_return_receipts() {
             assert!(Game::restore(prep.clone(), &done).is_ok());
             let v: Value = serde_json::from_str(&done).unwrap();
             let s0 = &v["state"]["stack"][0];
-            assert!(s0["total_cost"]["generic"] == "0" && s0["paid"]["generic"] == "0");
+            assert!(
+                s0["payment"]["total"]["generic"] == "0" && s0["payment"]["paid"]["generic"] == "0"
+            );
             reject_forged(&prep, &done, |v| {
-                v["state"]["stack"][0]["total_cost"]["generic"] = "2".into();
-                v["state"]["stack"][0]["paid"]["generic"] = "2".into();
+                v["state"]["stack"][0]["payment"]["total"]["generic"] = "2".into();
+                v["state"]["stack"][0]["payment"]["paid"]["generic"] = "2".into();
             });
             pass_n(&mut g, 5);
             tap_land(&mut g, 1);

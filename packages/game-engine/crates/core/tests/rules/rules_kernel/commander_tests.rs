@@ -70,7 +70,9 @@ fn command_casts_charge_exact_tax_failed_cast_reverses_and_forgeries_reject() {
     assert!(g.object_id(c(0)) == Some(returned) && !g.state.rules.objects[&c(2)].tapped);
     assert_eq!(tax(&g, 0, 0), q(2));
     g.play_spell(0).pay(&[2, 3, 4]).to_priority();
-    assert!(tax(&g, 0, 0) == q(4) && g.top().unwrap().paid.as_ref().unwrap().generic == q(2));
+    assert!(
+        tax(&g, 0, 0) == q(4) && g.top().unwrap().payment.paid.as_ref().unwrap().generic == q(2)
+    );
     pass_round(&mut g);
 }
 

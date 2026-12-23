@@ -134,7 +134,16 @@ fn kicked_spells_and_commander_triggers_widen_the_mode_count() {
         record!("760e8561-4ec6-4594-ba5d-f79cb9f25fd0"),
         record!("3e2034ee-adc5-4a24-9605-c9722bf813c1"),
         record!("cf751552-156f-4f81-ac94-9814dce099f9"),
+        record!("492e0e6c-8c27-4376-938b-f8a8b6205810"),
     ];
+    // CR 601.2b: with no legal mode it is cast kicked, choosing none.
+    exec(
+        &mut setup(
+            &cards,
+            "any; 0H Inscription of Ruin; 0B Swamp*7; 1B Leyline of Sanctity",
+        ),
+        "concede 2; concede 3; cast 0; pay 1..=7; settle; chk zone 0=G0",
+    );
     let board = "any; 0H Inscription of Ruin; 0G Grizzly Bears; 1B Grizzly Bears; 1H Island*2; 0B Swamp*7; 0B SOLDIER Military Program; 0B Strionic Resonator; 0B! Isamaru, Hound of Konda; 1B! Isamaru, Hound of Konda";
     let copy = "req; restore; act 13; t s0; pay 10,11; pass 4; req; chk stack=2; restore";
     for script in [

@@ -350,6 +350,7 @@ fn validate_fused(d: &Definition, back: &Definition, fused: &Definition) -> Resu
         || !fused.keywords.is_empty()
         || !fused.protection_qualities.is_empty()
         || fused.only_from_graveyard
+        || fused.cast_restriction.is_some()
     {
         return Err("inconsistent fused split definition".into());
     }

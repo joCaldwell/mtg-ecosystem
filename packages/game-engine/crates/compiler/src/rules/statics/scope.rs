@@ -105,7 +105,11 @@ pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope,
     if spell {
         spell_class(&mut filter)?;
     }
-    Ok(Scope::matching(static_filter(&filter)?))
+    // CR 110.4b: "a permanent spell" is one that would become a permanent.
+    let permanent = (filter.permanent.take_if(|_| spell)).map(|_| kir::Atom::permanent_card());
+    let mut pred = static_filter(&filter)?;
+    pred.0.extend(permanent);
+    Ok(Scope::matching(pred))
 }
 
 /// CR 109.2: a spell rule's subject and each of its alternatives at any

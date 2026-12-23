@@ -87,7 +87,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     return <TableAction key={action.id} tone={main ? 'go' : 'quiet'} keys={action.id === spaceId ? ['Space'] : undefined} badge={action.badge} disabled={disabled} busy={busy} card={action.card} lights={action.lights}
       className={[action.owner !== undefined && styles.owned, action.short && styles.short].filter(Boolean).join(' ') || undefined}
       style={action.owner !== undefined ? { '--game-seat': `var(--game-seat-${action.owner})` } as CSSProperties : undefined}
-      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} /></TableAction>;
+      title={action.title && spokenMana(action.title)} aria-pressed={action.pressed} aria-current={action.current || undefined} onClick={press(action, main)}>{action.media}<PlayManaText text={action.label} />{action.was && <s aria-hidden="true"><PlayManaText text={action.was} /></s>}</TableAction>;
   };
   const rowOptions = row && (row.content || row.options.length) ? <>
     {row.content}
@@ -100,7 +100,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
-    insufficient={payment.insufficient} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
+    insufficient={payment.insufficient} waterbend={payment.waterbend} alternative={payment.alternative ?? null} proceed={payment.proceed ? {
       label: payment.finishing || !payment.continuing ? payment.alternative ?? 'Continue' : 'Continue', disabled: !payment.finishing && !payment.continuing,
       onSelect: payment.plan.length && !payment.finishing ? payment.pay : () => respond(finishAnswer(true)),
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}

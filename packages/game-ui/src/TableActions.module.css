@@ -401,8 +401,10 @@ button.choice:focus-visible { outline: 2px solid var(--game-text); outline-offse
 }
 button.choice:disabled:not([data-locked]) { background: rgb(255 255 255 / .05); color: var(--game-disabled); cursor: default; }
 button.choice[data-locked] { cursor: default; }
+.choice[data-short] { color: var(--game-muted); }
 .choiceText { flex: 1; min-inline-size: 0; }
-.choiceCost { flex: none; display: inline-flex; }
+.choiceCost { flex: none; display: inline-flex; gap: .375rem; }
+.choiceCost s { opacity: .6; }
 .choiceBox {
   flex: none;
   display: inline-grid;

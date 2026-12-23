@@ -23,6 +23,7 @@ mod statics;
 mod targets;
 mod triggers;
 
+pub(in crate::kir) use costs::given_cost_admitted;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};
 pub use targets::Route;
@@ -82,7 +83,6 @@ fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), Strin
 /// queries run these, so a definition whose surface no runtime executes
 /// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
-    statics::check_static_play_permissions(d)?;
     let (linked_exiles, linked_reads) = triggers::count_linked_exile(d)?;
     shells::check_saga_shell(d)?;
     if (linked_exiles, linked_reads) != (0, 0) && (linked_exiles != 1 || linked_reads == 0) {
@@ -94,6 +94,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     shells::check_card_kind_shell(d)?;
     let chosen_graveyard_cost = keywords::check_cast_keywords(d)?;
     keywords::check_alternative_costs(d)?;
+    if let Some(restriction) = &d.cast_restriction
+        && (d.spell.is_none() || !restriction.admitted())
+    {
+        return cell("spell", "cast_restriction");
+    }
     keywords::check_echo_triggers(d)?;
     programs::check_spell_programs(d, chosen_graveyard_cost)?;
     statics::check_face_statics(d)?;

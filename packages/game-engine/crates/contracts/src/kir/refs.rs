@@ -207,6 +207,11 @@ pub enum Ref {
     CostResult {
         role: StepRole,
     },
+    /// CR 601.2b, 702.174a: the opponent the caster chose to pay an option of
+    /// the card ([`crate::CastOption::opponent`]), for the spell and for the
+    /// enters trigger of the permanent it became.
+    #[serde(deserialize_with = "no_operands")]
+    ChosenOpponent,
     /// A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`].
     BoundVar {
         id: u32,

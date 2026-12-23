@@ -891,9 +891,10 @@ mod tests {
         let mut rows: Vec<String> = crate::fixtures::FILES
             .iter()
             .filter(|(name, _)| name.starts_with("cards/"))
+            .map(|&(_, raw)| raw)
+            .filter(|raw| ![UNSUPPORTED, UNPARSED].contains(raw))
             .step_by(40)
             .take(38)
-            .map(|&(_, raw)| raw)
             .chain([UNSUPPORTED, UNPARSED])
             .enumerate()
             .map(|(index, raw)| {

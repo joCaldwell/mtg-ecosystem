@@ -82,7 +82,6 @@ impl Frame {
                 | Frame::AnnounceX { cast: _ }
                 | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
-                | Frame::SacrificeCost { cast: _ }
                 | Frame::ChosenObjectCost {
                     cast: _,
                     counter_source: _,
@@ -251,7 +250,7 @@ impl Published {
             previous_turn_owner: _,
             citys_blessing,
             original_seating,
-            play_permission_uses,
+            cast_uses,
             commanders,
             commander_returns,
             linked_exile,
@@ -296,7 +295,7 @@ impl Published {
             && *simultaneous_losses == was.simultaneous_losses
             && *losing_players == was.losing_players
             && *original_seating == was.original_seating
-            && *play_permission_uses == was.play_permission_uses
+            && *cast_uses == was.cast_uses
             && *detached == was.detached
             && *interrupted == was.interrupted
             && *next_effect_id == was.next_effect_id

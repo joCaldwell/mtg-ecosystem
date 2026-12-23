@@ -1,0 +1,325 @@
+//! CR 113.10, 601.2, 611.2f, 611.3a: what permanents and resolved rules give
+//! the spells a player casts: tap keywords, triggers, cast options, prices
+//! and timing. The one place that decides which gifts reach a cast.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+use ability_layers::{GrantKey, StaticKey};
+use cast::OptionRef;
+use copiable_identity::ValuesKey;
+use history_query::{HistoryContext, HistoryId};
+use mtg_contracts::kir::{
+    HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, SpellAbilityGrant,
+    SpellOptionGift, SpellRuleGift, StaticEffect, StaticRule,
+};
+use optional_costs::KeyedOption;
+use std::borrow::Cow;
+
+/// A cast as a gift reads it.
+pub(super) struct SpellCast<'a> {
+    pub caster: PlayerId,
+    pub from: Zone,
+    /// CR 708.4: a face-down spell's are its face-down values.
+    pub characteristics: Cow<'a, Characteristics>,
+    /// The spell once it is on the stack; none before the cast.
+    pub entry: Option<StackId>,
+}
+
+impl SpellCast<'_> {
+    /// The cast that put `entry` on the stack; none for a copy (CR 707.10).
+    pub(super) fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Self>, String> {
+        let Some(from) = entry.cast_zone().filter(|_| entry.kind.is_spell()) else {
+            return Ok(None);
+        };
+        let values = txn.derived_characteristics_with_sources(entry.source_id()?, None)?;
+        Ok(Some(Self {
+            caster: entry.controller,
+            from,
+            characteristics: Cow::Owned(values),
+            entry: Some(entry.id),
+        }))
+    }
+
+    pub(super) fn reaches(&self, from: Option<HistoryZone>, spells: &Pred) -> bool {
+        from.is_none_or(|zone| history_query::zone_matches(zone, Some(self.from), self.caster))
+            && spells.matches_characteristics(&self.characteristics) == Some(true)
+    }
+
+    /// CR 611.2f: what resolved rules give it: each lasting rule that
+    /// matches, and each `next` rule it spent or, before the cast, would.
+    pub(super) fn rules<'t>(
+        &self,
+        txn: &'t RulesTxn,
+    ) -> impl Iterator<Item = (&'t ResolvedEffect, &'t SpellGift)> {
+        txn.state.rules.effects.iter().filter_map(|effect| {
+            let ResolvedEffectKind::SpellRule {
+                caster,
+                spells,
+                from,
+                next,
+                gives,
+                spent_by,
+            } = &effect.kind
+            else {
+                return None;
+            };
+            let spent = if *next { *spent_by } else { None };
+            let applies = if *next && self.entry.is_some() {
+                spent == self.entry
+            } else {
+                spent.is_none() && *caster == self.caster && self.reaches(*from, spells)
+            };
+            applies.then_some((effect, gives))
+        })
+    }
+
+    /// CR 611.3a: the `wanted` gifts battlefield statics give it now.
+    pub(super) fn grants<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        wanted: impl Fn(&SpellRuleGift) -> bool,
+    ) -> Result<Vec<(StaticKey, &'t SpellAbilityGrant)>, String> {
+        let mut grants = vec![];
+        if !any_static(txn) {
+            return Ok(grants);
+        }
+        for (source, key, effect) in txn.battlefield_statics_keyed(None)? {
+            let Some(StaticRule::SpellAbility(grant)) =
+                txn.unpack_static_rule(source, effect, |r| {
+                    matches!(r, StaticRule::SpellAbility(_))
+                })?
+            else {
+                continue;
+            };
+            if wanted(&grant.gives)
+                && txn.static_player(&grant.caster, source.controller, self.caster)
+                && self.reaches(grant.from, &grant.spells)
+                && self.is_nth(txn, grant)?
+            {
+                grants.push((key, grant));
+            }
+        }
+        Ok(grants)
+    }
+
+    /// CR 611.3a: whether it is the caster's `nth` matching cast of the
+    /// turn. The history has a cast once it is complete (CR 601.2i), so
+    /// until then it is one more than the casts before it.
+    fn is_nth(&self, txn: &RulesTxn, grant: &SpellAbilityGrant) -> Result<bool, String> {
+        let Some(nth) = grant.nth else {
+            return Ok(true);
+        };
+        let history = &txn.state.rules.history;
+        if let Some(entry) = self.entry.filter(|id| history.cast(*id).is_some()) {
+            return nth_cast(txn, grant, entry, self.caster, self.caster);
+        }
+        let query = matching_casts(grant, HistoryWindow::Turn, HistoryPlayer::Controller);
+        let before = txn.read_history(&query, HistoryContext::for_controller(self.caster))?;
+        Ok(before == i64::from(nth - 1).into())
+    }
+}
+
+/// Whether any static on the battlefield may give spells something.
+pub(super) fn any_static(txn: &RulesTxn) -> bool {
+    let summary = txn.static_summary();
+    summary.unresolved || summary.spell_ability
+}
+
+fn matching_casts(
+    grant: &SpellAbilityGrant,
+    window: HistoryWindow,
+    player: HistoryPlayer,
+) -> HistoryQuery {
+    let filter = HistoryCast {
+        from: grant.from,
+        spell: grant.spells.clone(),
+        ..HistoryCast::default()
+    };
+    HistoryQuery::casts(window, player, filter)
+}
+
+/// CR 611.3a: whether the completed `cast` is the caster's `nth` this turn
+/// that the grant's zone and filter admit, counting every cast of the turn up
+/// to and including it, whether or not the grantor was there.
+pub(super) fn nth_cast(
+    txn: &RulesTxn,
+    grant: &SpellAbilityGrant,
+    cast: StackId,
+    caster: PlayerId,
+    controller: PlayerId,
+) -> Result<bool, String> {
+    let Some(nth) = grant.nth else {
+        return Ok(true);
+    };
+    let query = matching_casts(
+        grant,
+        HistoryWindow::EventPrefix,
+        HistoryPlayer::EventPlayer,
+    );
+    let event = HistoryId::Cast(cast);
+    let context = HistoryContext {
+        event_player: Some(caster),
+        event: Some(&event),
+        ..HistoryContext::for_controller(controller)
+    };
+    Ok(txn.read_history(&query, context)? == i64::from(nth).into())
+}
+
+/// CR 601.2b, 611.3a: whether the options permanents give `entry` are still to
+/// be read. Once its options are announced it keeps those it chose, and one
+/// that was offered none has none.
+pub(super) fn options_ahead(txn: &RulesTxn, entry: &StackInstance) -> bool {
+    entry.declaration.options.is_none()
+        && entry.payment.lock.is_none()
+        && entry.payment.paid.is_none()
+        && match &txn.state.rules.frame {
+            Frame::ChooseModes { .. } | Frame::AdditionalCosts { .. } => true,
+            frame => (frame.announcement()).is_none_or(|cast| cast.stack_id != entry.id),
+        }
+}
+
+/// CR 118.8-9, 601.2b: a cast option a permanent gave a spell. The spell
+/// keeps it, so it is paid as announced whatever becomes of the permanent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GivenOption {
+    /// The permanent's ability, by its place in the face `key` names.
+    pub(super) grant: GrantKey,
+    pub(super) key: ValuesKey,
+    pub(super) option: CastOption,
+}
+
+impl GivenOption {
+    /// The permanent whose ability gives it.
+    pub fn source(&self) -> Option<ObjectId> {
+        match self.grant {
+            GrantKey::Static { grantor, .. } => Some(grantor),
+            _ => None,
+        }
+    }
+
+    /// CR 702.78b: whether it came from this very gift, as a record names it
+    /// ([`ability_layers::grant_origin`]).
+    pub(super) fn is_from(&self, grant: GrantKey, key: ValuesKey) -> bool {
+        self.grant == grant && self.key == key
+    }
+
+    /// The gift as its card prints it, wherever the permanent is now.
+    fn printed<'t>(&self, txn: &'t RulesTxn) -> Option<&'t SpellOptionGift> {
+        let GrantKey::Static { static_ability, .. } = self.grant else {
+            return None;
+        };
+        let face = txn.face_definition(self.key).ok()?;
+        match &face.static_abilities.get(static_ability as usize)?.effect {
+            StaticEffect::Rule {
+                rule: StaticRule::SpellAbility(grant),
+                ..
+            } => match &grant.gives {
+                SpellRuleGift::Option(given) => Some(given),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// CR 107.3a, 702.56a: whether each payment repeats the spell's own mana
+    /// cost, with its X and hybrid symbols.
+    pub(super) fn own_mana(&self, txn: &RulesTxn) -> bool {
+        self.printed(txn).is_some_and(|given| given.own_mana)
+    }
+
+    /// The ability, when it may be used only so often each turn.
+    pub(super) fn limited(&self) -> Option<cast_uses::StaticPlace> {
+        match self.grant {
+            GrantKey::Static {
+                grantor,
+                static_ability,
+                ..
+            } => Some(cast_uses::StaticPlace {
+                source: grantor,
+                key: self.key,
+                ability: static_ability,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_limited(&self, txn: &RulesTxn) -> bool {
+        self.printed(txn).is_some_and(|given| given.limit.is_some())
+    }
+
+    /// The save check: the option is what its card gives a spell with this
+    /// `definition`. It reads no permanent, which may be gone.
+    pub(super) fn valid(&self, txn: &RulesTxn, definition: &Definition) -> bool {
+        (self.printed(txn)).is_some_and(|given| self.option == priced(given, definition))
+    }
+}
+
+/// CR 702.56a, 601.2b: how often the completed `cast` paid the option that
+/// came with the granted trigger `origin` names.
+pub(super) fn times_paid(
+    txn: &RulesTxn,
+    cast: StackId,
+    origin: &effects::GrantedOrigin,
+) -> Result<Quantity, String> {
+    let cast = (txn.state.rules.history.cast(cast)).ok_or("missing witnessed cast")?;
+    let paid = cast.paid_costs.iter().filter(|row| {
+        matches!(&row.option, OptionRef::Granted(given)
+            if given.is_from(origin.grant, origin.key))
+    });
+    Ok(paid.map(|row| i64::from(row.times)).sum::<i64>().into())
+}
+
+/// The option a gift is for a spell with this `definition`.
+fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
+    let mut option = (*given.option).clone();
+    if given.own_mana {
+        option.mana = Some(definition.characteristics.mana_cost.clone());
+    }
+    option
+}
+
+/// CR 118.8-9, 601.2b: the options permanents give this cast now, the
+/// alternatives only when `instead` lets it take one (CR 118.9a). Each gift
+/// is an option of its own (CR 702.78b), but alternatives that cost the same
+/// and count nothing are one.
+pub(super) fn given_options(
+    txn: &RulesTxn,
+    cast: &SpellCast<'_>,
+    definition: &Definition,
+    instead: bool,
+) -> Result<Vec<KeyedOption<'static>>, String> {
+    let mut options: Vec<KeyedOption<'static>> = vec![];
+    let no_mana_cost = definition.characteristics.front_face_mana_value.is_some();
+    let wanted = |gift: &SpellRuleGift| {
+        matches!(gift, SpellRuleGift::Option(given)
+            if (instead || !given.option.alternative())
+                // CR 118.6: a spell without a mana cost can't repeat it.
+                && !(given.own_mana && no_mana_cost))
+    };
+    for (key, grant) in cast.grants(txn, wanted)? {
+        let SpellRuleGift::Option(gift) = &grant.gives else {
+            continue;
+        };
+        let (key, grant) = ability_layers::grant_origin(txn, key.grant(0)?)?;
+        let option = priced(gift, definition);
+        let given = GivenOption {
+            grant,
+            key,
+            option: option.clone(),
+        };
+        if (given.limited()).is_some_and(|ability| !ability.open(txn, cast.caster)) {
+            continue;
+        }
+        let same = option.alternative()
+            && gift.limit.is_none()
+            && options.iter().any(|(other, cost)| {
+                **cost == option
+                    && matches!(other, OptionRef::Granted(other)
+                        if !other.is_limited(txn))
+            });
+        if !same {
+            options.push((OptionRef::Granted(Box::new(given)), Cow::Owned(option)));
+        }
+    }
+    Ok(options)
+}

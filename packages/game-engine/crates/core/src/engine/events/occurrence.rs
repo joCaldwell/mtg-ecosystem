@@ -222,6 +222,8 @@ fn apply_occurrence_leaf(
                 .ok_or("missing attachment")?;
             if previous != target {
                 o.attached_to = target;
+                // CR 702.103f.
+                o.bestowed &= target.is_some();
                 o.attachment_timestamp = allocation;
                 if let Some(timestamp) = allocation {
                     o.keyword_timestamp = Some(timestamp);
@@ -1189,7 +1191,8 @@ fn apply_occurrence_leaf(
             object,
             destination,
         } => {
-            let (intended, entry) = entry_gift::entry_terms(authority, *object, *destination);
+            let (intended, entry) =
+                entry_gift::entry_terms(_txn, authority, *object, *destination)?;
             let (attached_to, attacking) = (entry.attached_to, entry.attacking);
             let face_down = matches!(
                 authority,

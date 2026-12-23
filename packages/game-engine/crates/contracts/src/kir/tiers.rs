@@ -29,6 +29,7 @@ pub fn check_executes_program(
 ) -> Result<(), String> {
     executes::program(p, context, zone, event, announced_x)
 }
+pub(in crate::kir) use executes::given_cost_admitted;
 pub(super) use executes::validate_resolution_targets;
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
@@ -441,6 +442,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
      -> Result<(), KirError> {
         let env = Env {
             cast_options: &d.cast_options,
+            given: granted.then(|| d.option_given_with(p)).flatten(),
             in_combat,
             linked_type,
             aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
@@ -589,6 +591,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 .iter()
                 .map(|a| a.restriction.as_ref().and_then(|r| r.condition.as_ref())),
         )
+        .chain((d.cast_restriction.iter()).map(|r| r.condition.as_ref()))
         .flatten();
     if conditions.into_iter().any(reads_unsampled_history) {
         tiers = tiers.meet(Tiers {
@@ -636,7 +639,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.convoke
         && !d.delve
         && d.cast_options.is_empty()
-        && d.play_permission_cost().is_none()
+        && d.play_permission_costs().next().is_none()
         && d.face_down.is_none()
         && !d.triggered.iter().any(|t| {
             matches!(

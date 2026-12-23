@@ -97,11 +97,27 @@ impl From<mtg_contracts::kir::ActivationBan> for VisibleActivationBan {
 }
 
 /// CR 702.143c, 716.3d: public exile play-permission designation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleExileDesignation {
     Adventure,
     Foretold,
+    /// CR 702.170c.
+    Plotted,
+    /// CR 702.185b.
+    Warped,
 }
 
 impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
@@ -109,6 +125,8 @@ impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
         match d {
             mtg_contracts::ExileDesignation::Adventure => Self::Adventure,
             mtg_contracts::ExileDesignation::Foretold => Self::Foretold,
+            mtg_contracts::ExileDesignation::Plotted => Self::Plotted,
+            mtg_contracts::ExileDesignation::Warped => Self::Warped,
         }
     }
 }
@@ -199,7 +217,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
     }
 }
 
-/// CR 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
+/// CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -207,6 +225,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
 pub enum TapPayKind {
     Convoke,
     Improvise,
+    Waterbend,
 }
 
 impl TapPayKind {
@@ -214,6 +233,7 @@ impl TapPayKind {
         match self {
             Self::Convoke => "convoke",
             Self::Improvise => "improvise",
+            Self::Waterbend => "waterbend",
         }
     }
 }
@@ -223,15 +243,6 @@ impl From<mtg_contracts::kir::TapKeyword> for TapPayKind {
         match k {
             mtg_contracts::kir::TapKeyword::Convoke => Self::Convoke,
             mtg_contracts::kir::TapKeyword::Improvise => Self::Improvise,
-        }
-    }
-}
-
-impl From<TapPayKind> for mtg_contracts::kir::TapKeyword {
-    fn from(k: TapPayKind) -> Self {
-        match k {
-            TapPayKind::Convoke => Self::Convoke,
-            TapPayKind::Improvise => Self::Improvise,
         }
     }
 }
@@ -938,7 +949,13 @@ pub enum VisibleObjectDesignation {
     Monstrous,
     Goaded,
     RingBearer,
-    Unlocked { half: DoorHalf },
+    Unlocked {
+        half: DoorHalf,
+    },
+    /// CR 702.170c: an exiled card.
+    Exiled {
+        designation: VisibleExileDesignation,
+    },
 }
 
 impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
@@ -950,6 +967,9 @@ impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
             D::Goaded => Self::Goaded,
             D::RingBearer => Self::RingBearer,
             D::Unlocked { half } => Self::Unlocked { half: half.into() },
+            D::Exiled { designation } => Self::Exiled {
+                designation: designation.into(),
+            },
         }
     }
 }

@@ -1769,7 +1769,16 @@ fn reduce_history<'a>(
         if let Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) =
             actual.facet(FacetKind::ZoneAction)
         {
-            push(*player, HistoryFact::Discarded { cycled: *cycled });
+            let card = match actual.facet(FacetKind::Moved) {
+                Some(Facet::Moved { change, .. })
+                    if matches!(change.destination, Zone::Graveyard { .. }) =>
+                {
+                    Some(change.successor)
+                }
+                _ => None,
+            };
+            let cycled = *cycled;
+            push(*player, HistoryFact::Discarded { cycled, card });
         }
         if let Some(Facet::Draw {
             player,

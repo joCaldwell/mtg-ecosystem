@@ -3,7 +3,6 @@ use super::*;
 
 pub(in crate::compose) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
-        "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
         "splice" => Some("keyword:splice:private-reveal-and-spell-text-composition"),
         _ => None,
     }
@@ -53,7 +52,14 @@ pub(in crate::compose) fn proves_complex_keyword(
             costs::keyword(keyword, line).is_ok()
         }
         "casualty" => casualty(keyword, text).is_ok(),
+        "gift" if parameters(keyword) == ["gift"] => super::gift(keyword, text).is_ok(),
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, 0, text).is_ok(),
+        "awaken" if parameters(keyword) == ["amount", "cost"] => {
+            numbered_alternative(keyword, CastKeyword::Awaken, text).is_ok()
+        }
+        "impending" if parameters(keyword) == ["amount", "cost"] => {
+            numbered_alternative(keyword, CastKeyword::Impending, text).is_ok()
+        }
         "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
         "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
         _ => false,
@@ -139,8 +145,23 @@ const NAMED: &[&str] = &[
     "escalate",
     "overload",
     "mutate",
+    "bestow",
+    "impending",
+    "awaken",
+    "cleave",
     "spectacle",
     "disturb",
+    "prowl",
+    "surge",
+    "freerunning",
+    "blitz",
+    "plot",
+    "warp",
+    "web-slinging",
+    "sneak",
+    "mayhem",
+    "emerge",
+    "harmonize",
     "split second",
     "outlast",
     "level up",
@@ -153,6 +174,8 @@ const NAMED: &[&str] = &[
     "offspring",
     "replicate",
     "casualty",
+    "conspire",
+    "gift",
     "buyback",
     "evoke",
     "echo",
@@ -333,14 +356,17 @@ pub(in crate::compose) fn admit(keyword: &mut ast::KeywordInstance) -> Result<()
         | "echo" | "entwine" | "escalate" | "overload" | "mutate" | "unearth" | "encore"
         | "embalm" | "eternalize" | "dash" | "escape" | "cycling" | "ninjutsu" | "flashback"
         | "morph" | "megamorph" | "disguise" | "outlast" | "level up" | "spectacle" | "disturb"
-        | "foretell" | "madness" | "miracle" | "transmute" | "scavenge" => &["cost"],
+        | "foretell" | "madness" | "miracle" | "transmute" | "scavenge" | "prowl" | "surge"
+        | "freerunning" | "blitz" | "plot" | "warp" | "web-slinging" | "sneak" | "mayhem"
+        | "emerge" | "harmonize" | "bestow" | "cleave" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
+        "gift" => &["gift"],
         "partner with" => &["pairedWith"],
-        "suspend" | "reinforce" => &["amount", "cost"],
+        "suspend" | "reinforce" | "impending" | "awaken" => &["amount", "cost"],
         "crew" | "casualty" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage"
         | "annihilator" | "hideaway" | "graft" | "fabricate" | "modular" | "vanishing" => {
             &["amount"]

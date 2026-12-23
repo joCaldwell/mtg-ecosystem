@@ -795,7 +795,7 @@ fn facts(
                 source: entry.source,
                 controller: entry.controller,
                 spell: entry.kind.is_spell(),
-                paid: entry.paid.clone(),
+                paid: entry.payment.paid.clone(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

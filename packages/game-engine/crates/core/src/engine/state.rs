@@ -268,6 +268,8 @@ pub(in crate::engine) struct StaticSummary {
     pub land_type_setters: bool,
     pub ability_removers: bool,
     pub layer_type: bool,
+    /// CR 702.103b: a permanent is bestowed, a layer-4 effect of its own.
+    pub bestowed: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
     pub grant_ability: bool,
@@ -563,7 +565,7 @@ state_layout! {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         citys_blessing: BTreeSet<PlayerId>,
         original_seating: Shared<Vec<PlayerId>>,
-        play_permission_uses: [Vec<casting::PlayPermissionUse>; 4],
+        cast_uses: [Vec<cast_uses::CastUse>; 4],
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,

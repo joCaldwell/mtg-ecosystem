@@ -1180,7 +1180,8 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     // Repeatable kicker + targetless overload + dash permanent completion
     let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{"repeat":true}},"mana":{"generic":"1","colored":[]}}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(kick)));
-    let mut g = g4(cat, "Grizzly Bears", "", "Forest");
+    let forests = "0:Forest;0:Forest;0:Forest;0:Forest";
+    let mut g = g4(cat, "Grizzly Bears", forests, "Forest");
     Driver::cast(&mut g, CardId(0));
     let d = g.req();
     out.push(g.fork());
@@ -1208,7 +1209,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","usable_from":["hand","command"],"mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
+    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true}}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(dash)));
     let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
     Driver::cast(&mut g, CardId(0));
@@ -1629,7 +1630,11 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let receipt = json!(history_query::CompletionCosts {
         oracle_id: oracle_id(&lg.prepared.catalog, "Darksteel Relic").to_owned(),
         face: mtg_contracts::CardFace::Front,
-        selected: vec![mtg_contracts::CastOptionKey::Printed(0)],
+        selected: vec![ChosenOption {
+            option: OptionRef::Printed(mtg_contracts::CastOptionKey::Printed(0)),
+            times: 2,
+            picked: None,
+        }],
     });
     facts.insert("completion_costs".into(), receipt.clone());
     ls["state"]["objects"]["0"]["completion_costs"] = receipt;
@@ -1867,18 +1872,19 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
     let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
-    ex["state"]["play_permission_uses"] = json!([[{"permission": grant, "count": 1}], [], [], []]);
-    ex["state"]["stack"][0]["play_permission"] = grant;
+    let used = json!({"source": obj, "key": {"card": obj.card}, "ability": 0});
+    ex["state"]["cast_uses"] = json!([[{"of": used, "count": 1}], [], [], []]);
+    ex["state"]["stack"][0]["cast"]["permission"] = grant;
     ex["state"]["visibility"][0]["last_view"]["stack"][0]["permission_oracle_id"] =
         json!(B.get().definitions[0].oracle_id);
-    ex["state"]["stack"][0]["play_permission"]["static"]["selection"] =
+    ex["state"]["stack"][0]["cast"]["permission"]["static"]["selection"] =
         json!({"chosen": "creature_type", "kind": "Bear"});
     ex["state"]["citys_blessing"] = json!([0, 1]);
     (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");
     ex["state"]["stack"][0]["mode_condition"] = ce(true, "1");
-    ex["state"]["stack"][0]["alternative_condition"] = ce(false, "0");
+    ex["state"]["stack"][0]["cast"]["option_condition"] = ce(false, "0");
     out.push(jstr(&ex));
 
     let orig = copy0.state.rules.stack[0].source.unwrap();

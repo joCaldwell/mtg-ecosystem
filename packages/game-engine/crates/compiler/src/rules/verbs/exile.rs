@@ -481,7 +481,7 @@ pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
     let [ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
         return false;
     };
-    let Ok(play) = play_card::free(play) else {
+    let Ok((play, kir::PlayCost::Free)) = play_card::offered(play) else {
         return false;
     };
     reveal::plain(sentence)

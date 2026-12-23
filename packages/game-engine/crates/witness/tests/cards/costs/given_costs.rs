@@ -1,0 +1,160 @@
+//! CR 113.10, 118.9, 601.2b, 601.2f-i, 702.78: costs, prices and timing that a permanent or a resolved effect gives the spells you cast.
+use super::*;
+use mtg_witness::run_cases;
+
+const WORT: &str = record!("d6b67c7e-3b24-4f60-8e3a-c6ca45229d7f");
+const FIST: &str = record!("6fd5e591-fae8-4128-a4d3-a848c8a8ffda");
+const KAZA: &str = record!("0b8517c0-0441-4fd9-99ec-2274e57c3cb6");
+const DJINN: &str = record!("d7dcf1be-2779-419d-8c90-03800f9e7ea2");
+const ANHELO: &str = record!("d3c3f293-6790-4dce-900a-8af0464c2572");
+const REFUGE: &str = record!("357ed28b-899f-404b-94ff-6fb2ef81d87b");
+const ZAFFAI: &str = record!("3f8a8650-0e38-4926-8f48-526351e6a863");
+const BREATH: &str = record!("1954994f-17bf-4ea5-af72-60f9bfcb6569");
+const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
+const INSIGHT: &str = record!("a2cb30d7-c0a9-4f79-bc19-fc88c4986725");
+const FLING: &str = record!("24227761-b50e-4b9e-93a2-e82d053b3e3d");
+const STATUARY: &str = record!("78b2b68d-6e27-49f3-8373-6e19faf6f679");
+const SALVE: &str = record!("8da8644c-75a1-4fe9-8e94-900d948d631c");
+const PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
+const ASCENDANCY: &str = record!("d1438681-241b-4d53-9470-4d04a7797ea8");
+const PARAGON: &str = record!("ecd8d7f4-7b11-4097-afc0-ef3c81edd90c");
+const TOSHIRO: &str = record!("11838086-db2f-4588-ae18-4129c9e2b67d");
+
+#[test]
+fn a_spell_is_cast_with_what_a_permanent_gives_it() {
+    run_cases(&[
+        (
+            "a kicked spell with conspire unpaid isn't copied",
+            &[WORT, BREATH, PIKER],
+            "any; 0H Breath of Darigaaz; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain*4",
+            "cast 0; chk offer_count=2; add_cost 0; pay 4..=7; settle",
+            "life 1=36; zone 1=G0",
+        ),
+        (
+            "tapping two creatures of its color copies it, kicked as it is",
+            &[WORT, BREATH, PIKER],
+            "any; 0H Breath of Darigaaz; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain*4; 0B Grizzly Bears",
+            "cast 0; add_cost 0,1; pay 4..=7; chk reason=0:ChosenObjectCost; chk offer_objs=1,2,3; pickc 2,3; settle",
+            "life 1=32",
+        ),
+        (
+            "a retraced spell discards a land and is conspired",
+            &[WORT, FLAME_JAB, PIKER],
+            "any; 0G Flame Jab; 0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain; 0H Forest",
+            "cast 0; add_cost 0; t p1; pay 4; pickc 2,3; pickc 5; pass 4; pick -; settle",
+            "life 1=38; zone 5=G0; tap 2=y",
+        ),
+        (
+            "the giver's owner leaves during payment: the cast stands, uncopied",
+            &[WORT, FLAME_JAB, PIKER],
+            "any; 0H Flame Jab; 1>0B Wort, the Raidmother; 0B Goblin Piker*2; 0B Mountain",
+            "cast 0; add_cost 0; t p2; pay 4; concede 1; req; pickc 2,3; settle",
+            "life 2=39; tap 2=y; zone 0=G0",
+        ),
+        (
+            "five colors replace a commander's mana cost, never its tax",
+            &[FIST, FLAME_JAB, PIKER],
+            "any; 0C! Goblin Piker; 0H Flame Jab; 0B Fist of Suns; 0B Mountain*4; 0B Plains; 0B Island; 0B Swamp; 0B Forest*3",
+            "cast 0; add_cost -; pay 3,4; settle_stack; cast 1; add_cost -; t 0; pay 5; pass 4; flag cmd; settle; chk zone 0=C0; cast 0; add_cost 0; req; chk cost=2+W,U,B,R,G; pay 6..=12; settle",
+            "zone 0=B",
+        ),
+        (
+            "replicate for the spell's own mana cost, paid twice",
+            &[DJINN, FLAME_JAB],
+            "any; 0H Flame Jab; 0B Djinn Illuminatus; 0B Mountain*3",
+            "cast 0; add_cost 0,0; t p1; pay 2..=4; pass 4; pick -; pick -; settle",
+            "life 1=37",
+        ),
+        (
+            "only the first spell of the turn has casualty",
+            &[ANHELO, FLAME_JAB, PIKER],
+            "any; 0H Flame Jab*2; 0B Anhelo, the Painter; 0B Goblin Piker; 0B Mountain*2",
+            "cast 0; add_cost 0; t p1; pay 4; pickc 3; pass 4; req; recover; pick -; settle; cast 1; t p1; pay 5; settle",
+            "life 1=37; zone 3=G0",
+        ),
+        (
+            "an artifact taps for mana beside two sacrifices put in order",
+            &[ANHELO, FLING, STATUARY, PIKER],
+            "any; 0H Fling; 0B Anhelo, the Painter; 0B Inspiring Statuary; 0B Goblin Piker; 0B Grizzly Bears; 0B Mountain; 0B Darksteel Relic",
+            "cast 0; add_cost 0; t p1; reserve 6; pay 5; pickc 4; pickc 3; req; recover; chk reason=0:OrderCosts; pick 0; pass 4; pick -; settle",
+            "life 1=36; tap 6=y; zone 3=G0; zone 4=G0",
+        ),
+        (
+            "one spell each turn is free",
+            &[ZAFFAI, INSIGHT],
+            "any; 0H Chemister's Insight*2; 0B Zaffai and the Tempests; libs Forest*8",
+            "cast 0; add_cost 0; settle; chk hand 0=3; cast 1; chk reason=0:Pay",
+            "zone 0=G0",
+        ),
+        (
+            "a free modal spell names its mode first",
+            &[ZAFFAI, SALVE],
+            "any; 0H Healing Salve; 0B Zaffai and the Tempests",
+            "cast 0; req; recover; mode 0; req; add_cost 0; t p0; settle",
+            "life 0=43",
+        ),
+    ]);
+}
+
+#[test]
+fn a_resolved_effect_changes_the_next_spells() {
+    run_cases(&[
+        (
+            "the next spell costs less, and a reversed cast keeps the discount",
+            &[KAZA, BREATH],
+            "any; 0H Breath of Darigaaz*2; 0B Kaza, Roil Chaser; 0B Mountain*4",
+            "act 2; settle_stack; cast 0; add_cost -; chk cost=0+R; cancel; cast 0; add_cost -; chk cost=0+R; pay 3; settle; cast 1; add_cost -; chk cost=1+R; pay 4,5; settle",
+            "life 1=38",
+        ),
+        (
+            "a sorcery is cast on another player's turn",
+            &[REFUGE, BREATH],
+            "any; 0H Breath of Darigaaz; 0B Alchemist's Refuge; 0B Mountain*2; 0B Forest; 0B Island",
+            "to_turn 1; pass 3; chk can_cast 0=n; act 1; pay 4,5; settle_stack; pass 3; chk can_cast 0=y; cast 0; add_cost -; pay 2,3; settle",
+            "life 1=39",
+        ),
+    ]);
+}
+
+/// CR 601.2b, 601.2f, 601.2i, 608.2g, 611.3: a use is spent as the cast
+/// completes; what the permission gives stays with that spell or land.
+#[test]
+fn permissions_with_a_limit_a_price_or_a_consequence() {
+    run_cases(&[
+        (
+            "one graveyard cast a turn by sacrificing a creature, then exiled",
+            &[ASCENDANCY, PIKER],
+            "any; 0G Lightning Bolt*2; 0B Maestros Ascendancy; 0B Goblin Piker*2; 0B Mountain*2",
+            "chk can_cast_grant 0@2=Cast Lightning Bolt from your graveyard=0+R=Sacrifice a creature@Maestros Ascendancy; cast_grant 0@2; t p1; cancel; cast_grant 0@2; t p1; pay 5; pickc 3; settle; chk can_cast_grant 1@2=n",
+            "life 1=37; zone 0=E; zone 3=G0; zone 4=B",
+        ),
+        (
+            "a land uses up the cast",
+            &[PARAGON, PIKER],
+            "any; 0G Forest; 0G Goblin Piker; 0B Serra Paragon; 0B Mountain*2",
+            "chk can_cast_grant 1@2=y; chk can_land 0=Play Forest from your graveyard=-@Serra Paragon; land 0; req; chk can_cast_grant 1@2=n",
+            "zone 0=B",
+        ),
+        (
+            "what the permanent gained outlasts the giver",
+            &[PARAGON, PIKER, BREATH],
+            "any; 0G Goblin Piker; 0G Forest; 0B Serra Paragon; 0B Mountain*5; 0H Unsummon; 0H Lightning Bolt; 0B Island",
+            "cast_grant 0@2; pay 3,4; settle; chk can_land 1=n; cast 8; t 2; pay 10; settle; cast 9; t 0; pay 5; settle",
+            "zone 0=E; life 0=42; zone 2=H0",
+        ),
+        (
+            "a resolving trigger's cast is paid for and exiled",
+            &[TOSHIRO, PIKER],
+            "any; 0H Lightning Bolt; 0G Lightning Bolt; 0B Toshiro Umezawa; 1B Goblin Piker; 0B Mountain*2",
+            "cast 0; t 3; pay 4; choice; t 1; choice; cast 1; t p1; pay 5; settle",
+            "life 1=37; zone 1=E; zone 0=G0",
+        ),
+        (
+            "the same cast declined",
+            &[TOSHIRO, PIKER],
+            "any; 0H Lightning Bolt; 0G Lightning Bolt; 0B Toshiro Umezawa; 1B Goblin Piker; 0B Mountain*2",
+            "cast 0; t 3; pay 4; choice; t 1; choice; flag decline; settle",
+            "life 1=40; zone 1=G0; tap 5=n",
+        ),
+    ]);
+}

@@ -861,6 +861,7 @@ fn commit_entry_group(
                     attacking,
                     face,
                     exiled_face_down: None,
+                    bestowed: false,
                 },
             ));
         }

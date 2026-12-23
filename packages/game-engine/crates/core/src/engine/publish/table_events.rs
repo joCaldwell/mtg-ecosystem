@@ -384,6 +384,11 @@ impl TableEvents {
                     Unlocked { .. } | Goaded | Monstrous => {
                         push(Beat::Designated(controller, object, designation));
                     }
+                    // CR 702.170c. A warped card's exile is told already.
+                    Exiled {
+                        designation: mtg_contracts::ExileDesignation::Plotted,
+                    } => push(Beat::Designated(controller, object, designation)),
+                    Exiled { .. } => {}
                     // CR 701.54a: Tempt names the chosen creature.
                     RingBearer => {}
                     // CR 723.3c: PrepareCopyCreated names the prepared permanent.
@@ -555,7 +560,11 @@ impl TableEvents {
                                     let id = binding.participant.object;
                                     let row =
                                         before.entry(binding.origin.stack).ok().and_then(|entry| {
-                                            entry.convoked_by.iter().find(|row| row.object == id)
+                                            entry
+                                                .declaration
+                                                .convoked_by
+                                                .iter()
+                                                .find(|row| row.object == id)
                                         });
                                     (Some(id), row.map(|row| Box::new(row.handles.clone())))
                                 }

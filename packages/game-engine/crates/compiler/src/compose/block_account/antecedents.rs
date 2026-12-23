@@ -301,6 +301,27 @@ fn static_body<'a>(ability: &'a ast::Ability, path: &str) -> Option<&'a ast::Rep
     Some(&replacement.replacement.event)
 }
 
+/// CR 614.1a: the spell in "If a spell cast this way would be put into your
+/// graveyard, exile it instead", which the permission before it lowers.
+fn cast_with_permission(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
+    let member = path.strip_suffix("/replacement/replace/effects/0/steps/0/what")?;
+    let at: usize = member.strip_prefix("/effect/effects/")?.parse().ok()?;
+    let ast::Ability::Static(block) = ability else {
+        return None;
+    };
+    let ast::StaticEffect::Group(group) = block.effect.as_ref() else {
+        return None;
+    };
+    let ast::StaticEffect::Replacement(replacement) = group.effects.get(at)? else {
+        return None;
+    };
+    matches!(
+        crate::rules::move_replaced(&replacement.replacement, None),
+        Ok(crate::rules::MoveExile::CastSpell)
+    )
+    .then(|| bound_var(&format!("{member}/replacement/event/what")))
+}
+
 /// CR 614.1a: the object a replaced move or destruction affects: the source
 /// ("if this would die, exile it instead"), or the one permanent or card the
 /// event names. The static lowerer proves the complete replacement.
@@ -316,6 +337,9 @@ pub(super) fn affected_move(
     let asked = "/effect/replacement/condition/of/what";
     let first = "/effect/replacement/replace/effects/0/steps/0/what";
     let path = if path == asked { first } else { path };
+    if let Some(cast) = cast_with_permission(ability, path) {
+        return Some(cast);
+    }
     let (subject, moved) = match static_body(ability, path)? {
         ast::ReplacementEvent::MoveZone(event) => (&*event.what, Some(event)),
         ast::ReplacementEvent::Destroy(event) => (&*event.what, None),

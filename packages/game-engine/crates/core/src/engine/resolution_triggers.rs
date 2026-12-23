@@ -254,7 +254,7 @@ impl CreatorProgram {
                 let program = txn.program_for(entry)?;
                 let alternate = alternative_program(txn.stack_definition(entry)?);
                 Ok(Self::Spell {
-                    mode: entry.mode_mask,
+                    mode: entry.declaration.modes,
                     alternate: alternate.is_some_and(|other| std::ptr::eq(program, other)),
                 })
             }
@@ -784,7 +784,10 @@ fn resolution_trigger_root<'a>(
     row: &'a ResolutionTrigger,
 ) -> Result<&'a Node, String> {
     if row.creator_program == CreatorProgram::PermanentCompletion {
-        return Ok(&permanent_completion(creator_definition(txn, row)?)?.delayed);
+        return (permanent_completion(creator_definition(txn, row)?)?
+            .delayed
+            .as_ref())
+        .ok_or_else(|| "missing completion delayed trigger".into());
     }
     if row.creator_program == CreatorProgram::SpellStatic {
         return creator_definition(txn, row)?
@@ -927,9 +930,9 @@ fn register_resolution_trigger(
     txn.check_history_capacity()?;
     Ok(key)
 }
-/// CR 612: the program the face's announced alternative gives the spell.
+/// The program one of the face's options gives the spell.
 fn alternative_program(definition: &Definition) -> Option<&SpellProgram> {
-    definition.alternative()?.1.program()
+    Some(optional_costs::other_program(definition)?.1)
 }
 /// CR 702.109a, 702.152a: the completion the resolved spell's paid
 /// alternative cost set up, read from the face it resolved as.
@@ -2033,7 +2036,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 || entry.controller != row.controller
                 || CreatorProgram::of(txn, entry)? != row.creator_program
                 // CR 707.10: a copy was never cast or activated, so paid nothing.
-                || (entry.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
+                || (entry.payment.paid.is_none() && !txn.is_spell_copy(entry) && entry.copy_of.is_none())
                 || !rules.resumes(creator))
         {
             return Err("resolution trigger creator invocation invariant".into());

@@ -729,7 +729,7 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
             Some(source) => entry_x(txn, source, witness),
             None => Ok(None),
         },
-        _ => Ok(entry.x.clone()),
+        _ => Ok(entry.declaration.x.clone()),
     }
 }
 
@@ -823,12 +823,16 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             } = &entry.kind
                 && entry.source == Some(cast.spell.object)
             {
+                if *options == [CastOptionKey::Given] {
+                    let origin = entry.kind.granted_origin().ok_or("no gift to count")?;
+                    return spell_gifts::times_paid(txn, cast.stack_id, &origin);
+                }
                 return history_query::cast_payments(txn, cast.stack_id, options);
             }
             // CR 601.2b-c: a spell on the stack keeps its own announcement.
             if entry.kind.is_spell() {
-                let paid = entry.selected_additional_costs.as_deref();
-                return history_query::times_paid(paid.unwrap_or_default(), options);
+                let paid = entry.declaration.chosen();
+                return Ok(history_query::times_paid(paid, options));
             }
             let source = txn.source_facts(entry)?;
             history_query::payments(txn, &source.restored_object(), options, None)
@@ -854,6 +858,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
             of: Ref::DividedShare { slot },
         } => Ok(txn
             .entry(frame.stack_id)?
+            .declaration
             .divided
             .get(*slot as usize)
             .cloned()

@@ -27,6 +27,7 @@ mod instruction;
 mod keywords;
 pub mod kir;
 pub mod mana_spend;
+mod play_window;
 mod power_filtered_removal;
 pub mod predefined_tokens;
 mod quantity;
@@ -40,9 +41,9 @@ mod typed_land_search;
 
 pub use abilities::{
     ActivatedAbility, ActivationCostChange, ActivationKeyword, ActivationRestriction,
-    ActivationWindow, CounterCostAmount, CounterMana, MAX_MANA_BUNDLES, ManaAbility,
-    ManaActivationRestriction, ManaLandController, ManaProduction, ManaReplacementCondition,
-    RemoveCounterCost, TriggerCondition, TriggeredAbility, TurnWindow,
+    CounterCostAmount, CounterMana, MAX_MANA_BUNDLES, ManaAbility, ManaActivationRestriction,
+    ManaLandController, ManaProduction, ManaReplacementCondition, RemoveCounterCost,
+    TriggerCondition, TriggeredAbility, TurnWindow,
 };
 pub use activated_artifact_draw::activated_artifact_draw_ability;
 pub use activation_cost::{
@@ -60,8 +61,8 @@ pub use card_layout::{
     SourceProvenance,
 };
 pub use cast_option::{
-    CastDeparture, CastForm, CastKeyword, CastOption, CastOptionKey, CastRole, CastZone,
-    PaidOptions, PermanentCompletion,
+    CastDeparture, CastForm, CastKeyword, CastOption, CastOptionKey, CastRole, CastTiming,
+    CastZone, PaidOptions, PaidReduction, PermanentCompletion,
 };
 pub use catalog::{
     CURRENT_IR_VERSION, Catalog, RULES_EDITION, RULES_SHA256, SCENARIO_PROFILE, Sha256Sink,
@@ -87,6 +88,7 @@ pub use instruction::{Instruction, StaticAbility, StepAbility, grant_step_abilit
 pub use keywords::KeywordAbility;
 pub use kir::StaticEffect;
 pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};
+pub use play_window::{CastRestriction, PlayWindow, WindowStep};
 pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 pub use quantity::Quantity;
 pub use remembered::{RememberedFact, reads_colors_spent};

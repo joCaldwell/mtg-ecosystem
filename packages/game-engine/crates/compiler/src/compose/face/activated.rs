@@ -7,7 +7,7 @@ pub(super) fn lower_spell_block(
     face: &FaceCtx<'_>,
     block: &BlockCtx<'_>,
     definition: &mut Definition,
-    slots: &mut BTreeMap<String, u32>,
+    paid: &mut Option<SpellProgram>,
 ) -> Result<bool, Failure> {
     let ast::AbilitySpell {
         ability_word: word,
@@ -20,24 +20,21 @@ pub(super) fn lower_spell_block(
         ("cleaved", cleaved.is_some()),
     ])?;
     ability_word(word, &face.result.lines[block.block].text)?;
-    slots.clear();
-    let mut extras = definition.cast_options.iter().filter(|o| o.optional());
-    let optional_placement = extras.next().is_some_and(|cost| {
-        cost.terms
-            .iter()
-            .any(|term| term.chosen_counter_placement().is_some())
-    }) && extras.next().is_none();
+    let mut extras =
+        (definition.cast_options.iter()).filter(|o| o.optional() && o.timing.is_none());
+    let optional_sentence =
+        extras.next().is_some_and(|cost| cost.keyword.is_none()) && extras.next().is_none();
     let site = control::Site {
         resolution: face.resolution,
         index: block.block,
         typed: &face.typed_blocks[block.block],
         context: Context::Spell,
-        optional_placement,
+        optional_sentence,
         vars: block.vars,
         trigger: None,
     };
     if modal::declared(effects) {
-        if definition.modal_spell.is_some() {
+        if definition.modal_spell.is_some() || paid.is_some() {
             return Err(unsupported(
                 "compose.effects",
                 "multiple modal declarations",
@@ -59,16 +56,38 @@ pub(super) fn lower_spell_block(
         )?;
         return Ok(true);
     }
+    let branch = |paid| (face.paid_option).map(|option| branched::Branch { option, paid });
     let program = definition.spell.as_mut().expect("spell program");
-    let peeled = control::peel(effects)?;
+    lower_spell_program(effects, branch(false), face, block, &site, program)?;
+    if let Some(program) = paid {
+        // Each program reads its own steps' results.
+        let _references = crate::references::install(block.installed, block.refs);
+        lower_spell_program(effects, branch(true), face, block, &site, program)?;
+    }
+    Ok(false)
+}
+
+fn lower_spell_program(
+    effects: &[ast::Sentence],
+    branch: Option<branched::Branch>,
+    face: &FaceCtx<'_>,
+    block: &BlockCtx<'_>,
+    site: &control::Site<'_>,
+    program: &mut SpellProgram,
+) -> Result<(), Failure> {
+    let peeled = control::peel_branch(effects, branch)?;
+    if branch.is_some() && peeled.sentences.is_empty() {
+        return Ok(());
+    }
     let refs = face.resolution.block_refs(block.block)?;
     let counted = control::counted_operand(refs)?;
     let binding = counted.map(|path| block.vars.bind_named(path));
     let base = lower_controlled(
         program,
-        slots,
+        // CR 115.3: each printed block announces its own target occurrences.
+        &mut BTreeMap::new(),
         &peeled,
-        &site,
+        site,
         |program, slots, sentences| {
             append_effects(
                 program,
@@ -98,7 +117,7 @@ pub(super) fn lower_spell_block(
             None,
         ),
     )?;
-    Ok(false)
+    Ok(())
 }
 
 pub(super) fn lower_loyalty_block(
@@ -168,7 +187,7 @@ pub(super) fn lower_loyalty_block(
         index: block.block,
         typed: &face.typed_blocks[block.block],
         context: Context::Activated,
-        optional_placement: false,
+        optional_sentence: false,
         vars: block.vars,
         trigger: None,
     };
@@ -190,6 +209,7 @@ pub(super) fn lower_loyalty_block(
         keyword: None,
         name: None,
         x_mana: 0,
+        tap_generic: false,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -263,7 +283,7 @@ pub(super) fn lower_activated_block(
             index: idx,
             typed: &face.typed_blocks[idx],
             context: Context::Activated,
-            optional_placement: false,
+            optional_sentence: false,
             vars: block.vars,
             trigger: None,
         };
@@ -385,7 +405,7 @@ pub(super) fn lower_activated_block(
             index: idx,
             typed: &face.typed_blocks[idx],
             context: Context::Activated,
-            optional_placement: false,
+            optional_sentence: false,
             vars: block.vars,
             trigger: None,
         };
@@ -421,34 +441,12 @@ pub(super) fn lower_additional_cost_block(
     block: &BlockCtx<'_>,
     definition: &mut Definition,
 ) -> Result<(), Failure> {
-    let ast::AbilityAdditionalCost {
-        ability_word: word,
-        costs,
-        optional,
-        cost_modifications,
-        variable_constraints,
-    } = ability;
-    ability_word(word, &face.result.lines[block.block].text)?;
-    for (field, present) in [
-        ("cost-modifications", cost_modifications.is_some()),
-        ("variable-constraints", variable_constraints.is_some()),
-    ] {
-        if present {
-            return Err(unsupported(
-                "additional-cost",
-                format!("kind:additional-cost:{field}"),
-            ));
-        }
-    }
+    let line = &face.result.lines[block.block].text;
+    ability_word(&ability.ability_word, line)?;
     if definition.spell.is_none() {
         return Err(unsupported("additional-cost", "source"));
     }
-    let line = &face.result.lines[block.block].text;
-    let option = if optional.is_some() {
-        costs::optional_additional(costs, line, definition)
-    } else {
-        costs::spell_additional(costs, line, definition)
-    }?;
-    definition.cast_options.push(option);
+    let options = costs::spell_additional(ability, line, definition)?;
+    definition.cast_options.extend(options);
     Ok(())
 }

@@ -122,7 +122,7 @@ use mtg_contracts::kir::{
     Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellCostChange, StaticRule, StepRole, Until, Verb,
     ZoneExpr,
 };
-pub(in crate::engine) use statics::{Holder, UntapStepSet};
+pub(in crate::engine) use statics::{Holder, UntapStepSet, live_battlefield_rules};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -193,6 +193,10 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
+    /// CR 611.3d: the play permission that gave it, by its place on the
+    /// face `source_key` names; the program is that permission's rider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<u32>,
     /// CR 113.7a, 712.15: the program key of the stack item that created the
     /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,
@@ -634,7 +638,7 @@ pub enum ResolvedEffectKind {
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellGift {
     /// CR 113.7a, 113.10a: the cast trigger of the install step `step` of
@@ -646,6 +650,15 @@ pub enum SpellGift {
     /// CR 702.51a, 702.126a.
     TapPayment {
         keyword: mtg_contracts::kir::TapKeyword,
+    },
+    /// CR 601.3b.
+    AsThoughFlash,
+    /// CR 601.2f, 608.2h: the change, `times` over if the rule counted
+    /// something as it was installed.
+    Cost {
+        change: SpellCostChange,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        times: Option<Quantity>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

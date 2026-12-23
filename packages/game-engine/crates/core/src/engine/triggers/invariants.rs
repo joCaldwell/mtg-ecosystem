@@ -515,7 +515,7 @@ fn valid_copy_facts(txn: &RulesTxn, copy: &CopyOccurrence) -> Result<bool, Strin
             .iter()
             .chain(rules.detached.values())
             .find(|entry| entry.id == copy.stack_id)
-            .is_none_or(|entry| entry.x == copy.x && entry.paid.is_none()))
+            .is_none_or(|entry| entry.declaration.x == copy.x && entry.payment.paid.is_none()))
 }
 
 fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, String> {
@@ -1771,7 +1771,7 @@ fn check_trigger_occurrence(
                 id,
                 member,
                 *player,
-                |fact| matches!(fact, HistoryFact::Discarded { cycled: recorded } if recorded == cycled),
+                |fact| matches!(fact, HistoryFact::Discarded { cycled: recorded, .. } if recorded == cycled),
             );
         }
         (
@@ -2103,15 +2103,14 @@ fn check_trigger_entry(
                 .validate_match_condition(&instance, match_condition.as_ref())
                 .is_err()
             || entry.death_controller.is_some()
-            || entry.cast_from != Zone::Stack
             || entry.source_transforms != 0
             || entry.source_key.is_some()
             || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
                 && txn.bound_target_count(entry) != 0)
-            || entry.total_cost.generic != Quantity::zero()
-            || !entry.total_cost.colored.is_empty()
-            || (entry.paid.as_ref() != Some(&entry.total_cost)
-                && (entry.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
+            || entry.payment.total.generic != Quantity::zero()
+            || !entry.payment.total.colored.is_empty()
+            || (entry.payment.paid.as_ref() != Some(&entry.payment.total)
+                && (entry.payment.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
             || trigger_id.0 >= txn.state.rules.next_trigger_id
         {
             return Err("snapshot source-independent trigger invariant".into());
@@ -2151,12 +2150,7 @@ fn check_trigger_entry(
     let checked = check_trigger_occurrence(txn, event, witness, entry.source, *ability)
         .ok_or("snapshot triggered invocation invariant")?;
     if trigger_id.0 >= txn.state.rules.next_trigger_id
-        || entry.cast_from
-            != entry
-                .source_facts
-                .as_ref()
-                .ok_or("missing trigger facts")?
-                .zone
+        || entry.source_facts.is_none()
         || (!entry.targets.is_empty()
             && txn.program_for(entry)?.targets.first().is_none_or(|t| {
                 !matches!(
@@ -2169,7 +2163,7 @@ fn check_trigger_entry(
                         | TargetDomain::OwnGraveyardCard
                 )
             }))
-        || entry.total_cost
+        || entry.payment.total
             != (ManaCost {
                 generic: Quantity::zero(),
                 colored: vec![],
@@ -2368,7 +2362,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             _ => chosen_cost::payment_reads(txn, entry)?
                 .map(|reads| publish::StackBound::Payment(*reads)),
         };
-        publish::StackBound::validate(txn, entry.bound.as_deref(), expected)?;
+        publish::StackBound::validate(txn, entry.declaration.bound.as_deref(), expected)?;
     }
     if let Frame::TriggerOrder { placement }
     | Frame::TriggerTargets { placement, .. }
@@ -2396,7 +2390,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
             let divide = matches!(txn.state.rules.frame, Frame::TriggerDivide { .. });
             if top.id != *stack_id
                 || !matches!(top.kind, StackKind::Triggered { .. })
-                || top.paid.is_some()
+                || top.payment.paid.is_some()
                 || (txn.bound_target_count(top) != 0) != divide
                 || Some(&top.controller) != placement.remaining.first()
             {
@@ -2441,7 +2435,7 @@ fn place_entity_trigger(
     let StackKind::Triggered { trigger_id, .. } = top.kind else {
         return Err("trigger kind".into());
     };
-    top.paid = Some(top.total_cost.clone());
+    top.payment.paid = Some(top.payment.total.clone());
     let player = top.controller;
     txn.record_event(Event::TriggerPlaced {
         trigger_id,
@@ -2515,7 +2509,7 @@ fn bind_trigger_object_targets(
         return Err("wrong targeted creature trigger".into());
     }
     top.targets = objects;
-    top.target_players = pick_players;
+    top.declaration.target_players = pick_players;
     top.announced_targets = announced;
     // CR 603.3d, 601.2d: the division follows the targets.
     if txn.begin_division(stack_id)? {

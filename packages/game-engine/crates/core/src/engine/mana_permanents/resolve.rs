@@ -691,24 +691,15 @@ fn resume_mana_riders(txn: &mut RulesTxn, a: ManaActivation) -> Result<(), Strin
     }
 }
 
-pub(super) fn abandon_mana_resume(txn: &mut RulesTxn, resume: &Frame) -> Result<(), String> {
-    if let frame @ Frame::ResolutionPayment { .. } =
-        frame::retained_effect_frame(&txn.state.rules.frames, resume)
-    {
-        txn.rules_mut().frame = frame.clone();
-        return txn.revalidate_resolution_payment_departure();
+/// Returns to what a departure left of the payment `resume` made mana for.
+pub(super) fn abandon_mana_resume(txn: &mut RulesTxn, resume: Frame) -> Result<(), String> {
+    let priority = matches!(resume, Frame::Priority);
+    txn.rules_mut().frame = resume;
+    if priority {
+        txn.rules_mut().passes.clear();
+        txn.stabilize()?;
     }
-    if let frame @ Frame::SpecialAction { .. } = txn.underlying_mana_frame(resume)? {
-        txn.rules_mut().frame = frame.clone();
-        return txn.revalidate_special_action_departure();
-    }
-    if let frame @ Frame::DeclarationPayment { .. } = txn.underlying_mana_frame(resume)? {
-        txn.rules_mut().frame = frame.clone();
-        return txn.revalidate_declaration_payment_departure();
-    }
-    txn.rules_mut().passes.clear();
-    txn.rules_mut().frame = Frame::Priority;
-    Ok(txn.stabilize()?)
+    Ok(())
 }
 
 fn mana_rider_resume_available(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String> {
@@ -784,35 +775,47 @@ fn finish_mana_ability(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
     )
 }
 
+/// Leaves the activations a payment has made with the payment `resume`.
+fn retain_mana_receipts(
+    txn: &mut RulesTxn,
+    resume: &mut Frame,
+    receipts: Vec<ManaActivationReceipt>,
+) -> Result<(), String> {
+    let of_payment = match resume {
+        Frame::ManaAbility { activation } => &mut activation.receipts,
+        Frame::Mana { cast } => &mut cast.mana_activations,
+        Frame::ResolutionPayment { payment, .. }
+            if payment.stage == ResolutionPaymentStage::Mana =>
+        {
+            &mut payment.receipts
+        }
+        Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
+            &mut payment.receipts
+        }
+        Frame::DeclarationPayment { payment }
+            if payment.stage == declaration_cost::DeclarationPaymentStage::Mana =>
+        {
+            &mut payment.receipts
+        }
+        Frame::Priority => {
+            // CR 117.4: a mana activation interrupts the pass round.
+            if !receipts.is_empty() {
+                txn.rules_mut().passes.clear();
+            }
+            return Ok(());
+        }
+        _ => return Err("invalid mana continuation".into()),
+    };
+    of_payment.extend(receipts);
+    Ok(())
+}
+
 fn resume_mana(
     txn: &mut RulesTxn,
     mut resume: Frame,
     receipts: Vec<ManaActivationReceipt>,
 ) -> Result<(), String> {
-    let retained = !receipts.is_empty();
-    match &mut resume {
-        Frame::ManaAbility { activation } => activation.receipts.extend(receipts),
-        Frame::Mana { cast } => cast.mana_activations.extend(receipts),
-        Frame::ResolutionPayment { payment, .. }
-            if payment.stage == ResolutionPaymentStage::Mana =>
-        {
-            payment.receipts.extend(receipts)
-        }
-        Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
-            payment.receipts.extend(receipts)
-        }
-        Frame::DeclarationPayment { payment }
-            if payment.stage == declaration_cost::DeclarationPaymentStage::Mana =>
-        {
-            payment.receipts.extend(receipts)
-        }
-        Frame::Priority => {
-            if retained {
-                txn.rules_mut().passes.clear();
-            }
-        }
-        _ => return Err("invalid mana continuation".into()),
-    }
+    retain_mana_receipts(txn, &mut resume, receipts)?;
     txn.rules_mut().frame = resume;
     if matches!(txn.state.rules.frame, Frame::Priority) {
         return Ok(txn.stabilize()?);
@@ -1219,14 +1222,10 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 receipt.retain_pending(&txn.state.rules.pending_triggers);
                 a.receipts.push(*receipt);
             }
-            a.receipts = txn.undo_mana_receipts(a.player, &a.receipts)?;
-            match txn.saved_frame_mut(a.resume)? {
-                Frame::Mana { cast } => cast.mana_activations.append(&mut a.receipts),
-                Frame::ManaAbility { activation } => activation.receipts.append(&mut a.receipts),
-                Frame::Priority if !a.receipts.is_empty() => txn.rules_mut().passes.clear(),
-                _ => {}
-            }
-            txn.rules_mut().frame = txn.saved_frame(a.resume)?.clone();
+            let kept = txn.undo_mana_receipts(a.player, &a.receipts)?;
+            let mut resume = txn.saved_frame(a.resume)?.clone();
+            retain_mana_receipts(txn, &mut resume, kept)?;
+            txn.rules_mut().frame = resume;
         }
         txn.rules_mut().pending = None;
     }

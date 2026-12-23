@@ -93,7 +93,7 @@ fn hybrid_x_and_phyrexian_activated_announcements() {
         &mut g,
         "req; chk reason=Targets; restore; t 5; chk cost=2+R,G",
     );
-    assert_eq!(g.top().unwrap().x, Some(2.into()));
+    assert_eq!(g.top().unwrap().declaration.x, Some(2.into()));
     exec(
         &mut g,
         "pay 1..=4; settle; chk pt 5=4/2; chk has_kw 5=Trample",

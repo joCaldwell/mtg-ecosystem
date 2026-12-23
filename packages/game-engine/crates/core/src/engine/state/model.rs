@@ -297,6 +297,11 @@ pub struct Object {
     /// when it merged. `copy` holds the values they give it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<ObjectId>,
+    /// CR 702.103b, f: this permanent is a bestowed Aura; it ceases to be one
+    /// as it becomes unattached. [`attachments::bestowed`] reads it, and a
+    /// spell's from its declaration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bestowed: bool,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
@@ -569,6 +574,9 @@ pub(in crate::engine) struct StackPaymentReceipt {
     /// CR 702.126a: the artifacts tapped to improvise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub improvised: Vec<PaidPermanent>,
+    /// CR 701.67a: the permanents tapped to waterbend.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waterbent: Vec<PaidPermanent>,
     /// CR 118.3, 614.1: what each counter term moved, in term order. A
     /// replacement can change the count; a term that moved none has no row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -577,7 +585,7 @@ pub(in crate::engine) struct StackPaymentReceipt {
 
 impl StackPaymentReceipt {
     pub(in crate::engine) fn is_empty(&self) -> bool {
-        self.improvised.is_empty() && self.counters.is_empty()
+        self.improvised.is_empty() && self.waterbent.is_empty() && self.counters.is_empty()
     }
 }
 
@@ -603,36 +611,17 @@ pub struct StackInstance {
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) target_triggers: Vec<triggers::TargetTriggerDraft>,
-    /// Private program key. Repeat declarations use an ordinal.
+    #[serde(default, skip_serializing_if = "StackInstance::declares_nothing")]
+    pub declaration: cast::Declaration,
+    pub payment: cast::Payment,
+    /// Only a spell that was cast has them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode_mask: Option<u8>,
+    pub cast: Option<cast::CastFacts>,
     /// CR 601.2b, 700.2g: only an original cast reads the condition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::engine) mode_condition: Option<ConditionEvidence>,
-    /// CR 601.2b: an original cast reads its alternative cost's printed
-    /// condition once, as it announces; later reads use this record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) alternative_condition: Option<ConditionEvidence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cost_lock: Option<costs::CostLock>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hybrid_colors: Vec<HybridPayment>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_additional_costs: Option<Vec<CastOptionKey>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub x: Option<Quantity>,
-    /// CR 601.2d, 608.2d: the announced share of each bound target, in
-    /// slot order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub divided: Vec<Quantity>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) counter_removal: Option<CounterRemoval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub death_controller: Option<PlayerId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(in crate::engine) chosen_payment: Vec<chosen_cost::PaidObject>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) bound: Option<Box<publish::StackBound>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effect_source_handles: Vec<publish::StoredObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -658,10 +647,6 @@ pub struct StackInstance {
     pub source_transforms: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub player_targets: Vec<PlayerId>,
-    /// CR 601.2c: a per-player pick's player for each `targets` member, in
-    /// turn order from the controller; empty for every other program.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub target_players: Vec<PlayerId>,
     pub id: StackId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
@@ -673,44 +658,12 @@ pub struct StackInstance {
     pub copy_of: Option<PlayerId>,
     pub targets: Vec<ObjectId>,
     pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
-    pub paid: Option<ManaCost>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) paid_costs: Option<Box<StackPaymentReceipt>>,
-    /// CR 702.51c, 707.10: the creatures that convoked this spell, in
-    /// payment order; a copy keeps the original's.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(in crate::engine) convoked_by: Vec<PaidPermanent>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub mana_uncounterable: bool,
-    /// CR 106.6, 106.6a: the entry-counter riders of the mana that paid
-    /// for this cast spell, read as its permanent enters (CR 614.12).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mana_entry_counters: Vec<ManaEntryCounters>,
-    /// CR 608.2g, 118.9: what a spell cast during a resolution paid in
-    /// place of its mana cost; any but `Printed` is its one alternative
-    /// cost (CR 118.9a).
-    #[serde(default, skip_serializing_if = "PlayCost::is_printed")]
-    pub play_cost: PlayCost,
     /// CR 608.2g: the spells cast during this invocation's resolution,
     /// stacked above it in order while it continues to resolve.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cast_children: Vec<StackId>,
     #[serde(default, skip_serializing_if = "StackDeparture::is_unchanged")]
     pub departure: StackDeparture,
-    pub total_cost: ManaCost,
-    pub cast_from: Zone,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) play_permission: Option<casting::PlayPermissionId>,
-}
-
-/// CR 601.2b/h, 602.2b: the activation binds its count before targets and
-/// retains the positive payment's actual source before-fact at settlement.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::engine) struct CounterRemoval {
-    pub count: Quantity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paid: Option<ObjectBefore>,
 }
 
 impl StackInstance {
@@ -721,24 +674,14 @@ impl StackInstance {
         source: Option<ObjectId>,
         kind: StackKind,
     ) -> Self {
-        let zero = zero_mana_cost();
         Self {
             target_update: None,
             target_triggers: vec![],
-            mode_mask: None,
+            declaration: cast::Declaration::default(),
+            payment: cast::Payment::nothing_owed(),
+            cast: None,
             mode_condition: None,
-            alternative_condition: None,
-            hybrid_colors: vec![],
-            cost_lock: None,
-            selected_additional_costs: None,
-            x: None,
-            divided: vec![],
-            counter_removal: None,
             death_controller: None,
-            chosen_payment: vec![],
-            bound: None,
-            paid_costs: None,
-            convoked_by: vec![],
             effect_source_handles: vec![],
             source_facts: None,
             entity_targets: vec![],
@@ -749,27 +692,15 @@ impl StackInstance {
             source_transforms: 0,
             kind,
             player_targets: vec![],
-            target_players: vec![],
             id,
             source,
             controller,
             copy_of: None,
             targets: vec![],
             announced_targets: vec![vec![]; 4],
-            paid: Some(zero.clone()),
-            mana_uncounterable: false,
-            mana_entry_counters: Vec::new(),
-            play_cost: PlayCost::Printed,
             cast_children: vec![],
             departure: StackDeparture::Unchanged,
-            total_cost: zero,
-            play_permission: None,
-            cast_from: Zone::Stack,
         }
-    }
-
-    pub(in crate::engine) fn uses_printed_graveyard_route(&self) -> bool {
-        matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_none()
     }
 
     pub(crate) fn source_id(&self) -> Result<ObjectId, String> {

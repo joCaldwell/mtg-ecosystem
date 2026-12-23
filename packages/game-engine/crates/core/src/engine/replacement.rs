@@ -277,6 +277,14 @@ pub struct PendingOrder {
     pub deferred: Option<Box<DeferredOrderInput>>,
 }
 
+impl PendingOrder {
+    /// The objects its questions are about, answered ones included.
+    pub(super) fn objects(&self) -> impl Iterator<Item = ObjectId> {
+        let answered = self.answers.iter().map(|answer| &answer.request);
+        (self.request.iter().chain(answered)).filter_map(OrderRequest::object)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeferredOrderInput {

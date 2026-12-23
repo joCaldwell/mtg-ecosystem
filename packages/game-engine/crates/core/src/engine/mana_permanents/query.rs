@@ -807,7 +807,11 @@ fn active_mana_production<'a>(
                 condition,
             )
             .map_err(|e| e.to_string())?;
-            let ctx = CondCtx::Activation { player, source };
+            let ctx = CondCtx::Activation {
+                player,
+                source,
+                spell: None,
+            };
             txn.evaluate_condition(&ctx, condition)?
         }
         Test::LandPlayedThisTurn => {

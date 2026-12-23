@@ -174,6 +174,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
             ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
         ),
         E::Variant32(e) => e.effect == ast::EffectVariant32Effect::Prepare,
+        E::BecomeStatus(e) => e.status == ast::EffectBecomeStatusStatus::Plotted,
         E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
         // CR 701.40a, 701.58a: manifest and cloak.
         E::Variant27(_) => true,
@@ -232,6 +233,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::GainControl(_)
                 | E::GrantCastKeyword(_)
                 | E::ModifySpellsCast(_)
+                | E::CostModification(_)
                 | E::GrantPlayPermission(_)
                 | E::GetCounters(_)
                 | E::LookAt(_)
@@ -379,6 +381,8 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::AsEnters(_)
             | S::BeginOnBattlefield(_)
             | S::Cant(_)
+            | S::CastLimit(_)
+            | S::CastRestriction(_)
             | S::CastSpellAbilities(_)
             | S::CdaColors(_)
             | S::CdaPt(_)
@@ -400,6 +404,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::OptionalUntap(_)
             | S::PlayRevealed(_)
             | S::PlayPermission(_)
+            | S::PlayPermissionChoice(_)
             | S::PlayerAbilities(_)
             | S::SkipTime(_)
             | S::PlayerCombatRule(_)
@@ -528,6 +533,7 @@ fn admitted_condition(condition: &ast::Condition) -> bool {
             | C::TurnOf(_)
             | C::VoteResult(_)
             | C::Variant28(_)
+            | C::WasAttacked(_)
             | C::WasCast(_)
             | C::YouDo(_)
             | C::YouDont(_)
@@ -544,6 +550,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
         C::Discard(_)
             | C::Return(_)
             | C::Blight(_)
+            | C::Choice(_)
             | C::Exile(_)
             | C::Mana(_)
             | C::Energy(_)
@@ -554,6 +561,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Sacrifice(_)
             | C::TapObjects(_)
             | C::TapSelf(_)
+            | C::Waterbend(_)
     )
 }
 
@@ -653,7 +661,7 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
                 host != ast::KeywordInstanceEnchantPlayer::Player || keyword.keyword != "enchant"
             }),
         ),
-        ("gift", gift.is_some()),
+        ("gift", gift.is_some() && keyword.keyword != "gift"),
         ("materials", materials.is_some()),
         // CR 702.124j: a pairing names a card, not an object.
         (

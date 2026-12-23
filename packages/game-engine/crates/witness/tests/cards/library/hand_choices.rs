@@ -112,7 +112,7 @@ fn distress_reveals_and_discards_castigate_exiles_and_extortion_looks_privately(
             .ledger
             .records
             .iter()
-            .filter(|r| matches!(r.fact, HistoryFact::Discarded { cycled: false }))
+            .filter(|r| matches!(r.fact, HistoryFact::Discarded { cycled: false, .. }))
             .count(),
         1
     );

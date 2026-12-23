@@ -37,22 +37,6 @@ impl RulesTxn {
         commander_designation(self, viewer, card)
     }
 
-    // CR 903.8 / 601.2f: use completed prior command-origin casts of this
-    // physical commander by this caster. Pinned official rules:
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    #[inline]
-    pub(crate) fn casting_cost(
-        &self,
-        source: ObjectId,
-        caster: PlayerId,
-        from: Zone,
-        x: Option<&Quantity>,
-        cost: &PlayCost,
-        permission: Option<casting::PlayPermissionId>,
-    ) -> Result<ManaCost, String> {
-        casting_cost(self, source, caster, from, x, cost, permission)
-    }
-
     // CR 903.9a / 704.3: consume a fresh graveyard/exile incarnation's next
     // SBA opportunity even if declined. Historical pools permit at most one.
     // Match pods preserve every simultaneous fresh opportunity and process
@@ -132,29 +116,6 @@ fn commander_designation(txn: &RulesTxn, viewer: PlayerId, card: CardId) -> Resu
         .position(|id| *id == card)
         .map(|index| format!("v{}-c{index}", viewer.0))
         .ok_or_else(|| "physical card is not designated".into())
-}
-fn casting_cost(
-    txn: &RulesTxn,
-    source: ObjectId,
-    caster: PlayerId,
-    from: Zone,
-    x: Option<&Quantity>,
-    cost: &PlayCost,
-    permission: Option<casting::PlayPermissionId>,
-) -> Result<ManaCost, String> {
-    let lock = txn.cost_lock_inputs(source, caster, from, 0, &[], x)?;
-    txn.construct_spell_cost(
-        source,
-        from,
-        x,
-        costs::SpellCostChoices {
-            cost: cost.clone(),
-            permission,
-            ..Default::default()
-        },
-        None,
-        &lock,
-    )
 }
 fn offer_commander_sba(txn: &mut RulesTxn, resume: Frame) -> Result<bool, String> {
     let eligible = txn

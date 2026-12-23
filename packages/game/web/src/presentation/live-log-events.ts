@@ -257,7 +257,8 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
 }
 
 /** Each designation core publishes, at its event: a goad (CR 701.15a), a
- * monstrosity (CR 701.37a) or a Room's door by its printed half (CR 709.5e).
+ * monstrosity (CR 701.37a), an exiled card that became plotted (CR 702.170c) or
+ * a Room's door by its printed half (CR 709.5e).
  * Core sends none for a Ring-bearer or a prepared permanent: their tempt and
  * prepare-copy lines name them. */
 export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
@@ -268,6 +269,7 @@ export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>
     const { designation: d } = e;
     if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
     else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
+    else if (typeof d === 'object' && 'exiled' in d) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
     else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
   }
   lines.at = undefined;

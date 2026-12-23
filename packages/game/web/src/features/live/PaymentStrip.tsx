@@ -81,8 +81,8 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
   // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
   const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
   const colored = total.colored.length + tapped.filter(({ pay }) => pay && pay.symbol !== 'generic').length;
-  // Core lists a chosen alternative cost (evoke) as a chosen cost too: it is the route itself unless the mana differs.
-  const hasChosenCosts = !!spell?.selected_additional_costs?.length && !(route && generic - tax === BigInt(route.generic) && colored === route.colored.length);
+  // A chosen alternative cost (evoke) is the route itself.
+  const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
   const reasons = tax > 0n ? [...changes, `+${tax} tax`] : changes;
   // The last reasons in words alone run on into the arrow, as one text.
   const words = reasons.findLastIndex((text) => text.includes('{')) + 1;
@@ -126,8 +126,10 @@ export function PaymentCost({ shape, payment, pool, spell, base, printed, tax = 
 /** The strip's two zones: the spell on the left, and on the right the same
  * buttons from the first frame on, each disabled until it applies (Undo is
  * an icon, so the name keeps its room). It hugs them as the bar does. */
-export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, alternative, proceed, retry, ...cost }: StackCostProps & {
+export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay, auto, undo, cancel, busy, alert, insufficient, waterbend, alternative, proceed, retry, ...cost }: StackCostProps & {
   insufficient: boolean;
+  /** CR 701.67b: how much of a waterbend cost taps can still pay. */
+  waterbend: number | null;
   name: string; prompt: string; cancelLabel: string | null | undefined; clearable: boolean;
   /** Pay and what it does besides: side effects, creatures tapped. */
   label: string;
@@ -148,6 +150,7 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
       <b title={spokenMana(prompt)}><PlayManaText text={name} /></b>
       <StackPaymentCost {...cost} />
     </div>
+    {waterbend !== null && <span><PlayManaText text={`Tap for up to {${waterbend}}`} /></span>}
     {insufficient && <span role="status">Insufficient mana</span>}
     {alert && <span role="alert">{alert}</span>}
     {retry && <TableAction tone="quiet" disabled={busy} onClick={retry} title="Payment check failed">Retry</TableAction>}

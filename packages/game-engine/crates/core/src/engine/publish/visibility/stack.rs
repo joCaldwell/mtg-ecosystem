@@ -395,7 +395,7 @@ pub(in crate::engine::publish) fn event_reads<
     viewer: PlayerId,
     instance: &StackInstance,
 ) -> Vec<TriggerEventRead<H, O>> {
-    match (instance.bound.as_deref(), &instance.kind) {
+    match (instance.declaration.bound.as_deref(), &instance.kind) {
         (
             Some(publish::StackBound::Trigger(reads)),
             StackKind::Triggered {
@@ -652,7 +652,8 @@ fn project_stack_entry<
     let mode_targets = mode_targets(txn, instance, chosen_modes.as_ref().map_or(0, Vec::len))?;
     let paid_costs = paid_costs::project(txn, viewer, instance)?;
     let (tax, cost_changes) = instance
-        .cost_lock
+        .payment
+        .lock
         .as_ref()
         .map(|lock| {
             let (increases, changes) = lock.reasons();
@@ -670,6 +671,7 @@ fn project_stack_entry<
         .unwrap_or_default();
     Ok(VisibleStackEntry {
         bound: instance
+            .declaration
             .bound
             .as_deref()
             .and_then(publish::StackBound::payment)
@@ -685,13 +687,22 @@ fn project_stack_entry<
         chosen_modes,
         chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         mode_targets,
-        selected_additional_costs: decision_context::announced_costs(txn, instance)?,
-        x: instance.x.clone(),
-        divided: instance.divided.clone(),
-        hybrid_colors: instance.hybrid_colors.clone(),
+        declared: decision_context::declared_options(txn, instance)?,
+        // CR 708.4: a face-down spell asks for nothing its hidden face prints.
+        terms: (instance.kind.is_spell()
+            && instance.payment.lock.is_some()
+            && !txn.stack_entry_complete(instance))
+        .then(|| match txn.is_face_down(instance.source_id()?) {
+            true => Ok(vec![]),
+            false => txn.spell_cost_terms(instance),
+        })
+        .transpose()?,
+        x: instance.declaration.x.clone(),
+        divided: instance.declaration.divided.clone(),
+        hybrid_colors: instance.declaration.hybrid.clone(),
         mana_value: (instance.kind.is_spell()
             && !txn.is_face_down(instance.source_id()?)
-            && (instance.x.is_some()
+            && (instance.declaration.x.is_some()
                 || txn
                     .physical_definition(instance.source_id()?.card)?
                     .back_face
@@ -712,7 +723,7 @@ fn project_stack_entry<
         permission_oracle_id: if instance.kind.is_spell() && !copy {
             casting::permission_oracle_id(
                 txn,
-                instance.play_permission.as_ref(),
+                instance.permission(),
                 Some(instance.source_id()?.card),
             )
         } else {

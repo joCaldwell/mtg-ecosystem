@@ -14,11 +14,11 @@ mod offers;
 use declaration::declaration_labels;
 pub use declaration::refusal_reason;
 pub(in crate::engine) use menu::option_words;
-pub(in crate::engine) use offers::answer_words;
 pub(super) use offers::{
-    activation, anchor_source, anchor_word, arranged_card, cast_route, cost_name, mode,
-    offered_terms, payment_order,
+    activation, anchor_source, anchor_word, arranged_card, cast_route, mode, offered_terms,
+    payment_order,
 };
+pub(in crate::engine) use offers::{answer_words, cost_name, option_offer, plain_mana};
 
 /// CR 608.2c, 614.1a: where a pending search or inspected pick is
 /// instructed to go, never the result after replacements (CR 903.9b's
@@ -900,12 +900,16 @@ pub(super) fn describe(
             ("Choice", prompt)
         }
         Sacrifice | ForcedSacrifice | SacrificeCost => {
-            let invocation = if matches!(frame, Frame::SacrificeCost { .. }) {
-                txn.top().ok().and_then(|e| txn.invocation_sacrifice(e))
-            } else {
-                None
+            let asked = match frame {
+                Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. } => {
+                    txn.asked_term().ok()
+                }
+                _ => None,
             };
             let cost = match (frame, node) {
+                (Frame::ChosenObjectCost { .. } | Frame::AdditionalCosts { .. }, _) => {
+                    asked.as_ref().and_then(CostTerm::chosen_object)
+                }
                 (Frame::ManaAbility { activation }, _) => activation.ability.costs.chosen(),
                 (Frame::ReplacementOrder { .. }, _) => offers::entry_gift(frame),
                 (_, Some(Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. })) => {
@@ -913,9 +917,7 @@ pub(super) fn describe(
                 }
                 _ => None,
             };
-            let (filter, another) = if let Some((filter, _, excluded)) = &invocation {
-                (Some(filter), excluded.is_some())
-            } else if let Some(cost) = cost {
+            let (filter, another) = if let Some(cost) = cost {
                 (Some(&cost.filter), cost.another)
             } else if let Some(Node::Do(Verb::Sacrifice {
                 what: SetExpr::Matching { filter, .. },
@@ -928,7 +930,11 @@ pub(super) fn describe(
             };
             commit = Some("Sacrifice");
             name = offers::entering(txn, viewer, frame).or(name);
-            ("Sacrifice", offers::sacrifice(n, filter, another))
+            let asked = match cost {
+                Some(cost) if cost.picked_count() => offers::object_cost_words(cost, None),
+                _ => offers::sacrifice(n, filter, another),
+            };
+            ("Sacrifice", asked)
         }
         ResolveEntityChoice if matches!(frame, Frame::ResolutionChoice { .. }) => {
             commit = Some("Set targets");
@@ -1124,8 +1130,7 @@ pub(super) fn describe(
             let alternate = txn
                 .top()
                 .ok()
-                .and_then(|e| txn.offered_alternative_cost(e).ok()?)
-                .is_some();
+                .is_some_and(|entry| txn.offers_alternative(entry) == Ok(true));
             commit = Some("Set costs");
             empty = Some(if alternate {
                 "Cast normally"
@@ -1287,6 +1292,10 @@ pub(super) fn describe(
     if let Some(limit) = offers::outer_payment_limit(txn, frame, &d.shape) {
         ctx.detail = Some(limit);
     }
+    let prompt = match frame {
+        Frame::AdditionalCosts { .. } => offers::with_less(txn, prompt),
+        _ => prompt,
+    };
     ctx.name = name.unwrap_or_else(|| heading.into());
     ctx.prompt = if prompt.chars().count() <= PROMPT_LIMIT {
         prompt

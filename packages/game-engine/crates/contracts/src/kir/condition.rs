@@ -871,7 +871,17 @@ impl Checker<'_> {
                     !matches!(query.aggregate, HistoryAggregate::DistinctDefenders {}),
                     "history",
                 )?;
-                self.turn_history(query, super::HistoryReader::Activation)
+                let names_source = matches!(&query.event,
+                    HistoryEvent::Discard { card, .. } if !card.is_empty());
+                require(
+                    !names_source || matches!(self.site, CondSite::Activation { source: true }),
+                    "history",
+                )?;
+                let reader = match self.site {
+                    CondSite::SpellAnnouncement => super::HistoryReader::Announcement,
+                    _ => super::HistoryReader::Activation,
+                };
+                self.turn_history(query, reader)
             }
         }
     }
@@ -905,22 +915,27 @@ impl Checker<'_> {
         value: &Quantity,
         negated: bool,
     ) -> Result<(), KirError> {
-        let CondSite::Trigger { pattern } = self.site else {
-            return Err(unread("committed_cast"));
-        };
         let paid = !negated
             && query
                 .paid_options()
                 .is_some_and(|paid| *query == HistoryQuery::paid_cost(paid.clone()));
+        let pattern = match self.site {
+            CondSite::Trigger { pattern } => pattern,
+            // CR 400.7d, 607.2i: a permanent's own static reads what the
+            // spell that became it paid.
+            CondSite::Static if paid && *value == Quantity::from(1) => return Ok(()),
+            _ => return Err(unread("committed_cast")),
+        };
         let own_entry = *pattern == EventPattern::self_enters()
             && (*query == HistoryQuery::own_cast()
                 || (!negated
                     && *query == HistoryQuery::own_cast_from(super::HistoryZone::OwnHand))
-                || paid
                 || query.entry_mana_test(Cmp::AtLeast, value));
+        let own_paid = paid
+            && (pattern.reads_own_payment() || matches!(pattern, EventPattern::StepBegins { .. }));
         let event_paid = matches!(pattern, EventPattern::Cast { .. }) && paid;
         require(
-            *value == Quantity::from(1) && (own_entry || event_paid),
+            *value == Quantity::from(1) && (own_entry || own_paid || event_paid),
             "committed_cast",
         )?;
         query.check_at(super::HistoryReader::Trigger)

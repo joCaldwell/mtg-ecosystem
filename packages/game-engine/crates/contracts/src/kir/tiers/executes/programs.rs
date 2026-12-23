@@ -216,6 +216,7 @@ pub(super) fn validate_program(
     validate_target_bindings(p, Some(context), modal, event, linked_type)?;
     let env = kir::Env {
         cast_options: own,
+        given: None,
         in_combat,
         linked_type,
         aura,
@@ -314,13 +315,11 @@ pub(super) fn check_spell_programs(
     Ok(())
 }
 
-/// CR 607.2i, 702.33d: `paid` names additional costs the spell's caster may
+/// CR 607.2i, 702.33d: `paid` names optional costs the spell's caster may
 /// announce, of a card with these cast options.
 fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
     matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
-    && keys.iter().all(|CastOptionKey::Printed(index)| {
-        own.get(usize::from(*index)).is_some_and(CastOption::optional)
-    }))
+    && keys.iter().all(|key| key.of(own).is_some_and(|option| !option.required())))
 }
 
 /// CR 601.2b, 700.2a: a modal spell takes additional costs only as one
@@ -328,7 +327,7 @@ fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
 fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
     let extras: Vec<_> = d
         .keyed_cast_options()
-        .filter(|(_, option)| option.optional() || option.required())
+        .filter(|(_, option)| option.announced_extra() || option.required())
         .collect();
     let Some((range, keys)) =
         modal

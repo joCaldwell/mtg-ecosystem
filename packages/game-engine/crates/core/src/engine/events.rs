@@ -176,6 +176,9 @@ pub enum BatchCause {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "CardFace::is_front")]
         face: CardFace,
+        /// See [`casting::land_permission`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<cast_uses::StaticPlace>,
     },
     TurnProgression,
     UntapStep,
@@ -360,6 +363,9 @@ pub struct ObjectBefore {
     /// CR 731.2: `Object::merged` as last known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<ObjectId>,
+    /// CR 702.103b: `Object::bestowed` as last known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bestowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -468,6 +474,7 @@ impl ObjectBefore {
             copy,
             copy_ends,
             merged,
+            bestowed,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -520,6 +527,7 @@ impl ObjectBefore {
             copy,
             copy_ends,
             merged,
+            bestowed,
             marked_damage,
             deathtouch_damage,
             entry_haste,
@@ -725,6 +733,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) face: faces::EnteringFace,
     /// CR 406.3: a card exiled face down, and who may look at it.
     pub(super) exiled_face_down: Option<FaceDownExile>,
+    /// CR 702.103b: it enters as a bestowed Aura.
+    pub(super) bestowed: bool,
 }
 
 type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];

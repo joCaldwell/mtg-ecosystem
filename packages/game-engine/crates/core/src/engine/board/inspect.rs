@@ -4,6 +4,7 @@
 use super::BoardRefusalCode as Code;
 use super::BoardSubject as At;
 use super::*;
+use crate::engine::casting::designates;
 use mtg_contracts::RememberedFact;
 use mtg_contracts::kir::{ObjectDesignation, SetExpr, StaticEffect, StaticRule, Verb};
 use std::borrow::Cow;
@@ -189,8 +190,21 @@ fn player_facts(
                             let known = by.is_none_or(|by| board.player(by).is_some());
                             out.unless(known, at, Code::BadValue);
                         }
-                        Some(BoardExile::Foretold { .. }) => {
-                            out.unless(definition.is_none_or(foretells), at, Code::StatusNotAllowed)
+                        Some(
+                            status @ (BoardExile::Foretold { .. }
+                            | BoardExile::Plotted { .. }
+                            | BoardExile::Warped { .. }),
+                        ) => {
+                            let designation = match status {
+                                BoardExile::Foretold { .. } => ExileDesignation::Foretold,
+                                BoardExile::Plotted { .. } => ExileDesignation::Plotted,
+                                _ => ExileDesignation::Warped,
+                            };
+                            out.unless(
+                                definition.is_none_or(|card| designates(card, designation)),
+                                at,
+                                Code::StatusNotAllowed,
+                            )
                         }
                         None => out.unless(
                             !definition.is_some_and(adventurer),
@@ -331,12 +345,6 @@ fn part_definition<'a>(
         return None;
     }
     values
-}
-
-/// CR 702.143a.
-fn foretells(card: &Definition) -> bool {
-    let action = card.hand_exile.as_ref();
-    action.is_some_and(|action| action.designation() == Some(ExileDesignation::Foretold))
 }
 
 /// CR 701.27: the faces whose past can still matter to a permanent of
@@ -653,7 +661,7 @@ fn status_facts(
     first: &Shown<'_>,
 ) {
     let allowed = allowed(shown, permanent.class_level);
-    let attaches = shown[0].subtype("Aura") || shown[0].subtype("Equipment");
+    let attaches = shown[0].face.attaches();
     out.unless(
         (permanent.attached_to.is_none() || attaches)
             && allowed.class_level

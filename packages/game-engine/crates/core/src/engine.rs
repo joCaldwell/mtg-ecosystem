@@ -41,6 +41,8 @@ pub(crate) mod faces;
 pub use casting::ExilePermission;
 pub use face_down_exile::FaceDownExile;
 mod chosen_cost;
+pub mod proposals;
+pub use proposals::Proposal;
 pub mod random_outcomes;
 pub mod removal;
 pub mod sacrifice;
@@ -125,8 +127,12 @@ pub const ALLOWED: [(&str, &str); 5] = [
     ),
 ];
 
+mod cast_uses;
 pub mod choices;
 mod condition;
+mod permission_riders;
+mod play_window;
+mod spell_gifts;
 use condition::{CondCtx, TriggerRead, TriggerStage};
 pub use condition::{ConditionEvidence, Observed};
 pub mod graveyard_targets;
@@ -180,7 +186,10 @@ pub mod division;
 
 pub mod frame;
 pub use frame::*;
+pub mod cast;
 pub mod casting;
+use cast::CounterRemoval;
+pub use cast::{ChosenOption, Declaration, OptionRef};
 pub mod intrinsic_mana;
 pub mod library_position_memory;
 pub mod mana_permanents;

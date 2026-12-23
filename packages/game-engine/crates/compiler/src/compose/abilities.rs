@@ -58,6 +58,11 @@ fn own_card_zone(effects: &[ast::Sentence]) -> Option<FunctioningZone> {
             let (what, from) = match step {
                 ast::Effect::MoveZone(movement) => (&movement.what, &movement.from),
                 ast::Effect::ReturnToHand(movement) => (&movement.what, &movement.from),
+                // CR 608.2g: "you may cast this card from your graveyard."
+                ast::Effect::PlayCard(play) => {
+                    return crate::rules::casts_own_graveyard_card(play)
+                        .then_some(FunctioningZone::Graveyard);
+                }
                 _ => return None,
             };
             let from = from.as_deref()?;
@@ -81,6 +86,8 @@ pub(super) fn activation_header(
     printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
+    let waterbend = costs::waterbend(costs);
+    let costs = waterbend.as_deref().unwrap_or(costs);
     let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
         Some(cost) => cost,
         None => {
@@ -93,6 +100,7 @@ pub(super) fn activation_header(
         name: None,
         x_mana,
         hybrid_mana,
+        tap_generic: waterbend.is_some(),
         modal: None,
         cost_changes: vec![],
         functioning_zone,

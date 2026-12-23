@@ -88,7 +88,6 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,
         frame @ Frame::RevealAsDrawn { .. } => txn.reveal_as_drawn_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,
-        frame @ Frame::SacrificeCost { .. } => txn.sacrifice_step(frame)?,
         Frame::ChosenObjectCost {
             cast,
             counter_source,
@@ -104,12 +103,13 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .take()
                 .ok_or("missing hybrid cost choice")?;
 
-            let colors = input.hybrid_colors(txn.entry_hybrid_symbols(txn.top()?)?)?;
+            let colors = input.hybrid_colors(&txn.entry_hybrid_symbols(txn.top()?)?)?;
             txn.rules_mut()
                 .stack
                 .last_mut()
                 .ok_or("missing hybrid spell")?
-                .hybrid_colors = colors;
+                .declaration
+                .hybrid = colors;
             txn.continue_announcement(cast)?;
         }
         Frame::AnnounceX { cast } => txn.bind_x(cast)?,
@@ -139,20 +139,14 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::ActivateMana { object } => {
                     txn.begin_payment_mana(&input, object, Frame::Priority)?;
                 }
-                Action::Cast { card } => {
-                    txn.announce_priority_spell(input.player, card.card, CardFace::Front)?;
-                }
-                Action::CastBackFace { card } => {
-                    txn.announce_priority_spell(input.player, card.card, CardFace::Back)?;
-                }
-                Action::CastFused { card } => {
-                    txn.announce_priority_spell(input.player, card.card, CardFace::Fused)?;
-                }
-                Action::CastGranted { card, face, source } => {
-                    txn.announce_granted_spell(input.player, card.card, face.into(), source)?
-                }
-                Action::CastFaceDown { card } => {
-                    txn.announce_face_down_spell(input.player, card.card)?;
+                action @ (Action::Cast { .. }
+                | Action::CastBackFace { .. }
+                | Action::CastFused { .. }
+                | Action::CastGranted { .. }
+                | Action::CastFaceDown { .. }) => {
+                    let cast = proposals::CastAction::of(&action, |object| Ok(*object))?
+                        .ok_or("not a cast action")?;
+                    txn.announce_cast(input.player, cast)?;
                 }
                 Action::TurnFaceUp { object, route } => {
                     txn.begin_special_action(
@@ -226,7 +220,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .collect::<Result<Vec<_>, _>>()?;
             let top = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
             top.targets.extend(objects);
-            top.target_players.extend(pick_players);
+            top.declaration.target_players.extend(pick_players);
             if top.announced_targets.is_empty() {
                 top.announced_targets = announced;
             } else {
@@ -317,8 +311,11 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 || (!frame.legal_targets.is_empty() && !frame.legal_targets.iter().any(|l| *l))
             {
                 // CR 702.140b, 608.3b: with no legal target a mutating spell
-                // resolves as the creature spell it is.
-                let creature = program.resolution == SpellResolution::Merge;
+                // resolves as the creature spell it is, and a bestowed one
+                // as the creature spell it becomes again (CR 702.103e).
+                let creature = program.resolution == SpellResolution::Merge
+                    || (stack.kind.is_spell()
+                        && attachments::bestowed(txn, txn.current(stack.source_id()?)?));
                 txn.finish_spell(stack.id, creature)?;
             } else if let Some(instruction) = program.instructions.get(frame.cursor as usize) {
                 let Instruction::Kernel { node, .. } = instruction;
@@ -335,7 +332,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 // independently. An instruction that needs its illegal target
                 // is skipped; any other still executes, and its own actions
                 // on that target do nothing.
-                if stack.mode_mask.is_some()
+                if stack.declaration.modes.is_some()
                     && program.targets.len() > 1
                     && program.target_group().is_none()
                 {

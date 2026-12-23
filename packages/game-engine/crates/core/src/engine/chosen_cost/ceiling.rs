@@ -9,7 +9,10 @@ use crate::query::production::{
 use crate::query::{CharacteristicsFacts, PlayerView, Tri, matches_atom, player_in};
 use mana::{BoardProduction, board_interference};
 use mtg_contracts::CostTerm;
-use mtg_contracts::kir::{Amount, Atom, EventPattern, ProducedType, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{
+    Amount, Atom, EventPattern, Node, PlayerAction, PlayerRestriction, ProducedType, Ref, SetExpr,
+    StaticRule, Verb, ZoneExpr,
+};
 use payments::ManaUse;
 use std::{cell::RefCell, rc::Rc};
 
@@ -478,6 +481,39 @@ fn takes_any(
         };
         if holders.iter().any(|holder| taken.contains(&holder.id)) {
             return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// CR 601.2g-h, 119.4, 119.8: whether a mana ability `player` has could let
+/// them pay life they can't pay now, by gaining some or by taking their own
+/// permanent that says they can't lose life.
+pub(in crate::engine) fn life_may_open(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
+    let bans = effects::live_battlefield_rules(txn, None, |rule| {
+        matches!(rule, StaticRule::PlayerRestriction(_))
+    });
+    let holders: Vec<&Object> = (bans.ok()?.into_iter())
+        .filter(|(source, rule)| {
+            source.controller == player
+                && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
+                    player: who,
+                    action: PlayerAction::LoseLife,
+                }) if txn.static_player(who, player, player))
+        })
+        .map(|(source, _)| source)
+        .collect();
+    for object in txn.state.rules.objects.values() {
+        if !object.present_on_battlefield() || object.controller != player {
+            continue;
+        }
+        for (_, ability) in txn.current_mana_abilities(object.id).ok()? {
+            let gains = |rider: &Node| matches!(rider, Node::Do(Verb::GainLife { .. }));
+            if ability.riders.iter().any(gains)
+                || takes_any(txn, player, object.id, &ability.costs, &holders)?
+            {
+                return Some(true);
+            }
         }
     }
     Some(false)

@@ -295,7 +295,7 @@ fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
 
 fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
     txn.validate_history()?;
-    for (seat, uses) in txn.state.rules.play_permission_uses.iter().enumerate() {
+    for seat in 0..txn.state.rules.cast_uses.len() {
         let casts = txn
             .state
             .rules
@@ -308,21 +308,8 @@ fn validate_turn_history(txn: &RulesTxn) -> Result<(), String> {
                     && matches!(record.fact, HistoryFact::Cast { .. })
             })
             .count();
-        if uses
-            .windows(2)
-            .any(|pair| pair[0].permission >= pair[1].permission)
-            || uses.iter().map(|used| u64::from(used.count)).sum::<u64>() > casts as u64
-            || !uses.iter().all(|used| {
-                txn.play_permission_limit(&used.permission)
-                    .is_some_and(|limit| {
-                        used.count > 0
-                            && used.count <= limit.maximum
-                            && (!limit.only_your_turn
-                                || seat == txn.state.rules.turn_owner.0 as usize)
-                    })
-            })
-        {
-            return Err("snapshot play permission use invariant".into());
+        if !cast_uses::valid(txn, seat, casts) {
+            return Err("snapshot limited cast use invariant".into());
         }
     }
     if txn.state.rules.trigger_uses.iter().any(|used| {
@@ -795,19 +782,18 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 };
                 let placed =
                     StackInstance::ability(stack_id, trigger.controller, trigger.source, kind);
-                txn.rules_mut().stack.push(StackInstance {
+                let mut placed = StackInstance {
                     death_controller: trigger.death_controller,
-                    bound,
-                    cast_from: trigger
-                        .source_facts
-                        .as_ref()
-                        .map_or(Zone::Stack, |f| f.zone),
                     source_facts: trigger.source_facts,
                     source_key: trigger.source_key,
                     source_transforms,
-                    paid: (!targeted).then_some(zero_mana_cost()),
                     ..placed
-                });
+                };
+                placed.declaration.bound = bound;
+                if targeted {
+                    placed.payment = cast::Payment::owed(zero_mana_cost());
+                }
+                txn.rules_mut().stack.push(placed);
                 placement.changed |= placement.cleanup;
                 if let Some(events) = &mut txn.table_events {
                     events.push(publish::table_events::Beat::Push(stack_id));
@@ -914,7 +900,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                 return Err("targeted trigger kind invariant".into());
             };
             top.player_targets = players;
-            top.paid = Some(top.total_cost.clone());
+            top.payment.paid = Some(top.payment.total.clone());
             let controller = top.controller;
             txn.record_event(Event::TriggerPlaced {
                 trigger_id,

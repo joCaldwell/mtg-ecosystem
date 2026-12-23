@@ -1365,6 +1365,50 @@
             "foretold"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.170a.",
+          "properties": {
+            "plotted": {
+              "additionalProperties": false,
+              "properties": {
+                "this_turn": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "this_turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "plotted"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.185b.",
+          "properties": {
+            "warped": {
+              "additionalProperties": false,
+              "properties": {
+                "this_turn": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "this_turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "warped"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -3209,22 +3253,58 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2b, 601.2f: one way to change how a spell is cast.",
           "properties": {
             "candidate": {
-              "const": "additional_cost",
+              "const": "cast_option",
               "type": "string"
             },
-            "id": {
+            "instead": {
+              "description": "CR 118.9: it stands in place of the mana cost.",
+              "type": "boolean"
+            },
+            "label": {
               "type": "string"
             },
             "mana": {
-              "$ref": "#/$defs/ManaCost"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ManaCost"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "option": {
+              "description": "Its name, unique within this question.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "player": {
+              "description": "CR 702.174a: the opponent this choice names.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "CR 113.7: the permanent whose ability gives it, if not the spell.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "candidate",
-            "id",
-            "mana"
+            "option",
+            "label"
           ],
           "type": "object"
         },
@@ -3351,6 +3431,17 @@
             }
           ],
           "description": "The exact offered effect and damage occurrence, in the deciding seat's space."
+        },
+        "less": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExactQuantity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 601.2f: how much generic mana picking this object takes off the\nspell's cost."
         },
         "mana": {
           "anyOf": [
@@ -5214,6 +5305,56 @@
       ],
       "type": "string"
     },
+    "DeclaredOption": {
+      "additionalProperties": false,
+      "description": "CR 601.2b: one option the spell was announced with.",
+      "properties": {
+        "becomes": {
+          "description": "CR 612: the spell has this option's text, not its own.",
+          "type": "boolean"
+        },
+        "instead": {
+          "description": "CR 118.9: it stands in place of the mana cost.",
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "mana": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mana of one payment."
+        },
+        "player": {
+          "description": "CR 702.174a: the opponent it names.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "times": {
+          "description": "CR 702.33c: how many times it is paid.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "times"
+      ],
+      "type": "object"
+    },
     "DepartedObject": {
       "additionalProperties": false,
       "description": "CR 608.2h: an object that has left its zone, as every seat last knew it.",
@@ -6518,7 +6659,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its alternative cost.",
+          "description": "The candidates this player provably can't pay for, by index: at\npriority, casts, activations, and the special actions that cost mana\n(unlock a door, turn face up, foretell, suspend); while announcing a\nspell's costs, its options.",
           "properties": {
             "candidates": {
               "items": {
@@ -6570,6 +6711,24 @@
           "required": [
             "kind",
             "short"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The greatest X this player could pay for.",
+          "properties": {
+            "kind": {
+              "const": "highest_x",
+              "type": "string"
+            },
+            "x": {
+              "$ref": "#/$defs/ExactQuantity"
+            }
+          },
+          "required": [
+            "kind",
+            "x"
           ],
           "type": "object"
         },
@@ -6993,12 +7152,13 @@
       "type": "object"
     },
     "PaidAction": {
-      "description": "CR 601.2h, 702.51a, 702.126a: how one object paid a cost.",
+      "description": "CR 601.2h, 701.67a, 702.51a, 702.126a: how one object paid a cost.",
       "oneOf": [
         {
           "enum": [
             "convoke",
             "improvise",
+            "waterbend",
             "discard",
             "reveal",
             "return_to_hand",
@@ -7530,6 +7690,16 @@
                 "$ref": "#/$defs/TapPickOutbound"
               },
               "type": "array"
+            },
+            "waterbend": {
+              "description": "CR 701.67b: how many taps beyond `tapped` can still pay under\nwaterbend: the generic mana of its cost that is left.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -8521,6 +8691,38 @@
           "type": "object"
         }
       ]
+    },
+    "PlainJson": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/PlainJson"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlainJson"
+          },
+          "type": "object"
+        }
+      ],
+      "description": "The schema of a value only the server's payment advice reads; its real type\nwould add every cost filter to the client's schema."
     },
     "PlannedMana": {
       "additionalProperties": false,
@@ -11280,7 +11482,7 @@
     },
     "TapPay": {
       "additionalProperties": false,
-      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic) and the symbol it pays. Only a convoke tap\nconvokes the spell (CR 702.51c).",
+      "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost) and the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
       "properties": {
         "symbol": {
           "$ref": "#/$defs/CostPart"
@@ -11296,16 +11498,17 @@
       "type": "object"
     },
     "TapPayKind": {
-      "description": "CR 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.",
+      "description": "CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.",
       "enum": [
         "convoke",
-        "improvise"
+        "improvise",
+        "waterbend"
       ],
       "type": "string"
     },
     "TapPayer": {
       "additionalProperties": false,
-      "description": "A permanent that may tap to pay one of the listed ways (CR 702.51a, 702.126a).",
+      "description": "A permanent that may tap to pay one of the listed ways (CR 701.67a,\n702.51a, 702.126a).",
       "properties": {
         "candidate": {
           "description": "Index of an object candidate, independent of its mana abilities.",
@@ -12705,33 +12908,6 @@
       ],
       "type": "object"
     },
-    "VisibleChosenCost": {
-      "additionalProperties": false,
-      "description": "CR 601.2b: one announced choice, with the same label and mana as the offer.",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "mana": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ManaCost"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "text"
-      ],
-      "type": "object"
-    },
     "VisibleCommander": {
       "additionalProperties": false,
       "properties": {
@@ -13486,11 +13662,25 @@
     },
     "VisibleExileDesignation": {
       "description": "CR 702.143c, 716.3d: public exile play-permission designation.",
-      "enum": [
-        "adventure",
-        "foretold"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "adventure",
+            "foretold"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "plotted",
+          "description": "CR 702.170c.",
+          "type": "string"
+        },
+        {
+          "const": "warped",
+          "description": "CR 702.185b.",
+          "type": "string"
+        }
+      ]
     },
     "VisibleExilePermission": {
       "additionalProperties": false,
@@ -13979,6 +14169,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "permission_used_this_turn": {
+          "description": "CR 601.2i: this permanent lets its controller cast or play a limited\nnumber of cards each turn, and they have this turn.",
+          "type": "boolean"
+        },
         "phased_out": {
           "type": "boolean"
         },
@@ -14068,6 +14262,28 @@
           },
           "required": [
             "unlocked"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.170c: an exiled card.",
+          "properties": {
+            "exiled": {
+              "additionalProperties": false,
+              "properties": {
+                "designation": {
+                  "$ref": "#/$defs/VisibleExileDesignation"
+                }
+              },
+              "required": [
+                "designation"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "exiled"
           ],
           "type": "object"
         }
@@ -14718,6 +14934,15 @@
           },
           "type": "array"
         },
+        "declared": {
+          "items": {
+            "$ref": "#/$defs/DeclaredOption"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "divided": {
           "description": "CR 601.2d: the announced share of each target, in target order.",
           "items": {
@@ -14810,15 +15035,6 @@
           },
           "type": "array"
         },
-        "selected_additional_costs": {
-          "items": {
-            "$ref": "#/$defs/VisibleChosenCost"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "spell": {
           "type": [
             "string",
@@ -14847,6 +15063,16 @@
             }
           ],
           "description": "CR 903.8: commander tax included in the locked cost before reductions."
+        },
+        "terms": {
+          "description": "CR 601.2f-h: what a spell being paid for owes beside its mana.",
+          "items": {
+            "$ref": "#/$defs/PlainJson"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "triggered": {
           "anyOf": [

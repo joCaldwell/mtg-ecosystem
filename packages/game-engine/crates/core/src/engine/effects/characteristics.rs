@@ -969,6 +969,7 @@ fn resolved_effect(
         origin: EffectOrigin {
             activated_ability,
             granted,
+            permission: None,
             source_key,
             own_key: publish::visibility::borrowing_key(txn, entry)?,
             face,

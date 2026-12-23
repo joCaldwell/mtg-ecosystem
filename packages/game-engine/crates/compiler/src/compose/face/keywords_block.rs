@@ -7,6 +7,7 @@ pub(super) fn lower_keywords_block(
     definition: &mut Definition,
     labels: &mut SourceLabels,
     has_mode_cost: &mut bool,
+    paid: &mut Option<SpellProgram>,
 ) -> Result<(), Failure> {
     let ast::AbilityKeywords {
         ability_word: word,
@@ -26,7 +27,7 @@ pub(super) fn lower_keywords_block(
     // CR 116.2f, 116.2h: this definition has one hand action.
     if keywords
         .iter()
-        .filter(|k| matches!(k.keyword.as_str(), "foretell" | "suspend"))
+        .filter(|k| matches!(k.keyword.as_str(), "foretell" | "plot" | "suspend"))
         .count()
         + usize::from(definition.hand_exile.is_some())
         > 1
@@ -82,22 +83,36 @@ pub(super) fn lower_keywords_block(
         [one]
             if matches!(
                 one.keyword.as_str(),
-                "overload" | "mutate" | "spectacle" | "disturb"
+                "overload"
+                    | "cleave"
+                    | "mutate"
+                    | "bestow"
+                    | "spectacle"
+                    | "disturb"
+                    | "prowl"
+                    | "surge"
+                    | "freerunning"
+                    | "web-slinging"
+                    | "sneak"
+                    | "mayhem"
+                    | "emerge"
             ) =>
         {
             let source = match one.keyword.as_str() {
-                "overload" => face.spell_kind,
-                "mutate" => definition.characteristics.kind == CardKind::Creature,
+                "overload" | "cleave" => face.spell_kind,
+                "mutate" | "bestow" => definition.characteristics.kind == CardKind::Creature,
                 "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
+                // CR 702.187c: a land's mayhem has no cost and plays it.
+                "mayhem" => definition.spell.is_some() && !definition.can_cast_from_graveyard(),
                 _ => true,
             };
-            if !source || cast_options::has_alternative(definition) {
+            if !source || one.keyword != "mayhem" && cast_options::has_alternative(definition) {
                 return Err(unsupported(
                     "keyword",
                     format!("keyword:{}:source", one.keyword),
                 ));
             }
-            let option = keywords::alternative_mana(one, text)?;
+            let option = keywords::alternative_cost(one, line, !face.spell_kind)?;
             definition.cast_options.push(option);
             return Ok(());
         }
@@ -160,7 +175,7 @@ pub(super) fn lower_keywords_block(
             return Ok(());
         }
         [one]
-            if lower_casting_keyword(one, face, label, line, definition, labels)?
+            if lower_casting_keyword(one, face, label, line, definition, labels, paid)?
                 || lower_permanent_keyword(
                     one, word, face, label, rules_text, line, definition, labels,
                 )? =>
@@ -181,6 +196,7 @@ fn lower_casting_keyword(
     line: &SourceLine,
     definition: &mut Definition,
     labels: &mut SourceLabels,
+    paid: &mut Option<SpellProgram>,
 ) -> Result<bool, Failure> {
     let text = &line.text;
     let spell_kind = face.spell_kind;
@@ -227,11 +243,12 @@ fn lower_casting_keyword(
             });
             labels.statics.push(label);
         }
-        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty" | "buyback" => {
+        "kicker" | "multikicker" | "squad" | "offspring" | "replicate" | "casualty"
+        | "conspire" | "buyback" => {
             let (keyword, option) = keywords::optional_cost(one, line)?;
             let source = match keyword {
                 CastKeyword::Squad | CastKeyword::Offspring => !spell_kind,
-                CastKeyword::Buyback => spell_kind,
+                CastKeyword::Buyback | CastKeyword::Conspire => spell_kind,
                 _ => true,
             };
             if !source
@@ -247,7 +264,7 @@ fn lower_casting_keyword(
                 CastKeyword::Squad | CastKeyword::Offspring => {
                     Some(keywords::paid_tokens(keyword, &option, label))
                 }
-                CastKeyword::Replicate | CastKeyword::Casualty => {
+                CastKeyword::Replicate | CastKeyword::Casualty | CastKeyword::Conspire => {
                     Some(keywords::paid_copies(keyword, &option, label))
                 }
                 _ => None,
@@ -258,37 +275,100 @@ fn lower_casting_keyword(
                 labels.triggered.push(label);
             }
         }
-        // CR 702.74a: evoke is an alternative cost of a
-        // permanent spell plus the entering sacrifice trigger.
-        "evoke" => {
-            let keys = cast_options::own(CastKeyword::Evoke);
-            let ([key], false, Some(_), false) = (
-                keys.as_slice(),
-                spell_kind,
-                &definition.spell,
-                cast_options::has_alternative(definition),
-            ) else {
-                return Err(unsupported("keyword", "keyword:evoke:source"));
-            };
-            definition.cast_options.push(keywords::evoke(one, line)?);
-            definition
-                .triggered
-                .push(TriggeredAbility::evoke_sacrifice(label, *key));
-            labels.triggered.push(label);
+        // CR 702.174a-b, j: the choice of an opponent, and what they get:
+        // the first instruction of the spell cast with it, or a trigger of
+        // the permanent.
+        "gift" => {
+            let (option, given) = keywords::gift(one, text)?;
+            if definition.spell.is_none()
+                || cast_options::has_keyword(definition, CastKeyword::Gift)
+            {
+                return Err(unsupported("keyword", "keyword:gift:source"));
+            }
+            definition.cast_options.push(option);
+            match paid {
+                Some(paid) if paid.instructions.is_empty() => {
+                    paid.instructions.push(Instruction::Kernel {
+                        node: given,
+                        source_block: label,
+                    });
+                }
+                None if !spell_kind => {
+                    definition
+                        .triggered
+                        .push(keywords::gift_trigger(given, label));
+                    labels.triggered.push(label);
+                }
+                _ => return Err(unsupported("keyword", "keyword:gift:source")),
+            }
         }
-        // CR 702.109a: dash is an alternative cost of a
-        // creature spell with a captured end-step return.
-        "dash" => {
+        // CR 702.74a, 702.109a, 702.152a, 702.185a: an alternative cost of a
+        // permanent spell and what the permanent does if it was paid.
+        "evoke" | "dash" | "blitz" | "warp" => {
+            let name = one.keyword.as_str();
+            let refuse = || unsupported("keyword", format!("keyword:{name}:source"));
             if spell_kind
                 || definition.spell.is_none()
                 || cast_options::has_alternative(definition)
-                || definition.characteristics.kind != CardKind::Creature
+                || matches!(name, "dash" | "blitz")
+                    && definition.characteristics.kind != CardKind::Creature
             {
-                return Err(unsupported("keyword", "keyword:dash:source"));
+                return Err(refuse());
             }
+            let key = |keyword| match cast_options::own(keyword).as_slice() {
+                [key] => Ok(*key),
+                _ => Err(refuse()),
+            };
+            let (option, trigger) = keywords::permanent_cost(one, label, line, key)?;
+            definition.cast_options.push(option);
+            if let Some(trigger) = trigger {
+                definition.triggered.push(trigger);
+                labels.triggered.push(label);
+            }
+        }
+        // CR 702.113a-b: the face's last line, so its program is complete.
+        "awaken" => {
+            let last = source_block(face.label_base + face.result.lines.len())? == label + 1;
+            let base = definition
+                .spell
+                .as_ref()
+                .filter(|_| {
+                    spell_kind
+                        && last
+                        && paid.is_none()
+                        && definition.modal_spell.is_none()
+                        && !cast_options::has_alternative(definition)
+                })
+                .filter(|base| base.variable_target_count().is_none() && base.division.is_none())
+                .ok_or_else(|| unsupported("keyword", "keyword:awaken:source"))?;
+            let (mut option, count) =
+                keywords::numbered_alternative(one, CastKeyword::Awaken, text)?;
+            option.becomes = Some(CastForm::Program(Box::new(base.awakened(count, label))));
+            definition.cast_options.push(option);
+        }
+        // CR 702.176a.
+        "impending" => {
+            let refuse = || unsupported("keyword", "keyword:impending:source");
+            if definition.characteristics.kind != CardKind::Creature
+                || definition.spell.is_none()
+                || cast_options::has_alternative(definition)
+            {
+                return Err(refuse());
+            }
+            let [key] = cast_options::own(CastKeyword::Impending)[..] else {
+                return Err(refuse());
+            };
+            let (option, count) =
+                keywords::numbered_alternative(one, CastKeyword::Impending, text)?;
+            definition.cast_options.push(option);
             definition
-                .cast_options
-                .push(keywords::dash(one, label, text)?);
+                .static_abilities
+                .extend(StaticAbility::impending(count, key));
+            labels.statics.extend([label, label]);
+            definition
+                .triggered
+                .push(TriggeredAbility::impending(label, key));
+            labels.triggered.push(label);
         }
         // CR 702.138a: escape casts the card from its owner's
         // graveyard for an alternative cost.
@@ -379,6 +459,14 @@ fn lower_casting_keyword(
                 .cast_options
                 .push(keywords::flashback(one, line)?);
         }
+        "harmonize" => {
+            if !spell_kind || definition.can_cast_from_graveyard() {
+                return Err(unsupported("keyword", "keyword:harmonize:source"));
+            }
+            definition
+                .cast_options
+                .push(keywords::harmonize(one, text)?);
+        }
         // CR 702.143a: foretell exiles this card from its
         // owner's hand as a special action, to be cast later.
         "foretell" => {
@@ -388,6 +476,13 @@ fn lower_casting_keyword(
             let (action, option) = keywords::foretell(one, text)?;
             definition.hand_exile = Some(action);
             definition.cast_options.push(option);
+        }
+        // CR 702.170a: plot exiles this card from its owner's hand.
+        "plot" => {
+            if definition.spell.is_none() {
+                return Err(unsupported("keyword", "keyword:plot:source"));
+            }
+            definition.hand_exile = Some(keywords::plot(one, text)?);
         }
         // CR 702.62a: suspend exiles this card from its
         // owner's hand; its triggers function in exile.

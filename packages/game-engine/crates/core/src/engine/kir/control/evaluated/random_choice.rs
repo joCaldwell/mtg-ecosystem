@@ -71,7 +71,7 @@ fn random_node<'txn>(
 
 fn invocation_paid(txn: &RulesTxn) -> Result<bool, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    Ok(entry.paid.as_ref() == Some(&entry.total_cost))
+    Ok(entry.payment.paid.as_ref() == Some(&entry.payment.total))
 }
 
 /// CR 608.2d: a pick takes this many, or every object when fewer remain.

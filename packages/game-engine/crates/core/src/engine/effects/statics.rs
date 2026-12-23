@@ -207,7 +207,7 @@ impl RulesTxn {
         &self,
         source: &Object,
         set: &SetExpr,
-        types: Option<&Layer4>,
+        types: Option<&Layer4<'_>>,
     ) -> Result<usize, String> {
         static_count(self, source, set, types)
     }
@@ -217,7 +217,7 @@ impl RulesTxn {
         &self,
         source: &Object,
         amount: &Amount,
-        types: Option<&Layer4>,
+        types: Option<&Layer4<'_>>,
     ) -> Result<Option<Quantity>, String> {
         static_amount(self, source, amount, types)
     }
@@ -524,12 +524,9 @@ impl RulesTxn {
     /// begins, where a resolution casts, and when a departure rechecks a
     /// proposal (CR 800.4a); never after payment (CR 601.2e).
     ///
-    /// (D) The filter is read on those copiable values alone:
-    /// characteristic changes reach only battlefield permanents, so CR
-    /// 601.3e's continuous effects add nothing. Admitting a cast choice
-    /// that changes a read value (bestow, CR 702.103b; prototype, CR
-    /// 719.3b) or an off-battlefield characteristic change first moves
-    /// this read after that choice (CR 601.3a, 601.2e).
+    /// (D) A choice that changes a read value is read for each answer as the
+    /// cast begins, and the cast then keeps to the legal ones (bestow, CR
+    /// 702.103b: `proposals::start`). Prototype (CR 719.3b) needs the same.
     #[inline]
     pub(in crate::engine) fn cast_prohibited(
         &self,
@@ -913,6 +910,9 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
             Monstrous | Prepared | Unlocked { .. } => self.target.designations.has(designation),
             RingBearer => self.target.ring_bearer(),
             Goaded => self.txn.object_designations(self.target)?.has(designation),
+            Exiled { designation } => {
+                ExilePermission::has(self.target.exile_permission, designation)
+            }
         }
         .into())
     }
@@ -1314,7 +1314,7 @@ fn static_count(
     txn: &RulesTxn,
     source: &Object,
     set: &SetExpr,
-    types: Option<&Layer4>,
+    types: Option<&Layer4<'_>>,
 ) -> Result<usize, String> {
     Ok(match set {
         SetExpr::One {
@@ -1348,7 +1348,7 @@ fn static_members<'t>(
     source: &Object,
     zone: &ZoneExpr,
     filter: &Pred,
-    types: Option<&'t Layer4>,
+    types: Option<&'t Layer4<'_>>,
     mut visit: impl FnMut(std::borrow::Cow<'t, Characteristics>),
 ) -> Result<(), String> {
     for target in txn.objects_for_static_counts() {
@@ -1387,11 +1387,15 @@ fn static_amount(
     txn: &RulesTxn,
     source: &Object,
     amount: &Amount,
-    types: Option<&Layer4>,
+    types: Option<&Layer4<'_>>,
 ) -> Result<Option<Quantity>, String> {
     Ok(match amount {
         Amount::Fixed { value } => Some(value.clone()),
         Amount::CostPayments { options } => {
+            Some(history_query::payments(txn, source, options, None)?)
+        }
+        // CR 607.2i: what the spell that became the source paid.
+        Amount::History { query } if let Some(PaidOptions::Own(options)) = query.paid_options() => {
             Some(history_query::payments(txn, source, options, None)?)
         }
         Amount::History { query } if query.static_read() => Some(txn.read_history(
@@ -1671,7 +1675,7 @@ fn unpack_static_rule<'a>(
     })
 }
 
-fn live_battlefield_rules<'a>(
+pub(in crate::engine) fn live_battlefield_rules<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
     wanted: fn(&StaticRule) -> bool,
@@ -2148,15 +2152,29 @@ fn cast_prohibited(
         return Ok(true);
     }
     for action in player_restrictions(txn, player, None)? {
-        if let PlayerAction::Cast { spells } = action
+        if let PlayerAction::Cast { spells, after } = action
             && spells
                 .matches_characteristics(spell)
                 .ok_or("unread cast prohibition filter")?
+            && (after == 0 || casts_this_turn(txn, player, spells)? >= i64::from(after).into())
         {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// CR 601.2i: how many spells `spells` matches `player` has cast this turn. A
+/// spell still being cast isn't one of them.
+fn casts_this_turn(txn: &RulesTxn, player: PlayerId, spells: Pred) -> Result<Quantity, String> {
+    use history_query::HistoryContext;
+    use mtg_contracts::kir::{HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow};
+    let filter = HistoryCast {
+        spell: spells,
+        ..HistoryCast::default()
+    };
+    let query = HistoryQuery::casts(HistoryWindow::Turn, HistoryPlayer::Controller, filter);
+    txn.read_history(&query, HistoryContext::for_controller(player))
 }
 
 /// CR 205.4e: a legendary instant or sorcery needs a legendary creature or
@@ -2427,6 +2445,25 @@ fn static_cost_changes(
             changes.push(costs::LockedChange::capture(txn, source.id, change));
         }
     }
+    // CR 601.2f, 611.2f: and the changes resolved rules make to it.
+    let cast = spell_gifts::SpellCast {
+        caster,
+        from,
+        characteristics: std::borrow::Cow::Borrowed(&characteristics),
+        entry: (txn.state.rules.stack.iter())
+            .find(|entry| entry.kind.is_spell() && entry.source == Some(proposed))
+            .map(|entry| entry.id),
+    };
+    for (effect, gives) in cast.rules(txn) {
+        if let SpellGift::Cost { change, times } = gives {
+            let mut change = change.clone();
+            if let Some(times) = times {
+                let mana = change.mana_mut();
+                *mana = mana.times(times)?;
+            }
+            changes.push(costs::LockedChange::installed(&effect.origin, change));
+        }
+    }
     Ok((changes, reduced_by_targets))
 }
 
@@ -2508,6 +2545,7 @@ fn has_flash_permission(
     face_down: bool,
     caster: PlayerId,
 ) -> Result<bool, String> {
+    let from = object.zone;
     let object = Object {
         id: ObjectId { face, ..object.id },
         controller: caster,
@@ -2537,5 +2575,12 @@ fn has_flash_permission(
             return Ok(true);
         }
     }
-    Ok(false)
+    let cast = spell_gifts::SpellCast {
+        caster,
+        from,
+        characteristics: std::borrow::Cow::Borrowed(&characteristics),
+        entry: None,
+    };
+    let flash = |(_, gives): (_, &SpellGift)| matches!(gives, SpellGift::AsThoughFlash);
+    Ok(cast.rules(txn).any(flash))
 }

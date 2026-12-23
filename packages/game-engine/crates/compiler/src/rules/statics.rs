@@ -36,6 +36,7 @@ use combat::{combat_rule, cost_contribution, declaration_limit, prohibition};
 pub(crate) use combat::{source_blocker_power, whole_declaration_cost};
 use conditions::*;
 pub(crate) use costs::activation_cost_change;
+pub(super) use costs::{changed, cost_change, one_generic};
 use costs::{cost_amount, own_targets, spell_cost};
 pub(crate) use entry::kicked_entry_counters;
 use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
@@ -48,7 +49,8 @@ use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
 use permissions::{
-    cast_permission, granted_graveyard_flashback, library_top_look, look_permission,
+    cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
+    look_permission, play_or_cast,
 };
 use prevention::*;
 pub(super) use prevention::{read_apart, source_filter};
@@ -342,6 +344,12 @@ pub(crate) fn lower_static(
         S::Group(x) if !x.effects.is_empty() => {
             let mut abilities = Vec::new();
             for effect in &x.effects {
+                if let S::Replacement(x) = effect
+                    && let Some(folded) = exiled_instead(&x.replacement, &mut abilities)
+                {
+                    folded?;
+                    continue;
+                }
                 abilities.extend(lower_static(effect, site)?);
             }
             return Ok(abilities);
@@ -449,13 +457,17 @@ pub(crate) fn lower_static(
         S::PreventDamage(x) => static_prevention(&x.prevention, site)?,
         S::RedirectDamage(x) => static_redirect(&x.redirection)?,
         S::Prohibit(x) => game_prohibition(&x.prohibition)?,
-        S::CastLimit(_) => return Err(gap("cast-limit")),
+        S::CastLimit(x) => prohibitions::cast_limit(&x.limit)?,
         S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
         S::AdditionalTriggers(x) => additional_triggers(x, site)?,
         S::TriggerSuppression(_) => return Err(gap("trigger-suppression")),
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
-        S::PlayPermission(x) => cast_permission(&x.permission)?,
-        S::PlayPermissionChoice(_) => return Err(gap("play-permission-choice")),
+        S::AlternativeCost(x) => return given_alternative(x),
+        S::PlayPermission(x) => {
+            return free_from_hand(&x.permission)
+                .unwrap_or_else(|| cast_permission(&x.permission, site));
+        }
+        S::PlayPermissionChoice(x) => play_or_cast(x, site)?,
         S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
         S::TargetChoiceRequirement(_) => return Err(gap("target-choice-requirement")),
@@ -490,7 +502,6 @@ pub(crate) fn lower_static(
         S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(x) => untap_step_limit(x)?,
         S::CastSpellAbilities(x) => return cast_spell_abilities(x, site),
-        S::AlternativeCost(_) => return Err(gap("alternative-cost")),
         S::DamageAsThough(_) => return Err(gap("damage-as-though")),
         S::AlternativeActivationCost(_) => return Err(gap("alternative-activation-cost")),
         S::PaymentRestriction(_) => return Err(gap("payment-restriction")),

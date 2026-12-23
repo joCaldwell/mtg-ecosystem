@@ -936,6 +936,7 @@ fn sync_visible_object_in_place(
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
+        permission_used_this_turn,
         counters,
         characteristics,
         names,
@@ -961,6 +962,7 @@ fn sync_visible_object_in_place(
     target.mana_text = *mana_text;
     target.attached_player = *attached_player;
     target.loyalty_used_this_turn = *loyalty_used_this_turn;
+    target.permission_used_this_turn = *permission_used_this_turn;
     target.attack_ready = *attack_ready;
     target.owner = *owner;
     target.controller = *controller;

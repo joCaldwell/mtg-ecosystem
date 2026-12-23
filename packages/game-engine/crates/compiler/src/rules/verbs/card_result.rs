@@ -1018,6 +1018,37 @@ pub(super) fn measured_result(
     }))
 }
 
+/// CR 608.2c: the one card "it" names after an instruction exiled it, as the
+/// account resolved it: the step's live successor in exile.
+pub(super) fn exiled_card(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let Some(result) = account_step_result(object) else {
+        return Ok(None);
+    };
+    let Some(producer) = result_producer(cx, &result.step, result.role) else {
+        return Ok(None);
+    };
+    let zone = producer.node.verb().and_then(|verb| match verb {
+        Verb::Move { to, .. } => kir::move_result_zone(to),
+        Verb::Search { search, .. } => search.result_zone(),
+        _ => None,
+    });
+    if zone != Some(kir::ResultZone::Exile) {
+        return Ok(None);
+    }
+    let (index, step) = (producer.index, producer.step()?);
+    if !claim(cx, index) {
+        return Err(operand("result", "multiple_projections"));
+    }
+    Ok(Some(SetExpr::LiveResult {
+        step,
+        zone: kir::ResultZone::Exile,
+        filter: kir::Pred::default(),
+    }))
+}
+
 /// How a consumer reads a producing step's objects.
 #[derive(Clone, Copy)]
 enum Read {

@@ -119,8 +119,7 @@ const paidX = (entry: StackIdentity): LogPart[] => ('x' in entry && entry.x != n
 
 /** CR 601.2b: the mana costs a spell was cast for, such as kicker or overload, once each with how often; what others took reads under the line. */
 function chosenCosts(entry: StackIdentity): LogPart[] {
-  const said = ('selected_additional_costs' in entry ? entry.selected_additional_costs ?? [] : []).flatMap((cost) => cost.mana ? [cost.text] : []);
-  return [...new Set(said)].map((text) => { const n = said.filter((other) => other === text).length; return `\u00a0· ${text}${n > 1 ? ` ×${n}` : ''}`; });
+  return ('declared' in entry ? entry.declared ?? [] : []).filter(({ mana }) => mana).map(({ label, times }) => `\u00a0· ${label}${times > 1 ? ` ×${times}` : ''}`);
 }
 
 /** Activated and triggered abilities once they are on the stack (CR 602.2, 603.3). */

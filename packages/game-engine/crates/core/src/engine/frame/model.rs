@@ -14,8 +14,10 @@ pub struct Casting {
     /// CR 401.5: the only library tops the continuing look can show during announcement.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub look_tops: Vec<(PlayerId, ObjectId)>,
+    /// CR 601.2h: what was picked so far for the costs paid with chosen
+    /// objects, a group for each; only while those questions are asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sacrifices: Vec<ObjectId>,
+    pub picks: Vec<Vec<ObjectId>>,
     #[serde(default, skip_serializing_if = "AnnouncementOrigin::is_spell")]
     pub origin: AnnouncementOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -128,9 +130,6 @@ pub enum Frame {
         cast: Casting,
     },
     HybridCost {
-        cast: Casting,
-    },
-    SacrificeCost {
         cast: Casting,
     },
     ChosenObjectCost {

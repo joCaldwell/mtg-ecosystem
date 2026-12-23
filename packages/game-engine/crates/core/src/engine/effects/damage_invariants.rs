@@ -193,6 +193,13 @@ fn validate_characteristic_identity(
         // CR 707.9b: the copy exceptions are copiable values.
         values.characteristics()?.into_owned()
     };
+    if values.definition.bestows()
+        && !c.has_type(CardKind::Creature)
+        && c.subtypes.iter().any(|subtype| subtype == "Aura")
+    {
+        let printed = base.clone();
+        crate::engine::layers::types::become_aura(&mut base, &printed);
+    }
     // CR 208.3: on the battlefield only a creature has power and toughness;
     // elsewhere an object has its printed values.
     let has_stats =
@@ -239,6 +246,7 @@ fn frozen_damage_source_matches(
         loyalty_counters: frozen.loyalty_counters.clone(),
         loyalty_used_turn: frozen.loyalty_used_turn,
         attached_to: frozen.attached_to,
+        bestowed: frozen.bestowed,
         attachment_timestamp: frozen.attachment_timestamp,
         phased_out: frozen.phased_out,
         exiled_face_down: frozen.exiled_face_down,
@@ -278,6 +286,7 @@ fn validate_source_appearance(
             loyalty_counters: fact.loyalty_counters.clone(),
             loyalty_used_turn: fact.loyalty_used_turn,
             attached_to: fact.attached_to,
+            bestowed: fact.bestowed,
             attachment_timestamp: fact.attachment_timestamp,
             phased_out: fact.phased_out,
             exiled_face_down: fact.exiled_face_down,

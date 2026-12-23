@@ -9,7 +9,7 @@ use super::*;
 
 /// CR 709.5, 113.7a: once-each-turn tracking keys on the values an ability
 /// came from, and an unlock changes them, so a Room half with a per-turn
-/// trigger or activation allowance is refused by name.
+/// trigger, activation, mana ability or permission is refused by name.
 pub(super) fn admitted(halves: [&Definition; 2]) -> Result<(), Failure> {
     for half in halves {
         let triggers = half.triggered.iter().any(|ability| {
@@ -20,8 +20,12 @@ pub(super) fn admitted(halves: [&Definition; 2]) -> Result<(), Failure> {
                 .restriction
                 .as_ref()
                 .is_some_and(|r| r.once_each_turn || r.times_each_turn.is_some())
+        }) || (half.mana_abilities.iter())
+            .any(|ability| ability.restriction.is_some());
+        let permissions = half.static_abilities.iter().any(|ability| {
+            matches!(&ability.effect, StaticEffect::Rule { rule, .. } if rule.per_turn_uses())
         });
-        if triggers || activations {
+        if triggers || activations || permissions {
             return Err(unsupported("room", "room:per-turn-allowance"));
         }
     }
@@ -92,6 +96,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
         source_labels: Some(SourceLabels::default()),
         cast_options: vec![],
         only_from_graveyard: false,
+        cast_restriction: None,
         face_down: None,
         rebound: None,
         delve: false,

@@ -245,6 +245,131 @@ pub(super) fn grant_cast_keyword(
     }))
 }
 
+/// CR 601.2a, 611.2a, 611.2f: whose spells a rule for the turn covers and which.
+fn covered(
+    cx: &mut StepCx<'_>,
+    name: &str,
+    spells: &ast::ObjectRef,
+    caster: Option<&ast::PlayerRef>,
+) -> Result<(PlayerExpr, kir::Pred), Failure> {
+    let ast::ObjectRef::Each(each) = spells else {
+        return Err(step(name, "spells"));
+    };
+    let mut filter = (*each.filter).clone();
+    if filter.cls.take() != Some(ast::ObjectFilterCls::Spell) {
+        return Err(step(name, "spells"));
+    }
+    let spells = crate::operands::lower_static_filter(&filter)?;
+    let caster = pilot_player(cx, caster.ok_or_else(|| step(name, "caster"))?)?;
+    if reads_game_state(&caster) {
+        return Err(step(name, "conditional_players"));
+    }
+    Ok((caster, spells))
+}
+
+/// CR 601.2f, 611.2a: "[the next] [spells] [caster] cast this turn cost
+/// {N} less [more] to cast", {X} read once, as the rule is installed
+/// (CR 608.2h).
+pub(super) fn cost_modification(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectCostModification,
+) -> Result<Instruction, Failure> {
+    use crate::rules::statics::{changed, cost_change, one_generic};
+    const S: &str = "cost-modification";
+    let duration = required(S, &e.duration)?;
+    let until = match continuous::until(cx, Some(duration), None) {
+        Some(u @ (Until::EndOfTurn | Until::ControllerNextTurn)) => u,
+        _ => return Err(operand("duration", variant(duration))),
+    };
+    let ast::CostModificationScope::Cast(scope) = &*e.scope else {
+        return Err(step(S, "scope"));
+    };
+    if scope.from.is_some() || scope.not_from.is_some() {
+        return Err(step(S, "from"));
+    }
+    let next = match scope.occurrence.as_deref() {
+        None => false,
+        Some(ast::CostModificationOccurrence::Next(_)) => true,
+        Some(_) => return Err(step(S, "occurrence")),
+    };
+    let (caster, spells) = covered(cx, S, &scope.spells, scope.caster.as_deref())?;
+    let (change, multiplier) = match (e.change.symbols.as_slice(), e.multiplier.as_deref()) {
+        ([x], None) if x == "X" => (
+            changed(e.change.direction, one_generic()),
+            Some(cx.bound_x().unwrap_or_else(kir::Amount::announced_x)),
+        ),
+        (_, None) => (cost_change(&e.change)?, None),
+        (_, Some(_)) => return Err(step(S, "multiplier")),
+    };
+    let rule = SpellRule {
+        caster,
+        spells,
+        from: None,
+        next,
+        gives: SpellRuleGift::Cost { change, multiplier },
+    };
+    if !rule.admitted() {
+        return Err(step(S, "spells"));
+    }
+    Ok(cx.act(Verb::InstallRule {
+        rule: InstallableRule::SpellRule(rule),
+        until,
+    }))
+}
+
+/// CR 601.3b, 611.2a: "you may cast [the next] [spells] this turn as though
+/// they had flash". `None` for any other permission.
+pub(super) fn flash(
+    cx: &mut StepCx<'_>,
+    permission: &ast::CardPlayInstruction,
+    until: Until,
+) -> Option<Result<Instruction, Failure>> {
+    let ast::CardPlayInstruction {
+        who,
+        action: ast::CardPlayInstructionAction::Cast,
+        what,
+        from: None,
+        from_among: None,
+        alternative_cost: None,
+        optional_alternative_cost: None,
+        required_if_able: None,
+        additional_costs: None,
+        spell_abilities: None,
+        timing: Some(_),
+        using_keyword: None,
+        as_adventure: None,
+        occurrence,
+        condition: None,
+        use_limit: None,
+        mana_payment: None,
+        riders: None,
+    } = permission
+    else {
+        return None;
+    };
+    const S: &str = "play_permission";
+    if !matches!(&**what, ast::ObjectRef::Each(_)) || until != Until::EndOfTurn {
+        return None;
+    }
+    let covered = covered(cx, S, what, Some(who));
+    Some(covered.and_then(|(caster, spells)| {
+        let rule = SpellRule {
+            caster,
+            spells,
+            from: None,
+            next: occurrence.is_some(),
+            gives: SpellRuleGift::AsThoughFlash,
+        };
+        if !rule.admitted() {
+            return Err(step(S, "spells"));
+        }
+        Ok(cx.act(Verb::InstallRule {
+            rule: InstallableRule::SpellRule(rule),
+            until,
+        }))
+    }))
+}
+
 /// CR 611.2f, 113.10, 601.2a, 101.2: "the next [spells] [caster] casts
 /// this turn has [cast keyword]" or "can't be countered". The rule waits
 /// for the first matching spell put on the stack, read from the
@@ -269,18 +394,7 @@ pub(super) fn modify_spells_cast(
     if scope.from.is_some() || scope.not_from.is_some() {
         return Err(step(S, "from"));
     }
-    let ast::ObjectRef::Each(each) = &*scope.spells else {
-        return Err(step(S, "spells"));
-    };
-    let mut filter = (*each.filter).clone();
-    if filter.cls.take() != Some(ast::ObjectFilterCls::Spell) {
-        return Err(step(S, "spells"));
-    }
-    let spells = crate::operands::lower_static_filter(&filter)?;
-    let caster = pilot_player(
-        cx,
-        scope.caster.as_deref().ok_or_else(|| step(S, "caster"))?,
-    )?;
+    let (caster, spells) = covered(cx, S, &scope.spells, scope.caster.as_deref())?;
     let [modifier] = e.modifiers.as_slice() else {
         return Err(step(S, "modifiers"));
     };
@@ -316,6 +430,9 @@ pub(super) fn modify_spells_cast(
                 cx.source_block,
             )?)
             .map_err(|_| step(S, "abilities"))?;
+            if matches!(gift, SpellRuleGift::Option(_)) {
+                return Err(step(S, "abilities"));
+            }
             gift
         }
     };

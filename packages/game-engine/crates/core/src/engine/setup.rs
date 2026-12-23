@@ -970,6 +970,9 @@ fn validate_match_state(txn: &RulesTxn) -> Result<(), String> {
                     !s.valid_open_stream(p)
                         || !txn.state.rules.levels().any(|(frame, _)| match frame {
                             Frame::Kernel { task } => task.random_stream() == Some(p.stream),
+                            Frame::Payment {
+                                order: Some(order), ..
+                            } => order.random_stream() == Some(p.stream),
                             Frame::Fault { .. } => true,
                             _ => false,
                         })

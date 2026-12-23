@@ -94,7 +94,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn reserve_effect_slot(&mut self) -> Result<(), String> {
+    pub(in crate::engine) fn reserve_effect_slot(&mut self) -> Result<(), String> {
         reserve_effect_slot(self)
     }
 

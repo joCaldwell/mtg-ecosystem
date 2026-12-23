@@ -111,9 +111,9 @@ fn begin_turn(txn: &mut RulesTxn) {
     txn.rules_mut().history.rotate(number);
     txn.retire_random_outcomes(number);
     txn.retire_votes(number);
-    let permissions = &txn.state.rules.play_permission_uses;
-    if permissions.iter().any(|uses| !uses.is_empty()) {
-        txn.rules_mut().play_permission_uses = std::array::from_fn(|_| vec![]);
+    let casts = &txn.state.rules.cast_uses;
+    if casts.iter().any(|uses| !uses.is_empty()) {
+        txn.rules_mut().cast_uses = std::array::from_fn(|_| vec![]);
     }
     let active = txn.state.rules.active;
     if active.is_some() {

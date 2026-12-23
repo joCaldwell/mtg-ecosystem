@@ -97,7 +97,7 @@ impl OperandClass {
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::StepResult { .. } => Self::StepResult,
-            Ref::CostResult { .. } => Self::CostResult,
+            Ref::CostResult { .. } | Ref::ChosenOpponent => Self::CostResult,
         })
     }
 
@@ -675,13 +675,30 @@ impl SearchSpec {
         self.from == SelectionZone::Graveyard && self.to == Destination::OwnerHand
     }
 
-    /// CR 400.7j, 701.23: one public arrival. Hand and graveyard choices,
-    /// grouped finds and split destinations have no such projection.
+    /// CR 400.7j, 701.23: where a later step finds the one card this puts in
+    /// a public zone: found in a library and put onto the battlefield, or
+    /// exiled face up from a hand. Grouped finds, split destinations and
+    /// every other choice have no such result.
+    pub fn result_zone(&self) -> Option<ResultZone> {
+        if self.group.is_some() || self.maximum.as_fixed() != Some(&Quantity::from(1)) {
+            return None;
+        }
+        match (&self.from, &self.to) {
+            (SelectionZone::Library, Destination::Battlefield { .. }) => {
+                Some(ResultZone::Battlefield)
+            }
+            (
+                SelectionZone::Hand,
+                Destination::Exile {
+                    face_down: false, ..
+                },
+            ) => Some(ResultZone::Exile),
+            _ => None,
+        }
+    }
+
     pub fn battlefield_result(&self) -> bool {
-        self.from == SelectionZone::Library
-            && matches!(self.to, Destination::Battlefield { .. })
-            && self.group.is_none()
-            && self.maximum.as_fixed() == Some(&Quantity::from(1))
+        self.result_zone() == Some(ResultZone::Battlefield)
     }
 }
 
@@ -729,6 +746,7 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
             OperandClass::EventPlayer,
             OperandClass::ObjectRelation,
             OperandClass::Bound,
+            OperandClass::CostResult,
             OperandClass::PlayerDomain,
         ],
         quantity: None,
@@ -1133,7 +1151,7 @@ impl Verb {
                 Evaluated::Shuffle { player },
             )),
             Self::Search { player, search } => {
-                let signature = match (search.battlefield_result(), player.is_group()) {
+                let signature = match (search.result_zone().is_some(), player.is_group()) {
                     (true, false) => &SEARCH_ENTRY,
                     (false, false) if search.returns_from_graveyard() => &GRAVEYARD_RETURN,
                     (false, false) => &SEARCH,

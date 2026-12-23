@@ -1062,7 +1062,7 @@ fn payment_advice_pays_what_it_names() {
 
 /// CR 107.4e, 605.3a, 702.21a: a filter needs funding, and ward has its own payment.
 #[test]
-fn mana_hints_for_filter_lands_and_ward() {
+fn mana_hints_for_filter_lands_ward_and_x() {
     use mtg_core::ManaHint;
     let filter = &[
         record!(witness_only "61b85077-64aa-4bcc-890d-2d88da9543c0"),
@@ -1071,25 +1071,36 @@ fn mana_hints_for_filter_lands_and_ward() {
     let ward = &[record!("b68cf4e6-205e-40b6-b28b-f4b7d8af7017")][..];
     let alone = "any; 0H Jaddi Offshoot; 0B Wooded Bastion";
     let funded = format!("{alone}; 0B Forest");
-    for (cards, board, steps, short) in [
-        (filter, alone, "cast 0", true),
-        (filter, &funded, "cast 0", false),
+    let short = || Some(ManaHint::Insufficient);
+    let highest = |x: i64| Some(ManaHint::HighestX { x: x.into() });
+    let ballista = &[record!("4b515bb0-f275-4400-8032-3173b799ab40")][..];
+    let mutation = &[record!("2dbe8aaa-2e34-4552-8da7-cf8ecbbaa7b6")][..];
+    for (cards, board, steps, hint) in [
+        (filter, alone, "cast 0", short()),
+        (filter, &funded, "cast 0", None),
+        (
+            ballista,
+            "0H Walking Ballista; 0B Forest*5",
+            "cast 0",
+            highest(2),
+        ),
+        (
+            mutation,
+            "0H Biomass Mutation; 0B Forest*5",
+            "cast 0",
+            highest(3),
+        ),
         (
             ward,
             "any; 0H Unsummon; 0B Island; 1B Tomakul Honor Guard",
             "cast 0; t 2; pay 1; choice; opt y",
-            true,
+            short(),
         ),
     ] {
         let mut g = setup(cards, board);
         exec(&mut g, steps);
         let d = read(&mut g, 0).decision.unwrap();
-        assert!(matches!(d.shape, Shape::Pay { .. }));
-        assert_eq!(
-            d.mana_hint,
-            short.then_some(ManaHint::Insufficient),
-            "{board}"
-        );
+        assert_eq!(d.mana_hint, hint, "{board}");
         assert_recoverable((&g).into());
     }
 }
@@ -1121,6 +1132,10 @@ fn mana_hints_match_the_payment_that_follows() {
         record!(witness_only "c23e5b80-08d2-4e24-9908-fe2aa4f30f6f"),
         crate::ring::ESCAPE,
         record!("29062094-594d-4557-9496-11a15d7e3bb0"),
+        record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"),
+        record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca"),
+        record!("579cbd92-797f-4cdf-91ed-fca7a523eae5"),
+        record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd"),
         record!("69d4ecac-4735-4667-bfc1-c8800b436d08"),
         record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"),
         record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
@@ -1176,13 +1191,17 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0; add_cost evoke",
             false,
         ),
+        // CR 702.140a: mutate isn't offered without a creature to target.
+        ("0H Dreamtail Heron; 0B Island*4", "", "cast 0", true),
+        (zealot, "", "cast 0", true),
+        ("0G Think Twice; 0B Island*2", "", "cast 0", true),
+        ("0G Think Twice; 0B Island*3", "", "cast 0", false),
         (
-            "0H Dreamtail Heron; 0B Island*4",
+            "0H Safehold Elite; 0B Mountain*2",
             "",
-            "cast 0; add_cost -",
+            "cast 0; hyb W",
             true,
         ),
-        (zealot, "", "cast 0", true),
         // CR 609.4b: any color pays for an opponent's exiled card.
         (stolen, "to Main", "cast 0", true),
         (&format!("{stolen}*2"), "to Main", "cast 0", false),
@@ -1208,6 +1227,13 @@ fn mana_hints_match_the_payment_that_follows() {
             "0H Coiling Oracle; 0B Rupture Spire; 0B Rakdos Signet; 0B Forest",
             "",
             "cast 0",
+            false,
+        ),
+        // CR 119.4: mana abilities gain the life flashback pays.
+        (
+            "life 0=2; 0G Deep Analysis; 0B Island; 0B Pristine Talisman*2",
+            "",
+            "cast 0; t p0",
             false,
         ),
         // CR 611.3a: a size that counts hides no shortage, and power that may
@@ -1250,7 +1276,7 @@ fn mana_hints_match_the_payment_that_follows() {
         let d = read(&mut g, 0).decision.unwrap();
         let card = g.handle_for(d.player, g.obj(0)).unwrap();
         let mut offers = (0u32..).zip(&d.candidates).filter(|(_, c)| match c {
-            Candidate::AdditionalCost { .. } => true,
+            Candidate::CastOption { .. } => true,
             Candidate::Action {
                 action:
                     Action::Cast { card: o }
@@ -1277,6 +1303,28 @@ fn mana_hints_match_the_payment_that_follows() {
         assert_eq!(hint, insufficient, "{board}");
         assert_recoverable((&g).into());
     }
+}
+
+/// CR 119.7, 605.3a: a mana ability can end what forbids paying life.
+#[test]
+fn life_a_mana_ability_opens_is_not_marked_short() {
+    use mtg_core::ManaHint;
+    let mut g = setup(
+        &[
+            record!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60"),
+            record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6"),
+            record!("1861e642-21d5-4232-89f3-b5557f2946c1"),
+        ],
+        "any; 0H Vault Skirge; 0B Platinum Emperion; 0B Phyrexian Tower; libs Island*6",
+    );
+    exec(&mut g, "cast 0");
+    let hint = read(&mut g, 0).decision.unwrap().mana_hint;
+    let (short, only) = (vec![], None);
+    assert!(hint.is_none_or(|hint| hint == ManaHint::CostOutcomes { short, only }));
+    exec(
+        &mut g,
+        "hyb life; mana 2.1; pickc 1; pay -; settle; chk zone 0=B; chk life 0=38",
+    );
 }
 
 /// CR 605.1b, 602.5b, 122.1: a mana trigger, a use each turn and counters left

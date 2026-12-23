@@ -108,7 +108,7 @@ fn object_target_legal(
             | mtg_contracts::kir::VariableTargetCount::Computed { .. },
         ) => (0, None),
         Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => {
-            match entry.target_players.get(slot) {
+            match entry.declaration.target_players.get(slot) {
                 Some(&player) => (0, Some(player)),
                 None => return Ok(false),
             }
@@ -126,7 +126,13 @@ fn object_target_legal_for(
     spec: &mtg_contracts::TargetSpec,
     pick: Option<PlayerId>,
 ) -> Result<bool, String> {
-    txn.entry_target_legal(entry, object, spec, XBound::Entry(entry.x.as_ref()), pick)
+    txn.entry_target_legal(
+        entry,
+        object,
+        spec,
+        XBound::Entry(entry.declaration.x.as_ref()),
+        pick,
+    )
 }
 fn object_target_legal_before_x(
     txn: &RulesTxn,

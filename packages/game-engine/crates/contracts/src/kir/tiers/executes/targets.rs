@@ -92,7 +92,9 @@ impl SpellProgram {
                                 Some(Route::Player | Route::Entity | Route::Object | Route::Stack)
                             )
                     } else {
-                        t.domain.is_player() || t.domain.is_battlefield_permanent()
+                        t.domain.is_player()
+                            || t.domain.is_battlefield_permanent()
+                            || (t.route() == Some(Route::Stack) && !t.announcement.optional)
                     }
             })
             && (modal_spell || self.uses_mixed_entity_targets())

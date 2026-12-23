@@ -720,19 +720,24 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     Ok(())
 }
 /// CR 800.4a: a replacement asked about while a cost is paid is asked no more
-/// once the payer left; the payment beneath is then abandoned as its own.
+/// once the payer or something that paid left. The payment beneath then ends or
+/// asks again as its own.
 fn drop_departed_question(txn: &mut RulesTxn, lost_stack: &[StackId]) -> Result<(), String> {
     let Frame::ReplacementOrder { order } = &txn.state.rules.frame else {
         return Ok(());
     };
     let resume = txn.saved_frame(order.resume)?;
-    let left = match resume {
+    let payer_left = match resume {
         Frame::ManaAbility { activation } => !txn.is_live(activation.player),
+        Frame::ManaSourceChoice { player, .. } => !txn.is_live(*player),
         Frame::SpecialAction { payment } => !txn.is_live(payment.player),
         Frame::DeclarationPayment { payment } => !txn.is_live(payment.player),
-        frame => (frame.announcement()).is_some_and(|cast| lost_stack.contains(&cast.stack_id)),
+        frame => match frame.announcement() {
+            Some(cast) => lost_stack.contains(&cast.stack_id),
+            None => return Ok(()),
+        },
     };
-    if left {
+    if payer_left || order.objects().any(|object| txn.current(object).is_err()) {
         let resume = resume.clone();
         let rules = txn.rules_mut();
         rules.pending = None;
@@ -749,6 +754,11 @@ fn revalidate_departed_work(
     lost_stack: &[StackId],
     resolves: bool,
 ) -> Result<(), String> {
+    // The payment an unfinished event interrupted ends without that event.
+    if let Some(above) = txn.part_interrupting_event()? {
+        revalidate_departed_work(txn, player, lost_stack, false)?;
+        txn.rejoin_interrupting_event(above)?;
+    }
     drop_departed_question(txn, lost_stack)?;
     txn.revalidate_pending_batch()?;
     txn.revalidate_mana_departure()?;
@@ -820,16 +830,17 @@ fn revalidate_departed_work(
         // mana/payment stages (601.2f-h). A prohibition that appears
         // during those later stages cannot undo the legal proposal.
         // CR 800.4a: a departure can change who a rule's players are.
-        let cast_prohibited = proposing
-            && txn.top()?.kind.is_spell()
-            && (txn.validate_cast_permission(txn.top()?.controller).is_err()
-                || txn.cast_prohibited(
-                    txn.top()?.controller,
-                    // CR 611.3a: the spell's values on the stack.
-                    &*txn.color_layer(txn.top()?.source_id()?)?,
-                )?);
-        if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
+        let cast_prohibited =
+            proposing && txn.top()?.kind.is_spell() && !proposals::still_castable(txn, txn.top()?)?;
+        let lost = if targets_bad || pending_bad || no_domain || source_bad || cast_prohibited {
+            Some(cast)
+        } else {
+            optional_costs::revise_after_departure(txn, cast)?
+        };
+        if let Some(cast) = lost {
             txn.reverse_departure_cast(cast)?;
+        } else {
+            payments::revise_taps_after_departure(txn)?;
         }
     }
     txn.revalidate_chosen_cost_departure()?;
@@ -846,7 +857,6 @@ fn revalidate_departed_work(
             | Frame::SpecialAction { .. }
             | Frame::DeclarationPayment { .. }
             | Frame::Mana { .. }
-            | Frame::SacrificeCost { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::Payment { order: Some(_), .. }
             | Frame::SpendMana { .. }

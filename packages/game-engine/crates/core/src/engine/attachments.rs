@@ -85,7 +85,7 @@ impl RulesTxn {
         candidate: ObjectId,
         you: PlayerId,
     ) -> Result<bool, String> {
-        enchant_allows(self, aura, candidate, you)
+        enchant_allows(self, printed_enchant(aura), candidate, you)
     }
 
     #[inline]
@@ -192,6 +192,53 @@ impl RulesTxn {
     }
 }
 
+/// CR 702.103b: whether `object` is bestowed: a permanent that entered so, or
+/// a spell cast, or copied from one cast, with an option that makes it an Aura.
+pub(super) fn bestowed(txn: &RulesTxn, object: &Object) -> bool {
+    let spell = || {
+        let stack = &txn.state.rules.stack;
+        let entry = (stack.iter().rev())
+            .find(|entry| entry.kind.is_spell() && entry.source == Some(object.id))?;
+        let chosen = entry.declaration.chosen();
+        let definition = (!chosen.is_empty()).then(|| txn.stack_definition(entry).ok())??;
+        let makes_aura = |row: &cast::ChosenOption| {
+            (row.option.resolve(definition)).is_some_and(CastOption::makes_aura)
+        };
+        Some(chosen.iter().any(makes_aura))
+    };
+    object.bestowed || object.zone == Zone::Stack && spell() == Some(true)
+}
+
+/// CR 702.103b, d: `object` as it would be cast with the option that makes it
+/// an Aura, when its card has one.
+pub(super) fn as_bestowed(object: &Object, definition: &Definition) -> Option<Object> {
+    definition.bestows().then(|| Object {
+        bestowed: true,
+        ..object.clone()
+    })
+}
+
+/// CR 303.4a, 702.103b: the enchant ability of `object`, whose copiable values
+/// are `definition`, as the spec of what it may enchant.
+fn enchant_spec<'d>(
+    txn: &RulesTxn,
+    object: &Object,
+    definition: &'d Definition,
+) -> Option<&'d TargetSpec> {
+    static CREATURE: std::sync::LazyLock<TargetSpec> =
+        std::sync::LazyLock::new(TargetSpec::enchant_creature);
+    match bestowed(txn, object) {
+        true => Some(&CREATURE),
+        false => printed_enchant(definition),
+    }
+}
+
+/// The printed enchant ability of a card that is an Aura.
+fn printed_enchant(definition: &Definition) -> Option<&TargetSpec> {
+    (definition.characteristics.has_supported_aura_subtypes())
+        .then(|| definition.spell.as_ref()?.targets.first())?
+}
+
 fn finish_spell_aura_entry(
     txn: &mut RulesTxn,
     source: ObjectId,
@@ -199,9 +246,11 @@ fn finish_spell_aura_entry(
     target: AttachmentHost,
     stack_id: StackId,
 ) -> Result<(), String> {
-    if txn.current(source)?.controller != controller {
+    let spell = txn.current(source)?;
+    if spell.controller != controller {
         return Err("Aura completion controller mismatch".into());
     }
+    let bestowed = bestowed(txn, spell);
     txn.commit_entry_batch(
         BatchCause::SpellCompletion {
             stack_id,
@@ -219,6 +268,7 @@ fn finish_spell_aura_entry(
             source,
             events::EntryOverride {
                 attached_to: Some(target),
+                bestowed,
                 ..Default::default()
             },
         )],
@@ -243,7 +293,12 @@ fn aura_may_enter(
             AttachmentHost::Object(target) => {
                 txn.current(target)
                     .is_ok_and(|o| o.present_on_battlefield() && txn.is_live(o.controller))
-                    && txn.enchant_allows(txn.copiable_definition(object)?, target, controller)?
+                    && enchant_allows(
+                        txn,
+                        enchant_spec(txn, source, txn.copiable_definition(object)?),
+                        target,
+                        controller,
+                    )?
                     && (chosen || txn.targetable_by(target, source.controller)?)
                     && !txn.protected_from(target, txn.color_layer(object)?.as_ref())?
             }
@@ -258,12 +313,7 @@ fn aura_may_enter(
         })
 }
 fn aura_enchants_player(definition: &Definition) -> bool {
-    definition.characteristics.has_supported_aura_subtypes()
-        && definition
-            .spell
-            .as_ref()
-            .and_then(|spell| spell.targets.first())
-            .is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer)
+    printed_enchant(definition).is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer)
 }
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
@@ -278,28 +328,25 @@ fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Resul
             .structural_characteristics(target)?
             .has_type(CardKind::Creature));
     }
-    if current.has_subtype("Aura") && definition.characteristics.has_supported_aura_subtypes() {
-        return txn.enchant_allows(definition, target, txn.current(source)?.controller);
+    if current.has_subtype("Aura") {
+        let source = txn.current(source)?;
+        let spec = enchant_spec(txn, source, definition);
+        return enchant_allows(txn, spec, target, source.controller);
     }
     Ok(false)
 }
 fn enchant_allows(
     txn: &RulesTxn,
-    definition: &Definition,
+    enchant: Option<&TargetSpec>,
     candidate: ObjectId,
     you: PlayerId,
 ) -> Result<bool, String> {
-    let Some(spec) = definition
-        .spell
-        .as_ref()
-        .and_then(|p| p.targets.first())
-        .filter(|spec| {
-            matches!(
-                spec.domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            )
-        })
-    else {
+    let Some(spec) = enchant.filter(|spec| {
+        matches!(
+            spec.domain,
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+        )
+    }) else {
         return Ok(false);
     };
     if !spec.is_enchant_restriction() {
@@ -384,12 +431,13 @@ fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
         if o.zone != Zone::Battlefield
             || !txn.is_live(o.controller)
             || o.id == target
-            || !txn
-                .copiable_definition(o.id)?
-                .characteristics
-                .subtypes
-                .iter()
-                .any(|s| s == "Equipment" || s == "Aura")
+            || !(o.bestowed
+                || (txn
+                    .copiable_definition(o.id)?
+                    .characteristics
+                    .subtypes
+                    .iter())
+                .any(|s| s == "Equipment" || s == "Aura"))
             || !known_target
         {
             return Err("snapshot attachment invariant".into());
@@ -666,7 +714,8 @@ fn attachment_sba_for(
                 owner: txn.card_owner(o.id.card).ok_or("missing aura owner")?,
             },
         });
-    } else if subtypes == &["Equipment"] && equipment && o.attached_to.is_some() {
+    } else if (o.bestowed || subtypes == &["Equipment"] && equipment) && o.attached_to.is_some() {
+        // CR 702.103f: a bestowed Aura stays, unlike another (CR 704.5m).
         occurrences.push(ProposedEvent::Attach {
             object: o.id,
             target: None,

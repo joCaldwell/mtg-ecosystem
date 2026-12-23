@@ -18,15 +18,14 @@ use mtg_contracts::kir::{
 use mtg_contracts::mana_spend::{Kept, spend};
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, ChosenObjectCost, Color, CostCardZone, CostTerm,
-    CounterPlacementSubject, Definition, FunctioningZone, ManaAbility, ManaCost, ManaProduction,
-    ObjectCost, Quantity, QuantityModification, TriggerCondition, TriggeredAbility,
-    reads_colors_spent,
+    CounterPlacementSubject, FunctioningZone, ManaAbility, ManaCost, ManaProduction, ObjectCost,
+    Quantity, QuantityModification, TriggerCondition, TriggeredAbility, reads_colors_spent,
 };
 use mtg_view::{
     Action, Answer, Candidate, CostPart, CreaturePayer, Debt, Decision, MadeMana, ManaEffect,
     ManaOption, ManaSource, ManaText, ObjectHandle, Observation, PayAnswer, PayStep, PaymentAnchor,
-    PermittedView, PlayerId, Reason, Shape, Staging, SureMana, TapPick, Viewer, VisibleAbility,
-    VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
+    PermittedView, PlayerId, Reason, Shape, Staging, SureMana, TapPay, TapPayKind, TapPick, Viewer,
+    VisibleAbility, VisibleDuration, VisibleEffectKind, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::cell::OnceCell;
 use std::cmp::Reverse;
@@ -545,6 +544,7 @@ fn plan(
                 sources,
                 tap_payers,
                 tapped,
+                waterbend,
                 ..
             },
         ..
@@ -590,7 +590,7 @@ fn plan(
     for &(index, object, offer) in &offers {
         proved.extend(source(&taps_for_mana, index, object, offer, spends, work)?);
     }
-    // CR 702.51a-b, 702.126a: the offer already deducts reservations.
+    // CR 701.67a, 702.51a-b, 702.126a: the offer already deducts reservations.
     // An open payer can cover just one offered symbol. C stands for a
     // generic credit only when there is no actual colourless requirement.
     work.charge(tapped.len() + tap_payers.len())?;
@@ -599,6 +599,34 @@ fn plan(
     // CR 609.4b: under `any_mana` every tap is a generic credit, so offer
     // only taps that fit the owed symbols together.
     let joint = decision.shape.joint_taps();
+    // CR 701.67b: only as many taps as the waterbend cost has mana for: first
+    // what makes no mana itself, and of that what is no creature.
+    let mut bending = vec![];
+    if waterbend.is_some() && joint.is_none() {
+        for payer in tap_payers {
+            let only = |pay: &TapPay| pay.via == TapPayKind::Waterbend;
+            let Candidate::Object { object } = decision.candidates.get(payer.candidate as usize)?
+            else {
+                return None;
+            };
+            let (index, object) = *objects.get(&object.0)?;
+            if payer.pays.iter().all(only)
+                && !reserved.contains(&payer.candidate)
+                && !used[index]
+                && !taps_for_mana.held_by_departing(object, work)?
+            {
+                let spared = match payer.creature {
+                    None => 0,
+                    Some(CreaturePayer::Own) => 1,
+                    Some(CreaturePayer::Other) => 2,
+                };
+                let makes_mana = offered.sources.contains_key(&object.handle.0);
+                bending.push((makes_mana, spared, payer.candidate));
+            }
+        }
+        bending.sort_unstable();
+        bending.truncate(waterbend.unwrap_or(0) as usize);
+    }
     // CR 611.2b: what the payment still needs of the seat's own picks must stay.
     let mut held_picks = false;
     if picked.is_some_and(|picked| !picked.debts.is_empty()) {
@@ -631,7 +659,11 @@ fn plan(
                 candidate: payer.candidate,
                 pay: Some(*pay),
             };
-            if seen.contains(&pay.symbol) || joint.as_ref().is_some_and(|taps| !taps.contains(&tap))
+            if seen.contains(&pay.symbol)
+                || joint.as_ref().is_some_and(|taps| !taps.contains(&tap))
+                || pay.via == TapPayKind::Waterbend
+                    && joint.is_none()
+                    && !bending.iter().any(|(.., bends)| *bends == payer.candidate)
             {
                 continue;
             }
@@ -1323,7 +1355,29 @@ fn entry_limit(
     } else {
         active_face(catalog, spell)?
     };
-    cast_limit(catalog, view, definition, entry, counters, taps, work)
+    work.charge(entry.hybrid_colors.len())?;
+    if entry
+        .hybrid_colors
+        .iter()
+        .any(|choice| choice.color().is_none())
+    {
+        return None;
+    }
+    let limit = cost_limit(entry.terms.as_deref()?, counters, taps, work)?;
+    // CR 702.66a: the seat chooses what to exile after the mana window, which
+    // changes the mana due. A sacrificed source would be a card to exile.
+    if !definition.delve {
+        return Some(limit);
+    }
+    work.charge(view.objects.len())?;
+    let graveyard = Zone::Graveyard { owner: view.viewer };
+    Some(
+        limit.max(if view.objects.iter().any(|o| o.zone == graveyard) {
+            Limit::Refuse
+        } else {
+            Limit::Plain
+        }),
+    )
 }
 
 /// CR 602.2b: a printed ability with no hybrid or mode left to read; any
@@ -1359,78 +1413,6 @@ fn activation_limit(
         return None;
     }
     cost_limit(&activated.cost.0, counters, taps, work)
-}
-
-/// The view doesn't say from which zone the spell was cast, so every
-/// printed route counts (CR 601.2b).
-fn cast_limit(
-    catalog: &Catalog,
-    view: &PermittedView,
-    definition: &Definition,
-    entry: &VisibleStackEntry,
-    counters: bool,
-    taps: &mut Vec<ChosenObjectCost>,
-    work: &mut Work,
-) -> Option<Limit> {
-    let hybrid = &definition.characteristics.hybrid_mana;
-    work.charge(hybrid.len() + entry.hybrid_colors.len())?;
-    if entry.hybrid_colors.len() != hybrid.len()
-        || entry
-            .hybrid_colors
-            .iter()
-            .zip(hybrid)
-            .any(|(choice, symbol)| choice.color().is_none() || !symbol.colors.contains(choice))
-    {
-        return None;
-    }
-    let mut limit = Limit::Free;
-    // CR 702.66a: the seat chooses what to exile after the mana window, which
-    // changes the mana due. A sacrificed source would be a card to exile.
-    if definition.delve {
-        work.charge(view.objects.len())?;
-        let graveyard = Zone::Graveyard { owner: view.viewer };
-        limit = limit.max(if view.objects.iter().any(|o| o.zone == graveyard) {
-            Limit::Refuse
-        } else {
-            Limit::Plain
-        });
-    }
-    // CR 118.9, 601.2f-h: the spell's own permission, or another card's.
-    let permission = match &entry.permission_oracle_id {
-        Some(id) => std::slice::from_ref(catalog.definition_by_oracle_id(id)?),
-        None => &[],
-    };
-    for face in std::iter::once(definition).chain(definition_faces(permission)) {
-        if let Some(cost) = face.play_permission_cost() {
-            limit = limit.max(cost_limit(&cost.terms, counters, taps, work)?);
-        }
-    }
-    // The quote already includes announced X and the mana component.
-    if let Some(modal) = &definition.modal_spell {
-        let terms = modal.selected_cost_terms(entry.mode_mask?, entry.copy);
-        limit = limit.max(cost_limit(&terms.ok()?, counters, taps, work)?);
-    }
-    let selected = entry.selected_additional_costs.as_deref().unwrap_or(&[]);
-    // CR 118.9: an announced option's life or objects, with those every cast
-    // or a route from another zone takes.
-    for (key, option) in definition.keyed_cast_options() {
-        work.charge(1 + selected.len())?;
-        if !(option.optional() || option.alternative()) {
-            limit = limit.max(cost_limit(&option.terms, counters, taps, work)?);
-            continue;
-        }
-        let name = option.wire_name(key);
-        let times = u32::try_from(selected.iter().filter(|row| row.id == name).count()).ok()?;
-        if times > 0 {
-            // CR 601.2f, 702.157a: each announced payment is owed in full.
-            let terms = (option.terms.iter())
-                .filter_map(|term| term.locked(entry.x.as_ref()).transpose())
-                .map(|term| term.ok()?.times(times))
-                .collect::<Option<Vec<_>>>()?;
-            limit = limit.max(cost_limit(&terms, counters, taps, work)?);
-        }
-    }
-    Some(limit)
 }
 
 /// CR 605.3a: each output of the source's offered options that the plan

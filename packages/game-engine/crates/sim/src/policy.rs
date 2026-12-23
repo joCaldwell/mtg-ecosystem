@@ -205,7 +205,7 @@ pub struct PolicyMemory {
     planned_x: Option<Quantity>,
     hybrid_choices: Vec<mtg_contracts::HybridPayment>,
     /// CR 601.2b: the optional cost the planned cast announces.
-    selected_cast_cost: Option<String>,
+    selected_cast_cost: Option<u32>,
     /// The activations the pending priority decision offers, when one is
     /// published; Develop never selects an activation outside them.
     offered_activations: Option<Vec<Action<Viewer>>>,
@@ -798,7 +798,7 @@ impl Strategy<'_> {
                         .take()
                         .or_else(|| {
                             self.top_program(v)
-                                .and_then(|(d, p)| self.choose_x(v, d, p, None))
+                                .and_then(|(d, p)| self.choose_x(v, d, p, None, None, None))
                         })
                         .unwrap_or_default(),
                 };
@@ -1279,25 +1279,19 @@ impl Strategy<'_> {
                     .collect(),
             },
             // CR 601.2b: announce only the optional cost the cast planned
-            // from an engine quote.
+            // from an engine quote, and one of a required choice in any case.
             (Reason::AdditionalCosts, Shape::Pick { slots, .. }) => {
                 let planned = self.memory.selected_cast_cost.take();
                 Answer::Pick {
                     picks: slots
                         .iter()
                         .map(|s| {
-                            if s.min > 0 && s.allowed.len() == 1 {
-                                return s.allowed.clone();
-                            }
-                            s.allowed
-                                .iter()
-                                .copied()
-                                .filter(|i| {
-                                    matches!(&d.candidates[*i as usize],
-                                        Candidate::AdditionalCost { id, .. } if planned.as_ref() == Some(id))
-                                })
-                                .take(1)
-                                .collect()
+                            let chosen = s.allowed.iter().find(|i| {
+                                matches!(&d.candidates[**i as usize],
+                                    Candidate::CastOption { option, .. } if planned == Some(*option))
+                            });
+                            let forced = s.allowed.first().filter(|_| s.min > 0);
+                            chosen.or(forced).copied().into_iter().collect()
                         })
                         .collect(),
                 }

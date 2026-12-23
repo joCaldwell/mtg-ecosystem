@@ -28,6 +28,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Prohibit(_)
         | E::GrantCastKeyword(_)
         | E::ModifySpellsCast(_)
+        | E::CostModification(_)
         | E::UntapStepSuppression(_)
         | E::SetPt(_)
         | E::AdditionalLandPlays(_)
@@ -88,6 +89,9 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Regenerate(_)
         | E::PreventDamage(_)
         | E::RedirectDamage(_) => Some(EffectFamily::CombatAndCounters),
+        E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
+            Some(EffectFamily::CombatAndCounters)
+        }
         E::Variant32(e) if e.effect == ast::EffectVariant32Effect::Prepare => {
             Some(EffectFamily::CombatAndCounters)
         }
@@ -188,7 +192,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::EndEffectAction(_)
         | E::ControlPlayer(_)
         | E::LegendRuleExemption(_)
-        | E::CostModification(_)
         | E::BecomeBlocked(_)
         | E::ChooseOption(_)
         | E::ChooseDirection(_) => None,
@@ -458,6 +461,10 @@ fn dispatch_continuous_and_rules(
             reads_only(s, &["duration", "scope", "modifiers"])?;
             install::modify_spells_cast(cx, e)
         }
+        E::CostModification(e) => {
+            reads_only(s, &["duration", "scope", "change", "bindings"])?;
+            install::cost_modification(cx, e)
+        }
         E::UntapStepSuppression(e) => {
             reads_only(s, &["what", "step", "duration"])?;
             install::untap_skip(cx, e)
@@ -617,6 +624,18 @@ fn dispatch_combat_and_counters(
             Ok(cx.act(Verb::DesignateObjects {
                 on,
                 designation: kir::ObjectDesignation::Prepared,
+            }))
+        }
+        // CR 702.170c: "it becomes plotted", the card just exiled.
+        E::BecomeStatus(e) if e.status == ast::EffectBecomeStatusStatus::Plotted => {
+            reads_only(s, &["what", "status"])?;
+            let on = card_result::exiled_card(cx, &e.what)?
+                .ok_or_else(|| operand("become_status_subject", variant(&*e.what)))?;
+            Ok(cx.act(Verb::DesignateObjects {
+                on,
+                designation: kir::ObjectDesignation::Exiled {
+                    designation: mtg_contracts::ExileDesignation::Plotted,
+                },
             }))
         }
         E::Goad(e) => {

@@ -205,11 +205,7 @@ pub struct PerPayment<'a> {
 /// CR 607.2i, 702.33c: `options` name repeatable costs of a card with these
 /// cast options.
 pub(crate) fn counts_repeatable(own: &[CastOption], options: &[CastOptionKey]) -> bool {
-    !options.is_empty()
-        && options.iter().all(|CastOptionKey::Printed(index)| {
-            own.get(usize::from(*index))
-                .is_some_and(CastOption::repeats)
-        })
+    !options.is_empty() && (options.iter()).all(|key| key.of(own).is_some_and(CastOption::repeats))
 }
 
 impl Amount {

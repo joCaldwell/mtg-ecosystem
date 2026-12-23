@@ -1396,6 +1396,11 @@ impl EventPattern {
             object: Pred::source(),
         }
     }
+    /// CR 400.7d, 603.10a, 607.2i: this permanent's own entry or death, at
+    /// which its ability reads whether an option of its spell was paid.
+    pub(super) fn reads_own_payment(&self) -> bool {
+        *self == Self::self_enters() || *self == Self::self_dies()
+    }
     /// "Whenever a creature an opponent controls dies" (CR 700.4, 102.3).
     pub fn opponent_creature_dies() -> Self {
         Self::Dies {

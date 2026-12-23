@@ -192,12 +192,6 @@ impl VerbDesc for Play {
             // card an enclosing inspection shows; each is read as it is
             // offered. CR 601.3e: the quality is `spell`'s, so a zone or an
             // inspection offers every card.
-            // A cast paying its own mana cost is not executed yet; free and
-            // alternative-cost casts are (CR 118.9).
-            Evaluated::Play {
-                cost: PlayCost::Printed,
-                ..
-            } => unaudited("resolution cast paying its mana cost"),
             // CR 305.1: a land is no spell, so its play can't ask for a quality.
             Evaluated::Play {
                 action: PlayAction::Play,

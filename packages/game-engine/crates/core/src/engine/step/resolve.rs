@@ -82,22 +82,31 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
         } else {
             Zone::Graveyard { owner }
         };
-        if destination == Zone::Battlefield
-            && txn
-                .copiable_definition(source)?
-                .characteristics
-                .has_supported_aura_subtypes()
-        {
-            let target = if let Some(&player) = stack.player_targets.first() {
-                AttachmentHost::Player { player }
-            } else {
-                AttachmentHost::Object(*stack.targets.first().ok_or("missing Aura target")?)
-            };
-            txn.finish_spell_aura_entry(source, controller, target, id)?;
+        let host = || match stack.player_targets.first() {
+            Some(&player) => Ok(AttachmentHost::Player { player }),
+            None => (stack.targets.first().copied())
+                .map(AttachmentHost::Object)
+                .ok_or("missing Aura target"),
+        };
+        let printed = &txn.copiable_definition(source)?.characteristics;
+        let host = if destination != Zone::Battlefield {
+            None
+        } else if attachments::bestowed(txn, txn.current(source)?) {
+            // CR 702.103e: with nothing to enchant it stops being bestowed.
+            let host = host()?;
+            (txn.aura_may_enter(source, host, controller)?).then_some(host)
+        } else {
+            (printed.has_supported_aura_subtypes())
+                .then(host)
+                .transpose()?
+        };
+        if let Some(host) = host {
+            txn.finish_spell_aura_entry(source, controller, host, id)?;
         } else {
             // CR 702.88a: a rebound static may exile the departing card.
             let completion = match destination {
-                Zone::Battlefield => txn.paid_permanent_completion(stack)?.is_some(),
+                Zone::Battlefield => (txn.paid_permanent_completion(stack)?)
+                    .is_some_and(|completion| completion.delayed.is_some()),
                 _ => resolved && txn.stack_definition(stack)?.rebound.is_some(),
             };
             let facts = completion.then(|| txn.object_before(source)).transpose()?;
@@ -137,18 +146,13 @@ fn paid_permanent_completion<'txn>(
     txn: &'txn RulesTxn,
     spell: &StackInstance,
 ) -> Result<Option<&'txn mtg_contracts::PermanentCompletion>, String> {
-    if spell.paid.is_none() && !txn.is_spell_copy(spell) {
+    if spell.payment.paid.is_none() && !txn.is_spell_copy(spell) {
         return Ok(None);
     }
     Ok(txn
         .stack_definition(spell)?
         .alternative()
-        .filter(|(key, _)| {
-            spell
-                .selected_additional_costs
-                .as_ref()
-                .is_some_and(|paid| paid.contains(key))
-        })
+        .filter(|(key, _)| spell.declaration.chose(*key))
         .and_then(|(_, option)| option.completion.as_ref()))
 }
 fn complete_spell_resolution(

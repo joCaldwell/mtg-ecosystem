@@ -81,6 +81,10 @@ pub enum HistoryEvent {
     Draw {},
     Discard {
         cycled: bool,
+        /// Empty for any card, else the reader's own source: the object the
+        /// discarded card became (CR 400.7).
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        card: Pred,
     },
     CreateToken {},
     /// CR 122.1, 122.6, 608.2i: the player put one or more counters on a
@@ -198,6 +202,8 @@ pub enum HistoryReader {
     Trigger,
     /// An activation restriction (CR 602.5).
     Activation,
+    /// A spell's own condition as it is announced (CR 601.2b).
+    Announcement,
 }
 
 #[derive(
@@ -327,7 +333,10 @@ impl HistoryQuery {
                 && !card.reads_characteristics()
                 && !card.is_ref(Ref::Source) =>
             {
-                HistoryEvent::Discard { cycled: true }
+                HistoryEvent::Discard {
+                    cycled: true,
+                    card: Pred::default(),
+                }
             }
             EventPattern::KeywordAction { action, .. } if player == HistoryPlayer::EventPlayer => {
                 HistoryEvent::KeywordAction { action: *action }
@@ -336,6 +345,22 @@ impl HistoryQuery {
         };
         let query = Self::count(HistoryWindow::EventPrefix, event, player);
         query.check().ok().map(|()| query)
+    }
+
+    /// CR 702.187b: whether the controller discarded the reader's own card
+    /// this turn.
+    pub fn own_discard() -> Self {
+        Self {
+            aggregate: HistoryAggregate::Exists {},
+            ..Self::count(
+                HistoryWindow::Turn,
+                HistoryEvent::Discard {
+                    cycled: false,
+                    card: Pred::source(),
+                },
+                HistoryPlayer::Controller,
+            )
+        }
     }
 
     pub fn own_cast() -> Self {
@@ -577,9 +602,12 @@ impl HistoryQuery {
             }
         }
         if let Sacrifice { .. } = self.event {
-            // CR 603.4, 602.5b: a trigger condition and an activation
-            // restriction read whether a sacrifice occurred this turn.
-            if !matches!(reader, HistoryReader::Trigger | HistoryReader::Activation) {
+            // CR 603.4, 602.5b: a trigger condition, an activation restriction
+            // and an announcement read whether a sacrifice occurred this turn.
+            if !matches!(
+                reader,
+                HistoryReader::Trigger | HistoryReader::Activation | HistoryReader::Announcement
+            ) {
                 return Err(error(
                     "sacrifice is read only by a trigger or an activation",
                 ));
@@ -734,6 +762,12 @@ impl HistoryQuery {
             Damage { source, .. } => Some(source),
             CountersPlaced { holder } => Some(holder),
             Sacrifice { object } => Some(object),
+            Discard { card, .. } if !card.is_empty() => {
+                if reader != HistoryReader::Activation || *card != Pred::source() {
+                    return Err(error("only a source's own discard names its card"));
+                }
+                None
+            }
             Activate { .. }
             | Life { .. }
             | Draw {}
@@ -742,13 +776,36 @@ impl HistoryQuery {
             | KeywordAction { .. } => None,
         };
         let moved = matches!(self.event, Move { .. });
-        if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true, moved)) {
+        let announced =
+            reader == HistoryReader::Announcement && matches!(self.event, Damage { .. });
+        let uncaptured = |pred| {
+            first_uncaptured(pred, true, moved).filter(|_| !(announced && announced_source(pred)))
+        };
+        if let Some(atom) = appearance.and_then(uncaptured) {
             return Err(error(&format!(
                 "predicate needs facts absent from retained appearance: {atom:?}"
             )));
         }
         Ok(())
     }
+}
+
+/// CR 702.76a, 702.173a: a source of damage as an announced spell reads it:
+/// under the caster's control as it dealt the damage, and then what the
+/// record of that damage keeps, a creature type of the spell or a commander.
+fn announced_source(pred: &Pred) -> bool {
+    pred.0.iter().all(|atom| match atom {
+        Atom::ControlledBy { player } => player.is_you(),
+        Atom::CommanderOf { player } => *player == PlayerExpr::EachPlayer,
+        Atom::SharesValue {
+            characteristic: super::SharedCharacteristic::CreatureType,
+            set: super::SetExpr::One {
+                object: Ref::Source,
+            },
+        } => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().all(announced_source),
+        _ => first_uncaptured(&Pred(vec![atom.clone()]), false, false).is_none(),
+    })
 }
 
 /// CR 111.1: only a move's appearance (`moved`) knows whether it was a token.

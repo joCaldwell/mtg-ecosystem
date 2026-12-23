@@ -21,7 +21,7 @@ impl<'a> QuotedSite<'a> {
             index: self.block,
             typed: self.typed,
             context,
-            optional_placement: false,
+            optional_sentence: false,
             vars: self.vars,
             trigger,
         }

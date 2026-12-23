@@ -16,6 +16,8 @@ export interface TableOption {
   readonly action?: string;
   /** The full option text, as the decision context words it. */
   readonly label: string;
+  /** A cost option's label without its mana. */
+  readonly bare?: string;
   /** The number in `label` that tells it from options core words the same. */
   readonly ordinal?: number;
   readonly handle: string | null;
@@ -78,7 +80,7 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
   if (c.candidate === 'player') return seatHandle(c.player);
   if (c.candidate === 'stack') return c.stack;
   const own = candidateObject(c);
-  if (own || c.candidate === 'action' || c.candidate === 'additional_cost' || index === undefined) return own;
+  if (own || c.candidate === 'action' || c.candidate === 'cast_option' || index === undefined) return own;
   // Several hits may come from one source. Each pair keeps its own button.
   const label = context?.candidates?.[index];
   return label?.hit ? null : label?.source?.object ?? null;
@@ -124,7 +126,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
       object: option.object ?? null, oracle: option.oracle ?? null, ...(label?.ordinal ? { ordinal: label.ordinal } : {}),
       ...(oneHit ? { hit: { effect: label!.hit!.effect, source: label!.hit!.effect_source.current ?? null, line: label!.hit!.label ?? null } } : {}),
-      ...(option.color ? { color: option.color } : {}) };
+      ...(option.bare ? { bare: option.bare } : {}), ...(option.color ? { color: option.color } : {}) };
   }));
   const pass = options.find((option) => request.candidates[option.index]?.candidate === 'action'
     && (request.candidates[option.index] as Extract<Candidate, { candidate: 'action' }>).action.action === 'pass');
@@ -398,6 +400,9 @@ export function chooseTablePick(request: Decision, draft: TableDraft, offered: r
   const add = order.flatMap((slot) => options.filter((option) => option.slot === slot)).find((option) => admitsTablePick(request, all, option));
   if (add) return all.map((picks, i) => i === add.slot ? [...picks, add.index] : picks);
   const held = [...options].reverse().find((option) => all[option.slot]?.includes(option.index));
+  // A required choice between costs always has one answer: another takes its place.
+  const instead = held || request.reason.reason !== 'additional_costs' ? undefined : options.find((option) => shape.slots[option.slot]!.min === 1 && shape.slots[option.slot]!.max === 1);
+  if (instead) return all.map((picks, i) => i === instead.slot ? [instead.index] : picks);
   if (!held) return moveTablePick(request, all, options);
   return removeTablePick(all, held.slot, all[held.slot]!.lastIndexOf(held.index));
 }

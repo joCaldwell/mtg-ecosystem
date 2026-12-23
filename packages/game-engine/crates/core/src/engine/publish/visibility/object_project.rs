@@ -216,6 +216,7 @@ pub(super) fn project_or_reuse_stored_object(
         plus_one_counters,
         loyalty_counters,
         loyalty_used_this_turn,
+        permission_used_this_turn,
         counters,
         characteristics,
         names,
@@ -239,6 +240,7 @@ pub(super) fn project_or_reuse_stored_object(
         && *phased_out == object.phased_out.is_some()
         && *entered_this_turn == (object.battlefield_entry_turn == Some(turn_number))
         && *loyalty_used_this_turn == (object.loyalty_used_turn == Some(turn_number))
+        && *permission_used_this_turn == cast_uses::used_up(txn, object)
         && *marked_damage == object.marked_damage
         && *plus_one_counters == object.plus_one_counters
         && *loyalty_counters == object.loyalty_counters
@@ -443,6 +445,7 @@ fn project_exiled_face_down<H, E>(
         plus_one_counters: Quantity::zero(),
         loyalty_counters: Quantity::zero(),
         loyalty_used_this_turn: false,
+        permission_used_this_turn: false,
         counters: vec![],
         attack_ready: false,
         designations: Default::default(),
@@ -599,6 +602,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
         loyalty_used_this_turn: object.loyalty_used_turn == Some(txn.state.rules.turn.number),
+        permission_used_this_turn: cast_uses::used_up(txn, object),
         counters: object
             .counters
             .iter()

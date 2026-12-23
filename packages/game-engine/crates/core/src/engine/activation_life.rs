@@ -124,10 +124,10 @@ fn locked_activation_terms(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<ActivationCost, String> {
-    let life = entry.cost_lock.as_ref().and_then(|lock| lock.life());
+    let life = entry.payment.lock.as_ref().and_then(|lock| lock.life());
     txn.stack_cost_terms(entry)
         .ok_or("missing activation terms")?
-        .resolved(life, entry.x.as_ref())
+        .resolved(life, entry.declaration.x.as_ref())
 }
 fn stack_source_terms_check(
     txn: &RulesTxn,
@@ -138,7 +138,7 @@ fn stack_source_terms_check(
     let Some(printed) = txn.stack_cost_terms(entry) else {
         return Ok(Ok(()));
     };
-    Ok(if entry.cost_lock.is_some() {
+    Ok(if entry.payment.lock.is_some() {
         let locked = txn.locked_activation_terms(entry)?;
         txn.check_activation_source_terms(player, source, &locked)
     } else {

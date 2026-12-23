@@ -10,8 +10,6 @@
 //! payment and links life gain to the resulting actual loss.
 //!
 //! Located gaps:
-//! - Bestow (702.103) needs alternative stack characteristics, Aura entry
-//!   and the fallback to the creature when attachment becomes illegal.
 //! - Storm (702.40) with multiple or other target domains needs more
 //!   retargeting shapes. Alternate and modal forms need frozen selections.
 //! - Offspring (702.175) needs a copy with a power and toughness exception.
@@ -19,9 +17,9 @@
 //!   payments into spell copies with independent optional retargeting.
 //! - Splice (702.47) needs a private hand reveal during announcement and
 //!   rules-text composition before targets and the cost lock.
-//! - Nonmana flashback beyond fixed life payment or sacrificing a fixed
-//!   number of creatures or lands of one basic land type needs a broader
-//!   graveyard-cast payment contract.
+//! - Nonmana flashback beyond fixed life payment, tapping a fixed number of
+//!   permanents, or sacrificing a fixed number of creatures or lands of one
+//!   basic land type needs a broader graveyard-cast payment contract.
 //! - Enchant player (702.5d) needs an attachment host that can retain a
 //!   player through entry, state-based actions and multiplayer departure.
 //! - Unproved enchant qualities need proof of the same predicate in the
@@ -35,6 +33,7 @@ mod affinity;
 mod cast_costs;
 mod catalog;
 mod enchant;
+mod gift;
 mod printed;
 mod protection;
 mod triggered_cast;
@@ -51,11 +50,12 @@ use activated::{equip_ability, equip_filter, equip_spelling};
 use affinity::only;
 pub(super) use affinity::{affinity, affinity_atoms, undaunted};
 pub(super) use cast_costs::{
-    alternative_mana, announced_zones, cast_option, dash, discard_to_cast, escape, evoke,
-    face_down, flashback, foretell, keyword_mana, madness, miracle, mode_cost, mode_cost_instance,
-    optional_cost, suspend,
+    alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
+    harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, numbered_alternative,
+    optional_cost, permanent_cost, plot, suspend,
 };
-use cast_costs::{casualty, printed_mana, single_mana, spelled_keyword_mana};
+use cast_costs::{casualty, single_mana, spelled_keyword_mana};
+pub(crate) use cast_costs::{given_option, printed_mana};
 use catalog::{LANDWALK, TABLE, TRIGGERED, amount};
 pub(super) use catalog::{
     admit, deck_construction, deck_construction_line, is_triggered, lower, missing_machinery,
@@ -64,6 +64,7 @@ pub(super) use catalog::{
 pub(crate) use catalog::{bare, basic_landwalk, landwalk, parameters};
 use enchant::enchant_restriction;
 pub(super) use enchant::{enchant, enchant_form};
+pub(super) use gift::{gift, gift_trigger};
 pub(super) use printed::{
     LineToken, lex_line, printed, printed_with_grants, triggered_instances_printed,
     triggered_printed,
@@ -84,16 +85,7 @@ pub(crate) use ward_grants::Holder;
 pub(super) use ward_grants::{granted, ward, ward_printed};
 
 fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
-    TargetSpec {
-        slot: 0,
-        selection_id: "attachment-host".into(),
-        chooser: Chooser::Controller,
-        stage: EvaluationStage::Announcement,
-        domain,
-        announcement: Default::default(),
-        filter,
-        mode: None,
-    }
+    TargetSpec::enchant(domain, filter)
 }
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
