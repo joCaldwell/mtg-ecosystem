@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import type { PlayCard, PlayPile, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { castCosts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
+import { castCosts, costCuts, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { seatForecasts, type CombatForecast } from '../../presentation/combat-forecast.ts';
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, undeclared, withAttackers, withCosts, withCurrent, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, undeclared, withAttackers, withCosts, withCurrent, withCuts, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -62,7 +62,7 @@ export function useLiveTableView({
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
   const costed = asked && (current || inFlight) ? asked : null;
-  const fronted = useMemo(() => withAttackers(costed ? withCosts(ordered, castCosts(costed, explanation)) : ordered, view, cards, visibleSeats), [ordered, view, cards, costed, explanation, visibleSeats]);
+  const fronted = useMemo(() => withAttackers(costed ? withCuts(withCosts(ordered, castCosts(costed, explanation)), costCuts(costed, explanation)) : ordered, view, cards, visibleSeats), [ordered, view, cards, costed, explanation, visibleSeats]);
   // The card a choice is about, such as a land entering, rings as what the
   // viewer is answering; it is not a pick.
   const about = current ? explanation?.about ?? pick?.subject?.handle ?? null : null;

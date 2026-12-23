@@ -212,8 +212,9 @@ export function candidateOption(
   const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
   // CR 702.174a: one row for each opponent a gift can be promised to.
   const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
-  const name = promised ? `Promise to ${promised}` : seat || label?.text || '';
-  const ordinal = label?.ordinal ? ` · ${label.ordinal}` : '';
+  const gift = promised && (/^Gift (.+)$/.exec(label?.text ?? '')?.[1] ?? label?.text);
+  const name = promised ? `Promise ${promised}${gift ? ` ${gift}` : ''}` : seat || label?.text || '';
+  const ordinal = label?.ordinal && !promised ? ` · ${label.ordinal}` : '';
   const mana = label?.mana ? ` ${costText(label.mana)}` : '';
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
   // CR 601.2b: what picking this object takes off the price.
@@ -232,7 +233,7 @@ export function candidateOption(
   const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), line].filter(Boolean).join(' · ');
   const named = name + ordinal + (lender ? ` (${lender})` : '');
   return {
-    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: (promised ? `${label?.text} to ${promised}` : named) + terms } : {}),
+    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
     ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
   };
