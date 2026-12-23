@@ -141,7 +141,7 @@ type CandidateLabel = NonNullable<DecisionContext['candidates']>[number];
  * with one (CR 601.2b); or an activated ability's own cost, the
  * host's ability text up to its colon (CR 602.1a) less an ability word; null
  * when that text shows none, as with a keyword. */
-export function xCost(source: DecisionSource | null | undefined, printed: string | null | undefined, declared?: readonly { readonly label: string; readonly instead?: boolean }[]): string | null {
+export function xCost(source: DecisionSource | null | undefined, printed: string | null | undefined, declared?: readonly { readonly label: string; readonly instead?: boolean }[] | null): string | null {
   const instead = declared?.find((option) => option.instead), manaCost = instead ? /(?:\{[^{}]+\})+/.exec(instead.label)?.[0] : printed;
   if (source?.kind === 'activated' || source?.kind === 'mana_ability') return /^(?:[A-Z][^{}:"(—]* — )?([^:"(]+): /.exec(source.text)?.[1] ?? null;
   if (source?.kind !== 'spell') return null;
