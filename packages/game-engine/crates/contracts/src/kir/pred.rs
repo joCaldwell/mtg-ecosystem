@@ -783,7 +783,7 @@ impl SetExpr {
     }
     pub fn target(slot: u32) -> Self {
         Self::One {
-            object: Ref::Target { slot },
+            object: Ref::target(slot),
         }
     }
     pub fn source() -> Self {
@@ -800,7 +800,7 @@ impl SetExpr {
     pub fn target_slot(&self) -> Option<u32> {
         match self {
             Self::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => Some(*slot),
             _ => None,
         }

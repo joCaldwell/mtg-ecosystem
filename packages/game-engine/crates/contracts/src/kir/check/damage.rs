@@ -65,7 +65,7 @@ impl VerbDesc for Damage {
 impl Walk<'_, '_> {
     fn audit_fight(&self, first: &Ref, second: &Ref) -> Result<(), KirError> {
         let fighter = |fighter: &Ref| match fighter {
-            Ref::Target { slot } => self.creature_target(*slot),
+            Ref::Target { slot, .. } => self.creature_target(*slot),
             Ref::Source => Ok(self.env.context != Context::Spell),
             // CR 701.14b: whether it is a creature is checked as it fights.
             Ref::AttachedTo | Ref::EventObject { .. } => Ok(true),
@@ -97,19 +97,14 @@ impl Walk<'_, '_> {
                 players: PlayerExpr::Is { .. },
             } => kind("one damaged player as a player set"),
             DamageTo::Players { players } => self.player(players),
-            // CR 115.4: the members of a variable "any target" occurrence,
-            // players and permanents alike.
+            // CR 115.4: the members of an "any target" group, players and
+            // permanents alike.
             DamageTo::Objects {
                 set: SetExpr::Targets { slots },
             } if matches!(slots.as_slice(), [slot]
                 if matches!(self.domain(*slot), Ok(TargetDomain::AnyDamageTarget))) =>
             {
-                self.expect(
-                    &Ref::Target { slot: slots[0] },
-                    &[RefKind::Entity],
-                    "damage recipient",
-                )
-                .map(drop)
+                self.target_group(slots[0], &[RefKind::Entity], "damage recipient")
             }
             DamageTo::Objects { set } => self.set(set),
         }
@@ -140,13 +135,18 @@ impl Walk<'_, '_> {
                 return kind("same-kind damage recipient parts");
             }
             hit.to.iter().try_for_each(|part| self.damage_to(part))?;
-            // CR 601.2d: a slot's share is dealt only to that slot.
+            // CR 601.2d: a pick's share is dealt only to that pick.
             self.divided_hit = match hit.to.as_slice() {
                 [
                     DamageTo::Ref {
-                        who: Ref::Target { slot },
+                        who: Ref::Target { slot, member: None },
                     },
                 ] => Some(*slot),
+                [
+                    DamageTo::Objects {
+                        set: SetExpr::Targets { slots },
+                    },
+                ] => sole_slot(slots),
                 [
                     DamageTo::Attacked { .. }
                     | DamageTo::Players { .. }
@@ -201,7 +201,7 @@ impl Walk<'_, '_> {
         Ok(match to {
             [
                 DamageTo::Ref {
-                    who: Ref::Target { slot },
+                    who: Ref::Target { slot, .. },
                 },
             ] => self.reviewed_damage_target(*slot)?,
             [
@@ -227,12 +227,12 @@ impl Walk<'_, '_> {
     fn audit_damage_source(&self, source: &Ref) -> Result<(), KirError> {
         match source {
             Ref::Source | Ref::BoundVar { .. } => {}
-            Ref::Target { slot } if self.creature_target(*slot)? => {}
+            Ref::Target { slot, .. } if self.creature_target(*slot)? => {}
             // CR 120.1: any permanent can deal damage ("Destroy target
             // artifact. That artifact deals damage ..."). CR 208.3, 120.8: a
             // noncreature target or entered object has no power, so it
             // deals 0, which is no damage.
-            Ref::Target { slot }
+            Ref::Target { slot, .. }
                 if matches!(
                     self.domain(*slot)?,
                     TargetDomain::BattlefieldPermanent
@@ -286,7 +286,7 @@ impl Walk<'_, '_> {
                 SetExpr::One { object } => self.audit_damage_ref(object),
                 SetExpr::Targets { slots } => slots
                     .iter()
-                    .try_for_each(|&slot| self.audit_damage_ref(&Ref::Target { slot })),
+                    .try_for_each(|&slot| self.audit_damage_ref(&Ref::target(slot))),
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
@@ -309,7 +309,7 @@ impl Walk<'_, '_> {
 
     fn audit_damage_ref(&self, who: &Ref) -> Result<(), KirError> {
         match who {
-            Ref::Target { slot } => {
+            Ref::Target { slot, .. } => {
                 if self.reviewed_damage_target(*slot)?
                     || self.creature_target(*slot)?
                     || self.domain(*slot)? == &TargetDomain::AnyPlayer
@@ -383,5 +383,12 @@ fn part(to: &DamageTo, amount: &Amount, out: &mut BTreeSet<Capability>) {
                 out.extend([Capability::CastManaValueSweepV1, Capability::CastHistoryV1]);
             }
         }
+    }
+}
+
+pub(super) fn sole_slot(slots: &[u32]) -> Option<u32> {
+    match slots {
+        [slot] => Some(*slot),
+        _ => None,
     }
 }

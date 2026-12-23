@@ -208,7 +208,7 @@ impl Walk<'_, '_> {
         };
         let actor = self.scan
             || viewer.is_you()
-            || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
+            || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot, .. } }
                 if self.env.targets.len() == 1 && *slot == 0);
         // CR 701.40a: you may manifest from the event player's library.
         let library = self.scan

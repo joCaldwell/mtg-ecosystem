@@ -303,7 +303,7 @@ impl Walk<'_, '_> {
             // destination its domain was reviewed for.
             (
                 SetExpr::One {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, .. },
                 },
                 to,
             ) => self.audit_target_move(*slot, to),

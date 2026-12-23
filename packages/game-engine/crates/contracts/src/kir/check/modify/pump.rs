@@ -28,7 +28,7 @@ impl Walk<'_, '_> {
                     object: Ref::EventObject { role },
                 } => self.audit_continuous_event_object(*role),
                 SetExpr::One {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, .. },
                 } => match self.permanent_target(*slot)? {
                     true => Ok(Tiers::ALL),
                     false => unaudited("pump target domain"),
@@ -90,7 +90,7 @@ impl Walk<'_, '_> {
                     object: Ref::Source,
                 } => self.env.context == Context::Activated,
                 SetExpr::One {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, .. },
                 } => self.permanent_target(*slot)?,
                 // CR 107.3a, 611.2c: a board-wide set reads the announced
                 // X as the effect begins, like a resolution count.
@@ -124,7 +124,7 @@ impl Walk<'_, '_> {
                 ..
             } if self.env.context != Context::Spell => Ok(()),
             Amount::StatOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
                 ..
             } if self.target_has_facts(*slot) => Ok(()),
             Amount::Distinct { .. } if value.counts_graveyard_types() => Ok(()),
@@ -178,7 +178,7 @@ impl Walk<'_, '_> {
                 ..
             } => return self.audit_continuous_objects(what),
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => std::slice::from_ref(slot),
             SetExpr::Targets { slots } => slots,
             _ => return unaudited("power and toughness switch recipient"),
@@ -206,7 +206,7 @@ impl Walk<'_, '_> {
                 object: Ref::EventObject { role },
             } => self.audit_continuous_event_object(*role),
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } if self.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,

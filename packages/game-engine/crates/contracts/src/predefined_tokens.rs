@@ -643,7 +643,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                 [Verb::PutCounters {
                     parts: vec![kir::CounterPart {
                         on: kir::SetExpr::One {
-                            object: kir::Ref::Target { slot: 0 },
+                            object: kir::Ref::target(0),
                         },
                         counter: kir::CounterKind::PlusOnePlusOne,
                         amount: Amount::fixed(1),

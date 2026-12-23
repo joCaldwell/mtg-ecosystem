@@ -106,12 +106,49 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    fn names_target(&mut self, slot: u32, member: Option<u32>) {
+        self.out.target_slots.insert(slot);
+        self.out.target_uses.insert(TargetUse { slot, member });
+    }
+
+    /// CR 115.1: a step that acts on one pick of a group that can hold
+    /// several says which, so none meant for all acts on the first alone.
+    fn names_member(&self, slot: u32, member: Option<u32>) -> Result<(), KirError> {
+        self.domain(slot)?;
+        let number = &self.env.targets[slot as usize].number;
+        let most = number.fixed().map(|(_, most)| most);
+        match member {
+            None if number.is_several() => scope("one pick of a target group of several"),
+            Some(member) if !number.is_several() || most.is_none_or(|most| member >= most) => {
+                scope("a member the target group may not hold")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Every pick of target group `slot`, as one set.
+    pub(super) fn target_group(
+        &mut self,
+        slot: u32,
+        kinds: &[RefKind],
+        role: &'static str,
+    ) -> Result<(), KirError> {
+        if self.scan {
+            return self.reference(&Ref::target(slot)).map(drop);
+        }
+        self.names_target(slot, None);
+        if !kinds.contains(&target_kind(self.domain(slot)?)) {
+            return kind(role);
+        }
+        Ok(())
+    }
+
     pub(super) fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
             self.reads.insert(*reference);
             match reference {
-                Ref::Target { slot } => {
-                    self.out.target_slots.insert(*slot);
+                Ref::Target { slot, member } => {
+                    self.names_target(*slot, *member);
                 }
                 Ref::Past { of, .. } => {
                     self.past_reads.insert(*of);
@@ -186,23 +223,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 RefKind::Player
             }
-            Ref::Target { slot } => {
-                let domain = self.domain(*slot)?;
-                self.out.target_slots.insert(*slot);
-                match domain {
-                    TargetDomain::BattlefieldPermanent
-                    | TargetDomain::ControlledBattlefieldPermanent
-                    | TargetDomain::OwnGraveyardCreatureCard
-                    | TargetDomain::GraveyardCard { .. }
-                    | TargetDomain::OwnGraveyardCard => RefKind::Object,
-                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                        RefKind::Entity
-                    }
-                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
-                    TargetDomain::Stack { .. } => RefKind::StackObject,
-                    TargetDomain::StackOrBattlefield => RefKind::StackOrBattlefield,
-                    TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
-                }
+            Ref::Target { slot, member } => {
+                self.names_member(*slot, *member)?;
+                self.names_target(*slot, *member);
+                target_kind(self.domain(*slot)?)
             }
             Ref::EventPlayer { role } => {
                 let Some(event) = self
@@ -389,10 +413,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         &self,
         read: impl FnOnce(&mut Self) -> Result<(), KirError>,
     ) -> Result<(), KirError> {
-        if let Some(slot) = self.required_target {
+        if let Some(target) = self.required_target {
             let mut part = Self::scan(self.env, None);
             read(&mut part)?;
-            if part.out.target_slots.contains(&slot) {
+            if part.out.target_uses.contains(&target) {
                 return unaudited("optional target inside a compound operand");
             }
         }
@@ -528,5 +552,21 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     pub(super) fn bound_player(&self, id: u32) -> bool {
         bound_player(&self.bound, id)
+    }
+}
+
+/// What a pick of this domain is.
+fn target_kind(domain: &TargetDomain) -> RefKind {
+    match domain {
+        TargetDomain::BattlefieldPermanent
+        | TargetDomain::ControlledBattlefieldPermanent
+        | TargetDomain::OwnGraveyardCreatureCard
+        | TargetDomain::GraveyardCard { .. }
+        | TargetDomain::OwnGraveyardCard => RefKind::Object,
+        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => RefKind::Entity,
+        TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
+        TargetDomain::Stack { .. } => RefKind::StackObject,
+        TargetDomain::StackOrBattlefield => RefKind::StackOrBattlefield,
+        TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
     }
 }

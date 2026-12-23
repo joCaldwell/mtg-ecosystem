@@ -161,7 +161,7 @@ impl Instruction {
         let kir::Verb::Destroy {
             what:
                 kir::SetExpr::One {
-                    object: kir::Ref::Target { slot },
+                    object: kir::Ref::Target { slot, .. },
                 },
             regeneration_forbidden,
         } = body.verb()?

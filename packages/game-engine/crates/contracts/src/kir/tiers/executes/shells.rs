@@ -621,8 +621,6 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
         p.functioning_zone == FunctioningZone::Stack
             && p.timing == cast_timing
             && p.resolution == SpellResolution::Permanent
-            && !p.has_optional_targets()
-            && p.variable_target_count().is_none()
             && (if c.has_supported_aura_subtypes() {
                 enchant_target(&p.targets)
             } else {

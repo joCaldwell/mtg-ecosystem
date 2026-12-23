@@ -129,10 +129,10 @@ impl Walk<'_, '_> {
                 who: Ref::Controller { .. },
             } => Ok(false),
             PlayerExpr::ControllerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } if self.target_records_controller(*slot) => Ok(true),
             PlayerExpr::Is {
-                who: Ref::Target { slot },
+                who: Ref::Target { slot, .. },
             } if self.target_player(*slot) => Ok(true),
             // CR 101.4: each player, or each of your opponents, acts on
             // their own library.
@@ -149,7 +149,7 @@ impl Walk<'_, '_> {
     pub(super) fn target_controller_chooser(&self, chooser: &PlayerExpr) -> bool {
         match chooser {
             PlayerExpr::ControllerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => self.target_records_controller(*slot),
             // CR 603.7c, 608.2h: the controller a departed target had.
             PlayerExpr::ControllerOf { object } => self.took_controller(object),

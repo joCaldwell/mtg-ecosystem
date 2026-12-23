@@ -101,7 +101,7 @@ impl Walk<'_, '_> {
     fn stack_operand_domain(&self, what: &Ref) -> Result<Option<TargetDomain>, KirError> {
         Ok(match what {
             Ref::Source if self.env.context == Context::Spell => Some(TargetDomain::stack_spells()),
-            Ref::Target { slot } => match self.domain(*slot)? {
+            Ref::Target { slot, .. } => match self.domain(*slot)? {
                 domain @ TargetDomain::Stack { .. } => Some(domain.clone()),
                 _ => None,
             },
@@ -204,7 +204,7 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf { object },
             ResolutionCost::Mana { cost },
             Node::Do(Verb::Counter {
-                what: what @ Ref::Target { slot },
+                what: what @ Ref::Target { slot, .. },
             }),
         ) = (payer, payment, node)
         else {
@@ -253,7 +253,7 @@ impl Walk<'_, '_> {
             Ref::Source => self.env.context != Context::Spell,
             // CR 301.5f, 303.4m, 701.19: "regenerate enchanted creature".
             Ref::AttachedTo => true,
-            Ref::Target { slot } => matches!(
+            Ref::Target { slot, .. } => matches!(
                 self.domain(*slot)?,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
             ),

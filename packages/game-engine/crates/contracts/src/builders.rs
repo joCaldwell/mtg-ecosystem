@@ -109,9 +109,14 @@ impl TargetSpec {
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
             domain,
-            announcement: crate::TargetAnnouncement::default(),
+            number: crate::TargetNumber::default(),
+            distinct_from: vec![],
             filter: None,
         }
+    }
+    pub fn with_number(mut self, number: crate::TargetNumber) -> Self {
+        self.number = number;
+        self
     }
     pub fn with_chooser(mut self, chooser: Chooser) -> Self {
         self.chooser = chooser;

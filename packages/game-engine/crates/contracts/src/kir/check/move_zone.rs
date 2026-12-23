@@ -104,7 +104,7 @@ impl VerbDesc for MoveZone {
 
     fn nested_entry(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         if matches!(verb, Verb::Move {
-            what: SetExpr::One { object: Ref::Target { slot } },
+            what: SetExpr::One { object: Ref::Target { slot, .. } },
             to: Destination::OwnerHand,
         } if walk.domain(*slot)? == &TargetDomain::StackOrBattlefield)
         {

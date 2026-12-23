@@ -212,7 +212,7 @@ impl Walk<'_, '_> {
         };
         let (creature, vehicle) = match what {
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
             SetExpr::Matching { filter, .. } => (false, vehicles(filter)),
             _ => (bound, false),
@@ -261,7 +261,7 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<(), KirError> {
         if *controller != PlayerExpr::you(self.env.context)
-            && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
+            && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot, .. } }
                 if matches!(self.domain(*slot)?, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
             // CR 608.2c: the player an enclosing per-player step binds.
             && !matches!(controller, PlayerExpr::Is { who: Ref::BoundVar { id } }
@@ -332,7 +332,7 @@ impl Walk<'_, '_> {
     /// An announced spell, or a spell or permanent (CR 109.2-b).
     fn spell_target(&self, what: &SetExpr) -> Result<bool, KirError> {
         let SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } = what
         else {
             return Ok(false);
@@ -369,7 +369,7 @@ impl Walk<'_, '_> {
                 object: Ref::Source,
             } => self.audit_continuous_source(what).map(|()| Tiers::EXECUTES),
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } if matches!(
                 self.domain(*slot)?,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
@@ -436,7 +436,7 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } if matches!(
                 self.domain(*slot)?,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent

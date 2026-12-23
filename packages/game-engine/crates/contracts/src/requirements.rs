@@ -606,27 +606,19 @@ fn has_controller_discard(program: &SpellProgram) -> bool {
 
 // One primitive mapping for targeted and set grants, including schema closure.
 fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgram) {
-    // A variable occurrence's optional slot is its minimum, read below.
-    if program.has_optional_targets() && program.variable_target_count().is_none() {
-        set.insert(Capability::OptionalObjectTargetV1);
-    }
-    if program.target_group().is_some() {
-        set.insert(if program.has_optional_targets() {
-            Capability::OptionalTargetGroupV1
-        } else {
-            Capability::CountedTargetGroupV1
-        });
-    }
-    if let Some(count) = program.variable_target_count() {
-        set.insert(
-            if *count != kir::VariableTargetCount::Any && program.minimum_target_count() > 0 {
-                Capability::CountedTargetGroupV1
-            } else {
-                Capability::OptionalTargetGroupV1
-            },
-        );
-    }
     for target in &program.targets {
+        match (target.number.is_several(), target.number.is_optional()) {
+            (false, false) => {}
+            (false, true) => {
+                set.insert(Capability::OptionalObjectTargetV1);
+            }
+            (true, true) => {
+                set.insert(Capability::OptionalTargetGroupV1);
+            }
+            (true, false) => {
+                set.insert(Capability::CountedTargetGroupV1);
+            }
+        }
         if target
             .filter
             .as_ref()

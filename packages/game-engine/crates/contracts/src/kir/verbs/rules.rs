@@ -36,22 +36,25 @@ impl DelayedEvent {
         Self {
             pattern: EventPattern::Dies {
                 object: Pred(vec![Atom::Is {
-                    object: Ref::Target { slot },
+                    object: Ref::target(slot),
                 }]),
             },
             turn: Some(NamedTurn::This),
         }
     }
 
-    pub fn watched_target(&self) -> Option<u32> {
+    pub fn watched_target(&self) -> Option<TargetUse> {
         match &self.pattern {
             EventPattern::Dies { object } if self.turn == Some(NamedTurn::This) => {
                 match object.0.as_slice() {
                     [
                         Atom::Is {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, member },
                         },
-                    ] => Some(*slot),
+                    ] => Some(TargetUse {
+                        slot: *slot,
+                        member: *member,
+                    }),
                     _ => None,
                 }
             }

@@ -72,7 +72,7 @@ impl Walk<'_, '_> {
                 counter,
             } if self.env.granted && counter.as_ref().is_none_or(CounterKind::admitted) => Ok(()),
             Amount::CountersOn {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
                 counter,
             } if matches!(
                 self.domain(*slot)?,
@@ -178,7 +178,7 @@ impl Walk<'_, '_> {
             return unaudited("multiple shared characteristics");
         }
         match object {
-            Ref::Target { slot } if !count && self.permanent_target(*slot)? => {}
+            Ref::Target { slot, .. } if !count && self.permanent_target(*slot)? => {}
             Ref::EventObject {
                 role: EventObjectRole::Attacked,
             } if count
@@ -291,7 +291,7 @@ impl Walk<'_, '_> {
                 // CR 608.2h: the frame records a battlefield or stack
                 // target's controller. An owner is read from a target's
                 // object facts, which a stack target has none of.
-                Ref::Target { slot } if matches!(player, PlayerExpr::ControllerOf { .. }) => {
+                Ref::Target { slot, .. } if matches!(player, PlayerExpr::ControllerOf { .. }) => {
                     if self.target_records_controller(*slot) {
                         Ok(())
                     } else {
@@ -313,7 +313,7 @@ impl Walk<'_, '_> {
                 // the grantor's facts when it is put on the stack; the
                 // relation reads the grantor as it is now, or those facts.
                 Ref::Grantor if self.env.granted => Ok(()),
-                Ref::Target { slot }
+                Ref::Target { slot, .. }
                     if !matches!(
                         self.domain(*slot)?,
                         TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield

@@ -33,10 +33,6 @@ pub struct SpellProgram {
     pub timing: SpellTiming,
     pub resolution: SpellResolution,
     pub functioning_zone: FunctioningZone,
-    /// CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
-    /// Its one target specification applies to every distinct chosen member.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub variable_target_count: Option<kir::VariableTargetCount>,
     /// CR 601.2d: the amount the sole target occurrence divides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub division: Option<kir::Division>,
@@ -51,7 +47,6 @@ impl SpellProgram {
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
-            variable_target_count: None,
             division: None,
             targets: vec![],
             instructions: vec![Instruction::Kernel { node, source_block }],

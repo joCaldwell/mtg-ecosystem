@@ -133,7 +133,7 @@ impl Walk<'_, '_> {
         Ok(match player {
             PlayerExpr::EachPlayer => true,
             PlayerExpr::Is {
-                who: Ref::Target { slot },
+                who: Ref::Target { slot, .. },
             } => matches!(
                 self.domain(*slot)?,
                 TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
@@ -351,7 +351,7 @@ impl Walk<'_, '_> {
                     && self.env.source_zone == FunctioningZone::Battlefield
             }
             Ref::AttachedTo | Ref::BoundVar { .. } => true,
-            Ref::Target { slot } => match self.domain(*slot)? {
+            Ref::Target { slot, .. } => match self.domain(*slot)? {
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent => true,
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => entity,

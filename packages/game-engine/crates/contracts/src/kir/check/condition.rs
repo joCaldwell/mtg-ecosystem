@@ -325,8 +325,8 @@ impl ResolutionScope for Walk<'_, '_> {
         let known_exclusion = member
             && match players {
                 PlayerExpr::Is {
-                    who: Ref::Target { slot: 0 },
-                } => matches!(self.env.targets, [target] if !target.announcement.optional
+                    who: Ref::Target { slot: 0, .. },
+                } => matches!(self.env.targets, [target] if target.number.is_one()
                     && matches!(target.domain, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)),
                 PlayerExpr::Is {
                     who:
@@ -402,7 +402,7 @@ impl ResolutionScope for Walk<'_, '_> {
             {
                 Ok(())
             }
-            Ref::Target { slot }
+            Ref::Target { slot, .. }
                 if matches!(
                     self.domain(*slot)?,
                     TargetDomain::BattlefieldPermanent

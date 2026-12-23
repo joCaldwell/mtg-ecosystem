@@ -121,16 +121,14 @@ impl Walk<'_, '_> {
                 self.pred(&without_attachment_host(filter))
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
-            // CR 115.3: distinct announced slots. The program may bind one
-            // slot to a variable number of members.
+            // CR 115.3: every pick of distinct announced groups.
             SetExpr::Targets { slots } => {
                 if slots.is_empty() || slots.windows(2).any(|w| w[0] >= w[1]) {
                     return unaudited("target set slots");
                 }
-                slots.iter().try_for_each(|slot| {
-                    self.expect(&Ref::Target { slot: *slot }, &[RefKind::Object], "object")
-                        .map(drop)
-                })
+                slots
+                    .iter()
+                    .try_for_each(|slot| self.target_group(*slot, &[RefKind::Object], "object"))
             }
             // CR 608.2c, 700.1: one canonical set per printed "A and B". Only
             // the set verbs' audits admit a union.
@@ -375,7 +373,7 @@ impl Walk<'_, '_> {
             set if self.takes(set) => Ok(()),
             SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. } => Ok(()),
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } if !matches!(
                 self.domain(*slot)?,
                 TargetDomain::AnyDamageTarget

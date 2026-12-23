@@ -265,7 +265,7 @@ impl Walk<'_, '_> {
                 who: Ref::Target { .. } | Ref::ChosenOpponent,
             } => {}
             PlayerExpr::ControllerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } if self.target_records_controller(*slot) => {}
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
@@ -338,7 +338,7 @@ impl Walk<'_, '_> {
                 .rev()
                 .find(|(var, _, single)| var == id && *single)
                 .and_then(|(_, set, _)| copy_original(OriginalDomain::Chosen(set))),
-            Ref::Target { slot } => {
+            Ref::Target { slot, .. } => {
                 self.domain(*slot)?;
                 self.env
                     .targets
@@ -469,7 +469,7 @@ pub fn copy_capabilities(targets: &[TargetSpec], node: &Node, out: &mut BTreeSet
             return;
         };
         let domain = match original {
-            Ref::Target { slot } => targets.get(*slot as usize).map(OriginalDomain::Target),
+            Ref::Target { slot, .. } => targets.get(*slot as usize).map(OriginalDomain::Target),
             Ref::BoundVar { id } => {
                 // Sibling scopes may reuse a binder id, so every choice or
                 // object for-each (CR 608.2f) that binds it is classified:

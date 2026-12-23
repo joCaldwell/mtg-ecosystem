@@ -146,7 +146,7 @@ macro_rules! you {
 macro_rules! target_player {
     ($slot:pat) => {
         $crate::kir::PlayerExpr::Is {
-            who: $crate::kir::Ref::Target { slot: $slot },
+            who: $crate::kir::Ref::Target { slot: $slot, .. },
         }
     };
 }
@@ -166,7 +166,7 @@ macro_rules! event_player {
 macro_rules! target_object {
     ($slot:pat) => {
         $crate::kir::SetExpr::One {
-            object: $crate::kir::Ref::Target { slot: $slot },
+            object: $crate::kir::Ref::Target { slot: $slot, .. },
         }
     };
 }

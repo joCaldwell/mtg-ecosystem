@@ -136,7 +136,7 @@ impl VerbDesc for Modify {
                 // cannot suppress other changes to a different recipient.
                 if walk
                     .required_target
-                    .is_some_and(|slot| !walk.out.target_slots.contains(&slot))
+                    .is_some_and(|target| !walk.out.target_uses.contains(&target))
                 {
                     return unaudited("optional target read only by a continuous change");
                 }
@@ -172,7 +172,13 @@ impl VerbDesc for Modify {
             // CR 701.12a: exactly two permanents, both announced or one of
             // them the source.
             Verb::ExchangeControl { what } => match what {
-                SetExpr::Targets { slots } if slots.len() == 2 => {
+                SetExpr::Targets { slots }
+                    if slots
+                        .iter()
+                        .map(|&slot| Some(walk.env.targets.get(slot as usize)?.number.fixed()?.1))
+                        .sum::<Option<u32>>()
+                        == Some(2) =>
+                {
                     walk.battlefield_target_set(slots)
                 }
                 SetExpr::Union { parts }
@@ -181,7 +187,7 @@ impl VerbDesc for Modify {
                             object: Ref::Source,
                         },
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, .. },
                         },
                     ] = parts.as_slice()
                         && walk.env.context != Context::Spell
@@ -199,7 +205,7 @@ impl VerbDesc for Modify {
                         Ref::Source
                             if walk.env.context != Context::Spell
                                 && walk.env.source_zone == FunctioningZone::Battlefield => {}
-                        Ref::Target { slot } if walk.permanent_target(*slot)? => {}
+                        Ref::Target { slot, .. } if walk.permanent_target(*slot)? => {}
                         Ref::EventObject { role }
                             if walk.scan
                                 || walk.env.event.is_some_and(|event| {

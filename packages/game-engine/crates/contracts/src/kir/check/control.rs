@@ -63,7 +63,7 @@ impl Walk<'_, '_> {
             } => Ok(()),
             player if self.supplies_event_player(player) => Ok(()),
             PlayerExpr::Is {
-                who: Ref::Target { slot },
+                who: Ref::Target { slot, .. },
             } if self.env.targets[..=*slot as usize].iter().all(|target| {
                 matches!(
                     target.domain,

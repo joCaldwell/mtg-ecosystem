@@ -376,7 +376,7 @@ impl Walk<'_, '_> {
                     && self.env.source_zone == FunctioningZone::Battlefield
             }
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => target(*slot),
             SetExpr::One {
                 object: Ref::EventObject { role },

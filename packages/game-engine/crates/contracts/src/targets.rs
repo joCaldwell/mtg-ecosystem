@@ -96,6 +96,16 @@ impl TargetDomain {
         }
     }
 
+    /// Cards in graveyards (CR 404).
+    pub fn is_graveyard(&self) -> bool {
+        self.is_own_graveyard() || matches!(self, Self::GraveyardCard { .. })
+    }
+
+    /// Cards in the graveyard of the player who announces the target.
+    pub fn is_own_graveyard(&self) -> bool {
+        matches!(self, Self::OwnGraveyardCard | Self::OwnGraveyardCreatureCard)
+    }
+
     pub fn stack_allows(&self, class: StackTargetClass) -> bool {
         matches!(self, Self::Stack { classes, .. } if classes.contains(&class))
     }
@@ -121,22 +131,143 @@ pub struct TargetSpec {
     pub chooser: Chooser,
     pub stage: EvaluationStage,
     pub domain: TargetDomain,
-    #[serde(default, skip_serializing_if = "TargetAnnouncement::is_empty")]
-    pub announcement: TargetAnnouncement,
+    /// How many objects or players this one use of "target" announces.
+    #[serde(default, skip_serializing_if = "TargetNumber::is_one")]
+    pub number: TargetNumber,
+    /// Earlier groups that "other" requires to name distinct objects (CR 115.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distinct_from: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<PermanentFilter>,
 }
 
-/// Additional constraints on the choice ordered by CR 601.2c (CR 115.3).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// CR 115.3, 601.2c: how many distinct members a target group announces. A
+/// computed number is read once, as the targets are announced, and reads only
+/// what exists then ([`kir::Amount::announcement_readable`]).
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TargetAnnouncement {
-    /// "Up to one" allows the slot to be left empty (CR 601.2c).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub optional: bool,
-    /// Earlier slots that "other" requires to name distinct objects (CR 115.3).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub distinct_from: Vec<u32>,
+pub struct TargetNumber {
+    /// "Up to" and "any number of" announce as few as none (CR 115.6).
+    pub min: kir::Amount,
+    /// `None` for "any number of" and "one or more".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<kir::Amount>,
+    /// "For each opponent, up to one target ...": the number applies to each
+    /// player of this set, fixed at announcement, in turn order from the
+    /// controller. Each pick's description reads its own player as
+    /// [`kir::Ref::PickPlayer`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub each: Option<kir::PlayerExpr>,
+}
+
+impl Default for TargetNumber {
+    fn default() -> Self {
+        Self::exactly(1)
+    }
+}
+
+impl TargetNumber {
+    pub fn exactly(count: u32) -> Self {
+        Self::between(count, count)
+    }
+    pub fn up_to(count: u32) -> Self {
+        Self::between(0, count)
+    }
+    pub fn between(min: u32, max: u32) -> Self {
+        Self {
+            min: kir::Amount::fixed(i64::from(min)),
+            max: Some(kir::Amount::fixed(i64::from(max))),
+            each: None,
+        }
+    }
+    /// "Any number of" (`min` 0) and "one or more" (`min` 1).
+    pub fn at_least(min: u32) -> Self {
+        Self {
+            min: kir::Amount::fixed(i64::from(min)),
+            max: None,
+            each: None,
+        }
+    }
+    /// "Up to X", or exactly X, where X is `count`.
+    pub fn computed(count: kir::Amount, optional: bool) -> Self {
+        Self {
+            min: if optional {
+                kir::Amount::fixed(0)
+            } else {
+                count.clone()
+            },
+            max: Some(count),
+            each: None,
+        }
+    }
+    /// One pick for each of `players`, which may be left out.
+    pub fn one_for_each(players: kir::PlayerExpr) -> Self {
+        Self {
+            each: Some(players),
+            ..Self::up_to(1)
+        }
+    }
+
+    pub fn is_one(&self) -> bool {
+        self.fixed() == Some((1, 1))
+    }
+    /// The printed numbers of a group without a computed or open bound.
+    pub fn fixed(&self) -> Option<(u32, u32)> {
+        if self.each.is_some() {
+            return None;
+        }
+        let number = |amount: &kir::Amount| amount.as_fixed()?.to_u32();
+        Some((number(&self.min)?, number(self.max.as_ref()?)?))
+    }
+    /// The group may be left empty (CR 115.6).
+    pub fn is_optional(&self) -> bool {
+        self.min.as_fixed().is_some_and(Quantity::is_zero)
+    }
+    /// The group can hold more than one pick, so a step that means one of
+    /// them says which.
+    pub fn is_several(&self) -> bool {
+        self.fixed().is_none_or(|(_, max)| max > 1)
+    }
+    /// The number the announcement computes, neither printed nor X.
+    pub fn computed_count(&self) -> Option<&kir::Amount> {
+        self.max
+            .as_ref()
+            .filter(|max| max.as_fixed().is_none() && !max.is_announced_x())
+    }
+    /// The number of picks is X.
+    pub fn is_x(&self) -> bool {
+        self.max.as_ref().is_some_and(kir::Amount::is_announced_x)
+    }
+    /// CR 601.2c: the fewest and most picks this form ever announces with the
+    /// announced X, for each player of its set. A computed number is not
+    /// computed again: `None` of its most, and at least what no payment
+    /// announces. `None` when an X it needs is unannounced; an X past `u32`
+    /// saturates, a negative X reads zero (CR 107.1b).
+    pub fn form_bounds(&self, x: Option<&Quantity>) -> Option<(u32, Option<u32>)> {
+        let read = |amount: &kir::Amount| {
+            if let Some(fixed) = amount.as_fixed() {
+                return Some(Some(fixed.to_u32()?));
+            }
+            if amount.is_announced_x() {
+                let x = x?;
+                let most = if x.is_negative() { 0 } else { u32::MAX };
+                return Some(Some(x.to_u32().unwrap_or(most)));
+            }
+            Some(None)
+        };
+        let least = match read(&self.min)? {
+            Some(least) => least,
+            None => self.min.per_payment().map_or(0, |count| count.base),
+        };
+        Some((
+            least,
+            match &self.max {
+                Some(max) => read(max)?,
+                None => None,
+            },
+        ))
+    }
 }
 
 impl TargetSpec {
@@ -161,7 +292,8 @@ impl TargetSpec {
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
             domain,
-            announcement: TargetAnnouncement::default(),
+            number: TargetNumber::default(),
+            distinct_from: vec![],
             filter,
             mode: None,
         }
@@ -226,12 +358,6 @@ impl TargetSpec {
             (TargetDomain::ControlledBattlefieldPermanent, Some(filter)) => permanent(filter, true),
             _ => false,
         }
-    }
-}
-
-impl TargetAnnouncement {
-    fn is_empty(&self) -> bool {
-        self == &Self::default()
     }
 }
 

@@ -142,7 +142,7 @@ impl Walk<'_, '_> {
                     object: Ref::AttachedTo,
                 } => true,
                 SetExpr::One {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, .. },
                 } => self
                     .battlefield_target_set(std::slice::from_ref(slot))
                     .is_ok(),
@@ -167,7 +167,7 @@ impl Walk<'_, '_> {
                 object: Ref::Source | Ref::AttachedTo,
             } => Ok(()),
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => self.battlefield_target_set(std::slice::from_ref(slot)),
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
             _ if self.chosen_permanents(what) || self.counted_permanents(what) => Ok(()),

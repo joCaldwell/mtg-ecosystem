@@ -13,7 +13,7 @@ impl Walk<'_, '_> {
         match player {
             PlayerExpr::Is {
                 who: Ref::Target { .. },
-            } if !matches!(self.env.targets, [only] if !only.announcement.optional) => {
+            } if !matches!(self.env.targets, [only] if only.number.is_one()) => {
                 unaudited("target decider beside other targets")
             }
             PlayerExpr::Is { .. } => Ok(()),

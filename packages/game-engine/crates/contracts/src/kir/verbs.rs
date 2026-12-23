@@ -684,10 +684,10 @@ impl Verb {
         target_slots(&changes_only).is_empty().then_some(what)
     }
 
-    /// CR 115.3, 608.2b: the verb acts once on every announced slot,
-    /// `0..count`, as one set.
-    pub fn batches_targets(&self, count: usize) -> bool {
-        let whole = |what: &SetExpr| matches!(what, SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
+    /// CR 115.3, 608.2b: the verb acts once on every pick of the target
+    /// groups it names, as one set.
+    pub fn batches_targets(&self) -> bool {
+        let whole = |what: &SetExpr| matches!(what, SetExpr::Targets { .. });
         // CR 608.2b, 611.2c: one continuous effect on every legal member
         // ("they each get +2/+2", "become the color of your choice").
         if let Some(what) = self.uniform_continuous() {
@@ -756,49 +756,44 @@ impl Verb {
                 ));
                 target_slots(&reads).is_empty()
             }
-            // CR 120.3, 608.2f: one damage event, hit `k` dealing the shared
-            // amount, or slot `k`'s announced share (CR 601.2d), to slot
-            // `k`; an illegal member's hit has no recipient. One hit is the
-            // one-target form its own slot rules decide.
+            // CR 120.3, 608.2f: one damage event, each hit dealing the shared
+            // amount to a group's sole pick; an illegal one's hit has no
+            // recipient. One hit is the one-target form its own slot rules
+            // decide.
             Self::Damage {
                 source: Ref::Source,
                 hits,
-            } if count >= 2 => hits.first().is_some_and(|DamageHit { amount, .. }| {
+            } if hits.len() >= 2 => {
                 let reads = Node::Do(Self::damage(
                     Ref::Source,
                     DamageTo::Ref { who: Ref::Source },
-                    amount.clone(),
+                    hits[0].amount.clone(),
                 ));
-                let share = |slot| Amount::Var {
-                    of: Ref::DividedShare { slot },
-                };
-                let divided = *amount == share(0);
-                hits.len() == count
-                    && target_slots(&reads).is_empty()
-                    && (0..count as u32).zip(hits).all(|(slot, hit)| {
-                        (if divided {
-                            hit.amount == share(slot)
-                        } else {
-                            hit.amount == *amount
-                        }) && hit.to
-                            == [DamageTo::Ref {
-                                who: Ref::Target { slot },
-                            }]
-                    })
-            }),
-            // CR 601.2d, 608.2f: one placement event, part `k` putting
-            // slot `k`'s announced share on slot `k`.
-            Self::PutCounters { parts } if count >= 2 => {
-                parts.len() == count
-                    && (0..count as u32).zip(parts).all(|(slot, part)| {
-                        part.on == SetExpr::target(slot)
-                            && part.counter == parts[0].counter
-                            && part.amount
-                                == (Amount::Var {
-                                    of: Ref::DividedShare { slot },
-                                })
+                target_slots(&reads).is_empty()
+                    && hits.iter().all(|hit| {
+                        hit.amount == hits[0].amount
+                            && matches!(
+                                hit.to.as_slice(),
+                                [DamageTo::Ref {
+                                    who: Ref::Target { .. },
+                                }]
+                            )
                     })
             }
+            // CR 603.2c, 608.2f: one placement event on every legal member,
+            // of one number or of each one's announced share (CR 601.2d).
+            Self::PutCounters { parts } => match parts.as_slice() {
+                [part] if whole(&part.on) => {
+                    let amount = Node::Do(Self::PutCounters {
+                        parts: vec![CounterPart {
+                            on: SetExpr::source(),
+                            ..part.clone()
+                        }],
+                    });
+                    target_slots(&amount).is_empty()
+                }
+                _ => false,
+            },
             _ => false,
         }
     }

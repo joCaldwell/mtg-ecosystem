@@ -32,13 +32,13 @@ impl Walk<'_, '_> {
     /// CR 603.7: check registration in the creator's scope and supply
     /// the turn watch's event to the triggered body.
     fn delayed_event(&mut self, event: &DelayedEvent) -> Result<Option<EventPattern>, KirError> {
-        if let Some(slot) = event.watched_target() {
+        if let Some(target) = event.watched_target() {
             // CR 601.2c, 603.7c: the enclosing program supplies the
             // announced permanent; the event tests its identity only.
-            self.reference(&Ref::Target { slot })?;
+            self.reference(&target.reference())?;
             if !self.scan
                 && !matches!(
-                    self.domain(slot)?,
+                    self.domain(target.slot)?,
                     TargetDomain::BattlefieldPermanent
                         | TargetDomain::ControlledBattlefieldPermanent
                 )
@@ -116,8 +116,8 @@ impl Walk<'_, '_> {
             return unaudited("delayed trigger targets");
         }
         // CR 603.7c: a death watch takes the target it watches.
-        if let Some(slot) = event.watched_target()
-            && !matches!(take, [take] if take.from == TakeFrom::Target { slot })
+        if let Some(TargetUse { slot, member }) = event.watched_target()
+            && !matches!(take, [take] if take.from == TakeFrom::Target { slot, member })
         {
             return unaudited("delayed watch must take its watched target");
         }
@@ -155,8 +155,8 @@ impl Walk<'_, '_> {
                 TakeFrom::Past { of } => {
                     self.past_reads.insert(of);
                 }
-                TakeFrom::Target { slot } => {
-                    self.reference(&Ref::Target { slot })?;
+                TakeFrom::Target { slot, member } => {
+                    self.reference(&Ref::Target { slot, member })?;
                 }
                 TakeFrom::Event { .. } | TakeFrom::Became => {}
             }
@@ -207,8 +207,8 @@ impl Walk<'_, '_> {
                 let home = self.event_entry(role)?;
                 Ok(TakenEntry::objects(id, true, home))
             }
-            TakeFrom::Target { slot } => {
-                self.reference(&Ref::Target { slot })?;
+            TakeFrom::Target { slot, member } => {
+                self.reference(&Ref::Target { slot, member })?;
                 let domain = self.domain(slot)?;
                 // CR 603.7c, 608.2h: a permanent is taken as the incarnation
                 // the creator targeted, any other target as the facts its

@@ -13,14 +13,14 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             && (a.cost.mana_only().is_some() || fixed_sacrifice(&a.cost.0))
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
-                if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
+                if t.number.is_one() && t.domain == TargetDomain::ControlledBattlefieldPermanent
                     && t.filter.as_ref().is_some_and(equip_filter))
             && matches!(
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Attach {
                         what: kir::Ref::Source,
-                        to: kir::Ref::Target { slot: 0 }
+                        to: kir::Ref::Target { slot: 0, .. }
                     }),
                     ..
                 }]
@@ -140,7 +140,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
             object: kir::Ref::Source,
         } => vehicle,
         kir::SetExpr::One {
-            object: kir::Ref::Target { slot },
+            object: kir::Ref::Target { slot, .. },
         } => program
             .targets
             .iter()

@@ -116,7 +116,7 @@ impl VerbDesc for Play {
                 let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, .. },
                         } => matches!(
                             walk.domain(*slot)?,
                             TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
@@ -145,7 +145,7 @@ impl VerbDesc for Play {
                     }
                     let eligible = match what {
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, .. },
                         } => walk.env.targets[*slot as usize]
                             .filter
                             .as_ref()

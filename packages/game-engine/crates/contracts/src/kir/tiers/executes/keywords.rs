@@ -572,8 +572,7 @@ fn alternative(
                         .is_some_and(|(base, changed)| {
                             (option.keyword == Some(Cleave)
                                 || !base.targets.is_empty()
-                                    && changed.targets.is_empty()
-                                    && changed.variable_target_count().is_none())
+                                    && changed.targets.is_empty())
                                 && changed.timing == base.timing
                                 && changed.resolution == base.resolution
                         })

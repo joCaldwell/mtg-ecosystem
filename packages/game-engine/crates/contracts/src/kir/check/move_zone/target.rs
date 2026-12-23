@@ -18,10 +18,10 @@ impl Walk<'_, '_> {
     pub(super) fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
         Ok(match of {
             PlayerExpr::ControllerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => self.target_records_controller(*slot),
             PlayerExpr::OwnerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => !matches!(
                 self.domain(*slot)?,
                 TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
@@ -39,8 +39,8 @@ impl Walk<'_, '_> {
             let target = &self.env.targets[slot as usize];
             if *to != Destination::OwnerHand
                 || self.env.targets.len() != 1
-                || target.announcement.optional
-                || !target.announcement.distinct_from.is_empty()
+                || !target.number.is_one()
+                || !target.distinct_from.is_empty()
                 || target.filter.is_none()
             {
                 return unaudited("cross-zone move requires one required owner-hand target");
@@ -161,7 +161,7 @@ impl Walk<'_, '_> {
                 TargetDomain::BattlefieldPermanent
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard,
-            ) if self.env.targets.len() == 1 && !self.env.targets[0].announcement.optional => {
+            ) if self.env.targets.len() == 1 && self.env.targets[0].number.is_one() => {
                 Ok(Tiers::EXECUTES)
             }
             _ => unaudited("move target destination"),

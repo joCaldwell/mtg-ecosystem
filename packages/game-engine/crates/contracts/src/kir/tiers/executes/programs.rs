@@ -128,12 +128,15 @@ pub(super) fn validate_program(
     // trigger is put on the stack; those trigger-time reads (core
     // `api/decision/build.rs`, `divided_counters.rs`) have no admitted
     // consumer yet.
-    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
+    if p.targets.iter().any(|t| t.number.is_x()) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
     // CR 601.2c, 603.3d: a computed count is read once, as the targets are
     // announced; it may read nothing that exists only later.
-    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count() {
+    for target in &p.targets {
+        let Some(count) = target.number.computed_count() else {
+            continue;
+        };
         let own = if modal && context == Context::Spell {
             &[]
         } else {
@@ -144,7 +147,7 @@ pub(super) fn validate_program(
         }
         // An exact count is checked against the payments the spell keeps, so
         // it reads nothing else, and it is never zero (CR 115.6).
-        if p.minimum_target_count() > 0
+        if !target.number.is_optional()
             && !(context == Context::Spell && count.per_payment().is_some_and(|n| n.base > 0))
         {
             return cell("target", "exact_computed_count");
@@ -323,7 +326,7 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
         slots.is_empty()
             || node.verb().is_some()
                 && (slots.len() == 1
-                    || joint && slots.iter().all(|&slot| kir::requires_target(node, slot)))
+                    || joint && kir::target_uses(node).into_iter().all(|target| kir::requires_target(node, target)))
     };
     match node.unnamed() {
         kir::Node::Seq(steps) => steps.iter().all(action),
@@ -334,7 +337,9 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
             slots.is_empty()
                 || acted.verb().is_some()
                     && slots.len() == 1
-                    && slots.iter().all(|&slot| kir::needs_target(node, slot))
+                    && kir::target_uses(node)
+                        .into_iter()
+                        .all(|target| kir::needs_target(node, target))
         }
         node => action(node),
     }
@@ -387,7 +392,6 @@ pub(super) fn modal_shape(
         || base.functioning_zone != FunctioningZone::Stack
         || base.resolution != SpellResolution::Instructions
         || !base.targets.is_empty()
-        || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
     {
         return cell("modal", "announcement_shape");
@@ -416,17 +420,8 @@ pub(super) fn modal_shape(
                 .instructions
                 .iter()
                 .any(|i| i.source_block() != modal.source_block)
+            || (variant.targets.len() > 1 && context == Context::Activated)
             || (variant.targets.len() > 1
-                && match context {
-                    // CR 115.3: one counted group is one occurrence.
-                    Context::Spell => {
-                        variant.target_group().is_none() && !variant.independent_routes(true)
-                    }
-                    Context::Triggered => false,
-                    Context::Activated => true,
-                })
-            || (variant.targets.len() > 1
-                && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
                     let Instruction::Kernel { node, .. } = instruction;
                     // CR 608.2b: one action over every target as a set
@@ -434,7 +429,7 @@ pub(super) fn modal_shape(
                     let whole = !ability && variant.whole_target_set(node);
                     !whole && !survives_lost_target(node, ability)
                 }))
-            || (ability && variant.has_optional_targets())
+            || (ability && variant.targets.iter().any(|t| t.number.is_optional()))
         {
             return cell("modal", "selection_shape");
         }

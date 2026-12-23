@@ -3,7 +3,7 @@ use crate::kir::{
     ActivationProhibition, Amount, Atom, Cmp, CombatScope, CounterKind, CounterPart, DamageHit,
     DamageTo, Destination, Domain, Edges, InstallableRule, Past, PlayerExpr, Pred, Ref, SetExpr,
     StepRole, TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
-    target_slots,
+    TargetUse, target_slots, target_uses,
 };
 use crate::{CardKind, Color, HybridPayment, ManaCost, Quantity, SpellProgram};
 
@@ -499,32 +499,31 @@ impl Node {
             && matches!(body.unnamed(), Self::Do(Verb::InstallReplacement { .. })))
     }
 
-    /// CR 115.3, 608.2b: the node acts once on every announced slot,
-    /// `0..count`, as one set. A value chosen once for the whole set (CR
+    /// CR 115.3, 608.2b: the node acts once on every pick of the target
+    /// groups it names, as one set. A value chosen once for the whole set (CR
     /// 608.2d: "the color of your choice") may lead a uniform continuous
     /// effect over it, and a choice among the whole set may lead the move of
     /// the chosen members.
-    pub fn batches_targets(&self, count: usize) -> bool {
+    pub fn batches_targets(&self) -> bool {
         match self.unnamed() {
-            Self::Do(verb) => verb.batches_targets(count),
+            Self::Do(verb) => verb.batches_targets(),
             Self::Choose {
                 domain: ChoiceDomain::Value { .. },
                 body,
                 ..
             } => matches!(body.unnamed(), Self::Do(verb)
-                if verb.uniform_continuous().is_some() && verb.batches_targets(count)),
+                if verb.uniform_continuous().is_some() && verb.batches_targets()),
             Self::Choose {
                 var,
                 domain:
                     ChoiceDomain::Objects {
-                        set: SetExpr::Targets { slots },
+                        set: SetExpr::Targets { .. },
                         ..
                     },
                 body,
                 ..
             } => {
-                slots.iter().copied().eq(0..count as u32)
-                    && matches!(body.verb(), Some(Verb::Move {
+                matches!(body.verb(), Some(Verb::Move {
                         what: SetExpr::Pool { pool: Ref::BoundVar { id } },
                         to: Destination::Battlefield { .. },
                     }) if id == var)
@@ -540,78 +539,27 @@ impl Node {
         readers.next().filter(|_| readers.next().is_none())
     }
 
-    /// CR 608.2b-c: a counter placement whose every part naming `slot` puts
+    /// CR 608.2b-c: a counter placement whose every part naming `target` puts
     /// counters on that target alone, with an amount that does not read it.
     /// Without that target those parts have no recipient and the other
     /// parts still place, so the instruction is not skipped.
-    pub fn places_without_target(&self, slot: u32) -> bool {
+    pub fn places_without_target(&self, target: TargetUse) -> bool {
         let Some(Verb::PutCounters { parts }) = self.verb() else {
             return false;
         };
         let reads = |part: CounterPart| {
-            target_slots(&Node::Do(Verb::PutCounters { parts: vec![part] })).contains(&slot)
+            target_uses(&Node::Do(Verb::PutCounters { parts: vec![part] })).contains(&target)
         };
+        let on = target.set();
         parts.len() > 1
             && parts.iter().all(|part| {
                 !reads(part.clone())
-                    || (part.on == SetExpr::target(slot)
+                    || (part.on == on
                         && !reads(CounterPart {
                             on: SetExpr::source(),
                             ..part.clone()
                         }))
             })
-    }
-
-    /// CR 608.2b: the one announced object a target-group leaf acts on.
-    /// The leaf's whole action applies to that object, so it is skipped
-    /// when the object was not chosen or is an illegal target.
-    pub fn group_leaf_slot(&self) -> Option<u32> {
-        let one = |set: &SetExpr| match set {
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => Some(*slot),
-            _ => None,
-        };
-        let slot = match self.verb()? {
-            Verb::Destroy { what, .. }
-            | Verb::Move { what, .. }
-            | Verb::Tap { what }
-            | Verb::Untap { what }
-            | Verb::PhaseOut { what }
-            | Verb::ChangeFace { what }
-            | Verb::ExchangeControl { what }
-            | Verb::ClearStatus { what, .. } => one(what)?,
-            verb if let Some(part) = verb.sole_counter_part() => one(&part.on)?,
-            verb if let Some((what, _)) = verb.temporary_modification() => one(what)?,
-            Verb::Damage {
-                source: Ref::Source,
-                hits,
-            } => match hits.as_slice() {
-                [DamageHit { to, .. }] => match to.as_slice() {
-                    [
-                        DamageTo::Ref {
-                            who: Ref::Target { slot },
-                        },
-                    ] => *slot,
-                    _ => return None,
-                },
-                _ => return None,
-            },
-            Verb::SetCombatRules {
-                affects: CombatScope::Target { target },
-                ..
-            } => one(target)?,
-            Verb::InstallRule {
-                rule:
-                    InstallableRule::Activation(ActivationProhibition {
-                        affects: Ref::Target { slot },
-                        ..
-                    }),
-                ..
-            } => *slot,
-            _ => return None,
-        };
-        (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
     /// CR 107.1c, 608.2d: one pick of any number, tapping just that pool.
