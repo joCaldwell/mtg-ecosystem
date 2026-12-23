@@ -1046,14 +1046,6 @@ pub(in crate::engine::decision_context) fn payment_order(
     Some(labels.join(", then "))
 }
 
-/// Qualify counted costs without guessing a subtype's plural (e.g. "Elf permanents").
-fn cost_noun(filter: &Pred, fallback: &str, single: bool) -> String {
-    match filter.0.as_slice() {
-        [Atom::Subtype { subtype }] if !single => format!("{subtype} {fallback}"),
-        _ => noun(filter, fallback, single),
-    }
-}
-
 /// CR 701.21a: "Sacrifice another permanent", "Sacrifice 2 other creatures".
 /// "Another" is the caller's, or the filter's own exclusion of its source.
 pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String {
@@ -1061,7 +1053,7 @@ pub(super) fn sacrifice(n: u32, filter: Option<&Pred>, another: bool) -> String 
         || Noun::plain("permanent"),
         |p| {
             object_noun(p, "permanent")
-                .unwrap_or_else(|| Noun::plain(&cost_noun(p, "permanent", n == 1)))
+                .unwrap_or_else(|| Noun::plain(&noun(p, "permanent", n == 1)))
         },
     );
     format!("Sacrifice {}", noun.counted(Some(n), another))
@@ -1200,7 +1192,7 @@ fn object_action(action: ChosenCostAction) -> (&'static str, &'static str) {
 
 fn object_terms(cost: &ChosenObjectCost, single: bool) -> (&'static str, &'static str, String) {
     let (verb, skip) = object_action(cost.action);
-    let item = cost_noun(
+    let item = noun(
         &cost.filter,
         if cost.action.takes_permanents() {
             "permanent"
