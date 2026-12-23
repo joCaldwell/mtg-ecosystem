@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import { api, errorWords, type PlaygroupInvite } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
@@ -6,15 +6,17 @@ import { useIsPhone } from "../../app/breakpoints.ts";
 import { navigate, parseRoute } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { Button, Dialog, ErrorLine, Field, TextField, ErrorPanel, Icon, Loading, Menu, Page, PageHeader, Text, useLocalStorage, useToast } from "../../ui/index.ts";
-import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
 import { PlaygroupPanel } from "./PlaygroupPanel.tsx";
 import styles from "./Playgroups.module.css";
+
+const PlaygroupDialog = lazy(() => import("./PlaygroupDialog.tsx").then(m => ({ default: m.PlaygroupDialog })));
 
 /** Resolve the landing page to a real group URL so Back restores the previous chat. */
 export function PlaygroupsPage({ id }: { id?: number }) {
   const { session } = useSession();
   const [last, remember] = useLocalStorage(`playgroup.last.${session.user?.id ?? "local"}`, Number, String);
-  const query = useQuery(() => api.playgroups(), [], { resources: ["playgroups"] });
+  const [wantedGroup] = useState<number | true | undefined>(() => !id ? (last || true) : undefined);
+  const query = useQuery(() => api.playgroups(wantedGroup), [wantedGroup], { resources: ["playgroups"] });
   const [dialog, setDialog] = useState<"new" | "join" | null>(null);
   const data = query.data;
   const groups = data?.playgroups ?? [];
@@ -25,19 +27,21 @@ export function PlaygroupsPage({ id }: { id?: number }) {
     else if (id && member) remember(id);
   }, [id, landing, member, remember]);
 
+  const activeId = id ?? landing;
+  const initialGroup = data?.initial && data.initial.id === activeId ? data.initial : undefined;
   const empty = !id && data && !groups.length && !data.invites.length;
-  const showActions = !!id || (data && !landing && !empty);
+  const showActions = !!activeId || (data && !landing && !empty);
   const size = useIsPhone() ? "touch" : "md";
   const actions = <div className={styles.choices}>
-    <Button size={size} variant={id ? "default" : "primary"} icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New playgroup</Button>
+    <Button size={size} variant={activeId ? "default" : "primary"} icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New playgroup</Button>
     <Button size={size} icon={<Icon name="link" />} onClick={() => setDialog("join")}>Join with link</Button>
   </div>;
-  return <Page header={!id && !landing && <PageHeader hideTitle title="Playgroups" />}>
+  return <Page header={!activeId && <PageHeader hideTitle title="Playgroups" />}>
     {query.error && !data && <ErrorPanel title="Couldn't load your playgroups" onRetry={query.reload}>{query.error}</ErrorPanel>}
-    {!id && (query.loading || landing) && <Loading />}
+    {!activeId && query.loading && <Loading />}
     {showActions && <div className={styles.top}>
       {groups.length > 0 && <Menu size={size} label={<><Icon name="people" />Playgroups</>} items={groups.map(g => ({
-        id: String(g.id), checked: g.id === id,
+        id: String(g.id), checked: g.id === activeId,
         label: <span className={styles.option}>{g.name}</span>,
         onSelect: () => navigate({ page: "playgroup", id: g.id }),
       }))} />}
@@ -53,8 +57,8 @@ export function PlaygroupsPage({ id }: { id?: number }) {
       <p>Share decks, suggest changes and keep up with friends in a private group.</p>
       {actions}
     </section>}
-    {id && <PlaygroupPanel id={id} />}
-    {dialog === "new" && <PlaygroupDialog onClose={() => setDialog(null)} />}
+    {activeId && <PlaygroupPanel key={activeId} id={activeId} initial={initialGroup} />}
+    {dialog === "new" && <Suspense fallback={null}><PlaygroupDialog onClose={() => setDialog(null)} /></Suspense>}
     {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} />}
   </Page>;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, ApiError, errorWords, type FeedItem, type Playgroup } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
@@ -7,18 +7,28 @@ import { APP_TITLE, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { Avatar, DeckCard, DeckGrid, DeckArt } from "../../mtg/index.ts";
 import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, Menu, type MenuItem, Stack, Tabs, Text, Toolbar, ToolbarSeparator, useToast } from "../../ui/index.ts";
-import { ReportDialog, type ReportTarget } from "../safety/SafetyMenu.tsx";
+import type { ReportTarget } from "../safety/SafetyMenu.tsx";
 import { Chat } from "./Chat.tsx";
-import { InviteDialog } from "./InviteDialog.tsx";
-import { PlaygroupDialog } from "./PlaygroupDialog.tsx";
 import { DeckTile } from "./parts.tsx";
 import { PostBody } from "./post.tsx";
 import styles from "./Playgroups.module.css";
 
+const InviteDialog = lazy(() => import("./InviteDialog.tsx").then(m => ({ default: m.InviteDialog })));
+const PlaygroupDialog = lazy(() => import("./PlaygroupDialog.tsx").then(m => ({ default: m.PlaygroupDialog })));
+const ReportDialog = lazy(() => import("../safety/SafetyMenu.tsx").then(m => ({ default: m.ReportDialog })));
+
 type Open = "invite" | "edit" | "leave" | { remove: string } | { report: ReportTarget } | null;
 
-export function PlaygroupPanel({ id }: { id: number }) {
+export function PlaygroupPanel({ id, initial }: { id: number; initial?: Playgroup }) {
+  // Reuse the landing payload returned by GET /api/playgroups?with_group=...
+  // on the first render; live SSE updates and reload() fetch fresh state.
+  const initialRef = useRef<Playgroup | undefined>(initial);
   const query = useQuery(async () => {
+    if (initialRef.current && initialRef.current.id === id) {
+      const first = initialRef.current;
+      initialRef.current = undefined;
+      return { playgroup: first };
+    }
     try { return await api.playgroup(id); }
     catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) throw error;
@@ -26,7 +36,7 @@ export function PlaygroupPanel({ id }: { id: number }) {
       return { playgroup: null };
     }
   }, [id], { resources: ["playgroups"] });
-  const group = query.data?.playgroup;
+  const group = query.data?.playgroup ?? (initial?.id === id ? initial : undefined);
   if (group === null) return <EmptyState heading="h1" icon="people" title="You're not in this playgroup"
     action={<ButtonLink href={href({ page: "playgroups" })}>Your playgroups</ButtonLink>} />;
   if (query.error && !group) return <ErrorPanel heading="h1" title="Couldn't load this playgroup" onRetry={query.reload}>{query.error}</ErrorPanel>;
@@ -134,8 +144,8 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
       </aside>
     </div>
 
-    {open === "invite" && <InviteDialog group={group} onClose={() => setOpen(null)} onChanged={reload} />}
-    {open === "edit" && <PlaygroupDialog edit={{ id: group.id, name: group.name, banner: group.banner }} onClose={() => { setOpen(null); reload(); }} />}
+    {open === "invite" && <Suspense fallback={null}><InviteDialog group={group} onClose={() => setOpen(null)} onChanged={reload} /></Suspense>}
+    {open === "edit" && <Suspense fallback={null}><PlaygroupDialog edit={{ id: group.id, name: group.name, banner: group.banner }} onClose={() => { setOpen(null); reload(); }} /></Suspense>}
     {open === "leave" && <ConfirmDialog title={`Leave ${group.name}?`} tone="danger" confirmLabel="Leave" busy={busy} sheet={phone}
       onClose={() => { setOpen(null); setError(null); }}
       onConfirm={() => void act(() => api.leavePlaygroup(group.id), `You left ${group.name}.`, () => navigate({ page: "playgroups" }))}>
@@ -153,8 +163,8 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
         {error && <ErrorLine>{error}</ErrorLine>}
       </Stack>
     </ConfirmDialog>}
-    {open && typeof open === "object" && "report" in open && <ReportDialog target={open.report} onClose={() => setOpen(null)}
-      onReported={() => { setOpen(null); toast("Reported. An admin will review it."); }} />}
+    {open && typeof open === "object" && "report" in open && <Suspense fallback={null}><ReportDialog target={open.report} onClose={() => setOpen(null)}
+      onReported={() => { setOpen(null); toast("Reported. An admin will review it."); }} /></Suspense>}
   </div>;
 }
 

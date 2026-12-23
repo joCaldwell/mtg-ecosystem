@@ -37,6 +37,7 @@ import { createToken, listTokens, revokeToken } from "./tokens.ts";
 import { activityPage, latestActivity } from "./activity.ts";
 import { cardsNamed, suggestNames } from "./cards.ts";
 import { PKG_ROOT, SCHEMA_VERSION, withTransaction } from "./db.ts";
+import { withReadContext } from "./read-context.ts";
 import { AppError, ServiceError } from "./errors.ts";
 import { getFocus, setFocus } from "./focus.ts";
 import { removeEngine, setEngine, updateBrief } from "./deck/brief.ts";
@@ -194,13 +195,24 @@ function acceptedEncodings(req: IncomingMessage): Array<"br" | "gzip"> {
   if (gzip > 0) return ["gzip"];
   return [];
 }
-function compressed(req: IncomingMessage, body: string): { encoding: "br" | "gzip"; data: Buffer } | null {
+const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+function requestOrigin(req: IncomingMessage): string | undefined {
+  const raw = req.headers["x-client-id"];
+  return typeof raw === "string" && CLIENT_ID.test(raw) ? raw : undefined;
+}
+function compressed(req: IncomingMessage, body: string, preferBrotli: boolean): { encoding: "br" | "gzip"; data: Buffer } | null {
   if (body.length < 1024) return null;
-  const preferred = acceptedEncodings(req)[0];
-  if (preferred === "br") return { encoding: "br", data: brotliCompressSync(body, { params: {
-    [zlib.BROTLI_PARAM_QUALITY]: 5, [zlib.BROTLI_PARAM_LGWIN]: 22, [zlib.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body) } }) };
-  if (preferred === "gzip") return { encoding: "gzip", data: gzipSync(body, { level: 3 }) };
-  return null;
+  const accepted = acceptedEncodings(req);
+  if (!accepted.length) return null;
+  // Playtest payloads are repeated undo frames where Brotli's wide window
+  // compresses ~200x; regular JSON API responses compress ~6-8x with fast gzip
+  // in sub-millisecond CPU time.
+  const encoding = preferBrotli ? accepted[0] : (accepted.includes("gzip") ? "gzip" : accepted[0]);
+  if (encoding === "br") return { encoding: "br", data: brotliCompressSync(body, { params: {
+    [zlib.BROTLI_PARAM_QUALITY]: preferBrotli ? 5 : 4,
+    ...(preferBrotli ? { [zlib.BROTLI_PARAM_LGWIN]: 22 } : {}),
+    [zlib.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(body) } }) };
+  return { encoding: "gzip", data: gzipSync(body, { level: 3 }) };
 }
 
 export function createApp(db: Database, opts: AppOptions = {}) {
@@ -270,7 +282,14 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const tell = (ids: Array<number | null>) => { for (const id of ids) if (id !== null) notify(id, { kind: "playgroups", resources: ["playgroups", "inbox"] }); };
   // A guessed invite code costs the guesser's budget, like signup invite codes.
   const guessed = (code: unknown, req: IncomingMessage) => { if (mode === "hosted" && !linkExists(db, code)) rateLimit("claim", clientIp(req)); };
-  route("GET", /^\/api\/playgroups$/, actor => myPlaygroups(db, actor));
+  route("GET", /^\/api\/playgroups$/, (actor, _p, _b, url) => {
+    const list = myPlaygroups(db, actor);
+    const raw = url.searchParams.get("with_group");
+    if (raw === null || !list.playgroups.length) return list;
+    const prefer = Number(raw);
+    const landing = list.playgroups.find(g => g.id === prefer)?.id ?? list.playgroups[0].id;
+    return { ...list, initial: playgroupPage(db, actor, landing, userId => listeners.has(userId)).playgroup };
+  });
   route("POST", /^\/api\/playgroups$/, (actor, _p, body) => createPlaygroup(db, actor, body));
   route("GET", /^\/api\/playgroups\/(\d+)$/, (actor, [id]) => playgroupPage(db, actor, num(id), userId => listeners.has(userId)));
   route("PATCH", /^\/api\/playgroups\/(\d+)$/, (actor, [id], body) => (tell(updatePlaygroup(db, actor, num(id), body).members), { ok: true }));
@@ -562,7 +581,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       });
     return {
       memories: memories.slice(0, 100), has_more: memories.length > 100,
-      scopes: listDecks(db, actor).map(d => ({ id: d.id, name: d.name, category: d.category })),
+      scopes: db.prepare("SELECT id, name, category FROM decks WHERE user_id = ? ORDER BY name").all(actor.user_id) as Array<{ id: number; name: string; category: string }>,
       budgets: getBudgets(db, actor),
       global_budget: { budget: global.budget, used: global.used, omitted: global.omitted },
     };
@@ -852,9 +871,9 @@ export function createApp(db: Database, opts: AppOptions = {}) {
           default: return value;
         }
       });
-      const playtest = PLAYTEST_PATH.test(url.pathname), packed = playtest ? compressed(req, body) : null;
+      const playtest = PLAYTEST_PATH.test(url.pathname), packed = compressed(req, body, playtest);
       if (!packed) {
-        res.writeHead(status, { "Content-Type": "application/json", ...(playtest ? { Vary: "Accept-Encoding" } : {}) });
+        res.writeHead(status, { "Content-Type": "application/json", Vary: "Accept-Encoding" });
         return void res.end(body);
       }
       res.writeHead(status, { "Content-Type": "application/json", "Content-Encoding": packed.encoding, Vary: "Accept-Encoding", "Content-Length": packed.data.length });
@@ -1044,23 +1063,29 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         const isCommand = r.mutates && /^\/api\/(?:decks(?:\/|$)|memories(?:\/|$)|profile(?:\/|$)|document-edits(?:\/|$)|demo$|public\/decks\/.+\/fork$)/.test(url.pathname);
         const target = url.pathname.match(/^\/api\/decks\/(\d+)/)?.[1];
         const operation = `${req.method} ${url.pathname}`;
-        const outcome = isCommand ? executeCommand(db, actor!, {
+        const outcome = isCommand ? withReadContext(() => executeCommand(db, actor!, {
           operation, input: body, idempotency_key: typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined,
           ...(target ? { deck: () => Number(target), expected_revision: body.expected_revision, expected_edit_version: body.expected_edit_version } : {}),
         }, () => {
           const value = r.handler(actor!, m.slice(1), body, url, req);
           if (value instanceof Promise) throw new Error("Commands must finish synchronously inside the transaction");
           return value;
-        }) : null;
-        const result = outcome ? { ...(outcome.value as object), command: outcome.command } : await r.handler(r.anonymous ? actor : actor!, m.slice(1), body, url, req);
+        })) : null;
+        const result = outcome ? { ...(outcome.value as object), command: outcome.command } : await withReadContext(() => r.handler(r.anonymous ? actor : actor!, m.slice(1), body, url, req));
         // Showing or hiding UI controls changes no data any view displays, so it
         // must not make every open view refetch (a price-source change still does).
         const preferenceOnly = url.pathname === "/api/preferences/sleeves" || url.pathname === "/api/preferences/table" || url.pathname === "/api/preferences/folders" || url.pathname === "/api/settings" && Object.keys(body).length > 0 && Object.keys(body).every(k => k === "sidebar_collapsed");
+        // Organization-only card patches (slots, tags, maybe_note) do not alter
+        // roster counts, inbox or preferences.
+        const orgOnlyCardPatch = req.method === "PATCH" && /^\/api\/decks\/\d+\/cards\/[0-9a-z-]+$/.test(url.pathname)
+          && body.quantity === undefined && body.role === undefined && body.maybe === undefined;
+        const origin = requestOrigin(req);
         if (r.mutates && !outcome?.command.replayed && url.pathname !== "/api/account" && !quiet.has(url.pathname)) notify(actor!.user_id, {
           kind: url.pathname.split("/")[2] ?? "change",
-          resources: preferenceOnly ? ["preferences"] : outcome?.command.resources ?? commandResources(operation),
+          resources: preferenceOnly ? ["preferences"] : orgOnlyCardPatch ? ["deck", "activity"] : outcome?.command.resources ?? commandResources(operation),
           global_resources: outcome?.command.global_resources,
           ...(outcome?.command.deck_ids.length ? { deck_ids: outcome.command.deck_ids } : target ? { deck_id: Number(target) } : {}),
+          ...(origin ? { origin } : {}),
         });
         // Even a public profile or shared deck can include extra material
         // for a signed-in owner or moderator. Browse is always public.

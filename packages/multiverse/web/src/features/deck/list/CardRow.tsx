@@ -1,12 +1,10 @@
 // Primary activation inspects a card. Right-click, modifier-click and
 // Shift+Space toggle bulk selection.
 
-import type { KeyboardEvent, MouseEvent } from "react";
+import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import type { CardMark } from "../../../domain/marks.ts";
 import { ManaCost, Price, useCardHover, useCardInspect, type CardInfo } from "../../../mtg/index.ts";
-import { useDeckList } from "../DeckListStore.tsx";
-import { useDeckUi } from "../DeckUi.tsx";
-import { useSharedDeckView } from "../DeckViewContext.ts";
+import { useDeckUiActions } from "../DeckUi.tsx";
 import { Mark } from "./Mark.tsx";
 import styles from "./CardRow.module.css";
 
@@ -18,27 +16,30 @@ export interface CardRowProps {
   /** Commanders read as the head of the list. */
   bold?: boolean;
   proposedAdd?: boolean;
+  proposedCut?: boolean;
   /** Drawn because it matches the active filter (nonmatches are not drawn). */
   filterMatch?: boolean;
   /** Purpose metadata, distinct from sourcing/status tags. */
   purpose?: string;
+  selectable?: boolean;
+  selected?: boolean;
+  open?: boolean;
+  touchSelecting?: boolean;
 }
 
-export function CardRow({ card, quantity = 1, mark, bold, proposedAdd, filterMatch, purpose }: CardRowProps) {
-  const ui = useDeckUi();
-  const { readOnly, state } = useDeckList();
+export const CardRow = memo(function CardRow({
+  card, quantity = 1, mark, bold, proposedAdd, proposedCut = false, filterMatch, purpose,
+  selectable = false, selected = false, open = false, touchSelecting = false,
+}: CardRowProps) {
+  const ui = useDeckUiActions();
   const hover = useCardHover();
   const inspect = useCardInspect();
-  const selectable = !proposedAdd && !readOnly && state.deck.category !== "archived";
-  const selected = selectable && ui.selected.includes(card.oracle_id);
-  const open = ui.openCard?.oracleId === card.oracle_id;
-  const proposedCut = useSharedDeckView().reviewCuts?.has(card.oracle_id);
   const change = proposedAdd ? "Proposed addition" : proposedCut ? "Proposed cut" : undefined;
 
   function onClick(e: MouseEvent) {
     // On touch, the details action starts selection. Then taps can add or
     // remove cards directly without reopening the sheet for each one.
-    const touchSelection = ui.selected.length > 0 && "pointerType" in e.nativeEvent && e.nativeEvent.pointerType === "touch";
+    const touchSelection = touchSelecting && "pointerType" in e.nativeEvent && e.nativeEvent.pointerType === "touch";
     if (selectable && (touchSelection || e.ctrlKey || e.metaKey || e.shiftKey)) ui.toggleSelected(card.oracle_id);
     else ui.openCardPanel(open ? null : { oracleId: card.oracle_id, name: card.name });
   }
@@ -101,4 +102,4 @@ export function CardRow({ card, quantity = 1, mark, bold, proposedAdd, filterMat
       <span className={styles.price}><Price currency={card.currency} cents={card.cents} column /></span>
     </button>
   );
-}
+});

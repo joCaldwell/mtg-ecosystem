@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { AnnotatedResult } from "../../domain/search.ts";
 import { CardResult, Price } from "../../mtg/index.ts";
 import { Chip } from "../../ui/index.ts";
@@ -10,7 +11,7 @@ export interface AddBarResultProps {
   onHighlight: () => void;
 }
 
-export function AddBarResult({ result, id, highlighted, onPick, onHighlight }: AddBarResultProps) {
+export const AddBarResult = memo(function AddBarResult({ result, id, highlighted, onPick, onHighlight }: AddBarResultProps) {
   const { card, inDeck, onMaybe, proposed, lastRejection, memories, legal, unplayable } = result;
   // The owner's own words beat the card text: they are why it is not here.
   const said = lastRejection?.reason.trim();
@@ -28,4 +29,4 @@ export function AddBarResult({ result, id, highlighted, onPick, onHighlight }: A
       </>}
       note={said ? { text: `You said: “${said}”`, tone: "cut" } : undefined} />
   );
-}
+});
