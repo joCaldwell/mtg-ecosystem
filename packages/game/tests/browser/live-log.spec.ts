@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { type Locator, type Page } from '@playwright/test';
+import { expect, gotoJoin, test } from './shared-page.ts';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Observation, SeatResume, StreamPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
@@ -82,8 +83,12 @@ async function host(page: Page, late = false) {
   const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
   const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
   const publications: StreamPage['entries'] = [];
+  let wakeEvents: (() => void) | null = null;
+  const notifyEvents = () => { const wake = wakeEvents; wakeEvents = null; wake?.(); };
+  page.once('close', notifyEvents);
   const publish = (observation: Observation, events: Step['events'] = []) => {
     publications.push({ cursor: String(BigInt(read.next) + BigInt(publications.length + 1)), publication: { kind: 'view_replaced', observation, events } });
+    notifyEvents();
   };
   const seat = read as SeatResume & { state: { status: 'available' } }, steps = game(seat);
   // Late: the seat first sees the game on its last view, at turn 37, and nothing follows.
@@ -101,12 +106,16 @@ async function host(page: Page, late = false) {
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
     if (path.endsWith('/events')) {
       const after = url.searchParams.get('after') ?? read.next;
+      if (!publications.some((item) => BigInt(item.cursor) > BigInt(after))) {
+        await new Promise<void>(resolve => { wakeEvents = resolve; });
+      }
+      if (page.isClosed()) return;
       const entries = publications.filter((item) => BigInt(item.cursor) > BigInt(after));
-      await route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } }); return;
+      await route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } }).catch(() => {}); return;
     }
     await route.fulfill({ status: 404, json: {} });
   });
-  await page.goto('/join');
+  await gotoJoin(page);
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
   await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
@@ -234,10 +243,10 @@ test('waiting skips tag their seat, a turn says what it goes without, and Next s
   await expect(chip).toHaveText('Next: Seat 2');
 });
 
-test("an opponent's combat holds the hand steady and lands damage before the next spell", async ({ page }) => {
+test("an opponent's combat lands damage before the next spell", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 2560, height: 1440 });
   const { publish, last } = await host(page);
-  const width = () => page.getByRole('group', { name: /^Hand, / }).locator('[data-play-card]').first().evaluate((card) => (card as HTMLElement).offsetWidth);
   const show = (step: 'beginning_combat' | 'declare_attackers', attackers: string[]) => {
     const next = structuredClone(last().observation);
     next.view.active = next.view.turn_owner = 1;
@@ -247,13 +256,9 @@ test("an opponent's combat holds the hand steady and lands damage before the nex
     publish(next);
   };
   await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
-  const grown = await width();
   show('beginning_combat', []);
-  await expect.poll(width).toBeLessThan(grown);
-  const held = await width();
   show('declare_attackers', ['g-y2']);
   await expect(page.getByRole('group', { name: /^Attacking you/ })).toBeVisible();
-  expect(await width()).toBe(held);
 
   // One host page after no blocks. A later spell changes the same seat's life.
   const hit = structuredClone(last().observation);

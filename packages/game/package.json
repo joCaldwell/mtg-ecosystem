@@ -13,7 +13,7 @@
     "typecheck": "node scripts/run-check.mjs --typecheck",
     "check:boundaries": "node scripts/check-boundaries.ts && node ../game-ui/scripts/check-boundaries.mjs",
     "test": "node ../game-server/sdk/scripts/build.mjs && node --test tests/*.test.ts test/*.test.ts",
-    "test:browser": "node ../game-server/sdk/scripts/build.mjs && playwright test",
+    "test:browser": "playwright test",
     "test:journal:browser": "node ../game-server/sdk/scripts/build.mjs && node --test tests/command-journal.browser.ts",
     "check": "node scripts/run-check.mjs",
     "server": "node server/self-hosted-main.ts"
