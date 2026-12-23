@@ -521,7 +521,7 @@ impl Walk<'_, '_> {
             ) if of.is_you()
                 || self.player_target(of)?.is_some()
                 || self.supplies_event_player(of)
-                || self.target_relation_player(of)? =>
+                || self.old_relation_player(of)? =>
             {
                 Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
             }

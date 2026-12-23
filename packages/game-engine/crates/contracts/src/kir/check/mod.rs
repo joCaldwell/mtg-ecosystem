@@ -232,6 +232,11 @@ fn check_step(
     Ok(walk.out)
 }
 
+/// One commit only: the new table's answer and the old lists'.
+#[cfg(debug_assertions)]
+pub static GRID: std::sync::Mutex<Vec<(String, Result<Tiers, KirError>, Result<Tiers, KirError>)>> =
+    std::sync::Mutex::new(vec![]);
+
 struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.

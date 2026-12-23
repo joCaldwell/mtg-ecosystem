@@ -7,7 +7,7 @@ use crate::{PermanentFilter, TargetDomain};
 impl Walk<'_, '_> {
     /// CR 607.2a: the plain exile a triggered or activated ability's
     /// face-up linked exile is admitted as. `None` for any other move.
-    pub(in super::super) fn linked_as_plain(&self, to: &Destination) -> Option<Destination> {
+    pub(super) fn linked_as_plain(&self, to: &Destination) -> Option<Destination> {
         (*to == Destination::ExileLinkedToSource { face_down: false }
             && matches!(self.env.context, Context::Triggered | Context::Activated))
         .then(Destination::exile)
@@ -15,7 +15,7 @@ impl Walk<'_, '_> {
 
     /// CR 108.3, 608.2h: the owner of a target off the stack, or the
     /// controller of a target whose frame records it, names one player.
-    pub(super) fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
+    pub(super) fn old_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
         Ok(match of {
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },

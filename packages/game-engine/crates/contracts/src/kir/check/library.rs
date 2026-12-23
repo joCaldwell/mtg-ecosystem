@@ -288,11 +288,8 @@ impl Walk<'_, '_> {
         // CR 406.2-3: only a single announced or event player chooses
         // graveyard cards to exile face up.
         // CR 607.2a: a face-up linked exile is admitted as a plain one.
-        let to = self.linked_as_plain(&search.to);
-        let to = to.as_ref().unwrap_or(&search.to);
-        let exile = *to == Destination::exile()
-            && search.from == SelectionZone::Graveyard
-            && !search.optional;
+        let plain = search.to == Destination::exile() || self.links(&search.to);
+        let exile = plain && search.from == SelectionZone::Graveyard && !search.optional;
         let admitted = if exile {
             player
                 .target_slot()
@@ -339,7 +336,7 @@ impl Walk<'_, '_> {
             _ if exile => Ok(()),
             // CR 406.3: the card a player gives up from their hand is exiled
             // face up, for a later instruction to name.
-            (SelectionZone::Hand, to) if *to == Destination::exile() => Ok(()),
+            (SelectionZone::Hand, Destination::Exile { .. }) if plain => Ok(()),
             (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
             // CR 607.2a: an ability exiles a chosen card from its
             // controller's hand, linked to its source.

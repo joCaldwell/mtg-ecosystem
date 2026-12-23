@@ -5,11 +5,14 @@
 //! path with its reviewed target constraints.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
-//! Child modules:
-//! - `audit`: zone-move audit across subject sets and destinations (`Walk::audit_move`).
-//! - `target`: announced-target zone-move audit and target-relation/link helpers.
+//! `origin` says where the named cards are and what is known of them;
+//! `accepts` says whether they may go to a place.
 
+mod accepts;
+#[cfg(debug_assertions)]
 mod audit;
+mod origin;
+#[cfg(debug_assertions)]
 mod target;
 
 use super::*;
@@ -86,7 +89,16 @@ impl VerbDesc for MoveZone {
         _evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match verb {
-            Verb::Move { what, to } => walk.audit_move(what, to),
+            Verb::Move { what, to } => {
+                let tiers = walk.admits(what, to);
+                #[cfg(debug_assertions)]
+                super::GRID.lock().unwrap().push((
+                    format!("{what:?} -> {to:?}"),
+                    tiers.clone(),
+                    walk.audit_move(what, to),
+                ));
+                tiers
+            }
             Verb::ReturnFromLinkedExile
                 if walk.env.context == Context::Triggered
                     && walk.env.event.is_some_and(|event| {
@@ -212,7 +224,7 @@ impl Walk<'_, '_> {
                 counters,
                 face_down,
             } => {
-                // CR 406.3: `audit_move` admits the one set that goes there.
+                // CR 406.3: `admits` takes the one set that goes there.
                 if *face_down && !self.scan && self.looked.is_empty() {
                     return unaudited("face-down exile");
                 }
