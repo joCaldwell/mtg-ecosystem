@@ -170,14 +170,15 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
  * turn and a click toggles it, and Combat ▾ holds combat's stops; the
  * primary command with what was passed; then the stack, Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combats, toCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+export function LiveBar({ turn, round = null, owner, next, step, own, setup, firstStrike, combatNumber, toCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
   back, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
-  /** Whose turn it is, as the bar says it, such as "Seat 3" and "'s extra turn":
-   * a long name shortens, the words after it never do. */
-  readonly owner: { readonly name: string; readonly turn: string };
+  /** Whose turn it is, as the bar says it, such as "Seat 3" and "'s extra turn"
+   * or "'s 2nd combat": a long name shortens, the words after it never do.
+   * `title` says it all, such as "Seat 3's extra turn, 2nd combat". */
+  readonly owner: { readonly name: string; readonly turn: string; readonly title: string };
   /** Who takes the next turn, when the turns don't just go around the table;
    * `title` lists every coming turn. */
   readonly next?: { readonly name: string; readonly title: string } | null | undefined;
@@ -189,8 +190,8 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   /** This combat has a first-strike damage step; without one, the step
    * shows struck through once passed. */
   readonly firstStrike: boolean;
-  /** Combat phases begun this turn; added ones follow the first (CR 500.8). */
-  readonly combats: number;
+  /** Which of the turn's combats the Combat step names; added ones follow the first (CR 500.8). */
+  readonly combatNumber: number;
   readonly toCome: PhasesToCome;
   readonly stops: PriorityStops;
   readonly onStopsChange: (stops: PriorityStops) => void;
@@ -252,7 +253,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
   const [editing, setEditing] = useState(false);
   const combatStops = useTableMenu();
   const combatMenu = { label: `Combat stops: ${own ? 'your turn' : "others' turns"}`, ...combatStops.trigger };
-  const combatLabel = combats > 1 ? `Combat ${combats}` : 'Combat';
+  const combatLabel = combatNumber > 1 ? `Combat ${combatNumber}` : 'Combat';
   const steps = buildTurnSteps(stops, own, { at, combat, combatLabel, combatMenu, firstStrike, toCome });
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
   const settings = useTableMenu();
@@ -375,7 +376,7 @@ export function LiveBar({ turn, round = null, owner, next, step, own, setup, fir
           </TableBarChip>}
           {chip}
         </span>
-        <TableBarLabel><span className={styles.turn} title={owner.name + owner.turn}>
+        <TableBarLabel><span className={styles.turn} title={owner.title}>
           <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span>
           <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
         </span></TableBarLabel>
