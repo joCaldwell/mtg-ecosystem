@@ -277,15 +277,25 @@ pub(super) fn step_optional_node(
 pub(super) fn step_for_each_node(
     txn: &mut RulesTxn,
     task: Task,
+    node: &Node,
     var: u32,
     over: &Domain,
 ) -> Result<(), String> {
+    if node.projects_number() {
+        evaluated::record_number(txn, &task, Quantity::zero())?;
+    }
     let members = match over {
-        Domain::Players { players } => txn
-            .control_players(&task, players)?
-            .into_iter()
-            .map(|player| Binding::Players(vec![player]))
-            .collect::<Vec<_>>(),
+        Domain::Players { players, from_you } => {
+            let mut players = txn.control_players(&task, players)?;
+            if *from_you {
+                let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+                players.sort_by_key(|player| (player.0 + 4 - you.0) % 4);
+            }
+            (players
+                .into_iter()
+                .map(|player| Binding::Players(vec![player])))
+            .collect::<Vec<_>>()
+        }
         Domain::Objects { set } => txn
             .control_objects(&task, set)?
             .into_iter()

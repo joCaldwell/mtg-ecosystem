@@ -141,7 +141,7 @@ impl Walk<'_, '_> {
             // CR 102.2-102.3, 608.2h: the greatest value for one player of a
             // group; `amount` checks the member binding.
             Amount::Greatest {
-                over: Domain::Players { players },
+                over: Domain::Players { players, .. },
                 of,
                 ..
             } => {

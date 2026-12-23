@@ -131,8 +131,24 @@ pub enum StepDecision {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Domain {
-    Players { players: PlayerExpr },
-    Objects { set: SetExpr },
+    Players {
+        players: PlayerExpr,
+        /// CR 101.4: "starting with you": the ability's controller is first,
+        /// then turn order. Otherwise the active player is.
+        #[serde(default, skip_serializing_if = "is_false")]
+        from_you: bool,
+    },
+    Objects {
+        set: SetExpr,
+    },
+}
+
+impl Domain {
+    /// `players`, the active player first (CR 101.4).
+    pub fn players(players: PlayerExpr) -> Self {
+        let from_you = false;
+        Self::Players { players, from_you }
+    }
 }
 
 /// CR 118.12 and 608.2h: the mana the resolving instruction asks for.

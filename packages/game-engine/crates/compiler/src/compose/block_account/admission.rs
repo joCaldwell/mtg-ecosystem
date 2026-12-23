@@ -559,6 +559,7 @@ fn admitted_cost(cost: &ast::Cost) -> bool {
             | C::Choice(_)
             | C::Exile(_)
             | C::Mana(_)
+            | C::ManaAmount(_)
             | C::Energy(_)
             | C::PayLife(_)
             | C::PutCounters(_)

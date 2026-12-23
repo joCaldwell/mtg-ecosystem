@@ -201,7 +201,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             },
             ..
         } => return in_turn::start(txn, task),
-        Node::ForEach { var, over, .. } => control::step_for_each_node(txn, task, *var, over)?,
+        Node::ForEach { var, over, .. } => {
+            control::step_for_each_node(txn, task, &node, *var, over)?
+        }
         // CR 705.1-705.2: a coin flip asks nobody. It takes one word of the
         // flipper's seeded stream in this step, so no flip is ever in
         // flight; replay re-derives it. A flipper who has left the game

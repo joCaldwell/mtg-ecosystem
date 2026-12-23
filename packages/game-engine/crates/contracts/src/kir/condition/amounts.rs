@@ -107,7 +107,7 @@ impl Checker<'_> {
             // one player of a domain, each bound in turn as `var`.
             Amount::Greatest {
                 var,
-                over: Domain::Players { players },
+                over: Domain::Players { players, .. },
                 of,
             } => {
                 require(

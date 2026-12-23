@@ -42,8 +42,9 @@ impl RulesTxn {
         task: kir::Task,
         payer: PlayerId,
         cost: ManaCost,
+        any: bool,
     ) -> Result<(), String> {
-        begin_kernel_payment(self, task, payer, cost)
+        begin_kernel_payment(self, task, payer, cost, any)
     }
 
     #[inline]
@@ -151,6 +152,7 @@ fn begin_kernel_payment(
     task: kir::Task,
     payer: PlayerId,
     cost: ManaCost,
+    any: bool,
 ) -> Result<(), String> {
     if cost.generic.is_negative() {
         return Err("negative kernel mana payment".into());
@@ -165,7 +167,11 @@ fn begin_kernel_payment(
             resume,
             payer,
             cost,
-            stage: ResolutionPaymentStage::Offer,
+            // CR 107.3f: "any amount" asks for the amount alone; none is 0.
+            stage: match any {
+                true => ResolutionPaymentStage::AnnounceX,
+                false => ResolutionPaymentStage::Offer,
+            },
             receipts: vec![],
             x: None,
         },
@@ -270,6 +276,9 @@ fn resolution_payment_step(
             let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
                 return Err("missing kernel payment parent".into());
             };
+            if value.is_zero() && txn.node_at(task)?.0.pays_any() {
+                return txn.finish_kernel_payment(payment.resume, None, true);
+            }
             let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
             payment.cost = txn.bind_resolution_mana(task, &requirement, Some(value))?;
             payment.x = Some(value.clone());

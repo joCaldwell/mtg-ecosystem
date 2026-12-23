@@ -123,6 +123,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Variant4(_)
         | E::Variant53(_)
         | E::Simultaneous(_)
+        | E::PayCost(_)
         | E::AddMana(_) => Some(EffectFamily::ControlAndMisc),
 
         E::AddSteps(_)
@@ -150,7 +151,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)
-        | E::PayCost(_)
         | E::GrantLookPermission(_)
         | E::AssembleContraption(_)
         | E::ChaosEnsues(_)
@@ -798,6 +798,7 @@ fn dispatch_control_and_misc(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Ins
             emblem::lower(cx, e)
         }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
+        E::PayCost(pay) => pay_any::lower(cx, s, pay),
         E::AddTurns(turns) => add_turns::lower(cx, turns),
         // CR 106.4: "that player loses all unspent mana".
         E::LoseUnspentMana(lost) => {

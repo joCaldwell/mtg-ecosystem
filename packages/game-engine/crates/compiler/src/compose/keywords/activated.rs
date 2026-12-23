@@ -541,9 +541,7 @@ pub(in crate::compose) fn encore(
     let tokens = SetExpr::kept(0);
     let copies = Node::ForEach {
         var: 0,
-        over: Domain::Players {
-            players: PlayerExpr::opponents(Context::Activated),
-        },
+        over: Domain::players(PlayerExpr::opponents(Context::Activated)),
         body: Box::new(Node::Seq(vec![
             source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]).keep(0),
             Node::Do(Verb::SetCombatRules {

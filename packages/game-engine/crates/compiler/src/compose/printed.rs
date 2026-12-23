@@ -332,6 +332,7 @@ fn printed(text: &str, statics: bool) -> Counts {
         // CR 509.1b: "can block any number of creatures" is a blocking
         // permission, not a choice.
         unbounded_choices: phrases(&["any", "number", "of"])
+            + phrases(&["any", "amount", "of", "mana"])
             - phrases(&["any", "number", "of", "target"])
             - phrases(&["block", "any", "number", "of"])
             - chosen_opponents,
@@ -699,6 +700,13 @@ impl Carriers {
                             if chosen.minimum == 0 && chosen.maximum.is_none())) =>
                 {
                     unbounded_choices.insert(format!("{path}/count"));
+                }
+                // CR 107.3f: "any amount of mana" paid as the step resolves.
+                ast::AbilityNode::Cost(ast::Cost::ManaAmount(mana))
+                    if matches!(&*mana.amount, ast::Amount::Chosen(chosen)
+                        if chosen.minimum == 0 && chosen.maximum.is_none()) =>
+                {
+                    unbounded_choices.insert(format!("{path}/amount"));
                 }
                 // CR 122.5, 608.2d: "move any number of counters" chosen
                 // while the step resolves.

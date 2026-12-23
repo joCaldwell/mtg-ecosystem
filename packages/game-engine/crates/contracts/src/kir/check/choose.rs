@@ -25,6 +25,7 @@ impl Walk<'_, '_> {
                     PlayerExpr::Is {
                         who: Ref::BoundVar { id },
                     },
+                ..
             } => self.chosen_opponent.is_some_and(|(set, _)| set == *id),
             _ => over.event_controller(),
         }
@@ -180,7 +181,8 @@ impl Domain {
     // card, which can be in a graveyard or exile and have no controller.
     pub(super) fn event_controller(&self) -> bool {
         matches!(self, Self::Players {
-            players: PlayerExpr::ControllerOf { object: Ref::EventObject { role } }
+            players: PlayerExpr::ControllerOf { object: Ref::EventObject { role } },
+            ..
         } if *role != EventObjectRole::ZoneChangeSuccessor)
     }
 }

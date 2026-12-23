@@ -1,5 +1,6 @@
 use mtg_core::testkit::*;
 mod granted_mana_tests;
+mod join_forces;
 mod mana_base_tests;
 mod mana_steps;
 mod spend_rules;

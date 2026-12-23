@@ -339,7 +339,45 @@ impl Node {
 
     /// CR 608.2c: these control steps expose only a number to later siblings.
     pub fn projects_number(&self) -> bool {
-        self.called_choice() || self.repeated_flipper().is_some()
+        self.called_choice() || self.repeated_flipper().is_some() || self.pays_any()
+    }
+
+    /// CR 107.3f, 608.2c: "may pay any amount of mana": a payment of nothing
+    /// but the X its payer chooses, which only its number says anything
+    /// about, or each player's in turn, whose number is their total.
+    pub fn pays_any(&self) -> bool {
+        match self.unnamed() {
+            Self::IfPays {
+                payment: ResolutionCost::Mana { cost },
+                required: false,
+                x:
+                    Some(PaidX {
+                        var,
+                        value: PaidXValue::Chosen { maximum: None },
+                    }),
+                node,
+                ..
+            } => {
+                cost.colored.is_empty()
+                    && cost.hybrid_mana.is_empty()
+                    && cost.generic
+                        == Amount::Var {
+                            of: Ref::BoundVar { id: *var },
+                        }
+                    && matches!(&**node, Self::Seq(steps) if steps.is_empty())
+            }
+            Self::ForEach {
+                var,
+                over: Domain::Players { .. },
+                body,
+            } => {
+                body.pays_any()
+                    && matches!(&**body, Self::IfPays { payer: PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    }, .. } if id == var)
+            }
+            _ => false,
+        }
     }
 
     /// CR 111.1, 603.7c: the unique creation by the controller in this
@@ -481,7 +519,7 @@ impl Node {
     pub fn distributes_selection(&self) -> bool {
         matches!(self.unnamed(), Self::Choose { var, domain: ChoiceDomain::Players { .. }, body, .. }
             if body.distributes_tokens() && matches!(body.unnamed(), Self::ForEach {
-                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } } }, ..
+                over: Domain::Players { players: PlayerExpr::Is { who: Ref::BoundVar { id } }, .. }, ..
             } if id == var))
     }
 

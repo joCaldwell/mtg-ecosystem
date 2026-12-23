@@ -182,7 +182,7 @@ impl Walk<'_, '_> {
                         self.measured_set(set)?;
                         RefKind::Object
                     }
-                    Domain::Players { players } => {
+                    Domain::Players { players, .. } => {
                         self.player(players)?;
                         RefKind::Player
                     }

@@ -479,7 +479,10 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         let bound = match over {
-            Domain::Players { players } => {
+            Domain::Players { players, from_you } => {
+                if *from_you && !node.pays_any() {
+                    return unaudited("an action in turn order starting with you");
+                }
                 // Distributed actions re-evaluate their domain instead
                 // of keeping the controller in a saved member task.
                 if over.event_controller() && !signatures::distributes_player_actions(var, body) {
@@ -498,7 +501,7 @@ impl Walk<'_, '_> {
         self.bind(var, bound)?;
         let mut distributable = true;
         let result = match (over, body) {
-            (Domain::Players { players }, body)
+            (Domain::Players { players, .. }, body)
                 if !in_control && signatures::distributes_player_actions(var, body) =>
             {
                 if matches!(body, Node::Seq(_))
@@ -544,7 +547,7 @@ impl Walk<'_, '_> {
             (Domain::Players { .. }, _) => {
                 // CR 608.2d: one member needs no distribution. Only
                 // the proved actions have a durable address here.
-                distributable = self.at_most_one_member(over);
+                distributable = self.at_most_one_member(over) || node.pays_any();
                 let once = self
                     .chosen_opponent
                     .is_some_and(|(_, member)| member == var)

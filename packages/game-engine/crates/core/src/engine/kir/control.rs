@@ -459,7 +459,7 @@ impl Task {
             for &index in self.path() {
                 if let Node::ForEach {
                     var,
-                    over: Domain::Players { players },
+                    over: Domain::Players { players, .. },
                     ..
                 } = ancestor
                     && var == id

@@ -137,6 +137,11 @@ pub(super) fn describe(
             direction = Some(OrderDirection::PaidFirst);
             ("Costs", "Choose payment order".into())
         }
+        // CR 107.3f: "may pay any amount of mana" names no X.
+        AnnounceX if super::pays_any(txn) => {
+            commit = Some("Set amount");
+            ("Cost", "How much mana to pay?".into())
+        }
         AnnounceX => {
             commit = Some("Set X");
             ("Cost", "Choose X".into())

@@ -226,7 +226,7 @@ impl Walk<'_, '_, '_> {
             // player of the domain bound in turn; zero when there is none.
             Amount::Greatest {
                 var,
-                over: mtg_contracts::kir::Domain::Players { players },
+                over: mtg_contracts::kir::Domain::Players { players, .. },
                 of,
             } => {
                 let mut greatest = Quantity::zero();

@@ -92,6 +92,17 @@ fn pending_node(txn: &RulesTxn) -> Option<&Node> {
     }
 }
 
+/// Whether the payment being announced is "any amount of mana" (CR 107.3f).
+fn pays_any(txn: &RulesTxn) -> bool {
+    let Frame::ResolutionPayment { payment, .. } = &txn.state.rules.frame else {
+        return false;
+    };
+    let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume) else {
+        return false;
+    };
+    (txn.node_at(task)).is_ok_and(|(node, _)| node.pays_any())
+}
+
 fn counted(verb: &str, n: u32, noun: &str) -> String {
     let plural = if n == 1 { "" } else { "s" };
     format!("{verb} {n} {noun}{plural}")

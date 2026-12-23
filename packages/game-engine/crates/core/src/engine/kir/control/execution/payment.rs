@@ -10,7 +10,7 @@ use mtg_contracts::{
     },
 };
 
-use super::super::{AskKind, Frame, FrameLink, Stage, Task, optional_answered};
+use super::super::{AskKind, Frame, FrameLink, Stage, Task, evaluated, optional_answered};
 use crate::engine::{
     BatchCause, Candidate, CommittedBatch, EventGroup, Flag, ObjectId, PlayerId, ProposedEvent,
     Quantity, RulesTxn, StackKind, activation_payment, payments, triggers,
@@ -346,7 +346,7 @@ pub(super) fn step_payment_node(
                     .values()
                     .any(|object| txn.validate_mana_activation(player, object.id).is_ok())
             {
-                txn.begin_kernel_payment(task, player, locked)?;
+                txn.begin_kernel_payment(task, player, locked, node.pays_any())?;
             } else {
                 txn.decide(task, node, false, false)?;
             }
@@ -520,6 +520,22 @@ pub(super) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
     Ok(resolving_action(txn)?.is_some_and(|used| txn.state.rules.action_uses.contains(&used)))
 }
 
+/// CR 608.2c: the mana of one "pay any amount of mana", for its own name or
+/// added to its loop's.
+fn record_paid(txn: &mut RulesTxn, task: &Task, node: &Node, paid: bool) -> Result<(), String> {
+    let amount = match node {
+        Node::IfPays { x: Some(x), .. } if paid => super::super::bound_number(task, x.var)?,
+        _ => Quantity::zero(),
+    };
+    let mut around = task.clone();
+    around.path.pop();
+    if task.path.is_empty() || !txn.node_at(&around)?.0.pays_any() {
+        return evaluated::record_number(txn, task, amount);
+    }
+    around.iterations.pop();
+    evaluated::add_number(txn, &around, &amount)
+}
+
 fn decide(
     txn: &mut RulesTxn,
     task: Task,
@@ -540,6 +556,9 @@ fn decide(
         _ => return Err("invalid kernel decision node".into()),
     };
     txn.record_decision(&task, decision)?;
+    if node.pays_any() {
+        record_paid(txn, &task, node, perform)?;
+    }
     // CR 603.2h: taking the indicated action spends the turn's allowance
     // before the action is performed. A payment has been made by now; a
     // trigger its own events caused is declined as it resolves.
