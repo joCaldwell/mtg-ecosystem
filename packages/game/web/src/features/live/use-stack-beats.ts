@@ -65,6 +65,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   /** A table object by handle, for a token's name on a seat chip. */
   readonly objects: ReadonlyMap<string, PlayCard>;
 }): {
+  readonly playingView: TrailStep['observation'] | undefined;
   readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[];
   /** A decision of the viewer's waits for the beats: its controls hold. */
   readonly hurried: boolean;
@@ -164,6 +165,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
     setState(s => s.queue === queue ? { seen: s.seen, queue: rest, shown: opening(rest[0]!), fresh: [] } : s);
   };
   const first = now.queue[0];
+  const incoming = view.combat.some(c => c.defender === view.viewer);
+  useLayoutEffect(() => { if (incoming) fx.current!.clearLife(); }, [incoming, view.turn.number]);
   const behind = !!yours && !!topId && !!first && ![first.stack, first.after, first.settled].some((cards) => cards.some((card) => card.id === topId));
   // Damage replaces its forecast in the same paint. Keep any later
   // spells queued unless a decision or the end needs the whole board.
@@ -256,8 +259,12 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, finis
   // The viewer's filled dot on an object they never saw is the host's pass:
   // while a beat plays, the object its dots are for.
   const top = playing ? now.queue[0]!.top : topId;
+  // The segment ends just before combat, often several steps ahead
+  // of the spell on screen. Use the host forecast from the same beat as life.
+  const at = onStackIdle && first ? trail.findIndex(s => s.cursor === first.cursor) : -1;
+  const playingView = at > 0 ? trail[shown?.landed ? at : at - 1]?.observation : undefined;
   return {
-    owed, skip, pending: pendingIds,
+    playingView, owed, skip, pending: pendingIds,
     stack: playing && shown ? shown.stack : null,
     dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority, !!top && !seen.current.has(top)),
     hurried: !!playing && deadline.current !== null,
@@ -293,6 +300,8 @@ const playerOf = (seat: string | undefined) => seat?.startsWith('seat:') ? Numbe
  * transform and opacity animate. */
 class Effects {
   private animations = new Set<Animation>();
+  private life = new Set<Animation>();
+  clearLife() { for (const animation of this.life) animation.finish(); }
   private hidden = new Map<string, { animations: Animation[]; elements: HTMLElement[] }>();
   private captured = new Map<string, { node: HTMLElement; box: DOMRect }>();
   private hand = new Set<string>();
@@ -434,7 +443,7 @@ class Effects {
 
   /** A short line that rises from a seat chip's foot, as the bar covers what is
    * above the chip: "+2 cards · Treasure", "−3 life". */
-  private float(root: HTMLElement, player: number, text: string, ms: number, reduced: boolean) {
+  private float(root: HTMLElement, player: number, text: string, ms: number, reduced: boolean, lifeChange: boolean) {
     const chip = visible(seatChip(root, player));
     if (!chip) return;
     const frame = root.getBoundingClientRect(), node = root.ownerDocument.createElement('span');
@@ -443,9 +452,10 @@ class Effects {
     Object.assign(node.style, { left: `${chip.left + chip.width / 2 - frame.left}px`, top: `${chip.bottom - frame.top}px` });
     this.layer(root).append(node);
     const life = Math.min(1450, Math.max(ms * 3, 1000));
-    this.play(node, reduced ? [{ opacity: 1 }, { opacity: 1, offset: .85 }, { opacity: 0 }]
+    const animation = this.play(node, reduced ? [{ opacity: 1 }, { opacity: 1, offset: .85 }, { opacity: 0 }]
       : [{ transform: 'translate(-50%, 0)', opacity: 0 }, { transform: 'translate(-50%, -.75rem)', opacity: 1, offset: .2 }, { transform: 'translate(-50%, -1.75rem)', opacity: 0 }],
-    { duration: life, easing: 'ease-out', fill: 'forwards' }, () => node.remove());
+    { duration: life, easing: 'ease-out', fill: 'forwards' }, () => { node.remove(); this.life.delete(animation); });
+    if (lifeChange) this.life.add(animation);
   }
 
   start(): Run {
@@ -542,7 +552,8 @@ class Effects {
         }
       }
     }
-    for (const [player, texts] of floats) this.float(root, player, texts.join(' · '), span, reduced);
+    for (const [player, texts] of floats) this.float(root, player, texts.join(' · '), span, reduced,
+      lands.some(l => l.kind === 'life' && l.player === player));
   }
 
   /** Release even the board changes omitted from the bounded summary.
